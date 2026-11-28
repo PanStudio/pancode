@@ -34,7 +34,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import { setCapacityDraining } from "../../src/domains/dispatch/capacity-lease.js";
 import { gateDecisionsDirectory, stagePendingGateDecision } from "../../src/domains/dispatch/gate-decisions.js";
 import { runFeedPath } from "../../src/domains/dispatch/run-feed.js";
-import { openLedger, writeFleetRun } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry, writeFleetRun } from "../../src/domains/dispatch/state.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 import { writeSettledRun } from "../harness/settled-run.js";
@@ -48,7 +48,7 @@ test("fleet inspection defaults to this project and --all deliberately shows eve
 		const projectB = join(home.dir, "project-b");
 		mkdirSync(projectA);
 		mkdirSync(projectB);
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		const create = (cwd: string, agentId: string) =>
 			ledger.create({
 				agentId,
@@ -270,7 +270,7 @@ test("fleet status answers from its leaf with and without ledger rows (CLI-P11)"
 			retry: false,
 			revision: false,
 		});
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		const row = ledger.create({
 			agentId: "agent",
 			executionRole: "builder",
@@ -318,7 +318,7 @@ test("fleet status answers from its leaf with and without ledger rows (CLI-P11)"
 test("the workers board builds cards only for live runs and the newest finished ones (P3-1)", async () => {
 	const home = await isolatePancodeEnv("pancode-fleet-board-cards-");
 	try {
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		const create = (task: string) =>
 			ledger.create({
 				agentId: "coder",
@@ -360,7 +360,7 @@ test("the workers board builds cards only for live runs and the newest finished 
 test("the workers board reads a finished run's record again until its seal lands (bt-11)", async () => {
 	const home = await isolatePancodeEnv("pancode-fleet-board-seal-");
 	try {
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		const run = ledger.create({
 			agentId: "coder",
 			executionRole: "builder",
@@ -441,7 +441,7 @@ test("a selected dock card keeps its neighbours' rows and cuts the task with an 
 test("the workers takeover reads a sealed report in words, never as its JSON (bt-11 dock-detail)", async () => {
 	const home = await isolatePancodeEnv("pancode-fleet-board-report-");
 	try {
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		const run = ledger.create({
 			agentId: "coder",
 			executionRole: "builder",
@@ -577,7 +577,7 @@ test("in run detail, t after a scroll keeps the answer on the same screen rows (
 test("the workers board lists every failover attempt, as the Fleet Runs board does (FX-14)", async () => {
 	const home = await isolatePancodeEnv("pancode-fleet-board-attempts-");
 	try {
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		let parentRunId: string | null = null;
 		let rootRunId: string | null = null;
 		const ids: string[] = [];

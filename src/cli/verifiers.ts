@@ -6,8 +6,8 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { readSettings } from "../core/config.js";
 import { parseDuration } from "../core/duration.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../core/safe-exec.js";
+import { hostVerificationSandbox } from "../core/sandbox/host-verification-sandbox.js";
 import { DECLARED_CHECK_KINDS, type DeclaredCheckKind } from "../core/telemetry/session-vocabulary.js";
-import { hostVerificationSandbox } from "../domains/dispatch/host-verification.js";
 import {
 	BROWSER_CHECK_ASSERTIONS,
 	type BrowserCheckAssertion,

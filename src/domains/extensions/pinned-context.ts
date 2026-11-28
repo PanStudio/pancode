@@ -22,9 +22,8 @@
  */
 
 import { readFileSync } from "node:fs";
-import path from "node:path";
 import { PINNED_CONTEXT_MAX_BYTES } from "@pancode/sdk/pack";
-import { sha256Hex } from "../../core/hash.js";
+import { pinnedContextFile } from "../../core/extension-session-files.js";
 import { neutralizeFraming } from "../../core/reminder-framing.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -87,12 +86,6 @@ export interface PinnedContextPersistence {
 	sessionId(): string | null;
 	/** Defaults to the PanCode state directory. */
 	stateDir?: () => string;
-}
-
-/** One file per session; the id is hashed so it cannot escape the directory. */
-export function pinnedContextFile(stateDir: string, sessionId: string): string {
-	const stem = sha256Hex(sessionId);
-	return path.join(stateDir, "extensions", ".pinned", `${stem}.json`);
 }
 
 function readPinnedBlocks(file: string): Map<string, string> {

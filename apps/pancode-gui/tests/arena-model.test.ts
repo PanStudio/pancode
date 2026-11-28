@@ -181,24 +181,24 @@ test("arena: CLI commands are fixed argv, the prompt follows --, and nothing els
 		assert.throws(() => commandPlan(input), AppProblem);
 });
 
-test("arena: closed-set pack-absent stderr maps to an actionable unsupported problem without echoing raw stderr", () => {
+test("arena: structured pack-absent JSON stderr maps to an actionable unsupported problem without echoing raw stderr", () => {
 	const missing = packProblem(
 		"arena",
-		"pancode arena: extension:arena is not installed; pancode hub install extension:arena installs it\n",
+		`${JSON.stringify({ error: { code: "pack-absent", pack: "arena", status: "not-installed" } })}\n`,
 	);
 	assert.equal(missing?.problem.code, "unsupported");
 	assert.match(missing?.problem.detail ?? "", /pancode hub install extension:arena/);
 
 	const disabled = packProblem(
 		"arena",
-		"pancode arena: extension:arena is disabled; pancode extensions enable arena enables it\n",
+		`${JSON.stringify({ error: { code: "pack-absent", pack: "arena", status: "disabled" } })}\n`,
 	);
 	assert.equal(disabled?.problem.code, "unsupported");
 	assert.match(disabled?.problem.detail ?? "", /pancode extensions enable arena/);
 
 	const broken = packProblem(
 		"arena",
-		"pancode arena: extension:arena is installed but does not load; pancode extensions list shows why\n",
+		`${JSON.stringify({ error: { code: "pack-absent", pack: "arena", status: "load-failed" } })}\n`,
 	);
 	assert.equal(broken?.problem.code, "unsupported");
 	assert.match(broken?.problem.detail ?? "", /pancode extensions list/);

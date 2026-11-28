@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { openLedger } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
 import { AccountabilityArtifactProvider } from "../../src/session-control/view-artifacts.js";
 import { fixtureReceiptDraft } from "../harness/receipt.js";
@@ -22,7 +22,7 @@ test("/view accountability folds the runs the session sees and excludes other pr
 		const otherProject = join(home.dir, "other-project");
 		mkdirSync(project);
 		mkdirSync(otherProject);
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		const runs = [
 			{ sessionId: "session-a", cwd: project, success: true },
 			{ sessionId: "session-b", cwd: project, success: false },

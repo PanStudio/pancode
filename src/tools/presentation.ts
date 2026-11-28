@@ -66,6 +66,7 @@ const FOLDED_WITH_DIFF: ToolPresentationPolicy = {
  */
 const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentationPolicy>> = {
 	[ToolNames.Evidence]: FOLDED,
+	[ToolNames.Detail]: FOLDED,
 	[ToolNames.Read]: FOLDED,
 	[ToolNames.Grep]: FOLDED,
 	[ToolNames.Find]: FOLDED,
@@ -521,11 +522,17 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		object: shared(ToolNames.Evidence),
 		consumes: ["mode", "runId"],
 	},
+	[ToolNames.Detail]: {
+		class: "observe",
+		verbs: CLASS_VERBS.observe,
+		object: shared(ToolNames.Detail),
+		consumes: ["ref", "offset"],
+	},
 	[ToolNames.Ledger]: {
 		class: "knowledge",
 		verbs: CLASS_VERBS.knowledge,
 		object: shared(ToolNames.Ledger),
-		consumes: ["action", "kind", "target", "ref", "path", "line"],
+		consumes: ["action", "kind", "target", "path", "line"],
 	},
 	[ToolNames.SelfCompact]: {
 		class: "knowledge",

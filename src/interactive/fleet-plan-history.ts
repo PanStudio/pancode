@@ -5,7 +5,8 @@ import { renderPricingSum } from "../core/telemetry/render.js";
 import { readFleetEventJournal } from "../domains/dispatch/fleet-event-journal.js";
 import { inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
-import { type FleetRunRecord, type Ledger, listFleetRuns, openLedger } from "../domains/dispatch/state.js";
+import type { FleetRunRecord, RunRegistry } from "../domains/dispatch/state.js";
+import { listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
 import type { FleetPlanRunView, FleetPlanStepView } from "./fleet-plan-runs.js";
 
 /** Plans a restarted board shows. The record directory holds every root the machine ever ran. */
@@ -56,7 +57,7 @@ function recordedDetail(result: RecordedStep): string | undefined {
 function recordedCost(
 	record: FleetRunRecord,
 	steps: ReadonlyArray<FleetPlanStepView>,
-	readLedger: () => Ledger,
+	readLedger: () => RunRegistry,
 ): string | null {
 	if (!steps.some((step) => step.kind === "agent")) return null;
 	const ledger = readLedger();
@@ -75,9 +76,9 @@ function recordedCost(
  */
 function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 	const results = new Map(record.steps.map((entry) => [entry.stepId, entry.result]));
-	let ledger: Ledger | null = null;
-	const readLedger = (): Ledger => {
-		ledger ??= openLedger();
+	let ledger: RunRegistry | null = null;
+	const readLedger = (): RunRegistry => {
+		ledger ??= openRunRegistry();
 		return ledger;
 	};
 	const steps = (record.planSteps ?? []).flatMap((entry): FleetPlanStepView[] => {
