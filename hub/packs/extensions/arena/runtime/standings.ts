@@ -3,7 +3,7 @@ import { ARENA_SCORE_MIN_VOTES, type ArenaChoice, type ArenaLabel, type ArenaMat
 
 export interface ArenaStanding {
 	identity: string;
-	target: string;
+	connection: string;
 	model: string;
 	votes: number;
 	wins: number;
@@ -22,8 +22,8 @@ export interface ArenaStandings {
 	standings: ArenaStanding[];
 }
 
-function contenderIdentity(contender: { target: string; model: string }): string {
-	return `${contender.target}/${contender.model}`;
+function contenderIdentity(contender: { connection: string; model: string }): string {
+	return `${contender.connection}/${contender.model}`;
 }
 
 /** Every identity starts here. */
@@ -76,13 +76,13 @@ export function computeStandings(
 	const rated: Array<{ id: string; opponents: number; results: Result[] }> = [];
 	let matches = 0;
 	let votedMatches = 0;
-	const row = (contender: { target: string; model: string }): ArenaStanding => {
+	const row = (contender: { connection: string; model: string }): ArenaStanding => {
 		const identity = contenderIdentity(contender);
 		let found = rows.get(identity);
 		if (found === undefined) {
 			found = {
 				identity,
-				target: contender.target,
+				connection: contender.connection,
 				model: contender.model,
 				votes: 0,
 				wins: 0,
@@ -142,7 +142,7 @@ function winnerOf(match: ArenaMatch, label: ArenaLabel): ArenaMatch["contenders"
 function applyVote(
 	match: ArenaMatch,
 	choice: ArenaChoice,
-	row: (contender: { target: string; model: string }) => ArenaStanding,
+	row: (contender: { connection: string; model: string }) => ArenaStanding,
 ): Result[] {
 	const contenders = uniqueContenders(match);
 	const results: Result[] = [];

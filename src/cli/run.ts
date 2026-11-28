@@ -1277,7 +1277,7 @@ async function runDispatch(
 			]);
 			const usage = settledRunUsage([receipt.runId], pancodeStateDir()).get(receipt.runId);
 			noteMainRunV2({
-				route: { target: receipt.targetId, model: receipt.wireModelId },
+				route: { connection: receipt.targetId, model: receipt.wireModelId },
 				...(usage !== undefined ? { usage: { main: usage } } : {}),
 			});
 		}

@@ -265,7 +265,7 @@ function MatchView({ client, workspaceId, matchId }: { client: Client; workspace
 					<section key={entry.label} className="arena-column" aria-label={`Contender ${entry.label}`}>
 						<h3>
 							{entry.label}
-							{entry.reveal && <span className="arena-reveal">{`${entry.reveal.target}/${entry.reveal.model}`}</span>}
+							{entry.reveal && <span className="arena-reveal">{`${entry.reveal.connection}/${entry.reveal.model}`}</span>}
 						</h3>
 						<dl className="arena-facts">
 							{entryFacts(entry).map((fact) => (
@@ -409,8 +409,8 @@ function VotePanel({
 const emptyDraft = (): ArenaDraft => ({
 	prompt: "",
 	contenders: [
-		{ target: "", model: "" },
-		{ target: "", model: "" },
+		{ connection: "", model: "" },
+		{ connection: "", model: "" },
 	],
 	timeoutSeconds: "600",
 	suite: "",
@@ -484,17 +484,20 @@ function NewMatch({
 				<legend>Contenders</legend>
 				{targets.error && <p className="arena-error">Connections could not be read: {problemText(targets.error)}</p>}
 				{draft.contenders.map((contender, index) => {
-					const target = targets.data?.targets.find((item) => item.id === contender.target);
+					const target = targets.data?.targets.find((item) => item.id === contender.connection);
 					return (
 						// biome-ignore lint/suspicious/noArrayIndexKey: rows are positional slots, not records.
 						<div className="arena-new__contender" key={index}>
 							<span>{index + 1}</span>
 							<select
 								aria-label={`Contender ${index + 1} connection`}
-								value={contender.target}
+								value={contender.connection}
 								onChange={(event) => {
 									const next = targets.data?.targets.find((item) => item.id === event.target.value);
-									setContender(index, { target: event.target.value, model: next?.defaultModel ?? next?.models[0] ?? "" });
+									setContender(index, {
+										connection: event.target.value,
+										model: next?.defaultModel ?? next?.models[0] ?? "",
+									});
 								}}
 							>
 								<option value="">Pick a connection</option>
@@ -531,7 +534,7 @@ function NewMatch({
 				{draft.contenders.length < ARENA_MAX_CONTENDERS && (
 					<button
 						type="button"
-						onClick={() => setDraft({ ...draft, contenders: [...draft.contenders, { target: "", model: "" }] })}
+						onClick={() => setDraft({ ...draft, contenders: [...draft.contenders, { connection: "", model: "" }] })}
 					>
 						Add contender
 					</button>

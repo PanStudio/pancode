@@ -37,7 +37,7 @@ describe("arena votes and reveal", () => {
 
 		const listed = listMatches(root);
 		const shown = arenaMatchView(root, listed[0]?.match as ArenaMatch, listed[0]?.vote ?? null, { reveal: true });
-		assert.equal(shown.entries[0]?.reveal?.target, "t2");
+		assert.equal(shown.entries[0]?.reveal?.connection, "t2");
 		assert.equal(shown.entries[0]?.reveal?.cost, "not measured");
 	});
 

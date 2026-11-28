@@ -27,7 +27,7 @@ const TARGET_MODEL_CACHE_MAX_MODEL_ID_CHARS = 1_024;
 
 export interface TargetModelSnapshot {
 	version: 1;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	url: string | null;
 	models: string[];
@@ -71,7 +71,7 @@ function targetCacheKey(targetId: string): string {
 }
 
 export function targetModelSnapshotPath(targetId: string, cacheDir = pancodeCachePath()): string {
-	return join(cacheDir, "provider-target-models", `${targetCacheKey(targetId)}.json`);
+	return join(cacheDir, "provider-connection-models", `${targetCacheKey(targetId)}.json`);
 }
 
 function normalizedModels(models: ReadonlyArray<string>): string[] {
@@ -165,7 +165,7 @@ function parseSnapshot(value: unknown): TargetModelSnapshot | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const row = value as Partial<TargetModelSnapshot>;
 	if (row.version !== TARGET_MODEL_CACHE_VERSION) return null;
-	if (typeof row.targetId !== "string" || row.targetId.length === 0) return null;
+	if (typeof row.connectionId !== "string" || row.connectionId.length === 0) return null;
 	if (typeof row.runtimeId !== "string" || row.runtimeId.length === 0) return null;
 	if (row.url !== null && typeof row.url !== "string") return null;
 	if (!Array.isArray(row.models) || row.models.some((model) => typeof model !== "string")) return null;
@@ -174,7 +174,7 @@ function parseSnapshot(value: unknown): TargetModelSnapshot | null {
 	if (models.length !== row.models.length) return null;
 	const snapshot: TargetModelSnapshot = {
 		version: TARGET_MODEL_CACHE_VERSION,
-		targetId: row.targetId,
+		connectionId: row.connectionId,
 		runtimeId: row.runtimeId,
 		url: row.url,
 		models,
@@ -225,7 +225,7 @@ export function readTargetModelSnapshot(
 	try {
 		const snapshot = parseSnapshot(JSON.parse(readFileSync(path, "utf8")) as unknown);
 		if (snapshot === null) return null;
-		if (snapshot.targetId !== target.id || snapshot.runtimeId !== target.runtime) return null;
+		if (snapshot.connectionId !== target.id || snapshot.runtimeId !== target.runtime) return null;
 		if (snapshot.url !== (target.url ?? null)) return null;
 		const observedMs = Date.parse(snapshot.observedAt);
 		const nowMs = options.nowMs ?? Date.now();
@@ -249,7 +249,7 @@ export function recordTargetModelSnapshot(
 	if (target.id.length === 0 || target.runtime.length === 0) return false;
 	const snapshot: TargetModelSnapshot = {
 		version: TARGET_MODEL_CACHE_VERSION,
-		targetId: target.id,
+		connectionId: target.id,
 		runtimeId: target.runtime,
 		url: target.url ?? null,
 		models: normalizedModels(models),
