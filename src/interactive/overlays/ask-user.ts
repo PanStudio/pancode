@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import type { DecisionPresentation } from "../../domains/safety/decision-presentation.js";
 import {
 	type Component,
@@ -11,7 +10,6 @@ import {
 	SelectList,
 	type TUI,
 	visibleWidth,
-	wrapTextWithAnsi,
 } from "../../engine/tui.js";
 import type { AskUserAnswer, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/ask-user.js";
@@ -20,79 +18,33 @@ import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
 import { dockGrowthRows } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { scrollTranscriptPage } from "../layout.js";
-import { DEFAULT_SELECT_THEME, fitRow, showPancodeOverlayFrame } from "../overlay-frame.js";
-import {
-	dotSep,
-	emptyState,
-	GLYPH,
-	type PancodeToken,
-	pancodeTheme,
-	screenTitle,
-	sectionLabel,
-	sectionRule,
-	selectionRow,
-	statusChip,
-	titleRow,
-} from "../theme/index.js";
+import { DEFAULT_SELECT_THEME, showPancodeOverlayFrame } from "../overlay-frame.js";
+import { GLYPH, type PancodeToken, pancodeTheme, sectionLabel, selectionRow } from "../theme/index.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
 import { nextContentScrollOffset } from "../view/view-overlay.js";
-import {
-	moveKey as askUserMoveKey,
-	footerHint,
-	keysOnScreen,
-	ledgerEntries,
-	MOVE_KEY,
-	OTHER_POINTER_ALL_KEYS,
-	OTHER_ROW_ALL_KEYS_MIN_WIDTH,
-	railHint,
-	renderKeyLegend,
-	scrollAction,
-	scrollIndicator,
-} from "./ask-user/hints.js";
-import {
-	DEFAULT_ASK_USER_PRESENTATION,
-	recommendedIndex,
-	renderCountdown,
-	renderDecisionContext,
-	requestFactsShown,
-} from "./ask-user/presentation.js";
+import { renderBody, textCaption } from "./ask-user/body-layout.js";
+import { footerHint, ledgerEntries, railHint, scrollAction } from "./ask-user/hints.js";
+import { DEFAULT_ASK_USER_PRESENTATION, requestFactsShown } from "./ask-user/presentation.js";
 import { AnswerEditor, InputTextControl, type TextControl } from "./ask-user/text-controls.js";
-import type { BodyFit, Mode, QuestionState } from "./ask-user-model.js";
+import type { Mode, QuestionState } from "./ask-user-model.js";
 import {
 	answerText,
-	BARE_FIT,
-	BODY_FITS,
 	compactTitle,
 	createQuestionState,
-	FULL_FIT,
-	formatAskUserQuestion,
 	initialMode,
 	isOtherOption,
-	layoutOptionRows,
-	OTHER_POINTER,
 	optionAsksForText,
 	optionIndexFromValue,
 	optionItems,
 	questionHasOptions,
-	SEP,
 	selectedOptionLabels,
-	TIGHT_FIT,
-	windowOptionRows,
-	wrapLabeledValue,
 } from "./ask-user-model.js";
 
 /** An interview owns the viewport for every round, including one-question rounds. */
 const ASK_USER_FRAME_AND_MARGIN_ROWS = 4;
 const MIN_INNER_ROWS = 6;
-
-/** The question region keeps at least this many rows before the options window shrinks. */
-const MIN_QUESTION_ROWS = 3;
-/** At or under this many body rows a card that cannot list every option gives up its legend too, so the window is larger. */
-const COMPACT_BODY_ROWS = 12;
 const MAX_LABEL_COLUMN = 30;
 const MIN_LABEL_COLUMN = 12;
-
-const OTHER_CAPTION = `Other${SEP}recorded exactly as typed`;
 
 export interface OpenAskUserOverlayDeps {
 	onCancel: () => void;
@@ -149,32 +101,32 @@ export interface AskUserOverlayViewDeps extends OpenAskUserOverlayDeps {
 class AskUserOverlayView implements Component {
 	phase: InterviewPhase = "waiting";
 	index = 0;
-	private status = "";
+	status = "";
 	questions: ReadonlyArray<AskUserQuestion> = [];
 	states: QuestionState[] = [];
 	history: AskUserAnswer[] = [];
 	/** Rounds answered so far; the strip and header count these, not answers. */
-	private roundsAnswered = 0;
-	private list: SelectList | null = null;
-	private text: TextControl | null = null;
+	roundsAnswered = 0;
+	list: SelectList | null = null;
+	text: TextControl | null = null;
 	private resolveCurrent: ((result: AskUserResult) => void) | null = null;
-	private optionDetailRows: string[] = [];
+	optionDetailRows: string[] = [];
 	/** Rows of the question region already scrolled past. */
-	private questionScroll = 0;
+	questionScroll = 0;
 	questionOverflows = false;
-	private questionRegionRows = 1;
-	private questionTotalRows = 0;
+	questionRegionRows = 1;
+	questionTotalRows = 0;
 	/** Cells the rail under this body has for keys; zero until the composer says. */
 	railRoom = 0;
 	/** Whether the last option layout had to window its list. */
-	private controlWindowed = false;
+	controlWindowed = false;
 	ledgerExpanded = false;
 	/** Whether `?` flipped the request facts away from where this tier shows them. */
-	private detailsToggled = false;
+	detailsToggled = false;
 	presentation: DecisionPresentation = DEFAULT_ASK_USER_PRESENTATION;
 	/** performance.now() before which input other than Esc is dropped. */
 	private inputGuardUntil = 0;
-	private harnessInterview: ToolInvokeOptions["harnessInterview"];
+	harnessInterview: ToolInvokeOptions["harnessInterview"];
 	confirmation = false;
 	/** The round's unattended countdown, while one runs or until the operator holds it. */
 	countdown: UnattendedCountdown | null = null;
@@ -373,7 +325,7 @@ class AskUserOverlayView implements Component {
 		const menuWidth = 28;
 		// The question reads as a callout: on a wide terminal it stops at the card width, not the dock's.
 		const bodyWidth = Math.min(CARD_CALLOUT_MAX_WIDTH, Math.max(1, width - (wide ? menuWidth + 5 : 0)));
-		const body = this.renderBody(bodyWidth, wide);
+		const body = renderBody(this, bodyWidth, wide);
 		if (!wide) return body;
 		const theme = pancodeTheme();
 		// The side list follows the one selection rule: the cursor on the active
@@ -396,212 +348,6 @@ class AskUserOverlayView implements Component {
 			const left = menu[index] ?? "";
 			return `${left}${" ".repeat(Math.max(0, menuWidth - visibleWidth(left)))}  ${theme.fg("border", GLYPH.rail)}  ${body[index] ?? ""}`;
 		});
-	}
-
-	private renderBody(width: number, hasMenu: boolean): string[] {
-		const safeWidth = Math.max(1, width);
-		const maxRows = this.maxInnerRows();
-		if (this.phase !== "asking") return this.renderWaiting(safeWidth, maxRows);
-		const question = this.currentQuestion();
-		if (!question) return emptyState(pancodeTheme(), "No questions.", safeWidth);
-		const compact = maxRows <= COMPACT_BODY_ROWS;
-		for (const fit of BODY_FITS) {
-			const attempt = this.composeSettled(question, safeWidth, hasMenu, maxRows, fit);
-			if (attempt.fits) return attempt.rows;
-		}
-		// Nothing lists every choice whole, so the list windows around the focused one; a short card gives the window
-		// its header and legend rows too.
-		return this.composeSettled(question, safeWidth, hasMenu, maxRows, compact ? BARE_FIT : TIGHT_FIT).rows;
-	}
-
-	/**
-	 * The legend and the rail name the scroll keys only while the question
-	 * overflows, which the layout itself decides; a layout that changed the answer
-	 * is composed again, so a key the rail drops for PgUp/PgDn still has a row.
-	 * When the second layout flips the answer back (the scroll key's legend row
-	 * cost a windowed option list more rows than it took, so the question fit
-	 * again), no layout agrees with itself, and the third holds the question
-	 * scrolling so the legend, the rail and the region describe the same card.
-	 */
-	private composeSettled(
-		question: AskUserQuestion,
-		width: number,
-		hasMenu: boolean,
-		maxRows: number,
-		fit: BodyFit,
-	): { rows: string[]; fits: boolean } {
-		const overflowed = this.questionOverflows;
-		const attempt = this.composeBody(question, width, hasMenu, maxRows, fit);
-		if (this.questionOverflows === overflowed) return attempt;
-		const settled = this.composeBody(question, width, hasMenu, maxRows, fit);
-		if (this.questionOverflows !== overflowed) return settled;
-		this.questionOverflows = true;
-		return this.composeBody(question, width, hasMenu, maxRows, fit, true);
-	}
-
-	private composeBody(
-		question: AskUserQuestion,
-		width: number,
-		hasMenu: boolean,
-		maxRows: number,
-		fit: BodyFit,
-		holdScroll = false,
-	): { rows: string[]; fits: boolean } {
-		const theme = pancodeTheme();
-		const gap = fit.spacing ? [""] : [];
-		const countdown = renderCountdown(this, width, fit.headers);
-		const legend = fit.legend ? renderKeyLegend(this, width, fit.headers ? 2 : 1) : [];
-		// A key neither the rail nor the legend could keep is named where it acts.
-		const named = keysOnScreen(this, legend);
-		const moveKey = askUserMoveKey(this);
-		const pointToMove = moveKey !== null && !named.includes(moveKey);
-		const otherPointer = named.includes("[t]")
-			? null
-			: !named.includes("[n]") && !named.includes("[?]") && width >= OTHER_ROW_ALL_KEYS_MIN_WIDTH
-				? OTHER_POINTER_ALL_KEYS
-				: OTHER_POINTER;
-		const position = this.harnessInterview
-			? this.harnessPosition()
-			: // A confirmation the operator's own key raised is one choice, not a numbered question in a round.
-				this.confirmation && this.questions.length === 1
-				? "Choose one"
-				: this.positionWords();
-		const strip = fit.headers
-			? [
-					...(position.length === 0 ? [] : [fitRow(theme.style("positionCount", position, { bold: true }), width), ...gap]),
-					...countdown,
-					...(hasMenu ? [] : this.renderQuestionStrip(width, fit.spacing)),
-				]
-			: [
-					// In a text field `a` types a letter, so the ledger key is not offered there.
-					...this.renderCompactPosition(
-						question,
-						width,
-						pointToMove ? moveKey : null,
-						!named.includes("[a]") && this.currentState()?.mode !== "text",
-					),
-					...countdown,
-				];
-		const header = fit.headers ? this.renderQuestionHeader(question, width, !hasMenu && this.questions.length > 1) : [];
-		const details = renderDecisionContext(this.presentation, this.detailsToggled, width);
-		const status = this.status.length > 0 ? wrapTextWithAnsi(statusChip(theme, "warning", this.status), width) : [];
-		const body = [
-			...(this.harnessInterview?.intro?.(width) ?? []),
-			...formatAskUserQuestion(question.question, width).map((line) => theme.fg("decisionQuestion", line)),
-		];
-		const fixedTop = [...strip, ...header, ...details];
-		// The question is what the options answer, so it is sized first: it keeps up
-		// to two thirds of the rows the chrome leaves before the options are laid
-		// out, and a short option list hands back what it does not use.
-		const freeRows = maxRows - fixedTop.length - gap.length - legend.length - status.length;
-		const questionFloor = Math.min(body.length, Math.max(MIN_QUESTION_ROWS, Math.floor((freeRows * 2) / 3)));
-		// The control is sized after the question has claimed its share, so a
-		// long option list cannot push the question off the box.
-		const controlBudget = Math.max(fit.headers ? 4 : 2, freeRows - questionFloor);
-		this.optionDetailRows = [];
-		this.controlWindowed = false;
-		// Blank rows between options are spacing, so they only take rows the whole question leaves over;
-		// spent on a question that then overflows, they vanish once the scroll key takes a legend row and the
-		// layout never settles on whether the question overflows.
-		const spacingRoom = Math.min(controlBudget, freeRows - body.length);
-		const control = this.renderControlLines(width, controlBudget, otherPointer, spacingRoom);
-		const movedDetails = this.optionDetailRows.length > 0;
-		body.push(...this.optionDetailRows);
-		const ledgerBudget = Math.max(
-			1,
-			maxRows -
-				fixedTop.length -
-				gap.length -
-				control.length -
-				legend.length -
-				status.length -
-				Math.max(questionFloor, Math.min(body.length, MIN_QUESTION_ROWS)),
-		);
-		const ledger = this.renderAnswerLedger(width, ledgerBudget, fit);
-		const fixed = fixedTop.length + gap.length + control.length + legend.length + status.length + ledger.length;
-
-		const regionRows = Math.max(1, Math.min(body.length, maxRows - fixed));
-		const overflows = holdScroll || body.length > regionRows;
-		this.questionOverflows = overflows;
-		this.questionTotalRows = body.length;
-		const viewRows = overflows ? Math.max(1, regionRows - 1) : regionRows;
-		this.questionRegionRows = viewRows;
-		// Clamped locally: an attempt with more rows has a lower ceiling than the
-		// layout that wins, and keeping its clamp would strand the last rows.
-		const scroll = Math.max(0, Math.min(this.questionScroll, Math.max(0, body.length - viewRows)));
-		const visible = body.slice(scroll, scroll + viewRows);
-		if (overflows) visible.push(fitRow(theme.fg("annotation", scrollIndicator(scroll, body.length, viewRows)), width));
-
-		return {
-			rows: [...fixedTop, ...visible, ...gap, ...control, ...legend, ...status, ...ledger].slice(0, maxRows),
-			fits: !this.controlWindowed && !movedDetails && fixed + Math.min(body.length, MIN_QUESTION_ROWS) <= maxRows,
-		};
-	}
-
-	private harnessPosition(): string {
-		const interview = this.harnessInterview;
-		if (!interview) return "";
-		return `Step ${interview.step}${interview.total === undefined ? "" : ` of ${interview.total}`}${SEP}Question ${this.index + 1} of ${this.questions.length}`;
-	}
-
-	/** Where the round stands on one row, for a body that has given up its header rows. */
-	private renderCompactPosition(
-		question: AskUserQuestion,
-		width: number,
-		moveKey: string | null = null,
-		pointToLedger = false,
-	): string[] {
-		const theme = pancodeTheme();
-		const answered = this.states.filter((state) => state.answer.trim().length > 0).length;
-		const earlier = ledgerEntries(this).length;
-		// The count stands in for the legend's `[a]`, so it holds its key and outlasts
-		// the header, which the question under it already explains.
-		const count =
-			this.questions.length > 1 && answered > 0 ? `${answered} answered` : earlier > 0 ? `${earlier} earlier` : null;
-		const pointer = pointToLedger && earlier > 0 ? " [a]" : "";
-		const ledger = count === null ? null : `${count}${pointer}`;
-		const move = moveKey === null ? [] : [moveKey];
-		// Esc ends the turn and keeps what is recorded. A box too short for the ledger row says so here.
-		const kept = this.history.length + (this.questions.length > 1 ? answered : 0);
-		const escKeeps = kept > 0 && this.escapeAtRoot() ? kept : 0;
-		const keepsWhole = "kept if you cancel";
-		const keepsNamed = `answer${escKeeps === 1 ? "" : "s"} kept if you cancel${pointer}`;
-		const fits = (parts: string[]): boolean => visibleWidth(parts.join(SEP)) <= width;
-		const position = this.questions.length > 1 ? `Q${this.index + 1} of ${this.questions.length}` : null;
-		const shortPosition = this.questions.length > 1 ? [`Q${this.index + 1}/${this.questions.length}`] : [];
-		let parts: string[];
-		if (this.harnessInterview) {
-			parts = [this.harnessPosition(), ...move];
-			if (escKeeps > 0 && fits([...parts, keepsNamed])) parts.push(keepsNamed);
-		} else {
-			const full = [...(position === null ? [] : [position]), ...move, ...(ledger === null ? [] : [ledger])];
-			if (escKeeps > 0) full.push(keepsWhole);
-			// Narrowest, the count stands for the answers: `1 kept on cancel` still says what Esc keeps.
-			const keepsCounted = `${escKeeps} kept on cancel${pointer}`;
-			const narrow = [...shortPosition, ...move];
-			// A consequence cut after `kept on` would not say when (B06): with no room beside the position, it takes its own row.
-			if (escKeeps > 0 && !fits(full) && !fits([...narrow, keepsCounted]) && narrow.length > 0) {
-				const counted = `${escKeeps} ${keepsNamed}`;
-				const consequence = fits([counted]) ? counted : keepsCounted;
-				return [narrow.join(SEP), consequence].map((row) =>
-					fitRow(theme.style("positionCount", row, { bold: true }), width),
-				);
-			}
-			parts =
-				escKeeps > 0 && !fits(full)
-					? fits([...narrow, keepsNamed])
-						? [...narrow, keepsNamed]
-						: [...narrow, keepsCounted]
-					: full;
-			// What the question under the row already explains fits whole or gives way.
-			const optional = [
-				...(this.roundsAnswered > 0 ? [`Round ${this.roundsAnswered + 1}`] : []),
-				...(question.header ? [escapeTerminalControls(question.header)] : []),
-			];
-			for (const part of optional) if (fits([...parts, part])) parts.push(part);
-		}
-		if (parts.length === 0) return [];
-		return [fitRow(theme.style("positionCount", parts.join(SEP), { bold: true }), width)];
 	}
 
 	/** True when the key belonged to the question region rather than to a control. */
@@ -689,7 +435,7 @@ class AskUserOverlayView implements Component {
 	}
 
 	/** Whether the next Esc cancels the interview rather than closing a layer on it. */
-	private escapeAtRoot(): boolean {
+	escapeAtRoot(): boolean {
 		return this.escapeLayers().findIndex((layer) => layer) === this.escapeLayers().length - 1;
 	}
 
@@ -719,23 +465,12 @@ class AskUserOverlayView implements Component {
 		resolve?.(result);
 	}
 
-	private renderWaiting(width: number, maxRows: number): string[] {
-		const theme = pancodeTheme();
-		const lines = [
-			titleRow(theme, "Interview", width, {
-				meta: this.history.length > 0 ? `answer sent${SEP}waiting for the next question` : "waiting for the first question",
-			}),
-		];
-		const ledger = this.renderAnswerLedger(width, Math.max(1, maxRows - lines.length));
-		return [...lines, ...ledger].slice(0, maxRows);
-	}
-
 	/**
 	 * Rows the body may draw. The frame budgets the same number from the live
 	 * terminal, so the body never hands the frame more than it can draw and the
 	 * frame's "… N more rows" cut never fires on a decision.
 	 */
-	private maxInnerRows(): number {
+	maxInnerRows(): number {
 		const rows = this.deps.getTerminalRows();
 		if (!Number.isFinite(rows) || rows <= 0) return 40;
 		return Math.max(MIN_INNER_ROWS, Math.floor(rows) - ASK_USER_FRAME_AND_MARGIN_ROWS);
@@ -785,207 +520,7 @@ class AskUserOverlayView implements Component {
 		state.selectedBeforeText = new Set(state.selected);
 	}
 
-	/** What the field is for, read from the choices that will be recorded with it. */
-	private textCaption(question: AskUserQuestion, state: QuestionState): string {
-		if (!questionHasOptions(question)) return "Your answer";
-		const labels = selectedOptionLabels(question, state.selected);
-		return labels.length > 0 ? `Your answer, with ${labels.map((label) => `"${label}"`).join(", ")}` : OTHER_CAPTION;
-	}
-
-	/** The composed answer under the field, because Enter records more than the field holds. */
-	private textPreview(question: AskUserQuestion, state: QuestionState, width: number): string[] {
-		if (!questionHasOptions(question) || state.selected.size === 0) return [];
-		const typed = this.text?.getText().trim() ?? "";
-		const answer = answerText(question, state.selected, typed).replace(/\s*\n\s*/g, " ");
-		const theme = pancodeTheme();
-		return wrapLabeledValue(
-			`${theme.fg("annotation", "Records:")} `,
-			theme.fg("decisionExplanation", answer),
-			width,
-		).slice(0, 2);
-	}
-
-	/**
-	 * The row above the question: its header, and the round for a phased
-	 * interview. `Question 1/1` was a counter over a set of one, printed on every
-	 * confirmation; a round of several questions names them in the strip instead.
-	 */
-	private renderQuestionHeader(question: AskUserQuestion, width: number, stripNamesIt = false): string[] {
-		const theme = pancodeTheme();
-		const parts: string[] = [theme.fg("pendingAnswer", this.confirmation ? "Confirm" : "Panos asks you")];
-		// The strip above already carries the active question's name with the
-		// cursor on it; the header repeats it only when there is no strip.
-		if (question.header && !stripNamesIt) parts.push(screenTitle(theme, escapeTerminalControls(question.header)));
-		if (this.questions.length <= 1 && this.roundsAnswered > 0) {
-			parts.push(theme.fg("annotation", `Round ${this.roundsAnswered + 1}`));
-		}
-		if (this.currentState()?.answer.trim()) parts.push(theme.fg("menuDescription", "answered"));
-		return parts.length > 0 ? wrapTextWithAnsi(parts.join(dotSep(theme)), width) : [];
-	}
-
-	/**
-	 * The questions of this round, by name.
-	 *
-	 * Four fixed slots at 80 columns left three characters of each header
-	 * ("Con…", "Sam…"), which is the strip saying nothing. The names now flow on
-	 * one row and wrap to a second when they must; a question that has been
-	 * answered carries a check, the active one carries the cursor.
-	 */
-	/**
-	 * Where the operator is in the set: which question, how many are answered,
-	 * and the round only once there has been more than one, since `Round 1` on an
-	 * interview that never has a second says nothing. A lone question has no
-	 * position, so `Question 1 of 1` is not drawn.
-	 */
-	private positionWords(): string {
-		const total = this.questions.length;
-		const answered = this.states.filter((state) => Boolean(state?.answer.trim())).length;
-		const parts: string[] = [];
-		if (total > 1) {
-			parts.push(`Question ${this.index + 1} of ${total}`);
-			parts.push(answered === total ? "all answered" : `${answered} answered`);
-		}
-		if (this.roundsAnswered > 0) parts.push(`Round ${this.roundsAnswered + 1}`);
-		return parts.join(SEP);
-	}
-
-	private renderQuestionStrip(width: number, spacing = true): string[] {
-		const theme = pancodeTheme();
-		if (this.questions.length <= 1) return [];
-		const parts = this.questions.map((question, index) => {
-			const state = this.states[index];
-			const active = index === this.index;
-			const answered = Boolean(state?.answer.trim());
-			// Answered or still open, as a shape, so the strip reads without colour; the cursor marks the active one.
-			const mark = active
-				? ""
-				: answered
-					? `${theme.fg("success", GLYPH.ok)} `
-					: `${theme.fg("annotation", GLYPH.queued)} `;
-			const name = `Q${index + 1} ${compactTitle(question)}`;
-			const title = active
-				? `${theme.fg("selectedOption", GLYPH.cursor)} ${theme.style("selectedOption", name, { bold: true })}`
-				: theme.fg(answered ? "menuDescription" : "annotation", name);
-			return `${mark}${title}`;
-		});
-		const round = this.roundsAnswered > 0 ? [theme.fg("annotation", `Round ${this.roundsAnswered + 1}`)] : [];
-		const strip = wrapTextWithAnsi([...round, ...parts].join(dotSep(theme)), width).slice(0, 2);
-		return spacing ? [...strip, ""] : strip;
-	}
-
-	private renderControlLines(
-		width: number,
-		rowBudget: number,
-		otherPointer: string | null = null,
-		spacingRoom = rowBudget,
-	): string[] {
-		this.ensureControl();
-		const state = this.currentState();
-		const question = this.currentQuestion();
-		if (state?.mode === "text" && question) {
-			return [...(this.text?.render(width) ?? [""]), ...this.textPreview(question, state, width)];
-		}
-		return this.renderSelectControl(width, rowBudget, otherPointer, spacingRoom);
-	}
-
-	/**
-	 * What the interview has captured, folded to one row.
-	 *
-	 * The full ledger used to sit between the question and its options and grow
-	 * by the whole typed answer every round, so by the fourth question the
-	 * options were twenty rows below the sentence they answered. The ledger is
-	 * one dim row under the options until `a` opens it.
-	 */
-	private renderAnswerLedger(width: number, rowBudget: number, fit: BodyFit = FULL_FIT): string[] {
-		const theme = pancodeTheme();
-		const entries = ledgerEntries(this);
-		if (entries.length === 0) return [];
-		const count = `${entries.length} earlier answer${entries.length === 1 ? "" : "s"}`;
-		// The rail names the key that opens the ledger; the row carries the count.
-		if (!this.ledgerExpanded) {
-			// A body without headers counts answers on its position row.
-			if (!fit.headers) return [];
-			// Said before the key is pressed, because Esc ends the turn and an operator should not have to guess at the rest.
-			// A narrow box cut it to `kept if you canc…` (B06), so the count gives up words before the consequence does.
-			const n = entries.length;
-			const forms = this.escapeAtRoot()
-				? [`${count}${SEP}kept if you cancel`, `${n} answer${n === 1 ? "" : "s"} kept if you cancel`, `${n} kept on cancel`]
-				: [count];
-			const row = forms.find((form) => visibleWidth(form) <= width) ?? forms[forms.length - 1] ?? count;
-			return [...(fit.spacing ? [""] : []), fitRow(theme.fg("annotation", row), width)];
-		}
-		const rows: string[] = [];
-		for (const entry of entries) {
-			rows.push(
-				...wrapLabeledValue(
-					`${theme.fg("annotation", entry.label)} `,
-					theme.fg("decisionExplanation", entry.answer),
-					width,
-				),
-			);
-		}
-		// Earlier rounds are settled, so only this round's answers can still be changed.
-		const canGoBack = this.questions.length > 1 && entries.some((entry) => entry.label.startsWith("Q"));
-		// A body that has given up its header rows keeps the answers themselves rather than a heading over none.
-		const head =
-			fit.headers || rowBudget >= rows.length + 2
-				? [
-						"",
-						sectionRule(theme, width, "Answers", {
-							meta:
-								canGoBack && visibleWidth(`Answers ${count}${SEP}[${MOVE_KEY}] change one`) + 8 <= width
-									? `${count}${SEP}[${MOVE_KEY}] change one`
-									: count,
-						}),
-					]
-				: [];
-		const budget = Math.max(1, rowBudget - head.length);
-		if (rows.length <= budget) return [...head, ...rows];
-		const kept = rows.slice(0, Math.max(0, budget - 1));
-		return [
-			...head,
-			...kept,
-			fitRow(theme.fg("annotation", `${GLYPH.ellipsis} ${rows.length - kept.length} more on /decisions`), width),
-		];
-	}
-
-	private renderSelectControl(
-		width: number,
-		rowBudget: number,
-		otherPointer: string | null,
-		spacingRoom: number,
-	): string[] {
-		const question = this.currentQuestion();
-		const state = this.currentState();
-		const selectedItem = this.list?.getSelectedItem();
-		if (!question || !state || !selectedItem) return [""];
-		const items = optionItems(question, state.selected, state.inputValue !== state.customAnswer ? state.inputValue : "");
-		const focusedIndex = Math.max(
-			0,
-			items.findIndex((item) => item.value === selectedItem.value),
-		);
-		const layout = layoutOptionRows(items, focusedIndex, width, recommendedIndex(this, question), otherPointer);
-		const totalRows = layout.rows.reduce((sum, rows) => sum + rows.length, 0);
-		this.controlWindowed = totalRows > rowBudget;
-		if (totalRows + items.length <= Math.min(rowBudget, spacingRoom)) {
-			for (const rows of layout.rows) rows.push("");
-		}
-		if ((layout.rows[focusedIndex]?.length ?? 0) >= rowBudget) {
-			this.optionDetailRows = [
-				"",
-				...wrapTextWithAnsi(`Option details: ${selectedItem.label}`, width),
-				...wrapTextWithAnsi(selectedItem.description ?? "", width),
-			];
-			layout.rows[focusedIndex] = wrapTextWithAnsi(
-				`${GLYPH.cursor} ${selectedItem.label} (details above; PgUp/PgDn)`,
-				width,
-			);
-		}
-		const otherIndex = otherPointer !== null ? items.findIndex((item) => item.value === "other") : -1;
-		return windowOptionRows(layout, focusedIndex, rowBudget, width, otherIndex);
-	}
-
-	private ensureControl(): void {
+	ensureControl(): void {
 		const question = this.currentQuestion();
 		const state = this.currentState();
 		if (!question || !state) return;
@@ -1037,7 +572,7 @@ class AskUserOverlayView implements Component {
 		// A question with options keeps its typed text only: prefilling the recorded
 		// answer would type a chosen label into the field as if the operator had.
 		const initial = state.inputValue || state.customAnswer || (questionHasOptions(question) ? "" : state.answer);
-		const caption = this.textCaption(question, state);
+		const caption = textCaption(question, state);
 		if (this.deps.tui) {
 			const editor = new AnswerEditor(this.deps.tui);
 			editor.caption = caption;
