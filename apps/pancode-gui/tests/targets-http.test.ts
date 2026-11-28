@@ -59,12 +59,12 @@ test("targets HTTP: real CLI use/remove, typed follow-up reads, redaction and of
 		assert.deepEqual(routing.profiles, (cliProfiles as { profiles: unknown }).profiles);
 		assert.equal(routing.default, null);
 		assert.deepEqual(routing.bindings, [
-			{ agentId: "coder", profile: "local", target: "fixture-target", model: null, resolved: true },
+			{ agentId: "coder", profile: "local", connection: "fixture-target", model: null, resolved: true },
 		]);
 		const cliModels = await h.cli.run({ kind: "routing.models" }, cwd);
 		assert.ok(Array.isArray(cliModels));
 		assert.equal(routing.models.length, cliModels.length);
-		assert.ok(routing.models.every((model) => model.target === "fixture-target"));
+		assert.ok(routing.models.every((model) => model.connection === "fixture-target"));
 		for (const action of ["use", "remove"] as const) {
 			const key = crypto.randomUUID();
 			const admitted = await h.post(`${path}/connections/fixture-target/${action}`, {}, key);
@@ -98,7 +98,7 @@ test("targets HTTP: real CLI use/remove, typed follow-up reads, redaction and of
 			if (action === "use") assert.deepEqual(op.result.settings, settings);
 			// The fleet default crosses beside the named profiles, from the same `{ default, profiles }` listing.
 			const routed = await json(await h.request(`${path}/routing`), Routing);
-			assert.equal(routed.default?.target ?? null, action === "use" ? "fixture-target" : null);
+			assert.equal(routed.default?.connection ?? null, action === "use" ? "fixture-target" : null);
 		}
 		assert.equal((await h.request(`/api/workspaces/unknown/connections`)).status, 404);
 		assert.equal((await h.post(`${path}/connections/--help/use`)).status, 422);
