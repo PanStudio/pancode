@@ -7,11 +7,11 @@ export type {
 	AuthStatus,
 } from "./auth/index.js";
 export {
-	applyTargetCredentialPlan,
-	planTargetCredentialRemoval,
-	resolveAuthTarget,
-	resolveRuntimeAuthTarget,
-	targetRequiresAuth,
+	applyConnectionCredentialPlan,
+	connectionRequiresAuth,
+	planConnectionCredentialRemoval,
+	resolveAuthConnection,
+	resolveRuntimeAuthConnection,
 } from "./auth/index.js";
 export { prepareBackgroundModelMetadata } from "./background-model-metadata.js";
 export {

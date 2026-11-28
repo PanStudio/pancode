@@ -15,7 +15,7 @@ import chalk from "chalk";
 
 import type { PancodeSettings } from "../core/config.js";
 import { resolveFundingBinding } from "../core/funding-config.js";
-import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../domains/providers/auth/index.js";
+import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
 import { credentialsPresent } from "../domains/providers/credentials.js";
 import { connectionFundingEvidence, FUNDING_SIGNAL_LABELS } from "../domains/providers/funding-evidence.js";
@@ -26,7 +26,7 @@ import {
 	readTargetModelSnapshot,
 	recordProbedModelSnapshot,
 	recordTargetModelSnapshot,
-	resolveRuntimeAuthTarget,
+	resolveRuntimeAuthConnection,
 	runtimeListsModelsLive,
 	unverifiedModelListNote,
 } from "../domains/providers/index.js";
@@ -151,16 +151,16 @@ async function buildProbeContext(runtime?: RuntimeDescriptor, target?: Connectio
 	};
 	if (!runtime || !target) return probeCtx;
 	const auth = openAuthStorage();
-	const authTarget = resolveAuthTarget(target, runtime);
+	const authConnection = resolveAuthConnection(target, runtime);
 	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-	if (auth.statusForConnection(authTarget, { includeFallback: false }).refused) {
+	if (auth.statusForConnection(authConnection, { includeFallback: false }).refused) {
 		probeCtx.credentialsPresent = new Set();
 		probeCtx.credentialRefused = true;
 		return probeCtx;
 	}
-	if (!targetRequiresAuth(target, runtime)) return probeCtx;
+	if (!connectionRequiresAuth(target, runtime)) return probeCtx;
 	try {
-		const resolution = await auth.resolveForConnection(authTarget, {
+		const resolution = await auth.resolveForConnection(authConnection, {
 			includeFallback: false,
 		});
 		if (resolution.apiKey) probeCtx.authToken = resolution.apiKey;
@@ -599,7 +599,7 @@ export function applyContextTier(descriptor: ConnectionDescriptor, tier: Copilot
 
 export function describeAuthStatus(runtime: RuntimeDescriptor, target?: ConnectionDescriptor): string {
 	const status = openAuthStorage().statusForConnection(
-		target ? resolveAuthTarget(target, runtime) : resolveRuntimeAuthTarget(runtime),
+		target ? resolveAuthConnection(target, runtime) : resolveRuntimeAuthConnection(runtime),
 		{ includeFallback: false },
 	);
 	// This describes a credential, not a network state. It is printed before the

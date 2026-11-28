@@ -28,7 +28,7 @@ import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
-import { openAuthStorage, resolveAuthTarget } from "../domains/providers/auth/index.js";
+import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { isOrchestratorEligibleRuntime, recordTargetCheck } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
@@ -434,7 +434,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		}
 
 		const appKey = answers.storeKeyForApp && answers.apiKeyEnv ? process.env[answers.apiKeyEnv] : undefined;
-		const appTarget = resolveAuthTarget(descriptor, runtime);
+		const appTarget = resolveAuthConnection(descriptor, runtime);
 		if (appKey && appTarget.targetEnvVar) {
 			const auth = openAuthStorage();
 			// The copy is the variable's own entry, never the runtime's slot that other targets and `auth login` share.

@@ -4,10 +4,10 @@ import type { PancodeSettings } from "../core/config.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import {
 	type ConnectionStatus,
+	connectionRequiresAuth,
 	getRuntimeRegistry,
 	type ProvidersContract,
 	resolveProviderReference,
-	targetRequiresAuth,
 } from "../domains/providers/index.js";
 import type { OAuthSelectPrompt } from "../engine/oauth.js";
 import type { OverlayHandle, TUI } from "../engine/tui.js";
@@ -115,7 +115,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 		}
 		const target = resolved.target;
 		const runtime = resolved.runtime;
-		const authTarget = resolved.authTarget;
+		const authConnection = resolved.authConnection;
 		const targetId = target.id;
 		const runtimeId = runtime.id;
 		await new Promise<void>((resolveAuthFlow) => {
@@ -174,8 +174,8 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				deps.requestRender();
 				const apiKey = (await dialog.controller.prompt("API key")).trim();
 				if (apiKey.length === 0) throw new Error("empty API key");
-				deps.providers.auth.setApiKey(authTarget.providerId, apiKey);
-				assertCredentialStored(deps.providers.auth, authTarget.providerId);
+				deps.providers.auth.setApiKey(authConnection.providerId, apiKey);
+				assertCredentialStored(deps.providers.auth, authConnection.providerId);
 				authDialogDismiss = null;
 				await probeConnection();
 			};
@@ -227,7 +227,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				}
 			};
 
-			const requiresManagedAuth = targetRequiresAuth(target, runtime);
+			const requiresManagedAuth = connectionRequiresAuth(target, runtime);
 			const authStatus = deps.providers.auth.statusForConnection(target, runtime);
 			// Only a key PanCode stored can be replaced from here; an environment or per-target key lives elsewhere.
 			const storedKey = requiresManagedAuth && runtime.auth === "api-key" && authStatus.source === "stored-api-key";
@@ -278,7 +278,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 			void (async () => {
 				let manualCodeTimer: NodeJS.Timeout | null = null;
 				try {
-					await deps.providers.auth.login(authTarget.providerId, {
+					await deps.providers.auth.login(authConnection.providerId, {
 						onAuth: ({ url, instructions }) => {
 							dialog.controller.setLines(
 								[
@@ -314,7 +314,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 							dialog.controller.appendLine(message);
 						},
 					});
-					assertCredentialStored(deps.providers.auth, authTarget.providerId);
+					assertCredentialStored(deps.providers.auth, authConnection.providerId);
 					authDialogDismiss = null;
 					await probeConnection();
 				} catch (error) {
