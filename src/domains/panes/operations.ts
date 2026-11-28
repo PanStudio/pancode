@@ -310,7 +310,7 @@ export interface PanesOperations {
 	 *
 	 * `send` has exactly two forms and never both at once. `text` is a prompt.
 	 * For a PanCode peer it goes through that peer's own inbox onto its turn
-	 * queue (src/domains/mux/peer-inbox.ts) and never into its terminal. For
+	 * queue (src/domains/panes/peer-inbox.ts) and never into its terminal. For
 	 * any other peer it goes through the pane host's agent admission, which
 	 * refuses a blocked agent; a refusal there is final. `interrupt` presses
 	 * esc or ctrl+c, the only keys PanCode presses on its own, because neither can

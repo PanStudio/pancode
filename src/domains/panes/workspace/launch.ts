@@ -11,7 +11,7 @@
  * detection ladder, so there is one pane code path, not two.
  *
  * Three ownership rules. The host is PanCode's own, one per project and PanCode state directory
- * and named for it, laid out by the platform (src/domains/mux/workspace/
+ * and named for it, laid out by the platform (src/domains/panes/workspace/
  * platform.ts) so the operator's own herdr, its sessions and its socket are
  * never listed, touched or stopped. The host always runs PanCode's vendored herdr
  * pin, never a copy on PATH. And the host outlives the launcher only while it
@@ -78,7 +78,7 @@ const SERVER_STOP_TIMEOUT_MS = 5_000;
 const SERVER_POLL_MS = 100;
 /** A startup ping before the socket listens fails at connect, so a short gap costs little and finds it sooner. */
 const SERVER_START_POLL_MS = 15;
-/** The agent name PanCode reports for its own pane (src/domains/mux/contract.ts). */
+/** The agent name PanCode reports for its own pane (src/domains/panes/contract.ts). */
 const PANCODE_AGENT = "pancode";
 const WORKSPACE_TOKEN = "pancode_workspace";
 /** `<pid>:<birth token>` of the launcher whose terminal shows this PanCode. */
@@ -105,7 +105,7 @@ export interface WorkspaceLaunchOptions {
 	pancodeArgv: ReadonlyArray<string>;
 	/**
 	 * What the PanCode in the pane needs from this launch's environment
-	 * (src/domains/mux/child-env.ts). The server may be an earlier launch's, so
+	 * (src/domains/panes/child-env.ts). The server may be an earlier launch's, so
 	 * its own environment says nothing about this one.
 	 */
 	pancodeEnv?: Readonly<Record<string, string>>;

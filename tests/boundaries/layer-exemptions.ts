@@ -65,7 +65,7 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/middleware -> src/domains/context", 1],
 		["src/domains/middleware -> src/domains/resources", 1],
 		["src/domains/middleware -> src/domains/session", 1],
-		["src/domains/mux -> src/domains/providers", 1],
+		["src/domains/panes -> src/domains/providers", 1],
 		["src/domains/plugins -> src/domains/extensions", 5],
 		["src/domains/prompts -> src/domains/agents", 2],
 		["src/domains/prompts -> src/domains/context", 1],
