@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { peekHarnessProfile } from "../../core/harness-profile.js";
 import { listPlaybooks } from "../../domains/agents/playbook.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
-import { PANES_PRESETS } from "../../domains/mux/operations.js";
+import { PANES_PRESETS } from "../../domains/panes/operations.js";
 import { thinkingLevelDisplayWord } from "../../domains/providers/index.js";
 import type { FileReferenceCompletionSource } from "../file-reference-completion.js";
 import { createFileReferenceCompletionSource } from "../file-reference-completion.js";

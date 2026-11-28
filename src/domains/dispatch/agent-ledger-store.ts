@@ -46,7 +46,6 @@ export const MAX_AGENT_LEDGER_POSTS_PER_RUN = 20;
 
 export interface AgentLedgerRunContribution {
 	posted: number;
-	refused: number;
 }
 
 export interface AgentLedgerRecord {
@@ -66,7 +65,6 @@ interface AgentLedgerStoreFile {
 /** Attribution the orchestrator stamps from its own admission record. */
 export interface AgentLedgerAttribution {
 	runId: string;
-	assignmentId: string;
 	agentId: string;
 	nodeId: string;
 	flowRestrictions?: FlowRestrictionSet;
@@ -144,7 +142,7 @@ function orderedWrite<T>(write: () => T): Promise<T> {
 }
 
 function contributionFor(record: AgentLedgerRecord, runId: string): AgentLedgerRunContribution {
-	return record.perRun[runId] ?? { posted: 0, refused: 0 };
+	return record.perRun[runId] ?? { posted: 0 };
 }
 
 /** Open one ledger for one multi-worker dispatch unit. Idempotent by id. */
@@ -209,7 +207,7 @@ export function renderAgentLedgerBoard(
 /**
  * Append one worker post under the orchestrator's own attribution. This is the
  * authoritative admission: the worker enforces the same bounds locally so a
- * model gets a synchronous refusal, but only what lands here is counted.
+ * refusal it can know costs no round trip, but only what lands here is counted.
  */
 export async function appendAgentLedgerEntry(
 	id: string,
@@ -235,10 +233,6 @@ export async function appendAgentLedgerEntry(
 		}
 
 		const refuse = (refusal: AgentLedgerAppendRefusal, reason: string): void => {
-			const current = contributionFor(record, attribution.runId);
-			record.perRun[attribution.runId] = { posted: current.posted, refused: current.refused + 1 };
-			ledgers[index] = record;
-			writeStore(ledgers);
 			result = { ok: false, refusal, reason };
 		};
 
@@ -289,7 +283,6 @@ export async function appendAgentLedgerEntry(
 			sequence,
 			at: new Date().toISOString(),
 			runId: attribution.runId,
-			assignmentId: attribution.assignmentId,
 			agentId: attribution.agentId,
 			nodeId: attribution.nodeId,
 			body: parsed.body,
@@ -299,7 +292,7 @@ export async function appendAgentLedgerEntry(
 		};
 		record.sequence = sequence;
 		record.entries.push(entry);
-		record.perRun[attribution.runId] = { posted: current.posted + 1, refused: current.refused };
+		record.perRun[attribution.runId] = { posted: current.posted + 1 };
 		ledgers[index] = record;
 		writeStore(ledgers);
 		result = { ok: true, entry };

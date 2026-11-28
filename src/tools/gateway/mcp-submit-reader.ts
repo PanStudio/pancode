@@ -9,17 +9,13 @@
 
 import { neutralizeFraming } from "../../core/reminder-framing.js";
 import { mcpToolName } from "../../core/tool-names.js";
+import type { McpResourceCandidate, McpSubmitAnswer, McpSubmitReader } from "../../domains/hub/submit-expansion.js";
 import {
 	isMcpAppResource,
 	type McpContentBlock,
 	type McpResourceContents,
 	resourceLinkLine,
 } from "../../domains/mcp/index.js";
-import type {
-	McpResourceCandidate,
-	McpSubmitAnswer,
-	McpSubmitReader,
-} from "../../domains/resources/submit-expansion.js";
 import { parseCommandArgs } from "../../engine/prompt-templates.js";
 import type { ImageContent } from "../../engine/types.js";
 import { prepareBoundedImage } from "../file-references.js";

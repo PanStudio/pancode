@@ -11,9 +11,10 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
-import { lstat, mkdir, rm } from "node:fs/promises";
+import { lstat, rm } from "node:fs/promises";
 import path from "node:path";
 import type { StoreBackend } from "@pancode/store";
+import { makeDirectory } from "../../core/make-directory.js";
 import {
 	isRecordsTag,
 	STORE_REPLACES_ARG,
@@ -253,7 +254,7 @@ export async function prepareStoreReferences(input: {
 			if (!(await backend.tagExists(reference.tag))) return `${named}: ${missingTag(reference.tag)}`;
 			if (reference.access === "write") {
 				const temp = temporaryPath(input.cwd, reference.tag, reference.blob);
-				if (storeBackendKind() === "shared") await mkdir(path.dirname(temp), { recursive: true });
+				if (storeBackendKind() === "shared") await makeDirectory(path.dirname(temp));
 				writes.push({ argument: reference.argument, tag: reference.tag, blob: reference.blob, temp });
 				args[reference.argument] = temp;
 				continue;

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import { claudeSdkNpmCommand } from "./claude-sdk-install.js";
@@ -94,7 +95,7 @@ export async function installBrowserComponent(options: BrowserInstallOptions = {
 		throw new BrowserComponentUnavailableError("this process reads the operator's components");
 	const target = componentInstallDir(COMPONENT_ID, PLAYWRIGHT_CORE_VERSION);
 	pancodeDataDir();
-	mkdirSync(dirname(target), { recursive: true });
+	makeDirectorySync(dirname(target));
 	return withStateFileLock(
 		target,
 		async () => {

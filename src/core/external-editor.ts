@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeDirectorySync } from "./make-directory.js";
 import { shellQuote } from "./shell-quote.js";
 
 type ExternalEditorProbe = (candidates: ReadonlyArray<string>) => string | null;
@@ -61,7 +62,7 @@ export function editTextExternally(
 	directory?: string,
 ): ExternalEditResult {
 	if (!command) return { ok: false, error: "no external editor configured; set VISUAL or EDITOR" };
-	if (directory !== undefined) mkdirSync(directory, { recursive: true, mode: 0o700 });
+	if (directory !== undefined) makeDirectorySync(directory, 0o700);
 	const tmpFile = join(directory ?? tmpdir(), `pancode-editor-${process.pid}-${randomUUID()}${extension}`);
 	try {
 		writeFileSync(tmpFile, initialText, { encoding: "utf8", mode: 0o600, flag: "wx" });

@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ensureProjectIgnore, pancodeProjectRoot } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -85,7 +86,7 @@ export function writeProposalFile(
 ): string {
 	const dir = proposalsDir(cwd);
 	ensureProjectIgnore(cwd);
-	mkdirSync(dir, { recursive: true });
+	makeDirectorySync(dir);
 	const proposalPath = join(dir, `PANCODE-${timestampForPath(now)}-${randomUUID()}.md`);
 	writeFileSync(proposalPath, content, { encoding: "utf8", flag: "wx" });
 	// Proposal provenance belongs to the candidate, never to the untouched handbook.

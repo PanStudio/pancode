@@ -17,7 +17,7 @@ import {
 	resolveExtensionKeys,
 } from "../../domains/extensions/services/keys.js";
 import { createExtensionPaneHost, type ExtensionPaneHost } from "../../domains/extensions/services/pane.js";
-import type { MuxContract } from "../../domains/mux/contract.js";
+import type { MuxContract } from "../../domains/panes/contract.js";
 import { type Keybinding, type KeyId, matchesKey } from "../../engine/tui.js";
 import { createDockKeyGate } from "../../lib/panes/dock-keys.js";
 import type { PancodeKeybindingManager } from "../keybinding-manager.js";

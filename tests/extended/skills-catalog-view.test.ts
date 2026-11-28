@@ -3,10 +3,10 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SKILL_SUGGESTION_ANCHOR } from "../../src/core/skill-activation.js";
-import { buildSkillCatalogView, type SkillCatalogPack } from "../../src/domains/resources/skills/catalog-view.js";
-import { lexicalMatches } from "../../src/domains/resources/skills/lexical-match.js";
-import type { Skill } from "../../src/domains/resources/skills/loader.js";
-import type { MarketplaceSkill } from "../../src/domains/resources/skills/marketplace.js";
+import { buildSkillCatalogView, type SkillCatalogPack } from "../../src/domains/hub/skills/catalog-view.js";
+import { lexicalMatches } from "../../src/domains/hub/skills/lexical-match.js";
+import type { Skill } from "../../src/domains/hub/skills/loader.js";
+import type { MarketplaceSkill } from "../../src/domains/hub/skills/marketplace.js";
 
 /**
  * The skills listing: byte identity for the default view, the query filter, and

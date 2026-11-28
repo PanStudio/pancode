@@ -16,16 +16,16 @@
  */
 
 import { onPresentationTierChange } from "../../core/presentation-tier.js";
-import type { applyHubImport, planHubImport } from "../../domains/interop/index.js";
-import type { PluginScope } from "../../domains/plugins/types.js";
 import type {
 	HubCategory,
 	HubCopyInspection,
 	HubInventory,
 	HubInventoryOptions,
 	HubOperation,
-} from "../../domains/resources/index.js";
-import { type HubPairs, inspectHubCopy, readHubInventory, readHubPairs } from "../../domains/resources/index.js";
+} from "../../domains/hub/index.js";
+import { type HubPairs, inspectHubCopy, readHubInventory, readHubPairs } from "../../domains/hub/index.js";
+import type { applyHubImport, planHubImport } from "../../domains/interop/index.js";
+import type { PluginScope } from "../../domains/plugins/types.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import type { NoticeLevel } from "../command-output.js";
 import { GLYPH } from "../theme/index.js";

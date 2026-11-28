@@ -99,7 +99,7 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 		// the mux domain sends as a guest exists in all three, including the read,
 		// send-keys and wait methods the panes tool uses. The two methods that are
 		// not universal are already gated at runtime by protocol number in
-		// `src/domains/mux/protocol.ts`, whose own floor is 17, so an operator's
+		// `src/domains/panes/protocol.ts`, whose own floor is 17, so an operator's
 		// 0.7.5 takes the documented fallback rather than failing. 0.7.5 is the
 		// oldest release actually checked, not the oldest that might work.
 		minimumVersion: "0.7.5",

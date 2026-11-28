@@ -49,7 +49,7 @@
 .report-dialog__chip {
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
-	padding: 2px var(--space-2);
+	padding: var(--space-1) var(--space-2);
 	font-size: var(--text-meta);
 }
 .report-dialog__chip[aria-pressed="false"] {

@@ -8,9 +8,9 @@ import { describe, it } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import { runHubCommand } from "../../src/cli/hub.js";
+import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { loadSkills, skillCatalogValidity } from "../../src/domains/hub/skills/loader.js";
 import { listInstalledPlugins, readPluginManifest } from "../../src/domains/plugins/index.js";
-import { validateHubPack } from "../../src/domains/resources/hub-validation.js";
-import { loadSkills, skillCatalogValidity } from "../../src/domains/resources/skills/loader.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
@@ -108,7 +108,7 @@ describe("The hub pack authoring templates", () => {
 					},
 				}),
 			);
-			// Missing required description; a plugin recipe may not declare an audience
+			// Missing required description, invalid audience
 			writeFileSync(
 				join(pkgDir, "agents", "bad-agent.md"),
 				"---\nversion: 1\nname: bad-agent\naudience: invalid-audience\n---\nPersona body without required fields.\n",
@@ -257,6 +257,7 @@ tools:
   required: [read]
   optional: []
 skills: [external-unsupported-skill]
+audience: custom
 category: science
 capabilityClass: read-only
 latencyClass: balanced
@@ -542,6 +543,7 @@ tools:
   required: [read, context]
   optional: []
 skills: [schema-validator]
+audience: custom
 category: science
 capabilityClass: read-only
 latencyClass: balanced

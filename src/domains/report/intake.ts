@@ -10,9 +10,10 @@
  *
  * The index may be kept in a private git repository; the bundle bytes never are, so deleting a file deletes the bundle.
  */
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { type BundleContent, type ConsentScope, verifyReceivedBundle } from "./bundle.js";
 import { REPORT_ID } from "./draft.js";
@@ -63,7 +64,7 @@ function lines(path: string): string[] {
 
 /** The store's directories at 0700, with bundles/ ignored by git whatever repository the store sits in. */
 function ensureIntakeStore(store: string): void {
-	mkdirSync(join(store, "bundles"), { recursive: true, mode: 0o700 });
+	makeDirectorySync(join(store, "bundles"), 0o700);
 	// A bundles/ made before the store existed keeps its mode; the bytes in it are private whoever made it.
 	chmodSync(join(store, "bundles"), 0o700);
 	const ignore = join(store, "bundles", ".gitignore");

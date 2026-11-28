@@ -17,18 +17,18 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { stringify } from "yaml";
 import { buildRegistryRow, type RegistryRow } from "../../scripts/pin-hub-remote.js";
 import { pancodeConfigPath } from "../../src/core/xdg.js";
+import { applyHubAction, type HubOperation, planHubAction } from "../../src/domains/hub/hub-actions.js";
+import type { DefaultPackOutput } from "../../src/domains/hub/hub-defaults.js";
+import { listInstalledHubPacks } from "../../src/domains/hub/hub-packs.js";
+import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
 import { parseHubIndexRows } from "../../src/domains/plugins/catalog.js";
-import { applyHubAction, type HubOperation, planHubAction } from "../../src/domains/resources/hub-actions.js";
-import type { DefaultPackOutput } from "../../src/domains/resources/hub-defaults.js";
-import { listInstalledHubPacks } from "../../src/domains/resources/hub-packs.js";
-import { validateHubPack } from "../../src/domains/resources/hub-validation.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const REF = "extension:demo";
 const savedRoot = process.env.PANCODE_PACKAGE_ROOT;
 let pkg: string;
 let scratch: IsolatedPancodeEnv;
-let defaults: typeof import("../../src/domains/resources/hub-defaults.js");
+let defaults: typeof import("../../src/domains/hub/hub-defaults.js");
 
 /** Writes the demo pack at `version` and a bundled index whose one row marks it default. */
 function publish(version: string, options: { net?: boolean; row?: Partial<RegistryRow> } = {}): void {
@@ -112,7 +112,7 @@ describe("default first-party packs", () => {
 		process.env.PANCODE_PACKAGE_ROOT = pkg;
 		const packageRoot = await import("../../src/core/package-root.js");
 		strictEqual(packageRoot.resolvePackageRoot(), pkg, "another import resolved the package root first");
-		defaults = await import("../../src/domains/resources/hub-defaults.js");
+		defaults = await import("../../src/domains/hub/hub-defaults.js");
 	});
 
 	after(() => {

@@ -21,7 +21,7 @@ export async function harnessRecipeWriteNote(filePath: string, workspaceRoot = p
 	}
 	try {
 		const { formatHarnessIssues, validateHarnessAt } = await import("../domains/agents/harness-validate.js");
-		const { loadSkills } = await import("../domains/resources/skills/loader.js");
+		const { loadSkills } = await import("../domains/hub/skills/loader.js");
 		const id = path.basename(filePath, ".md");
 		const file = relative.split(path.sep).join("/");
 		const issues = validateHarnessAt(workspaceRoot, { loadSkills, recipeFile: filePath }).filter(

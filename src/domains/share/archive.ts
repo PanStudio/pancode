@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import {
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	type Stats,
-	statSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, type Stats, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
@@ -20,6 +10,7 @@ import { type PancodeSettings, readSettings, settingsPath, updateSettings } from
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
 import {
@@ -664,7 +655,7 @@ function withStagedExtensionPackage<T>(
 	const stagingParent = mkdtempSync(path.join(tmpdir(), "pancode-share-extension-"));
 	const root = path.join(stagingParent, input.id);
 	try {
-		mkdirSync(root, { recursive: true });
+		makeDirectorySync(root);
 		for (const file of input.files) safeResourceWrite(path.join(root, file.relativePath), file.buffer);
 		return fn(root);
 	} finally {

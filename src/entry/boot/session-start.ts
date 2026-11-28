@@ -96,9 +96,9 @@ export async function startBootSession(input: BootSessionInput) {
 	cells.sessionOriginForDispatch = () => session?.current() ?? null;
 	const prompts = result.getContract("prompts");
 	const agents = result.getContract("agents");
-	const resources = result.getContract("resources");
+	const resources = result.getContract("hub");
 	const extensions = result.getContract("extensions");
-	const mux = result.getContract("mux");
+	const mux = result.getContract("panes");
 	const contextDomain = result.getContract("context");
 	const interop = result.getContract("interop");
 	const initialNotices = interactive

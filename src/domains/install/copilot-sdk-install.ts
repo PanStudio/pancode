@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import { claudeSdkNpmCommand, resolvePackageInPrefix } from "./claude-sdk-install.js";
@@ -71,7 +72,7 @@ export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, 
 	options.signal?.throwIfAborted();
 	const target = copilotSdkComponentDir();
 	pancodeDataDir();
-	mkdirSync(dirname(target), { recursive: true });
+	makeDirectorySync(dirname(target));
 	return withStateFileLock(
 		target,
 		async () => {

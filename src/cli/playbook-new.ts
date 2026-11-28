@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
@@ -54,7 +55,7 @@ export function runPlaybookNew(argv: ReadonlyArray<string>): number {
 	const destination = join(pancodeProjectRoot(process.cwd(), "playbooks"), ".pancode", "playbooks", `${name}.md`);
 	if (existsSync(destination)) return usage(`destination already exists: ${destination}`, "io");
 	const source = join(resolvePackageRoot(), "src", "domains", "agents", "playbooks", `${builtin}.md`);
-	mkdirSync(dirname(destination), { recursive: true });
+	makeDirectorySync(dirname(destination));
 	const sourceText = readFileSync(source, "utf8");
 	const renamed = sourceText.replace(/^name:\s*[^\n]+$/mu, `name: ${name}`);
 	writeFileSync(destination, renamed, { flag: "wx" });

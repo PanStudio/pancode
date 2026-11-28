@@ -7,7 +7,6 @@ import {
 	existsSync,
 	fstatSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readdirSync,
 	readSync,
@@ -19,6 +18,7 @@ import {
 } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
+import { makeDirectorySync } from "./make-directory.js";
 import { canonicalizePath } from "./path-canonical.js";
 import { relativePathEscapes } from "./path-containment.js";
 import { ensureProjectIgnore } from "./project-root.js";
@@ -220,7 +220,7 @@ export function createRunRecord(workspaceRoot: string, runId: string = newRunId(
 	const dir = path.join(runRecordsDir(workspaceRoot), runId);
 	if (existsSync(dir)) throw new Error(`run record already exists: ${dir}`);
 	ensureProjectIgnore(workspaceRoot);
-	mkdirSync(dir, { recursive: true });
+	makeDirectorySync(dir);
 	const realDir = path.resolve(realpathSync(dir));
 	const stat = lstatSync(dir);
 	if (realDir !== path.join(landing.landed, runId) || !stat.isDirectory()) {

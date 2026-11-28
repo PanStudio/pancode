@@ -9,7 +9,7 @@ import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { routingChangeNotices } from "../../core/session-routing.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
-import { expandSubmitText } from "../../domains/resources/submit-expansion.js";
+import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
 import { probeWorkspaceAsync } from "../../domains/session/workspace/index.js";

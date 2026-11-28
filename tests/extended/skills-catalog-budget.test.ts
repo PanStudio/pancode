@@ -10,15 +10,15 @@ import {
 	withModelSkillActivation,
 } from "../../src/core/skill-activation.js";
 import { pancodeConfigDir as configDir } from "../../src/core/xdg.js";
+import { buildSkillCatalogView } from "../../src/domains/hub/skills/catalog-view.js";
+import { lexicalMatches } from "../../src/domains/hub/skills/lexical-match.js";
+import { loadSkills, type Skill } from "../../src/domains/hub/skills/loader.js";
+import { checkSkillDrift, checkSkillDriftBatch } from "../../src/domains/hub/skills/provenance-pin.js";
 import type { CapabilityMatch } from "../../src/domains/middleware/capability-gate.js";
 import { createSkillsReminderRegistration } from "../../src/domains/middleware/skills-reminder.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import { PLUGIN_SCHEMA } from "../../src/domains/plugins/discovery.js";
 import { clearPluginSnapshots, pluginContentDigest } from "../../src/domains/plugins/index.js";
-import { buildSkillCatalogView } from "../../src/domains/resources/skills/catalog-view.js";
-import { lexicalMatches } from "../../src/domains/resources/skills/lexical-match.js";
-import { loadSkills, type Skill } from "../../src/domains/resources/skills/loader.js";
-import { checkSkillDrift, checkSkillDriftBatch } from "../../src/domains/resources/skills/provenance-pin.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { OBSERVE_SELF_CAPS } from "../../src/tools/observation.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";

@@ -126,7 +126,7 @@ export interface ExecutionSchedulerAdapter {
 		 * plan has two or more agent steps. The adapter threads it onto the
 		 * request it builds; the scheduler owns the ledger's lifetime.
 		 */
-		ledger?: { id: string; sequence: number },
+		ledger?: { id: string },
 		/** Aborted when the plan stops, including while nested work is launching. */
 		signal?: AbortSignal,
 	): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }>;
@@ -254,11 +254,11 @@ function schedulableAgentSteps(
 async function openPlanLedger(
 	plan: ExecutionPlan,
 	agentSteps: ReadonlyArray<ExecutionPlanAgentStep>,
-): Promise<{ id: string; sequence: number } | undefined> {
+): Promise<{ id: string } | undefined> {
 	if (!hasConcurrentAgentSteps(plan, agentSteps)) return undefined;
 	const id = `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`;
 	await openAgentLedger(id);
-	return { id, sequence: 0 };
+	return { id };
 }
 
 export async function executePlan(
@@ -395,7 +395,7 @@ export async function executePlan(
 		return halt;
 	};
 
-	let ledger: { id: string; sequence: number } | undefined;
+	let ledger: { id: string } | undefined;
 	let outcome: ExecutionPlanResult | undefined;
 	let primaryError: unknown;
 	let failed = false;

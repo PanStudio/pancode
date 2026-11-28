@@ -387,7 +387,7 @@ function privatePaneHosts(stateDir: string): string[] {
 
 /** Ask a private host to stop and wait for its socket to go quiet. True when it is gone. */
 async function stopPaneHost(socketPath: string): Promise<boolean> {
-	const { createMuxClient } = await import("../domains/mux/index.js");
+	const { createMuxClient } = await import("../domains/panes/index.js");
 	const answers = async (): Promise<boolean> => {
 		const client = createMuxClient({ socketPath, connectTimeoutMs: 500, requestTimeoutMs: 500 });
 		try {
