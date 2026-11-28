@@ -349,6 +349,33 @@ test("reasoning a target's history dropped replays as streamed and not kept, wit
 	doesNotMatch(screen(redacted), /Reasoning redacted|Thinking · \/view/u);
 });
 
+test("auth dialog strips terminal escape sequences and control characters from sign-in URLs and user codes (C377)", async () => {
+	const { dockTop } = await import("../../src/interactive/dock.js");
+	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
+	const stubTui = {
+		terminal: { columns: 100, rows: 30, write() {} },
+		requestRender() {},
+		showOverlay: () => ({ hide() {}, setHidden() {}, isHidden: () => false }),
+	} as never;
+	const dialog = openAuthDialog(stubTui, "Connect codex", () => {});
+	try {
+		dialog.controller.setLines([
+			"Open: https://auth.example.com/device\x1b]52;c;AAAA\x07\x07?step=1",
+			"Enter code: ABCD\x1b[2J-1234\x07\x9b31m",
+			"\x1b]0;pwned\x07Complete sign-in\r\nfake",
+		]);
+		const raw = (dockTop(stubTui)?.frame.render(96) ?? []).join("\n");
+		doesNotMatch(raw, /\]52;|\]0;|\[2J/u);
+		ok(!raw.includes("\x07") && !raw.includes("\x9b") && !raw.includes("\r"));
+		const plain = stripTerminalSequences(raw);
+		match(plain, /https:\/\/auth\.example\.com\/device\?step=1/u);
+		match(plain, /ABCD-1234/u);
+		doesNotMatch(plain, /pwned/u);
+	} finally {
+		dialog.handle.hide();
+	}
+});
+
 test("a reply the provider sent only as a summary reads as the answer, with the summary noted on the reasoning rail", () => {
 	const panel = createChatPanel();
 	panel.appendUser("question");

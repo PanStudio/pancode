@@ -5,6 +5,7 @@ import {
 	Input,
 	matchesKey,
 	type OverlayHandle,
+	stripTerminalSequences,
 	type TUI,
 	truncateToWidth,
 	visibleWidth,
@@ -28,8 +29,26 @@ export interface AuthDialogHandle {
 	};
 }
 
+const C1_CSI = /\u009B[0-?]*[ -/]*[@-~]/gu;
+const CONTROL_CHARS = /\p{Cc}/gu;
+
+/** Strip terminal escape sequences and C0/C1/DEL control characters from untrusted auth strings. */
+export function sanitizeAuthText(value: string): string {
+	return stripTerminalSequences(value.replace(C1_CSI, "")).replace(CONTROL_CHARS, "");
+}
+
+/** Normalize an untrusted auth URL as http(s) when valid, with terminal control characters stripped. */
+export function sanitizeAuthUrl(value: string): string {
+	const cleaned = sanitizeAuthText(value);
+	if (URL.canParse(cleaned)) {
+		const parsed = new URL(cleaned);
+		if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
+	}
+	return cleaned;
+}
+
 function normalizeAuthLine(line: string): string {
-	return line.replace(/\.\.\./g, GLYPH.ellipsis);
+	return sanitizeAuthText(line).replace(/\.\.\./g, GLYPH.ellipsis);
 }
 
 /** `* 1. label` is a choice row; the star marks the one the flow proposes. */

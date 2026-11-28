@@ -13,7 +13,7 @@ import type { OAuthSelectPrompt } from "../engine/oauth.js";
 import type { OverlayHandle, TUI } from "../engine/tui.js";
 import { maybeOpenExternalUrl } from "./open-external-url.js";
 import type { OverlayState } from "./overlay-key-routing.js";
-import { type AuthDialogHandle, openAuthDialog } from "./overlays/auth-dialog.js";
+import { type AuthDialogHandle, openAuthDialog, sanitizeAuthText, sanitizeAuthUrl } from "./overlays/auth-dialog.js";
 
 type AuthProviders = Pick<ProvidersContract, "getRuntime" | "probeConnection"> &
 	Partial<Pick<ProvidersContract, "list">> & {
@@ -280,22 +280,22 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				try {
 					await deps.providers.auth.login(authConnection.providerId, {
 						onAuth: ({ url, instructions }) => {
+							const safeUrl = sanitizeAuthUrl(url);
+							const safeInstructions = instructions ? sanitizeAuthText(instructions) : undefined;
 							dialog.controller.setLines(
 								[
-									`Open: ${url}`,
-									instructions ?? "Complete sign-in in your browser.",
+									`Open: ${safeUrl}`,
+									safeInstructions || "Complete sign-in in your browser.",
 									"Waiting for the browser callback. A manual code prompt will appear if needed.",
 								].filter(Boolean),
 							);
-							maybeOpenExternalUrl(url);
+							maybeOpenExternalUrl(safeUrl);
 						},
 						onDeviceCode: ({ verificationUri, userCode }) => {
-							dialog.controller.setLines([
-								`Open: ${verificationUri}`,
-								`Enter code: ${userCode}`,
-								"Waiting for authentication...",
-							]);
-							maybeOpenExternalUrl(verificationUri);
+							const safeUri = sanitizeAuthUrl(verificationUri);
+							const safeCode = sanitizeAuthText(userCode);
+							dialog.controller.setLines([`Open: ${safeUri}`, `Enter code: ${safeCode}`, "Waiting for authentication..."]);
+							maybeOpenExternalUrl(safeUri);
 						},
 						onPrompt: async (prompt) => (await dialog.controller.prompt(prompt.message)).trim(),
 						onSelect: (prompt) => selectOAuthOption(prompt, [`Connection: ${targetId}`, `Runtime: ${runtime.id}`]),
