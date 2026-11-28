@@ -5,9 +5,9 @@ import { projectChosenTargetUrl } from "../../../../../src/core/project-target-u
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import { describeMissing, setupStatus } from "../../../../../src/domains/install/setup-status.js";
 import {
+	connectionRequiresAuth,
 	openAuthStorage,
 	resolveAuthConnection,
-	connectionRequiresAuth,
 } from "../../../../../src/domains/providers/auth/index.js";
 import { getRuntimeRegistry } from "../../../../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../../../../src/domains/providers/runtimes/builtins.js";

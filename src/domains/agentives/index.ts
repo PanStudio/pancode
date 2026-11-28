@@ -10,6 +10,7 @@ export type { ContestBoard, ContestIsolation, CouncilBoard } from "./contests.js
 export {
 	contestIsolationOf,
 	ledgerOutcomeOf,
+	normalizeLedgerId,
 	openContestBoard,
 	openCouncilBoard,
 	openReviewBoard,
@@ -49,14 +50,12 @@ export type {
 export {
 	assignSeat,
 	closeCollective,
-	closeLedgerCollectives,
 	endSeat,
 	heldLedger,
 	hostLedger,
 	joinSeat,
 	memberPageSource,
 	openCollective,
-	openCollectives,
 	openPeerCollective,
 	readLedgerSource,
 	releaseHostLedger,

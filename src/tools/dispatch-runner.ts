@@ -624,16 +624,16 @@ export async function runDispatchTool(
 			// Only the concurrent fan-out has peers, so only it has a board.
 			let board: string | null = null;
 			if (mode === "pipeline" && requests.length > 1) {
-				runs = await runPipeline(deps, requests, timeoutMs, options?.signal);
+				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId);
 			} else if (mode === "sequential" || mode === "pipeline" || requests.length === 1) {
 				// A single-task pipeline has nothing to thread, so it degrades to
 				// plain sequential and no pipeline-input message is sent.
-				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background);
+				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId);
 			} else {
 				const batch =
 					snapshot.writers === 1
-						? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal)
-						: await runBatch(deps, requests, timeoutMs, options?.signal, background);
+						? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal, sessionId)
+						: await runBatch(deps, requests, timeoutMs, options?.signal, background, sessionId);
 				runs = batch.runs;
 				board = batch.board;
 			}

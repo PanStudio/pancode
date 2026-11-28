@@ -22,6 +22,7 @@ import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dy
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
+import { closeWhenSettled } from "../../src/tools/dispatch-ledger.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
@@ -34,7 +35,7 @@ function projection() {
 		task: "  Locate\n the entry point  ",
 		projection: {
 			version: 1 as const,
-			ledgerId: "board",
+			board: { ledger: "board", collective: "c1" },
 			readRoots: ["src/"],
 			writeRoots: [],
 			scopeSource: "intent" as const,
@@ -145,7 +146,7 @@ test("projection survives run-row resume and renders an empty board and worker s
 			tasks: [{ title: "scout", brief: "Inspect" }],
 		});
 		const ref = { id: "board", collective: peers.collective, task: peers.tasks[0] ?? "" };
-		assert.match(renderAgentLedgerSection("board", p) ?? "", /Assignments:/u);
+		assert.match(renderAgentLedgerSection({ ledger: "board", collective: peers.collective }, p) ?? "", /Assignments:/u);
 		const messages = buildDynamicPromptMessages(
 			{ agentId: "scout", executionRole: "explorer", task: "Inspect", ledger: ref },
 			{ ledgerToolAvailable: true, ledgerAssignments: p.assignments },
@@ -180,7 +181,7 @@ test("projection survives run-row resume and renders an empty board and worker s
 		const ended = () => foldLedger(readLedgerSource("board").entries).collectives[0]?.attempts[0]?.end;
 		assert.ok((ended()?.preview?.length ?? 0) <= 1000);
 		assert.match(
-			renderAgentLedgerSection("board") ?? "",
+			renderAgentLedgerSection({ ledger: "board", collective: peers.collective }) ?? "",
 			/final report[\s\S]*fleet view sdk-run[\s\S]*preview truncated/u,
 		);
 		// An attempt ends once; a second end, or one after the close, records nothing.
@@ -305,6 +306,76 @@ test("the board roster rides after the shared prompt prefix, in each member's ow
 		assert.deepEqual(ids, ["dispatch-memory", "dispatch-briefing", "dispatch-agent-ledger"]);
 		assert.notEqual(first.at(-1)?.body, second.at(-1)?.body);
 		assert.deepEqual(first.slice(0, -1), second.slice(0, -1));
+	} finally {
+		env.restore();
+	}
+});
+
+test("two collectives on one session ledger render apart, and a backgrounded one closes once its runs settle", async () => {
+	const env = await isolatePancodeEnv("pancode-ledger-session-");
+	try {
+		const join = {
+			agent: "scout",
+			role: "explorer",
+			node: "local",
+			route: { target: "t", model: "m" },
+			capabilities: {
+				hostFacts: false,
+				readBoard: false,
+				propose: false,
+				peerData: false,
+				directive: false,
+				abort: false,
+			},
+		};
+		const report = (text: string) => ({
+			outcome: "succeeded" as const,
+			outcomeDetail: null,
+			output: { state: "final" as const, text, bytes: text.length, truncated: false },
+		});
+		const boards = [];
+		for (const name of ["alpha", "beta"]) {
+			const peers = await openPeerCollective({
+				ledger: "session-1",
+				origin: name,
+				tasks: [
+					{ title: name, brief: name },
+					{ title: `${name} follow-up`, brief: name },
+				],
+			});
+			const seat = await seatAttempt({ id: "session-1", collective: peers.collective, task: peers.tasks[0] ?? "" });
+			assert.ok(seat);
+			joinAttemptSeat(seat, { ...join, run: `${name}-run` });
+			endAttemptSeat(seat, report(`${name} report`), false);
+			boards.push(peers);
+		}
+		const [alpha, beta] = boards;
+		assert.ok(alpha && beta && alpha.collective !== beta.collective);
+		const alphaText = renderAgentLedgerSection({ ledger: "session-1", collective: alpha.collective }) ?? "";
+		assert.match(alphaText, /alpha report/u);
+		assert.doesNotMatch(alphaText, /beta report/u);
+		assert.doesNotMatch(
+			renderAgentLedgerSection({ ledger: "session-1", collective: beta.collective }) ?? "",
+			/alpha report/u,
+		);
+
+		let settle = () => {};
+		const settled = new Promise<void>((resolve) => {
+			settle = resolve;
+		});
+		closeWhenSettled(alpha, settled, [alpha.tasks[1] ?? ""]);
+		const view = () =>
+			foldLedger(readLedgerSource("session-1").entries).collectives.find((c) => c.id === alpha.collective);
+		assert.equal(view()?.tasks[1]?.skipped, "unneeded");
+		assert.equal(view()?.close, undefined);
+		settle();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.equal(view()?.close?.outcome, "partial");
+		assert.equal(
+			foldLedger(readLedgerSource("session-1").entries).collectives.find((c) => c.id === beta.collective)?.close,
+			undefined,
+		);
+		await closeCollective("session-1", beta.collective);
 	} finally {
 		env.restore();
 	}
