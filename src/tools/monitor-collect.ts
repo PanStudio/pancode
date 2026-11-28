@@ -5,8 +5,12 @@ import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { projectLedgerAssignments, projectReceiptFindings } from "../domains/dispatch/agent-ledger.js";
-import { readAgentLedger, renderAgentLedgerBoard } from "../domains/dispatch/agent-ledger-store.js";
+import {
+	agentLedgerFlows,
+	projectLedgerAssignments,
+	projectReceiptFindings,
+	renderAgentLedgerSection,
+} from "../domains/dispatch/agent-ledger.js";
 import type { DurableAssignmentRecord } from "../domains/dispatch/assignment-store.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { ANSWER_BUDGET_BYTES } from "../domains/dispatch/handback.js";
@@ -303,7 +307,7 @@ export async function collectRuns(
 	const board =
 		ledgerId === null
 			? null
-			: renderAgentLedgerBoard(ledgerId, {
+			: renderAgentLedgerSection(ledgerId, {
 					assignments: projectLedgerAssignments(ledgerRuns, readRun),
 					// Each run's answer is printed with its run, so its findings are not repeated on the board.
 					answered: projectReceiptFindings(ledgerRuns, readRun),
@@ -356,7 +360,7 @@ export async function collectRuns(
 			...(() => {
 				const carried = mergeFlowRestrictions(
 					flowRestrictionsOfRuns(collectedRows.map((row) => row.evidence.run?.facts.flowRestrictions ?? null)),
-					...(ledgerId ? (readAgentLedger(ledgerId)?.entries ?? []).map((entry) => entry.flowRestrictions) : []),
+					...(ledgerId ? agentLedgerFlows(ledgerId) : []),
 				);
 				return carried !== null ? { [FLOW_RESTRICTIONS_DETAIL]: carried } : {};
 			})(),
