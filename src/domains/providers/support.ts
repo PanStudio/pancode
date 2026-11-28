@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
-import { type AuthTarget, resolveAuthTarget, resolveRuntimeAuthTarget } from "./auth/index.js";
+import { type AuthConnection, resolveAuthConnection, resolveRuntimeAuthConnection } from "./auth/index.js";
 import { catalogProviderForRuntime, listCatalogModelsForRuntime } from "./catalog.js";
 import { getRuntimeRegistry } from "./registry.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -39,7 +39,7 @@ export interface ResolvedProviderReference {
 	input: string;
 	target: ConnectionDescriptor | null;
 	runtime: RuntimeDescriptor;
-	authTarget: AuthTarget;
+	authConnection: AuthConnection;
 }
 
 const SUMMARY_BY_RUNTIME_ID: Readonly<Record<string, string>> = {
@@ -220,7 +220,7 @@ export function listProviderSupportEntries(
 	return filtered.map((runtime) => buildProviderSupportEntry(runtime)).sort(compareProviderSupportEntries);
 }
 
-export function configuredTargetsForRuntime(
+export function configuredConnectionsForRuntime(
 	settings: Readonly<PancodeSettings>,
 	runtimeId: string,
 ): ReadonlyArray<ConnectionDescriptor> {
@@ -245,7 +245,7 @@ export function resolveProviderReference(
 			input: trimmed,
 			target,
 			runtime,
-			authTarget: resolveAuthTarget(target, runtime),
+			authConnection: resolveAuthConnection(target, runtime),
 		};
 	}
 	const runtime = getRuntime(trimmed);
@@ -254,6 +254,6 @@ export function resolveProviderReference(
 		input: trimmed,
 		target: null,
 		runtime,
-		authTarget: resolveRuntimeAuthTarget(runtime),
+		authConnection: resolveRuntimeAuthConnection(runtime),
 	};
 }

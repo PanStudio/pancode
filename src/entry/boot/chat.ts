@@ -356,7 +356,7 @@ export function startBootChat(input: BootChatInput) {
 			if (!meta) throw new Error("task memory handoff requires an active session");
 			const settings = getCurrentSettings();
 			const targetId = meta.target ?? settings.chat?.connection;
-			const runtimeId = targetId ? providers.getTarget(targetId)?.runtime : undefined;
+			const runtimeId = targetId ? providers.getConnection(targetId)?.runtime : undefined;
 			return renderTaskMemoryHandoffSource(taskMemoryBank.snapshot(), {
 				sessionId: meta.id,
 				evidenceRefs: [`session-${meta.id}`],

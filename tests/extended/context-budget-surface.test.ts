@@ -152,7 +152,7 @@ describe("native budget inspection through the registered context tool", () => {
 		state.lastTurnId = "leaf";
 		const providers = {
 			list: () => [],
-			getTarget: () => ({ id: "fixture", runtime: "fixture", capabilities: { contextWindow: WINDOW } }),
+			getConnection: () => ({ id: "fixture", runtime: "fixture", capabilities: { contextWindow: WINDOW } }),
 			getDetectedReasoning: () => false,
 			knowledgeBase: null,
 			getRuntime: () => descriptor,
@@ -442,7 +442,7 @@ describe("native budget inspection through the registered context tool", () => {
 		f.settings.chat.prewarm = false;
 		let engines = 0;
 		let probes = 0;
-		f.providers.probeTarget = async () => {
+		f.providers.probeConnection = async () => {
 			probes++;
 			return null;
 		};
@@ -789,7 +789,7 @@ describe("native budget inspection through the registered context tool", () => {
 				...contract,
 				auth: {
 					...contract.auth,
-					statusForTarget: () => ({
+					statusForConnection: () => ({
 						providerId: "openai-codex",
 						available: true,
 						credentialType: "oauth",

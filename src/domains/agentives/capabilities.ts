@@ -76,7 +76,7 @@ export function memberCapabilities(input: MemberCapabilitiesInput): MemberCapabi
 			hostFacts: true,
 			readBoard: ledger,
 			propose: ledger,
-			peerData: input.peerData ?? true,
+			peerData: input.peerData ?? ledger,
 			directive: input.steers ?? true,
 			abort: true,
 		};

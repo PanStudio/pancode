@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { FundingObservation, FundingSignal } from "../../core/funding-config.js";
 import { makeFundingObservation } from "../../core/funding-config.js";
-import { openAuthStorage, resolveAuthTarget } from "./auth/index.js";
+import { openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { getRuntimeRegistry } from "./registry.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
@@ -12,7 +12,7 @@ export const FUNDING_SIGNAL_LABELS: Record<FundingSignal, string> = {
 };
 
 /** Read only the selected target's local route and credential state. Never refresh a login or query a provider. */
-export function targetFundingEvidence(
+export function connectionFundingEvidence(
 	target: ConnectionDescriptor,
 	runtime = getRuntimeRegistry().get(target.runtime),
 ): { hint: string; observation?: FundingObservation } {
@@ -27,10 +27,10 @@ export function targetFundingEvidence(
 		return { hint: runtime.tier === "subscription" ? "external subscription login; identity unverified" : "unknown" };
 	}
 	const auth = openAuthStorage();
-	const authTarget = resolveAuthTarget(target, runtime);
-	const status = auth.statusForTarget(authTarget, { includeFallback: false });
+	const authConnection = resolveAuthConnection(target, runtime);
+	const status = auth.statusForConnection(authConnection, { includeFallback: false });
 	if (status.available && status.source === "stored-oauth") {
-		const ref = status.storedRef ?? authTarget.providerId;
+		const ref = status.storedRef ?? authConnection.providerId;
 		const stored = auth.get(ref);
 		// A refreshed credential is also a new local revision. Without account proof, do not carry the old detection.
 		if (auth.damageReason() === null && stored?.type === "oauth" && stored.expires > Date.now()) {

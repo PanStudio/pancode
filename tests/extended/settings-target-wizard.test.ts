@@ -406,7 +406,7 @@ test("Remove target saved globally drops the key the target owned and keeps the 
 	} as unknown as TUI;
 	const providers = {
 		list: () => [],
-		probeTarget: async () => null,
+		probeConnection: async () => null,
 		probeAllLive: async () => {},
 		getRuntime: () => null,
 		auth: {

@@ -28,9 +28,9 @@ import {
 	applyModelCapabilityPatch,
 	modelEndpointKey,
 	type ProvidersContract,
-	type ResolvedRuntimeTarget,
-	refineRuntimeTargetWithModelHints,
-	resolveRuntimeTarget,
+	type ResolvedRuntimeConnection,
+	refineRuntimeConnectionWithModelHints,
+	resolveRuntimeConnection,
 } from "../domains/providers/index.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../domains/providers/side-call-auth.js";
 import type { SessionContract } from "../domains/session/contract.js";
@@ -97,8 +97,8 @@ function resolveModelRoute(
 	providers: ProvidersContract,
 	targetId: string,
 	wireModelId: string,
-): { route: ResolvedRuntimeTarget; endpoint: string } {
-	const resolved = resolveRuntimeTarget(providers, {
+): { route: ResolvedRuntimeConnection; endpoint: string } {
+	const resolved = resolveRuntimeConnection(providers, {
 		targetId,
 		wireModelId,
 		requestedThinkingLevel: "off",
@@ -179,7 +179,7 @@ async function callOwner(
 
 function journalObserver(
 	owner: TelemetryContext | undefined,
-	route: ResolvedRuntimeTarget,
+	route: ResolvedRuntimeConnection,
 	onMessage: (message: unknown) => void,
 ): CallMessageObserver & { close(): void } {
 	const pricing = resolveEffectivePricing(route.target, route.runtime, route.wireModelId);
@@ -374,7 +374,7 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 				);
 			const kbHit = loaded.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
 			const model = route.runtime.synthesizeModel(route.target, route.wireModelId, kbHit);
-			const refined = refineRuntimeTargetWithModelHints(route, model, loaded.knowledgeBase);
+			const refined = refineRuntimeConnectionWithModelHints(route, model, loaded.knowledgeBase);
 			applyModelCapabilityPatch(model, refined.capabilities);
 			const auth = await resolveSideCallAuth(loaded.auth, route.target, route.runtime, LOCAL_API_KEY_FALLBACK, signal);
 			signal.throwIfAborted();

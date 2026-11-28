@@ -55,12 +55,12 @@ it("compiles a resumed session's next request after the probe restores its windo
 		health: { status: "healthy", lastCheckAt: new Date().toISOString(), lastError: null, latencyMs: 1 },
 	});
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		list: () => [status()],
 		// A resumed process restores the probed window only when this answers.
-		probeTarget: async () => {
+		probeConnection: async () => {
 			await gate;
 			probed = true;
 			return status();
@@ -167,11 +167,11 @@ it("refreshes the attached serving window after the selected-route TTL without a
 		health: { status: "healthy", lastCheckAt: new Date().toISOString(), lastError: null, latencyMs: 1 },
 	});
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		list: () => [status()],
-		probeTarget: async () => {
+		probeConnection: async () => {
 			probes += 1;
 			observedWindow = servingWindow;
 			return status();

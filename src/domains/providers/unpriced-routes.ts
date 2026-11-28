@@ -11,7 +11,7 @@ export function resolveTarget(
 	targetId: string | null | undefined,
 ): ConnectionDescriptor | null {
 	if (!targetId) return null;
-	return providers.getTarget(targetId);
+	return providers.getConnection(targetId);
 }
 
 /**

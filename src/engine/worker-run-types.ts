@@ -12,8 +12,8 @@ import type { MiddlewareSnapshot } from "../domains/middleware/index.js";
 import type {
 	CapabilityFlags,
 	ConnectionDescriptor,
+	RuntimeConnectionSnapshot,
 	RuntimeDescriptor,
-	RuntimeTargetSnapshot,
 	ThinkingLevel,
 } from "../domains/providers/index.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../domains/safety/information-flow.js";
@@ -70,7 +70,7 @@ export interface WorkerRunInput {
 	/** The dispatcher's cache lane for this run; absent means the first. */
 	cacheLane?: number;
 	/** Orchestrator-resolved runtime decision carried on the WorkerSpec. */
-	runtimeResolution?: RuntimeTargetSnapshot;
+	runtimeResolution?: RuntimeConnectionSnapshot;
 	/**
 	 * Terminal contract this run's recipe declares. The worker validates its own
 	 * final result against it and spends bounded repair rounds before exiting,

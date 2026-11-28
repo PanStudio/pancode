@@ -778,16 +778,17 @@ describe("provider transport boundary", () => {
 			process.env.GOOGLE_API_KEY = "gem-test-key";
 			const live = await captureStdout(() => runModelsCommand(["--connection", "gem", "--json"]));
 			const rows = JSON.parse(live.output) as Array<{
+				connectionId: string;
 				modelId: string;
 				source: string;
 				note?: string;
 				thinkingLevels?: string[];
 			}>;
 			deepStrictEqual(
-				rows.map((row) => [row.modelId, row.source, row.note]),
+				rows.map((row) => [row.connectionId, row.modelId, row.source, row.note]),
 				[
-					["gemini-a", "live", undefined],
-					["gemini-b", "live", undefined],
+					["gem", "gemini-a", "live", undefined],
+					["gem", "gemini-b", "live", undefined],
 				],
 			);
 			// Each row names the thinking levels its route offers, as ACP advertises them (bt-20 papercut 1).

@@ -7,7 +7,7 @@ import { telemetryHub } from "../core/telemetry/hub.js";
 import { endpointCapacityUsage } from "../domains/dispatch/index.js";
 import { observeCacheDeployment } from "../domains/providers/cache-deployment.js";
 import { type EffectivePricing, resolveEffectivePricing } from "../domains/providers/catalog.js";
-import type { ProvidersContract, TargetStatus } from "../domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import { canonicalEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import type { CallJournalOptions } from "../domains/telemetry/call-scope.js";
 import { type PrewarmRoundResult, runPrewarmRound } from "../engine/prewarm.js";
@@ -29,7 +29,7 @@ interface StartupPreparation {
 }
 
 /** One tiny inference handshake, not a claim to cache a future worker's prompt. */
-async function warmWorkerTarget(input: StartupPreparation, status: TargetStatus, modelId: string): Promise<void> {
+async function warmWorkerTarget(input: StartupPreparation, status: ConnectionStatus, modelId: string): Promise<void> {
 	const { target, runtime } = status;
 	if (!runtime || target.cache?.warm?.startup !== true || target.cache.retention === "none") return;
 	if (target.pricing && target.pricing !== "free" && Object.values(target.pricing).some((rate) => rate > 0)) return;
@@ -38,7 +38,7 @@ async function warmWorkerTarget(input: StartupPreparation, status: TargetStatus,
 		input.signal,
 		AbortSignal.timeout(Math.min(2000, target.cache.warm.maxDurationMs ?? 2000)),
 	]);
-	const auth = await input.providers.auth.resolveForTarget(target, runtime, { signal });
+	const auth = await input.providers.auth.resolveForConnection(target, runtime, { signal });
 	const deployment = await (input.observe ?? observeCacheDeployment)(target, modelId, {
 		signal,
 		...(auth.apiKey ? { routerApiKey: auth.apiKey } : {}),
@@ -56,7 +56,7 @@ async function warmWorkerTarget(input: StartupPreparation, status: TargetStatus,
 		});
 		return;
 	}
-	if (signal.aborted || input.isBusy() || JSON.stringify(input.providers.getTarget(target.id)) !== identity) return;
+	if (signal.aborted || input.isBusy() || JSON.stringify(input.providers.getConnection(target.id)) !== identity) return;
 	if ((endpointCapacityUsage()[deployment.endpoint] ?? 0) > 0) return;
 	const model = runtime.synthesizeModel(
 		target,
@@ -79,7 +79,7 @@ async function warmWorkerTarget(input: StartupPreparation, status: TargetStatus,
 			signal,
 			maxInputTokens: Math.min(256, target.cache.warm.maxInputTokens ?? 256),
 			canSend: () =>
-				!signal.aborted && !input.isBusy() && JSON.stringify(input.providers.getTarget(target.id)) === identity,
+				!signal.aborted && !input.isBusy() && JSON.stringify(input.providers.getConnection(target.id)) === identity,
 		});
 	} finally {
 		release();
@@ -105,7 +105,7 @@ export async function prepareWorkerTargets(input: StartupPreparation): Promise<v
 		...Object.values(settings.fleet.profiles),
 		...Object.values(settings.fleet.rosters).flatMap((roster) => roster.members),
 	];
-	const mainTarget = settings.chat.connection ? providers.getTarget(settings.chat.connection) : null;
+	const mainTarget = settings.chat.connection ? providers.getConnection(settings.chat.connection) : null;
 	const mainEndpoints = new Set([
 		mainTarget ? canonicalEndpointKey(mainTarget) : null,
 		canonicalEndpointUrl(mainTarget?.cache?.deployment?.controlUrl),
@@ -133,7 +133,7 @@ export async function prepareWorkerTargets(input: StartupPreparation): Promise<v
 		if (remaining-- <= 0) break;
 		try {
 			if (status.health.lastCheckAt === null) {
-				await providers.probeTarget(route.connection, {
+				await providers.probeConnection(route.connection, {
 					reasoning: false,
 					tools: false,
 					signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),

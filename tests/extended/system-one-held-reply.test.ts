@@ -336,7 +336,7 @@ describe("an out-of-turn round on the subscription", () => {
 	it("sends a judge request on anthropic-max with no output_config", async () => {
 		const seen: Array<Parameters<OneShotPort>[0]> = [];
 		const complete = createSafetyJudgeCompletion({
-			providers: { getTarget: () => ({ id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" }) },
+			providers: { getConnection: () => ({ id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" }) },
 			flowRefusal: () => null,
 			oneShot: () => async (request) => {
 				seen.push(request);

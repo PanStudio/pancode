@@ -728,7 +728,8 @@ test("declared target rates price the counts of a runtime that computed no cost,
 	try {
 		const admit = createSideRequestAdmission({
 			providers: {
-				getTarget: () => ({ id: "side", runtime: "copilot-sdk", pricing: { input: 2, output: 8, cacheWrite: 3 } }) as never,
+				getConnection: () =>
+					({ id: "side", runtime: "copilot-sdk", pricing: { input: 2, output: 8, cacheWrite: 3 } }) as never,
 			},
 			scheduling: { admitPaidRequest: async () => {} } as unknown as SchedulingContract,
 			getCeilingUsd: () => 0,

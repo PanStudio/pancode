@@ -13,6 +13,7 @@ const root = resolve(app, "../..");
 const acpWireTypes = [
 	"src/acp/types.ts",
 	"src/acp/types-capabilities.ts",
+	"src/acp/types-collectives.ts",
 	"src/acp/types-fleet.ts",
 	"src/acp/types-readouts.ts",
 	"src/acp/types-session.ts",
@@ -89,6 +90,7 @@ const adapters = new Set([
 	"src/domains/install/setup-status.ts",
 	"src/domains/hub/hub-inventory.ts",
 	"src/domains/hub/hub-actions.ts",
+	"src/domains/plugins/index.ts",
 	"src/domains/extensions/state.ts",
 	"src/domains/dispatch/types.ts",
 	"src/core/settings-layers.ts",
@@ -118,6 +120,8 @@ const adapters = new Set([
 	"src/domains/evidence/index.ts",
 	// The run-history read model the fleet and trace adapters page through.
 	"src/domains/dispatch/index.ts",
+	// V1 read-only collectives view contract; never imports the AgentLedger writer (spec 8, 13 V3).
+	"src/session-control/collectives-view.ts",
 	// The saved-task list row ACP `session/list` sends, so the ledger read redacts and bounds as the engine does.
 	"src/acp/session-list-row.ts",
 	"src/acp/server-bounds.ts",

@@ -12,7 +12,7 @@ import type {
 	RunOutcomeCode,
 	ToolActivitySummary,
 } from "../../domains/dispatch/types.js";
-import type { TargetStatus } from "../../domains/providers/contract.js";
+import type { ConnectionStatus } from "../../domains/providers/contract.js";
 import type { PancodeSettings } from "../config.js";
 import type { ContextOperation } from "../context-operation.js";
 import type { TurnContinuationCause } from "../job-types.js";
@@ -640,7 +640,7 @@ export interface PermissionResolvedPayload {
 /** Published on `provider.health_changed` after every target probe/disconnect. */
 export interface ProviderHealthPayload {
 	id: string;
-	status: TargetStatus;
+	status: ConnectionStatus;
 }
 
 // ---------------------------------------------------------------------------

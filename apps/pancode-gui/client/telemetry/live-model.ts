@@ -16,6 +16,7 @@ const TOPIC_READS: Record<TelemetryUpdateV1["topics"][number], readonly string[]
 	runs: ["telemetry"],
 	quota: [],
 	health: [],
+	collectives: ["session-collectives"],
 };
 
 /** The query-key families to refresh for one session, each once, in topic order. */

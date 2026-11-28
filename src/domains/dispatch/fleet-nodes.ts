@@ -3,7 +3,7 @@
 import { resolve } from "node:path";
 import { readSettings, updateSettings } from "../../core/config.js";
 import type { FleetNodeSettings } from "../../core/defaults.js";
-import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../providers/auth/index.js";
+import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 import { registerBuiltinRuntimes } from "../providers/runtimes/builtins.js";
 import {
@@ -106,8 +106,8 @@ async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflight
 		const runtime = registry.get(target.runtime);
 		const credentialed = pinned.has(target.id);
 		const headers: Record<string, string> = credentialed ? { ...target.auth?.headers } : {};
-		if (runtime && credentialed && targetRequiresAuth(target, runtime)) {
-			const resolution = await auth.resolveForTarget(resolveAuthTarget(target, runtime), {
+		if (runtime && credentialed && connectionRequiresAuth(target, runtime)) {
+			const resolution = await auth.resolveForConnection(resolveAuthConnection(target, runtime), {
 				includeFallback: false,
 				refresh: false,
 			});

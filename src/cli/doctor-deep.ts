@@ -6,7 +6,7 @@ import type { YoloScriptSandboxState } from "../core/sandbox/main-session.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
-import type { ProvidersContract, TargetStatus } from "../domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import { SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "../domains/safety/containment.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import { loadValidationContract } from "../domains/safety/validation-contract.js";
@@ -17,7 +17,7 @@ export interface DeepToolProbeOptions {
 	toolsTimeoutMs?: number;
 }
 
-function toolProbeFinding(status: TargetStatus): DoctorFinding {
+function toolProbeFinding(status: ConnectionStatus): DoctorFinding {
 	const name = `tools ${status.target.id}`;
 	if (status.runtime?.defaultCapabilities.decisions && !status.runtime.defaultCapabilities.chat) {
 		return { ok: true, name, level: "info", detail: "not applicable: decision-engine connections do not call tools" };

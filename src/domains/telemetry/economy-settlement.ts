@@ -22,7 +22,7 @@ import type { EstimateMethod, Fact } from "../../core/telemetry/fact.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
 import type { CallSettled, CallStarted, RunUsageFacts } from "../../core/telemetry/schemas.js";
 import { estimateLocalEnergy } from "../providers/energy-accounting.js";
-import { targetFundingEvidence } from "../providers/funding-evidence.js";
+import { connectionFundingEvidence } from "../providers/funding-evidence.js";
 import { quoteReferenceTariff } from "../providers/reference-tariff.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
@@ -707,7 +707,7 @@ function targetFundingOf(targetId: string, runtimeId: string): TargetFunding {
 	const binding = target?.funding;
 	const observation =
 		target !== undefined && binding !== undefined && definitions[binding.pool]?.scheme === "detected"
-			? targetFundingEvidence(target, getRuntimeRegistry().get(runtimeId)).observation
+			? connectionFundingEvidence(target, getRuntimeRegistry().get(runtimeId)).observation
 			: undefined;
 	return {
 		target,

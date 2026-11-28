@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Static } from "typebox";
+import type { CollectivesReadRequest } from "../../contracts/collectives.js";
 import type { Problem } from "../../contracts/common.js";
 import type { EvidenceRequest } from "../../contracts/evidence.js";
 import type { FleetRequest } from "../../contracts/fleet.js";
@@ -52,6 +53,7 @@ export interface Methods {
 	"hub.read": { params: { cwd: string; kind: "inventory" | "extensions" }; result: unknown };
 	"evidence.read": { params: EvidenceRequest; result: unknown };
 	"fleet.read": { params: FleetRequest; result: unknown };
+	"collectives.read": { params: CollectivesReadRequest; result: unknown };
 	"sessions.transcript": { params: { cwd: string; id: string }; result: unknown };
 	"settings.read": { params: { cwd?: string }; result: unknown };
 	"settings.controls": { params: { cwd?: string }; result: unknown };
