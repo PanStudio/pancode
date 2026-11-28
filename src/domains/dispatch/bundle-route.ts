@@ -117,10 +117,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			targets,
 			nodes,
 			intent: req.routingIntent ?? defaultRoutingIntent(req),
-			independenceSubject:
-				subject === null || subject === undefined
-					? null
-					: routeCorrelationFactsForRun({ ...subject, connectionId: subject.connectionId }),
+			independenceSubject: subject === null || subject === undefined ? null : routeCorrelationFactsForRun(subject),
 			settingsFingerprint,
 			readiness: routeObserver.readinessWindow(),
 			cooldown: (target) => connectionCooldownReason(target.connectionId, target.runtimeId, target.modelId),

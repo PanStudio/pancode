@@ -114,7 +114,7 @@ export function runEnqueued(source: SessionSource, runId: string): EnqueuedRun |
 			if (record.k === "run.enqueued" && record.data.runId === runId && record.t >= at) {
 				at = record.t;
 				const { agentId, connectionId, wireModelId, node } = record.data;
-				enqueued = { agentId, connectionId: connectionId, wireModelId, node: node ?? null };
+				enqueued = { agentId, connectionId, wireModelId, node: node ?? null };
 			}
 	return enqueued;
 }

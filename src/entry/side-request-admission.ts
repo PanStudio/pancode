@@ -85,7 +85,7 @@ export function createSideRequestAdmission(deps: {
 			? beginCall(
 					{
 						connection: {
-							connectionId: connectionId,
+							connectionId,
 							runtimeId: target.runtime,
 							api: deps.providers.getRuntime?.(target.runtime)?.apiFamily ?? "unknown",
 							requestedModel: model,

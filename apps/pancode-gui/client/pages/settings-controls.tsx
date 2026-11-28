@@ -544,8 +544,8 @@ export function SettingsControlsView({
 	const startCheck = useMutation({
 		mutationFn: (connectionId: string) =>
 			workspaceId === null
-				? client.call(routes.userTargetsProbe, { ...emptyInput, params: { connectionId: connectionId } })
-				: client.call(routes.targetsProbe, { ...emptyInput, params: { id: workspaceId, connectionId: connectionId } }),
+				? client.call(routes.userTargetsProbe, { ...emptyInput, params: { connectionId } })
+				: client.call(routes.targetsProbe, { ...emptyInput, params: { id: workspaceId, connectionId } }),
 		onSuccess: (value, connectionId) => setCheck({ operationId: value.operationId, connectionId }),
 	});
 	useEffect(() => {

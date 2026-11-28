@@ -1327,7 +1327,7 @@ export class Supervisor {
 	probe(id: string, connectionId: string) {
 		if (!this.active(id).client.capabilities.connections?.probe)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
-		return this.projected(id, ACP_CONNECTIONS_PROBE_METHOD, { connectionId: connectionId }, ConnectionProbe);
+		return this.projected(id, ACP_CONNECTIONS_PROBE_METHOD, { connectionId }, ConnectionProbe);
 	}
 	async autonomy(id: string, level?: Static<typeof AutonomyLevel>) {
 		const autonomy = await this.active(id).client.autonomy(id, level);

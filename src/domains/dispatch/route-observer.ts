@@ -66,9 +66,9 @@ function receiptHasUnknownCost(receipt: RunResult): boolean {
  * is not an execution role, so it is no current route's evidence.
  */
 function entryCandidate(entry: RouteHistoryEntry): RouteCandidate | null {
-	const { thinkingLevel, executionRole, connectionId, ...rest } = entry.route;
+	const { thinkingLevel, executionRole, ...rest } = entry.route;
 	if (!isExecutionRole(executionRole)) return null;
-	return { ...rest, connectionId: connectionId, executionRole, ...(thinkingLevel !== null ? { thinkingLevel } : {}) };
+	return { ...rest, executionRole, ...(thinkingLevel !== null ? { thinkingLevel } : {}) };
 }
 
 /**

@@ -351,7 +351,7 @@ export function settleFinishedRun(
 			executionRole: receipt.executionRole,
 			requestOrigin: receipt.requestOrigin ?? null,
 			identity: identityOf(receipt),
-			route: routeOf({ ...receipt, connectionId: receipt.connectionId }),
+			route: routeOf(receipt),
 			node: nodeOf(receipt),
 			routeDecision: routeDecisionOf(receipt.routeDecision),
 			attempt: receipt.lineage?.attempt ?? 0,
@@ -374,7 +374,7 @@ export function settleFinishedRun(
 			...usage,
 			economics: settledRunEconomics(receipt.callIds ?? null, {
 				facts: usage,
-				route: routeOf({ ...receipt, connectionId: receipt.connectionId }),
+				route: routeOf(receipt),
 				endedAt: receipt.endedAt,
 			}),
 			toolCalls: receipt.toolCalls,

@@ -53,18 +53,12 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "targe
 		return request.workspaceId
 			? client.call(
 					scoped,
-					{ ...emptyInput, params: { id: request.workspaceId, connectionId: connectionId } },
+					{ ...emptyInput, params: { id: request.workspaceId, connectionId } },
 					request.key,
 					undefined,
 					request.epoch ?? undefined,
 				)
-			: client.call(
-					user,
-					{ ...emptyInput, params: { connectionId: connectionId } },
-					request.key,
-					undefined,
-					request.epoch ?? undefined,
-				);
+			: client.call(user, { ...emptyInput, params: { connectionId } }, request.key, undefined, request.epoch ?? undefined);
 	});
 	const { operation, request, busy } = tracking;
 	const operationView = operation.data ? connectionOperationView(operation.data) : null;

@@ -192,7 +192,7 @@ export function quotaReadingFromMessage(
 		reading = {
 			...quotaReadingFromSnapshot(codexStreamSnapshot(observation), observation.observedAt, STREAM_QUOTA_TTL_MS),
 			provider: "codex",
-			connectionId: connectionId,
+			connectionId,
 			source: "stream-event",
 			...(limited === undefined ? {} : { limitReached: limited }),
 			...readingAccount(observation.accountScope),
@@ -204,7 +204,7 @@ export function quotaReadingFromMessage(
 			const snapshot = withAnthropicEvidence(parsed, raw.anthropicResponse.accountScope);
 			reading = {
 				...quotaReadingFromSnapshot(snapshot, raw.anthropicResponse.observedAt, STREAM_QUOTA_TTL_MS),
-				connectionId: connectionId,
+				connectionId,
 				source: "response-headers",
 				...(status === undefined ? {} : { limitReached: status === "rejected" }),
 				...readingAccount(raw.anthropicResponse.accountScope),

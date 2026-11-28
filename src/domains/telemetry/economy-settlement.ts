@@ -765,7 +765,7 @@ function hostInputs(settled: CallSettled, wallMs: number): CallEconomyInputs {
 	const resolved = fundingAtStart.get(settled.attemptId) ?? connectionFundingOf(connectionId, runtimeId);
 	fundingAtStart.delete(settled.attemptId);
 	return inputsFor(
-		{ connectionId: connectionId, runtimeId, api },
+		{ connectionId, runtimeId, api },
 		pricedModel(settled.connection)?.model ?? null,
 		resolved,
 		busyIntervalOf(settled, wallMs),
@@ -849,7 +849,7 @@ function settleRest(
 		const at = Number.isFinite(ended) ? new Date(ended) : new Date();
 		const model = wireModelId.length === 0 || wireModelId === "auto" ? null : wireModelId;
 		const inputs = inputsFor(
-			{ connectionId: connectionId, runtimeId, api: undefined },
+			{ connectionId, runtimeId, api: undefined },
 			model,
 			connectionFundingOf(connectionId, runtimeId),
 			undefined,
