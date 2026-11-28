@@ -18,7 +18,26 @@ import { fleetPlanWaveIndex, fleetStepIntent, stepRunOf } from "../fleet-step-ru
 import { type FleetRunScope, stepRequestOrigin, verifyDispatchStepRoute } from "./scope.js";
 
 export async function runFleetAgentStep(
-	fleet: FleetRunScope,
+	fleet: Pick<
+		FleetRunScope,
+		| "refuseCanceledAdmission"
+		| "receiptsByStep"
+		| "workspaceRoot"
+		| "input"
+		| "decisionRefs"
+		| "fleetRootId"
+		| "proposalMembers"
+		| "dispatch"
+		| "memberReceipts"
+		| "recordMemberReceipts"
+		| "stepDispatched"
+		| "collectMemberReceipts"
+		| "announceSettled"
+		| "notice"
+		| "livePlan"
+		| "validationFresh"
+		| "independentReviewFresh"
+	>,
 	step: ExecutionPlanAgentStep,
 	handoffs: ReadonlyArray<ExecutionHandoff>,
 	reservation: { ownerId: string; memberId: string },

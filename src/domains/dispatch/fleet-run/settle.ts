@@ -19,7 +19,10 @@ import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../workspace
 import type { FleetRunScope } from "./scope.js";
 
 export async function decideFleetLoop(
-	fleet: FleetRunScope,
+	fleet: Pick<
+		FleetRunScope,
+		"receiptsByStep" | "fleetRootId" | "replayed" | "rootTelemetry" | "notice" | "livePlan" | "independentReviewFresh"
+	>,
 	{ loop, step, attempt, terminalAttempt, result: stepResult }: ExecutionLoopDecisionInput,
 ): Promise<ExecutionLoopDecision> {
 	const { receiptsByStep, fleetRootId, replayed, rootTelemetry, notice } = fleet;
@@ -65,7 +68,18 @@ export async function decideFleetLoop(
 }
 
 export async function onFleetStepSettled(
-	fleet: FleetRunScope,
+	fleet: Pick<
+		FleetRunScope,
+		| "fleetRunRecord"
+		| "fleetRootId"
+		| "workspaceRoot"
+		| "notice"
+		| "writeManifest"
+		| "events"
+		| "rootJournalPath"
+		| "unrecordedSettles"
+		| "fileStepAttempt"
+	>,
 	step: ExecutionPlanStep,
 	stepResult: ExecutionStepResult,
 ): Promise<void> {
@@ -135,7 +149,7 @@ export async function onFleetStepSettled(
 }
 
 export function spliceFleetPlan(
-	fleet: FleetRunScope,
+	fleet: Pick<FleetRunScope, "agents" | "livePlan">,
 	currentPlan: ExecutionPlan,
 	step: ExecutionPlanAgentStep,
 	stepResult: ExecutionStepResult,

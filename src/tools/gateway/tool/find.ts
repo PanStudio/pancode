@@ -193,13 +193,14 @@ export async function runGatewayFind(
 					isRecord(schema) && Array.isArray(schema.required)
 						? schema.required.filter((name): name is string => typeof name === "string")
 						: [];
+				const argumentShape = capabilityArgumentShape(spec);
 				return {
 					name: spec.name,
 					kind: gatewayCapabilityKind(spec.name),
 					description: firstSentence(spec.description),
 					actionClass: spec.baseActionClass,
 					...(requiredArgs.length > 0 ? { requiredArgs } : {}),
-					...(capabilityArgumentShape(spec) ? { argumentShape: capabilityArgumentShape(spec) } : {}),
+					...(argumentShape ? { argumentShape } : {}),
 				};
 			});
 		// A registered spec is the live one; a cached descriptor of the same
