@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { stripPlanCloseOptions } from "../../core/plan-request.js";
 import type { ToolName } from "../../core/tool-names.js";
+import { followMainPeerData, normalizeLedgerId } from "../../domains/agentives/index.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { acceptsImageInput, runtimeConnectionSnapshot } from "../../domains/providers/index.js";
 import { countImageBlocks } from "../../engine/image-context.js";
@@ -22,7 +23,7 @@ import { createTurnPersistence } from "../turn-persistence.js";
 import { createTurnQueues, heldQueueNotice } from "../turn-queues.js";
 import { createTurnRecovery, type MovedRoute, type RetryForecast, rewriteStallAbortMessage } from "../turn-recovery.js";
 import type { AssistantDeltaEvent } from "../turn-runtime/types.js";
-import type { AgentRuntime, ChatLoopCompositionState, ChatLoopTarget } from "../turn-state.js";
+import type { AgentRuntime, ChatLoopCompositionState, ChatLoopConnection } from "../turn-state.js";
 import { createChatLoopTurnContext } from "./compose-context.js";
 import { createChatLoopContinuity } from "./compose-continuity.js";
 import { createChatLoopTurnRuntime } from "./compose-runtime.js";
@@ -126,6 +127,16 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		suppressFirings: (firingIds) => outcomeCollector.suppressFirings(firingIds),
 		queueHostMessage: (text, source, rule) => queues.queueHostMessage(text, source, rule),
 	});
+	// Messages agents address to main on this session's ledger wait for the running turn's next boundary (bind c).
+	const detachPeerData = followMainPeerData(
+		() => {
+			const sessionId = deps.session?.current()?.id;
+			return sessionId === undefined ? null : normalizeLedgerId(sessionId);
+		},
+		(deliveries) => {
+			queues.queuePeerData(deliveries);
+		},
+	);
 	// A reminder an after_tool rule emits for this session's call rides the next tool-batch boundary (X6).
 	const detachBoundaryReminders = deps.toolRegistry?.onToolBoundaryReminders?.((reminders, input) => {
 		if (input.sessionId === undefined || input.sessionId === deps.session?.current()?.id)
@@ -285,7 +296,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		const wait = turnRuntime.callWait();
 		return wait === "first-output" && !state.routeMoveSeat ? "elsewhere" : wait;
 	};
-	const routeFit = (candidate: { target: ChatLoopTarget; model: EngineModel }): RouteMoveFit => {
+	const routeFit = (candidate: { target: ChatLoopConnection; model: EngineModel }): RouteMoveFit => {
 		const runtime = state.runtime;
 		if (!runtime) return { kind: "unresolved", reason: "the turn has no runtime yet" };
 		const resolution = candidate.target.runtimeResolution;
@@ -400,6 +411,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		currentTurnFailure,
 		detachBoundaryReminders,
 		detachOutcomeLedger,
+		detachPeerData,
 		messagePath,
 		middleware,
 		operatorMemory,

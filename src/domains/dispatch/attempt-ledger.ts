@@ -5,6 +5,7 @@ import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import type { LedgerEntry, LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import {
 	type AgentLedger,
+	type AttemptEnd,
 	assignSeat,
 	endSeat,
 	hostLedger,
@@ -17,6 +18,7 @@ import {
 	visibleEntries,
 } from "../agentives/index.js";
 import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
+import { AdmissionTimedOutError } from "./admission-error.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { RunResult } from "./types.js";
@@ -39,11 +41,23 @@ export interface AttemptLedgerSeat {
 
 export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
 
-/** Assign the attempt its seat. A ledger that cannot be opened leaves the run without one rather than failing it. */
-export async function seatAttempt(ref: LedgerSeatRef, board = true): Promise<AttemptLedgerSeat | null> {
+type HeldAttempt = NonNullable<DispatchRequest["heldAttempt"]>;
+
+/**
+ * Assign the attempt its seat, or take the held one while it is unended. A ledger that cannot be opened leaves the run
+ * without one rather than failing it.
+ */
+export async function seatAttempt(
+	ref: LedgerSeatRef,
+	board = true,
+	held?: HeldAttempt,
+): Promise<AttemptLedgerSeat | null> {
 	try {
 		const ledger = await hostLedger(ref.id);
-		const { member, attempt } = assignSeat(ledger, ref);
+		const open = ledger
+			.collective(ref.collective)
+			?.attempts.some((view) => view.id === held?.attempt && view.member === held.member && view.end === undefined);
+		const { member, attempt } = open === true && held !== undefined ? held : assignSeat(ledger, ref);
 		return { ledger, ref, member, attempt, board, ingress: null, run: null };
 	} catch (error) {
 		reportDispatchDiagnostic(`seat run on agent ledger ${ref.id}`, error);
@@ -52,9 +66,32 @@ export async function seatAttempt(ref: LedgerSeatRef, board = true): Promise<Att
 }
 
 /** The request's seat: a peer seat with a board, or a host-recorded seat without one. */
-export function seatRequest(req: Pick<DispatchRequest, "ledger" | "seat">): Promise<AttemptLedgerSeat | null> {
-	if (req.ledger !== undefined) return seatAttempt(req.ledger);
-	return req.seat === undefined ? Promise.resolve(null) : seatAttempt(req.seat, false);
+export function seatRequest(
+	req: Pick<DispatchRequest, "ledger" | "seat" | "heldAttempt">,
+): Promise<AttemptLedgerSeat | null> {
+	if (req.ledger !== undefined) return seatAttempt(req.ledger, true, req.heldAttempt);
+	return req.seat === undefined ? Promise.resolve(null) : seatAttempt(req.seat, false, req.heldAttempt);
+}
+
+/** Assign a scheduled retry its attempt on the failed attempt's collective; its launch takes it through `heldAttempt`. */
+export function holdRetrySeat(seat: AttemptLedgerSeat | null): AttemptLedgerSeat | null {
+	if (seat === null) return null;
+	try {
+		return { ...seat, ...assignSeat(seat.ledger, seat.ref), ingress: null, run: null };
+	} catch (error) {
+		reportDispatchDiagnostic(`hold retry seat on agent ledger ${seat.ref.id}`, error);
+		return null;
+	}
+}
+
+/** End a held retry attempt that will not launch. A no-op once its launch has ended it. */
+export function suppressRetrySeat(
+	seat: AttemptLedgerSeat | null | undefined,
+	outcome: "canceled" | "failed" | "denied_by_policy",
+	detail: string,
+): void {
+	if (seat === null || seat === undefined) return;
+	endAttemptSeat(seat, { outcome, outcomeDetail: detail }, true, "retry-suppressed");
 }
 
 /** Record the seat's run; from here its proposals are admitted. */
@@ -149,7 +186,9 @@ export function failAttemptSeat(
 ): void {
 	if (seat === null || seat === undefined) return;
 	const detail = error instanceof Error ? error.message : String(error);
-	endAttemptSeat(seat, { outcome: canceled === true ? "canceled" : "failed", outcomeDetail: detail }, true);
+	if (error instanceof AdmissionTimedOutError)
+		endAttemptSeat(seat, { outcome: "timed_out", outcomeDetail: detail }, true, "queue-timeout");
+	else endAttemptSeat(seat, { outcome: canceled === true ? "canceled" : "failed", outcomeDetail: detail }, true);
 }
 
 const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
@@ -163,12 +202,13 @@ export function endAttemptSeat(
 	seat: AttemptLedgerSeat,
 	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output"> & { digest?: string },
 	restricted: boolean,
+	noRun: NonNullable<AttemptEnd["noRun"]> = "cancelled-before-spawn",
 ): void {
 	try {
 		endSeat(seat.ledger, seat.ref.collective, {
 			member: seat.member,
 			attempt: seat.attempt,
-			...(seat.run === null ? { noRun: "cancelled-before-spawn" as const } : { run: seat.run }),
+			...(seat.run === null ? { noRun } : { run: seat.run }),
 			outcome: receipt.outcome,
 			...(receipt.digest !== undefined && SETTLEMENT_DIGEST.test(receipt.digest) ? { settlement: receipt.digest } : {}),
 			...(restricted || seat.run === null ? {} : { preview: reportPreview(seat.run, receipt) }),

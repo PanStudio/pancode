@@ -286,7 +286,7 @@ describe("ledger tool", () => {
 		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.peerData, false);
 		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.directive, true);
 
-		for (const cli of ["codex-cli", "claude-code", "opencode-cli", "pi-cli", "antigravity-code"]) {
+		for (const cli of ["codex-cli", "claude-code", "opencode-cli", "pi-cli"]) {
 			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_WORKER_CAPABILITIES);
 			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_MEMBER_CAPABILITIES);
 		}

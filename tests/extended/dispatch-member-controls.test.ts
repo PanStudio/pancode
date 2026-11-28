@@ -8,7 +8,12 @@ import { setImmediate } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { foldLedger, readLedgerSource } from "../../src/domains/agentives/index.js";
+import {
+	closeCollective,
+	foldLedger,
+	openPeerCollective,
+	readLedgerSource,
+} from "../../src/domains/agentives/index.js";
 import { capacityLeaseUsage } from "../../src/domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
@@ -110,9 +115,11 @@ describe("dispatch member controls", () => {
 	async function fixture(
 		maxRetries = 0,
 		onSpawn?: (worker: ReturnType<typeof controlledWorker>, count: number, spec: WorkerSpec) => void,
+		tune?: (settings: typeof DEFAULT_SETTINGS) => void,
 	) {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.fleet.retry.maxRetries = maxRetries;
+		tune?.(settings);
 		const workers: ReturnType<typeof controlledWorker>[] = [];
 		const spawned = deferred<void>();
 		const ctx = dispatchStubContext({ settings });
@@ -268,6 +275,90 @@ describe("dispatch member controls", () => {
 			strictEqual(f.workers.length, 1);
 		} finally {
 			await f.stop();
+		}
+	});
+
+	it("a scheduled retry holds its attempt on the collective: the launch takes it, and a canceled one ends retry-suppressed", async (context) => {
+		const timers = holdRetries(context);
+		const f = await fixture(2);
+		const peers = await openPeerCollective({
+			ledger: "retry-ledger",
+			origin: "retry",
+			tasks: [{ title: "inspect", brief: "Inspect" }],
+		});
+		const attempts = () =>
+			foldLedger(readLedgerSource("retry-ledger").entries).collectives.find((c) => c.id === peers.collective)?.attempts ??
+			[];
+		let scheduled = deferred<void>();
+		const retryStarted = deferred<string>();
+		f.ctx.bus.subscribe("run.progressed", (event) => {
+			if (!isProgressEvent(event.event)) return;
+			if (event.event.type === "retry_scheduled") scheduled.resolve();
+			if (event.event.type === "attempt_start" && typeof event.event.runId === "string")
+				retryStarted.resolve(event.event.runId);
+		});
+		try {
+			const handle = await f.contract.dispatch({
+				...f.request,
+				ledger: { id: "retry-ledger", collective: peers.collective, task: peers.tasks[0] ?? "" },
+			});
+			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+			await scheduled.promise;
+			const [first, held] = attempts();
+			strictEqual(first?.run, handle.runId);
+			strictEqual(first?.end?.run, handle.runId);
+			strictEqual(held?.end, undefined);
+			strictEqual(held?.joined, false);
+
+			scheduled = deferred<void>();
+			timers.runNext();
+			const retryId = await retryStarted.promise;
+			strictEqual(attempts().length, 2, "the launch takes the held attempt instead of assigning another");
+			strictEqual(attempts()[1]?.run, retryId);
+			f.workers[1]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+			await scheduled.promise;
+			strictEqual(attempts().length, 3);
+			f.contract.abort(handle.runId);
+			const suppressed = attempts()[2]?.end;
+			strictEqual(suppressed?.noRun, "retry-suppressed");
+			strictEqual(suppressed?.outcome, "canceled");
+			strictEqual(f.workers.length, 2);
+		} finally {
+			await f.stop();
+			await closeCollective("retry-ledger", peers.collective);
+		}
+	});
+
+	it("a request that times out in the capacity queue ends its attempt queue-timeout", async () => {
+		const f = await fixture(0, undefined, (settings) => {
+			settings.fleet.concurrency = 1;
+		});
+		const peers = await openPeerCollective({
+			ledger: "queue-ledger",
+			origin: "queue",
+			tasks: [
+				{ title: "holder", brief: "Hold" },
+				{ title: "late", brief: "Wait" },
+			],
+		});
+		try {
+			await f.contract.dispatch(f.request);
+			await rejects(
+				f.contract.dispatch({
+					...f.request,
+					assignmentDeadlineAt: Date.now() + 50,
+					seat: { id: "queue-ledger", collective: peers.collective, task: peers.tasks[1] ?? "" },
+				}),
+				/worker slot/u,
+			);
+			const [late] =
+				foldLedger(readLedgerSource("queue-ledger").entries).collectives.find((c) => c.id === peers.collective)?.attempts ??
+				[];
+			strictEqual(late?.end?.noRun, "queue-timeout");
+			strictEqual(late?.end?.outcome, "timed_out");
+		} finally {
+			await f.stop();
+			await closeCollective("queue-ledger", peers.collective);
 		}
 	});
 

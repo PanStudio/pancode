@@ -90,10 +90,7 @@ export function hasLiveModelCatalog(status: ConnectionStatus): boolean {
  * the providers domain both decide by this, so no surface lists a catalog where
  * another lists the live answer.
  */
-export function runtimeListsModelsLive(
-	runtime: Pick<RuntimeDescriptor, "kind" | "probe" | "probeModels" | "externalAgentLoop">,
-): boolean {
-	if (runtime.externalAgentLoop?.modelCatalog === "live-authoritative") return true;
+export function runtimeListsModelsLive(runtime: Pick<RuntimeDescriptor, "kind" | "probe" | "probeModels">): boolean {
 	return (
 		(runtime.kind === "http" || runtime.kind === "sdk") &&
 		(typeof runtime.probe === "function" || typeof runtime.probeModels === "function")

@@ -31,7 +31,7 @@ export interface MemberCapabilitiesInput {
 	peerData?: boolean;
 }
 
-/** Honest capability row for every single-shot subprocess runtime (codex-cli, claude-code, opencode-cli, pi-cli, antigravity-code). */
+/** Honest capability row for every single-shot subprocess runtime (codex-cli, claude-code, opencode-cli, pi-cli). */
 export const SUBPROCESS_MEMBER_CAPABILITIES: Readonly<MemberCapabilities> = Object.freeze({
 	hostFacts: true,
 	readBoard: false,
@@ -50,7 +50,7 @@ export const SUBPROCESS_MEMBER_CAPABILITIES: Readonly<MemberCapabilities> = Obje
  *   readBoard/propose when `bridgesLedger` is true, peerData always false.
  * - other SDK (`sdk`, other id): hostFacts, abort, directive only when `steers` is true;
  *   readBoard, propose, peerData always false.
- * - subprocess (`codex-cli`, `claude-code`, `opencode-cli`, `pi-cli`, `antigravity-code`):
+ * - subprocess (`codex-cli`, `claude-code`, `opencode-cli`, `pi-cli`):
  *   hostFacts and abort only; readBoard, propose, peerData, directive always false.
  * - ACP delegation (`delegated: true`): hostFacts, abort, directive only when `steers` is true;
  *   readBoard, propose, peerData always false.

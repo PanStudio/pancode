@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { isPancodeHomeRelocated, resolvePancodeDirs } from "../../src/core/xdg.js";
 import { createAnthropicMaxQuotaProvider } from "../../src/domains/quota/anthropic-max-provider.js";
-import { createAntigravityQuotaProvider } from "../../src/domains/quota/antigravity-provider.js";
 import { createClaudeCodeQuotaProvider } from "../../src/domains/quota/claude-code-provider.js";
 import { createCodexCliQuotaProvider } from "../../src/domains/quota/codex-cli-provider.js";
 import { createCodexQuotaProvider } from "../../src/domains/quota/codex-provider.js";
@@ -18,11 +17,10 @@ test("BT-006 relocated homes exclude implicit sibling credentials before detecti
 	const env = await isolatePancodeEnv();
 	try {
 		process.env.HOME = env.dir;
-		for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "ANTIGRAVITY_HOME", "COPILOT_HOME"]) delete process.env[key];
+		for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "COPILOT_HOME"]) delete process.env[key];
 		const fixtures = [
 			[".codex/auth.json", { tokens: { access_token: "scratch" } }],
 			[".claude/.credentials.json", { claudeAiOauth: { accessToken: "scratch" } }],
-			[".gemini/antigravity-cli/antigravity-oauth-token", { token: { access_token: "scratch" } }],
 		] as const;
 		for (const [path, data] of fixtures) {
 			const full = join(env.dir, path);
@@ -37,7 +35,6 @@ test("BT-006 relocated homes exclude implicit sibling credentials before detecti
 		for (const provider of [
 			createCodexCliQuotaProvider({ fetch }),
 			createClaudeCodeQuotaProvider({ fetch }),
-			createAntigravityQuotaProvider({ fetch }),
 			createCopilotQuotaProvider(),
 		]) {
 			strictEqual(await provider.detect(), false);
@@ -64,15 +61,11 @@ test("BT-006 explicit sibling homes opt in independently and default roots prese
 		process.env.XDG_CACHE_HOME = join(env.dir, "xdg-cache");
 		process.env.APPDATA = join(env.dir, "appdata");
 		process.env.LOCALAPPDATA = join(env.dir, "localappdata");
-		for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "ANTIGRAVITY_HOME", "COPILOT_HOME"]) delete process.env[key];
-		const homes = ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "ANTIGRAVITY_HOME"] as const;
-		const leaves = ["auth.json", ".credentials.json", "antigravity-oauth-token"];
-		const records = [
-			{ tokens: { access_token: "scratch" } },
-			{ claudeAiOauth: { accessToken: "scratch" } },
-			{ token: { access_token: "scratch" } },
-		];
-		const factories = [createCodexCliQuotaProvider, createClaudeCodeQuotaProvider, createAntigravityQuotaProvider];
+		for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "COPILOT_HOME"]) delete process.env[key];
+		const homes = ["CODEX_HOME", "CLAUDE_CONFIG_DIR"] as const;
+		const leaves = ["auth.json", ".credentials.json"];
+		const records = [{ tokens: { access_token: "scratch" } }, { claudeAiOauth: { accessToken: "scratch" } }];
+		const factories = [createCodexCliQuotaProvider, createClaudeCodeQuotaProvider];
 		for (const [index, key] of homes.entries()) {
 			process.env[key] = env.dir;
 			writeFileSync(join(env.dir, leaves[index] ?? "missing"), JSON.stringify(records[index]));
@@ -95,7 +88,7 @@ test("BT-006 explicit sibling homes opt in independently and default roots prese
 		strictEqual(isPancodeHomeRelocated(), false);
 		deepStrictEqual(
 			buildQuotaProviders().map((p) => p.id),
-			["anthropic-max", "claude-code", "codex", "codex-cli", "antigravity", "copilot"],
+			["anthropic-max", "claude-code", "codex", "codex-cli", "copilot"],
 		);
 		process.env.PANCODE_CONFIG_DIR = resolvePancodeDirs().config;
 		strictEqual(isPancodeHomeRelocated(), false);

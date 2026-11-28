@@ -22,7 +22,7 @@ import {
 } from "../../domains/providers/index.js";
 import type { EngineModel } from "../../engine/types.js";
 import { HOST_STATUS_NOTICE_KEY, THINKING_CLAMP_NOTICE_KEY } from "../chat-loop/messages.js";
-import type { ChatLoopTarget } from "../turn-state.js";
+import type { ChatLoopConnection } from "../turn-state.js";
 import { TurnAdmissionError } from "./errors.js";
 import type { TurnRuntimeScope } from "./scope.js";
 import type { TurnRuntime } from "./types.js";
@@ -41,7 +41,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	 */
 	const announcedResolutionWarnings = new Set<string>();
 
-	const readTarget = (route?: { target: string; model: string }): ChatLoopTarget | null => {
+	const readTarget = (route?: { target: string; model: string }): ChatLoopConnection | null => {
 		const settings = deps.getSettings();
 		const targetId = (route?.target ?? settings.chat.connection)?.trim();
 		const wireModelId = (route?.model ?? settings.chat.model)?.trim();
@@ -215,7 +215,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		deps.emitNotice(notice.message, "info", HOST_STATUS_NOTICE_KEY);
 	};
 
-	const synthesizeModel = (target: ChatLoopTarget): EngineModel => {
+	const synthesizeModel = (target: ChatLoopConnection): EngineModel => {
 		const { model, runtimeResolution } = synthesizeConnectionModel(
 			target.runtimeResolution,
 			deps.providers.knowledgeBase,
@@ -224,7 +224,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		return model;
 	};
 
-	const ensureReasoningProbe = (target: ChatLoopTarget): void => {
+	const ensureReasoningProbe = (target: ChatLoopConnection): void => {
 		if (deps.providers.getDetectedReasoning(target.target.id, target.wireModelId) !== null) return;
 		void deps.providers
 			.probeReasoningForModel(target.target.id, target.wireModelId)
@@ -267,7 +267,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	 */
 	const announcedThinkingNotices = new Set<string>();
 	let thinkingNoticeSession: string | undefined;
-	const emitThinkingClampNotice = (resolution: ChatLoopTarget["runtimeResolution"]): void => {
+	const emitThinkingClampNotice = (resolution: ChatLoopConnection["runtimeResolution"]): void => {
 		if (deps.interactiveGuidance) return;
 		const sessionId = deps.sessionId?.();
 		// The first runtime can precede session creation; bind its notices to that session.
