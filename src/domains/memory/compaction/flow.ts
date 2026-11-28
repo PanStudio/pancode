@@ -21,6 +21,7 @@ import type { EffectivePricing } from "../../providers/catalog.js";
 import type { ProvidersContract, ResolvedRuntimeConnection, RuntimeTier } from "../../providers/index.js";
 import {
 	applyModelCapabilityPatch,
+	connectionRequiresAuth,
 	endpointCapacitiesForStatuses,
 	endpointCapacityFor,
 	LOCAL_API_KEY_FALLBACK,
@@ -33,7 +34,6 @@ import {
 	resolveRuntimeConnection,
 	resolveSideCallAuth,
 	routerEndpointKey,
-	targetRequiresAuth,
 } from "../../providers/index.js";
 import type { SchedulingContract } from "../../scheduling/contract.js";
 import type { SessionContract } from "../../session/contract.js";
@@ -189,7 +189,7 @@ async function resolveCompactionModel(
 		LOCAL_API_KEY_FALLBACK,
 		signal,
 	);
-	if (targetRequiresAuth(route.target, route.runtime) && !sideAuth.apiKey) {
+	if (connectionRequiresAuth(route.target, route.runtime) && !sideAuth.apiKey) {
 		throw new Error(
 			"context.compaction.model authentication is unavailable; authenticate the selected connection with pancode auth",
 		);

@@ -4,7 +4,7 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
-import { targetRequiresAuth } from "../domains/providers/auth/index.js";
+import { connectionRequiresAuth } from "../domains/providers/auth/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
@@ -300,7 +300,7 @@ export function createVisionSidecar(input: {
 			if (route.runtimeId !== "llamacpp") throw new Error("vision sidecar currently requires a llama.cpp connection");
 			if (!route.capabilityDecisions.vision) throw new Error("vision connection does not advertise image input");
 			if (!route.target.url) throw new Error("vision connection has no URL");
-			const credential = targetRequiresAuth(route.target, route.runtime)
+			const credential = connectionRequiresAuth(route.target, route.runtime)
 				? await input.providers.auth.resolveForConnection(route.target, route.runtime, signal ? { signal } : undefined)
 				: null;
 			if (credential?.refused)

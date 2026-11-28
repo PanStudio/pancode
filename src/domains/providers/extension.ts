@@ -10,9 +10,11 @@ import { registerPancodeApiProviders, setGlobalDefaultMaxOutputTokens } from "..
 import { releaseModelsLoadedDuring, releaseScopeFor } from "../../engine/apis/residency.js";
 import { registerPancodeOAuthProviders } from "../../engine/oauth.js";
 
-import { authNotRequiredStatus, openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "./auth/index.js";
+import { authNotRequiredStatus, connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
+import { readConnectionCheck } from "./connection-check-record.js";
+import { readConnectionModelSnapshot, recordProbedModelSnapshot } from "./connection-model-cache.js";
 import {
 	type ConnectionHealth,
 	type ConnectionStatus,
@@ -33,8 +35,6 @@ import { getRuntimeRegistry } from "./registry.js";
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
 import { resolveRuntimeConnection } from "./runtime-resolution.js";
 import { registerBuiltinRuntimes } from "./runtimes/builtins.js";
-import { readTargetCheck } from "./target-check-record.js";
-import { readTargetModelSnapshot, recordProbedModelSnapshot } from "./target-model-cache.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import { EMPTY_CAPABILITIES } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -61,7 +61,7 @@ function emptyHealth(): ConnectionHealth {
 
 /** Before any probe, a request setup sent to this target's default model and saw answered is a passed check. */
 function startingHealth(target: ConnectionDescriptor): ConnectionHealth {
-	const check = target.defaultModel ? readTargetCheck(target) : null;
+	const check = target.defaultModel ? readConnectionCheck(target) : null;
 	if (check === null || check.model !== target.defaultModel) return emptyHealth();
 	return { status: "healthy", lastCheckAt: check.answeredAt, lastError: null, latencyMs: check.latencyMs };
 }
@@ -352,30 +352,30 @@ function authStatusFor(
 	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 ): { available: boolean; reason: string } {
-	const authTarget = resolveAuthTarget(target, runtime);
-	if (!targetRequiresAuth(target, runtime)) {
+	const authConnection = resolveAuthConnection(target, runtime);
+	if (!connectionRequiresAuth(target, runtime)) {
 		return { available: true, reason: "auth:not-required" };
 	}
-	const status = authStore.statusForConnection(authTarget, { includeFallback: false });
+	const status = authStore.statusForConnection(authConnection, { includeFallback: false });
 	if (status.available) {
 		switch (status.source) {
 			case "runtime-override":
-				return { available: true, reason: `override:${authTarget.providerId}` };
+				return { available: true, reason: `override:${authConnection.providerId}` };
 			case "stored-api-key":
-				return { available: true, reason: `store:api_key:${authTarget.providerId}` };
+				return { available: true, reason: `store:api_key:${authConnection.providerId}` };
 			case "stored-oauth":
-				return { available: true, reason: `store:oauth:${authTarget.providerId}` };
+				return { available: true, reason: `store:oauth:${authConnection.providerId}` };
 			case "environment":
-				return { available: true, reason: status.detail ? `env:${status.detail}` : `env:${authTarget.providerId}` };
+				return { available: true, reason: status.detail ? `env:${status.detail}` : `env:${authConnection.providerId}` };
 			case "fallback":
-				return { available: true, reason: `fallback:${authTarget.providerId}` };
+				return { available: true, reason: `fallback:${authConnection.providerId}` };
 			default:
-				return { available: true, reason: authTarget.providerId };
+				return { available: true, reason: authConnection.providerId };
 		}
 	}
-	const envHint = authTarget.explicitEnvVar ? `${authTarget.explicitEnvVar} or ` : "";
+	const envHint = authConnection.explicitEnvVar ? `${authConnection.explicitEnvVar} or ` : "";
 	if (status.refused && status.detail) return { available: false, reason: status.detail };
-	return { available: false, reason: `missing auth (${envHint}store:${authTarget.providerId})` };
+	return { available: false, reason: `missing auth (${envHint}store:${authConnection.providerId})` };
 }
 
 async function buildProbeContextForConnection(
@@ -391,19 +391,19 @@ async function buildProbeContextForConnection(
 		...(signal ? { signal } : {}),
 		...(fresh === true ? { fresh: true as const } : {}),
 	};
-	const authTarget = resolveAuthTarget(target, desc);
+	const authConnection = resolveAuthConnection(target, desc);
 	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-	const authStatus = authStore.statusForConnection(authTarget, { includeFallback: false });
+	const authStatus = authStore.statusForConnection(authConnection, { includeFallback: false });
 	// The variable a trusted project named is unset: its URL gets no request at all, discovery included.
-	if (authStatus.refused && authTarget.projectKeyEnvVar) throw new Error(authStatus.detail ?? "key variable unset");
+	if (authStatus.refused && authConnection.projectKeyEnvVar) throw new Error(authStatus.detail ?? "key variable unset");
 	if (authStatus.refused) {
 		probeCtx.credentialsPresent = new Set();
 		probeCtx.credentialRefused = true;
 		return probeCtx;
 	}
-	if (!targetRequiresAuth(target, desc)) return probeCtx;
+	if (!connectionRequiresAuth(target, desc)) return probeCtx;
 	try {
-		const resolution = await authStore.resolveForConnection(authTarget, {
+		const resolution = await authStore.resolveForConnection(authConnection, {
 			includeFallback: false,
 			...(signal ? { signal } : {}),
 		});
@@ -444,7 +444,7 @@ function buildConnectionStatus(
 		return out;
 	}
 	const availability = availabilityFor(desc, target, (t, r) => authStatusFor(authStore, t, r));
-	const cachedSnapshot = readTargetModelSnapshot(target);
+	const cachedSnapshot = readConnectionModelSnapshot(target);
 	const cachedModels = cachedSnapshot?.models ?? [];
 	const merge = mergeProbeResult(
 		desc,
@@ -536,7 +536,7 @@ async function runToolProbeForConnection(
 	} catch (err) {
 		return skipped(`model synthesis failed: ${err instanceof Error ? err.message : String(err)}`);
 	}
-	const apiKey = targetRequiresAuth(target, desc) ? probeCtx.authToken : LOCAL_API_KEY_FALLBACK;
+	const apiKey = connectionRequiresAuth(target, desc) ? probeCtx.authToken : LOCAL_API_KEY_FALLBACK;
 	// The probe can load and pin a cold model, and `connections` never runs the
 	// orchestrator's release on exit, so the release happens here for every
 	// caller, on success, failure, and abort. It is scoped to this server and
@@ -570,16 +570,16 @@ async function runToolProbeForConnection(
 function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 	return {
 		statusForConnection(target, runtime) {
-			if (!targetRequiresAuth(target, runtime)) {
-				return authNotRequiredStatus(resolveAuthTarget(target, runtime).providerId);
+			if (!connectionRequiresAuth(target, runtime)) {
+				return authNotRequiredStatus(resolveAuthConnection(target, runtime).providerId);
 			}
-			return authStore.statusForConnection(resolveAuthTarget(target, runtime), { includeFallback: false });
+			return authStore.statusForConnection(resolveAuthConnection(target, runtime), { includeFallback: false });
 		},
 		resolveForConnection(target, runtime, options) {
-			if (!targetRequiresAuth(target, runtime)) {
-				return Promise.resolve(authNotRequiredStatus(resolveAuthTarget(target, runtime).providerId));
+			if (!connectionRequiresAuth(target, runtime)) {
+				return Promise.resolve(authNotRequiredStatus(resolveAuthConnection(target, runtime).providerId));
 			}
-			return authStore.resolveForConnection(resolveAuthTarget(target, runtime), {
+			return authStore.resolveForConnection(resolveAuthConnection(target, runtime), {
 				includeFallback: false,
 				...(options?.signal ? { signal: options.signal } : {}),
 				...(options?.rejectedApiKey !== undefined ? { rejectedApiKey: options.rejectedApiKey } : {}),

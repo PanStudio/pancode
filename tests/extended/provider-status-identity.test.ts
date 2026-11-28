@@ -9,14 +9,14 @@ import { loadDomains } from "../../src/core/domain-loader.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { ConfigDomainModule } from "../../src/domains/config/module.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
+import {
+	CONNECTION_MODEL_CACHE_TTL_MS,
+	connectionModelSnapshotPath,
+	readConnectionModelSnapshot,
+	recordConnectionModelSnapshot,
+} from "../../src/domains/providers/connection-model-cache.js";
 import type { ConnectionStatus } from "../../src/domains/providers/contract.js";
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
-import {
-	readTargetModelSnapshot,
-	recordTargetModelSnapshot,
-	TARGET_MODEL_CACHE_TTL_MS,
-	targetModelSnapshotPath,
-} from "../../src/domains/providers/target-model-cache.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { startGatewayThinkingFixture } from "../harness/gateway-thinking-fixture.js";
 import { closeServer, startOpenAICompatFixture } from "../harness/openai-compat-fixture.js";
@@ -171,7 +171,7 @@ for (const ending of ["retargeted", "removed", "stopped", "overridden"] as const
 				strictEqual(result, null);
 				deepStrictEqual(providers.list(), before);
 				strictEqual(publications, 0);
-				strictEqual(readTargetModelSnapshot(target), null);
+				strictEqual(readConnectionModelSnapshot(target), null);
 			} finally {
 				release();
 				await pending;
@@ -193,16 +193,16 @@ test("a probe confirming the snapshot it already has skips the write until the s
 	const cacheDir = join(home.dir, "cache");
 	const target = { id: "local", runtime: "openai-compat", url: "http://127.0.0.1:9/v1" };
 	const start = Date.parse("2026-01-01T00:00:00.000Z");
-	const observed = (nowMs: number) => readTargetModelSnapshot(target, { cacheDir, nowMs })?.observedAt;
-	ok(recordTargetModelSnapshot(target, ["a", "b"], { cacheDir, nowMs: start }));
-	const path = targetModelSnapshotPath(target.id, cacheDir);
+	const observed = (nowMs: number) => readConnectionModelSnapshot(target, { cacheDir, nowMs })?.observedAt;
+	ok(recordConnectionModelSnapshot(target, ["a", "b"], { cacheDir, nowMs: start }));
+	const path = connectionModelSnapshotPath(target.id, cacheDir);
 	const written = statSync(path).mtimeMs;
-	ok(recordTargetModelSnapshot(target, ["a", "b"], { cacheDir, nowMs: start + 60_000 }));
+	ok(recordConnectionModelSnapshot(target, ["a", "b"], { cacheDir, nowMs: start + 60_000 }));
 	strictEqual(statSync(path).mtimeMs, written, "the same list is not rewritten");
 	strictEqual(observed(start + 60_000), new Date(start).toISOString());
-	ok(recordTargetModelSnapshot(target, ["a", "c"], { cacheDir, nowMs: start + 120_000 }));
+	ok(recordConnectionModelSnapshot(target, ["a", "c"], { cacheDir, nowMs: start + 120_000 }));
 	strictEqual(observed(start + 120_000), new Date(start + 120_000).toISOString(), "a changed list is written");
-	const later = start + 120_000 + TARGET_MODEL_CACHE_TTL_MS / 2;
-	ok(recordTargetModelSnapshot(target, ["a", "c"], { cacheDir, nowMs: later }));
+	const later = start + 120_000 + CONNECTION_MODEL_CACHE_TTL_MS / 2;
+	ok(recordConnectionModelSnapshot(target, ["a", "c"], { cacheDir, nowMs: later }));
 	strictEqual(observed(later), new Date(later).toISOString(), "an aging snapshot is refreshed before it expires");
 });
