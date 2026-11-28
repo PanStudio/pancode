@@ -59,7 +59,7 @@ describe("turn observations", () => {
 			},
 			costUsd: null,
 			model: "m",
-			target: "t",
+			connection: "t",
 		});
 		equal(end?.event === "turn_end" ? end.outcome : null, "aborted");
 		usage.observe({ type: "agent_start" });
