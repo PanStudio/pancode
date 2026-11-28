@@ -33,7 +33,7 @@ function requestStore(client: Client, lane: string) {
 /** Navigation may unmount the page while the server accepts its request. Retain that identity until resolved. */
 export function useOperationRequest(
 	client: Client,
-	lane: "targets" | "evidence",
+	lane: "connections" | "evidence",
 	submit: (request: TrackedRequest) => Promise<{ operationId: string }>,
 ) {
 	const queries = useQueryClient();

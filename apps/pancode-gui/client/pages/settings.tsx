@@ -383,14 +383,14 @@ export function ConfigurationTabs({
 	active,
 }: {
 	id: string;
-	active: "settings" | "effective" | "why" | "targets" | "routing";
+	active: "settings" | "effective" | "why" | "connections" | "routing";
 }) {
 	const bar = useRevealCurrent<HTMLElement>(active);
 	return (
 		<nav ref={bar} className="settings-tabs" aria-label="Configuration views">
 			{[
 				{ key: "settings", label: "Model settings", path: "/settings/models" },
-				{ key: "targets", label: "Connections", path: "/settings/connections" },
+				{ key: "connections", label: "Connections", path: "/settings/connections" },
 				{ key: "routing", label: "Fleet routes", path: "/settings/routing" },
 				{ key: "effective", label: "Effective settings", path: "/settings/effective" },
 				{ key: "why", label: "Sources and timing", path: "/settings/why" },

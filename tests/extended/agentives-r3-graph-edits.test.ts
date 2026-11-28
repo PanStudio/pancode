@@ -40,10 +40,12 @@ import {
 	type LiveCollectiveHandle,
 	type LiveGraphEditRequest,
 } from "../../src/domains/dispatch/live-collectives.js";
-import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
+import type { RunEnvelope, RunResult } from "../../src/domains/dispatch/types.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { runDetached } from "../../src/tools/dispatch-detach.js";
+import type { ResolvedDispatchPlanArtifact } from "../../src/tools/dispatch-plan.js";
+import { runDependencyPlan } from "../../src/tools/dispatch-scout.js";
 import { createMonitorTool } from "../../src/tools/monitor.js";
 import { createSteerTool } from "../../src/tools/steer.js";
 import { fixtureEnvelope } from "../harness/receipt.js";
@@ -1763,5 +1765,119 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 		assert.deepEqual(edits[0]?.rewire, []);
 		assert.deepEqual(edits[1]?.rewire, [{ stepId: "t2", baseRev: 3, dependencies: ["t0"] }]);
 		assert.deepEqual(edits[1]?.revise, []);
+	});
+
+	it("a dependency plan's live additions are held against the approved ceiling cumulatively, each in its own reservation", async () => {
+		const scratch = await isolatePancodeEnv("pancode-r3-reserve-");
+		try {
+			const collectives = createLiveCollectiveRegistry();
+			// A dependency plan's steps declare no write boundary; its scheduler verifies none.
+			const unbounded = ({ writes: _writes, ...step }: ExecutionPlanAgentStep): ExecutionPlanAgentStep => step;
+			const plan = compileExecutionPlan({
+				topology: "fleet",
+				rootTask: "dependency plan near its ceiling",
+				maxWorkers: 2,
+				onFailure: "continue",
+				steps: [unbounded(makeStep("a", { task: "initial a" }))],
+			});
+			const costs: Record<string, number> = { "initial a": 0.9, "over the line": 0.2, "within the line": 0.05 };
+			const prepared: Array<{ ownerId: string; members: string[] }> = [];
+			const released: string[] = [];
+			const dispatched: DispatchRequest[] = [];
+			const gateA = deferred<void>();
+			const aStarted = deferred<void>();
+			const dispatch = {
+				owner: () => ({ sessionId: "sess-reserve", cwd: scratch.dir }),
+				collectives,
+				preview: (request: DispatchRequest) => ({
+					agentId: request.agentId,
+					connectionId: "conn",
+					wireModelId: "model",
+					node: { id: "local", kind: "local", host: null },
+					costUpperBoundUsd: must(costs[request.task], `cost for ${request.task}`),
+				}),
+				reservations: {
+					prepare(input: { tasks: ReadonlyArray<{ memberId: string }> }) {
+						const ownerId = `res-added-${prepared.length + 1}`;
+						prepared.push({ ownerId, members: input.tasks.map((task) => task.memberId) });
+						return { ownerId };
+					},
+					release: (ownerId: string) => void released.push(ownerId),
+					rollbackUnconsumed: () => null,
+				},
+				async dispatch(request: DispatchRequest) {
+					dispatched.push(request);
+					if (request.task === "initial a") aStarted.resolve();
+					return { runId: `run-${dispatched.length}` };
+				},
+				abort() {},
+			} as unknown as Parameters<typeof runDependencyPlan>[0]["dispatch"];
+			const artifact = {
+				deadlineMs: null,
+				costCeilingUsd: 1,
+				source: null,
+				tasks: [
+					{
+						stepId: "a",
+						agent: "scout",
+						connection: "conn",
+						model: "model",
+						node: "local",
+						nodeKind: "local",
+						nodeHost: null,
+					},
+				],
+			} as unknown as ResolvedDispatchPlanArtifact;
+			const running = runDependencyPlan({
+				dispatch,
+				plan,
+				artifact,
+				requests: [{ agentId: "scout", executionRole: "explorer", task: "initial a" }],
+				reservationOwnerId: "res-plan",
+				ownerSessionId: "sess-reserve",
+				async register(handle) {
+					const request = must(dispatched.find((_, index) => `run-${index + 1}` === handle.runId));
+					if (request.task === "initial a") await gateA.promise;
+					return {
+						receipt: {
+							runId: handle.runId,
+							digest: DIGEST_A,
+							exitCode: 0,
+							outcome: "succeeded",
+							output: { state: "final", text: `done:${request.task}` },
+						} as unknown as RunResult,
+						summary: request.task,
+					};
+				},
+				complete: (_receipt, summary) => ({ value: summary, integrityValid: true }),
+			});
+			await aStarted.promise;
+			const live = must(collectives.get("c1"), "open collective");
+			const addition = (id: string, task: string) => ({
+				step: unbounded(makeStep(id, { task, dependencies: ["a"] })),
+				request: { agentId: "scout", executionRole: "explorer" as const, task },
+			});
+
+			const over = await live.applyEdit({ approval: { basis: "operator" }, add: [addition("b", "over the line")] });
+			assert.equal(over.ok, false, "0.90 held + 0.20 added passes the 1.00 ceiling");
+			if (!over.ok) assert.match(over.reason, /\$1\.10.*\$1\.00/);
+			const within = await live.applyEdit({ approval: { basis: "operator" }, add: [addition("c", "within the line")] });
+			assert.equal(within.ok, true, within.ok ? "" : within.reason);
+			gateA.resolve();
+			const outcome = await running;
+
+			assert.deepEqual(outcome.runs, ["initial a", "within the line"]);
+			assert.deepEqual(prepared, [{ ownerId: "res-added-1", members: ["c"] }]);
+			assert.deepEqual(
+				dispatched.map((request) => request.reservation),
+				[
+					{ ownerId: "res-plan", memberId: "a" },
+					{ ownerId: "res-added-1", memberId: "c" },
+				],
+			);
+			assert.deepEqual([...released].sort(), ["res-added-1", "res-plan"]);
+		} finally {
+			scratch.restore();
+		}
 	});
 });

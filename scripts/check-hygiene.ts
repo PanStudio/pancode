@@ -389,7 +389,7 @@ async function checkSiteDocsSnapshot(): Promise<void> {
 // tests/contracts/settings-inventory.test.ts.
 // ---------------------------------------------------------------------------
 const OPAQUE_SETTINGS_PATHS = new Set([
-	"targets",
+	"connections",
 	"integrations.providerPackages",
 	"integrations.externalAgents.entries",
 	"fleet.nodes",

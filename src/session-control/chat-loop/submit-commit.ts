@@ -185,7 +185,7 @@ export async function commitSubmittedTurn(
 	const promptHash = compiledPrompt?.systemPromptHash ?? null;
 	state.lastRunSnapshot = {
 		connectionId: agentRuntime.connectionId,
-		targetUrl: agentRuntime.runtimeResolution.target.url ?? null,
+		connectionUrl: agentRuntime.runtimeResolution.target.url ?? null,
 		runtimeId: agentRuntime.runtimeId,
 		runtimeKind: agentRuntime.runtimeResolution.runtimeKind,
 		wireModelId: agentRuntime.wireModelId,

@@ -273,7 +273,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			const promptHash = compiled?.systemPromptHash ?? state.lastRunSnapshot.compiledPromptHash;
 			Object.assign(state.lastRunSnapshot, {
 				connectionId: runtime.connectionId,
-				targetUrl: runtime.runtimeResolution.target.url ?? null,
+				connectionUrl: runtime.runtimeResolution.target.url ?? null,
 				runtimeId: runtime.runtimeId,
 				runtimeKind: runtime.runtimeResolution.runtimeKind,
 				wireModelId: runtime.wireModelId,

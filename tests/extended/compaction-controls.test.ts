@@ -1045,6 +1045,72 @@ describe("production compaction controls", () => {
 		strictEqual(attempts, 4, "a committed summary holds the next automatic summary until context grows");
 	});
 
+	it("counts failed overflow summaries toward the automatic pause while overflow recovery still runs", async () => {
+		const saved = JSON.parse(
+			readFileSync(new URL("../fixtures/context-pressure-pipeline.json", import.meta.url), "utf8"),
+		) as { entries: SessionEntry[]; systemPrompt: string; tools: AgentRuntime["agent"]["state"]["tools"] };
+		const f = fixture();
+		// Overflow recovery would otherwise fit the request by eviction alone and settle without a summary.
+		f.settings.context.workingSet.enabled = false;
+		const state = createTurnState("off");
+		state.activeUserTurnId = saved.entries[0]?.turnId ?? null;
+		const runtime = {
+			targetId: "chat-target",
+			runtimeId: "fixture",
+			wireModelId: "chat",
+			runtimeResolution: {
+				pricedBy: "free",
+				capabilityDecisions: { maxTokens: 8192 },
+				contextWindowDetails: { effectiveContextWindow: 32768 },
+			},
+			agent: {
+				state: {
+					systemPrompt: saved.systemPrompt,
+					tools: saved.tools,
+					messages: [],
+					thinkingLevel: "off",
+					model: { ...faux.getModel("chat"), contextWindow: 32768, maxTokens: 8192 },
+				},
+			},
+		} as unknown as AgentRuntime;
+		state.runtime = runtime;
+		let attempts = 0;
+		const notices: string[] = [];
+		const context = createTurnContext({
+			state,
+			session: f.session,
+			getSettings: () => f.settings,
+			providers: f.providers,
+			readSessionEntries: f.entries,
+			autoCompact: () => {
+				attempts++;
+				return Promise.reject(new Error("summary route unavailable"));
+			},
+			middleware: { fireCompactionHook: () => {} } as unknown as TurnMiddleware,
+			emitNotice: (text) => notices.push(text),
+		});
+		const entries = saved.entries.slice(0, 17);
+		f.state.writer.replaceEntries(entries);
+		f.pinLeaf(entries.at(-1)?.turnId ?? null);
+		state.lastTurnId = entries.at(-1)?.turnId ?? null;
+		context.refreshAgentMessagesFromSession(runtime);
+		f.settings.context.compaction.threshold = 0.01;
+		// A forced overflow summary that never counted would let a small route whose every fold was an overflow
+		// keep paying a broken summarizer and never pause.
+		for (let i = 1; i <= 3; i++) {
+			await rejects(context.runAutoCompact(runtime, true, undefined, "overflow"), /summary route unavailable/);
+			strictEqual(attempts, i);
+		}
+		strictEqual(
+			notices.filter((notice) => notice.startsWith("automatic compaction paused after 3 consecutive failures")).length,
+			1,
+		);
+		strictEqual(await context.runAutoCompact(runtime, false), false);
+		strictEqual(attempts, 3, "a paused automatic attempt never reaches the summarizer");
+		await rejects(context.runAutoCompact(runtime, true, undefined, "overflow"), /summary route unavailable/);
+		strictEqual(attempts, 4, "overflow recovery still runs while paused");
+	});
+
 	/** An automatic-path turn context over the fixture's six long user turns. */
 	function automaticContext(
 		f: ReturnType<typeof fixture>,
@@ -3192,8 +3258,8 @@ describe("compaction trigger output reservation", () => {
 		// reserve sits below it. Old trigger: min(0.8, 1 - 26,214 / window) x window. S1 kept the raw 0.8 gate and 0.6
 		// target on every window; under 52,428 its automatic pass now takes the trigger and 0.75 x the trigger (A3).
 		const model = { provider: "a1-table", baseUrl: "http://a1.invalid", id: "a1", maxTokens: 128_000, reasoning: true };
-		// A non-reasoning route with a 4,096 output limit reserves 8,192 (the turn's), at most 0.2W on a 50K window, so
-		// its trigger fraction is the threshold and S1 keeps today's inputs though the window is under 52,428.
+		// A non-reasoning route with a 4,096 output limit reserves 8,192 (the turn's), at most 0.2W on a 50K window, but
+		// it also fits at 8,192, so its trigger sits a tenth of the window under that fit line: 50,000 - 8,192 - 5,000.
 		const small = { ...model, id: "a3-small", maxTokens: 4_096, reasoning: false };
 		// Under its A5 cap (W < 52,428) a chat-route summary's reserve follows the summary call's effective thinking, not
 		// the model's capability (CTX-3): the same reasoning model with thinking off reserves only its 13,107 summary
@@ -3213,7 +3279,7 @@ describe("compaction trigger output reservation", () => {
 			[28_000, 14_000, 14_000, 10_500], // trigger was 1,786; S1 was 22,400 and 16,800
 			[32_768, 16_384, 16_384, 12_288], // trigger was 6,554; S1 was 26,214.4 and 19,660.8
 			[40_000, 20_000, 20_000, 15_000], // trigger was 13,786; S1 was 32,000 and 24,000
-			[50_000, 0.8 * 50_000, 0.8 * 50_000, 0.6 * 50_000, small, "off"],
+			[50_000, 36_808, 36_808, 0.75 * 36_808, small, "off"], // was 40,000 on the fit line; S1 was 40,000 and 30,000
 			[40_000, 40_000 - 13_107, 40_000 - 13_107, 0.75 * (40_000 - 13_107), thinkingOff, "off"], // was 20,000 (CTX-3)
 			[64_000, 64_000 - 26_214, 0.8 * 64_000, 0.6 * 64_000],
 			[128_000, 128_000 - 26_214, 0.8 * 128_000, 0.6 * 128_000],
@@ -3231,6 +3297,16 @@ describe("compaction trigger output reservation", () => {
 							: {}),
 					}),
 				turnReserve: () => 8_192,
+				fit: {
+					triggerWindow: window,
+					fitReserve: () =>
+						fitOutputReserve({
+							window,
+							turnReserve: 8_192,
+							admissibleReserve: admissibleOutputReserve(window, undefined),
+							hardReserve: false,
+						}),
+				},
 			});
 			const fraction = effectiveCompactionThreshold(0.8, window, reserve);
 			const trigger = fraction * window;
@@ -3241,8 +3317,7 @@ describe("compaction trigger output reservation", () => {
 			const auto = s1(true);
 			ok(Math.abs(auto.threshold * window - s1Threshold) < 1e-6, `${window} S1 threshold: ${auto.threshold * window}`);
 			ok(Math.abs(auto.target * window - s1Target) < 1e-6, `${window} S1 target: ${auto.target * window}`);
-			if (window >= 52_428 || route === small)
-				deepStrictEqual(auto, { threshold: 0.8, target: 0.6 }, `${window}: S1 inputs as today`);
+			if (window >= 52_428) deepStrictEqual(auto, { threshold: 0.8, target: 0.6 }, `${window}: S1 inputs as today`);
 			deepStrictEqual(s1(false), { threshold: 0.8, target: 0.6 }, `${window}: a forced pass keeps S1's inputs`);
 			// S1's target counts the history below the trigger, not the static prefix it cannot evict (bt-18 item 8).
 			const prefixTokens = 8_300;
@@ -3270,7 +3345,8 @@ describe("compaction trigger output reservation", () => {
 			[28_000, 14_000, 28_000 - 7_596], // the fit line was 14,000, then 28,000 - 8,192
 			[32_768, 16_384, 32_768 - 8_192], // was 16,384
 			[40_000, 20_000, 40_000 - 8_192], // was 20,000
-			[28_000, 8_000, 8_000, 20_000], // a configured chat.maxOutputTokens stays a hard reserve, trigger and fit
+			// A configured chat.maxOutputTokens stays a hard reserve: fit line 8,000, the trigger a tenth of the window under.
+			[28_000, 5_200, 8_000, 20_000], // the trigger was 8,000, the fit line
 			[64_000, 64_000 - 26_214, 64_000 - 16_384], // trigger and fit line were 32,000
 			[128_000, 96_000, 96_000], // were 128,000 - 32,768
 			[200_000, 0.8 * 200_000, 200_000 - 32_768],
@@ -3281,19 +3357,20 @@ describe("compaction trigger output reservation", () => {
 			setGlobalDefaultMaxOutputTokens(0);
 			const bound = window < 52_428 ? window / 2 : Math.max(16_384, window / 4);
 			strictEqual(turnReserve, configured ?? Math.min(32_768, bound), `${window}: turn reserve`);
-			const reserve = foldTriggerReserve({
-				window,
-				summaryReserve: () => summaryOutputReserve(uncapped, { summaryOnChatRoute: true }),
-				turnReserve: () => turnReserve,
-			});
-			const trigger = effectiveCompactionThreshold(0.8, window, reserve) * window;
-			ok(Math.abs(trigger - expected) < 1e-6, `${window}: ${trigger}`);
 			const fit = fitOutputReserve({
 				window,
 				turnReserve,
 				admissibleReserve: admissibleOutputReserve(window, uncapped.api),
 				hardReserve: configured !== undefined,
 			});
+			const reserve = foldTriggerReserve({
+				window,
+				summaryReserve: () => summaryOutputReserve(uncapped, { summaryOnChatRoute: true }),
+				turnReserve: () => turnReserve,
+				fit: { triggerWindow: window, fitReserve: () => fit },
+			});
+			const trigger = effectiveCompactionThreshold(0.8, window, reserve) * window;
+			ok(Math.abs(trigger - expected) < 1e-6, `${window}: ${trigger}`);
 			strictEqual(window - fit, fitLine, `${window}: fit line`);
 			// A chat-route summary call keeps to the same admissible reserve under 52,428 (bt-18 item 7).
 			strictEqual(
@@ -3325,9 +3402,70 @@ describe("compaction trigger output reservation", () => {
 			"an unknown window keeps S1's inputs",
 		);
 		strictEqual(
-			foldTriggerReserve({ window: 0, summaryReserve: () => 26_214, turnReserve: () => 8_192 }),
+			foldTriggerReserve({
+				window: 0,
+				summaryReserve: () => 26_214,
+				turnReserve: () => 8_192,
+				fit: { triggerWindow: 0, fitReserve: () => 8_192 },
+			}),
 			26_214,
 			"an unknown window keeps the summary reserve unbounded",
 		);
+	});
+
+	it("under 52,428 a capped route's automatic trigger sits below its fit line, and from 52,428 nothing moves", async () => {
+		const { effectiveCompactionThreshold } = await import("../../src/domains/session/compaction/auto.js");
+		const { fitOutputReserve, foldTriggerReserve } = await import("../../src/domains/context/fold/pressure.js");
+		const { admissibleOutputReserve, requestOutputReserve } = await import("../../src/engine/apis/output-budget.js");
+		const { summaryOutputReserve } = await import("../../src/domains/session/compaction/summary-output.js");
+		// A local non-reasoning route with a small output limit: its turn reserve (the limit plus Pi's margin) is no more
+		// than the admissible one, so it fits at the turn reserve and the old trigger was the fit line itself; the
+		// post-tool guard took the overflow path at every fold (a faux 40,960 run forced 5 of 5).
+		const table: Array<[window: number, maxTokens: number, trigger: number]> = [
+			[24_576, 2_048, 15_974], // was 18,432, the fit line
+			[30_720, 2_048, 21_504], // was 24,576
+			[40_960, 4_096, 28_672], // was 32,768
+			[52_428, 8_192, 41_779], // from 52,428 unchanged, fit line included
+			[131_072, 8_192, 104_858],
+		];
+		for (const [window, maxTokens, expected] of table) {
+			const model = {
+				provider: "f2",
+				baseUrl: "http://f2.invalid",
+				id: "f2",
+				api: "openai-completions",
+				maxTokens,
+				reasoning: false,
+			};
+			const turnReserve = requestOutputReserve(model as never, maxTokens, window, 0);
+			const fitReserve = fitOutputReserve({
+				window,
+				turnReserve,
+				admissibleReserve: admissibleOutputReserve(window, model.api),
+				hardReserve: false,
+			});
+			const summaryReserve = summaryOutputReserve(model as never, { summaryOnChatRoute: true });
+			const reserve = foldTriggerReserve({
+				window,
+				summaryReserve: () => summaryReserve,
+				turnReserve: () => turnReserve,
+				fit: { triggerWindow: window, fitReserve: () => fitReserve },
+			});
+			// Rounded: the fraction round-trips through a float.
+			const trigger = Math.round(effectiveCompactionThreshold(0.8, window, reserve) * window);
+			strictEqual(trigger, expected, `${window}: trigger`);
+			if (window < 52_428)
+				strictEqual(
+					window - fitReserve - trigger,
+					Math.ceil(window / 10),
+					`${window}: a tenth of the window under the fit line`,
+				);
+			else
+				strictEqual(
+					reserve,
+					Math.max(Math.min(summaryReserve, Math.floor(window / 2)), turnReserve),
+					`${window}: the reserve is the A1 reserve, byte-identical`,
+				);
+		}
 	});
 });

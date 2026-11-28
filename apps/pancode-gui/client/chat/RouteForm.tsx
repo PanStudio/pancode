@@ -57,8 +57,8 @@ export function RouteForm({
 	const recoveryId = useId();
 	const scopeId = useId();
 	const targets = useQuery({
-		queryKey: ["session-targets", sessionId],
-		queryFn: () => client.call(routes.sessionTargets, input),
+		queryKey: ["session-connections", sessionId],
+		queryFn: () => client.call(routes.sessionConnections, input),
 		enabled: list,
 	});
 	const sessionSettings = useQuery({
@@ -79,14 +79,14 @@ export function RouteForm({
 	// The chosen target is asked for its catalog at most every five minutes, so the list is what the
 	// endpoint offers rather than what the configuration last recorded.
 	const catalogCheck = useQuery({
-		queryKey: ["session-target-probe", sessionId, chosenTarget],
+		queryKey: ["session-connection-probe", sessionId, chosenTarget],
 		queryFn: async () => {
-			const result = await client.call(routes.probeSessionTarget, {
+			const result = await client.call(routes.probeSessionConnection, {
 				params: { id: sessionId, connectionId: chosenTarget },
 				query: {},
 				body: {},
 			});
-			void queries.invalidateQueries({ queryKey: ["session-targets", sessionId] });
+			void queries.invalidateQueries({ queryKey: ["session-connections", sessionId] });
 			return result;
 		},
 		enabled: chosenTarget !== "" && probe,

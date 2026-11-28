@@ -191,7 +191,7 @@ export function prefixHeadlessFailure(
 		return message;
 	const snapshot = chat.lastRunSnapshot?.();
 	if (!snapshot) return message;
-	const route = [snapshot.runtimeId, snapshot.targetUrl].filter(Boolean).join(" ");
+	const route = [snapshot.runtimeId, snapshot.connectionUrl].filter(Boolean).join(" ");
 	return redactUrlCredentials(
 		`connection '${snapshot.connectionId}' (${route}): ${headlessRouteFailureText(message) ?? message}`,
 	);
