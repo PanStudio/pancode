@@ -52,8 +52,8 @@ test("CLI runner: closed command table, exact argv, canonical cwd and prose outc
 		["connections", "--json"],
 		{ kind: "shell", text: "echo hi" },
 		{ kind: "routing.models", extra: "--online" },
-		{ kind: "targets.use", id: "--help" },
-		{ kind: "targets.remove", id: "a;echo bad" },
+		{ kind: "connections.use", id: "--help" },
+		{ kind: "connections.remove", id: "a;echo bad" },
 		{ kind: "trust.approve", surface: "settings", hash: "a".repeat(63) },
 		{ kind: "trust.preview", surface: "../x" },
 		{ kind: "memory.decide", id: "--help", decision: "approve" },
@@ -72,8 +72,8 @@ test("CLI runner: closed command table, exact argv, canonical cwd and prose outc
 	const runner = new CliRunner({ ...h.env, PANCODE_WEB_CLI: fixture, PANCODE_WEB_COMMAND_LOG: log });
 	try {
 		const commands: { command: CliCommand; argv: string[] }[] = [
-			{ command: { kind: "targets.use", id: "local-1" }, argv: ["connections", "use", "local-1"] },
-			{ command: { kind: "targets.remove", id: "local-1" }, argv: ["connections", "remove", "local-1"] },
+			{ command: { kind: "connections.use", id: "local-1" }, argv: ["connections", "use", "local-1"] },
+			{ command: { kind: "connections.remove", id: "local-1" }, argv: ["connections", "remove", "local-1"] },
 			{ command: { kind: "routing.models" }, argv: ["models", "--json", "--offline"] },
 			{ command: { kind: "routing.profiles" }, argv: ["connections", "profile", "list", "--json"] },
 			{ command: { kind: "routing.bindings" }, argv: ["connections", "profile", "bindings", "--json"] },

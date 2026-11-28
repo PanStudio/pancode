@@ -86,7 +86,7 @@ test("configure_pancode rejects stale proposals and sensitive paths, and a cance
 	t.after(() => env.restore());
 	const tool = createConfigurePancodeTool(attended);
 	for (const path of [
-		"targets",
+		"connections",
 		"safety.mode",
 		"fleet.permissions.default",
 		"integrations.github",

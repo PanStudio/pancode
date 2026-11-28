@@ -62,7 +62,7 @@ export interface ChatLoopRunSnapshot {
 	/** Deterministic request refusal, retained for the main-agent receipt. */
 	outcomeCode?: "information_flow_blocked";
 	connectionId: string;
-	targetUrl: string | null;
+	connectionUrl: string | null;
 	runtimeId: string;
 	runtimeKind: RuntimeDescriptor["kind"];
 	wireModelId: string;

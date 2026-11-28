@@ -93,7 +93,7 @@ export const PANELS = {
 		boundary:
 			"Source contents, hook arguments and environment maps stay in their files on this machine. What crosses is each surface's scope, precedence, trust, apply timing and its numeric facts.",
 	},
-	targets: {
+	connections: {
 		eyebrow: eyebrow("Model endpoints", "your user settings", "add, probe and remove"),
 		title: "Connections",
 		boundary:

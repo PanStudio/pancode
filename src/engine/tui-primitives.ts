@@ -20,10 +20,11 @@
  * here and not in src/cli/.
  */
 
+import { ProcessTerminal as PiProcessTerminal } from "@earendil-works/pi-tui";
+
 export {
 	isKeyRelease,
 	matchesKey,
-	ProcessTerminal,
 	parseKey,
 	sliceByColumn,
 	TuiAltScreen,
@@ -31,3 +32,15 @@ export {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+
+/**
+ * Terminal for non-interactive alt-screen viewers (fleet and extension panes) that never report OSC 7501 program
+ * status. Disabling `PI_PROGRAM_STATUS` before every `start()` keeps `ProcessTerminal` from sending the `7501;?`
+ * probe inside a multiplexer (such as PanCode's own herdr panes), over SSH, or when `PANCODE_PROGRAM_STATUS=0`.
+ */
+export class PassiveProcessTerminal extends PiProcessTerminal {
+	override start(onInput: (data: string) => void, onResize: () => void): void {
+		process.env.PI_PROGRAM_STATUS = "0";
+		super.start(onInput, onResize);
+	}
+}

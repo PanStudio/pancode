@@ -47,7 +47,7 @@ test("dynamic slash slots read current source values and replace the argument", 
 	ok(legacyOptionRemoved);
 	const catalog = {
 		agents: [{ id: "researcher", description: "Inspect sources" }],
-		targets: [{ id: "local", description: "Local inference" }],
+		connections: [{ id: "local", description: "Local inference" }],
 		skills: [{ id: "review", description: "Review changes" }],
 	};
 	const provider = createSlashCommandAutocompleteProvider({

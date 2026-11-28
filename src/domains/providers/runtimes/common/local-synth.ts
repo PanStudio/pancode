@@ -39,7 +39,7 @@ export interface LocalSynthesisInput {
 	defaultCapabilities: CapabilityFlags;
 	apiFamily: RuntimeApiFamily;
 	provider: string;
-	baseUrlForConnection: (targetUrl: string) => string;
+	baseUrlForConnection: (connectionUrl: string) => string;
 }
 
 function openAIThinkingFormat(

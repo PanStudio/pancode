@@ -359,7 +359,7 @@ for (const scenario of [
 					getSessionId: () => "fixture-session",
 					lastRunSnapshot: () => ({
 						connectionId: "fixture",
-						targetUrl: "http://127.0.0.1",
+						connectionUrl: "http://127.0.0.1",
 						runtimeId: "openai-compat",
 						runtimeKind: "http",
 						wireModelId: "fixture-model",

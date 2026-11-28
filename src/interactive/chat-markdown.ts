@@ -574,6 +574,14 @@ function appendChunkRows(acc: RowChunkAccumulator, rows: string[], minSealRows: 
 	}
 }
 
+/** The segment's render caches for its current text, finalization and skin; any change starts them empty. */
+function currentRendered(seg: TextSegment, epoch: number): NonNullable<TextSegment["rendered"]> {
+	if (seg.rendered?.source !== seg.text || seg.rendered.finalized !== seg.finalized || seg.rendered.epoch !== epoch) {
+		seg.rendered = { source: seg.text, finalized: seg.finalized, epoch, layouts: new Map(), parts: new Map() };
+	}
+	return seg.rendered;
+}
+
 /**
  * A streaming text segment rendered as immutable settled chunks followed by its open tail (#428), so live frames
  * hand settled rows straight to the renderer without copying the reply on each delta.
@@ -588,11 +596,9 @@ export function renderTextSegmentParts(
 		return { chunks: EMPTY_CHUNKS, tail: renderDiffusionFrameLines(seg, seg.diffusion.settled, width) };
 	}
 	const epoch = skinEpoch();
-	if (seg.rendered?.source !== seg.text || seg.rendered.finalized !== seg.finalized || seg.rendered.epoch !== epoch) {
-		seg.rendered = { source: seg.text, finalized: seg.finalized, epoch, layouts: new Map(), parts: new Map() };
-	}
+	const rendered = currentRendered(seg, epoch);
 	const key = `${width}|${bareFences}|${marks}`;
-	const cached = seg.rendered.parts.get(key);
+	const cached = rendered.parts.get(key);
 	if (cached !== undefined) return cached;
 	const startedAt = seg.finalized ? 0 : performance.now();
 	seg.prose ??= new AssistantProseProjection();
@@ -627,10 +633,10 @@ export function renderTextSegmentParts(
 	}
 	if (!seg.finalized) {
 		seg.liveRender = { durationMs: performance.now() - startedAt, codeUnits: seg.text.length };
-		seg.rendered.parts.set(key, parts);
-		if (seg.rendered.parts.size > 3) {
-			const oldest = seg.rendered.parts.keys().next().value;
-			if (oldest !== undefined) seg.rendered.parts.delete(oldest);
+		rendered.parts.set(key, parts);
+		if (rendered.parts.size > 3) {
+			const oldest = rendered.parts.keys().next().value;
+			if (oldest !== undefined) rendered.parts.delete(oldest);
 		}
 	}
 	return parts;
@@ -649,19 +655,16 @@ export function renderTextSegmentLines(seg: TextSegment, width: number, bareFenc
 	if (!seg.finalized && seg.diffusion) {
 		return renderDiffusionFrameLines(seg, seg.diffusion.settled, width);
 	}
-	const epoch = skinEpoch();
-	if (seg.rendered?.source !== seg.text || seg.rendered.finalized !== seg.finalized || seg.rendered.epoch !== epoch) {
-		seg.rendered = { source: seg.text, finalized: seg.finalized, epoch, layouts: new Map(), parts: new Map() };
-	}
+	const rendered = currentRendered(seg, skinEpoch());
 	const key = `${width}|${bareFences}|${marks}`;
-	const cached = seg.rendered.layouts.get(key);
+	const cached = rendered.layouts.get(key);
 	if (cached !== undefined) return cached;
 	const parts = renderTextSegmentParts(seg, width, bareFences, marks);
 	const lines = parts.chunks.length === 0 ? parts.tail : NO_ROW_LIST.concat(...parts.chunks, parts.tail);
-	seg.rendered.layouts.set(key, lines);
-	if (seg.rendered.layouts.size > 3) {
-		const oldest = seg.rendered.layouts.keys().next().value;
-		if (oldest !== undefined) seg.rendered.layouts.delete(oldest);
+	rendered.layouts.set(key, lines);
+	if (rendered.layouts.size > 3) {
+		const oldest = rendered.layouts.keys().next().value;
+		if (oldest !== undefined) rendered.layouts.delete(oldest);
 	}
 	return lines;
 }
@@ -752,17 +755,7 @@ function renderSettledSplitParts(
 		runStart = -1;
 	}
 	const fenceRows = fence === null ? null : openFenceRows(fence, region, width, bareFences, epoch, marks, layout, memo);
-	if (fenceRows !== null && fence?.layout !== undefined) {
-		const fenceLayout = fence.layout;
-		const chunks: (readonly string[])[] = [];
-		for (const chunk of layout.chunks) chunks.push(chunk);
-		if (layout.staging.length > 0) chunks.push(layout.staging);
-		for (const chunk of fenceLayout.chunks) chunks.push(chunk);
-		if (fenceLayout.staging.length > 0) chunks.push(fenceLayout.staging);
-		const joinedTail = fenceLayout.pendingBlanks.length === 0 ? fenceRows : fenceLayout.pendingBlanks.concat(fenceRows);
-		const tail = fenceLayout.started ? joinedTail : withoutLeadingBlanks(joinedTail);
-		return { chunks, tail };
-	}
+	if (fenceRows !== null && fence?.layout !== undefined) return chunkedParts([layout, fence.layout], fenceRows);
 	let tailState = settled.tail;
 	if (tailState === undefined || tailState.epoch !== epoch || tailState.bareFences !== bareFences) {
 		tailState = { view: chatMarkdown(region, bareFences), source: region, epoch, bareFences };
@@ -771,13 +764,22 @@ function renderSettledSplitParts(
 		tailState.view.setText(region);
 		tailState.source = region;
 	}
-	const openRows = markdownRows(tailState.view, width, bareFences, memo, undefined, marks, region);
+	return chunkedParts([layout], markdownRows(tailState.view, width, bareFences, memo, undefined, marks, region));
+}
+
+/**
+ * Each accumulator's sealed chunks and staging, in order, then the open rows after the last accumulator's held blank
+ * rows. The last accumulator carries every earlier one's leading state, so only it decides the leading blank drop.
+ */
+function chunkedParts(accumulators: readonly RowChunkAccumulator[], openRows: string[]): TextSegmentParts {
 	const chunks: (readonly string[])[] = [];
-	for (const chunk of layout.chunks) chunks.push(chunk);
-	if (layout.staging.length > 0) chunks.push(layout.staging);
-	const joinedTail = layout.pendingBlanks.length === 0 ? openRows : layout.pendingBlanks.concat(openRows);
-	const tail = layout.started ? joinedTail : withoutLeadingBlanks(joinedTail);
-	return { chunks, tail };
+	for (const acc of accumulators) {
+		for (const chunk of acc.chunks) chunks.push(chunk);
+		if (acc.staging.length > 0) chunks.push(acc.staging);
+	}
+	const last = accumulators[accumulators.length - 1] as RowChunkAccumulator;
+	const joinedTail = last.pendingBlanks.length === 0 ? openRows : last.pendingBlanks.concat(openRows);
+	return { chunks, tail: last.started ? joinedTail : withoutLeadingBlanks(joinedTail) };
 }
 
 /**
@@ -888,7 +890,14 @@ function openFenceRows(
 		layout.parentThrough !== parent.through
 	) {
 		// The opening line and one short code line draw the opening line's rows and one more.
-		const rows = markdownRows(chatMarkdown(`${open.opener}\nx`, bareFences), width, bareFences);
+		const rows = markdownRows(
+			chatMarkdown(`${open.opener}\nx`, bareFences),
+			width,
+			bareFences,
+			undefined,
+			undefined,
+			marks,
+		);
 		const header = rows.length - 1;
 		const start = open.opener.length + 1;
 		layout = {
@@ -920,7 +929,7 @@ function openFenceRows(
 	if (settleTo - 1 > layout.through) {
 		const code = region.slice(layout.through, settleTo - 1);
 		const md = fenceMarkdown(`${open.opener}\n${code}`, bareFences, open, layout.carry);
-		const rows = markdownRows(md, width, bareFences);
+		const rows = markdownRows(md, width, bareFences, undefined, undefined, marks);
 		appendChunkRows(layout, rows.slice(layout.header), SETTLED_CHUNK_MIN_ROWS);
 		const lexer = open.lexer;
 		if (lexer !== null && layout.carry !== undefined) {
@@ -937,6 +946,8 @@ function openFenceRows(
 		width,
 		bareFences,
 		memo,
+		undefined,
+		marks,
 	).slice(layout.header);
 }
 
