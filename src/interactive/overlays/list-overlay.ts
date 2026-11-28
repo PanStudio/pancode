@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
-import {
-	type Component,
-	Input,
-	matchesKey,
-	type OverlayHandle,
-	stripTerminalSequences,
-	type TUI,
-	truncateToWidth,
-	visibleWidth,
-} from "../../engine/tui.js";
+import { tierPolicy } from "../../core/presentation-tier.js";
+import { type Component, Input, matchesKey, type OverlayHandle, type TUI } from "../../engine/tui.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry, innermostEscapeLayer } from "../escape-layers.js";
 import { localKey } from "../keyboard-owner.js";
 import {
@@ -20,21 +11,12 @@ import {
 	type OverlayEscVerb,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
-import { dotSep, fitUnits, fitUnitsKept, GLYPH, keyCap, pancodeTheme, rule } from "../theme/index.js";
-import { skinEpoch } from "../theme/tokens.js";
-import { type DetailMemo, padLine, renderDetail } from "./list-overlay/detail-pane.js";
-import { droppedKeys, hintEntries, keyRows } from "./list-overlay/hints.js";
-import {
-	type FilterMemo,
-	filteredItems as filterListItems,
-	renderedRowsFor,
-	renderList,
-	type SelectionReserve,
-	STACKED_LIST_MIN_ROWS,
-} from "./list-overlay/rows.js";
+import { GLYPH } from "../theme/index.js";
+import { type RenderMemo, render as renderListOverlay } from "./list-overlay/compose.js";
+import type { DetailMemo } from "./list-overlay/detail-pane.js";
+import { hintEntries } from "./list-overlay/hints.js";
+import { type FilterMemo, filteredItems, type SelectionReserve } from "./list-overlay/rows.js";
 import type { ListOverlayItem, ListOverlayTab } from "./list-overlay-model.js";
-
-const STACKED_DETAIL_MIN_ROWS = 2;
 
 export interface ListOverlayOptions {
 	title: string;
@@ -127,13 +109,13 @@ export class ListOverlayView implements Component {
 	armedGlobal: string | null = null;
 	/** A confirmActions key pressed once on a row and waiting for its second press there. */
 	armedAction: { key: string; id: string } | null = null;
-	private viewportRows = 24;
+	viewportRows = 24;
 	selectedIndex = 0;
 	filterText = "";
 	isFilterFocused = false;
-	private showDetail = false;
+	showDetail = false;
 	/** The operator put away the pane the detailed tier draws by default; the detail key brings it back. */
-	private paneDismissed = false;
+	paneDismissed = false;
 	/**
 	 * Rows the selection block holds at this width and tier: the most any selection asked for, so moving the cursor
 	 * never resizes the list window. Reset when the width, the tier or the rows change.
@@ -145,7 +127,7 @@ export class ListOverlayView implements Component {
 	 * which hides every row and the cursor, is for an operator who pressed the
 	 * detail key and can press it again.
 	 */
-	private takeoverAllowed = false;
+	takeoverAllowed = false;
 	/** The pane has the body to itself, so the detail key is the way back to the rows. */
 	detailTakeover = false;
 	listScrollOffset = 0;
@@ -167,7 +149,7 @@ export class ListOverlayView implements Component {
 	 * a repaint each inverted the pane the last frame drew, so the second was
 	 * a no-op and the pane stayed where the first press put it.
 	 */
-	private detailKeyPending = false;
+	detailKeyPending = false;
 	/** Cells the rail under this list has for keys, or zero while the composer has not said. */
 	railRoom = 0;
 	/** Rows one PgUp or PgDn moves the selection by while no pane takes those keys. */
@@ -176,7 +158,7 @@ export class ListOverlayView implements Component {
 	detailPage = 1;
 	/** Rendered rows of the pinned head the last frame drew, for the key row to check against. */
 	detailHeadText = "";
-	private readonly input: Input;
+	readonly input: Input;
 	/**
 	 * The live item set. Separate from `options.items` because a surface backed by
 	 * data that changes under the operator (the memory bank refreshes once a
@@ -195,13 +177,13 @@ export class ListOverlayView implements Component {
 	/** Detail pane memo: one Markdown render per (item, width), not per frame. */
 	detailMemo: DetailMemo | null = null;
 	/** Rendered-frame memo keyed on every render input, for frame-cache identity. */
-	private renderMemo: { key: string; lines: string[] } | null = null;
+	renderMemo: RenderMemo | null = null;
 	/** Bumped on every keystroke routed into the filter input; part of the memo key. */
-	private inputEpoch = 0;
+	inputEpoch = 0;
 	/** Active tab id, or the empty string on an untabbed overlay. */
-	private activeTabId = "";
+	activeTabId = "";
 	/** Row count per tab id, refreshed whenever the tab set is rebuilt. */
-	private tabCounts = new Map<string, number>();
+	tabCounts = new Map<string, number>();
 
 	constructor(
 		readonly options: ListOverlayOptions,
@@ -259,7 +241,7 @@ export class ListOverlayView implements Component {
 	 * different answers.
 	 */
 	selectById(id: string): boolean {
-		const index = filterListItems(this).findIndex((item) => item.id === id);
+		const index = filteredItems(this).findIndex((item) => item.id === id);
 		if (index === -1) return false;
 		this.selectIndex(index);
 		this.renderMemo = null;
@@ -292,7 +274,7 @@ export class ListOverlayView implements Component {
 		// With no pane to change the press changes nothing: a no-match filter or an
 		// empty tab has no row to describe, and the split pane is always drawn.
 		// Flipping the request here would surface later as a pane that moved on its own.
-		if (!filterListItems(this)[this.selectedIndex]?.detail || this.detailPaneSplit) {
+		if (!filteredItems(this)[this.selectedIndex]?.detail || this.detailPaneSplit) {
 			this.onChange();
 			return;
 		}
@@ -364,36 +346,6 @@ export class ListOverlayView implements Component {
 		return true;
 	}
 
-	/** The tab bar: every tab with its count, the active one in the accent token. */
-	private renderTabBar(width: number): string[] {
-		const tabs = this.options.tabs;
-		if (!tabs || tabs.length === 0) return [];
-		const theme = pancodeTheme();
-		const parts = tabs.map((tab) => {
-			const text = `${tab.label} ${this.tabCounts.get(tab.id) ?? 0}`;
-			return tab.id === this.activeTabId
-				? theme.style("selectedOption", `${GLYPH.cursor} ${text}`, { bold: true })
-				: theme.fg("menuOption", `  ${text}`);
-		});
-		const full = parts.join(theme.fg("border", ` ${GLYPH.rail} `));
-		if (visibleWidth(full) > width) {
-			const active = this.activeTab();
-			if (active) {
-				const position = tabs.findIndex((tab) => tab.id === active.id) + 1;
-				return [
-					padLine(
-						theme.fg(
-							"selectedOption",
-							`${GLYPH.cursor} ${active.label} ${this.tabCounts.get(active.id) ?? 0} ${GLYPH.sep} ${position}/${tabs.length} ${GLYPH.leftRight}`,
-						),
-						width,
-					),
-				];
-			}
-		}
-		return [padLine(full, width)];
-	}
-
 	/**
 	 * Replace the rows, keeping the operator's place.
 	 *
@@ -403,20 +355,20 @@ export class ListOverlayView implements Component {
 	 * selected; on any other row it is a position in a document that is gone.
 	 */
 	setItems(items: ReadonlyArray<ListOverlayItem>): void {
-		const selectedId = filterListItems(this)[this.selectedIndex]?.id;
+		const selectedId = filteredItems(this)[this.selectedIndex]?.id;
 		this.items = items;
 		this.itemsEpoch += 1;
 		this.filterMemo = null;
 		this.renderMemo = null;
-		const nextIndex = selectedId === undefined ? -1 : filterListItems(this).findIndex((item) => item.id === selectedId);
+		const nextIndex = selectedId === undefined ? -1 : filteredItems(this).findIndex((item) => item.id === selectedId);
 		if (nextIndex === -1) {
-			this.selectIndex(Math.max(0, Math.min(this.selectedIndex, filterListItems(this).length - 1)));
+			this.selectIndex(Math.max(0, Math.min(this.selectedIndex, filteredItems(this).length - 1)));
 			return;
 		}
 		this.selectedIndex = nextIndex;
 	}
 
-	private selectIndex(index: number): void {
+	selectIndex(index: number): void {
 		this.selectedIndex = index;
 		this.detailScrollOffset = 0;
 	}
@@ -560,303 +512,7 @@ export class ListOverlayView implements Component {
 	}
 
 	render(width: number): string[] {
-		// Any frame has caught up with the presses, a memoized one too.
-		this.detailKeyPending = false;
-		const filteredItems = filterListItems(this);
-		const status = this.options.status?.(width);
-
-		if (this.selectedIndex >= filteredItems.length) {
-			this.selectIndex(Math.max(0, filteredItems.length - 1));
-		}
-
-		const selectedItem = filteredItems[this.selectedIndex];
-		const hasDetail = !!selectedItem?.detail;
-		// The tier decides how much of the selection shows beside the list: compact keeps the list and its status row,
-		// standard draws the side pane where it fits, and detailed also stacks the pane when the side one does not fit.
-		const pickerDetail = tierPolicy().pickerDetail;
-		const isSplit = this.options.layout === "split" && width >= 90 && pickerDetail !== "status";
-		const paneByTier = pickerDetail === "pane" && !this.paneDismissed;
-		// Frame memo: identical inputs return the identical array, which lets the
-		// overlay frame's childLines identity cache short-circuit the whole frame.
-		const memoKey = [
-			skinEpoch(),
-			tierRevision(),
-			width,
-			this.viewportRows,
-			this.railRoom,
-			this.filterText,
-			this.selectedIndex,
-			this.isFilterFocused,
-			this.showDetail,
-			this.paneDismissed,
-			this.takeoverAllowed,
-			this.listScrollOffset,
-			this.detailScrollOffset,
-			this.inputEpoch,
-			this.itemsEpoch,
-			this.activeTabId,
-			status,
-		].join("|");
-		if (this.renderMemo?.key === memoKey) return this.renderMemo.lines;
-		const theme = pancodeTheme();
-
-		let tabRows = this.renderTabBar(width);
-		let statusRows = status !== undefined ? [padLine(status, width)] : [];
-		let filterRows: string[] = [];
-		if (this.options.filterable) {
-			this.input.focused = this.isFilterFocused;
-			filterRows = this.input.render(width).map((line) => theme.base("searchQuery", line));
-			if (this.filterText.length === 0 && width > 6) {
-				// The prompt and its cursor at their own width, so the words follow the cursor instead of the padding.
-				const prompt = this.input.render(3).map((line) => theme.base("searchQuery", line))[0] ?? "";
-				const placeholder = this.options.filterPlaceholder ?? "type to filter";
-				filterRows = [truncateToWidth(`${prompt} ${theme.fg("annotation", placeholder)}`, width, GLYPH.ellipsis, false)];
-			}
-		}
-		// The dock's rows are the budget. When they would leave no row for the
-		// cursor, the chrome gives way: an empty, unfocused filter first, then the
-		// tab bar, whose tab the title already names, then the status row.
-		const bodyRows = Math.max(1, this.viewportRows - 2);
-		const chromeRows = (): number => tabRows.length + statusRows.length + filterRows.length;
-		const filterSheddable = (): boolean => filterRows.length > 0 && this.filterText.length === 0 && !this.isFilterFocused;
-		// A short dock spends no row on an empty, unfocused search line; "/" still opens it.
-		if ((bodyRows < 10 || bodyRows - chromeRows() < 1) && filterSheddable()) filterRows = [];
-		if (bodyRows - chromeRows() < 1) tabRows = [];
-		if (bodyRows - chromeRows() < 1) statusRows = [];
-
-		// Every list is docked now and the dock's rows are the budget, so a list
-		// fills them rather than stopping at the twelve rows a floating box kept.
-		const renderedRows = renderedRowsFor(filteredItems);
-		const paneWanted = hasDetail && (isSplit || this.showDetail || paneByTier);
-
-		interface Layout {
-			lines: string[];
-			headText: string;
-			drawn: boolean;
-			/** The pane took the body over; no list row is on screen. */
-			takeover: boolean;
-			/** Rows the pane got, position row included; 0 when it is not drawn. */
-			paneRows: number;
-		}
-		interface Composition {
-			chrome: string[];
-			final: Layout;
-			/** Keys the cap left no room for; they sit behind the dim marker, or nowhere when no row was spared. */
-			overflow: number;
-		}
-		// One composition of the body under one chrome and one assumption about
-		// whether the pane is drawn. The hints read that assumption, so the key
-		// rows and the Tab verb describe the frame they sit in.
-		const compose = (assumeDrawn: boolean): Composition => {
-			const chrome = [...tabRows, ...statusRows, ...filterRows];
-			const chromeText = stripTerminalSequences(chrome.join("\n"));
-			const availableRows = Math.max(1, bodyRows - chrome.length);
-			this.detailPaneDrawn = assumeDrawn;
-			this.detailPaneSplit = isSplit && hasDetail && assumeDrawn;
-			const { entries, esc } = hintEntries(this);
-			let overflow = 0;
-
-			const layout = (keyLines: ReadonlyArray<string>): Layout => {
-				const avail = Math.max(1, availableRows - keyLines.length);
-				const lines: string[] = [];
-				if (isSplit && hasDetail) {
-					// A space either side of the divider, so a right-aligned row state and the
-					// pane's first word never touch the rule between them.
-					const detailWidth = Math.max(32, Math.floor(width * 0.45)) - 1;
-					const listWidth = width - detailWidth - 3;
-					const listLines = renderList(this, listWidth, avail, filteredItems, renderedRows);
-					const detailLines = renderDetail(this, detailWidth, avail, selectedItem);
-					const rows = Math.min(avail, Math.max(listLines.length, detailLines.length));
-					const separator = theme.fg("border", GLYPH.rail);
-					for (let i = 0; i < rows; i++) {
-						lines.push(`${listLines[i] ?? " ".repeat(listWidth)} ${separator} ${detailLines[i] ?? " ".repeat(detailWidth)}`);
-					}
-					lines.push(...keyLines);
-					return { lines, headText: this.detailHeadText, drawn: true, takeover: false, paneRows: rows };
-				}
-				if (paneWanted) {
-					// A stacked pane takes at most half the rows, or more when the list is
-					// shorter than its half, and only what its own lines need; the list
-					// keeps three rows so the cursor can move. When even two pane rows
-					// cannot be stacked under three list rows, the pane takes the body
-					// over instead, titled by the row it describes, so the detail key is
-					// never dead while two rows exist, and Tab brings the list back.
-					const listFloor = Math.min(STACKED_LIST_MIN_ROWS, avail);
-					const listShare = Math.max(listFloor, Math.min(renderedRows.length, Math.floor((avail - 1) / 2)));
-					const detailCeiling = avail - 1 - listShare;
-					if (detailCeiling >= STACKED_DETAIL_MIN_ROWS) {
-						const detailLines = renderDetail(this, width, detailCeiling, selectedItem);
-						const listMaxLines = Math.max(listFloor, avail - 1 - detailLines.length);
-						lines.push(...renderList(this, width, listMaxLines, filteredItems, renderedRows));
-						lines.push(...keyLines);
-						lines.push(rule(theme, width));
-						lines.push(...detailLines);
-						return {
-							lines,
-							headText: this.detailHeadText,
-							drawn: true,
-							takeover: false,
-							paneRows: detailLines.length,
-						};
-					}
-					if (avail >= STACKED_DETAIL_MIN_ROWS && this.takeoverAllowed) {
-						lines.push(...keyLines);
-						const detailLines = renderDetail(this, width, avail, selectedItem);
-						lines.push(...detailLines);
-						return { lines, headText: this.detailHeadText, drawn: true, takeover: true, paneRows: detailLines.length };
-					}
-				}
-				this.detailHeadText = "";
-				lines.push(...renderList(this, width, avail, filteredItems, renderedRows, true));
-				lines.push(...keyLines);
-				return { lines, headText: "", drawn: false, takeover: false, paneRows: 0 };
-			};
-
-			// The key rows depend on what the pinned pane head shows, and the pane's
-			// height on how many key rows there are; one pass with every dropped key
-			// finds the head, the second lays out with the keys the head leaves. Keys
-			// leave the cursor its row, or a wanted pane its two, and take at most half
-			// of eight rows or more and a third of fewer; past that, the rows they do get are whole
-			// and the last one is fitted, with the dim marker for what it still holds.
-			// The overflow counts keys, not rows: shedding a chrome row that moved
-			// one key into the rows and bought a row for three others read as no
-			// gain by rows, and the frame kept a tab bar over every key it hid.
-			const cap = (dropped: ReadonlyArray<HintEntry>): string[] => {
-				const rows = keyRows(width, dropped);
-				// A pane that may take the body over keeps its two rows from the keys; a
-				// pane that only stacks is already behind the list's three.
-				const reserve = paneWanted && !isSplit && this.takeoverAllowed ? STACKED_DETAIL_MIN_ROWS : 1;
-				// Under eight rows the keys take a third: four rows of legend over a single item at 40x15 left a
-				// list nobody could scan, and the keys past the marker still work and are listed in /help.
-				const most =
-					availableRows >= 8
-						? Math.floor(availableRows / 2)
-						: Math.max(0, Math.min(Math.max(1, Math.floor(availableRows / 3)), availableRows - reserve));
-				if (rows.length <= most) return rows;
-				overflow = dropped.length;
-				// No row to spare: the keys the rail dropped are off screen.
-				if (most < 1 || dropped.length === 0) return [];
-				const separator = dotSep(theme);
-				let rest = dropped.map(
-					(entry) => `${keyCap(theme, entry.key)} ${theme.fg("menuDescription", entry.short ?? entry.verb)}`,
-				);
-				const kept: string[] = [];
-				while (kept.length < most - 1 && rest.length > 0) {
-					let take = rest.length;
-					while (take > 1 && visibleWidth(rest.slice(0, take).join(separator)) > width) take -= 1;
-					kept.push(padLine(rest.slice(0, take).join(separator), width));
-					rest = rest.slice(take);
-					overflow -= take;
-				}
-				if (rest.length > 0) {
-					kept.push(padLine(fitUnits(theme, "", rest, width), width));
-					overflow -= fitUnitsKept(theme, "", rest, width);
-				}
-				return kept;
-			};
-			const first = layout(cap(droppedKeys(this, entries, esc, chromeText)));
-			overflow = 0;
-			const final = layout(cap(droppedKeys(this, entries, esc, `${chromeText}\n${first.headText}`)));
-			return { chrome, final, overflow };
-		};
-
-		// The chrome gives way a second time when it would buy the operator a
-		// key or the pane: an empty, unfocused filter row is shed when the key
-		// rows are cut or a stacked pane is down to a row or two of facts, since
-		// `/` is in the keys and a pane that pages one row at a time reads
-		// nothing; the tab bar, whose ←→ then moves into the keys, goes next for
-		// the same reasons, and the status row last, when the pane still cannot
-		// get its two rows or a key is still behind the marker, since its own
-		// keys then move into the rows. A row is shed only if the frame without
-		// it is better: fewer keys behind the marker, a pane that now draws, or
-		// a thin pane that grew. Otherwise it stays, because what it said is not
-		// elsewhere.
-		let composed = compose(paneWanted);
-		const thin = (): boolean =>
-			paneWanted && (!composed.final.drawn || composed.final.paneRows < STACKED_DETAIL_MIN_ROWS + 2);
-		const wantsRoom = (): boolean => composed.overflow > 0 || thin();
-		const better = (next: Composition, prev: Composition): boolean =>
-			next.overflow < prev.overflow ||
-			(paneWanted && !prev.final.drawn && next.final.drawn) ||
-			(paneWanted &&
-				prev.final.drawn &&
-				prev.final.paneRows < STACKED_DETAIL_MIN_ROWS + 2 &&
-				next.final.paneRows > prev.final.paneRows &&
-				next.overflow <= prev.overflow);
-		const tryShed = (assumeDrawn: boolean, shed: () => void, restore: () => void): void => {
-			shed();
-			const next = compose(assumeDrawn);
-			if (better(next, composed)) composed = next;
-			else restore();
-		};
-		const shedForRoom = (assumeDrawn: boolean): void => {
-			if (wantsRoom() && filterSheddable()) {
-				const kept = filterRows;
-				tryShed(
-					assumeDrawn,
-					() => {
-						filterRows = [];
-					},
-					() => {
-						filterRows = kept;
-					},
-				);
-			}
-			if (wantsRoom() && tabRows.length > 0) {
-				const kept = tabRows;
-				tryShed(
-					assumeDrawn,
-					() => {
-						tabRows = [];
-					},
-					() => {
-						tabRows = kept;
-					},
-				);
-			}
-			if (((paneWanted && !isSplit && !composed.final.drawn) || composed.overflow > 0) && statusRows.length > 0) {
-				const kept = statusRows;
-				tryShed(
-					assumeDrawn,
-					() => {
-						statusRows = [];
-					},
-					() => {
-						statusRows = kept;
-					},
-				);
-			}
-		};
-		// The hints assumed the pane state; when the layout decided otherwise the
-		// frame is composed again under the real one, so the Tab verb and the key
-		// rows never describe a pane that is not there, and the key that brings
-		// the rows back outranks the rest while the pane has the body to itself.
-		const settle = (): void => {
-			for (
-				let pass = 0;
-				pass < 2 && (composed.final.drawn !== this.detailPaneDrawn || composed.final.takeover !== this.detailTakeover);
-				pass += 1
-			) {
-				this.detailTakeover = composed.final.takeover;
-				composed = compose(composed.final.drawn);
-			}
-		};
-		shedForRoom(paneWanted);
-		settle();
-		// The settled state changes which keys the rail keeps: without a pane a
-		// row's own keys outrank the navigation reminders, so the body gets a
-		// different set, and one that needs a row the first pass never asked
-		// for ended behind the dim marker. The chrome is offered once more
-		// under the hints the frame will actually carry.
-		shedForRoom(composed.final.drawn);
-		settle();
-		this.detailTakeover = composed.final.takeover;
-		this.detailPaneDrawn = composed.final.drawn;
-		this.detailPaneSplit = composed.final.drawn && isSplit;
-		const lines = [...composed.chrome, ...composed.final.lines];
-
-		this.renderMemo = { key: memoKey, lines };
-		return lines;
+		return renderListOverlay(this, width);
 	}
 
 	detailPaneVisible(): boolean {
@@ -922,7 +578,7 @@ export class ListOverlayView implements Component {
 			}
 		}
 
-		const filtered = filterListItems(this);
+		const filtered = filteredItems(this);
 
 		// With no pane on screen the page keys move the selection through the list.
 		if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) {
