@@ -708,7 +708,10 @@ test("grep resolves path globs and leading ./ relative to searchPath rather than
 		assert.deepEqual(observed, { [join(target, "sub", "hit.ts")]: [1] });
 
 		const dotSlash = ok(
-			await grepTool.run({ path: target, pattern: "needle", glob: "./sub/*.ts", mode: "files" }, { allowsObservationPath }),
+			await grepTool.run(
+				{ path: target, pattern: "needle", glob: "./sub/*.ts", mode: "files" },
+				{ allowsObservationPath },
+			),
 		);
 		assert.match(dotSlash.output, /sub\/hit\.ts/);
 		assert.doesNotMatch(dotSlash.output, /top\.ts|secret\.ts/);

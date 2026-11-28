@@ -218,14 +218,10 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
 			// Take a partial tail of the overflowing line if nothing has been kept yet,
 			// or if only trailing blank lines were kept so far (Pi #12355).
 			const remainingBytes = maxBytes - outputBytesCount - (outputLinesArr.length > 0 ? 1 : 0);
-			if (
-				outputLinesArr.length === 0 ||
-				(!isBlankLine(line) && outputLinesArr.every(isBlankLine) && remainingBytes > 0)
-			) {
+			if (outputLinesArr.length === 0 || (!isBlankLine(line) && outputLinesArr.every(isBlankLine) && remainingBytes > 0)) {
 				const truncatedLine = truncateStringToBytesFromEnd(line, remainingBytes);
 				outputLinesArr.unshift(truncatedLine);
-				outputBytesCount +=
-					lineBytes - Buffer.byteLength(line, "utf-8") + Buffer.byteLength(truncatedLine, "utf-8");
+				outputBytesCount += lineBytes - Buffer.byteLength(line, "utf-8") + Buffer.byteLength(truncatedLine, "utf-8");
 				lastLinePartial = true;
 			}
 			break;

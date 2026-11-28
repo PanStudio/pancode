@@ -57,7 +57,7 @@ test("truncateLine never splits a UTF-16 surrogate pair at maxChars (C260)", () 
 	const truncated = truncateLine(line, 10);
 	strictEqual(truncated.wasTruncated, true);
 	strictEqual(truncated.text, `${"a".repeat(9)}... [truncated]`);
-	strictEqual(truncated.text.isWellFormed(), true);
+	doesNotMatch(truncated.text, /[\ud800-\udfff]/);
 });
 
 test("summaries frame their payload and bash replay retains output, exit, cancellation and recovery metadata", () => {

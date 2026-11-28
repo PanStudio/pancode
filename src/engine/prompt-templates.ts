@@ -16,7 +16,7 @@ export function parseCommandArgs(argsString: string): string[] {
 	let quoteStart = -1;
 
 	for (let i = 0; i < argsString.length; i++) {
-		const char = argsString[i]!;
+		const char = argsString.charAt(i);
 		if (inQuote) {
 			if (char === "\\" && argsString[i + 1] === inQuote) {
 				current += inQuote;
@@ -29,7 +29,7 @@ export function parseCommandArgs(argsString: string): string[] {
 			// An unclosed quote at end of input stays literal; rewind to resume normal parsing.
 			if (inQuote && i === argsString.length - 1) {
 				inQuote = null;
-				current = argsString[quoteStart]!;
+				current = argsString.charAt(quoteStart);
 				i = quoteStart;
 			}
 		} else if ((char === '"' || char === "'") && !hasToken) {

@@ -683,11 +683,7 @@ export function shapeToolResult(
 	const retainImages = spec.name === ToolNames.Read || acceptsImageInput({ vision: context?.supportsImages });
 	for (const image of result.images) {
 		const bytes = byteLength(image.data);
-		if (
-			retainImages &&
-			disposition?.context.mode !== "metadata-only" &&
-			bytes + imageBytes < imageMaxBytes - 512
-		) {
+		if (retainImages && disposition?.context.mode !== "metadata-only" && bytes + imageBytes < imageMaxBytes - 512) {
 			images.push(image);
 			imageBytes += bytes;
 		}

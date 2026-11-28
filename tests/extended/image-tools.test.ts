@@ -5,10 +5,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ToolNames } from "../../src/core/tool-names.js";
+import { omitImageBlocks } from "../../src/engine/image-context.js";
 import { readTool } from "../../src/tools/read.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
-import { omitImageBlocks } from "../../src/engine/image-context.js";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5X8AAAAASUVORK5CYII=";
 
@@ -161,7 +162,7 @@ test("agent adapter emits visual content blocks and nonvision shaping explains o
 	});
 	registry.register({
 		...readTool,
-		name: "capture_image",
+		name: ToolNames.Verify,
 		run: async () => ({
 			kind: "ok",
 			output: "visual evidence",
@@ -230,10 +231,7 @@ test("read keeps image content in session history on non-vision models for per-r
 			role: "toolResult" as const,
 			toolCallId: "read-1",
 			toolName: "read",
-			content: [
-				{ type: "text" as const, text: shaped.output },
-				...(shaped.images ?? []),
-			],
+			content: [{ type: "text" as const, text: shaped.output }, ...(shaped.images ?? [])],
 			isError: false,
 			timestamp: 0,
 		};
