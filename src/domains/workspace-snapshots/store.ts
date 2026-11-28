@@ -5,7 +5,6 @@ import {
 	closeSync,
 	existsSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readdirSync,
 	readFileSync,
@@ -17,6 +16,7 @@ import {
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { copyGitIndex } from "../../core/git-index-copy.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { recordedSessionIds } from "../../engine/session.js";
@@ -498,14 +498,14 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		repo: Repository,
 		deadline: number,
 	): Promise<{ tree: string; skipped: SnapshotSkip[] }> => {
-		mkdirSync(dir, { recursive: true });
+		makeDirectorySync(dir);
 		// Every staging decides where objects go, so a preview in a read-only
 		// repository works before any snapshot has switched the session over.
 		if (
 			!existsSync(privateObjects) &&
 			!(canCreateIn(path.join(repo.commonDir, "objects")) && canCreateIn(path.join(repo.commonDir, "refs")))
 		)
-			mkdirSync(privateObjects, { recursive: true });
+			makeDirectorySync(privateObjects);
 		// Only this session writes its private index, under the session lock, so
 		// a lock file is what a killed Git left behind.
 		rmSync(`${indexFile}.lock`, { force: true });
@@ -641,7 +641,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			// prune once nothing there reaches them, so each private snapshot copies
 			// what earlier private snapshots do not already hold into its own pack.
 			const held = (log?.snapshots ?? []).filter((old) => old.ref === undefined).map((old) => `^${old.commit}`);
-			mkdirSync(path.join(privateObjects, "pack"), { recursive: true });
+			makeDirectorySync(path.join(privateObjects, "pack"));
 			await runGit(
 				["pack-objects", "-q", "--revs", path.join(privateObjects, "pack", "pack")],
 				objects(repo, { cwd: repo.root, deadline, input: `${[commit, ...held].join("\n")}\n` }),
