@@ -283,6 +283,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 							const safeUrl = sanitizeAuthUrl(url);
 							const safeInstructions = instructions ? sanitizeAuthText(instructions) : undefined;
 							dialog.controller.setDeviceCodeAction?.(null);
+							dialog.controller.setAuthUrl?.(safeUrl);
 							dialog.controller.setLines(
 								[
 									`Open: ${safeUrl}`,
@@ -296,6 +297,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 							const safeUri = sanitizeAuthUrl(verificationUri);
 							const safeCode = sanitizeAuthText(userCode);
 							dialog.controller.setLines([`Open: ${safeUri}`, `Enter code: ${safeCode}`, "Waiting for authentication..."]);
+							dialog.controller.setAuthUrl?.(safeUri);
 							dialog.controller.setDeviceCodeAction?.({
 								verificationUri: safeUri,
 								userCode: safeCode,
@@ -305,7 +307,10 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 							});
 						},
 						onPrompt: async (prompt) => (await dialog.controller.prompt(prompt.message)).trim(),
-						onSelect: (prompt) => selectOAuthOption(prompt, [`Connection: ${targetId}`, `Runtime: ${runtime.id}`]),
+						onSelect: (prompt) => {
+							dialog.controller.setAuthUrl?.(null);
+							return selectOAuthOption(prompt, [`Connection: ${targetId}`, `Runtime: ${runtime.id}`]);
+						},
 						onManualCodeInput: async () =>
 							await new Promise<string>((resolve, reject) => {
 								manualCodeTimer = setTimeout(() => {

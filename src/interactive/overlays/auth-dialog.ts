@@ -35,6 +35,7 @@ export interface AuthDialogHandle {
 		setLines(lines: ReadonlyArray<string>): void;
 		appendLine(line: string): void;
 		setDeviceCodeAction?(action: AuthDeviceCodeAction | null): void;
+		setAuthUrl?(url: string | null, options?: { copyText?: (text: string) => Promise<boolean | string> }): void;
 		prompt(label: string): Promise<string>;
 		cancel(): void;
 		dismiss(): void;
@@ -178,6 +179,8 @@ function createAuthDialogController(
 	let lines: string[] = [];
 	let promptLabel: string | null = null;
 	let deviceCodeAction: AuthDeviceCodeAction | null = null;
+	let authUrl: string | null = null;
+	let authUrlCopyFn: ((text: string) => Promise<boolean | string>) | undefined;
 	let actionStatus: string | null = null;
 	let actionGeneration = 0;
 	let resolver: ((value: string) => void) | undefined;
@@ -297,10 +300,27 @@ function createAuthDialogController(
 		},
 	];
 
+	const copyAuthUrl = (): void => {
+		if (authUrl === null) return;
+		const url = authUrl;
+		const generation = ++actionGeneration;
+		const copyFn = authUrlCopyFn ?? copyViaClipboard;
+		setActionStatus(generation, "Copying sign-in URL...");
+		void copyFn(url)
+			.then((result) =>
+				setActionStatus(generation, result === true ? "Sign-in URL copied to clipboard" : result || "Could not copy URL"),
+			)
+			.catch(() => setActionStatus(generation, "Could not copy URL"));
+	};
+
 	const box = new FocusBox(view, {
 		onInput: (data) => {
 			if (matchesKey(data, "escape")) {
 				backOutOneLayer(escapeLayers());
+				return;
+			}
+			if (authUrl !== null && matchesKey(data, "ctrl+x")) {
+				copyAuthUrl();
 				return;
 			}
 			if (promptLabel === null && deviceCodeAction !== null && getKeybindings().matches(data, "tui.select.confirm")) {
@@ -335,6 +355,7 @@ function createAuthDialogController(
 			setLines,
 			appendLine,
 			setDeviceCodeAction,
+			setAuthUrl,
 			prompt,
 			cancel,
 			dismiss,
@@ -346,6 +367,9 @@ function createAuthDialogController(
 			} else {
 				const confirmHint = deviceCodeHintEntry();
 				if (confirmHint) entries.push(confirmHint);
+			}
+			if (authUrl !== null) {
+				entries.push({ key: "Ctrl+X", verb: "copy URL", short: "copy URL" });
 			}
 			return buildResponsiveHint(entries, escapeHintEntry(escapeLayers()))(innerWidth);
 		},
@@ -364,6 +388,8 @@ function createAuthDialogController(
 
 	function rejectPending(message: string): void {
 		clearDeviceCodeAction();
+		authUrl = null;
+		authUrlCopyFn = undefined;
 		if (!rejecter) return;
 		const reject = rejecter;
 		resolver = undefined;
@@ -388,6 +414,17 @@ function createAuthDialogController(
 		clearDeviceCodeAction();
 		if (action && (action.openBrowserOnConfirm === true || action.copyCodeOnConfirm === true)) {
 			deviceCodeAction = action;
+		}
+		rebuild();
+	}
+
+	function setAuthUrl(url: string | null, options?: { copyText?: (text: string) => Promise<boolean | string> }): void {
+		const cleaned = url ? sanitizeAuthUrl(url) : "";
+		authUrl = cleaned.length > 0 ? cleaned : null;
+		authUrlCopyFn = authUrl !== null ? options?.copyText : undefined;
+		if (authUrl === null && deviceCodeAction === null) {
+			actionGeneration += 1;
+			actionStatus = null;
 		}
 		rebuild();
 	}

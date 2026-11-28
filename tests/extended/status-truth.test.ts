@@ -491,6 +491,62 @@ test("device-code auth dialog confirms browser open and code copy on Enter per p
 	}
 });
 
+test("auth dialog copies the displayed sign-in or verification URL on Ctrl+X and shows the hint only while a URL is shown (C728)", async () => {
+	const { dockTop } = await import("../../src/interactive/dock.js");
+	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
+	const stubTui = {
+		terminal: { columns: 100, rows: 30, write() {} },
+		requestRender() {},
+		showOverlay: () => ({ hide() {}, setHidden() {}, isHidden: () => false }),
+	} as never;
+	const dialog = openAuthDialog(stubTui, "Connect anthropic", () => {});
+	try {
+		const frame = dockTop(stubTui)?.frame;
+		ok(frame);
+		const copied: string[] = [];
+		const renderPlain = () => stripTerminalSequences(frame.render(96).join("\n"));
+
+		// No URL shown yet: no Ctrl+X hint and Ctrl+X does nothing.
+		dialog.controller.setLines(["Connection: anthropic", "Starting authorization flow..."]);
+		doesNotMatch(renderPlain(), /Ctrl\+X/u);
+		frame.handleInput("\x18");
+		strictEqual(copied.length, 0);
+
+		// Sign-in URL shown: footer shows Ctrl+X copy URL and Ctrl+X copies it.
+		dialog.controller.setLines(["Open: https://auth.example.com/authorize?state=1"]);
+		dialog.controller.setAuthUrl?.("https://auth.example.com/authorize?state=1", {
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
+		frame.handleInput("\x18");
+		await Promise.resolve();
+		strictEqual(copied.length, 1);
+		strictEqual(copied[0], "https://auth.example.com/authorize?state=1");
+		match(renderPlain(), /Sign-in URL copied to clipboard/u);
+
+		// Still works when manual code prompt is open.
+		const pending = dialog.controller.prompt("Verification code");
+		match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
+		frame.handleInput("\x18");
+		await Promise.resolve();
+		strictEqual(copied.length, 2);
+		frame.handleInput("\r");
+		strictEqual(await pending, "");
+
+		// Clearing the URL removes the hint and makes Ctrl+X a no-op.
+		dialog.controller.setAuthUrl?.(null);
+		doesNotMatch(renderPlain(), /Ctrl\+X/u);
+		frame.handleInput("\x18");
+		await Promise.resolve();
+		strictEqual(copied.length, 2);
+	} finally {
+		dialog.handle.hide();
+	}
+});
+
 test("a reply the provider sent only as a summary reads as the answer, with the summary noted on the reasoning rail", () => {
 	const panel = createChatPanel();
 	panel.appendUser("question");
