@@ -5,8 +5,8 @@ import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import { sha256Hex } from "../../core/hash.js";
 import { StateFileLockTimeoutError } from "../../core/state-file-lock.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
+import { isRecord } from "../../core/type-guards.js";
 import { resolvedRequestContext } from "../context.js";
-import type { CodexConfiguration } from "../types.js";
 import type { PinnedPromptPrefix } from "./anthropic-system-split.js";
 import { declareRuntimeNoticeProducer } from "./residency.js";
 
@@ -225,6 +225,45 @@ function claimMainLane(key: string, conversation: string, model: Model<Api>, now
 }
 
 /**
+ * Whether Pi carries this model's effort changes inside the conversation (Codex configuration_update items, Anthropic
+ * mid-conversation output config), so a changed level keeps the cached prefix (#423).
+ */
+export function effortChangeKeepsCache(model: Model<Api>): boolean {
+	return (
+		(model.api === "openai-codex-responses" || model.api === "anthropic-messages") &&
+		(model.compat as { supportsMidConvoEffort?: boolean } | undefined)?.supportsMidConvoEffort === true
+	);
+}
+
+/**
+ * The top-level effort Pi pins a Codex body to when the model takes effort changes as configuration_update items: the
+ * level recorded on the first earlier reply of this model, else the request's own (#423). Undefined on any other
+ * route, where the top-level effort is the request's level.
+ */
+export function pinnedRequestEffort(
+	model: Model<Api>,
+	messages: ReadonlyArray<unknown>,
+	level: string | undefined,
+): string | undefined {
+	if (model.api !== "openai-codex-responses" || !effortChangeKeepsCache(model)) return undefined;
+	for (const message of messages) {
+		if (
+			isRecord(message) &&
+			message.role === "assistant" &&
+			message.stopReason !== "error" &&
+			message.stopReason !== "aborted" &&
+			message.provider === model.provider &&
+			message.api === model.api &&
+			message.model === model.id &&
+			typeof message.providerThinkingLevel === "string"
+		)
+			return message.providerThinkingLevel;
+	}
+	const key = level === undefined || level === "off" ? "off" : level;
+	return (model.thinkingLevelMap as Record<string, string | null> | undefined)?.[key] ?? (key === "off" ? "none" : key);
+}
+
+/**
  * A main session's request with the cache routing id of its pinned head on a session-routed API (M-11). The main
  * thread keyed its routing by its own session id, so a new session never read the tools and install-wide pinned
  * layer an identical earlier session had written, although both sent them byte for byte; only the session layer
@@ -245,8 +284,7 @@ export function withMainCacheRouting<T extends StreamOptions | SimpleStreamOptio
 	if (options !== undefined && Object.hasOwn(options, CONVERSATION)) return options;
 	const conversation = options?.sessionId;
 	if (!SESSION_ROUTED_APIS.has(model.api) || !conversation || options.cacheRetention === "none") return options;
-	const extra = options as T & { pancodePinnedPrefix?: PinnedPromptPrefix; codexConfiguration?: CodexConfiguration };
-	const pinned = extra.pancodePinnedPrefix;
+	const pinned = (options as T & { pancodePinnedPrefix?: PinnedPromptPrefix }).pancodePinnedPrefix;
 	const { systemPrompt, tools } = resolvedRequestContext(context);
 	if (
 		pinned === undefined ||
@@ -259,8 +297,11 @@ export function withMainCacheRouting<T extends StreamOptions | SimpleStreamOptio
 		api: model.api,
 		provider: model.provider,
 		modelId: model.id,
-		// The top-level effort the Codex body carries: a generation's initial one, else the request's own.
-		thinkingLevel: extra.codexConfiguration?.initialEffort ?? (options as SimpleStreamOptions).reasoning ?? "off",
+		// The top-level effort the body carries.
+		thinkingLevel:
+			pinnedRequestEffort(model, context.messages, (options as SimpleStreamOptions).reasoning) ??
+			(options as SimpleStreamOptions).reasoning ??
+			"off",
 		systemPrompt: `pinned:${pinned.chars}:${pinned.hash}`,
 		tools: tools ?? [],
 	});

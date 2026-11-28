@@ -20,7 +20,8 @@ import type {
 import { asRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, modelEndpointKey } from "../../domains/providers/index.js";
 import type { PrewarmStats } from "../../domains/session/context-ledger.js";
-import { engineCodexConfiguration, engineInitialSystemPrompt } from "../../engine/agent.js";
+import { engineInitialSystemPrompt } from "../../engine/agent.js";
+import { pinnedRequestEffort } from "../../engine/apis/cache-family.js";
 import { cacheLifetimeSeconds } from "../../engine/cache-keepalive.js";
 import type {
 	AnthropicResponseObservation,
@@ -247,13 +248,18 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			}
 			const replayTruncationHash = truncated.length > 0 ? sha256Json(truncated) : undefined;
 			const now = Date.now();
-			// #423: on Codex the wire effort is the generation's initial effort for every call; a /thinking change
-			// travels as a configuration_update item and keeps the cache (measured 2026-10-30), so it is no break cause.
-			const wireEffort = shared.state.runtime
-				? engineCodexConfiguration(shared.state.runtime.agent)?.initialEffort
-				: undefined;
 			// #423: the lifetime the keepalive would have refreshed against is the one idle is judged by.
 			const model = shared.state.runtime?.agent.state.model;
+			// #423: where Pi sends a /thinking change as a configuration_update item the body keeps its pinned top-level
+			// effort, so the change keeps the cache and is no break cause.
+			const wireEffort =
+				shared.state.runtime && model
+					? pinnedRequestEffort(
+							model,
+							shared.state.runtime.agent.state.messages,
+							shared.state.runtime.runtimeResolution.effectiveThinkingLevel,
+						)
+					: undefined;
 			const lifetimeSeconds = model ? cacheLifetimeSeconds(model, undefined) : undefined;
 			// A server that omits cache reads from its usage but reports cache_n in its timings is judged by those
 			// timings, as the journal judges it, so doctor and /usage count the same breaks (#434).
