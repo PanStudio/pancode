@@ -72,13 +72,13 @@ describe("research usage", () => {
 		strictEqual((await runResearchCli(["report"], host)).exitCode, 2);
 	});
 
-	it("never takes the next flag as a value, and names target and model together", async () => {
+	it("never takes the next flag as a value, and names connection and model together", async () => {
 		const { host } = fakeHost();
 		const value = await runResearchCli(["start", "--check", "--metric", "score"], host);
 		strictEqual(value.stderr.split("\n")[0], "pancode research start: --check needs a value");
-		const pair = await runResearchCli([...start, "--target", "openai"], host);
+		const pair = await runResearchCli([...start, "--connection", "openai"], host);
 		strictEqual(pair.exitCode, 2);
-		ok(pair.stderr.includes("--target and --model go together"), pair.stderr);
+		ok(pair.stderr.includes("--connection and --model go together"), pair.stderr);
 		const trials = await runResearchCli([...start, "--trials", "1"], host);
 		ok(trials.stderr.includes("--trials needs at least 2 pairs for an interval"), trials.stderr);
 	});

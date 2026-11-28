@@ -7028,9 +7028,9 @@
 										"type": "array",
 										"items": {
 											"type": "object",
-											"required": ["target", "model"],
+											"required": ["connection", "model"],
 											"properties": {
-												"target": {
+												"connection": {
 													"type": "string",
 													"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 												},
@@ -7467,13 +7467,13 @@
 														"anyOf": [
 															{
 																"type": "object",
-																"required": ["index", "target", "model", "durationMs", "sessionId", "tokens", "cost"],
+																"required": ["index", "connection", "model", "durationMs", "sessionId", "tokens", "cost"],
 																"properties": {
 																	"index": {
 																		"type": "integer",
 																		"minimum": 0
 																	},
-																	"target": {
+																	"connection": {
 																		"type": "string"
 																	},
 																	"model": {
@@ -7616,12 +7616,12 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["identity", "target", "model", "votes", "wins", "losses", "ties", "bad", "score"],
+												"required": ["identity", "connection", "model", "votes", "wins", "losses", "ties", "bad", "score"],
 												"properties": {
 													"identity": {
 														"type": "string"
 													},
-													"target": {
+													"connection": {
 														"type": "string"
 													},
 													"model": {
@@ -8082,7 +8082,7 @@
 										"maxLength": 2000,
 										"pattern": "^[^\\-\\s][^\\r\\n]*$"
 									},
-									"target": {
+									"connection": {
 										"type": "string",
 										"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 									},
@@ -8669,7 +8669,7 @@
 													"type": "object",
 													"required": ["autonomy"],
 													"properties": {
-														"target": {
+														"connection": {
 															"type": "string"
 														},
 														"model": {
@@ -9397,7 +9397,7 @@
 													"type": "object",
 													"required": ["autonomy"],
 													"properties": {
-														"target": {
+														"connection": {
 															"type": "string"
 														},
 														"model": {

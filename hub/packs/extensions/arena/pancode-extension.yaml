@@ -1,7 +1,7 @@
 id: arena
 name: Arena
 version: 0.1.0
-description: Run one prompt on 2 to 4 target/models side by side, compare their work blind, vote, and keep standings.
+description: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.
 license: LicenseRef-PanCode-1.0
 runtime:
   api: 2

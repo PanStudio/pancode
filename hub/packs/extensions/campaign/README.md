@@ -43,11 +43,11 @@ pancode campaign run --fixture ./fixtures/brownfield --roster roster.yaml --answ
 
 ```yaml
 roster:
-  - target: openai-codex
+  - connection: openai-codex
     model: gpt-6-luna
     thinking: high          # optional, the entry's --thinking
-    label: luna-high        # optional, defaults to <target>/<model>[@<thinking>]
-  - target: lab
+    label: luna-high        # optional, defaults to <connection>/<model>[@<thinking>]
+  - connection: lab
     model: qwen3-32b
 ```
 
@@ -55,7 +55,7 @@ roster:
 
 ## Inputs
 
-The roster is a mapping with one key, `roster`, a non-empty list of entries with `target`, `model`, an optional
+The roster is a mapping with one key, `roster`, a non-empty list of entries with `connection`, `model`, an optional
 `thinking` level and an optional `label`. Labels name each entry's rows and directory, so they must be unique: at most
 80 letters, digits and `. _ @ / : + -`, starting with a letter or digit. The roster file is at most 64 KiB. The answers
 file is a [`run --answers`](https://pancode.dev/docs/guide/commands-and-modes.html#script-the-author-with---answers)
@@ -69,17 +69,17 @@ copy of the fixture under `<out>/<NN>-<label>/project` and its own empty PanCode
 `<out>/<NN>-<label>/home`, so entries share no sessions or memory. `<NN>` is the entry's position from `01`, and the
 label's characters other than letters, digits, `.`, `_` and `-` become `-` in the directory name. With `--repeat` above
 1, the directory also ends in `-r<K>`, the pass number from 1. Secret files in the fixture (`.env`, private keys, token
-files) are copied empty, as an extension never reads them; an entry's run reaches your targets through your config
+files) are copied empty, as an extension never reads them; an entry's run reaches your connections through your config
 directory instead.
 
-Each entry uses your config directory as it is (targets, credentials, installed extensions and MCP configuration), the
+Each entry uses your config directory as it is (connections, credentials, installed extensions and MCP configuration), the
 way your own `pancode run` would: nothing secret is copied under `--out`, and a login an entry refreshes is saved to your
 credential store. Each also reads the runtime components you installed with `pancode programs install` (copilot-sdk,
 claude-sdk) and your vendored tools from your own data directory, read-only, and an entry missing one names that
 directory in its install hint rather than offering to install under `--out`. Its environment is filtered the way every
 run an extension starts is (see Limits), with the allowlist read from the fixture copy's settings.
 
-An entry runs headless `pancode run --cwd <copy> --target <target> --model <model> --answers <file>
+An entry runs headless `pancode run --cwd <copy> --connection <connection> --model <model> --answers <file>
 --output-format stream-json`, with `--thinking` and `--autonomy yolo` when given and `--timeout` always: `--timeout`,
 else 86400, the most the pack allows. `run.stdout.log` beside the copy keeps the run's stream-json frames, and
 `run.stderr.log` the last 4 KiB of its standard error. `--autonomy yolo` is contained yolo only; unconfined yolo is
@@ -124,7 +124,7 @@ Nothing is written under the project's `.pancode/`.
 - Entries do not inherit your whole environment. Each gets the safe command variables (`PATH`, `HOME`, `USER`, `LANG`,
   `TMPDIR`, the XDG base dirs), PanCode's own `PANCODE_*`, `LC_*`, `TERM`, `SHELL`, `TZ`, `NODE_OPTIONS`, proxy and CA
   variables, git author and committer names and emails, and the names in `safety.sandboxPassEnv`. From the credentials
-  it gets only its own target's. The `--probe` command gets no target's credentials. Add a name an entry needs to
+  it gets only its own connection's. The `--probe` command gets no connection's credentials. Add a name an entry needs to
   `safety.sandboxPassEnv`.
 
 ## Exit codes

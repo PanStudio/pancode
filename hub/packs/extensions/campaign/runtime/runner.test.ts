@@ -126,8 +126,8 @@ function input(overrides: Partial<CampaignInput> = {}): CampaignInput {
 	return {
 		fixture: join(root, "fixture"),
 		roster: [
-			{ target: "t", model: "m", thinking: "high", label: "one" },
-			{ target: "t", model: "n", thinking: null, label: "two" },
+			{ connection: "t", model: "m", thinking: "high", label: "one" },
+			{ connection: "t", model: "n", thinking: null, label: "two" },
 		],
 		answersFile: join(root, "answers.yaml"),
 		answers: "answers: []\n",

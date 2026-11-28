@@ -30,7 +30,7 @@ export const ResearchStartRequest = Type.Object(
 		maxCostUsd: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 10_000 })),
 		allowUnpriced: Type.Boolean(),
 		goal: Type.Optional(ResearchGoal),
-		target: Type.Optional(Id),
+		connection: Type.Optional(Id),
 		model: Type.Optional(ModelRef),
 	},
 	closed,
@@ -196,7 +196,7 @@ const ResearchCampaignRecord = Type.Object(
 		keep: Type.Boolean(),
 		agent: Type.Object(
 			{
-				target: Type.Optional(Type.String()),
+				connection: Type.Optional(Type.String()),
 				model: Type.Optional(Type.String()),
 				autonomy: Type.Literal("default"),
 				goal: Type.Optional(Type.String()),
