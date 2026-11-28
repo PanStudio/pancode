@@ -4,7 +4,7 @@ import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { it } from "node:test";
+import { afterEach, beforeEach, it } from "node:test";
 import { mcpCommandOutput } from "../../src/cli/mcp.js";
 import {
 	MCP_PROJECT_CONFIG_RELATIVE_PATH,
@@ -12,7 +12,18 @@ import {
 	MCP_USER_CONFIG_FILENAME,
 	readMcpTrustState,
 } from "../../src/domains/mcp/index.js";
-import { makeScratchHome } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-mcp-cli-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const CLI = new URL("../../dist/cli/index.js", import.meta.url).pathname;
 

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { CallObservation } from "../../src/core/call-failure.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -25,7 +25,20 @@ import {
 	runSideQuestion,
 	SIDE_QUESTION_TOOL_CALL_NOTE,
 } from "../../src/session-control/side-question.js";
+import { startCaptureServer } from "../harness/context-capture.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-side-question-midturn-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 test("/btw answers while a turn is streaming and leaves the turn's history alone (#415)", async () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
@@ -278,4 +291,39 @@ test("a one-shot round outside a session reaches PanCode's own wire APIs (setup'
 		(error: unknown) => (error instanceof Error ? error.message : String(error)),
 	);
 	assert.doesNotMatch(outcome, /No API provider registered/);
+});
+
+test("a side round on a Responses route sends its answer cap plus the room its reasoning spends from it (R04)", async () => {
+	const server = await startCaptureServer(() => ({ text: "answer" }));
+	try {
+		const model = {
+			id: "gpt-6-luna",
+			name: "gpt-6-luna",
+			api: "openai-responses",
+			provider: "openai",
+			baseUrl: `${server.url}/v1`,
+			reasoning: true,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 272_000,
+			maxTokens: 128_000,
+		} as never;
+		for (const thinkingLevel of ["high", "off"] as const) {
+			const round = await runOutOfTurnRound({
+				model,
+				messages: [],
+				systemPrompt: "side",
+				userText: "ask",
+				thinkingLevel,
+				apiKey: "fixture-key",
+			});
+			assert.equal(round.text, "answer");
+		}
+		assert.deepEqual(
+			server.requests.map((request) => request.body.max_output_tokens),
+			[2048 + 16_384, 2048],
+		);
+	} finally {
+		await server.close();
+	}
 });

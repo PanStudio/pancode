@@ -268,7 +268,7 @@ async function copyInOrder(
 	plan = undefined;
 	writeOsc52(osc52Sequence(text));
 	// Still not "Copied!" (#437): no terminal acknowledges OSC 52.
-	if (current.terminalOnly || (current.tools.length === 0 && forceOsc52())) return "Sent to terminal clipboard (OSC 52)";
+	if (current.terminalOnly || forceOsc52()) return "Sent to terminal clipboard (OSC 52)";
 	if (current.missing.length > 0) failures.push(`not found: ${current.missing.join(", ")}`);
 	if (current.missingDisplay !== undefined) failures.push(current.missingDisplay);
 	if (failures.length === 0) failures.push("no clipboard tool");

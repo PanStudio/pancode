@@ -2282,7 +2282,8 @@ describe("remote Streamable HTTP MCP safeguards", () => {
 			if (message.method !== "tools/call") return undefined;
 			const body = new ReadableStream<Uint8Array>({
 				start(controller) {
-					controller.enqueue(new TextEncoder().encode(`data: ${"x".repeat(96 * 1024)}\n\n`));
+					controller.enqueue(new TextEncoder().encode("data: "));
+					controller.enqueue(new TextEncoder().encode(`${"x".repeat(96 * 1024)}\n\n`));
 				},
 				cancel() {
 					cancelled = true;
@@ -2294,11 +2295,21 @@ describe("remote Streamable HTTP MCP safeguards", () => {
 			{ id: "remote", url: REMOTE_MCP_URL },
 			{ workspaceRoot: "/", fetch: server.fetch, maxLineBytes: 64 * 1024, initializeTimeoutMs: 2_000 },
 		);
+		const concat = Buffer.concat;
+		let oversizedJoined = 0;
 		try {
 			await client.initialize();
+			Buffer.concat = ((list: readonly Uint8Array[], length?: number) => {
+				const joined = concat(list, length);
+				if (joined.length > 64 * 1024 + 16) oversizedJoined += joined.length;
+				return joined;
+			}) as typeof Buffer.concat;
 			await rejects(client.callTool("echo", {}), /exceeds the 65536-byte message cap/u);
+			Buffer.concat = concat;
+			strictEqual(oversizedJoined, 0, "an oversized SSE line must reject before concatenating past the cap");
 			ok(cancelled, "the oversized response body must be cancelled, not only released");
 		} finally {
+			Buffer.concat = concat;
 			await client.close();
 		}
 	});

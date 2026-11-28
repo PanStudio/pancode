@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { createQuotaCache } from "../../src/domains/quota/cache.js";
 import { createClaudeCodeQuotaProvider } from "../../src/domains/quota/claude-code-provider.js";
 import { createCodexQuotaProvider } from "../../src/domains/quota/codex-provider.js";
@@ -21,7 +21,18 @@ import {
 	readCopilotSignedInAccount,
 } from "../../src/engine/copilot/quota.js";
 import { jsonResponse, stubFetch } from "../harness/quota-fetch.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-quota-provider-errors-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 
@@ -490,122 +501,119 @@ test("copilot quota keeps combined credit and legacy request buckets distinct an
 });
 
 test("copilot quota detect/credentialScope avoid spawning daemons, skip unconfigured targets, and hit shared-state cache", async () => {
-	const env = await isolatePancodeEnv();
-	try {
-		delete process.env.PANCODE_INTEROP_HOME;
-		const copilotHome = join(env.dir, "copilot-home");
-		mkdirSync(copilotHome, { recursive: true });
-		writeFileSync(join(copilotHome, "config.json"), JSON.stringify({ logged_in_users: [{ login: "octocat" }] }));
-		process.env.COPILOT_HOME = copilotHome;
+	const env = isolatedEnv;
+	assert.ok(env);
+	delete process.env.PANCODE_INTEROP_HOME;
+	const copilotHome = join(env.dir, "copilot-home");
+	mkdirSync(copilotHome, { recursive: true });
+	writeFileSync(join(copilotHome, "config.json"), JSON.stringify({ logged_in_users: [{ login: "octocat" }] }));
+	process.env.COPILOT_HOME = copilotHome;
 
-		// Without a running Copilot client, readCopilotSignedInAccount must return null without spawning.
-		assert.equal(await readCopilotSignedInAccount(), null);
+	// Without a running Copilot client, readCopilotSignedInAccount must return null without spawning.
+	assert.equal(await readCopilotSignedInAccount(), null);
 
-		// Without a configured copilot-sdk target, detect/credentialScope/fetch do zero discovery and zero RPCs.
-		let unconfiguredReads = 0;
-		const unconfigured = createCopilotQuotaProvider({
-			hasConfiguredTarget: () => false,
-			readQuota: async () => {
-				unconfiguredReads += 1;
-				return {
-					kind: "ok",
-					account: { login: "octocat", host: "https://github.com" },
-					accountScope: "scope-octocat",
-					entries: [],
-				};
-			},
-			now: () => NOW,
-		});
-		assert.equal(await unconfigured.detect(), false);
-		assert.equal(await unconfigured.credentialScope?.(), null);
-		assert.equal((await unconfigured.fetch()).status, "no_credentials");
-		assert.equal(unconfiguredReads, 0);
+	// Without a configured copilot-sdk target, detect/credentialScope/fetch do zero discovery and zero RPCs.
+	let unconfiguredReads = 0;
+	const unconfigured = createCopilotQuotaProvider({
+		hasConfiguredTarget: () => false,
+		readQuota: async () => {
+			unconfiguredReads += 1;
+			return {
+				kind: "ok",
+				account: { login: "octocat", host: "https://github.com" },
+				accountScope: "scope-octocat",
+				entries: [],
+			};
+		},
+		now: () => NOW,
+	});
+	assert.equal(await unconfigured.detect(), false);
+	assert.equal(await unconfigured.credentialScope?.(), null);
+	assert.equal((await unconfigured.fetch()).status, "no_credentials");
+	assert.equal(unconfiguredReads, 0);
 
-		// With a configured copilot-sdk target, shared-state cache hits never call readQuota or spawn a daemon.
-		const sharedStatePath = join(env.dir, "quota-shared-state.json");
-		let clock = NOW.getTime();
-		let process1Reads = 0;
-		const provider1 = createCopilotQuotaProvider({
-			hasConfiguredTarget: () => true,
-			readQuota: async () => {
-				process1Reads += 1;
-				return {
-					kind: "ok",
-					account: { login: "octocat", host: "https://github.com" },
-					accountScope: "scope-octocat",
-					entries: [
-						{
-							key: "premium_interactions",
-							unit: "requests",
-							quantityKind: "authoritative_budget",
-							observationKind: "account_snapshot",
-							unlimited: false,
-							entitlement: 300,
-							used: 30,
-							remaining: 270,
-							overage: null,
-							remainingPercentage: 90,
-							exhausted: false,
-							tokenBasedBilling: false,
-							usageAllowedWhenExhausted: null,
-							overageAllowedWhenExhausted: null,
-							resetsAt: "2026-02-01T00:00:00.000Z",
-							reason: null,
-							accessState: null,
-							hasQuota: null,
-							acquisition: null,
-							periodSeconds: null,
-						},
-					],
-				};
-			},
-			now: () => new Date(clock),
-		});
-		assert.equal(await provider1.detect(), true);
-		const scope1 = await provider1.credentialScope?.();
-		assert.ok(scope1 !== null);
-		assert.equal(process1Reads, 0, "detect() and credentialScope() must not invoke readQuota");
+	// With a configured copilot-sdk target, shared-state cache hits never call readQuota or spawn a daemon.
+	const sharedStatePath = join(env.dir, "quota-shared-state.json");
+	let clock = NOW.getTime();
+	let process1Reads = 0;
+	const provider1 = createCopilotQuotaProvider({
+		hasConfiguredTarget: () => true,
+		readQuota: async () => {
+			process1Reads += 1;
+			return {
+				kind: "ok",
+				account: { login: "octocat", host: "https://github.com" },
+				accountScope: "scope-octocat",
+				entries: [
+					{
+						key: "premium_interactions",
+						unit: "requests",
+						quantityKind: "authoritative_budget",
+						observationKind: "account_snapshot",
+						unlimited: false,
+						entitlement: 300,
+						used: 30,
+						remaining: 270,
+						overage: null,
+						remainingPercentage: 90,
+						exhausted: false,
+						tokenBasedBilling: false,
+						usageAllowedWhenExhausted: null,
+						overageAllowedWhenExhausted: null,
+						resetsAt: "2026-02-01T00:00:00.000Z",
+						reason: null,
+						accessState: null,
+						hasQuota: null,
+						acquisition: null,
+						periodSeconds: null,
+					},
+				],
+			};
+		},
+		now: () => new Date(clock),
+	});
+	assert.equal(await provider1.detect(), true);
+	const scope1 = await provider1.credentialScope?.();
+	assert.ok(scope1 !== null);
+	assert.equal(process1Reads, 0, "detect() and credentialScope() must not invoke readQuota");
 
-		const cache1 = createQuotaCache({ ttlMs: 60_000, now: () => clock, sharedStatePath });
-		const snap1 = await cache1.resolve(provider1);
-		assert.equal(snap1.status, "ok");
-		assert.equal(snap1.windows[0]?.usedPct, 10);
-		assert.equal(process1Reads, 1);
+	const cache1 = createQuotaCache({ ttlMs: 60_000, now: () => clock, sharedStatePath });
+	const snap1 = await cache1.resolve(provider1);
+	assert.equal(snap1.status, "ok");
+	assert.equal(snap1.windows[0]?.usedPct, 10);
+	assert.equal(process1Reads, 1);
 
-		// Fresh provider + fresh cache simulating a second process: shared-state hit with zero readQuota calls.
-		let process2Reads = 0;
-		const provider2 = createCopilotQuotaProvider({
-			hasConfiguredTarget: () => true,
-			readQuota: async () => {
-				process2Reads += 1;
-				throw new Error("shared-state cache hit must not invoke readQuota");
-			},
-			now: () => new Date(clock),
-		});
-		const scope2 = await provider2.credentialScope?.();
-		assert.equal(scope2, scope1);
-		const cache2 = createQuotaCache({ ttlMs: 60_000, now: () => clock, sharedStatePath });
-		const snap2 = await cache2.resolve(provider2);
-		assert.equal(snap2.status, "ok");
-		assert.equal(snap2.windows[0]?.usedPct, 10);
-		assert.equal(process2Reads, 0);
+	// Fresh provider + fresh cache simulating a second process: shared-state hit with zero readQuota calls.
+	let process2Reads = 0;
+	const provider2 = createCopilotQuotaProvider({
+		hasConfiguredTarget: () => true,
+		readQuota: async () => {
+			process2Reads += 1;
+			throw new Error("shared-state cache hit must not invoke readQuota");
+		},
+		now: () => new Date(clock),
+	});
+	const scope2 = await provider2.credentialScope?.();
+	assert.equal(scope2, scope1);
+	const cache2 = createQuotaCache({ ttlMs: 60_000, now: () => clock, sharedStatePath });
+	const snap2 = await cache2.resolve(provider2);
+	assert.equal(snap2.status, "ok");
+	assert.equal(snap2.windows[0]?.usedPct, 10);
+	assert.equal(process2Reads, 0);
 
-		// Repeated no_credentials with unchanged local stamp does not re-trigger fetch via detect().
-		let missReads = 0;
-		const signedOutProvider = createCopilotQuotaProvider({
-			hasConfiguredTarget: () => true,
-			readQuota: async () => {
-				missReads += 1;
-				return { kind: "no_credentials", message: "Not logged in" };
-			},
-			now: () => new Date(clock),
-		});
-		const missCache = createQuotaCache({ ttlMs: 60_000, now: () => clock });
-		assert.equal((await missCache.resolve(signedOutProvider)).status, "no_credentials");
-		clock += 1_000;
-		assert.equal((await missCache.resolve(signedOutProvider)).status, "no_credentials");
-		assert.equal(missReads, 1, "unchanged local stamp must hold no_credentials without re-polling");
-	} finally {
-		env.restore();
-	}
+	// Repeated no_credentials with unchanged local stamp does not re-trigger fetch via detect().
+	let missReads = 0;
+	const signedOutProvider = createCopilotQuotaProvider({
+		hasConfiguredTarget: () => true,
+		readQuota: async () => {
+			missReads += 1;
+			return { kind: "no_credentials", message: "Not logged in" };
+		},
+		now: () => new Date(clock),
+	});
+	const missCache = createQuotaCache({ ttlMs: 60_000, now: () => clock });
+	assert.equal((await missCache.resolve(signedOutProvider)).status, "no_credentials");
+	clock += 1_000;
+	assert.equal((await missCache.resolve(signedOutProvider)).status, "no_credentials");
+	assert.equal(missReads, 1, "unchanged local stamp must hold no_credentials without re-polling");
 });

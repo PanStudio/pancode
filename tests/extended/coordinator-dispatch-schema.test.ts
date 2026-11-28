@@ -26,6 +26,12 @@ import { createRegistry } from "../../src/tools/registry.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
+let env: IsolatedPancodeEnv;
+beforeEach(async () => {
+	env = await isolatePancodeEnv("pancode-coordinator-dispatch-");
+});
+afterEach(() => env.restore());
+
 describe("parallel review routing", () => {
 	it("marks the read-only recipes a parallel review can use in the session catalog", () => {
 		const line = (id: string) => {
@@ -44,12 +50,6 @@ describe("parallel review routing", () => {
 });
 
 describe("compact coordinator dispatch contract", () => {
-	let env: IsolatedPancodeEnv;
-	beforeEach(async () => {
-		env = await isolatePancodeEnv("pancode-coordinator-dispatch-");
-	});
-	afterEach(() => env.restore());
-
 	it("allows fresh operator dispatch requests after resolved runs", () => {
 		match(FLEET_ANTI_CHURN_RULE, /while an identical run is pending/);
 		match(FLEET_ANTI_CHURN_RULE, /operator merged, discarded, or kept/);

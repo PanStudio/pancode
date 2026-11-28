@@ -21,7 +21,14 @@ import {
 } from "../../src/domains/agentives/index.js";
 import { discoverAgentRecipes } from "../../src/domains/agents/registry.js";
 import { normalizeAgentSpec } from "../../src/domains/agents/spec.js";
-import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
+import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import {
+	getDetachedBatch,
+	listDetachedBatches,
+	markDetachedBatchCollected,
+	markDetachedBatchOwnerTold,
+	registerDetachedBatch,
+} from "../../src/domains/dispatch/detached-batches.js";
 import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../../src/domains/dispatch/execution-plan.js";
 import {
 	type ExecutionSchedulerAdapter,
@@ -32,9 +39,13 @@ import {
 	createLiveCollectiveRegistry,
 	type LiveCollectiveHandle,
 } from "../../src/domains/dispatch/live-collectives.js";
+import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
+import { runDetached } from "../../src/tools/dispatch-detach.js";
+import { createMonitorTool } from "../../src/tools/monitor.js";
 import { createSteerTool } from "../../src/tools/steer.js";
+import { fixtureEnvelope } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const DIGEST_A = "a".repeat(64);
@@ -987,9 +998,661 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			assert.equal(wrRes.kind, "error");
 			assert.match(wrRes.message, /approval/iu);
 
+			// Under contained yolo (admission autonomy = default, operator autonomy = yolo), plan edits match dispatch and succeed.
+			const containedYoloSteer = createSteerTool({
+				dispatch: dispatchContract,
+				getAutonomy: () => "default",
+				getOperatorAutonomy: () => "yolo",
+			});
+			const yoloWrRes = await containedYoloSteer.run(
+				{
+					collective: liveHandle.collectiveId,
+					action: "revise",
+					task: "wr",
+					base: 1,
+					message: "revised writer prompt under contained yolo",
+				},
+				{ sessionId: "sess-approval" },
+			);
+			assert.equal(yoloWrRes.kind, "ok", yoloWrRes.kind === "error" ? yoloWrRes.message : "");
+
 			gateS1.resolve(stepResult("s1", "done"));
 			await runPromise;
 			assert.deepEqual(roPrompts, ["revised read-only prompt"]);
+		} finally {
+			scratch.restore();
+		}
+	});
+
+	it("detached collective restart clears stale reservation/runIdHint, resolves ledger/collective slash ids, and completes added dependents", async () => {
+		const scratch = await isolatePancodeEnv("pancode-r3-detach-restart-");
+		try {
+			const collectives = createLiveCollectiveRegistry();
+			const builtinSpecs = discoverAgentRecipes(loadSkills).map(normalizeAgentSpec);
+			const runs = new Map<string, RunEnvelope>();
+			const gates = new Map<
+				string,
+				ReturnType<typeof deferred<{ runId: string; exitCode: number; outcome: "succeeded" | "canceled"; output: string }>>
+			>();
+			const consumedOwners = new Set<string>();
+			const startedRunIds: string[] = [];
+			let seq = 0;
+
+			const makeRunEnvelope = (
+				runId: string,
+				req: DispatchRequest,
+				status: RunEnvelope["status"],
+				outcome: RunEnvelope["outcome"] = null,
+				output = "",
+			): RunEnvelope => ({
+				...fixtureEnvelope(runId),
+				sessionId: "sess-detach-restart",
+				agentId: req.agentId,
+				task: req.task,
+				status,
+				outcome,
+				exitCode: status === "completed" ? 0 : status === "running" ? null : 130,
+				outcomeDetail: output.length > 0 ? output : null,
+				endedAt: status === "running" ? null : new Date().toISOString(),
+			});
+
+			const seatByRun = new Map<
+				string,
+				{ ledgerId: string; collective: string; task: string; member: string; attempt: string }
+			>();
+			const endAttempt = (runId: string, outcome: "succeeded" | "canceled"): void => {
+				const seat = seatByRun.get(runId);
+				if (seat === undefined) return;
+				seatByRun.delete(runId);
+				heldLedger(seat.ledgerId)?.record({
+					collective: seat.collective,
+					task: seat.task,
+					body: { kind: "attempt.end", member: seat.member, attempt: seat.attempt, run: runId, outcome },
+				});
+			};
+
+			const dispatchContract = {
+				owner: () => ({ sessionId: "sess-detach-restart", cwd: scratch.dir }),
+				collectives,
+				detached: {
+					register: registerDetachedBatch,
+					list: listDetachedBatches,
+					get: getDetachedBatch,
+					markCollected: markDetachedBatchCollected,
+					markOwnerTold: markDetachedBatchOwnerTold,
+				},
+				costCeilingUsd: () => 5,
+				preview: (req: DispatchRequest) => ({
+					agentId: req.agentId,
+					specFingerprint: "fp",
+					targetId: "local-conn",
+					wireModelId: "gpt-test",
+					runtimeId: "native",
+					thinkingLevel: null,
+					toolSignature: "sig",
+					endpointIdentityHash: "ep",
+					settingsFingerprint: "set",
+					costUpperBoundUsd: 0.01,
+					node: { id: "local", kind: "local", host: "localhost" },
+					failover: "none",
+				}),
+				getRun: (runId: string) => runs.get(runId) ?? null,
+				abort(runId: string) {
+					const gate = gates.get(runId);
+					const cur = runs.get(runId);
+					if (gate !== undefined && cur !== undefined) {
+						runs.set(runId, { ...cur, status: "interrupted", outcome: "canceled", endedAt: new Date().toISOString() });
+						endAttempt(runId, "canceled");
+						gate.resolve({ runId, exitCode: 130, outcome: "canceled", output: "" });
+					}
+				},
+				async dispatch(req: DispatchRequest) {
+					if (req.reservation !== undefined) {
+						const key = `${req.reservation.ownerId}:${req.reservation.memberId}`;
+						if (consumedOwners.has(key)) {
+							throw new Error(`reservation ${key} already consumed`);
+						}
+						consumedOwners.add(key);
+					}
+					seq += 1;
+					const runId = req.runIdHint ?? `run-${seq}`;
+					assert.ok(!startedRunIds.includes(runId), `runId ${runId} must not be reused on restart`);
+					startedRunIds.push(runId);
+					const ref = req.ledger ?? req.seat;
+					if (ref !== undefined) {
+						const held = must(heldLedger(ref.id));
+						const seat = assignSeat(held, ref);
+						held.record({
+							collective: ref.collective,
+							task: ref.task,
+							body: joinBody(seat.member, seat.attempt, runId, req.agentId),
+						});
+						seatByRun.set(runId, { ledgerId: ref.id, collective: ref.collective, task: ref.task, ...seat });
+					}
+					runs.set(runId, makeRunEnvelope(runId, req, "running", null, ""));
+					const gate = deferred<{
+						runId: string;
+						exitCode: number;
+						outcome: "succeeded" | "canceled";
+						output: string;
+					}>();
+					gates.set(runId, gate);
+					if (seq > 1) {
+						const out = `done:${req.task}`;
+						runs.set(runId, makeRunEnvelope(runId, req, "completed", "succeeded", out));
+						endAttempt(runId, "succeeded");
+						gate.resolve({ runId, exitCode: 0, outcome: "succeeded", output: out });
+					}
+					return { runId };
+				},
+			} as unknown as DispatchContract;
+
+			const runEvents = {
+				registerSingle(handle: { runId: string }) {
+					const gate = must(gates.get(handle.runId));
+					return {
+						completion: gate.promise.then((res) => ({
+							receipt: {
+								runId: res.runId,
+								digest: DIGEST_A,
+								exitCode: res.exitCode,
+								outcome: res.outcome,
+								output: { state: "final" as const, text: res.output },
+							},
+						})),
+					};
+				},
+			};
+
+			const deps = {
+				dispatch: dispatchContract,
+				getAgentSpecs: () => builtinSpecs,
+				getAutonomy: () => "yolo" as const,
+				getWorkspaceRoot: () => scratch.dir,
+				runEvents,
+			} as unknown as Parameters<typeof runDetached>[0];
+			const dispatchTool = createDispatchTool({
+				dispatch: dispatchContract,
+				getAgentSpecs: () => builtinSpecs,
+				getAutonomy: () => "yolo",
+				getWorkspaceRoot: () => scratch.dir,
+			});
+			const steerTool = createSteerTool({
+				dispatch: dispatchContract,
+				getAgentSpecs: () => builtinSpecs,
+				getAutonomy: () => "yolo",
+			});
+			const monitorTool = createMonitorTool({ dispatch: dispatchContract });
+
+			const detached = await runDetached(
+				deps,
+				[
+					{
+						agentId: "scout",
+						executionRole: "explorer",
+						task: "v1 task",
+						runIdHint: "initial-hint-1",
+						reservation: { ownerId: "prov-owner-1", memberId: "m-initial" },
+					},
+				],
+				"sess-detach-restart",
+				{ reservationOwnerId: "prov-owner-1", readOnlyPlan: true },
+			);
+			assert.equal(detached.kind, "ok", detached.kind === "error" ? detached.message : "");
+			const batchId = must((detached.details as { batchId?: string })?.batchId);
+			assert.ok(collectives.get(batchId) !== null, "ledger/collective slash id should resolve");
+
+			const addRes = await dispatchTool.run(
+				{
+					collective: batchId,
+					agent: "scout",
+					id: "step-c",
+					depends_on: ["task-1"],
+					task: "after restart",
+				},
+				{ sessionId: "sess-detach-restart" },
+			);
+			assert.equal(addRes.kind, "ok", addRes.kind === "error" ? addRes.message : "");
+
+			const restartRes = await steerTool.run(
+				{
+					collective: batchId,
+					action: "revise",
+					task: "task-1",
+					base: 1,
+					message: "v2 restarted task",
+					on_running: "restart",
+				},
+				{ sessionId: "sess-detach-restart" },
+			);
+			assert.equal(restartRes.kind, "ok", restartRes.kind === "error" ? restartRes.message : "");
+
+			const deadline = Date.now() + 2_000;
+			while (collectives.get(batchId) !== null && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			assert.equal(collectives.get(batchId), null, "collective should close cleanly after restart + dependent");
+			assert.equal(startedRunIds.length, 3, "initial attempt + restarted attempt + added step-c");
+			assert.equal(startedRunIds[0], "initial-hint-1");
+			assert.notEqual(startedRunIds[1], "initial-hint-1");
+
+			const collected = await monitorTool.run(
+				{ mode: "collect", batch_id: batchId },
+				{ sessionId: "sess-detach-restart" },
+			);
+			assert.equal(collected.kind, "ok", collected.kind === "error" ? collected.message : "");
+			assert.equal((collected.details as { complete?: boolean })?.complete, true);
+			assert.match(collected.output, /done:v2 restarted task/);
+			assert.match(collected.output, /done:after restart/);
+		} finally {
+			scratch.restore();
+		}
+	});
+
+	it("detached collective stays open for pending graph.propose and blocks monitor collect until proposals are decided", async () => {
+		const scratch = await isolatePancodeEnv("pancode-r3-detach-propose-");
+		try {
+			const collectives = createLiveCollectiveRegistry();
+			const builtinSpecs = discoverAgentRecipes(loadSkills).map(normalizeAgentSpec);
+			const runs = new Map<string, RunEnvelope>();
+			const gates = new Map<
+				string,
+				ReturnType<typeof deferred<{ runId: string; exitCode: number; outcome: "succeeded"; output: string }>>
+			>();
+			let firstReq: DispatchRequest | undefined;
+			let seq = 0;
+
+			const makeRunEnvelope = (
+				runId: string,
+				req: DispatchRequest,
+				status: RunEnvelope["status"],
+				outcome: RunEnvelope["outcome"] = null,
+				output = "",
+			): RunEnvelope => ({
+				...fixtureEnvelope(runId),
+				sessionId: "sess-detach-prop",
+				agentId: req.agentId,
+				task: req.task,
+				status,
+				outcome,
+				exitCode: status === "completed" ? 0 : null,
+				outcomeDetail: output.length > 0 ? output : null,
+				endedAt: status === "running" ? null : new Date().toISOString(),
+			});
+
+			const seatByRun = new Map<
+				string,
+				{ ledgerId: string; collective: string; task: string; member: string; attempt: string }
+			>();
+			const endAttempt = (runId: string): void => {
+				const seat = seatByRun.get(runId);
+				if (seat === undefined) return;
+				seatByRun.delete(runId);
+				heldLedger(seat.ledgerId)?.record({
+					collective: seat.collective,
+					task: seat.task,
+					body: { kind: "attempt.end", member: seat.member, attempt: seat.attempt, run: runId, outcome: "succeeded" },
+				});
+			};
+
+			const dispatchContract = {
+				owner: () => ({ sessionId: "sess-detach-prop", cwd: scratch.dir }),
+				collectives,
+				detached: {
+					register: registerDetachedBatch,
+					list: listDetachedBatches,
+					get: getDetachedBatch,
+					markCollected: markDetachedBatchCollected,
+					markOwnerTold: markDetachedBatchOwnerTold,
+				},
+				costCeilingUsd: () => 5,
+				preview: (req: DispatchRequest) => ({
+					agentId: req.agentId,
+					specFingerprint: "fp",
+					targetId: "local-conn",
+					wireModelId: "gpt-test",
+					runtimeId: "native",
+					thinkingLevel: null,
+					toolSignature: "sig",
+					endpointIdentityHash: "ep",
+					settingsFingerprint: "set",
+					costUpperBoundUsd: 0.01,
+					node: { id: "local", kind: "local", host: "localhost" },
+					failover: "none",
+				}),
+				getRun: (runId: string) => runs.get(runId) ?? null,
+				abort() {},
+				async dispatch(req: DispatchRequest) {
+					seq += 1;
+					const runId = `prop-run-${seq}`;
+					const gate = deferred<{ runId: string; exitCode: number; outcome: "succeeded"; output: string }>();
+					gates.set(runId, gate);
+					const ref = req.ledger ?? req.seat;
+					if (ref !== undefined) {
+						const held = must(heldLedger(ref.id));
+						const seat = assignSeat(held, ref);
+						held.record({
+							collective: ref.collective,
+							task: ref.task,
+							body: joinBody(seat.member, seat.attempt, runId, req.agentId),
+						});
+						seatByRun.set(runId, { ledgerId: ref.id, collective: ref.collective, task: ref.task, ...seat });
+					}
+					if (seq === 1) {
+						firstReq = req;
+						runs.set(runId, makeRunEnvelope(runId, req, "running", null, ""));
+						return { runId };
+					}
+					const out = `admitted:${req.task}`;
+					runs.set(runId, makeRunEnvelope(runId, req, "completed", "succeeded", out));
+					endAttempt(runId);
+					gate.resolve({ runId, exitCode: 0, outcome: "succeeded", output: out });
+					return { runId };
+				},
+			} as unknown as DispatchContract;
+
+			const runEvents = {
+				registerSingle(handle: { runId: string }) {
+					const gate = must(gates.get(handle.runId));
+					return {
+						completion: gate.promise.then((res) => ({
+							receipt: {
+								runId: res.runId,
+								digest: DIGEST_B,
+								exitCode: res.exitCode,
+								outcome: res.outcome,
+								output: { state: "final" as const, text: res.output },
+							},
+						})),
+					};
+				},
+			};
+
+			const deps = {
+				dispatch: dispatchContract,
+				getAgentSpecs: () => builtinSpecs,
+				getAutonomy: () => "yolo" as const,
+				getWorkspaceRoot: () => scratch.dir,
+				runEvents,
+			} as unknown as Parameters<typeof runDetached>[0];
+			const steerTool = createSteerTool({
+				dispatch: dispatchContract,
+				getAgentSpecs: () => builtinSpecs,
+				getAutonomy: () => "yolo",
+			});
+			const monitorTool = createMonitorTool({ dispatch: dispatchContract });
+
+			const detached = await runDetached(
+				deps,
+				[{ agentId: "scout", executionRole: "explorer", task: "propose two followups" }],
+				"sess-detach-prop",
+				{ readOnlyPlan: true },
+			);
+			assert.equal(detached.kind, "ok", detached.kind === "error" ? detached.message : "");
+			const batchId = must((detached.details as { batchId?: string })?.batchId);
+			const handle = must(collectives.get(batchId));
+			const held = must(heldLedger(handle.ledgerId));
+			const attempt = must(held.collective(handle.collectiveId)?.attempts[0]);
+			assert.ok(firstReq !== undefined);
+
+			const prop1 = held.propose(
+				{
+					principal: "member",
+					collective: handle.collectiveId,
+					member: attempt.member,
+					attempt: attempt.id,
+					run: "prop-run-1",
+				},
+				{
+					collective: handle.collectiveId,
+					body: {
+						kind: "graph.propose",
+						tasks: [{ key: "extra-1", title: "Read gamma", dependsOn: ["t1"], writes: [] }],
+					},
+				},
+			);
+			const prop2 = held.propose(
+				{
+					principal: "member",
+					collective: handle.collectiveId,
+					member: attempt.member,
+					attempt: attempt.id,
+					run: "prop-run-1",
+				},
+				{
+					collective: handle.collectiveId,
+					body: {
+						kind: "graph.propose",
+						tasks: [{ key: "extra-2", title: "Read delta", dependsOn: ["t1"], writes: [] }],
+					},
+				},
+			);
+			assert.equal(prop1.ok, true);
+			assert.equal(prop2.ok, true);
+			if (!prop1.ok || !prop2.ok) throw new Error("expected proposals ok");
+
+			const run1 = must(runs.get("prop-run-1"));
+			runs.set("prop-run-1", {
+				...run1,
+				status: "completed",
+				outcome: "succeeded",
+				exitCode: 0,
+				outcomeDetail: "posted proposals",
+				endedAt: new Date().toISOString(),
+			});
+			endAttempt("prop-run-1");
+			must(gates.get("prop-run-1")).resolve({
+				runId: "prop-run-1",
+				exitCode: 0,
+				outcome: "succeeded",
+				output: "posted proposals",
+			});
+			await new Promise((resolve) => setTimeout(resolve, 40));
+
+			assert.ok(collectives.get(batchId) !== null, "collective must stay registered while proposals are pending");
+			const prematureCollect = await monitorTool.run(
+				{ mode: "collect", batch_id: batchId },
+				{ sessionId: "sess-detach-prop" },
+			);
+			assert.equal(prematureCollect.kind, "ok");
+			const prematureDetails = prematureCollect.details as {
+				complete?: boolean;
+				pendingProposals?: Array<{ id: string }>;
+			};
+			assert.equal(prematureDetails.complete, false);
+			assert.deepEqual(
+				prematureDetails.pendingProposals?.map((p) => p.id),
+				[prop1.entry.id, prop2.entry.id],
+			);
+			assert.equal(held.collective(handle.collectiveId)?.collectedAt, undefined, "must not record collective.collect yet");
+
+			const admitRes = await steerTool.run(
+				{ collective: handle.collectiveId, action: "admit_proposal", proposal_id: prop1.entry.id },
+				{ sessionId: "sess-detach-prop" },
+			);
+			assert.equal(admitRes.kind, "ok", admitRes.kind === "error" ? admitRes.message : "");
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			assert.equal(seq, 2, "admitted proposal task should have run");
+			assert.ok(collectives.get(batchId) !== null, "collective stays open until second proposal is decided");
+
+			const refuseRes = await steerTool.run(
+				{ collective: handle.collectiveId, action: "refuse_proposal", proposal_id: prop2.entry.id, reason: "redundant" },
+				{ sessionId: "sess-detach-prop" },
+			);
+			assert.equal(refuseRes.kind, "ok", refuseRes.kind === "error" ? refuseRes.message : "");
+			const deadline = Date.now() + 2_000;
+			while (collectives.get(batchId) !== null && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			assert.equal(collectives.get(batchId), null, "collective closes cleanly after all proposals decided");
+
+			const finalCollect = await monitorTool.run(
+				{ mode: "collect", batch_id: batchId },
+				{ sessionId: "sess-detach-prop" },
+			);
+			assert.equal(finalCollect.kind, "ok", finalCollect.kind === "error" ? finalCollect.message : "");
+			assert.equal((finalCollect.details as { complete?: boolean })?.complete, true);
+			assert.match(finalCollect.output, /posted proposals/);
+			assert.match(finalCollect.output, /admitted:/);
+			const finalView = must(
+				foldLedger(readLedgerSource(handle.ledgerId).entries).collectives.find((c) => c.id === handle.collectiveId),
+			);
+			assert.ok(finalView.close !== undefined);
+			assert.ok(finalView.collectedAt !== undefined);
+		} finally {
+			scratch.restore();
+		}
+	});
+
+	it("records non-empty writes for detached workspace tasks and live-added workspace steps so live narrowing is permitted", async () => {
+		const scratch = await isolatePancodeEnv("pancode-r3-detach-writes-");
+		try {
+			const collectives = createLiveCollectiveRegistry();
+			const builtinSpecs = discoverAgentRecipes(loadSkills).map(normalizeAgentSpec);
+			const gates = new Map<
+				string,
+				ReturnType<typeof deferred<{ runId: string; exitCode: number; outcome: "succeeded"; output: string }>>
+			>();
+			const dispatchedRequests: DispatchRequest[] = [];
+			let seq = 0;
+
+			const dispatchContract = {
+				owner: () => ({ sessionId: "sess-detach-writes", cwd: scratch.dir }),
+				collectives,
+				detached: {
+					register: registerDetachedBatch,
+					list: listDetachedBatches,
+					get: getDetachedBatch,
+					markCollected: markDetachedBatchCollected,
+					markOwnerTold: markDetachedBatchOwnerTold,
+				},
+				costCeilingUsd: () => 5,
+				preview: (req: DispatchRequest) => ({
+					agentId: req.agentId,
+					specFingerprint: "fp",
+					targetId: "local-conn",
+					wireModelId: "gpt-test",
+					runtimeId: "native",
+					thinkingLevel: null,
+					toolSignature: "sig",
+					endpointIdentityHash: "ep",
+					settingsFingerprint: "set",
+					costUpperBoundUsd: 0.01,
+					node: { id: "local", kind: "local", host: "localhost" },
+					failover: "none",
+				}),
+				getRun: () => null,
+				abort() {},
+				async dispatch(req: DispatchRequest) {
+					dispatchedRequests.push(structuredClone(req));
+					seq += 1;
+					const runId = `wr-run-${seq}`;
+					const gate = deferred<{ runId: string; exitCode: number; outcome: "succeeded"; output: string }>();
+					gates.set(runId, gate);
+					if (seq > 2) gate.resolve({ runId, exitCode: 0, outcome: "succeeded", output: "ok" });
+					return { runId };
+				},
+			} as unknown as DispatchContract;
+
+			const runEvents = {
+				registerSingle(handle: { runId: string }) {
+					const gate = must(gates.get(handle.runId));
+					return {
+						completion: gate.promise.then((res) => ({
+							receipt: {
+								runId: res.runId,
+								digest: DIGEST_C,
+								exitCode: res.exitCode,
+								outcome: res.outcome,
+								output: { state: "final" as const, text: res.output },
+							},
+						})),
+					};
+				},
+			};
+
+			const deps = {
+				dispatch: dispatchContract,
+				getAgentSpecs: () => builtinSpecs,
+				getAutonomy: () => "yolo" as const,
+				getWorkspaceRoot: () => scratch.dir,
+				runEvents,
+			} as unknown as Parameters<typeof runDetached>[0];
+			const detached = await runDetached(
+				deps,
+				[
+					{ agentId: "coder", executionRole: "builder", task: "edit workspace without writeRoots" },
+					{
+						agentId: "coder",
+						executionRole: "builder",
+						task: "edit src/a and src/b",
+						writeRoots: ["src/a", "src/b"],
+						intent: {
+							version: 1,
+							readRoots: [],
+							writeRoots: ["src/a", "src/b"],
+							relevantPaths: [],
+							pathProvenance: {},
+							verification: [],
+							checkBounds: [],
+						} as unknown as NonNullable<DispatchRequest["intent"]>,
+					},
+				],
+				"sess-detach-writes",
+			);
+			assert.equal(detached.kind, "ok", detached.kind === "error" ? detached.message : "");
+			const batchId = must((detached.details as { batchId?: string })?.batchId);
+			const handle = must(collectives.get(batchId));
+			const held = must(heldLedger(handle.ledgerId));
+			const viewBefore = must(held.collective(handle.collectiveId));
+			assert.deepEqual(viewBefore.tasks[0]?.def.writes, ["."]);
+			assert.deepEqual(viewBefore.tasks[1]?.def.writes, ["src/a", "src/b"]);
+
+			const { writes: _omittedWrites, ...addedWriterStep } = makeStep("w-added", {
+				agentId: "coder",
+				executionRole: "builder",
+				scope: "workspace",
+				requestedAuthority: "workspace-edit",
+				approvedAuthority: "workspace-edit",
+				task: "added writer without explicit writes",
+			});
+			const editRes = await handle.applyEdit({
+				approval: { basis: "yolo" },
+				add: [
+					{
+						step: addedWriterStep,
+						request: {
+							agentId: "coder",
+							executionRole: "builder",
+							task: "added writer without explicit writes",
+						},
+					},
+				],
+				revise: [
+					{ stepId: "task-1", baseRev: 1, writes: ["src/narrow"], onRunning: "restart" },
+					{ stepId: "task-2", baseRev: 1, writes: ["src/a"], onRunning: "restart" },
+				],
+			});
+			assert.equal(editRes.ok, true, editRes.ok ? "" : editRes.reason);
+			const viewAfter = must(held.collective(handle.collectiveId));
+			assert.deepEqual(viewAfter.tasks.find((t) => t.id === "t1")?.def.writes, ["src/narrow"]);
+			assert.deepEqual(viewAfter.tasks.find((t) => t.id === "t2")?.def.writes, ["src/a"]);
+			assert.deepEqual(viewAfter.tasks.find((t) => t.id === "t3")?.def.writes, ["."]);
+
+			must(gates.get("wr-run-1")).resolve({ runId: "wr-run-1", exitCode: 0, outcome: "succeeded", output: "ok" });
+			must(gates.get("wr-run-2")).resolve({ runId: "wr-run-2", exitCode: 0, outcome: "succeeded", output: "ok" });
+			const deadline = Date.now() + 2_000;
+			while (collectives.get(batchId) !== null && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			assert.equal(collectives.get(batchId), null);
+			const relaunchedTask1 = dispatchedRequests.find((r) => r.writeRoots?.includes("src/narrow"));
+			assert.deepEqual(relaunchedTask1?.writeRoots, ["src/narrow"]);
+			const relaunchedTask2 = dispatchedRequests.find(
+				(r) => r.task === "edit src/a and src/b" && r.writeRoots?.length === 1,
+			);
+			assert.deepEqual(relaunchedTask2?.writeRoots, ["src/a"]);
+			assert.deepEqual(relaunchedTask2?.intent?.writeRoots, ["src/a"]);
 		} finally {
 			scratch.restore();
 		}

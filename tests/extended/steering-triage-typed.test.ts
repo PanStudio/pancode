@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
@@ -18,6 +18,7 @@ import type {
 	EngineRequest,
 	SystemOne,
 } from "../../src/domains/system-one/types.js";
+import { answerOutputCap } from "../../src/engine/apis/output-budget.js";
 import type { AgentMessage } from "../../src/engine/types.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import type { TriageEntry, TriageVerdict } from "../../src/session-control/steering-triage.js";
@@ -27,12 +28,24 @@ import {
 	triageFloor,
 	triageKindFor,
 	triageLabelsFor,
+	triageMaxTokens,
 	triageMayInterrupt,
 } from "../../src/session-control/steering-triage.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { startGatewayThinkingFixture } from "../harness/gateway-thinking-fixture.js";
 import { readRunJournal } from "../harness/run-journal.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-steering-triage-typed-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const MASS: EngineCapabilities = {
 	semantics: new Set(["boolean", "exclusive", "ordinal", "independent"]),
@@ -358,7 +371,6 @@ for (const [level, enableThinking] of [
 	test(`chat.steering.triage.thinkingLevel ${level} reaches the side-model triage request (cw-1)`, {
 		timeout: 20_000,
 	}, async () => {
-		const env = await isolatePancodeEnv("triage-thinking-");
 		const fixture = await startGatewayThinkingFixture(undefined, "local/gemma-4-26b-a4b-it", undefined, "{}");
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat.prewarm = false;
@@ -423,7 +435,6 @@ for (const [level, enableThinking] of [
 			await loop.whenSettled();
 			await bundle.extension.stop?.();
 			await fixture.close();
-			env.restore();
 		}
 	});
 }
@@ -431,7 +442,8 @@ for (const [level, enableThinking] of [
 test("a steer triage reads as a stop redirects a headless run to answer it; only a real cancel ends it canceled (bt-41)", {
 	timeout: 20_000,
 }, async () => {
-	const env = await isolatePancodeEnv("triage-stop-");
+	const env = isolatedEnv;
+	ok(env);
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	settings.chat.steering.triage.enabled = true;
@@ -545,6 +557,12 @@ test("a steer triage reads as a stop redirects a headless run to answer it; only
 		process.stderr.write = errWrite;
 		loop.dispose();
 		await loop.whenSettled();
-		env.restore();
 	}
+});
+
+test("a raised triage level gets its reasoning room once, on Responses routes as elsewhere (R04)", () => {
+	const responses = { api: "openai-codex-responses", reasoning: true, maxTokens: 128_000 } as never;
+	strictEqual(answerOutputCap(responses, "medium", triageMaxTokens("openai-codex-responses", "medium")), 600 + 8_192);
+	strictEqual(triageMaxTokens("openai-completions", "medium"), 600 + 8_192);
+	strictEqual(triageMaxTokens("openai-completions", "off"), 600);
 });

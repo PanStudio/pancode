@@ -288,7 +288,8 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 	let linesTruncated = false;
 	const resolveRgPath = (filePath: string): string =>
 		input.isDirectory ? path.resolve(input.searchPath, filePath) : path.resolve(filePath);
-	const relPath = (filePath: string): string => formatPath(resolveRgPath(filePath), input.searchPath, input.isDirectory);
+	const formatResolvedPath = (resolvedPath: string): string =>
+		formatPath(resolvedPath, input.searchPath, input.isDirectory);
 	let lastMatch: RenderedLine["location"];
 
 	const onContentLine = (line: string, stop: () => void): void => {
@@ -324,8 +325,9 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 		}
 		const { text, wasTruncated } = truncateLine(sanitizeMatchText(lineText));
 		if (wasTruncated) linesTruncated = true;
+		const displayPath = formatResolvedPath(resolvedPath);
 		rendered.push({
-			text: isMatch ? `${relPath(filePath)}:${lineNumber}: ${text}` : `${relPath(filePath)}-${lineNumber}- ${text}`,
+			text: isMatch ? `${displayPath}:${lineNumber}: ${text}` : `${displayPath}-${lineNumber}- ${text}`,
 			isMatch,
 			location: { file: resolvedPath, line: lineNumber },
 		});
@@ -338,20 +340,21 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 	const onListLine = (line: string, stop: () => void): void => {
 		const trimmed = line.replace(/\r$/, "");
 		if (trimmed.length === 0) return;
-		const filePath = input.mode === "count" ? trimmed.slice(0, trimmed.lastIndexOf(":")) : trimmed;
-		if (!input.pathFilter.allows(resolveRgPath(filePath))) return;
+		const sep = input.mode === "count" ? trimmed.lastIndexOf(":") : -1;
+		const filePath = input.mode === "count" && sep > 0 ? trimmed.slice(0, sep) : trimmed;
+		const resolvedPath = resolveRgPath(filePath);
+		if (!input.pathFilter.allows(resolvedPath)) return;
 		if (matchCount >= input.limit) {
 			limitHit = true;
 			stop();
 			return;
 		}
-		let text: string;
-		if (input.mode === "count") {
-			const sep = trimmed.lastIndexOf(":");
-			text = sep > 0 ? `${relPath(trimmed.slice(0, sep))}:${trimmed.slice(sep + 1)}` : trimmed;
-		} else {
-			text = relPath(trimmed);
-		}
+		const text =
+			input.mode === "count"
+				? sep > 0
+					? `${formatResolvedPath(resolvedPath)}:${trimmed.slice(sep + 1)}`
+					: trimmed
+				: formatResolvedPath(resolvedPath);
 		rendered.push({ text, isMatch: true });
 		matchCount += 1;
 	};

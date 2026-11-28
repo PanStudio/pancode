@@ -4,7 +4,7 @@ import { deepStrictEqual, match, notStrictEqual, ok, strictEqual } from "node:as
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../src/core/safe-exec.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { resolveWorkerSandboxSpec } from "../../src/core/sandbox/worker-policy.js";
@@ -31,9 +31,15 @@ import {
 	taskGateBounds,
 	taskGateCheck,
 } from "../../src/tools/verify/task-gates.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
 const originalCwd = process.cwd();
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-task-gates-env-");
+});
 
 /** A workspace with no declared or derivable checks, entered as a worker's cwd. */
 function enter(files: Record<string, string>): string {
@@ -48,6 +54,8 @@ afterEach(() => {
 	clearTaskGates();
 	process.chdir(originalCwd);
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	isolatedEnv?.restore();
+	isolatedEnv = null;
 });
 
 const verify = (check: string, extra: Record<string, unknown> = {}) => verifyTool.run({ check, ...extra });

@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { sha256Hex } from "../../src/core/hash.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { mainSandboxPolicy } from "../../src/core/sandbox/main-session.js";
@@ -29,11 +29,17 @@ import {
 	type ReproduceConditions,
 } from "../../src/tools/verify/reproduce.js";
 import { runReproduce } from "../../src/tools/verify/reproduce-run.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-verify-reproduce-home-");
+});
 afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	isolated?.restore();
+	isolated = undefined;
 });
 
 function scratch(): string {
@@ -199,8 +205,6 @@ describe("reproduce runner", () => {
 			t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
 			return;
 		}
-		const env = await isolatePancodeEnv("pancode-verify-reproduce-home-");
-		t.after(() => env.restore());
 		const root = scratch();
 		const probe = join(pancodeConfigDir(), "probe.txt");
 		const script = [

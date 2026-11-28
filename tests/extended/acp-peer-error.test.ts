@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { acpDelegationCapabilities, startAcpDelegationRun } from "../../src/acp/adapter.js";
@@ -22,6 +22,14 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { makeScratchHome } from "../harness/scratch-env.js";
+
+beforeEach(async () => {
+	await isolateDispatchState();
+});
+
+afterEach(() => {
+	restoreDispatchState();
+});
 
 for (const timing of ["before-start", "during-connect"] as const) {
 	test(`ACP cancellation ${timing} never submits the first prompt`, async () => {
@@ -1166,7 +1174,6 @@ test("ACP adapter fails an unavailable explicit model before prompting", async (
 });
 
 test("ACP dispatch seals peer errors as failed and forwards a requested model", async () => {
-	await isolateDispatchState();
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.fleet.retry.maxRetries = 0;
 	settings.fleet.retry.routeCooldownMs = 0;
@@ -1230,7 +1237,6 @@ test("ACP dispatch seals peer errors as failed and forwards a requested model", 
 		strictEqual(classifyFailure(evidence, null, "failed", "acp_account_verification_required"), "connection-auth");
 	} finally {
 		await bundle.extension.stop?.();
-		restoreDispatchState();
 	}
 });
 

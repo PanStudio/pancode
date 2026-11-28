@@ -38,8 +38,26 @@ export function isToolLimitEntry(entry: string): boolean {
  */
 export function toolLimitMatches(entry: string, tool: string): boolean {
 	if (!entry.includes("*")) return entry === tool;
-	const pattern = entry.split("*").map((part) => part.replaceAll(".", "\\."));
-	return new RegExp(`^${pattern.join(".*")}$`).test(tool);
+	let ei = 0;
+	let ti = 0;
+	let star = -1;
+	let match = 0;
+	while (ti < tool.length) {
+		if (ei < entry.length && entry[ei] === tool[ti]) {
+			ei++;
+			ti++;
+		} else if (ei < entry.length && entry[ei] === "*") {
+			star = ei++;
+			match = ti;
+		} else if (star !== -1) {
+			ei = star + 1;
+			ti = ++match;
+		} else {
+			return false;
+		}
+	}
+	while (ei < entry.length && entry[ei] === "*") ei++;
+	return ei === entry.length;
 }
 
 export function toolLimitListMatches(entries: readonly string[], tool: string): boolean {

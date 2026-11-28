@@ -505,6 +505,16 @@ if chips != list(dict.fromkeys(row['kind'] for row in expected)):
     errors.append('/hub.html needs one kind chip per listed kind, in group order')
 if f'<code class="hub-sha" data-hub-sha256>{catalog["source"]["sha256"]}</code>' not in hub_page:
     errors.append('/hub.html does not show the sha256 of the bundled hub/index.yaml')
+# MCP sign-in presents this document as its client id, so it must be the URL and loopback URI the CLI sends.
+oauth_source = (site.parent / 'src/domains/mcp/oauth.ts').read_text()
+client_url = re.search(r'PANCODE_CLIENT_METADATA_URL = "([^"]+)"', oauth_source).group(1)
+redirect_port = re.search(r'MCP_OAUTH_DEFAULT_REDIRECT_PORT = (\d+);', oauth_source).group(1)
+client_document = root / 'oauth/client.json'
+client = json.loads(client_document.read_text()) if client_document.is_file() else {}
+if client_url != f'{origin}/oauth/client.json' or client.get('client_id') != client_url:
+    errors.append(f'/oauth/client.json must name itself, {client_url}, as its client_id')
+if client.get('redirect_uris') != [f'http://127.0.0.1:{redirect_port}/callback']:
+    errors.append(f'/oauth/client.json must list exactly http://127.0.0.1:{redirect_port}/callback, the CLI\'s redirect URI')
 if errors:
     print('\n'.join(errors))
     sys.exit(1)
