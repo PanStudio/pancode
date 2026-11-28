@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,17 +60,18 @@ test("a set BROWSER replaces the desktop opener and is released rather than reap
 	assert.throws(() => browserCommand("https://example.com", "linux", { BROWSER: "true" }));
 	const dir = await mkdtemp(join(tmpdir(), "pancode-web-browser-env-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
-	const log = join(dir, "argv");
-	await writeFile(join(dir, "fake-browser"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$OPENER_LOG"\n/bin/sleep 8\n');
+	// Both stand-in channels are FIFOs: the BROWSER stand-in hands over its argv, then blocks until the test
+	// releases it. Had openBrowser awaited the child, it could never resolve, as the release comes only after it.
+	const argv = join(dir, "argv"),
+		release = join(dir, "release");
+	execFileSync("mkfifo", [argv, release]);
+	await writeFile(join(dir, "fake-browser"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$OPENER_LOG"\nread -r _ < "$RELEASE"\n');
 	await writeFile(join(dir, "xdg-open"), '#!/bin/sh\necho xdg > "$OPENER_LOG"\n');
 	await chmod(join(dir, "fake-browser"), 0o700);
 	await chmod(join(dir, "xdg-open"), 0o700);
-	const started = Date.now();
-	await openBrowser(url, { PATH: dir, OPENER_LOG: log, BROWSER: "fake-browser" });
-	assert.ok(Date.now() - started < 5_000, "a long-lived BROWSER is not awaited");
-	const deadline = Date.now() + 5_000;
-	while (Date.now() < deadline && !(await readFile(log, "utf8").catch(() => ""))) await new Promise((r) => setTimeout(r, 50));
-	assert.equal(await readFile(log, "utf8"), `${url}\n`);
+	await openBrowser(url, { PATH: dir, OPENER_LOG: argv, RELEASE: release, BROWSER: "fake-browser" });
+	assert.equal(await readFile(argv, "utf8"), `${url}\n`);
+	await writeFile(release, "go\n");
 });
 
 test("Windows and WSL open an app window: the installed PWA first, then Chrome or Edge, else the OS opener", () => {
