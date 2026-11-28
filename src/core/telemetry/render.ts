@@ -11,10 +11,22 @@ import type { FreeRule, Pricing, PricingSum } from "./pricing.js";
  * facts and fold results; nothing here sums, prices or infers a value.
  */
 
-const grouped = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+/**
+ * Each formatter is built on first use: building the first Intl.NumberFormat loads ICU's locale data, about 15 ms,
+ * which a command whose sums are all absent (an empty `fleet status`) never needs.
+ */
+function numberFormat(maximumFractionDigits: number): () => Intl.NumberFormat {
+	let built: Intl.NumberFormat | undefined;
+	return () => {
+		built ??= new Intl.NumberFormat("en-US", { maximumFractionDigits });
+		return built;
+	};
+}
+
+const grouped = numberFormat(0);
 
 export function renderCount(value: number): string {
-	return grouped.format(Math.round(value));
+	return grouped().format(Math.round(value));
 }
 
 /** The USD amount alone, with enough digits that a sub-cent call never reads as zero. */
@@ -268,7 +280,7 @@ export function renderDurationSum(sum: FactSum, unit = "call"): string {
 /** `units` keeps a fractional amount, such as a premium-request multiplier, that `count` would round away. */
 type Scalar = "count" | "usd" | "duration" | "percent" | "units";
 
-const fractional = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const fractional = numberFormat(2);
 
 function renderScalar(value: number, as: Scalar): string {
 	switch (as) {
@@ -279,7 +291,7 @@ function renderScalar(value: number, as: Scalar): string {
 		case "percent":
 			return `${value.toFixed(1)}%`;
 		case "units":
-			return fractional.format(value);
+			return fractional().format(value);
 		default:
 			return renderCount(value);
 	}
@@ -407,17 +419,17 @@ export function renderCoverage(fact: Fact<number> | FactSum): string {
 // ---- economics (token economy S10) ----
 
 type EconomyTotal = UnitTotal | UnitTotalRefusal;
-const credits = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
+const credits = numberFormat(4);
 
 /** An amount in its unit: a currency keeps sub-cent digits as USD does, nano-AIU reads as AI credits (1e9 each). */
 function renderUnitAmount(value: number, unit: string): string {
 	if (unit === "USD") return renderUsd(value);
 	if (unit === "nano-aiu") {
 		const shown = value / 1e9;
-		return `${shown > 0 && shown < 0.0001 ? shown.toExponential(2) : credits.format(shown)} credits`;
+		return `${shown > 0 && shown < 0.0001 ? shown.toExponential(2) : credits().format(shown)} credits`;
 	}
 	if (/^[A-Z]{3}$/u.test(unit)) return `${renderUsd(value).slice(1)} ${unit}`;
-	return `${fractional.format(value)} ${unit}`;
+	return `${fractional().format(value)} ${unit}`;
 }
 
 /** The calls a partial sum covers (`for 2 of 107 calls`); empty when no contribution is unknown. */
@@ -469,7 +481,7 @@ export function renderEnergy(kwh: FactSum, cost: EconomyTotal): string {
 	if (contributions(kwh) === 0) return "none";
 	const known = kwh.measured + kwh.estimated;
 	if (kwh.coverage.measured + kwh.coverage.estimated === 0) return "unknown";
-	const energy = `${kwh.coverage.estimated > 0 ? "~" : ""}${credits.format(known)} kWh${coveredCalls(kwh)}`;
+	const energy = `${kwh.coverage.estimated > 0 ? "~" : ""}${credits().format(known)} kWh${coveredCalls(kwh)}`;
 	// A cost in two currencies is known but not summed, which differs from no tariff at all.
 	const priced = "refused" in cost || "unit" in cost;
 	return priced ? `${energy}, ${renderUnitTotal(cost)}` : `${energy}, electricity cost unknown`;
