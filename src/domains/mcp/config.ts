@@ -126,7 +126,11 @@ export type McpServerScope = "user" | "project" | "plugin";
  * (its secret, if any, kept in the credential store for that issuer), the
  * authorization server metadata to use when the server advertises a wrong
  * authorization server or none, the scopes to request along with the server's
- * challenge, and the loopback port the browser returns to.
+ * challenge, the loopback port the browser returns to, and how PanCode
+ * identifies itself without a registered client: `auto` uses PanCode's Client
+ * ID Metadata Document where the authorization server accepts it and the
+ * document for the redirect port is published, else registers dynamically;
+ * `cimd` and `dcr` force one way.
  */
 export interface McpOAuthSettings {
 	issuer?: string;
@@ -134,9 +138,19 @@ export interface McpOAuthSettings {
 	authServerMetadataUrl?: string;
 	scopes?: string[];
 	redirectPort?: number;
+	clientRegistration?: McpClientRegistration;
 }
 
-const OAUTH_FIELDS = new Set(["issuer", "clientId", "authServerMetadataUrl", "scopes", "redirectPort"]);
+export type McpClientRegistration = "auto" | "cimd" | "dcr";
+
+const OAUTH_FIELDS = new Set([
+	"issuer",
+	"clientId",
+	"authServerMetadataUrl",
+	"scopes",
+	"redirectPort",
+	"clientRegistration",
+]);
 
 /**
  * How a tool uses a top-level call argument that names a path. PanCode
@@ -422,6 +436,9 @@ export function mcpServerDigest(
 									redirectPort: fields.oauth.redirectPort ?? null,
 									...(fields.oauth.authServerMetadataUrl !== undefined
 										? { authServerMetadataUrl: fields.oauth.authServerMetadataUrl }
+										: {}),
+									...(fields.oauth.clientRegistration !== undefined
+										? { clientRegistration: fields.oauth.clientRegistration }
 										: {}),
 								},
 							}
@@ -876,6 +893,21 @@ function validateOAuth(value: unknown, location: string): McpOAuthSettings | Err
 			return new Error(`${location}.redirectPort must be a port from 1024 to 65535`);
 		}
 		settings.redirectPort = value.redirectPort;
+	}
+	if (value.clientRegistration !== undefined) {
+		if (
+			value.clientRegistration !== "auto" &&
+			value.clientRegistration !== "cimd" &&
+			value.clientRegistration !== "dcr"
+		) {
+			return new Error(`${location}.clientRegistration must be auto, cimd or dcr`);
+		}
+		if (settings.clientId !== undefined && value.clientRegistration !== "auto") {
+			return new Error(
+				`${location}.clientRegistration ${value.clientRegistration} conflicts with ${location}.clientId: a registered client needs no registration`,
+			);
+		}
+		settings.clientRegistration = value.clientRegistration;
 	}
 	return settings;
 }
