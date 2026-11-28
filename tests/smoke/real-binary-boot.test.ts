@@ -246,7 +246,7 @@ describe("smoke/real built binary boot", { concurrency: false }, () => {
 			await answer(cli, /Connection URL \[[^\]]+\]:/u, endpoint);
 			await answer(cli, /Credential source .*:/u, "skip");
 			await answer(cli, /Default connection model \(number or id\) \[[^\]]+\]:/u);
-			await answer(cli, /Mark as gateway\? \[y\/N\]:/u);
+			await answer(cli, /Mark as model router\? \[y\/N\]:/u);
 			await answer(cli, /use as orchestrator .*\[Y\/n\]:/u);
 			await answer(cli, /use as fleet default\? \[Y\/n\]:/u);
 			await answer(cli, /use as background memory connection\? \[y\/N\]:/u);

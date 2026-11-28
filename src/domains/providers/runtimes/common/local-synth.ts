@@ -21,7 +21,7 @@ export interface PancodeLocalModelMetadata {
 		 * absent means the operator made no choice and PanCode manages by default.
 		 */
 		lifecycle?: LocalModelLifecycle;
-		gateway?: boolean;
+		modelRouter?: boolean;
 		family?: string;
 		quirks?: LocalModelQuirks;
 		chatTemplateKwargsUnsupported?: boolean;
@@ -112,7 +112,7 @@ export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
 			targetId: target.id,
 			runtimeId: target.runtime,
 			...(target.lifecycle ? { lifecycle: target.lifecycle } : {}),
-			...(target.gateway === true ? { gateway: true } : {}),
+			...(target.modelRouter === true ? { modelRouter: true } : {}),
 			...(kb?.entry.family ? { family: kb.entry.family } : {}),
 			...(quirks ? { quirks } : {}),
 			...(target.lmstudio ? { lmstudio: target.lmstudio } : {}),

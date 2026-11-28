@@ -41,7 +41,7 @@ export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
 			{ name: "--api-key-env", value: "string", placement: "leaf", persistence: "persisted" },
 			{ name: "--api-key", value: "string", placement: "leaf", persistence: "persisted" },
 			{ name: "--force", value: "boolean" },
-			{ name: "--gateway", value: "boolean" },
+			{ name: "--model-router", value: "boolean" },
 			{ name: "--lifecycle", value: ["user-managed", "pancode-managed"] },
 			{ name: "--set-orchestrator", value: "boolean" },
 			{ name: "--verify", value: "boolean" },

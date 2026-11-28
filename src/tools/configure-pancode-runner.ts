@@ -73,7 +73,7 @@ function eligiblePath(path: string): boolean {
 }
 
 const TARGET_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const TARGET_FIELDS = new Set(["runtime", "url", "defaultModel", "wireModels", "gateway", "capabilities", "auth"]);
+const TARGET_FIELDS = new Set(["runtime", "url", "defaultModel", "wireModels", "modelRouter", "capabilities", "auth"]);
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/u;
 const SECRET_QUERY = /key|token|secret|password|passwd|sig|auth/iu;
 
@@ -284,7 +284,7 @@ function mergeTarget(
 	const refused = Object.keys(fields).filter((key) => !TARGET_FIELDS.has(key));
 	if (refused.length > 0) {
 		return {
-			error: `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, gateway, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`,
+			error: `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`,
 		};
 	}
 	const target: TargetDescriptor = existing ? structuredClone(existing) : { id, runtime: "" };
@@ -327,9 +327,9 @@ function mergeTarget(
 		}
 		target.wireModels = [...(models as string[])];
 	}
-	if ("gateway" in fields) {
-		if (typeof fields.gateway !== "boolean") return { error: "gateway is true or false" };
-		target.gateway = fields.gateway;
+	if ("modelRouter" in fields) {
+		if (typeof fields.modelRouter !== "boolean") return { error: "modelRouter is true or false" };
+		target.modelRouter = fields.modelRouter;
 	}
 	if ("capabilities" in fields) {
 		const capabilities = fields.capabilities;
@@ -378,7 +378,7 @@ function operatorSteps(change: ConfigurePancodeChange): string {
 			...(target.url ? [`--url ${target.url}`] : []),
 			...(target.defaultModel ? [`--model ${target.defaultModel}`] : []),
 			...(target.auth?.apiKeyEnvVar ? [`--api-key-env ${target.auth.apiKeyEnvVar}`] : []),
-			...(target.gateway ? ["--gateway"] : []),
+			...(target.modelRouter ? ["--model-router"] : []),
 		];
 		return `Operator steps: run \`pancode configure ${flags.join(" ")}\`, or open /settings in an interactive PanCode session at autonomy default and ask Panos to apply this proposal there. A key is stored by the operator with \`pancode auth login ${target.id}\`.`;
 	}

@@ -160,7 +160,7 @@ export async function detectChatRoutes(
 	for (const runtime of runtimes) {
 		const env = runtime.credentialsEnvVar;
 		const model = curatedModel(runtime);
-		if (runtime.auth !== "api-key" || !env || !process.env[env]?.trim() || runtime.gatewayUrl) continue;
+		if (runtime.auth !== "api-key" || !env || !process.env[env]?.trim() || runtime.requiredUrl) continue;
 		const target = buildDescriptor(runtime, deriveTargetId(runtime.id, settings.connections), {
 			...(model ? { model } : {}),
 			apiKeyEnv: env,
@@ -171,7 +171,7 @@ export async function detectChatRoutes(
 		const provider = runtime.oauthProviderId ?? runtime.id;
 		const credential = auth.get(provider);
 		const model = curatedModel(runtime);
-		if (!credential || runtime.gatewayUrl || (runtime.auth !== "api-key" && runtime.auth !== "oauth")) continue;
+		if (!credential || runtime.requiredUrl || (runtime.auth !== "api-key" && runtime.auth !== "oauth")) continue;
 		if ((credential.type === "oauth") !== (runtime.auth === "oauth")) continue;
 		const target = buildDescriptor(runtime, deriveTargetId(runtime.id, settings.connections), {
 			...(model ? { model } : {}),
