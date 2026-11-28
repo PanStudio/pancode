@@ -775,7 +775,7 @@ function buildCard(source: BoardSource, run: RunEnvelope, nowMs: number): Worker
 		state,
 		startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : nowMs,
 		endedAtMs: endedAtMs !== null && Number.isFinite(endedAtMs) ? endedAtMs : null,
-		target: run.targetId,
+		target: run.connectionId,
 		model: run.wireModelId,
 		origin: runOrigin(run),
 		helper: run.agentAudience === "shadow" || run.agentAudience === "internal",

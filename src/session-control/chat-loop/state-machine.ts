@@ -258,7 +258,7 @@ function createKeepaliveRecord(
 				data: {
 					trigger: "keepalive",
 					phase: refresh.phase,
-					target: runtime.targetId,
+					connection: runtime.targetId,
 					model: runtime.wireModelId,
 					promptTokens: refresh.promptTokens,
 					economics: refresh.economics,

@@ -459,7 +459,7 @@ describe("PanCode rendering invariants", () => {
 			helper: true,
 			agentId: "context-scout",
 			task: "Summarize prior probe benchmarks.",
-			runtime: { kind: "pancode", targetId: "dynamo", wireModelId: "qwen3.8-27b" },
+			runtime: { kind: "pancode", connectionId: "dynamo", wireModelId: "qwen3.8-27b" },
 			text: "",
 			droppedLines: 0,
 			tools: [],
@@ -583,7 +583,7 @@ describe("worker rendering invariants", () => {
 			runId: "run-outcomes",
 			origin: "user",
 			agentId: "verifier",
-			runtime: { kind: "pancode", targetId: "blade", wireModelId: "m" },
+			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
 			text: "",
 			droppedLines: 0,
 			tools: ["read"],
@@ -611,7 +611,7 @@ describe("worker rendering invariants", () => {
 			runId: "run-markup",
 			origin: "user",
 			agentId: "verifier",
-			runtime: { kind: "pancode", targetId: "blade", wireModelId: "m" },
+			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
 			text: 'Evidence found. <tool_call>{"name":"read","arguments":{"path":"secrets"}}</tool_call> Reporting now.',
 			droppedLines: 0,
 			tools: [],
@@ -644,7 +644,7 @@ describe("worker rendering invariants", () => {
 			runId: envelope.id,
 			origin: "user",
 			agentId: "coder",
-			runtime: { kind: "pancode", targetId: "codex", wireModelId: "gpt-5.6-luna" },
+			runtime: { kind: "pancode", connectionId: "codex", wireModelId: "gpt-5.6-luna" },
 			text: "",
 			droppedLines: 0,
 			tools: [],
@@ -713,7 +713,7 @@ describe("worker rendering invariants", () => {
 			runId: "run-1",
 			origin: "user",
 			agentId: "scout",
-			runtime: { kind: "pancode", targetId: "local", wireModelId: "worker-model" },
+			runtime: { kind: "pancode", connectionId: "local", wireModelId: "worker-model" },
 		};
 		const replayed = workerEntriesFromRunEntries([entry], readResult).get("assignment-1");
 		if (replayed === undefined) throw new Error("worker did not replay");
@@ -2453,6 +2453,81 @@ describe("Pi TUI compatibility", () => {
 		}
 	});
 
+	it("invalidates fullscreen bottomAnchored cache when a pooled document slot is reused after tall frames", () => {
+		const terminal = new RenderingTerminal();
+		terminal.columns = 80;
+		terminal.rows = 24;
+		const tui = new TuiAltScreen(terminal);
+		let chatRows = ["FIRST SHORT TURN"];
+		const chat = {
+			render: () => chatRows,
+			invalidate() {},
+		};
+		let scrollView: ScrollView | undefined;
+		const root = buildLayout(
+			{
+				banner: new Text("BANNER", 0, 0),
+				chat,
+				editor: new Text("editor", 0, 0),
+				footer: new Text("footer", 0, 0),
+			},
+			{
+				mode: "fullscreen",
+				onTranscript: (view) => {
+					scrollView = view;
+				},
+			},
+		);
+		tui.setLayoutRoot(root);
+		tui.start();
+		try {
+			// Frame 1 (slot 1): short doc -> bottomAnchored caches padded copy keyed on slot 1.
+			tui.renderNow(true);
+			ok(scrollView !== undefined);
+			const doc = scrollView.children[0];
+			ok(doc !== undefined);
+			const firstScreen = scrollView.render(80).join("\n");
+			ok(firstScreen.includes("FIRST SHORT TURN"), "initial short turn renders");
+
+			// Frames 2 & 3 (slots 2 and 0): two tall frames (>= viewport) take bottomAnchored's early return.
+			chatRows = Array.from({ length: 40 }, (_, i) => `tall-a-${i}`);
+			tui.renderNow(true);
+			chatRows = Array.from({ length: 42 }, (_, i) => `tall-b-${i}`);
+			tui.renderNow(true);
+
+			// Frame 4 (back on slot 1): short doc again (like /clear) must NOT serve slot 1's stale cached rows.
+			chatRows = [];
+			tui.renderNow(true);
+			const clearedScreen = scrollView.render(80).join("\n");
+			strictEqual(
+				clearedScreen.includes("FIRST SHORT TURN"),
+				false,
+				"cleared screen must not render stale padded rows from 3 changes back",
+			);
+			ok(clearedScreen.includes("BANNER"), "cleared screen renders the banner");
+
+			// Idle re-render keeps the exact memoized array identity on the document child.
+			const idle1 = doc.render(80);
+			const idle2 = doc.render(80);
+			strictEqual(idle1, idle2, "idle frames preserve bottomAnchored array memoization");
+
+			// Repeat with a new short turn landing on the same slot after another 3-change cycle.
+			chatRows = ["SECOND SHORT TURN"];
+			tui.renderNow(true);
+			chatRows = Array.from({ length: 40 }, (_, i) => `tall-c-${i}`);
+			tui.renderNow(true);
+			chatRows = Array.from({ length: 41 }, (_, i) => `tall-d-${i}`);
+			tui.renderNow(true);
+			chatRows = ["THIRD SHORT TURN"];
+			tui.renderNow(true);
+			const thirdScreen = scrollView.render(80).join("\n");
+			strictEqual(thirdScreen.includes("SECOND SHORT TURN"), false, "new short turn must not show stale rows");
+			ok(thirdScreen.includes("THIRD SHORT TURN"), "new short turn renders its current content");
+		} finally {
+			tui.stop();
+		}
+	});
+
 	it("returns a scrolled-up fullscreen transcript to its live edge when the operator submits", async () => {
 		const terminal = new RenderingTerminal();
 		const tui = new TuiAltScreen(terminal);
@@ -2958,7 +3033,7 @@ describe("transcript block grammar", () => {
 				runId: "run-1",
 				origin: "agent",
 				agentId: "reviewer",
-				runtime: { kind: "pancode", targetId: "mini", wireModelId: "coder" },
+				runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
 				text: "looks fine",
 				droppedLines: 0,
 				tools: [],
@@ -2991,7 +3066,7 @@ describe("transcript block grammar", () => {
 				runId: `run-${id}`,
 				origin: "agent",
 				agentId: "coder",
-				runtime: { kind: "pancode", targetId: "mini", wireModelId: "coder" },
+				runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
 				text: "",
 				droppedLines: 0,
 				tools: [],
@@ -3037,7 +3112,7 @@ describe("transcript block grammar", () => {
 			runId: "run-a1",
 			origin: "agent",
 			agentId: "coder",
-			runtime: { kind: "pancode", targetId: "mini", wireModelId: "coder" },
+			runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
 			text: "",
 			droppedLines: 0,
 			tools: [],
@@ -3065,7 +3140,7 @@ describe("transcript block grammar", () => {
 				runId: `run-${assignmentId}`,
 				origin: "agent",
 				agentId: "reviewer",
-				runtime: { kind: "pancode", targetId: "mini", wireModelId: "coder" },
+				runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
 				text: "looks fine",
 				droppedLines: 0,
 				tools: [],
@@ -3297,7 +3372,7 @@ describe("transcript block grammar", () => {
 			runId: "run-2",
 			origin: "user",
 			agentId: "scout",
-			runtime: { kind: "pancode", targetId: "blade", wireModelId: "m" },
+			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
 			text: "",
 			droppedLines: 0,
 			tools: [],
@@ -3354,7 +3429,7 @@ describe("transcript block grammar", () => {
 				runId: "run-3",
 				origin: "agent",
 				agentId: "scout",
-				runtime: { kind: "pancode", targetId: "blade", wireModelId: "m" },
+				runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
 				text: "Found it.",
 				droppedLines: 0,
 				tools: ["git", "grep", "read", "limitation"],
@@ -3398,7 +3473,7 @@ describe("transcript block grammar", () => {
 			runId: "run-5",
 			origin: "user",
 			agentId: "verifier",
-			runtime: { kind: "pancode", targetId: "blade", wireModelId: "m" },
+			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
 			text: "",
 			droppedLines: 0,
 			tools: ["gateway", "read"],
@@ -3430,7 +3505,7 @@ describe("transcript block grammar", () => {
 			runId: "run-4",
 			origin: "user",
 			agentId: "verifier",
-			runtime: { kind: "pancode", targetId: "blade", wireModelId: "m" },
+			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
 			text: answer,
 			droppedLines: 0,
 			tools: ["read"],
@@ -3999,7 +4074,7 @@ describe("tool classes", () => {
 			runId: "run-6",
 			origin: "user",
 			agentId: "verifier",
-			runtime: { kind: "pancode", targetId: "blade", wireModelId: "m" },
+			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
 			text: "",
 			droppedLines: 0,
 			tools: [],
@@ -4139,7 +4214,7 @@ describe("agent invocations", () => {
 		const state = {
 			runId: `${overrides.assignmentId}-r1`,
 			origin: "agent",
-			runtime: { kind: "pancode", targetId: "dynamo", wireModelId: "qwen" },
+			runtime: { kind: "pancode", connectionId: "dynamo", wireModelId: "qwen" },
 			text: "Found 4 call sites.",
 			droppedLines: 0,
 			tools: [],

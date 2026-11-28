@@ -90,7 +90,7 @@ export async function traceFixture(
 			agentId: "coder",
 			executionRole: "builder",
 			task: `Inspect fixture ${i}`,
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "fixture-model",
 			runtimeId: "native",
 			runtimeKind: "http",

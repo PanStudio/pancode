@@ -160,7 +160,7 @@ export type AcpFleetStep = {
 	argv?: string[];
 	/** Declared write boundary; null is no claim, an empty list is the claim "changes nothing". */
 	writes: string[] | null;
-	route?: { targetId: string; model: string; nodeId: string; endpoint?: { label: string; limit: number } };
+	route?: { connectionId: string; model: string; nodeId: string; endpoint?: { label: string; limit: number } };
 	loop?: { loopId: string; role: "check" | "repair"; attempt: number };
 	gate?: { path: string };
 	connection?: string;
@@ -209,7 +209,7 @@ const wireFleetRunStep = Type.Object(
 		route: Type.Optional(
 			Type.Object(
 				{
-					targetId: wireFleetRunText,
+					connectionId: wireFleetRunText,
 					model: wireFleetRunText,
 					nodeId: wireFleetRunText,
 					endpoint: Type.Optional(Type.Object({ label: wireFleetRunText, limit: Type.Integer({ minimum: 0 }) }, closed)),

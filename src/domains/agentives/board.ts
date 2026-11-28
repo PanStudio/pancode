@@ -15,7 +15,7 @@ import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
 export const LEDGER_BOARD_MAX_CHARS = 4000;
 
 /** The fields the board reads; a view entry, a wire entry and a stored entry all have them. */
-export type BoardEntry = Pick<LedgerEntry, "id" | "seq" | "author" | "body" | "refs" | "to" | "collective">;
+export type BoardEntry = Pick<LedgerEntry, "id" | "seq" | "author" | "body" | "refs" | "to" | "collective" | "task">;
 
 export interface BoardOptions {
 	maxChars?: number;
@@ -25,6 +25,11 @@ export interface BoardOptions {
 	runFindings?: ReadonlyArray<string>;
 	/** `answeredKey(run, claim)` of findings the run record already reports, so the board does not repeat them. */
 	answered?: ReadonlySet<string>;
+	/**
+	 * The reader's seat (`m2`) or `main`, and every entry it can see, however the board was filtered: the board then
+	 * opens with the seats the reader can address, its own marked.
+	 */
+	roster?: { self: string; entries: ReadonlyArray<BoardEntry> };
 }
 
 export type CorroborationState = "corroborated" | "uncorroborated" | "ungrounded lead";
@@ -275,8 +280,27 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	);
 	const assignments = options.assignments ?? [];
 	const findings = [...(options.runFindings ?? [])];
+	const seats = new Map<string, string>();
+	if (options.roster !== undefined) {
+		const titles = new Map<string, string>();
+		for (const entry of [...options.roster.entries].sort((left, right) => left.seq - right.seq)) {
+			const { body } = entry;
+			if (body.kind === "graph.revise") {
+				for (const { task, def } of [...body.add, ...body.revise]) titles.set(`${entry.collective}/${task}`, def.title);
+			} else if (body.kind === "task.assign") {
+				const title = entry.task === undefined ? undefined : titles.get(`${entry.collective}/${entry.task}`);
+				seats.set(body.member, oneLine(title ?? seats.get(body.member) ?? body.member));
+			} else if (body.kind === "member.join" && seats.get(body.member) === body.member) {
+				seats.set(body.member, oneLine(body.agent));
+			}
+		}
+	}
+	const named = [...seats].map(([seat, name]) =>
+		[seat, ...(name === seat ? [] : [name]), ...(seat === options.roster?.self ? ["(you)"] : [])].join(" "),
+	);
 	for (;;) {
 		const text = [
+			...(named.length > 0 ? [`Seats: ${named.join(", ")}`] : []),
 			...(assignments.length > 0 ? ["Assignments:", ...assignments] : []),
 			...(findings.length > 0 ? ["Findings (from run record):", ...findings] : []),
 			...(visible.length > 0

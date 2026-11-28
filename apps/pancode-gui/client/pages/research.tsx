@@ -448,7 +448,7 @@ function NewCampaign({
 	const running = start.isPending || operationUnsettled(operationId, operation.data?.status);
 	const outcome = researchRequest(draft);
 	const checks = verifiers.data?.checks ?? [];
-	const target = targets.data?.targets.find((item) => item.id === draft.connection);
+	const target = targets.data?.connections.find((item) => item.id === draft.connection);
 	const set = (patch: Partial<ResearchDraft>) => setDraft((current) => ({ ...current, ...patch }));
 	return (
 		<form
@@ -602,12 +602,12 @@ function NewCampaign({
 						<select
 							value={draft.connection}
 							onChange={(event) => {
-								const next = targets.data?.targets.find((item) => item.id === event.target.value);
+								const next = targets.data?.connections.find((item) => item.id === event.target.value);
 								set({ connection: event.target.value, model: next?.defaultModel ?? next?.models[0] ?? "" });
 							}}
 						>
 							<option value="">Project default</option>
-							{targets.data?.targets.map((item) => (
+							{targets.data?.connections.map((item) => (
 								<option key={item.id} value={item.id}>
 									{item.id}
 								</option>

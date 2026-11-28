@@ -36,13 +36,13 @@ interface LmStudioModelMetadata {
 	};
 }
 
-const ownedInstancesByTarget = new Map<string, Set<string>>();
+const ownedInstancesByConnection = new Map<string, Set<string>>();
 
 function ownedInstances(targetKey: string): Set<string> {
-	let owned = ownedInstancesByTarget.get(targetKey);
+	let owned = ownedInstancesByConnection.get(targetKey);
 	if (!owned) {
 		owned = new Set<string>();
-		ownedInstancesByTarget.set(targetKey, owned);
+		ownedInstancesByConnection.set(targetKey, owned);
 	}
 	return owned;
 }

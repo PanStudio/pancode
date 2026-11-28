@@ -54,7 +54,7 @@ export function createChatWorkers(scope: ChatPanelScope) {
 			telemetry,
 			...(fleetOwns ? { fleetOwnsLiveProgress: true } : {}),
 			...(entry.state.pending
-				? { routeFirstOutput: routeFirstOutput(view, route.targetId, route.wireModelId, "worker") }
+				? { routeFirstOutput: routeFirstOutput(view, route.connectionId, route.wireModelId, "worker") }
 				: {}),
 			...(siblings ? { siblings: siblings.map((sibling) => sibling.state), showGroupHeader: siblings[0] === entry } : {}),
 		};

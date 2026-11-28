@@ -21,5 +21,5 @@ export function hydrateResumedSessionPresentation(
 	const entries = readEntries(meta.id);
 	const options = withContinuityReplay(entries, leaf === null ? {} : { activeLeafTurnId: leaf }, session);
 	rehydrateChatPanelFromTurns(panel, entries, options);
-	setSummary(lastTurnSummaryFromLedger(entries, { target: meta.target, model: meta.model }, leaf));
+	setSummary(lastTurnSummaryFromLedger(entries, { target: meta.connection, model: meta.model }, leaf));
 }

@@ -15,7 +15,7 @@ const entries: SessionEntry[] = [
 		...base,
 		kind: "modelChange",
 		turnId: "model",
-		target: "fixture-target",
+		connection: "fixture-target",
 		provider: "fixture-target",
 		modelId: "fixture-model",
 	},

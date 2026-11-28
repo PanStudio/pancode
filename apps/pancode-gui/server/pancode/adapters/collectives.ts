@@ -48,7 +48,20 @@ function projectCollective(item: ScopedCollectiveView): ScopedCollective {
 		policy: item.policy,
 		opened: item.opened,
 		tasks: item.tasks,
-		members: item.members,
+		members: item.members.map((member) => {
+			const { join, ...rest } = member;
+			return {
+				...rest,
+				...(join
+					? {
+							join: {
+								...join,
+								route: { connection: join.route.target, model: join.route.model },
+							},
+						}
+					: {}),
+			};
+		}),
 		attempts: item.attempts,
 		board: item.board,
 		round: item.round,

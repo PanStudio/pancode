@@ -40,11 +40,11 @@ export function routeFacts(
 	config?: SessionConfig,
 ): RouteFacts {
 	let modelReported = true;
-	if (config && (config.options.length > 0 || config.target !== undefined)) {
+	if (config && (config.options.length > 0 || config.connection !== undefined)) {
 		const model = config.options.find((row) => row.id === "model")?.currentValue;
 		modelReported = model !== undefined;
 		settings = {
-			target: config.target !== undefined ? config.target : (settings?.target ?? null),
+			target: config.connection !== undefined ? config.connection : (settings?.target ?? null),
 			model: model ?? null,
 			thinking: config.options.find((row) => row.id === "thinkingLevel")?.currentValue ?? "not reported",
 		};

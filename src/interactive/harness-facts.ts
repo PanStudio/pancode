@@ -16,7 +16,7 @@ import type { JobRecord } from "../core/job-types.js";
 import { presentationTier } from "../core/presentation-tier.js";
 import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { ContextState } from "../domains/context/index.js";
-import { type Missing, missingFromTargetStatus } from "../domains/install/setup-status.js";
+import { type Missing, missingFromConnectionStatus } from "../domains/install/setup-status.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
 import type {
 	ConnectionHealthStatus,
@@ -789,7 +789,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		if (!target || target.health === undefined || typeof target.reason !== "string") return null;
 		const last = producers.getLastTurnSummary?.() ?? null;
 		const onRoute = last !== null && last.targetId === chat.connection && last.modelId === chat.model;
-		const missing = missingFromTargetStatus(target);
+		const missing = missingFromConnectionStatus(target);
 		return {
 			targetId: chat.connection,
 			available: target.available,

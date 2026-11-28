@@ -179,14 +179,14 @@ function toRow(item: HealthItemLike): HealthRow | null {
 			};
 		}
 		case "health.provider": {
-			const targetId = text(payload.targetId) ?? "unnamed connection";
+			const connectionId = text(payload.connectionId) ?? "unnamed connection";
 			const status = text(payload.status) ?? "unknown";
 			const available = flag(payload.available);
 			return {
 				...base,
 				kind: "provider",
-				key: targetId,
-				label: `Connection ${targetId}`,
+				key: connectionId,
+				label: `Connection ${connectionId}`,
 				detail: providerDetail(status, available, integer(payload.latencyMs)),
 				tone: PROVIDER_TONES[status] ?? "unverified",
 				attention: status !== "healthy",

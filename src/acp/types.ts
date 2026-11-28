@@ -242,9 +242,9 @@ export const ACP_TELEMETRY_METHODS = {
 export const ACP_TELEMETRY_UPDATE_NOTIFICATION = "_pancode/telemetry/update";
 
 /** Wire bounds on `_pancode/targets/list`: targets per response and model ids per target. */
-export const ACP_MAX_TARGETS = 64;
+export const ACP_MAX_CONNECTIONS = 64;
 export const ACP_CONNECTION_MODEL_LIMIT = 64;
-export const ACP_MAX_TARGET_ID_BYTES = 128;
+export const ACP_MAX_CONNECTION_ID_BYTES = 128;
 export const ACP_MAX_MODEL_ID_BYTES = 256;
 
 /**
@@ -513,7 +513,7 @@ export interface AcpErrorDetail {
 	supported?: number[];
 	modelSelection?: {
 		code: "model_not_declared";
-		targetId: string | null;
+		connectionId: string | null;
 		requestedModel: string | null;
 		availableModels: string[];
 		remedy: string;
@@ -570,7 +570,7 @@ export type AcpCompactUsageMeta = Static<typeof AcpCompactUsageMetaSchema>;
 export const AcpTurnMetaSchema = Type.Object(
 	{
 		model: Type.Optional(Type.String({ maxLength: ACP_MAX_MODEL_ID_BYTES })),
-		connection: Type.Optional(Type.String({ maxLength: ACP_MAX_TARGET_ID_BYTES })),
+		connection: Type.Optional(Type.String({ maxLength: ACP_MAX_CONNECTION_ID_BYTES })),
 		ttftMs: Type.Optional(Type.Number({ minimum: 0 })),
 		outputTokensPerSecond: Type.Optional(Type.Number({ minimum: 0 })),
 	},

@@ -149,7 +149,7 @@ export const SessionSummary = Type.Object(
 		createdAt: string,
 		endedAt: nullableString,
 		model: nullableString,
-		target: nullableString,
+		connection: nullableString,
 		name: Type.Optional(string),
 		firstMessagePreview: Type.Optional(string),
 		messageCount: Type.Optional(Type.Integer()),
