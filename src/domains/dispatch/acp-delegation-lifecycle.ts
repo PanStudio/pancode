@@ -7,6 +7,9 @@
  * context and ledger assignment reader.
  */
 
+import { isConsumerAntigravityPeer } from "../../acp/adapter.js";
+import type { DelegationAgentConfig } from "../../core/defaults.js";
+import { autonomousExecutionActive } from "../../core/git-commit-attribution.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
@@ -80,6 +83,52 @@ export interface AcpDelegationLifecycleScope {
 	ledgerAssignmentsFor: (req: DispatchRequest, scope: DispatchPathScope) => ReadonlyArray<LedgerAssignment>;
 }
 
+/**
+ * Consumer Antigravity (`agy acp`) serves one person at a keyboard: a headless
+ * `pancode run`, a worker process, a scheduled job's machine turn, or a run
+ * PanCode starts on its own decision is refused before agy is spawned.
+ */
+function assertAttendedAntigravity(req: DispatchRequest, configured: DelegationAgentConfig): void {
+	if (!isConsumerAntigravityPeer(configured)) return;
+	const origin = requestOriginFor(req);
+	const reason = autonomousExecutionActive()
+		? "this run belongs to a headless run, a worker or a scheduled job"
+		: origin === "internal" || origin === "harness"
+			? `PanCode started this run on its own (${origin} origin)`
+			: null;
+	if (reason === null) return;
+	throw new Error(
+		`dispatch: ACP delegation agent '${configured.id}' runs consumer Antigravity (agy acp), which is restricted to interactive, single-user sessions, and ${reason}; run it from an attended TUI, GUI or editor session, or route this work to a native connection`,
+	);
+}
+
+/**
+ * The ACP peer a request runs on, settled before admission branches, or null for a native route. A request naming a
+ * peer as its agent runs on that peer. A role an external agent entry lists under `roles` runs on that entry, taking
+ * the role's model and thinking level where the request names none, unless the request names a native route (a
+ * connection, fleet profile or runtime) or a fleet profile is bound to the role: the operator's native choice wins.
+ * The dispatch plan pins the preview's `delegation:<id>` target, which keeps a planned role on the same peer.
+ */
+export function acpDelegationRoute(
+	req: DispatchRequest,
+	settings: EffectiveSettings,
+): Pick<DispatchRequest, "delegationAgentId" | "model" | "thinkingLevel"> | null {
+	if (req.delegationAgentId) return null;
+	const entries = settings?.integrations.externalAgents?.entries ?? [];
+	if (entries.some((entry) => entry.id === req.agentId)) return { delegationAgentId: req.agentId };
+	if (req.workerProfile !== undefined || req.workerRuntime !== undefined) return null;
+	if (settings?.fleet.agentProfiles[req.agentId] !== undefined) return null;
+	const entry = entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
+	const role = entry?.roles?.[req.agentId];
+	if (entry === undefined || role === undefined) return null;
+	if (req.target !== undefined && req.target !== `delegation:${entry.id}`) return null;
+	return {
+		delegationAgentId: entry.id,
+		...(req.model === undefined && role.model !== undefined ? { model: role.model } : {}),
+		...(req.thinkingLevel === undefined && role.thinkingLevel !== undefined ? { thinkingLevel: role.thinkingLevel } : {}),
+	};
+}
+
 export function resolveAcpDelegationLifecycle(
 	{ ledgerAssignmentsFor, maybeAgents, projectContext, safety }: AcpDelegationLifecycleScope,
 	req: DispatchRequest,
@@ -118,6 +167,7 @@ export function resolveAcpDelegationLifecycle(
 	if (!settings) throw new Error("dispatch: effective settings required for ACP delegation");
 	const configured = settings.integrations.externalAgents.entries.find((entry) => entry.id === agentId);
 	if (!configured) throw new Error(`dispatch: ACP delegation agent '${agentId}' not configured`);
+	assertAttendedAntigravity(req, configured);
 	const toolGovernance = configured.toolGovernance ?? "pancode-policy";
 	// A peer asks only about the calls it chooses to, under every governance,
 	// so no ACP peer can keep a read-only run from changing user files.
@@ -138,7 +188,9 @@ export function resolveAcpDelegationLifecycle(
 	const autonomy = "default";
 	const cwd = req.cwd ?? process.cwd();
 	const pathScope = resolveDispatchPathScope(req);
-	const personaBody = workerPersonaBody(req, null, false);
+	// A role routed to a peer carries its own persona; a peer dispatched as itself has no recipe to send.
+	const roleRecipe = req.agentId !== agentId ? (maybeAgents?.get(req.agentId) ?? null) : null;
+	const personaBody = workerPersonaBody(req, roleRecipe, false);
 	// ACP owns an unknown external tool inventory, so it receives the raw
 	// bounded persona rather than a native PanCode schema-harness claim.
 	const systemPrompt = personaBody;

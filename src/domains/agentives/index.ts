@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+export { checkGraphEdit, writesWiden } from "./admission.js";
 export type { LedgerReader } from "./audience.js";
 export { visibleTo } from "./audience.js";
 export type { BoardEntry, BoardOptions, CorroborationState } from "./board.js";
@@ -38,7 +39,9 @@ export type {
 	TaskView,
 	VerdictView,
 } from "./fold.js";
-export { foldLedger, grantOpen, pendingGrants } from "./fold.js";
+export { foldLedger, grantOpen, pendingCollectiveDecisions, pendingGrants, unsettledCloseBlockers } from "./fold.js";
+export type { RefuseProposalResult, ReviseGraphInput, ReviseGraphResult } from "./graph-edits.js";
+export { pendingGraphProposals, refuseGraphProposal, reviseCollectiveGraph } from "./graph-edits.js";
 export type {
 	AttemptEnd,
 	DetachCollectiveInput,

@@ -5,6 +5,7 @@ import { formatBootTrace } from "../../core/boot-trace.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";
 import { resolveMemoryRoute } from "../../core/session-routing.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
+import { onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { readTaskMemorySpendSummary, taskMemoryBankSize } from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
 import { projectTaskMemoryActivity } from "../../domains/memory/task-memory-status.js";
@@ -95,6 +96,10 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		dashboardPlugins = activePluginIds();
 	});
 	termination.onTerminate(() => unsubscribeDashboardPlugins());
+	const unsubscribeInteractiveLedgerWake = onHostLedgerAppend((ledger, seq) => {
+		bus.emit("ledger.appended", { ledger, seq });
+	});
+	termination.onTerminate(() => unsubscribeInteractiveLedgerWake());
 	const { startInteractive } = await seams.loadInteractiveIndex();
 	await startInteractive({
 		jobs: jobHost.operations,

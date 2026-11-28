@@ -10,6 +10,7 @@ import { runCommandVector } from "../../src/core/safe-exec.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	closeCollective,
+	createDirectiveRecorder,
 	foldLedger,
 	openPeerCollective,
 	readLedgerSource,
@@ -1057,6 +1058,65 @@ describe("dispatch member controls", () => {
 			ok(!(settled.outcomeDetail ?? "").includes("Re-dispatch"));
 		} finally {
 			await f.stop();
+		}
+	});
+
+	it("keeps steer directive sequences strictly monotonic after a failed worker write and ignores duplicate sequence records", async () => {
+		let sendCalls = 0;
+		const f = await fixture(0, (worker) => {
+			const originalSend = worker.worker.send;
+			worker.worker.send = (message) => {
+				sendCalls += 1;
+				if (sendCalls === 1) return false;
+				return originalSend?.(message) ?? true;
+			};
+		});
+		const opened = await openPeerCollective({
+			ledger: "steer-seq-ledger",
+			origin: "test",
+			tasks: [{ title: "worker", brief: "steer sequence regression" }],
+		});
+		const task = opened.tasks[0];
+		ok(task !== undefined);
+		try {
+			const handle = await f.contract.dispatch({
+				...f.request,
+				ledger: { id: opened.ledger, collective: opened.collective, task },
+			});
+			throws(() => f.contract.steer(handle.runId, "first steer fails write"), /no longer accepts input/u);
+			f.contract.steer(handle.runId, "second steer succeeds");
+			const directives =
+				foldLedger(readLedgerSource(opened.ledger).entries).collectives.find((c) => c.id === opened.collective)
+					?.directives ?? [];
+			deepStrictEqual(
+				directives.map((d) => ({ sequence: d.sequence, status: d.status })),
+				[
+					{ sequence: 1, status: "rejected" },
+					{ sequence: 2, status: "recorded" },
+				],
+			);
+
+			// Defense in depth: createDirectiveRecorder ignores a duplicate sequence even after rejection/ack.
+			const recorded: unknown[] = [];
+			let nextId = 0;
+			const recorder = createDirectiveRecorder({
+				ledger: {
+					record(draft) {
+						nextId += 1;
+						recorded.push(draft.body);
+						return { id: `e${nextId}` };
+					},
+				},
+				collective: "c1",
+				member: "m1",
+			});
+			recorder.record(1, "once");
+			recorder.rejected(1, "write failed");
+			recorder.record(1, "duplicate after rejection");
+			strictEqual(recorded.length, 2);
+		} finally {
+			await f.stop();
+			await closeCollective(opened.ledger, opened.collective);
 		}
 	});
 });

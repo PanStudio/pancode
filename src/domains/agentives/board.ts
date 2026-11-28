@@ -113,6 +113,26 @@ function released(entries: ReadonlyArray<BoardEntry>): Set<string> {
 	return claims;
 }
 
+function proposalStates(entries: ReadonlyArray<BoardEntry>): Map<string, string> {
+	const states = new Map<string, string>();
+	for (const entry of entries) {
+		if (entry.body.kind === "graph.propose") states.set(entry.id, "pending");
+	}
+	for (const entry of entries) {
+		if (entry.body.kind === "graph.revise") {
+			for (const ref of entry.refs ?? []) {
+				if (states.get(ref) === "pending") states.set(ref, `accepted by ${entry.id}`);
+			}
+		} else if (entry.body.kind === "review" && !entry.body.passed && entry.author.principal !== "member") {
+			const target = entry.refs?.[0];
+			if (target !== undefined && states.get(target) === "pending") {
+				states.set(target, `refused: ${oneLine(entry.body.evidence)}`);
+			}
+		}
+	}
+	return states;
+}
+
 /** Live claims by other authors whose scope overlaps this claim's. */
 function overlaps(entry: BoardEntry, entries: ReadonlyArray<BoardEntry>, gone: ReadonlySet<string>): string[] {
 	if (entry.body.kind !== "claim") return [];
@@ -139,6 +159,7 @@ interface RenderContext {
 	states: ReadonlyMap<string, CorroborationState>;
 	disputed: ReadonlySet<string>;
 	released: ReadonlySet<string>;
+	proposals: ReadonlyMap<string, string>;
 	all: ReadonlyArray<BoardEntry>;
 }
 
@@ -148,6 +169,8 @@ function marks(entry: BoardEntry, context: RenderContext): string {
 	if (state !== undefined) list.push(state);
 	if (context.disputed.has(entry.id)) list.push("disputed");
 	if (context.released.has(entry.id)) list.push("released");
+	const proposalState = context.proposals.get(entry.id);
+	if (proposalState !== undefined) list.push(proposalState);
 	return list.length > 0 ? ` [${list.join(", ")}]` : "";
 }
 
@@ -171,7 +194,7 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 		case "review":
 			return `${entry.id} review${addressed(entry)} ${body.passed ? "passed" : "failed"}: ${oneLine(body.evidence)}${marks(entry, context)}`;
 		case "graph.propose":
-			return `${entry.id} proposes ${body.tasks.length} task${body.tasks.length === 1 ? "" : "s"}: ${body.tasks.map((task) => oneLine(task.title)).join("; ")}`;
+			return `${entry.id} proposes ${body.tasks.length} task${body.tasks.length === 1 ? "" : "s"}: ${body.tasks.map((task) => oneLine(task.title)).join("; ")}${marks(entry, context)}`;
 		case "attempt.end":
 			return `${entry.id} final report (${body.outcome}${body.run === undefined ? "" : `, run ${body.run}`}): ${body.preview === undefined ? "no preview; the run record has the full report" : oneLine(body.preview)}`;
 		default:
@@ -200,7 +223,13 @@ function headingKey(entry: BoardEntry): string {
 }
 
 function renderGroups(entries: ReadonlyArray<BoardEntry>, all: ReadonlyArray<BoardEntry>): string {
-	const context: RenderContext = { states: corroboration(all), disputed: disputed(all), released: released(all), all };
+	const context: RenderContext = {
+		states: corroboration(all),
+		disputed: disputed(all),
+		released: released(all),
+		proposals: proposalStates(all),
+		all,
+	};
 	const joins = new Map<string, BoardEntry>();
 	for (const entry of all)
 		if (entry.body.kind === "member.join") joins.set(`${entry.collective}/${entry.body.member}`, entry);

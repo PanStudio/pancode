@@ -686,13 +686,17 @@ test("agy store sideband reads Go-rendered quota, Claude signature, verification
 				17,
 				'{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://evil.example/google.com"}}]}}',
 			],
+			[
+				17,
+				'{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://user:pass@accounts.google.com/signin/continue?x=1"}}]}}',
+			],
 			[17, "Error 429, Message: slow down, Status: RESOURCE_EXHAUSTED"],
 			[15, "planner response"],
 		] as const)
 			insert.run(type, Buffer.from(payload));
 		store.close();
 		const read = readAntigravitySideband({ profileDir, sessionId: "s1", afterIdx: -1 });
-		strictEqual(read.lastStep, 7);
+		strictEqual(read.lastStep, 8);
 		deepStrictEqual(read.signals, [
 			{
 				kind: "usage-limit",
@@ -721,8 +725,15 @@ test("agy store sideband reads Go-rendered quota, Claude signature, verification
 					"Antigravity refused the request until this Google account is verified (403 VALIDATION_REQUIRED); verify it in agy, then run the delegation again. PanCode does not retry it",
 			},
 			{
-				kind: "api-error",
+				kind: "validation-required",
 				idx: 6,
+				reason: "VALIDATION_REQUIRED",
+				message:
+					"Antigravity refused the request until this Google account is verified (403 VALIDATION_REQUIRED); verify it in agy, then run the delegation again. PanCode does not retry it",
+			},
+			{
+				kind: "api-error",
+				idx: 7,
 				httpStatus: 429,
 				status: "RESOURCE_EXHAUSTED",
 				message: "Antigravity API error 429 RESOURCE_EXHAUSTED",
