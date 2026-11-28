@@ -2,16 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
-import type {
-	AgentLedgerBody,
-	AgentLedgerEntry,
-	AgentLedgerPort,
-	WorkerControlFrame,
-	WorkerLedgerPage,
-} from "../../src/lib/worker-wire/protocol.js";
-import { LEDGER_PROPOSALS_PER_ATTEMPT } from "../../src/lib/worker-wire/protocol.js";
+import type { LedgerBody, LedgerWireEntry } from "../../src/lib/worker-wire/agentives.js";
+import { LEDGER_POSTS_PER_ATTEMPT } from "../../src/lib/worker-wire/agentives.js";
+import type { AgentLedgerPort, WorkerControlFrame, WorkerLedgerPage } from "../../src/lib/worker-wire/protocol.js";
+import { ledgerFlowDigest } from "../../src/lib/worker-wire/protocol.js";
+import { FLOW_RESTRICTIONS_DETAIL } from "../../src/tools/registry/verdicts.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
 import { createWorkerAgentLedgerPort } from "../../src/worker/ledger-mirror.js";
 
@@ -22,13 +20,15 @@ import { createWorkerAgentLedgerPort } from "../../src/worker/ledger-mirror.js";
  * would page back arrives through acceptPage.
  */
 
-function workerLedger(ledger: { id: string; view: "all" } | null = { id: "ledger-1", view: "all" }) {
+const LEDGER = { id: "ledger-1", collective: "c1", task: "t2", view: "all" } as const;
+
+function workerLedger(ledger: typeof LEDGER | null = LEDGER) {
 	const frames: WorkerControlFrame[] = [];
 	const cursors: number[] = [];
 	let cursor = 0;
 	const page = (fields: Partial<WorkerLedgerPage>): WorkerLedgerPage => {
 		cursor += 1;
-		return { view: "all", cursor, entries: [], acks: [], dropped: 0, ...fields };
+		return { view: "all", cursor, entries: [], flows: new Map(), acks: [], dropped: 0, ...fields };
 	};
 	const port = createWorkerAgentLedgerPort({
 		...(ledger ? { ledger } : {}),
@@ -58,15 +58,18 @@ function registryCall(port?: AgentLedgerPort) {
 	};
 }
 
-function entry(sequence: number, agentId: string, body: AgentLedgerBody): AgentLedgerEntry {
+function entry(seq: number, member: string, body: LedgerBody, flow?: string): LedgerWireEntry {
 	return {
-		id: `e${sequence}`,
-		sequence,
-		at: `2026-09-22T00:00:0${sequence}.000Z`,
-		runId: `run-${agentId}`,
-		agentId,
-		nodeId: "local",
+		v: 1,
+		seq,
+		id: `e${seq}`,
+		at: `2026-09-22T00:00:0${seq}.000Z`,
+		epoch: 1,
+		collective: "c1",
+		author: { principal: "member", member },
+		aud: "all",
 		body,
+		...(flow === undefined ? {} : { flow }),
 	};
 }
 
@@ -76,7 +79,7 @@ function errorMessage(result: ToolResult): string {
 }
 
 describe("ledger tool", () => {
-	it("proposes typed entries as control frames, repairs weak-model argument shapes first, and reports the acked id", async () => {
+	it("proposes kernel proposals for the assigned collective and task, repairs weak-model argument shapes first, and reports the acked id", async () => {
 		const f = workerLedger();
 		const claimed = await f.call({ action: "post", kind: "claim", scope: '["src/tools", "tests"]', intent: "add tests" });
 		strictEqual(claimed.kind, "ok", JSON.stringify(claimed));
@@ -88,23 +91,40 @@ describe("ledger tool", () => {
 		strictEqual(reviewed.kind, "ok", JSON.stringify(reviewed));
 		const finding = await f.call({ action: "post", kind: "finding", claim: "  cap is 20  ", path: "src/x.ts", line: 4 });
 		strictEqual(finding.kind, "ok", JSON.stringify(finding));
-		strictEqual(
-			(await f.call({ action: "post", kind: "message", to: "main", text: "Ready for review", replyTo: "e3" })).kind,
-			"ok",
+		const posts: Array<Record<string, unknown>> = [
+			{ action: "post", kind: "message", to: "main, m3", text: "Ready for review", replyTo: "e3" },
+			{ action: "post", kind: "message", to: "all", text: "Heads up" },
+			{ action: "post", kind: "release", target: 1 },
+			{ action: "post", kind: "graph.propose", tasks: '[{"key":"a","title":"Add tests","writes":["tests"]}]' },
+		];
+		for (const args of posts) strictEqual((await f.call(args)).kind, "ok", JSON.stringify(args));
+		const scope = { collective: "c1", task: "t2" };
+		deepStrictEqual(
+			f.frames.map((frame) => (frame.kind === "ledger_propose" ? frame.proposal : frame)),
+			[
+				{ ...scope, body: { kind: "claim", scope: ["src/tools", "tests"], intent: "add tests" } },
+				{ ...scope, refs: ["e3"], body: { kind: "review", passed: false, evidence: "reran it" } },
+				{ ...scope, body: { kind: "finding", claim: "cap is 20", path: "src/x.ts", line: 4 } },
+				{ ...scope, to: ["main", "m3"], refs: ["e3"], body: { kind: "message", text: "Ready for review" } },
+				{ ...scope, body: { kind: "message", text: "Heads up" } },
+				{ ...scope, refs: ["e1"], body: { kind: "release" } },
+				{
+					...scope,
+					body: { kind: "graph.propose", tasks: [{ key: "a", title: "Add tests", dependsOn: [], writes: ["tests"] }] },
+				},
+			],
 		);
-		deepStrictEqual(f.frames, [
-			{ kind: "ledger_propose", p: 1, body: { kind: "claim", scope: ["src/tools", "tests"], intent: "add tests" } },
-			{ kind: "ledger_propose", p: 2, body: { kind: "review", target: "e3", passed: false, evidence: "reran it" } },
-			{ kind: "ledger_propose", p: 3, body: { kind: "finding", claim: "cap is 20", path: "src/x.ts", line: 4 } },
-			{ kind: "ledger_propose", p: 4, body: { kind: "message", to: "main", text: "Ready for review", replyTo: "e3" } },
-		]);
-		deepStrictEqual(f.cursors, [1, 2, 3, 4], "every applied page returns its credit");
+		deepStrictEqual(
+			f.frames.map((frame) => (frame.kind === "ledger_propose" ? frame.p : 0)),
+			[1, 2, 3, 4, 5, 6, 7],
+		);
+		deepStrictEqual(f.cursors, [1, 2, 3, 4, 5, 6, 7], "every applied page returns its credit");
 	});
 
-	it("answers a proposal with the refusal the orchestrator acked", async () => {
+	it("answers a proposal with the refusal and reason the orchestrator acked", async () => {
 		const frames: WorkerControlFrame[] = [];
 		const port = createWorkerAgentLedgerPort({
-			ledger: { id: "ledger-1", view: "all" },
+			ledger: LEDGER,
 			emitControlFrame: (frame) => {
 				frames.push(frame);
 				if (frame.kind === "ledger_propose")
@@ -112,36 +132,46 @@ describe("ledger tool", () => {
 						view: "all",
 						cursor: 1,
 						entries: [],
-						acks: [{ p: frame.p, refusal: "ledger-full" }],
+						flows: new Map(),
+						acks: [{ p: frame.p, refusal: "full", reason: "c1 holds 4096 entries" }],
 						dropped: 0,
 					});
 			},
 		});
-		match(errorMessage(await registryCall(port)({ action: "post", kind: "finding", claim: "x" })), /ledger is full/);
+		match(
+			errorMessage(await registryCall(port)({ action: "post", kind: "finding", claim: "x" })),
+			/ledger is full; nothing further is postable: c1 holds 4096 entries$/,
+		);
 	});
 
-	it("reads the pushed board with its watermark and narrows it by kind and sequence", async () => {
+	it("reads the pushed board with its watermark and flow sets, and narrows it by kind and sequence", async () => {
 		const f = workerLedger();
 		const empty = await f.call({ action: "read" });
 		strictEqual(empty.kind, "ok");
 		if (empty.kind === "ok")
 			match(empty.output, /No peer contributions yet\.\n\nboard as of sequence 0 \(open; delivered snapshot\)/);
+		const set: FlowRestrictionSet = {
+			version: 1,
+			restrictions: [{ ruleId: "private", policyHash: "h", sourceRef: "src/parser", recipients: [] }],
+		};
+		const digest = ledgerFlowDigest(set);
 		f.port.acceptPage(
 			f.page({
 				entries: [
-					entry(1, "scout", { kind: "claim", scope: ["src/parser"], intent: "rewrite the tokenizer" }),
-					entry(2, "reviewer", { kind: "finding", claim: "tokenizer drops tabs", path: "src/parser/lex.ts", line: 12 }),
+					entry(1, "m1", { kind: "claim", scope: ["src/parser"], intent: "rewrite the tokenizer" }),
+					entry(2, "m2", { kind: "finding", claim: "tokenizer drops tabs", path: "src/parser/lex.ts", line: 12 }, digest),
 				],
+				flows: new Map([[digest, set]]),
 			}),
 		);
-		// A replayed entry is deduped by sequence rather than listed twice.
-		f.port.acceptPage(f.page({ entries: [entry(2, "reviewer", { kind: "finding", claim: "tokenizer drops tabs" })] }));
+		// A replayed entry is deduped by seq rather than listed twice.
+		f.port.acceptPage(f.page({ entries: [entry(2, "m2", { kind: "finding", claim: "tokenizer drops tabs" })] }));
 		// A page for another view returns its credit but never reaches the mirror.
-		f.port.acceptPage(f.page({ view: "other", entries: [entry(3, "spy", { kind: "finding", claim: "leaked view" })] }));
+		f.port.acceptPage(f.page({ view: "other", entries: [entry(3, "m9", { kind: "finding", claim: "leaked view" })] }));
 		const board = await f.call({ action: "read" });
 		strictEqual(board.kind, "ok");
 		if (board.kind !== "ok") return;
-		deepStrictEqual(board.details, { action: "read", ledger: true });
+		deepStrictEqual(board.details, { action: "read", ledger: true, [FLOW_RESTRICTIONS_DETAIL]: set });
 		match(board.output, /rewrite the tokenizer/);
 		match(board.output, /tokenizer drops tabs/);
 		match(board.output, /board as of sequence 2 \(open; delivered snapshot\)/);
@@ -159,23 +189,23 @@ describe("ledger tool", () => {
 		const f = workerLedger();
 		const cases: Array<[Record<string, unknown>, RegExp]> = [
 			[{ action: "write" }, /action must be one of post, read; got 'write'/],
-			[{ action: "post", kind: "note" }, /kind must be one of claim, finding, review, message; got 'note'/],
+			[
+				{ action: "post", kind: "note" },
+				/kind must be one of claim, release, finding, review, message, graph.propose; got 'note'/,
+			],
 			[{ action: "post", kind: "claim", scope: ["src"] }, /a claim requires intent/],
 			[{ action: "post", kind: "claim", intent: "x" }, /a claim requires scope/],
 			[{ action: "post", kind: "finding" }, /a finding requires claim/],
-			[{ action: "post", kind: "finding", claim: "x", line: 0 }, /finding line must be a positive safe integer/],
+			[{ action: "post", kind: "finding", claim: "x", line: 0 }, /finding line /],
 			[{ action: "post", kind: "review", passed: true, evidence: "x" }, /a review requires target/],
 			[{ action: "post", kind: "review", target: "e1", evidence: "x" }, /a review requires passed/],
 			[{ action: "post", kind: "review", target: "e1", passed: true }, /a review requires evidence/],
-			[
-				{ action: "post", kind: "review", target: "latest", passed: true, evidence: "x" },
-				/review target must be a ledger entry id/,
-			],
-			[
-				{ action: "post", kind: "claim", scope: ["src"], intent: "i".repeat(201) },
-				/claim intent must be 1\.\.200 characters; got 201/,
-			],
-			[{ action: "post", kind: "finding", claim: "c".repeat(401) }, /finding claim must be 1\.\.400 characters; got 401/],
+			[{ action: "post", kind: "review", target: "latest", passed: true, evidence: "x" }, /proposal refs\.0 /],
+			[{ action: "post", kind: "claim", scope: ["src"], intent: "i".repeat(201) }, /claim intent .*; got 201$/],
+			[{ action: "post", kind: "finding", claim: "c".repeat(401) }, /finding claim .*; got 401$/],
+			[{ action: "post", kind: "release" }, /a release requires target/],
+			[{ action: "post", kind: "graph.propose" }, /a graph.propose requires tasks/],
+			[{ action: "post", kind: "message", text: "x", to: ["m1", "peer"] }, /proposal to\.1 /],
 		];
 		for (const [args, expected] of cases) match(errorMessage(await f.call(args)), expected, JSON.stringify(args));
 		deepStrictEqual(f.frames, []);
@@ -183,23 +213,23 @@ describe("ledger tool", () => {
 
 	it("stops at the per-attempt proposal budget with a refusal the model can act on", async () => {
 		const f = workerLedger();
-		for (let i = 0; i < LEDGER_PROPOSALS_PER_ATTEMPT; i += 1) {
+		for (let i = 0; i < LEDGER_POSTS_PER_ATTEMPT; i += 1) {
 			strictEqual((await f.call({ action: "post", kind: "finding", claim: `observation ${i}` })).kind, "ok");
 		}
 		match(
 			errorMessage(await f.call({ action: "post", kind: "finding", claim: "one too many" })),
 			/used all 20 of its ledger posts/,
 		);
-		strictEqual(f.frames.length, LEDGER_PROPOSALS_PER_ATTEMPT);
+		strictEqual(f.frames.length, LEDGER_POSTS_PER_ATTEMPT);
 	});
 
 	it("resolves a proposal pending at channel close as outcome unknown, and refuses later ones as unsent", async () => {
 		const frames: WorkerControlFrame[] = [];
 		const port = createWorkerAgentLedgerPort({
-			ledger: { id: "ledger-1", view: "all" },
+			ledger: LEDGER,
 			emitControlFrame: (frame) => frames.push(frame),
 		});
-		const pending = port.post({ kind: "finding", claim: "in flight" });
+		const pending = port.post({ collective: "c1", task: "t2", body: { kind: "finding", claim: "in flight" } });
 		strictEqual(frames.length, 1, "the proposal is on the wire before the channel closes");
 		port.channelClosed();
 		deepStrictEqual(await pending, { ok: false, reason: "outcome-unknown" });

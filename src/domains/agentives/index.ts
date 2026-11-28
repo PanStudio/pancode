@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export type { LedgerReader } from "./audience.js";
 export { visibleTo } from "./audience.js";
+export type { BoardEntry, BoardOptions, CorroborationState } from "./board.js";
+export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
 export type {
 	AgentivesState,
 	AttemptView,

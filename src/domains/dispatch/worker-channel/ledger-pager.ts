@@ -13,14 +13,11 @@
  * pages. Nothing is resent: the cursor only moves forward.
  */
 
-import type { FlowRestrictionSet } from "../../../core/flow-restrictions.js";
 import {
-	type AgentLedgerWireEntry,
 	LEDGER_PAGE_MAX_BYTES,
 	LEDGER_PAGES_IN_FLIGHT_MAX_BYTES,
 	type LedgerAck,
 	type LedgerPageSource,
-	ledgerFlowDigest,
 	type WorkerLedgerDeltaFrame,
 	type WorkerLedgerView,
 } from "../../../lib/worker-wire/protocol.js";
@@ -65,7 +62,7 @@ export function createLedgerPager(
 
 	/** The next page, or null when nothing is owed. Advances the cursor over a span with nothing visible. */
 	function nextPage(): WorkerLedgerDeltaFrame | null {
-		let read: ReturnType<LedgerPageSource> = { head: cursor, entries: [] };
+		let read: ReturnType<LedgerPageSource> = { head: cursor, entries: [], flows: new Map() };
 		if (source !== null) {
 			try {
 				read = source(cursor);
@@ -83,19 +80,20 @@ export function createLedgerPager(
 		let bytes = lineBytes(frame) + 1;
 		let reached = head;
 		for (const entry of read.entries) {
-			const { flowRestrictions, ...rest } = entry;
-			const digest = flowRestrictions === undefined ? undefined : ledgerFlowDigest(flowRestrictions);
-			const wire: AgentLedgerWireEntry = digest === undefined ? rest : { ...rest, flow: digest };
-			let cost = lineBytes(wire) + 1;
+			const digest = entry.flow;
+			const set = digest === undefined ? undefined : read.flows.get(digest);
+			// An entry whose set the source cannot produce would only be dropped by the worker; it is skipped here.
+			if (digest !== undefined && set === undefined) continue;
+			let cost = lineBytes(entry) + 1;
 			const carriesSet = digest !== undefined && !(digest in frame.flows);
-			if (carriesSet) cost += lineBytes(digest) + 1 + lineBytes(flowRestrictions) + 1;
-			// One entry always fits a page: an entry body is bounded far below it.
+			if (carriesSet) cost += lineBytes(digest) + 1 + lineBytes(set) + 1;
+			// One entry always fits a page: an entry line is bounded far below it.
 			if (frame.entries.length > 0 && bytes + cost > LEDGER_PAGE_MAX_BYTES) {
-				reached = frame.entries[frame.entries.length - 1]?.sequence ?? cursor;
+				reached = frame.entries[frame.entries.length - 1]?.seq ?? cursor;
 				break;
 			}
-			frame.entries.push(wire);
-			if (carriesSet && digest !== undefined) frame.flows[digest] = flowRestrictions as FlowRestrictionSet;
+			frame.entries.push(entry);
+			if (carriesSet && set !== undefined) frame.flows[digest] = set;
 			bytes += cost;
 		}
 		frame.cursor = reached;
