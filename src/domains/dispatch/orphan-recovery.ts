@@ -18,7 +18,7 @@ import { mainAgentTerminalReason, runStatusForOutcome } from "./outcome.js";
 import { runUsageFromJournal } from "./run-call-usage.js";
 import type { RunSettlement } from "./run-settlement.js";
 import { settleUnfinishedRun } from "./run-settlement.js";
-import type { Ledger } from "./state.js";
+import type { RunRegistry } from "./state.js";
 import type { RunEnvelope, RunOutcome, RunStatus } from "./types.js";
 
 export interface RunRecoverySummary {
@@ -66,7 +66,7 @@ export function settledRowPatch(
  * Settle `runId`'s row from its run's settled record. Returns false, leaving the row alone, when the run never
  * settled.
  */
-export function sealRowFromSettledRun(ledger: Ledger, runId: string, stateDir = pancodeStateDir()): boolean {
+export function sealRowFromSettledRun(ledger: RunRegistry, runId: string, stateDir = pancodeStateDir()): boolean {
 	const run = readSettledRun(stateDir, runId);
 	if (run === null) return false;
 	ledger.update(runId, settledRowPatch(run.settled));
@@ -118,7 +118,7 @@ export function isOpenRunRow(row: RunEnvelope): boolean {
  * host-scoped pid and uses the persisted wall-clock heartbeat only as this
  * display/evidence bound after that process is known to be gone.
  */
-export function recoverAbandonedRuns(ledger: Ledger, options: RunRecoveryOptions = {}): RunRecoverySummary {
+export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOptions = {}): RunRecoverySummary {
 	const stateDir = options.stateDir ?? pancodeStateDir();
 	let abandoned = 0;
 	let sealed = 0;

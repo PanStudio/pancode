@@ -94,7 +94,7 @@ export type CreateRunInput = Omit<
 	"version" | "id" | "startedAt" | "endedAt" | "exitCode" | "status" | "pid" | "heartbeatAt" | "spend" | "spendSums"
 > & { id?: string };
 
-export interface Ledger {
+export interface RunRegistry {
 	create(input: CreateRunInput): RunEnvelope;
 	update(id: string, patch: Partial<RunEnvelope>): RunEnvelope | null;
 	get(id: string): RunEnvelope | null;
@@ -427,7 +427,7 @@ function fileStamp(path: string): string | null {
 	}
 }
 
-export function openLedger(opts?: LedgerOptions): Ledger {
+export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 	let runs: RunEnvelope[] = readRuns(runsPath(), opts?.agentRoles);
 	// Ids this process has written since the last successful persist. See
 	// mergeRunsById: this is what separates our writes from a sibling's rows we

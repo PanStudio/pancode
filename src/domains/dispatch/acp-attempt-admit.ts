@@ -104,7 +104,7 @@ export async function admitAcpDelegation(
 	// the ACP process starts: an external agent must never outlive a failure
 	// to create its tracking row.
 	const launch = await rt.capacity.acquireDispatchLaunch(req, queuedIdentity, null, timing, null, signal);
-	const ledgerRef = launch.ledger;
+	const runRegistryRef = launch.ledger;
 	const telemetryContext = req.runIdHint
 		? {
 				sessionId: req.ownerSessionId ?? null,
@@ -213,7 +213,7 @@ export async function admitAcpDelegation(
 		runtimeId,
 		wireModelId,
 		launch,
-		ledgerRef,
+		runRegistryRef,
 		telemetryContext,
 		callUsage,
 		closeRunJournal,

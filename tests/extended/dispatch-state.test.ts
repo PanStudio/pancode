@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { type AgentRoleFacts, agentRunRoles } from "../../src/domains/dispatch/execution-role.js";
-import { openLedger } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { measuredRunSpend } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -45,13 +45,13 @@ describe("dispatch run ledger state", () => {
 			...measuredRunSpend({ input: 20, output: 22 }, 0.01),
 		};
 		writeFileSync(runsPath, JSON.stringify([row], null, 2), "utf8");
-		strictEqual(openLedger().get("run-v1")?.id, "run-v1");
+		strictEqual(openRunRegistry().get("run-v1")?.id, "run-v1");
 		// A row that carries numbers where the facts belong makes the whole file foreign: it is not read.
 		const { spend: _spend, ...numeric } = row;
 		writeFileSync(runsPath, JSON.stringify([row, { ...numeric, id: "run-old", tokenCount: 42, costUsd: 0.01 }]), "utf8");
-		strictEqual(openLedger().list().length, 0);
+		strictEqual(openRunRegistry().list().length, 0);
 		writeFileSync(runsPath, JSON.stringify([{ ...row, version: 2 }]), "utf8");
-		strictEqual(openLedger().list().length, 0);
+		strictEqual(openRunRegistry().list().length, 0);
 	});
 
 	it("drops a finished row whose role the rule no longer assigns, never relabels it (row 352)", async () => {
@@ -109,7 +109,7 @@ describe("dispatch run ledger state", () => {
 				: { capabilityClass, resultContract: { kind: "text-report" } as AgentRoleFacts["resultContract"] };
 		};
 		const kept = ["debugger-checker", "coder-builder", "coder-explorer", "member-seat", "retry", "main", "live"];
-		const ledger = openLedger({ agentRoles: (agentId) => agentRunRoles(agentId, roleFacts) });
+		const ledger = openRunRegistry({ agentRoles: (agentId) => agentRunRoles(agentId, roleFacts) });
 		deepStrictEqual(
 			ledger
 				.list()
@@ -126,7 +126,7 @@ describe("dispatch run ledger state", () => {
 		// A reader with no recipe facts still drops the retired labels and a gate position's wrong role.
 		writeFileSync(runsPath, JSON.stringify(rows), "utf8");
 		deepStrictEqual(
-			openLedger()
+			openRunRegistry()
 				.list()
 				.map((run) => run.id)
 				.sort(),
@@ -155,21 +155,21 @@ describe("dispatch run ledger state", () => {
 		}) as typeof original;
 		syncBuiltinESMExports();
 		try {
-			const mine = openLedger();
+			const mine = openRunRegistry();
 			const own = mine.create(input);
 			await mine.persist();
 			reads = 0;
 			mine.update(own.id, { task: "second write" });
 			await mine.persist();
 			strictEqual(reads, 0, "an unchanged file is not read back");
-			const sibling = openLedger();
+			const sibling = openRunRegistry();
 			const theirs = sibling.create(input);
 			await sibling.persist();
 			reads = 0;
 			mine.update(own.id, { task: "third write" });
 			await mine.persist();
 			ok(reads > 0, "a file another writer replaced is read back");
-			const rows = openLedger().list();
+			const rows = openRunRegistry().list();
 			strictEqual(rows.find((row) => row.id === own.id)?.task, "third write");
 			ok(
 				rows.some((row) => row.id === theirs.id),
@@ -182,7 +182,7 @@ describe("dispatch run ledger state", () => {
 	});
 
 	it("always stamps version 1 when creating and persisting records", async () => {
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		const created = ledger.create({
 			agentId: "coder",
 			executionRole: "builder",
@@ -197,7 +197,7 @@ describe("dispatch run ledger state", () => {
 		strictEqual(created.version, 1);
 		await ledger.persist();
 
-		const reopened = openLedger();
+		const reopened = openRunRegistry();
 		const persisted = reopened.get(created.id);
 		ok(persisted !== null);
 		strictEqual(persisted.version, 1);

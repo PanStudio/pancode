@@ -25,7 +25,7 @@ import { flushRunFeed } from "./run-feed.js";
 import { emitSettledDispatchEvent, type FinalizingRun, publishedLineage } from "./run-finish.js";
 import { settleUnfinishedRun } from "./run-settlement.js";
 import { type RunTelemetryJournal, runTelemetryJournal } from "./run-telemetry.js";
-import { type Ledger, openLedger } from "./state.js";
+import { openRunRegistry, type RunRegistry } from "./state.js";
 import type { RunEnvelope, RunOutcome, RunPhaseMarks, RunResult } from "./types.js";
 import { meterSpend, meterSums } from "./worker-event-fold.js";
 import type { WriteBoundaryAttribution } from "./write-boundary.js";
@@ -42,7 +42,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		recordTargetOutcome,
 		recordingJournal,
 	} = rt.core;
-	let ledger: Ledger | null = null;
+	let ledger: RunRegistry | null = null;
 	const active = new Map<string, ActiveRun>();
 	/**
 	 * Attribution from each finalized run's successful tool calls, newest last.
@@ -85,7 +85,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		return operation;
 	}
 
-	function persistLedgerInBackground(target: Ledger, runId: string): Promise<void> {
+	function persistLedgerInBackground(target: RunRegistry, runId: string): Promise<void> {
 		return trackDurableWrite(target.persist()).catch((error) =>
 			reportDispatchDiagnostic(`persist running row for run ${runId}`, error),
 		);
@@ -148,7 +148,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		rt.capacity.capacityAdmission.releaseAssignment(rootRunId);
 	}
 
-	function requireLedger(): Ledger {
+	function requireLedger(): RunRegistry {
 		if (!ledger) throw new Error("dispatch: ledger not initialized");
 		return ledger;
 	}
@@ -188,7 +188,7 @@ export function createRunTable(rt: DispatchRuntime) {
 	async function failFinalization(
 		run: FinalizingRun,
 		state: {
-			ledger: Ledger;
+			ledger: RunRegistry;
 			envelope: RunEnvelope;
 			runJournal: RunTelemetryJournal | undefined;
 			terminal: ResolvedTerminalReason | undefined;
@@ -199,14 +199,14 @@ export function createRunTable(rt: DispatchRuntime) {
 		},
 		error: unknown,
 	): Promise<void> {
-		const { ledger: ledgerRef, envelope } = state;
+		const { ledger: runRegistryRef, envelope } = state;
 		reportDispatchDiagnostic(`finalize run ${envelope.id}`, error);
 		const landed = state.runJournal?.landed()?.facts;
 		if (landed !== undefined) {
 			state.timing.endedAt = landed.endedAt;
 			try {
-				ledgerRef.update(envelope.id, settledRowPatch(landed));
-				await ledgerRef.persist();
+				runRegistryRef.update(envelope.id, settledRowPatch(landed));
+				await runRegistryRef.persist();
 			} catch (ledgerError) {
 				reportDispatchDiagnostic(`persist settled row for run ${envelope.id}`, ledgerError);
 			}
@@ -245,7 +245,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		const detail = `finalization failure: ${error instanceof Error ? error.message : String(error)}`;
 		await state.runJournal
 			?.settle(
-				settleUnfinishedRun(ledgerRef.get(envelope.id) ?? envelope, {
+				settleUnfinishedRun(runRegistryRef.get(envelope.id) ?? envelope, {
 					terminal: state.terminal,
 					outcome: "failed",
 					detail,
@@ -255,14 +255,14 @@ export function createRunTable(rt: DispatchRuntime) {
 			)
 			.catch((settleError: unknown) => reportDispatchDiagnostic(`settle run ${envelope.id}`, settleError));
 		try {
-			ledgerRef.update(envelope.id, {
+			runRegistryRef.update(envelope.id, {
 				status: "failed",
 				outcome: "failed",
 				outcomeDetail: detail,
 				endedAt,
 				exitCode: 1,
 			});
-			await ledgerRef.persist();
+			await runRegistryRef.persist();
 		} catch (ledgerError) {
 			reportDispatchDiagnostic(`persist failed row for run ${envelope.id}`, ledgerError);
 		}
@@ -324,8 +324,8 @@ export function createRunTable(rt: DispatchRuntime) {
 		journalBridge = null;
 	}
 
-	function openRunLedger(): Ledger {
-		const runLedger = openLedger({
+	function openRunLedger(): RunRegistry {
+		const runLedger = openRunRegistry({
 			get maxRuns() {
 				return getEffectiveSettings()?.fleet?.history?.maxRuns ?? resolveGuardrail("maxDispatchRuns");
 			},
