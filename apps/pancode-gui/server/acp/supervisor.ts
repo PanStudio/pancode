@@ -28,7 +28,6 @@ import {
 	CollectivesSnapshot,
 	CollectivesUpdateNotification,
 } from "../../contracts/collectives.js";
-import { Id } from "../../contracts/common.js";
 import { ConnectionProbe, SessionConnections } from "../../contracts/connections.js";
 import { WireContextLedger } from "../../contracts/context-ledger.js";
 import { ContextOperationStatus } from "../../contracts/context-work.js";
@@ -161,6 +160,7 @@ import { Permissions, type PermissionTimers } from "./permissions.js";
 import { projectConfigOptions } from "./session-config.js";
 import { projectSessionOverview, SessionWorkers } from "./session-overview.js";
 import { jobChanged, liveJobs, seedJobs } from "./supervisor/job-projection.js";
+import { beginRebase, branching, moveTo, resetTimeline, settleMove } from "./supervisor/timeline.js";
 import {
 	admit,
 	begin,
@@ -228,7 +228,7 @@ export class Supervisor {
 	private readonly controls = new Set<Promise<void>>();
 	private readonly workspaceControls = new Set<AbortController>();
 	private readonly loading = new Set<string>();
-	private readonly configuring = new Set<string>();
+	readonly configuring = new Set<string>();
 	private stopping = false;
 	private readonly monitor: ReturnType<typeof setInterval>;
 	private capacity: number;
@@ -298,7 +298,7 @@ export class Supervisor {
 		);
 	}
 	/** The live projection, never handed outside this class: callers that only read a field must not pay for a clone. */
-	private snapshot(id: string) {
+	snapshot(id: string) {
 		const value = this.snapshots.get(id);
 		if (!value) throw new AppProblem("not_found", "Session is not open in this server.");
 		return value;
@@ -365,7 +365,7 @@ export class Supervisor {
 	revision(id: string) {
 		return this.snapshot(id).revision + 1;
 	}
-	private state(id: string, state: SessionSnapshot["state"], recoveredOrphan = false) {
+	state(id: string, state: SessionSnapshot["state"], recoveredOrphan = false) {
 		this.publish({
 			type: "session.changed",
 			payload: { resource: id, revision: this.revision(id), state, recoveredOrphan },
@@ -835,10 +835,10 @@ export class Supervisor {
 		// session/new can send metadata before its response binds the server's ID.
 		if (metadataUpdate && !entry.bound && params.sessionId !== entry.id) return;
 		if (entry.rebase?.mode === "move" && !entry.rebase.moved && params.sessionId !== entry.id)
-			this.moveTo(entry, params.sessionId);
+			moveTo(this, entry, params.sessionId);
 		if (params.sessionId !== entry.id)
 			throw new FrameFault("foreign session", "ACP update has a different session identity.");
-		if (entry.rebase?.mode === "switch" && !entry.rebase.reset) this.resetTimeline(entry);
+		if (entry.rebase?.mode === "switch" && !entry.rebase.reset) resetTimeline(this, entry);
 		if (update.sessionUpdate === "current_mode_update") {
 			const autonomy = entry.client.modeUpdate(entry.id, update.currentModeId);
 			this.publish({
@@ -1001,7 +1001,7 @@ export class Supervisor {
 		// contract describes.
 		console.error(`[pancode:gui] dropped an unrecognized ACP sessionUpdate kind on session ${entry.id}`);
 	}
-	private active(id: string) {
+	active(id: string) {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not open in this server.");
@@ -1289,108 +1289,31 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This PanCode build does not report tasks and decisions.");
 		return this.projected(id, ACP_BOARD_METHOD, { sessionId: id }, SessionBoard);
 	}
-	private branching(id: string) {
-		const entry = this.active(id);
-		if (!entry.client.capabilities.branches)
-			throw new AppProblem("conflict", "This PanCode build cannot show or change conversation branches.");
-		return entry;
-	}
 	tree(id: string) {
-		this.branching(id);
+		branching(this, id);
 		return this.projected(id, ACP_SESSION_TREE_METHOD, { sessionId: id }, SessionTree);
 	}
-	private beginRebase(id: string, rebase: NonNullable<Entry["rebase"]>) {
-		const entry = this.branching(id);
-		if (entry.turnId || entry.rebase || entry.drafting || this.configuring.has(id))
-			throw new AppProblem("conflict", "Wait for the current turn to finish before changing branches.");
-		entry.rebase = rebase;
-		return entry;
-	}
-	/** Everything the old transcript said belongs to the branch that was left. */
-	private resetTimeline(entry: Entry) {
-		if (entry.rebase?.mode === "switch") entry.rebase.reset = true;
-		entry.replay = null;
-		entry.turnId = null;
-		entry.permissions?.cancel();
-		entry.interviews?.cancel();
-		entry.elicitations?.cancel();
-		this.publish({
-			type: "session.reset",
-			payload: { resource: entry.id, revision: this.revision(entry.id), reason: "branch" },
-		});
-	}
-	/**
-	 * A fork's child process now hosts the new session. The parent is closed in
-	 * the ledger, so its snapshot reads closed and the conversation continues
-	 * under the new id, which is where a reload or the history finds it.
-	 */
-	private moveTo(entry: Entry, nextId: unknown) {
-		if (typeof nextId !== "string" || !Value.Check(Id, nextId) || this.entries.has(nextId) || this.snapshots.has(nextId))
-			throw new AppProblem("upstream_acp", "ACP returned an invalid forked session identity.");
-		const previous = this.snapshot(entry.id);
-		const parentId = entry.id;
-		if (entry.rebase?.mode === "move") entry.rebase.moved = true;
-		this.entries.delete(parentId);
-		entry.id = nextId;
-		entry.replay = null;
-		entry.turnId = null;
-		this.entries.set(nextId, entry);
-		this.snapshots.set(nextId, {
-			...emptySession(nextId, previous.workspaceId),
-			...(previous.config ? { config: previous.config } : {}),
-			telemetry: {
-				...(previous.telemetry?.workspace ? { workspace: previous.telemetry.workspace } : {}),
-				...(previous.telemetry?.trust ? { trust: previous.telemetry.trust } : {}),
-			},
-		});
-		this.state(nextId, "open");
-		this.state(parentId, "closed");
-	}
 	async switchTurn(id: string, turnId: string) {
-		const entry = this.beginRebase(id, { mode: "switch", reset: false });
+		const entry = beginRebase(this, id, { mode: "switch", reset: false });
 		try {
 			const result = record(
 				await entry.client.request(ACP_SESSION_SWITCH_TURN_METHOD, { sessionId: id, turnId }, BRANCH_TIMEOUT_MS),
 			);
 			if (result.leafId !== turnId) throw new AppProblem("upstream_acp", "PanCode moved to a different turn.");
-			if (entry.rebase?.mode === "switch" && !entry.rebase.reset) this.resetTimeline(entry);
+			if (entry.rebase?.mode === "switch" && !entry.rebase.reset) resetTimeline(this, entry);
 			if (entry.replay !== null && entry.turnId) finishReplay(this, entry);
 			return { leafId: turnId, replayedTurns: this.snapshot(id).turns.length };
 		} finally {
 			delete entry.rebase;
 		}
 	}
-	/**
-	 * The child now hosts the session `result` names, after a fork or a handoff:
-	 * move to it if no frame already did, then carry the mode, the children row
-	 * and the reported configuration across.
-	 */
-	private async settleMove(entry: Entry, parentId: string, result: Record<string, unknown>) {
-		if (entry.rebase?.mode === "move" && !entry.rebase.moved) this.moveTo(entry, result.sessionId);
-		else if (result.sessionId !== entry.id)
-			throw new AppProblem("upstream_acp", "ACP returned a different session identity.");
-		const nextId = entry.id;
-		entry.client.adopt(parentId, nextId, result);
-		this.publish({
-			type: "session.telemetry",
-			payload: { resource: nextId, revision: this.revision(nextId), telemetry: entry.client.telemetry },
-		});
-		if (entry.replay !== null && entry.turnId) finishReplay(this, entry);
-		await this.children.bind(entry.row, nextId);
-		const options = projectConfigOptions(result.configOptions);
-		if (options !== undefined) {
-			const config = { ...this.snapshot(nextId).config, options };
-			this.publish({ type: "session.configured", payload: { resource: nextId, revision: this.revision(nextId), config } });
-		}
-		return nextId;
-	}
 	async fork(id: string, turnId: string) {
-		const entry = this.beginRebase(id, { mode: "move", moved: false });
+		const entry = beginRebase(this, id, { mode: "move", moved: false });
 		try {
 			const result = record(
 				await entry.client.request(ACP_SESSION_FORK_METHOD, { sessionId: id, turnId }, BRANCH_TIMEOUT_MS),
 			);
-			const forkedId = await this.settleMove(entry, id, result);
+			const forkedId = await settleMove(this, entry, id, result);
 			const sessionMeta = record(record(result._meta)[ACP_SESSION_META_KEY]);
 			return {
 				sessionId: forkedId,
@@ -1647,12 +1570,12 @@ export class Supervisor {
 	}
 	async commitHandoff(id: string, handoffId: string, document: string) {
 		const entry = this.handing(id);
-		this.beginRebase(id, { mode: "move", moved: false });
+		beginRebase(this, id, { mode: "move", moved: false });
 		try {
 			const raw = record(
 				await entry.client.request(ACP_HANDOFF_COMMIT_METHOD, { sessionId: id, handoffId, document }, BRANCH_TIMEOUT_MS),
 			);
-			if (raw.status === "committed") await this.settleMove(entry, id, raw);
+			if (raw.status === "committed") await settleMove(this, entry, id, raw);
 			const value = Value.Clean(HandoffCommitted, raw);
 			if (!Value.Check(HandoffCommitted, value))
 				throw new AppProblem("upstream_acp", "PanCode returned an invalid handoff result.");
