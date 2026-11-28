@@ -161,7 +161,11 @@ test("a long streamed open code fence reuses settled chunk identities and matche
 	whole.applyEvent({ type: "agent_start" } as never);
 	whole.applyEvent({
 		type: "message_end",
-		message: { role: "assistant", content: [{ type: "text", text: `${opening} + 2 + 3`.slice(0, -1) }], stopReason: "stop" },
+		message: {
+			role: "assistant",
+			content: [{ type: "text", text: `${opening} + 2 + 3`.slice(0, -1) }],
+			stopReason: "stop",
+		},
 	} as never);
 	deepStrictEqual(second.pieces.flat(), whole.render(80));
 });
