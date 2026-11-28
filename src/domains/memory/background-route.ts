@@ -27,7 +27,7 @@ import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { endpointCapacityUsage } from "../dispatch/capacity-lease.js";
 import { prepareBackgroundModelMetadata } from "../providers/background-model-metadata.js";
 import { resolveEffectivePricing } from "../providers/catalog.js";
-import type { ProvidersContract, ResolvedRuntimeTarget, TargetDescriptor } from "../providers/index.js";
+import type { ConnectionDescriptor, ProvidersContract, ResolvedRuntimeTarget } from "../providers/index.js";
 import {
 	applyModelCapabilityPatch,
 	backgroundMemoryAdmissionLimit,
@@ -399,7 +399,7 @@ export function memoryObservationCapacity(providers: ProvidersContract, settings
 function memoryAdmissionLimitFor(
 	providers: ProvidersContract,
 	endpointKey: string,
-	targets: ReadonlyArray<TargetDescriptor>,
+	targets: ReadonlyArray<ConnectionDescriptor>,
 ): number {
 	const capacity = resolveEndpointCapacities({
 		statuses: providers.list(),
@@ -420,9 +420,9 @@ function memoryAdmissionLimitFor(
  */
 function backgroundMemoryEndpointKey(
 	providers: ProvidersContract,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	wireModelId: string,
-	targets: ReadonlyArray<TargetDescriptor>,
+	targets: ReadonlyArray<ConnectionDescriptor>,
 ): string | null {
 	return backgroundSlotKey(
 		target,
@@ -439,7 +439,7 @@ function backgroundMemoryEndpointKey(
 function backgroundMemoryEndpointBusy(
 	providers: ProvidersContract,
 	endpointKey: string | null,
-	targets: ReadonlyArray<TargetDescriptor>,
+	targets: ReadonlyArray<ConnectionDescriptor>,
 ): boolean {
 	if (endpointKey === null) return false;
 	const limit = memoryAdmissionLimitFor(providers, endpointKey, targets);
@@ -453,7 +453,7 @@ function prepareBackgroundMemoryRoute(
 	timeoutMs: number,
 	bus: Pick<TelemetryHub, "emit"> | null,
 	selection: BackgroundMemoryRoute["selection"],
-	targets: ReadonlyArray<TargetDescriptor>,
+	targets: ReadonlyArray<ConnectionDescriptor>,
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",

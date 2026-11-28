@@ -5,7 +5,7 @@ import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js"
 import { renderUsdEstimate, renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
 import { resolveAuthTarget, resolveRuntimeAuthTarget } from "../providers/auth/index.js";
 import type { EffectivePricing } from "../providers/catalog.js";
-import type { RuntimeDescriptor, TargetDescriptor } from "../providers/index.js";
+import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
 import { DEFAULT_QUOTA_CACHE_TTL_MS } from "../quota/cache.js";
 import { buildQuotaProviders, quotaProviderIdForRuntime } from "../quota/registry.js";
 import { quotaSharedStatePath, readSharedQuotaState } from "../quota/shared-state.js";
@@ -59,7 +59,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 	 * unchanged.
 	 */
 	async function assertNoFreshQuotaDenial(
-		target: TargetDescriptor,
+		target: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
 		route: string,
 	): Promise<void> {

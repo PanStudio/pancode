@@ -57,8 +57,8 @@ import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../provi
 import { ModelCatalogOverlays, resolveModelCatalogOverlayRoots } from "../providers/catalog-overlays.js";
 import { credentialsPresent } from "../providers/credentials.js";
 import { fingerprintNativeRuntime } from "../providers/probe/fingerprint.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../providers/types/target-descriptor.js";
 import { readPackagedChangelog, reportsDoctorDetail } from "../report/index.js";
 import { loadSkills, type SkillSource } from "../resources/skills/loader.js";
 import { workspaceTelemetryCapture } from "../telemetry/consent.js";
@@ -1160,7 +1160,7 @@ interface ConfiguredModelRole {
 
 function configuredModelRoles(
 	settings: ReturnType<typeof readSettings>,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 ): ConfiguredModelRole[] {
 	const roles: ConfiguredModelRole[] = [];
 	if (target.defaultModel)
@@ -1203,7 +1203,7 @@ function configuredModelRoles(
 const DOCTOR_MODEL_PROBE_TIMEOUT_MS = 2_500;
 
 async function doctorProbeContext(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	signal: AbortSignal,
 ): Promise<ProbeContext> {
@@ -1253,7 +1253,7 @@ interface DoctorProbeObservation {
 
 /** Passive endpoint result and any model inventory it returned. Null means no check exists, not success. */
 async function probeAdvertisedModels(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 ): Promise<DoctorProbeObservation | null> {
 	const passiveProbe = runtime.probe;

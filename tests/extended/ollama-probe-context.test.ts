@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { afterEach, it } from "node:test";
 import { promisify } from "node:util";
 import ollamaRuntime from "../../src/domains/providers/runtimes/local-native/ollama.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { ProbeContext } from "../../src/domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
 import { closeServer } from "../harness/openai-compat-fixture.js";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
@@ -57,7 +57,7 @@ it("reports the window a resident Ollama model is actually served at", async () 
 		],
 	});
 
-	const result = await ollamaRuntime.probe?.({ url } as TargetDescriptor, context());
+	const result = await ollamaRuntime.probe?.({ url } as ConnectionDescriptor, context());
 
 	strictEqual(result?.ok, true);
 	const status = result?.modelStates?.["qwen3:30b-a3b-instruct"];
@@ -76,7 +76,7 @@ it("omits the context window when Ollama does not report a usable one", async ()
 		],
 	});
 
-	const result = await ollamaRuntime.probe?.({ url } as TargetDescriptor, context());
+	const result = await ollamaRuntime.probe?.({ url } as ConnectionDescriptor, context());
 
 	strictEqual(result?.ok, true);
 	for (const id of ["a", "b", "c"]) {

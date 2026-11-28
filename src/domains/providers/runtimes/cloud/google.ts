@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { synthesizeGoogleModel } from "../protocol/google.js";
 
 const GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
@@ -35,7 +35,7 @@ function trimTrailingSlash(value: string): string {
 	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
-function resolveKey(target: TargetDescriptor, ctx: ProbeContext): string | undefined {
+function resolveKey(target: ConnectionDescriptor, ctx: ProbeContext): string | undefined {
 	if (ctx.authToken) return ctx.authToken;
 	if (ctx.credentialRefused) return undefined;
 	// pi-ai reads GEMINI_API_KEY at request time, so a key there serves requests and must list too.
@@ -58,7 +58,7 @@ function generates(methods: unknown): boolean {
  * out. Nothing is sent without a key: the listing is per key, and an anonymous
  * request can only fail.
  */
-async function listGenerativeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+async function listGenerativeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 	const key = resolveKey(target, ctx);
 	if (!key) {
 		return { ok: false, failureKind: "missing", error: "no Gemini API key to list models with" };
@@ -123,10 +123,10 @@ const googleRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	credentialsEnvVar: "GOOGLE_API_KEY",
 	defaultCapabilities,
-	probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		return listGenerativeModels(target, ctx);
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null) {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null) {
 		return synthesizeGoogleModel({
 			target,
 			wireModelId,

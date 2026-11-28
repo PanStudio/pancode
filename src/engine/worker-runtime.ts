@@ -6,7 +6,7 @@
  *
  * Owns the pi-agent-core Agent instance for a worker run and forwards every
  * AgentEvent to an emit callback (the worker entry serializes events to NDJSON
- * stdout). Post-W5 the surface takes a resolved TargetDescriptor +
+ * stdout). Post-W5 the surface takes a resolved ConnectionDescriptor +
  * RuntimeDescriptor + wire model id, not a provider/model pair. HTTP/native
  * runtimes stay pi-agent-backed; sanctioned external runtimes branch to their
  * own worker runners before pi-agent model synthesis.

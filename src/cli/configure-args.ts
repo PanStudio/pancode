@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { CopilotContextTier, TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor, CopilotContextTier } from "../domains/providers/types/connection-descriptor.js";
 
 export const HELP = `pancode configure
 
@@ -91,7 +91,7 @@ export interface ParsedArgs {
 	apiKey?: string;
 	force: boolean;
 	gateway: boolean;
-	lifecycle?: TargetDescriptor["lifecycle"];
+	lifecycle?: ConnectionDescriptor["lifecycle"];
 	setOrchestrator: boolean;
 	setBackground: boolean;
 	setWorkerDefault: boolean;

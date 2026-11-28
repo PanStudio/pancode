@@ -93,7 +93,7 @@ import type { SpawnedWorker, SpawnOptions } from "../../src/domains/dispatch/wor
 import { workerSandboxFor } from "../../src/domains/dispatch/worker-spec.js";
 import type { ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { parseWorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
 import { createTaskWorktree } from "../../src/tools/task-worktree.js";
 import { fetchWebUrl, routeWebFetchThroughHost } from "../../src/tools/web-fetch-network.js";
@@ -1938,14 +1938,14 @@ function cloudRuntime(overrides: Partial<RuntimeDescriptor> = {}, api = "openai-
 		apiFamily: "openai-responses",
 		auth: "api-key",
 		defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true },
-		synthesizeModel: (target: TargetDescriptor) =>
+		synthesizeModel: (target: ConnectionDescriptor) =>
 			({ id: target.defaultModel, provider: "openai", api, baseUrl: "https://api.example.test/v1" }) as never,
 		...overrides,
 	};
 }
 
 describe("process isolation admission", () => {
-	const target: TargetDescriptor = { id: "cloud", runtime: "openai", defaultModel: "m" };
+	const target: ConnectionDescriptor = { id: "cloud", runtime: "openai", defaultModel: "m" };
 	const facts = (runtime: RuntimeDescriptor, more: { localPlacement?: boolean; platform?: NodeJS.Platform } = {}) =>
 		workerIsolationRefusal({
 			target: { target, runtime, wireModelId: "m" },

@@ -10,8 +10,8 @@
 import { speaksOutputConfigFormat } from "../../../core/response-schema.js";
 import { modelEndpointKey, registerForegroundStream } from "../../providers/endpoint-capacity.js";
 import type { OneShotPort } from "../../providers/one-shot.js";
+import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../providers/types/target-descriptor.js";
 import { engineCapabilities, PROFILES } from "../profiles.js";
 import type { DecisionEngine, EngineDestination, EngineReply, EngineRequest } from "../types.js";
 import { BATCH_PROMPT_VERSION, decidedAnswer, formBatch, isDecided } from "./llm-batch.js";
@@ -24,7 +24,7 @@ const PROMPT_RESERVE_TOKENS = 256;
 
 export interface LlmEngineInput {
 	readonly name: string;
-	readonly target: TargetDescriptor;
+	readonly target: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string | null;
 	readonly host: EngineHost;
@@ -41,7 +41,7 @@ function hostOf(baseUrl: string): string {
 }
 
 /** The build a response is named under: the name and fingerprint this response reported. */
-function batchBuild(target: TargetDescriptor, runtimeId: string, answered: AnsweredIdentity): string {
+function batchBuild(target: ConnectionDescriptor, runtimeId: string, answered: AnsweredIdentity): string {
 	const baseUrl = hasChatWire(runtimeId) ? chatBaseUrl(runtimeId, target) : null;
 	const fingerprint = answered.fingerprint === undefined ? "" : `~${answered.fingerprint}`;
 	return `llm:${runtimeId}@${baseUrl === null ? "oneshot" : hostOf(baseUrl)}/${answered.model}${fingerprint}#batch:${BATCH_PROMPT_VERSION}`;
@@ -49,7 +49,7 @@ function batchBuild(target: TargetDescriptor, runtimeId: string, answered: Answe
 
 /** Why an LLM engine over this target cannot answer, or null when it can. */
 export function llmEngineProblem(input: {
-	readonly target: TargetDescriptor;
+	readonly target: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string | null;
 	readonly oneShot: boolean;
@@ -72,7 +72,7 @@ export function llmEngineProblem(input: {
 /** Every question of the call in one request. An unreadable reply is a failed call, never a guess. */
 async function decideBatch(
 	channel: Channel,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtimeId: string,
 	name: string,
 	request: EngineRequest,

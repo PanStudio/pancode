@@ -17,10 +17,10 @@ import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { DecideOptions, DecideResult } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { postSystemOne, systemOneBaseUrl } from "../common/systemone-wire.js";
 import { TYPESAFE_DEFAULT_MODEL } from "../typesafe-model.js";
 
@@ -49,7 +49,7 @@ interface TypeSafeModelsResponse {
 	models?: Array<{ name?: unknown; description?: unknown }>;
 }
 
-function authHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<string, string> {
+function authHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
 	const headers: Record<string, string> = { ...(target.auth?.headers ?? {}) };
 	const envName = target.auth?.apiKeyEnvVar ?? "TYPESAFE_API_KEY";
 	const key = ctx.authToken ?? (ctx.credentialsPresent.has(envName) ? process.env[envName]?.trim() : undefined);
@@ -57,7 +57,7 @@ function authHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<string
 	return headers;
 }
 
-async function fetchModels(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+async function fetchModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 	const opts = {
 		url: `${systemOneBaseUrl(target, TYPESAFE_BASE_URL)}/models`,
 		timeoutMs: ctx.httpTimeoutMs,
@@ -105,14 +105,14 @@ const typesafeJevRuntime: RuntimeDescriptor = {
 	// Not a conversational target; the configure wizard must not offer it.
 	hidden: true,
 	decisionAlias: { name: "jev", defaultModel: DEFAULT_MODEL, profile: "jev" },
-	probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		return fetchModels(target, ctx);
 	},
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const result = await fetchModels(target, ctx);
 		return result.ok && result.models ? [...result.models] : [];
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
 			target,
 			wireModelId,
@@ -124,7 +124,7 @@ const typesafeJevRuntime: RuntimeDescriptor = {
 			defaultBaseUrl: TYPESAFE_BASE_URL,
 		});
 	},
-	decide(target: TargetDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
+	decide(target: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
 		return postSystemOne(
 			{
 				baseUrl: systemOneBaseUrl(target, TYPESAFE_BASE_URL),

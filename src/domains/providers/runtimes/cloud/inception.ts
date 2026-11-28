@@ -23,10 +23,10 @@ import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { CompletionChunk, DecideOptions, DecideResult, InfillOptions } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { postTypedDecisions } from "../common/systemone-wire.js";
 
 const INCEPTION_BASE_URL = "https://api.inceptionlabs.ai/v1";
@@ -82,24 +82,24 @@ function trimTrailingSlash(value: string): string {
 	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
-function targetBaseUrl(target: TargetDescriptor): string {
+function targetBaseUrl(target: ConnectionDescriptor): string {
 	return trimTrailingSlash(target.url ?? INCEPTION_BASE_URL);
 }
 
-function resolveKey(target: TargetDescriptor, ctx: ProbeContext): string | undefined {
+function resolveKey(target: ConnectionDescriptor, ctx: ProbeContext): string | undefined {
 	const envName = target.auth?.apiKeyEnvVar ?? "INCEPTION_API_KEY";
 	if (ctx.authToken) return ctx.authToken;
 	return ctx.credentialsPresent.has(envName) ? process.env[envName]?.trim() : undefined;
 }
 
-function authHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<string, string> {
+function authHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
 	const headers: Record<string, string> = { ...(target.auth?.headers ?? {}) };
 	const key = resolveKey(target, ctx);
 	if (key) headers.authorization = `Bearer ${key}`;
 	return headers;
 }
 
-async function fetchModels(target: TargetDescriptor, ctx: ProbeContext, path: string): Promise<ProbeResult> {
+async function fetchModels(target: ConnectionDescriptor, ctx: ProbeContext, path: string): Promise<ProbeResult> {
 	const opts = {
 		url: `${targetBaseUrl(target)}${path}`,
 		timeoutMs: ctx.httpTimeoutMs,
@@ -207,14 +207,14 @@ const inceptionRuntime: RuntimeDescriptor = {
 	knownModels: ["mercury-3", "mercury-2.5", "mercury-2", "mercury-edit-2"],
 	defaultModel: "mercury-3",
 	defaultCapabilities,
-	probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		return fetchModels(target, ctx, "/models");
 	},
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const result = await fetchModels(target, ctx, "/models");
 		return result.ok && result.models ? [...result.models] : [];
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		if (wireModelId === DECISION_MODEL) {
 			throw new Error("mercury-decide supports typed decisions only; use mercury-3 for chat");
 		}
@@ -242,7 +242,7 @@ const inceptionRuntime: RuntimeDescriptor = {
 			samplingParams: { reasoning_effort: "instant" },
 		});
 	},
-	decide(target: TargetDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
+	decide(target: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
 		const model = opts.model ?? target.defaultModel ?? DECISION_MODEL;
 		if (model !== DECISION_MODEL) throw new Error(`Inception model '${model}' does not support typed decisions`);
 		// Live POST /v1/decisions, 2026-10-20: {model,state,questions}
@@ -260,7 +260,7 @@ const inceptionRuntime: RuntimeDescriptor = {
 			ctx,
 		);
 	},
-	async *infill(target: TargetDescriptor, opts: InfillOptions, ctx: ProbeContext): AsyncIterable<CompletionChunk> {
+	async *infill(target: ConnectionDescriptor, opts: InfillOptions, ctx: ProbeContext): AsyncIterable<CompletionChunk> {
 		// FIM is served by the edit-tuned model, which is not the chat default.
 		const model = target.defaultModel ?? "mercury-edit-2";
 		const body: Record<string, unknown> = {

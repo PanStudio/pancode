@@ -121,6 +121,8 @@ export {
 	EMPTY_CAPABILITIES,
 	THINKING_LEVELS,
 } from "./types/capability-flags.js";
+export type { ConnectionDescriptor } from "./types/connection-descriptor.js";
+export { copilotContextTierLabel, copilotContextTierOf } from "./types/connection-descriptor.js";
 export { type ContextWindowSlots, formatContextWindowSlots } from "./types/context-window-slots.js";
 export type {
 	RuntimeApiFamily,
@@ -130,5 +132,3 @@ export type {
 	RuntimeKind,
 	RuntimeTier,
 } from "./types/runtime-descriptor.js";
-export type { TargetDescriptor } from "./types/target-descriptor.js";
-export { copilotContextTierLabel, copilotContextTierOf } from "./types/target-descriptor.js";

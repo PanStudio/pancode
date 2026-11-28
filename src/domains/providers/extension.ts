@@ -37,9 +37,9 @@ import { readTargetCheck } from "./target-check-record.js";
 import { readTargetModelSnapshot, recordProbedModelSnapshot } from "./target-model-cache.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import { EMPTY_CAPABILITIES } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 /** The tool probe generates, so it can pay for a cold load of a large local model. */
 const DEFAULT_TOOL_PROBE_TIMEOUT_MS = 120_000;
@@ -60,7 +60,7 @@ function emptyHealth(): TargetHealth {
 }
 
 /** Before any probe, a request setup sent to this target's default model and saw answered is a passed check. */
-function startingHealth(target: TargetDescriptor): TargetHealth {
+function startingHealth(target: ConnectionDescriptor): TargetHealth {
 	const check = target.defaultModel ? readTargetCheck(target) : null;
 	if (check === null || check.model !== target.defaultModel) return emptyHealth();
 	return { status: "healthy", lastCheckAt: check.answeredAt, lastError: null, latencyMs: check.latencyMs };
@@ -68,8 +68,8 @@ function startingHealth(target: TargetDescriptor): TargetHealth {
 
 function availabilityFor(
 	desc: RuntimeDescriptor,
-	target: TargetDescriptor,
-	authStatusFor: (target: TargetDescriptor, runtime: RuntimeDescriptor) => { available: boolean; reason: string },
+	target: ConnectionDescriptor,
+	authStatusFor: (target: ConnectionDescriptor, runtime: RuntimeDescriptor) => { available: boolean; reason: string },
 ): { available: boolean; reason: string } {
 	if (desc.auth === "api-key" || desc.auth === "oauth") {
 		return authStatusFor(target, desc);
@@ -100,7 +100,7 @@ function positiveWindow(value: unknown): number | undefined {
  */
 function capabilitiesFor(
 	desc: RuntimeDescriptor,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	probe: ProbeMerge,
 	kb: KnowledgeBase,
 ): MergedCapabilities {
@@ -159,7 +159,7 @@ function discoveredModelsSource(
 	return "none";
 }
 
-function sameProbeIdentity(previous: TargetDescriptor, next: TargetDescriptor): boolean {
+function sameProbeIdentity(previous: ConnectionDescriptor, next: ConnectionDescriptor): boolean {
 	return (
 		previous.id === next.id &&
 		previous.runtime === next.runtime &&
@@ -191,7 +191,7 @@ export interface ProbeMerge {
  */
 export function mergeProbeResult(
 	desc: RuntimeDescriptor,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	probe: ProbeResult | null,
 	previous: TargetStatus | undefined,
 	cachedModels: ReadonlyArray<string> = [],
@@ -317,7 +317,7 @@ export function mergeProbeResult(
  * when there is no live evidence either way.
  */
 function unservedDefaultModelReason(
-	target: Pick<TargetDescriptor, "defaultModel">,
+	target: Pick<ConnectionDescriptor, "defaultModel">,
 	merge: Pick<ProbeMerge, "discoveredModels" | "discoveredModelsSource" | "discoveredModelStates">,
 ): string | null {
 	const model = target.defaultModel;
@@ -349,7 +349,7 @@ function reasoningCacheKey(targetId: string, modelId: string): string {
 
 function authStatusFor(
 	authStore: AuthStore,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 ): { available: boolean; reason: string } {
 	const authTarget = resolveAuthTarget(target, runtime);
@@ -380,7 +380,7 @@ function authStatusFor(
 
 async function buildProbeContextForTarget(
 	authStore: AuthStore,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	desc: RuntimeDescriptor,
 	signal?: AbortSignal,
 	fresh?: boolean,
@@ -417,7 +417,7 @@ async function buildProbeContextForTarget(
 function buildTargetStatus(
 	authStore: AuthStore,
 	kb: KnowledgeBase,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	desc: RuntimeDescriptor | null,
 	probe: ProbeResult | null,
 	previous?: TargetStatus,
@@ -507,7 +507,7 @@ function buildTargetStatus(
 async function runToolProbeForTarget(
 	kb: KnowledgeBase,
 	modelId: string | null,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	desc: RuntimeDescriptor,
 	probeCtx: ProbeContext,
 	timeoutMs: number,
@@ -640,13 +640,13 @@ export function createProvidersBundle(
 		return readSettings();
 	}
 
-	function currentProbeTarget(probed: TargetDescriptor): TargetDescriptor | undefined {
+	function currentProbeTarget(probed: ConnectionDescriptor): ConnectionDescriptor | undefined {
 		if (stopped) return undefined;
 		return readConfig().connections.find((target) => sameProbeIdentity(probed, target));
 	}
 
 	function buildStatus(
-		target: TargetDescriptor,
+		target: ConnectionDescriptor,
 		desc: RuntimeDescriptor | null,
 		probe: ProbeResult | null,
 		previous?: TargetStatus,
@@ -655,7 +655,7 @@ export function createProvidersBundle(
 	}
 
 	async function probeTargetInternal(
-		target: TargetDescriptor,
+		target: ConnectionDescriptor,
 		live: boolean,
 		options?: LiveProbeOptions,
 	): Promise<TargetStatus | null> {
@@ -827,7 +827,7 @@ export function createProvidersBundle(
 	}
 
 	/** The only models an inference probe may touch: the chat model on this target, else its default. */
-	function probeCandidateModelId(target: TargetDescriptor): string | null {
+	function probeCandidateModelId(target: ConnectionDescriptor): string | null {
 		const settings = options.getSettings?.() ?? readConfig();
 		const orchestratorModel = settings.chat.connection === target.id ? settings.chat.model : null;
 		return orchestratorModel ?? target.defaultModel ?? null;

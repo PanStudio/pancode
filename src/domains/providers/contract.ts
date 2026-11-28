@@ -5,9 +5,9 @@ import type { OAuthLoginCallbacks } from "../../engine/oauth.js";
 import type { AuthOperationOptions } from "../../engine/types.js";
 import type { AuthCredential, AuthResolution, AuthStatus } from "./auth/index.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type { ProbeModelStatus, ProbeSurfaceMap, RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 /**
  * The layer that answered a target's context window, most authoritative first.
@@ -33,7 +33,7 @@ export interface TargetHealth {
 }
 
 export interface TargetStatus {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	/**
 	 * Null when `target.runtime` does not resolve to a registered descriptor.
 	 * Callers treat null as "unknown runtime"; the target is still listed so
@@ -126,7 +126,7 @@ export interface ProvidersContract {
 	list(): ReadonlyArray<TargetStatus>;
 
 	/** Null when the id is not in settings.connections. */
-	getTarget(id: string): TargetDescriptor | null;
+	getTarget(id: string): ConnectionDescriptor | null;
 
 	/**
 	 * Runtime descriptor by id. Null when the runtime is not registered (neither
@@ -171,9 +171,9 @@ export interface ProvidersContract {
 	 * `auth.apiKeyRef` / `auth.oauthProfile`.
 	 */
 	auth: {
-		statusForTarget(target: TargetDescriptor, runtime: RuntimeDescriptor): AuthStatus;
+		statusForTarget(target: ConnectionDescriptor, runtime: RuntimeDescriptor): AuthStatus;
 		resolveForTarget(
-			target: TargetDescriptor,
+			target: ConnectionDescriptor,
 			runtime: RuntimeDescriptor,
 			options?: AuthOperationOptions & { rejectedApiKey?: string },
 		): Promise<AuthResolution>;
@@ -200,8 +200,8 @@ export interface ProvidersContract {
 		 * `target`. Used by the top-level `--api-key <key>` startup flag so a
 		 * one-shot run can authenticate without persisting credentials.
 		 */
-		setRuntimeOverrideForTarget(target: TargetDescriptor, runtime: RuntimeDescriptor, key: string): void;
-		clearRuntimeOverrideForTarget(target: TargetDescriptor, runtime: RuntimeDescriptor): void;
+		setRuntimeOverrideForTarget(target: ConnectionDescriptor, runtime: RuntimeDescriptor, key: string): void;
+		clearRuntimeOverrideForTarget(target: ConnectionDescriptor, runtime: RuntimeDescriptor): void;
 	};
 
 	/**

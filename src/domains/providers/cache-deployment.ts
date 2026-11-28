@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lookup } from "node:dns/promises";
 import { canonicalEndpointUrl } from "../../core/endpoint-key.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
 /** Fresh observations, not a persisted cache handle or permission to administer a server. */
 export interface CacheDeploymentObservation {
@@ -41,7 +41,7 @@ function record(value: unknown): Record<string, unknown> {
  * sends none. An authenticated/unknown control plane remains passive.
  */
 export async function observeCacheDeployment(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	wireModelId: string,
 	options: { signal?: AbortSignal; gatewayApiKey?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<CacheDeploymentObservation> {

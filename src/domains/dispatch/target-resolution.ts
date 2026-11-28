@@ -10,6 +10,7 @@ import type { ConfigContract } from "../config/contract.js";
 import { type EffectivePricing, resolveEffectivePricing } from "../providers/catalog.js";
 import {
 	type CapabilityFlags,
+	type ConnectionDescriptor,
 	canonicalizeWireModelId,
 	firstRuntimeResolutionError,
 	isTargetEligibleRuntime,
@@ -21,7 +22,6 @@ import {
 	resolveModelCapabilities,
 	resolveRuntimeTarget,
 	runtimeResolutionWarnings,
-	type TargetDescriptor,
 	type TargetStatus,
 	type ThinkingLevel,
 } from "../providers/index.js";
@@ -30,7 +30,7 @@ import type { DispatchRequest } from "./contract.js";
 import { compactDiagnosticText } from "./run-outcome-detail.js";
 
 export interface ResolvedTarget {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	thinkingLevel: ThinkingLevel;
@@ -208,7 +208,7 @@ export function targetToolCapability(
  */
 export function explicitToolCapability(
 	providers: Pick<ProvidersContract, "knowledgeBase">,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	wireModelId: string,
 	status: TargetStatus | undefined,
 ): boolean | null {

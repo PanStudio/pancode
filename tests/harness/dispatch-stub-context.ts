@@ -21,7 +21,7 @@ import type { ConfigContract } from "../../src/domains/config/contract.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/module.js";
 import type { ProvidersContract, RuntimeDescriptor, TargetStatus } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
@@ -39,7 +39,7 @@ export interface DispatchStubOptions {
 
 export function dispatchStubContext(options: DispatchStubOptions = {}): DomainContext {
 	const settings = options.settings ?? structuredClone(DEFAULT_SETTINGS);
-	const target: TargetDescriptor = settings.connections[0] ?? {
+	const target: ConnectionDescriptor = settings.connections[0] ?? {
 		id: "default",
 		runtime: "openai",
 		defaultModel: "gpt-4o",

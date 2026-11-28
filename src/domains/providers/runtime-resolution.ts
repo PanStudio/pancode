@@ -25,6 +25,7 @@ import {
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
 import { THINKING_LEVELS } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { ContextWindowSlots } from "./types/context-window-slots.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type {
@@ -34,7 +35,6 @@ import type {
 	RuntimeKind,
 	RuntimeTier,
 } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 /**
  * The layer that answered `effectiveContextWindow`, most authoritative first.
@@ -107,7 +107,7 @@ export interface RuntimeCapabilityDecision {
 
 export interface ResolvedRuntimeTarget {
 	targetId: string;
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	runtimeId: string;
 	runtimeKind: RuntimeKind;
@@ -207,7 +207,7 @@ function hasError(diagnostics: ReadonlyArray<RuntimeResolutionDiagnostic>): bool
 
 function statusFor(
 	providers: ProvidersContract,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	_wireModelId: string,
 ): TargetStatus {
@@ -378,7 +378,7 @@ function probeReasoningApplies(status: TargetStatus, wireModelId: string): boole
  * no live catalog yet.
  */
 function unknownModelDiagnostic(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	status: TargetStatus,
 	wireModelId: string,
 ): RuntimeResolutionDiagnostic | null {
@@ -629,7 +629,7 @@ function resolvedModelTier(
  * leaves retention to `PANCODE_ANTHROPIC_CACHE_RETENTION` and that says
  * none, the same order `effectiveCacheRetention` applies per request.
  */
-function promptCachingFor(target: TargetDescriptor, runtime: RuntimeDescriptor): boolean {
+function promptCachingFor(target: ConnectionDescriptor, runtime: RuntimeDescriptor): boolean {
 	const retention = target.cache?.retention;
 	if (retention !== undefined) return retention !== "none";
 	return !(runtime.apiFamily === "anthropic-messages" && process.env.PANCODE_ANTHROPIC_CACHE_RETENTION === "none");
@@ -821,7 +821,7 @@ function positiveWindow(value: number | null | undefined): number | undefined {
 }
 
 function resolveMaxOutputTokensField(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	modelId: string,
 	knowledgeBase: KnowledgeBase | null,
@@ -849,7 +849,7 @@ function resolveMaxOutputTokensField(
 
 /** Keep a declared model maximum apart from the window this route serves. */
 export function resolveContextWindowDetails(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	wireModelId: string,
 	knowledgeBase: KnowledgeBase | null,

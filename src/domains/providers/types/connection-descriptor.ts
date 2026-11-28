@@ -3,14 +3,14 @@
 import type { FundingBinding } from "../../../core/funding-config.js";
 import type { CapabilityFlags } from "./capability-flags.js";
 
-export interface TargetAuth {
+export interface ConnectionAuth {
 	apiKeyEnvVar?: string;
 	apiKeyRef?: string;
 	oauthProfile?: string;
 	headers?: Record<string, string>;
 }
 
-export interface TargetPricing {
+export interface ConnectionPricing {
 	input: number;
 	output: number;
 	cacheRead?: number;
@@ -18,7 +18,7 @@ export interface TargetPricing {
 }
 
 /** Request policy interpreted by the selected Pi API; it does not authorize cache administration or paid warming. */
-export interface TargetCacheSettings {
+export interface ConnectionCacheSettings {
 	retention?: "none" | "short" | "long";
 	/** Explicit read-only deployment binding; never grants administrative authority. */
 	deployment?: {
@@ -34,7 +34,7 @@ export interface TargetCacheSettings {
 	warm?: { startup?: boolean; maxInputTokens?: number; maxDurationMs?: number; cooldownMs?: number };
 }
 
-export type TargetLifecycle = "user-managed" | "pancode-managed";
+export type ConnectionLifecycle = "user-managed" | "pancode-managed";
 
 /**
  * Load-time settings PanCode sends to LM Studio's `POST /api/v1/models/load`. Each maps
@@ -62,7 +62,7 @@ export interface LmStudioRequestSettings {
 	reasoning?: LmStudioReasoningSetting;
 }
 
-export interface LmStudioTargetSettings {
+export interface LmStudioConnectionSettings {
 	/** Load profile for every model PanCode loads through this target. */
 	load?: LmStudioLoadSettings;
 	/** Per-model load overrides, keyed by the model id PanCode selects on this target. */
@@ -84,12 +84,12 @@ export interface LiteLLMRequestSettings {
 	numRetries?: number;
 }
 
-export interface LiteLLMTargetSettings {
+export interface LiteLLMConnectionSettings {
 	request?: LiteLLMRequestSettings;
 }
 
 /** Ollama request options PanCode sends only when the operator sets them. */
-export interface OllamaTargetSettings {
+export interface OllamaConnectionSettings {
 	/**
 	 * Context window requested as `options.num_ctx` on every chat request, and
 	 * the window PanCode plans against. Ollama reloads a model whose `num_ctx`
@@ -104,22 +104,22 @@ export interface OllamaTargetSettings {
  * model defaults, and capability overrides. Runtime resolution combines this
  * spec with the registry/catalog to produce a ResolvedRuntimeTarget.
  */
-export interface TargetDescriptor {
+export interface ConnectionDescriptor {
 	id: string;
 	runtime: string;
 	url?: string;
-	auth?: TargetAuth;
+	auth?: ConnectionAuth;
 	defaultModel?: string;
 	wireModels?: string[];
 	capabilities?: Partial<CapabilityFlags>;
-	lifecycle?: TargetLifecycle;
+	lifecycle?: ConnectionLifecycle;
 	gateway?: boolean;
-	pricing?: TargetPricing | "free";
+	pricing?: ConnectionPricing | "free";
 	funding?: FundingBinding;
-	cache?: TargetCacheSettings;
-	lmstudio?: LmStudioTargetSettings;
-	litellm?: LiteLLMTargetSettings;
-	ollama?: OllamaTargetSettings;
+	cache?: ConnectionCacheSettings;
+	lmstudio?: LmStudioConnectionSettings;
+	litellm?: LiteLLMConnectionSettings;
+	ollama?: OllamaConnectionSettings;
 	/** Explicit request-slot limit for this inference endpoint. It overrides live discovery. */
 	maxConcurrentRequests?: number;
 	/**
@@ -140,14 +140,14 @@ export type CopilotContextTier = "default" | "long_context";
 
 /** The tier a target's Copilot sessions run on: `long_context` only when a copilot-sdk target opts in. */
 export function copilotContextTierOf(
-	target: Pick<TargetDescriptor, "runtime" | "contextTier"> | null | undefined,
+	target: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
 ): CopilotContextTier {
 	return target?.runtime === "copilot-sdk" && target.contextTier === "long_context" ? "long_context" : "default";
 }
 
 /** Short label for surfaces (footer, /model, doctor), or null on the default tier. */
 export function copilotContextTierLabel(
-	target: Pick<TargetDescriptor, "runtime" | "contextTier"> | null | undefined,
+	target: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
 ): string | null {
 	return copilotContextTierOf(target) === "long_context" ? "long context" : null;
 }

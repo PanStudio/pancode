@@ -111,12 +111,12 @@ function remoteEnvAssignments(node: SshNodeEndpoint): string {
 	return `AI_AGENT=${AI_AGENT_NAME} PANCODE_WORKER_PGID=$$${labelAssignment}`;
 }
 
-type TargetLifecycle = NonNullable<WorkerSpec["target"]["lifecycle"]>;
+type ConnectionLifecycle = NonNullable<WorkerSpec["target"]["lifecycle"]>;
 
 export function resolveSshTargetLifecycle(
 	residency: SshNodeEndpoint["residency"],
 	targetLifecycle: WorkerSpec["target"]["lifecycle"],
-): TargetLifecycle {
+): ConnectionLifecycle {
 	if (targetLifecycle === "user-managed" || residency !== "manage") return "user-managed";
 	return "pancode-managed";
 }

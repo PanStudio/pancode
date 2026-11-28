@@ -11,10 +11,10 @@ import {
 	type TargetModelSnapshot,
 } from "../../target-model-cache.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
+import { copilotContextTierOf } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
-import { copilotContextTierOf } from "../../types/target-descriptor.js";
 
 const COPILOT_SDK_RUNTIME_ID = "copilot-sdk";
 
@@ -72,7 +72,7 @@ function rowCapabilities(row: ListedRow, contextWindow = row.contextWindow): Par
  */
 export function copilotTierCapabilities(
 	row: ListedRow,
-	target: Pick<TargetDescriptor, "runtime" | "contextTier">,
+	target: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
 ): Partial<CapabilityFlags> {
 	return copilotContextTierOf(target) === "long_context" && row.longContext
 		? rowCapabilities(row, row.longContext.contextWindow)
@@ -103,7 +103,7 @@ function adoptCachedCapabilities(snapshot: TargetModelSnapshot | null): boolean 
 
 const adoptedTargets = new Set<string>();
 
-function listedFor(id: string, target: TargetDescriptor): Partial<CapabilityFlags> | undefined {
+function listedFor(id: string, target: ConnectionDescriptor): Partial<CapabilityFlags> | undefined {
 	if (!listed.has(id) && !adoptedTargets.has(target.id)) {
 		adoptedTargets.add(target.id);
 		adoptCachedCapabilities(readTargetModelSnapshot(target));
@@ -114,7 +114,7 @@ function listedFor(id: string, target: TargetDescriptor): Partial<CapabilityFlag
 }
 
 async function probeCopilotSdk(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	ctx: ProbeContext,
 	listModels = listCopilotSdkModels,
 ): Promise<ProbeResult> {
@@ -213,7 +213,7 @@ const copilotSdkRuntime = {
 	listsModelCapabilities: true,
 	defaultModel: COPILOT_SDK_DEFAULT_MODEL,
 	probe: probeCopilotSdk,
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const discovered = listedFor(wireModelId, target);
 		const model = synthesizeCatalogBackedModel({
 			target,

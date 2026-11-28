@@ -8,9 +8,9 @@
 
 import { classifyCallFailure } from "../../../core/call-failure.js";
 import { telemetryCallInContext } from "../../../core/telemetry/producer.js";
+import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
 import type { DecideResult, DecisionAnswer, DecisionQuestion } from "../../providers/types/inference.js";
 import type { ProbeContext, RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../providers/types/target-descriptor.js";
 import type { ProfileId } from "../profiles.js";
 import { engineCapabilities, profileFor } from "../profiles.js";
 import type { DecisionEngine, EngineReply, EngineRequest, Question } from "../types.js";
@@ -19,7 +19,7 @@ import { resolveToken } from "./shared.js";
 
 export interface SystemOneEngineInput {
 	readonly name: string;
-	readonly target: TargetDescriptor;
+	readonly target: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string | null;
 	readonly host: EngineHost;

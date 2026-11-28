@@ -36,12 +36,12 @@ import type { RunLimits } from "../../domains/dispatch/run-limits.js";
 import type { MiddlewareEffectKind, MiddlewareSnapshot } from "../../domains/middleware/index.js";
 import type {
 	CapabilityFlags,
+	ConnectionDescriptor,
 	RuntimeApiFamily,
 	RuntimeAuth,
 	RuntimeDescriptor,
 	RuntimeKind,
 	RuntimeTargetSnapshot,
-	TargetDescriptor,
 	ThinkingLevel,
 } from "../../domains/providers/index.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../../domains/safety/information-flow.js";
@@ -173,7 +173,7 @@ interface WorkerSpecFields {
 	dynamicHash?: string;
 	agentId: string;
 	task: string;
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	runtime: SerializedWorkerRuntimeDescriptor;
 	/** Runtime id kept as a direct lookup key for older dispatch tests and receipts. */
 	runtimeId: string;

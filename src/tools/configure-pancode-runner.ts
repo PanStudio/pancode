@@ -12,7 +12,7 @@ import { pancodeStateDir } from "../core/xdg.js";
 import { guidanceForSettings, renderGuidance } from "../domains/prompts/runtime-guidance.js";
 import { findBuiltinRuntimeBootMetadata } from "../domains/providers/runtimes/boot-manifest.js";
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import { isFleetRoutingPath, ROUTING_PIN_HINT } from "../domains/safety/routing-settings.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
@@ -265,10 +265,10 @@ function buildChange(
  * concurrency, trust, runtime sub-config) survive unchanged.
  */
 function mergeTarget(
-	existing: TargetDescriptor | undefined,
+	existing: ConnectionDescriptor | undefined,
 	id: string,
 	value: string,
-): { target: TargetDescriptor } | { error: string } {
+): { target: ConnectionDescriptor } | { error: string } {
 	let patch: unknown;
 	try {
 		patch = JSON.parse(value);
@@ -287,7 +287,7 @@ function mergeTarget(
 			error: `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, gateway, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`,
 		};
 	}
-	const target: TargetDescriptor = existing ? structuredClone(existing) : { id, runtime: "" };
+	const target: ConnectionDescriptor = existing ? structuredClone(existing) : { id, runtime: "" };
 	if ("runtime" in fields) {
 		if (typeof fields.runtime !== "string" || findBuiltinRuntimeBootMetadata(fields.runtime) === null) {
 			return {
@@ -336,7 +336,7 @@ function mergeTarget(
 		if (capabilities === null || typeof capabilities !== "object" || Array.isArray(capabilities)) {
 			return { error: "capabilities is a JSON object" };
 		}
-		target.capabilities = { ...(target.capabilities ?? {}), ...(capabilities as TargetDescriptor["capabilities"]) };
+		target.capabilities = { ...(target.capabilities ?? {}), ...(capabilities as ConnectionDescriptor["capabilities"]) };
 	}
 	if ("auth" in fields) {
 		const auth = fields.auth;

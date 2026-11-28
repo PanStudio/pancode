@@ -3,9 +3,9 @@
 import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../../../core/context-floor.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import type { CapabilityFlags, ThinkingLevel } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import {
 	foldLmStudioModels,
 	greetLmStudio,
@@ -37,12 +37,12 @@ const defaultCapabilities: CapabilityFlags = {
 
 const reasoningOptionsByTargetModel = new Map<string, ReadonlyArray<string>>();
 
-function reasoningOptionsKey(target: TargetDescriptor, modelId: string): string {
+function reasoningOptionsKey(target: ConnectionDescriptor, modelId: string): string {
 	const url = (target.url ?? "").replace(/^ws:/u, "http:").replace(/^wss:/u, "https:").replace(/\/$/u, "");
 	return `${target.id}|${url}|${modelId}`;
 }
 
-function rememberReasoningOptions(target: TargetDescriptor, models: ReadonlyArray<LmStudioModelInfo>): void {
+function rememberReasoningOptions(target: ConnectionDescriptor, models: ReadonlyArray<LmStudioModelInfo>): void {
 	const prefix = reasoningOptionsKey(target, "");
 	for (const key of reasoningOptionsByTargetModel.keys()) {
 		if (key.startsWith(prefix)) reasoningOptionsByTargetModel.delete(key);
@@ -56,7 +56,7 @@ function rememberReasoningOptions(target: TargetDescriptor, models: ReadonlyArra
 	}
 }
 
-function configuredModel(target: TargetDescriptor): string | undefined {
+function configuredModel(target: ConnectionDescriptor): string | undefined {
 	const id = target.defaultModel?.trim();
 	return id && id.length > 0 ? id : undefined;
 }
@@ -115,7 +115,7 @@ function statusFor(
 	return status;
 }
 
-function probeFromCatalog(catalog: LmStudioCatalog, target: TargetDescriptor): ProbeResult {
+function probeFromCatalog(catalog: LmStudioCatalog, target: ConnectionDescriptor): ProbeResult {
 	if (!catalog.ok) {
 		return {
 			ok: false,
@@ -207,11 +207,11 @@ const lmstudioRuntime: RuntimeDescriptor = {
 		}
 		return probeFromCatalog(catalog, target);
 	},
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const catalog = await listLmStudioModels(target, ctx);
 		return probeFromCatalog(catalog, target).models ?? [];
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const canonicalTarget = target.runtime === "lmstudio" ? target : { ...target, runtime: "lmstudio" };
 		const model = synthLocalModel({
 			target: canonicalTarget,

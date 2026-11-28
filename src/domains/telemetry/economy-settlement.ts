@@ -25,8 +25,8 @@ import { estimateLocalEnergy } from "../providers/energy-accounting.js";
 import { targetFundingEvidence } from "../providers/funding-evidence.js";
 import { quoteReferenceTariff } from "../providers/reference-tariff.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
-import type { TargetDescriptor } from "../providers/types/target-descriptor.js";
-import { copilotContextTierOf } from "../providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
+import { copilotContextTierOf } from "../providers/types/connection-descriptor.js";
 
 /**
  * Settles the economics of a sent attempt and of a run beside the route price (token economy S8): the API equivalent at
@@ -618,7 +618,7 @@ function warmSeatListing(runtimeId: string): void {
 		});
 }
 
-function seatTariffOf(model: string | null, target: TargetDescriptor | undefined): SeatTariff | undefined {
+function seatTariffOf(model: string | null, target: ConnectionDescriptor | undefined): SeatTariff | undefined {
 	const row = model === null ? undefined : seatListing.get(model);
 	const prices = row?.billing.tokenPrices;
 	if (row === undefined || prices === undefined) return undefined;
@@ -695,7 +695,7 @@ function remember(callId: string, attemptId: string, settled: Settled): void {
 	}
 }
 
-type TargetFunding = { target: TargetDescriptor | undefined; funding: FundingResolution };
+type TargetFunding = { target: ConnectionDescriptor | undefined; funding: FundingResolution };
 
 /** The target and the pool it draws on, as the user's settings bind them now. */
 function targetFundingOf(targetId: string, runtimeId: string): TargetFunding {
