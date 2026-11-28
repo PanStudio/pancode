@@ -30,7 +30,7 @@ import {
 	SECONDARY,
 	USER_BAR,
 } from "./chat-ink.js";
-import { continuationMark, renderTextSegmentLines } from "./chat-markdown.js";
+import { continuationMark, renderTextSegmentLines, renderTextSegmentParts } from "./chat-markdown.js";
 import {
 	REASON_RAIL,
 	renderSettledThinkingMarker,
@@ -58,6 +58,7 @@ import {
 	reasoningFromTurnUsage,
 	skillSuggestionSplit,
 	type TextSegment,
+	type TextSegmentParts,
 	type ToolSegment,
 	type TranscriptEntry,
 	type UserTurnStatus,
@@ -149,27 +150,27 @@ const USER_REFUSED_TAIL = ` ${GLYPH.sep} not sent`;
  * string for each of them cost more than rendering the tail, then cost the
  * terminal renderer again to flatten and compare them.
  */
+function hangRow(line: string, prefix: string, marks: boolean): string {
+	if (!marks) return `${prefix}${line}`;
+	// Every hung row is marked ahead of its gutter, so fullscreen copy drops the glyph and the gutter cells (#453).
+	const mark = leadingCopyMark(line);
+	return mark === undefined
+		? `${GUTTER_ROW_MARK}${prefix}${line}`
+		: `${copyMark(mark.kind, mark.cells + PROSE_GUTTER_WIDTH)}${prefix}${line.slice(mark.length)}`;
+}
+
 function hangSegmentLines(seg: TextSegment, lines: string[], firstPrefix: string, marks: boolean): string[] {
 	const memo = seg.hung;
-	if (memo?.input === lines && memo.prefix === firstPrefix) return memo.output;
+	if (memo?.input === lines && memo.prefix === firstPrefix && memo.marks === marks) return memo.output;
 	// The unchanged rows lead: find where they end, copy their hung rows in one native slice, and hang the rest.
 	// The rows the layers below vouch for are not compared again (#428).
 	let same = 0;
-	if (memo?.prefix === firstPrefix) {
+	if (memo?.prefix === firstPrefix && memo.marks === marks) {
 		const limit = Math.min(lines.length, memo.input.length);
 		same = keptRows(lines, memo.input);
 		while (same < limit && memo.input[same] === lines[same]) same += 1;
 	}
-	const hung = (index: number): string => {
-		const prefix = index === 0 ? firstPrefix : PROSE_GUTTER;
-		const line = lines[index] ?? "";
-		if (!marks) return `${prefix}${line}`;
-		// Every hung row is marked ahead of its gutter, so fullscreen copy drops the glyph and the gutter cells (#453).
-		const mark = leadingCopyMark(line);
-		return mark === undefined
-			? `${GUTTER_ROW_MARK}${prefix}${line}`
-			: `${copyMark(mark.kind, mark.cells + PROSE_GUTTER_WIDTH)}${prefix}${line.slice(mark.length)}`;
-	};
+	const hung = (index: number): string => hangRow(lines[index] ?? "", index === 0 ? firstPrefix : PROSE_GUTTER, marks);
 	let output: string[];
 	if (same > 0 && memo !== undefined) {
 		// One exact-size copy: a reply's rows are a large array, and a slice grown by a push allocated it twice.
@@ -186,8 +187,60 @@ function hangSegmentLines(seg: TextSegment, lines: string[], firstPrefix: string
 		for (let index = 0; index < lines.length; index += 1) output.push(hung(index));
 	}
 	if (memo !== undefined) keepRows(output, memo.output, same);
-	seg.hung = { input: lines, prefix: firstPrefix, output };
+	seg.hung = { input: lines, prefix: firstPrefix, marks, output };
 	return output;
+}
+
+/**
+ * Hang a streaming segment's immutable settled chunks by raw chunk identity, so every settled chunk keeps the same
+ * hung array across frames and only the small open tail is hung per delta (#428).
+ */
+function hangSegmentParts(
+	seg: TextSegment,
+	parts: TextSegmentParts,
+	firstPrefix: string,
+	marks: boolean,
+): { chunks: readonly (readonly string[])[]; tail: string[] } {
+	let cache = seg.hungChunks;
+	if (cache?.prefix !== firstPrefix || cache.marks !== marks) {
+		cache = { prefix: firstPrefix, marks, rest: new WeakMap() };
+		seg.hungChunks = cache;
+	}
+	const hungChunks: (readonly string[])[] = [];
+	for (let chunkIndex = 0; chunkIndex < parts.chunks.length; chunkIndex += 1) {
+		const chunk = parts.chunks[chunkIndex] as readonly string[];
+		if (chunkIndex === 0) {
+			if (cache.first?.input === chunk) {
+				hungChunks.push(cache.first.output);
+			} else {
+				const output: string[] = [];
+				for (let index = 0; index < chunk.length; index += 1)
+					output.push(hangRow(chunk[index] ?? "", index === 0 ? firstPrefix : PROSE_GUTTER, marks));
+				cache.first = { input: chunk, output };
+				hungChunks.push(output);
+			}
+			continue;
+		}
+		let hung = cache.rest.get(chunk);
+		if (hung === undefined) {
+			const output: string[] = [];
+			for (let index = 0; index < chunk.length; index += 1) output.push(hangRow(chunk[index] ?? "", PROSE_GUTTER, marks));
+			hung = output;
+			cache.rest.set(chunk, hung);
+		}
+		hungChunks.push(hung);
+	}
+	let tail: string[];
+	if (cache.tail?.input === parts.tail) {
+		tail = cache.tail.output;
+	} else {
+		let end = parts.tail.length;
+		while (end > 0 && isBlankRow(parts.tail[end - 1] ?? "")) end -= 1;
+		tail = [];
+		for (let index = 0; index < end; index += 1) tail.push(hangRow(parts.tail[index] ?? "", PROSE_GUTTER, marks));
+		cache.tail = { input: parts.tail, output: tail };
+	}
+	return { chunks: hungChunks, tail };
 }
 
 /**
@@ -291,6 +344,8 @@ export function renderUserLines(
 interface TurnBlock {
 	kind: "thinking" | "prose" | "tool" | "error" | "receipt";
 	lines: string[];
+	/** Immutable settled chunks of a live prose block, each non-empty and ending on a non-blank row (#428). */
+	chunks?: readonly (readonly string[])[];
 	/** An action with nested rows under its action row. */
 	body?: boolean;
 }
@@ -464,10 +519,11 @@ function settledHeadFor(entry: Extract<TranscriptEntry, { role: "assistant" }>, 
 }
 
 /**
- * Asks `renderEntryLines` for a live turn's rows apart from its settled head: `head` is set to the head's rows when
- * the turn has one, and the rows returned are the ones after it, so a caller can keep the head without copying it.
+ * Asks `renderEntryLines` for a live turn's rows apart from its settled leading pieces: `heads` is set to the
+ * immutable leading row arrays (a settled turn head and/or streaming prose chunks) when the turn has any, and the rows
+ * returned are the tail after them, so a caller can hold every leading piece by identity without copying it.
  */
-export type LiveSplit = { head: string[] | undefined };
+export type LiveSplit = { heads: readonly (readonly string[])[] | undefined };
 
 /** Segments walked by `renderEntryLines`; a panel frame counts its own as the rise across the frame. */
 export let segmentsWalked = 0;
@@ -501,7 +557,7 @@ export function renderEntryLines(
 	split?: LiveSplit,
 	queued?: QueuedRows,
 ): string[] {
-	if (split !== undefined) split.head = undefined;
+	if (split !== undefined) split.heads = undefined;
 	if (entry.role === "replayBlock") {
 		return entry.renderBlock(width, detail, unboundedToolBodies, terminalRows);
 	}
@@ -745,20 +801,35 @@ export function renderEntryLines(
 			// Kept only while nothing else carries output, which a later segment can change.
 			headable = false;
 		}
+		const pushLiveProse = (target: TextSegment): boolean => {
+			if (split !== undefined && entry.pending && !target.finalized) {
+				const parts = renderTextSegmentParts(target, proseWidth, bareFences, copyMarks);
+				if (parts.chunks.length === 0 && parts.tail.length === 0) return false;
+				if (parts.chunks.length === 0) {
+					blocks.push({ kind: "prose", lines: hangSegmentLines(target, parts.tail, PANCODE_PREFIX(), copyMarks) });
+				} else {
+					const hung = hangSegmentParts(target, parts, PANCODE_PREFIX(), copyMarks);
+					blocks.push({ kind: "prose", chunks: hung.chunks, lines: hung.tail });
+				}
+				return true;
+			}
+			const rendered = renderTextSegmentLines(target, proseWidth, bareFences, copyMarks);
+			if (rendered.length === 0) return false;
+			blocks.push({ kind: "prose", lines: hangSegmentLines(target, rendered, PANCODE_PREFIX(), copyMarks) });
+			return true;
+		};
 		// A skill suggestion is advice for the operator, not the answer: it reads
 		// `§ suggests /skill <name>` as its own row, ahead of the answer wherever
 		// the model put it.
-		const split = seg.kind === "text" ? skillSuggestionSplit(seg) : null;
-		if (split) {
+		const skillSplit = seg.kind === "text" ? skillSuggestionSplit(seg) : null;
+		if (skillSplit) {
 			flushReasoning("words");
 			blocks.push({
 				kind: "tool",
-				lines: markActionLead(renderSkillSuggestionRow(split.suggestion, width), copyMarks),
+				lines: markActionLead(renderSkillSuggestionRow(skillSplit.suggestion, width), copyMarks),
 				body: false,
 			});
-			const answerLines = renderTextSegmentLines(split.answer, proseWidth, bareFences, copyMarks);
-			if (answerLines.length > 0)
-				blocks.push({ kind: "prose", lines: hangSegmentLines(split.answer, answerLines, PANCODE_PREFIX(), copyMarks) });
+			pushLiveProse(skillSplit.answer);
 			if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex };
 			continue;
 		}
@@ -775,17 +846,32 @@ export function renderEntryLines(
 			});
 			continue;
 		}
-		let rendered =
-			seg.kind === "text"
-				? renderTextSegmentLines(seg, proseWidth, bareFences, copyMarks)
-				: renderErrorSegmentLines(seg, proseWidth, unboundedToolBodies);
-		if (seg.kind === "error" && !unboundedToolBodies) {
-			rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), proseWidth);
+		if (seg.kind === "text") {
+			if (split !== undefined && entry.pending && !seg.finalized) {
+				const parts = renderTextSegmentParts(seg, proseWidth, bareFences, copyMarks);
+				if (parts.chunks.length === 0 && parts.tail.length === 0) continue;
+				flushReasoning("words");
+				if (parts.chunks.length === 0) {
+					blocks.push({ kind: "prose", lines: hangSegmentLines(seg, parts.tail, PANCODE_PREFIX(), copyMarks) });
+				} else {
+					const hung = hangSegmentParts(seg, parts, PANCODE_PREFIX(), copyMarks);
+					blocks.push({ kind: "prose", chunks: hung.chunks, lines: hung.tail });
+				}
+			} else {
+				const rendered = renderTextSegmentLines(seg, proseWidth, bareFences, copyMarks);
+				if (rendered.length === 0) continue;
+				flushReasoning("words");
+				blocks.push({ kind: "prose", lines: hangSegmentLines(seg, rendered, PANCODE_PREFIX(), copyMarks) });
+			}
+		} else {
+			let rendered = renderErrorSegmentLines(seg, proseWidth, unboundedToolBodies);
+			if (!unboundedToolBodies) {
+				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), proseWidth);
+			}
+			if (rendered.length === 0) continue;
+			flushReasoning("words");
+			blocks.push({ kind: "error", lines: hangProseLines(rendered, PANCODE_PREFIX_ERROR()) });
 		}
-		if (rendered.length === 0) continue;
-		flushReasoning("words");
-		if (seg.kind === "error") blocks.push({ kind: "error", lines: hangProseLines(rendered, PANCODE_PREFIX_ERROR()) });
-		else blocks.push({ kind: "prose", lines: hangSegmentLines(seg, rendered, PANCODE_PREFIX(), copyMarks) });
 		if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex };
 	}
 	if (headKey !== undefined && cut !== undefined && cut.through > (head?.marks.length ?? 0)) {
@@ -824,9 +910,56 @@ export function renderEntryLines(
 			joinedTurns.set(entry, joined);
 		}
 	}
-	if (head !== undefined && split !== undefined) {
-		split.head = head.rows;
-		return joinTurnBlocks(blocks.slice(1), joined, head.last);
+	if (split !== undefined) {
+		const tailBlocks = head !== undefined ? blocks.slice(1) : blocks;
+		let lastChunked = -1;
+		for (let index = tailBlocks.length - 1; index >= 0; index -= 1) {
+			if (tailBlocks[index]?.chunks !== undefined) {
+				lastChunked = index;
+				break;
+			}
+		}
+		if (lastChunked >= 0) {
+			const heads: (readonly string[])[] = [];
+			let previous: Pick<TurnBlock, "kind" | "body"> | undefined;
+			if (head !== undefined) {
+				heads.push(head.rows);
+				previous = head.last;
+			}
+			for (let index = 0; index <= lastChunked; index += 1) {
+				const block = tailBlocks[index] as TurnBlock;
+				if (block.chunks !== undefined) {
+					if (previous !== undefined) heads.push(GAP_ROW);
+					for (const chunk of block.chunks) heads.push(chunk);
+					if (index < lastChunked && block.lines.length > 0) heads.push(block.lines);
+					previous = block;
+					continue;
+				}
+				const lines = block.lines;
+				let trimStart = 0;
+				let trimEnd = lines.length;
+				while (trimStart < trimEnd && isBlankRow(lines[trimStart] ?? "")) trimStart += 1;
+				while (trimEnd > trimStart && isBlankRow(lines[trimEnd - 1] ?? "")) trimEnd -= 1;
+				if (trimStart === trimEnd) continue;
+				if (previous !== undefined) {
+					const stacked = previous.kind === "tool" && block.kind === "tool" && !previous.body && !block.body;
+					if (!stacked) heads.push(GAP_ROW);
+				}
+				heads.push(trimStart === 0 && trimEnd === lines.length ? lines : lines.slice(trimStart, trimEnd));
+				previous = block;
+			}
+			split.heads = heads;
+			const lastBlock = tailBlocks[lastChunked] as TurnBlock;
+			if (lastChunked === tailBlocks.length - 1) return lastBlock.lines;
+			const afterRows = joinTurnBlocks(tailBlocks.slice(lastChunked + 1), undefined, previous);
+			if (lastBlock.lines.length === 0) return afterRows;
+			if (afterRows.length === 0) return lastBlock.lines;
+			return lastBlock.lines.concat(afterRows);
+		}
+		if (head !== undefined) {
+			split.heads = [head.rows];
+			return joinTurnBlocks(tailBlocks, joined, head.last);
+		}
 	}
 	return joinTurnBlocks(blocks, joined);
 }

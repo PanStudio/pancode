@@ -27,8 +27,14 @@ import {
 	redactUrlCredentials,
 } from "../lib/secrets/redaction.js";
 import { SECONDARY } from "./chat-ink.js";
-import type { OpenFence, RowMemo, SettledBlocks, TextSegment } from "./chat-transcript-model.js";
-import { keepRows, keptRows } from "./kept-rows.js";
+import type {
+	OpenFence,
+	RowChunkAccumulator,
+	RowMemo,
+	SettledBlocks,
+	TextSegment,
+	TextSegmentParts,
+} from "./chat-transcript-model.js";
 import { type CodeInkCarry, codeInk, codeInkLexer } from "./renderers/code-ink.js";
 import { holdInlineMath, mathFenceAfter } from "./renderers/inline-math.js";
 import { settledMarkdownHead } from "./renderers/markdown-blocks.js";
@@ -515,25 +521,78 @@ function markdownRows(
 	return rows;
 }
 
+const EMPTY_CHUNKS: readonly (readonly string[])[] = [];
+const NO_ROW_LIST: readonly string[] = [];
+
+/** Minimum rows before a staging chunk seals into an immutable settled chunk, bounding piece count on long replies. */
+const SETTLED_CHUNK_MIN_ROWS = 128;
+
+function isBlankRow(line: string): boolean {
+	return line.length === 0 || stripTerminalSequences(line).trim().length === 0;
+}
+
 /**
- * A settled text segment renders through one stock Markdown component.
- * Markdown renders each top-level block independently and caches by
- * (text, width), so a regular-screen terminal does not redraw the transcript
- * when the answer finalizes. setText always invalidates that cache, so it runs
- * only when the projected text changed. A streaming segment renders its
- * settled head and open tail apart (`renderSettledSplit`), which yields the
- * same rows.
+ * Append newly settled rows into immutable chunks, stripping leading empty rows once (matching `withoutLeadingBlanks`)
+ * and holding trailing blank rows in `pendingBlanks` so every chunk ends on a non-blank row and never mutates once
+ * exposed to downstream identity caches.
  */
-export function renderTextSegmentLines(seg: TextSegment, width: number, bareFences: boolean, marks = false): string[] {
+function appendChunkRows(acc: RowChunkAccumulator, rows: string[], minSealRows: number): void {
+	if (rows.length === 0) return;
+	let input = rows;
+	let justStarted = false;
+	if (!acc.started) {
+		let first = 0;
+		while (first < input.length && (input[first] ?? "").length === 0) first += 1;
+		if (first === input.length) {
+			for (const row of input) acc.pendingBlanks.push(row);
+			return;
+		}
+		acc.pendingBlanks.length = 0;
+		acc.started = true;
+		justStarted = true;
+		if (first > 0) input = input.slice(first);
+	}
+	let lastNonBlank = input.length - 1;
+	while (lastNonBlank >= 0) {
+		if ((justStarted && lastNonBlank === 0) || !isBlankRow(input[lastNonBlank] ?? "")) break;
+		lastNonBlank -= 1;
+	}
+	if (lastNonBlank < 0) {
+		for (const row of input) acc.pendingBlanks.push(row);
+		return;
+	}
+	const core = lastNonBlank === input.length - 1 ? input : input.slice(0, lastNonBlank + 1);
+	const trailingBlanks = lastNonBlank === input.length - 1 ? [] : input.slice(lastNonBlank + 1);
+	const combined =
+		acc.staging.length === 0 && acc.pendingBlanks.length === 0 ? core : [...acc.staging, ...acc.pendingBlanks, ...core];
+	acc.pendingBlanks = trailingBlanks;
+	if (combined.length >= minSealRows) {
+		acc.chunks.push(combined);
+		acc.staging = [];
+	} else {
+		acc.staging = combined;
+	}
+}
+
+/**
+ * A streaming text segment rendered as immutable settled chunks followed by its open tail (#428), so live frames
+ * hand settled rows straight to the renderer without copying the reply on each delta.
+ */
+export function renderTextSegmentParts(
+	seg: TextSegment,
+	width: number,
+	bareFences: boolean,
+	marks = false,
+): TextSegmentParts {
 	if (!seg.finalized && seg.diffusion) {
-		return renderDiffusionFrameLines(seg, seg.diffusion.settled, width);
+		return { chunks: EMPTY_CHUNKS, tail: renderDiffusionFrameLines(seg, seg.diffusion.settled, width) };
 	}
 	const epoch = skinEpoch();
 	if (seg.rendered?.source !== seg.text || seg.rendered.finalized !== seg.finalized || seg.rendered.epoch !== epoch) {
-		seg.rendered = { source: seg.text, finalized: seg.finalized, epoch, layouts: new Map() };
+		seg.rendered = { source: seg.text, finalized: seg.finalized, epoch, layouts: new Map(), parts: new Map() };
 	}
-	const key = `${width}|${bareFences}`;
-	const cached = seg.rendered.layouts.get(key);
+	const key = `${width}|${bareFences}|${marks}`;
+	const cached = seg.rendered.parts.get(key);
 	if (cached !== undefined) return cached;
 	const startedAt = seg.finalized ? 0 : performance.now();
 	seg.prose ??= new AssistantProseProjection();
@@ -549,10 +608,13 @@ export function renderTextSegmentLines(seg: TextSegment, width: number, bareFenc
 		memo = seg.finalized ? undefined : { width, bareFences, epoch, rows: new Map(), plain: new Map() };
 	// A settled segment can last the whole session, so it keeps only its layouts.
 	seg.rowMemo = seg.finalized ? undefined : memo;
-	let rows =
-		seg.settled !== undefined || !seg.finalized ? renderSettledSplit(seg, width, bareFences, memo, marks) : null;
-	if (seg.finalized) delete seg.settled;
-	if (rows === null) {
+	let parts =
+		seg.settled !== undefined || !seg.finalized ? renderSettledSplitParts(seg, width, bareFences, memo, marks) : null;
+	if (seg.finalized) {
+		delete seg.settled;
+		delete seg.hungChunks;
+	}
+	if (parts === null) {
 		const prose = seg.secrets.textFrom(0);
 		if (seg.markdown === undefined || seg.markdown.epoch !== epoch)
 			seg.markdown = { view: chatMarkdown(prose, bareFences), source: prose, epoch };
@@ -560,19 +622,42 @@ export function renderTextSegmentLines(seg: TextSegment, width: number, bareFenc
 			seg.markdown.view.setText(prose);
 			seg.markdown.source = prose;
 		}
-		rows = markdownRows(seg.markdown.view, width, bareFences, memo, undefined, marks, prose);
+		const rows = markdownRows(seg.markdown.view, width, bareFences, memo, undefined, marks, prose);
+		parts = { chunks: EMPTY_CHUNKS, tail: withoutLeadingBlanks(rows) };
 	}
-	const lines = withoutLeadingBlanks(rows);
-	// Dropping the same leading blanks as last time keeps what the split vouched for, one row per blank fewer.
-	const previous = seg.unblanked;
-	if (lines !== rows && previous !== undefined && previous.rows !== previous.lines) {
-		const dropped = rows.length - lines.length;
-		if (previous.rows.length - previous.lines.length === dropped)
-			keepRows(lines, previous.lines, keptRows(rows, previous.rows) - dropped);
+	if (!seg.finalized) {
+		seg.liveRender = { durationMs: performance.now() - startedAt, codeUnits: seg.text.length };
+		seg.rendered.parts.set(key, parts);
+		if (seg.rendered.parts.size > 3) {
+			const oldest = seg.rendered.parts.keys().next().value;
+			if (oldest !== undefined) seg.rendered.parts.delete(oldest);
+		}
 	}
-	if (seg.finalized) delete seg.unblanked;
-	else seg.unblanked = { rows, lines };
-	if (!seg.finalized) seg.liveRender = { durationMs: performance.now() - startedAt, codeUnits: seg.text.length };
+	return parts;
+}
+
+/**
+ * A settled text segment renders through one stock Markdown component.
+ * Markdown renders each top-level block independently and caches by
+ * (text, width), so a regular-screen terminal does not redraw the transcript
+ * when the answer finalizes. setText always invalidates that cache, so it runs
+ * only when the projected text changed. A streaming segment renders its
+ * settled head and open tail apart (`renderSettledSplitParts`), which yields the
+ * same rows.
+ */
+export function renderTextSegmentLines(seg: TextSegment, width: number, bareFences: boolean, marks = false): string[] {
+	if (!seg.finalized && seg.diffusion) {
+		return renderDiffusionFrameLines(seg, seg.diffusion.settled, width);
+	}
+	const epoch = skinEpoch();
+	if (seg.rendered?.source !== seg.text || seg.rendered.finalized !== seg.finalized || seg.rendered.epoch !== epoch) {
+		seg.rendered = { source: seg.text, finalized: seg.finalized, epoch, layouts: new Map(), parts: new Map() };
+	}
+	const key = `${width}|${bareFences}|${marks}`;
+	const cached = seg.rendered.layouts.get(key);
+	if (cached !== undefined) return cached;
+	const parts = renderTextSegmentParts(seg, width, bareFences, marks);
+	const lines = parts.chunks.length === 0 ? parts.tail : NO_ROW_LIST.concat(...parts.chunks, parts.tail);
 	seg.rendered.layouts.set(key, lines);
 	if (seg.rendered.layouts.size > 3) {
 		const oldest = seg.rendered.layouts.keys().next().value;
@@ -585,19 +670,19 @@ export function renderTextSegmentLines(seg: TextSegment, width: number, bareFenc
 const SETTLED_RUN_CODE_UNITS = 8_192;
 
 /**
- * The rows of a streaming segment as its settled head, rendered once per
+ * The rows of a streaming segment as immutable settled chunks, rendered once per
  * width, followed by its open tail (#428). Null when the segment cannot split,
  * and the caller renders the whole text as one component. A finalized segment
  * renders through the split it streamed with one last time, so finalizing
  * re-renders only the tail.
  */
-function renderSettledSplit(
+function renderSettledSplitParts(
 	seg: TextSegment,
 	width: number,
 	bareFences: boolean,
 	memo: RowMemo | undefined,
 	marks: boolean,
-): string[] | null {
+): TextSegmentParts | null {
 	const secrets = seg.secrets;
 	if (seg.settled === null || secrets === undefined) return null;
 	let settled = seg.settled;
@@ -632,8 +717,18 @@ function renderSettledSplit(
 	}
 	const epoch = skinEpoch();
 	let layout = settled.layout;
-	if (layout?.width !== width || layout.bareFences !== bareFences || layout.epoch !== epoch) {
-		layout = { width, bareFences, epoch, rows: [], through: 0 };
+	if (layout?.width !== width || layout.bareFences !== bareFences || layout.epoch !== epoch || layout.marks !== marks) {
+		layout = {
+			width,
+			bareFences,
+			epoch,
+			marks,
+			chunks: [],
+			staging: [],
+			pendingBlanks: [],
+			started: false,
+			through: 0,
+		};
 		settled.layout = layout;
 	}
 	const last = settled.cuts.length - 1;
@@ -652,41 +747,37 @@ function renderSettledSplit(
 			seg.settled = null;
 			return null;
 		}
-		for (const row of rows) layout.rows.push(row);
+		appendChunkRows(layout, rows, SETTLED_CHUNK_MIN_ROWS);
 		layout.through = cut;
 		runStart = -1;
 	}
-	const fenceRows = fence === null ? null : openFenceRows(fence, region, width, bareFences, epoch, memo);
-	let rows: string[];
+	const fenceRows = fence === null ? null : openFenceRows(fence, region, width, bareFences, epoch, marks, layout, memo);
 	if (fenceRows !== null && fence?.layout !== undefined) {
-		rows = layout.rows.concat(fence.layout.rows, fenceRows);
-	} else {
-		let tail = settled.tail;
-		if (tail === undefined || tail.epoch !== epoch || tail.bareFences !== bareFences) {
-			tail = { view: chatMarkdown(region, bareFences), source: region, epoch, bareFences };
-			settled.tail = tail;
-		} else if (tail.source !== region) {
-			tail.view.setText(region);
-			tail.source = region;
-		}
-		rows = layout.rows.concat(markdownRows(tail.view, width, bareFences, memo, undefined, marks, region));
+		const fenceLayout = fence.layout;
+		const chunks: (readonly string[])[] = [];
+		for (const chunk of layout.chunks) chunks.push(chunk);
+		if (layout.staging.length > 0) chunks.push(layout.staging);
+		for (const chunk of fenceLayout.chunks) chunks.push(chunk);
+		if (fenceLayout.staging.length > 0) chunks.push(fenceLayout.staging);
+		const joinedTail = fenceLayout.pendingBlanks.length === 0 ? fenceRows : fenceLayout.pendingBlanks.concat(fenceRows);
+		const tail = fenceLayout.started ? joinedTail : withoutLeadingBlanks(joinedTail);
+		return { chunks, tail };
 	}
-	// A layout's head rows only grow, and so do an open fence's settled rows, so every such row the last frame
-	// returned still leads in place.
-	const fenceLayout = fenceRows === null ? undefined : fence?.layout;
-	const returned = settled.returned;
-	if (returned?.layout === layout) {
-		const held = returned.fence !== undefined && returned.fence === fenceLayout ? returned.fenceRows : 0;
-		keepRows(rows, returned.rows, returned.headRows + held);
+	let tailState = settled.tail;
+	if (tailState === undefined || tailState.epoch !== epoch || tailState.bareFences !== bareFences) {
+		tailState = { view: chatMarkdown(region, bareFences), source: region, epoch, bareFences };
+		settled.tail = tailState;
+	} else if (tailState.source !== region) {
+		tailState.view.setText(region);
+		tailState.source = region;
 	}
-	settled.returned = {
-		layout,
-		fence: fenceLayout,
-		rows,
-		headRows: layout.rows.length,
-		fenceRows: fenceLayout?.rows.length ?? 0,
-	};
-	return rows;
+	const openRows = markdownRows(tailState.view, width, bareFences, memo, undefined, marks, region);
+	const chunks: (readonly string[])[] = [];
+	for (const chunk of layout.chunks) chunks.push(chunk);
+	if (layout.staging.length > 0) chunks.push(layout.staging);
+	const joinedTail = layout.pendingBlanks.length === 0 ? openRows : layout.pendingBlanks.concat(openRows);
+	const tail = layout.started ? joinedTail : withoutLeadingBlanks(joinedTail);
+	return { chunks, tail };
 }
 
 /**
@@ -780,6 +871,8 @@ function openFenceRows(
 	width: number,
 	bareFences: boolean,
 	epoch: number,
+	marks: boolean,
+	parent: RowChunkAccumulator & { through: number },
 	memo: RowMemo | undefined,
 ): string[] | null {
 	if (width < 8) return null;
@@ -787,12 +880,32 @@ function openFenceRows(
 	const openLine = region.slice(lineStart);
 	if (openLine.includes("\r") || /^ {0,3}[`~]/u.test(openLine.replaceAll("\t", "   "))) return null;
 	let layout = open.layout;
-	if (layout?.width !== width || layout.bareFences !== bareFences || layout.epoch !== epoch) {
+	if (
+		layout?.width !== width ||
+		layout.bareFences !== bareFences ||
+		layout.epoch !== epoch ||
+		layout.marks !== marks ||
+		layout.parentThrough !== parent.through
+	) {
 		// The opening line and one short code line draw the opening line's rows and one more.
 		const rows = markdownRows(chatMarkdown(`${open.opener}\nx`, bareFences), width, bareFences);
 		const header = rows.length - 1;
 		const start = open.opener.length + 1;
-		layout = { width, bareFences, epoch, header, rows: rows.slice(0, header), through: start, carry: open.lexer?.start };
+		layout = {
+			width,
+			bareFences,
+			epoch,
+			marks,
+			parentThrough: parent.through,
+			header,
+			chunks: [],
+			staging: [],
+			pendingBlanks: parent.pendingBlanks.slice(),
+			started: parent.started,
+			through: start,
+			carry: open.lexer?.start,
+		};
+		appendChunkRows(layout, rows.slice(0, header), SETTLED_CHUNK_MIN_ROWS);
 		open.layout = layout;
 	}
 	// Lines settle through the last complete line that is neither blank, since Pi drops a fence's trailing line end,
@@ -808,7 +921,7 @@ function openFenceRows(
 		const code = region.slice(layout.through, settleTo - 1);
 		const md = fenceMarkdown(`${open.opener}\n${code}`, bareFences, open, layout.carry);
 		const rows = markdownRows(md, width, bareFences);
-		for (let index = layout.header; index < rows.length; index += 1) layout.rows.push(rows[index] ?? "");
+		appendChunkRows(layout, rows.slice(layout.header), SETTLED_CHUNK_MIN_ROWS);
 		const lexer = open.lexer;
 		if (lexer !== null && layout.carry !== undefined) {
 			let carry = layout.carry;
