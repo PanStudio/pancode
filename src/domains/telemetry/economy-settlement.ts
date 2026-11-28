@@ -285,7 +285,7 @@ function marginalChargeOf(
 	if (kind !== "pay-per-token") return { amount: notObserved };
 	const usd = spend.usd;
 	if (usd.kind !== "measured" && usd.kind !== "estimated") return { amount: notObserved };
-	if (spend.pricedBy === "target-rates")
+	if (spend.pricedBy === "connection-rates")
 		return { currency: "USD", amount: { kind: "estimated", value: usd.value, method: "declared-tariff" } };
 	if (spend.pricedBy === "catalog")
 		return { currency: "USD", amount: { kind: "estimated", value: usd.value, method: "catalog" } };

@@ -33,12 +33,12 @@ export {
 	endpointCapacityFor,
 	endpointCapacityForStatus,
 	foregroundStreamUsage,
-	gatewayEndpointKey,
 	modelEndpointKey,
 	modelStreamUsage,
 	registerBackgroundStream,
 	registerForegroundStream,
 	resolveEndpointCapacities,
+	routerEndpointKey,
 } from "./endpoint-capacity.js";
 export { endpointThroughput, recordEndpointThroughput } from "./endpoint-throughput.js";
 export { acceptsImageInput } from "./image-input.js";

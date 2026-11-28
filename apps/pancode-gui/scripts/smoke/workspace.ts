@@ -76,9 +76,9 @@ export async function workspaceSteps(run: SmokeRun) {
 		await problemNotice.waitFor();
 		await page.keyboard.press("Escape");
 		await openDialog.waitFor({ state: "detached" });
-		await navigate("All settings");
+		await navigate("Advanced");
 		// The write surface: a select saves through the engine, a project-set value refuses, a destructive
-		// change needs its named confirmation. All settings' search reaches every control by its path.
+		// change needs its named confirmation. Advanced's search reaches every control by its path.
 		await findSetting.fill("chat.thinkingLevel");
 		const thinking = setting("chat.thinkingLevel");
 		const level = (await thinking.getByRole("combobox").inputValue()) === "low" ? "high" : "low";
@@ -179,7 +179,7 @@ export async function workspaceSteps(run: SmokeRun) {
 						const rect = element.getBoundingClientRect();
 						return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
 					});
-				for (const name of ["Deny", "Allow once"]) {
+				for (const name of ["Deny", "Approve once"]) {
 					const answer = noticePage.locator(".conversation__approval").getByRole("button", { name, exact: true });
 					await answer.scrollIntoViewIfNeeded();
 					assert.equal(await receivesPointer(answer), true, `${name} stays reachable with notices at ${width}×${height}`);
@@ -235,7 +235,7 @@ export async function workspaceSteps(run: SmokeRun) {
 		await dark(false);
 		await page
 			.locator("main")
-			.getByRole("link", { name: /^Effective values/ })
+			.getByRole("link", { name: /^Effective settings/ })
 			.click();
 		await page.getByLabel(/^Filter settings/).fill("chat.model");
 		await page.getByText("fixture-local-model", { exact: true }).waitFor();
@@ -244,7 +244,7 @@ export async function workspaceSteps(run: SmokeRun) {
 		await dark(true);
 		await check("settings-inspection-dark");
 		await dark(false);
-		await page.getByRole("link", { name: "Sources & timing", exact: true }).click();
+		await page.getByRole("link", { name: "Sources and timing", exact: true }).click();
 		// Each source category is a disclosure; the hook is listed inside the closed Hooks one.
 		await page
 			.locator("main")
@@ -460,7 +460,7 @@ export async function workspaceSteps(run: SmokeRun) {
 		await navigate("System");
 		await page.locator("main summary", { hasText: "PanCode folders" }).waitFor();
 		await check("system-dark");
-		await page.locator("main").getByRole("link", { name: "Other coding agents", exact: true }).click();
+		await page.locator("main").getByRole("link", { name: "External coding agents", exact: true }).click();
 		await page.locator("main").getByRole("heading", { name: "Codex", exact: true }).waitFor();
 		await check("interop-dark");
 		await dark(false);

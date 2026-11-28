@@ -20,6 +20,7 @@ import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
 import type { isUserOriginAudienceRefusal } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { forcedAcpAgentId } from "../domains/interop/peer-modes.js";
@@ -153,7 +154,7 @@ export async function borrowHeadlessRoute(
 	}
 	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
 	if (projectTargets) return null;
-	if (classifyDefaultTarget(settings).kind !== "no-target") return null;
+	if (classifyDefaultTarget(settings).kind !== "no-connection") return null;
 	if (targetId !== undefined && settings.connections.some((target) => target.id === targetId)) return null;
 	const { headlessChatRoute } = await import("./detect-chat-routes.js");
 	const found = await headlessChatRoute(settings, targetId, {
@@ -292,7 +293,7 @@ async function explicitSkillPathErrors(skillPaths: ReadonlyArray<string>): Promi
 	const errors: string[] = [];
 	// The skill loader's graph loads only when a --skill path is given.
 	if (skillPaths.length === 0) return errors;
-	const { loadSkills } = await import("../domains/resources/index.js");
+	const { loadSkills } = await import("../domains/hub/index.js");
 	for (const skillPath of skillPaths) {
 		const list = loadSkills({ disableDiscovery: true, explicitSkillPaths: [skillPath] });
 		if (list.items.length > 0) continue;
@@ -342,7 +343,7 @@ async function headlessSlashPreflight(
 	const command = parseSlashCommand(task);
 	if (command.kind === "skill-invocation") {
 		const { expandPromptTemplateInput, loadPromptTemplates, loadSkills, parsePendingSkillRequests } = await import(
-			"../domains/resources/index.js"
+			"../domains/hub/index.js"
 		);
 		const skillRequest = parsePendingSkillRequests(task, loadSkills({ cwd: process.cwd(), ...skillOptions }), {
 			cwd: process.cwd(),
@@ -361,7 +362,7 @@ async function headlessSlashPreflight(
 	// An extension command or a takeover is answered by the runtime the boot path starts (WTF-P F04).
 	const { installedExtensionClaims } = await import("../domains/extensions/index.js");
 	if (installedExtensionClaims(command.token, process.cwd())) return null;
-	const { expandPromptTemplateInput, loadPromptTemplates } = await import("../domains/resources/index.js");
+	const { expandPromptTemplateInput, loadPromptTemplates } = await import("../domains/hub/index.js");
 	const templates = loadPromptTemplates({ cwd: process.cwd() });
 	if (!templates.items.some((template) => template.name === command.token)) {
 		// `/<id>:<prompt>` names a trusted MCP server's recorded prompt; the boot path asks the server for it.
@@ -644,7 +645,7 @@ async function executeRunCommand(
 					if (borrowed === null && parsed.target === undefined) {
 						let unconfigured = false;
 						try {
-							unconfigured = classifyDefaultTarget(readStrictLayeredSettings(process.cwd()).settings).kind === "no-target";
+							unconfigured = classifyDefaultTarget(readStrictLayeredSettings(process.cwd()).settings).kind === "no-connection";
 						} catch {
 							// Unreadable settings keep the boot path's own diagnostic.
 						}
@@ -858,7 +859,7 @@ async function runDispatch(
 	const { wrapTextWithAnsi } = await import("../engine/text-wrap.js");
 	setShutdownTextWrapper(wrapTextWithAnsi);
 	const { createAgentsDomainModule } = await import("../domains/agents/module.js");
-	const { loadSkills: loadSkillCatalog } = await import("../domains/resources/skills/loader.js");
+	const { loadSkills: loadSkillCatalog } = await import("../domains/hub/skills/loader.js");
 	const { audienceRefusalStandIn } = await import("../domains/agents/spec.js");
 	const { ConfigDomainModule } = await import("../domains/config/module.js");
 	const { createContextDomainModule } = await import("../domains/context/module.js");
@@ -870,11 +871,11 @@ async function runDispatch(
 	const { InteropDomainModule } = await import("../domains/interop/module.js");
 	const { PluginsDomainModule } = await import("../domains/plugins/module.js");
 	const { ensurePancodeState } = await import("../domains/install/index.js");
-	const { buildDispatchMemorySection } = await import("../domains/memory/index.js");
+	const { buildDispatchMemorySection, memoryRecordCount } = await import("../domains/memory/index.js");
 	const { createPromptsDomainModule } = await import("../domains/prompts/module.js");
 	const { resolveEffectivePricing } = await import("../domains/providers/catalog.js");
 	const { ProvidersDomainModule } = await import("../domains/providers/module.js");
-	const { ResourcesDomainModule } = await import("../domains/resources/module.js");
+	const { HubDomainModule } = await import("../domains/hub/module.js");
 	const { SafetyDomainModule } = await import("../domains/safety/module.js");
 	const { SchedulingDomainModule } = await import("../domains/scheduling/module.js");
 	const { SessionDomainModule } = await import("../domains/session/module.js");
@@ -895,8 +896,9 @@ async function runDispatch(
 		ExtensionsDomainModule,
 		PluginsDomainModule,
 		InteropDomainModule,
-		ResourcesDomainModule,
+		HubDomainModule,
 		createContextDomainModule({
+			memoryCount: memoryRecordCount,
 			noContextFiles: options.noContextFiles === true,
 			startupHintHost: {
 				initCommand: "pancode context init",
@@ -906,7 +908,7 @@ async function runDispatch(
 		}),
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: options.noContextFiles === true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: options.noContextFiles === true }),
 		createAgentsDomainModule({ loadSkills: loadSkillCatalog }),
 		workerHooks.middlewareModule,
 		SessionDomainModule,

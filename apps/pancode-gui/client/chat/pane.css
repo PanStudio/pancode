@@ -246,7 +246,7 @@
 .pane-card__state {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: var(--space-2);
 	flex-wrap: wrap;
 	justify-content: flex-end;
 	text-align: right;
@@ -368,7 +368,7 @@
    and won on load order, which left a padless tinted chip behind the word. */
 .pane .status-mark,
 .pane .status-mark[data-tone] {
-	gap: 5px;
+	gap: var(--space-1);
 	padding: 0;
 	border: 0;
 	background: transparent;
@@ -487,7 +487,7 @@
 .pane-legend {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 2px var(--space-3);
+	gap: var(--space-1) var(--space-3);
 	margin: 0;
 	padding: 0;
 	list-style: none;
@@ -497,7 +497,7 @@
 .pane-legend li {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
+	gap: var(--space-1);
 }
 .pane-legend li::before {
 	content: "";
@@ -538,7 +538,7 @@
 }
 /* The approval dot sits in the same 14px cell as the mark, so every title starts on one edge. */
 .pane-agents li > .wb-dot {
-	margin-inline: 3.5px;
+	margin-inline: var(--space-1);
 }
 .pane-agents li:has(a:hover) {
 	background: var(--wb-hover);
@@ -559,13 +559,13 @@
 	color: var(--ink-muted);
 }
 .pane-hint {
-	margin: var(--space-6) 0 0;
+	margin: var(--space-5) 0 0;
 	font-size: var(--text-exact);
 	line-height: 1.6;
 	color: var(--ink-muted);
 }
 .pane-hint kbd {
-	padding: 1px 5px;
+	padding: var(--space-1) var(--space-1);
 	border: 1px solid var(--line-float);
 	border-radius: var(--radius-sm);
 	background: var(--wb-faint);
@@ -631,8 +631,8 @@
 .pane-link {
 	position: relative;
 	min-height: 0;
-	padding: 3px 7px;
-	margin-right: -7px;
+	padding: var(--space-1) var(--space-2);
+	margin-right: calc(var(--space-2) * -1);
 	border: 0;
 	border-radius: var(--radius-sm);
 	background: transparent;
@@ -651,15 +651,15 @@
 }
 .pane-steps {
 	display: grid;
-	gap: 10px;
-	margin: 2px 0 0;
+	gap: var(--space-3);
+	margin: var(--space-1) 0 0;
 	padding: 0;
 	list-style: none;
 }
 .pane-steps li {
 	display: flex;
 	align-items: flex-start;
-	gap: 10px;
+	gap: var(--space-3);
 	font-size: var(--text-meta);
 	line-height: 1.45;
 }
@@ -683,7 +683,7 @@
 	place-items: center;
 	width: 16px;
 	height: 16px;
-	margin-top: 1px;
+	margin-top: var(--space-1);
 	border: 1.5px solid var(--line-float);
 	border-radius: 50%;
 	color: var(--accent);
@@ -714,7 +714,7 @@
 	border-color: var(--status-warn-line);
 }
 .pane-steps .pancode-pulse {
-	margin-top: 1px;
+	margin-top: var(--space-1);
 }
 
 .diffstat {
@@ -776,7 +776,7 @@
 .change-file__badge {
 	flex: none;
 	min-width: 30px;
-	padding: 2px 4px;
+	padding: var(--space-1) var(--space-1);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
 	font: 500 var(--text-instrument) / var(--leading-tight) var(--font-mono);
@@ -808,7 +808,7 @@
 }
 .change-file__pending {
 	flex: none;
-	padding: 1px 7px;
+	padding: var(--space-1) var(--space-2);
 	border: 1px solid var(--status-warn-line);
 	border-radius: var(--radius-sm);
 	font-size: var(--text-exact);
@@ -864,7 +864,7 @@
 	align-items: center;
 	gap: var(--space-3);
 	min-height: 34px;
-	padding: 2px var(--space-2);
+	padding: var(--space-1) var(--space-2);
 }
 .touched__calls {
 	flex: none;
@@ -882,7 +882,7 @@
 	display: grid;
 	justify-items: center;
 	gap: var(--space-2);
-	padding: var(--space-12) var(--space-6);
+	padding: var(--space-7) var(--space-5);
 	text-align: center;
 	color: var(--ink-muted);
 }
@@ -906,7 +906,7 @@
 
 /* A drill-in body: the column's gutters and rhythm. */
 .pane-drill {
-	padding: var(--space-2) var(--space-3) var(--space-6);
+	padding: var(--space-2) var(--space-3) var(--space-5);
 }
 
 /* ---- the card that closes a turn which changed files ------------------------------ */
@@ -938,7 +938,7 @@
 }
 .turn-changes > header button {
 	min-height: 0;
-	padding: 4px 10px;
+	padding: var(--space-1) var(--space-3);
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
 }

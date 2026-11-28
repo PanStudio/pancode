@@ -59,13 +59,13 @@ import {
 	defaultUrlFor,
 	deriveTargetId,
 	describeAuthStatus,
-	gatewayUrlGuidance,
 	inventoryNote,
 	normalizeUrl,
 	offeredUrlFor,
 	PROTOCOL_COMPAT_RUNTIME_IDS,
 	preferredModelFor,
 	probeLines,
+	requiredUrlGuidance,
 	resolveSupportedWireModels,
 	runtimeProbe,
 	runtimesForCategory,
@@ -95,7 +95,7 @@ function printSummary(settings: PancodeSettings, descriptor: ConnectionDescripto
 	if (descriptor.url) process.stdout.write(`  url        ${descriptor.url}\n`);
 	if (descriptor.defaultModel) process.stdout.write(`  model      ${descriptor.defaultModel}\n`);
 	if (descriptor.auth?.apiKeyEnvVar) process.stdout.write(`  apiKeyEnv  ${descriptor.auth.apiKeyEnvVar}\n`);
-	if (descriptor.gateway) process.stdout.write("  gateway    true\n");
+	if (descriptor.modelRouter) process.stdout.write("  modelRouter true\n");
 	if (descriptor.lifecycle) process.stdout.write(`  lifecycle  ${descriptor.lifecycle}\n`);
 	if (descriptor.contextTier) process.stdout.write(`  contextTier ${descriptor.contextTier}\n`);
 	if (probe) {
@@ -208,9 +208,9 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	if (!url && support.supportsCustomUrl) {
 		url = offeredUrlFor(runtime);
 	}
-	if (!url && runtime.gatewayUrl) {
-		printError(`--url is required for ${runtime.id}: give the ${runtime.gatewayUrl.label}`);
-		for (const line of gatewayUrlGuidance(runtime)) process.stderr.write(`  ${line}\n`);
+	if (!url && runtime.requiredUrl) {
+		printError(`--url is required for ${runtime.id}: give the ${runtime.requiredUrl.label}`);
+		for (const line of requiredUrlGuidance(runtime)) process.stderr.write(`  ${line}\n`);
 		return 2;
 	}
 	if (url && runtime.id === "lmstudio") {
@@ -258,7 +258,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
 			...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
 			...(oauthProfile !== undefined ? { oauthProfile } : {}),
-			gateway: args.gateway || existing?.gateway === true,
+			modelRouter: args.modelRouter || existing?.modelRouter === true,
 			...(args.lifecycle !== undefined
 				? { lifecycle: args.lifecycle }
 				: existing?.lifecycle !== undefined
@@ -295,7 +295,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
 			...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
 			...(oauthProfile !== undefined ? { oauthProfile } : {}),
-			gateway: args.gateway || existing?.gateway === true,
+			modelRouter: args.modelRouter || existing?.modelRouter === true,
 			...(args.lifecycle !== undefined
 				? { lifecycle: args.lifecycle }
 				: existing?.lifecycle !== undefined
@@ -588,13 +588,13 @@ export async function runTargetSetupInteractive(
 	const targetId = idInput;
 
 	let url: string | undefined = existing?.url;
-	if (runtime.gatewayUrl) {
-		process.stdout.write(`\n${runtime.gatewayUrl.label}:\n`);
-		for (const line of gatewayUrlGuidance(runtime)) process.stdout.write(`  ${line}\n`);
+	if (runtime.requiredUrl) {
+		process.stdout.write(`\n${runtime.requiredUrl.label}:\n`);
+		for (const line of requiredUrlGuidance(runtime)) process.stdout.write(`  ${line}\n`);
 		for (;;) {
-			const urlInput = await ask(rl, runtime.gatewayUrl.label, defaults.url ?? existing?.url);
+			const urlInput = await ask(rl, runtime.requiredUrl.label, defaults.url ?? existing?.url);
 			if (urlInput === null) return 0;
-			const problem = urlInput.length > 0 ? targetUrlProblem(urlInput) : `the ${runtime.gatewayUrl.label} is required.`;
+			const problem = urlInput.length > 0 ? targetUrlProblem(urlInput) : `the ${runtime.requiredUrl.label} is required.`;
 			if (problem === null) {
 				url = normalizeUrl(urlInput, runtime.id);
 				break;
@@ -708,7 +708,7 @@ export async function runTargetSetupInteractive(
 		...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
 		...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
 		...(oauthProfile !== undefined ? { oauthProfile } : {}),
-		gateway: defaults.gateway,
+		modelRouter: defaults.modelRouter,
 		...(defaults.lifecycle !== undefined
 			? { lifecycle: defaults.lifecycle }
 			: existing?.lifecycle !== undefined
@@ -793,8 +793,8 @@ export async function runTargetSetupInteractive(
 	}
 	if (!validateContextWindowOverride(runtime, model, contextWindowChoice, defaults.force)) return 2;
 
-	const gatewayDefault = defaults.gateway || existing?.gateway === true;
-	const gatewayAnswer = gatewayDefault ? true : await askYesNo(rl, "Mark as gateway?", false);
+	const modelRouterDefault = defaults.modelRouter || existing?.modelRouter === true;
+	const modelRouterAnswer = modelRouterDefault ? true : await askYesNo(rl, "Mark as model router?", false);
 
 	const configured = buildDescriptor(runtime, targetId, {
 		...(url !== undefined ? { url } : {}),
@@ -802,7 +802,7 @@ export async function runTargetSetupInteractive(
 		...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
 		...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
 		...(oauthProfile !== undefined ? { oauthProfile } : {}),
-		gateway: gatewayAnswer,
+		modelRouter: modelRouterAnswer,
 		...(defaults.lifecycle !== undefined
 			? { lifecycle: defaults.lifecycle }
 			: existing?.lifecycle !== undefined

@@ -122,7 +122,7 @@ function assertCharged(charge: Charge | undefined): void {
 	);
 	// Declared target rates price the call as measured (#434).
 	strictEqual(facts.usd.coverage.measured, 1);
-	strictEqual(charge.pricedBy, "target-rates");
+	strictEqual(charge.pricedBy, "connection-rates");
 }
 
 /**
@@ -253,7 +253,7 @@ describe("System One paid requests: admission and accounting", () => {
 		strictEqual(factKnownValue(charge.facts.usage.cacheRead), 0);
 		strictEqual(factKnownValue(charge.facts.usage.cacheWrite), 0);
 		strictEqual(factKnownValue(charge.facts.totalTokens), 589);
-		strictEqual(charge.pricedBy, "target-rates");
+		strictEqual(charge.pricedBy, "connection-rates");
 		const settled = await calls();
 		strictEqual(settled.length, 1);
 		strictEqual(settled[0]?.ctx.agent.role, "system-one");

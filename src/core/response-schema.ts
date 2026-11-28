@@ -43,7 +43,7 @@ const OPENAI_SCHEMA_RUNTIME_ID = "lmstudio";
  * warning names is real, and the only thing that makes this entry safe is that
  * somebody measured it.
  */
-const GATEWAY_SCHEMA_RUNTIME_ID = "litellm";
+const MODEL_ROUTER_SCHEMA_RUNTIME_ID = "litellm";
 
 /**
  * How a runtime spells a JSON-schema response constraint on the wire.
@@ -72,7 +72,7 @@ export type ResponseSchemaDialect = "llamacpp-json-object" | "openai-json-schema
 export function responseSchemaDialectFor(runtimeId: string): ResponseSchemaDialect | null {
 	if (runtimeId === RESPONSE_SCHEMA_RUNTIME_ID) return "llamacpp-json-object";
 	if (runtimeId === OPENAI_SCHEMA_RUNTIME_ID) return "openai-json-schema";
-	if (runtimeId === GATEWAY_SCHEMA_RUNTIME_ID) return "openai-json-schema";
+	if (runtimeId === MODEL_ROUTER_SCHEMA_RUNTIME_ID) return "openai-json-schema";
 	return null;
 }
 
@@ -135,7 +135,7 @@ export function outputConfigFormatFor(schema: Record<string, unknown>): Record<s
  */
 export function runtimeSpeaksResponseSchemaDialect(runtime: { id: string; kind: string; apiFamily: string }): boolean {
 	if (runtime.kind !== "http" || runtime.apiFamily !== "openai-completions") return false;
-	return runtime.id === RESPONSE_SCHEMA_RUNTIME_ID || runtime.id === GATEWAY_SCHEMA_RUNTIME_ID;
+	return runtime.id === RESPONSE_SCHEMA_RUNTIME_ID || runtime.id === MODEL_ROUTER_SCHEMA_RUNTIME_ID;
 }
 
 /**

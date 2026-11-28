@@ -7,7 +7,7 @@ import {
 	readDiscoveredEndpointSlots,
 	recordDiscoveredEndpointSlots,
 } from "./endpoint-slots-store.js";
-import { isModelRoutedGatewayRuntime } from "./model-routed-gateway.js";
+import { isModelRoutedRuntime } from "./model-routed-provider.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
@@ -65,52 +65,52 @@ export function canonicalEndpointKey(value: ConnectionDescriptor | string): stri
 const MODEL_KEY_SEPARATOR = "#model=";
 
 /**
- * The slot key optional work admits against. Behind a model-routed gateway that
+ * The slot key optional work admits against. Behind a model router that
  * nothing bounds, the request's own model is the scheduler it competes with;
- * once the gateway carries a bound, every model behind it counts.
+ * once the router carries a bound, every model behind it counts.
  */
 export function backgroundSlotKey(
 	target: ConnectionDescriptor,
 	wireModelId: string,
-	bounded: (gatewayKey: string) => boolean,
+	bounded: (routerKey: string) => boolean,
 ): string | null {
-	const gateway = canonicalEndpointKey(target);
+	const router = canonicalEndpointKey(target);
 	const model = modelEndpointKey(target, wireModelId);
-	if (gateway === null || model === gateway) return gateway;
-	return bounded(gateway) ? gateway : model;
+	if (router === null || model === router) return router;
+	return bounded(router) ? router : model;
 }
 
 /**
  * Slot identity of one model's requests on a target: the endpoint key, with
- * the model appended behind a model-routed gateway. Every stream counted
- * under a model key also counts under its gateway key (`countStream`), so a
- * reader keyed by the gateway URL, dispatch admission included, sees the same
+ * the model appended behind a model router. Every stream counted
+ * under a model key also counts under its router key (`countStream`), so a
+ * reader keyed by the router URL, dispatch admission included, sees the same
  * totals it always did.
  */
 export function modelEndpointKey(target: ConnectionDescriptor, wireModelId: string | null | undefined): string | null {
 	const key = canonicalEndpointKey(target);
-	if (key === null || !wireModelId || !isModelRoutedGatewayRuntime(target.runtime)) return key;
+	if (key === null || !wireModelId || !isModelRoutedRuntime(target.runtime)) return key;
 	return `${key}${MODEL_KEY_SEPARATOR}${encodeURIComponent(wireModelId)}`;
 }
 
 /**
  * Occupancy one key competes with in `usage` (an `endpointCapacityUsage` or
  * local stream map). A model key counts its own streams plus any counted on
- * its gateway without a model: a request the host could not attribute may be
+ * its router without a model: a request the host could not attribute may be
  * on this very model, so it still blocks optional work. Any other key reads
  * its own count, exactly as before.
  */
 export function modelStreamUsage(usage: Readonly<Record<string, number>>, endpointKey: string): number {
-	const gateway = gatewayEndpointKey(endpointKey);
-	if (gateway === endpointKey) return usage[endpointKey] ?? 0;
-	const prefix = `${gateway}${MODEL_KEY_SEPARATOR}`;
+	const router = routerEndpointKey(endpointKey);
+	if (router === endpointKey) return usage[endpointKey] ?? 0;
+	const prefix = `${router}${MODEL_KEY_SEPARATOR}`;
 	let attributed = 0;
 	for (const [key, count] of Object.entries(usage)) if (key.startsWith(prefix)) attributed += count;
-	return (usage[endpointKey] ?? 0) + Math.max(0, (usage[gateway] ?? 0) - attributed);
+	return (usage[endpointKey] ?? 0) + Math.max(0, (usage[router] ?? 0) - attributed);
 }
 
 /** The endpoint key a model key belongs to; any other key is its own. Canonical URLs never carry a fragment. */
-export function gatewayEndpointKey(endpointKey: string): string {
+export function routerEndpointKey(endpointKey: string): string {
 	const index = endpointKey.indexOf(MODEL_KEY_SEPARATOR);
 	return index < 0 ? endpointKey : endpointKey.slice(0, index);
 }
@@ -134,9 +134,9 @@ export function endpointLabel(endpointKey: string): string {
  * serve several targets, so `urlRemedy` speaks of the target that dispatched.
  */
 export function maxConcurrentRequestsRemedy(endpointKey: string, urlRemedy: string): string {
-	const gateway = gatewayEndpointKey(endpointKey);
-	if (!gateway.startsWith(COPILOT_SDK_KEY_PREFIX)) return urlRemedy;
-	const targetId = decodeURIComponent(gateway.slice(COPILOT_SDK_KEY_PREFIX.length));
+	const router = routerEndpointKey(endpointKey);
+	if (!router.startsWith(COPILOT_SDK_KEY_PREFIX)) return urlRemedy;
+	const targetId = decodeURIComponent(router.slice(COPILOT_SDK_KEY_PREFIX.length));
 	return `set maxConcurrentRequests on connection '${targetId}' above its default of ${COPILOT_SDK_DEFAULT_CONCURRENCY}`;
 }
 
@@ -312,13 +312,13 @@ const foregroundStreams = new Map<string, number>();
  */
 export function registerForegroundStream(endpointKey: string): () => void {
 	const release = countStream(endpointKey);
-	const gateway = gatewayEndpointKey(endpointKey);
-	// A hold admitted against the whole gateway yields to any of its models; a
-	// stream with no model on a gateway may be on any model behind it.
+	const router = routerEndpointKey(endpointKey);
+	// A hold admitted against the whole router yields to any of its models; a
+	// stream with no model on a router may be on any model behind it.
 	const affected =
-		gateway === endpointKey
-			? [endpointKey, ...[...backgroundStreams.keys()].filter((key) => gatewayEndpointKey(key) === endpointKey)]
-			: [endpointKey, gateway];
+		router === endpointKey
+			? [endpointKey, ...[...backgroundStreams.keys()].filter((key) => routerEndpointKey(key) === endpointKey)]
+			: [endpointKey, router];
 	for (const key of new Set(affected)) preemptBackgroundStreams(key);
 	return release;
 }
@@ -403,8 +403,8 @@ function preemptBackgroundStreams(endpointKey: string): void {
 }
 
 function countStream(endpointKey: string): () => void {
-	const gateway = gatewayEndpointKey(endpointKey);
-	const keys = gateway === endpointKey ? [endpointKey] : [endpointKey, gateway];
+	const router = routerEndpointKey(endpointKey);
+	const keys = router === endpointKey ? [endpointKey] : [endpointKey, router];
 	for (const key of keys) foregroundStreams.set(key, (foregroundStreams.get(key) ?? 0) + 1);
 	let held = true;
 	return () => {

@@ -82,11 +82,11 @@ test("deployment discovery stays read-only, separates credentials, and invalidat
 			...target,
 			runtime: "litellm",
 			url: `${root}/gateway`,
-			cache: { deployment: { ...binding, gatewayDeploymentId: "deployment-A" } },
+			cache: { deployment: { ...binding, routerDeploymentId: "deployment-A" } },
 		};
 		requests.length = 0;
 		strictEqual(
-			(await observeCacheDeployment(gateway, "route/model", { gatewayApiKey: "gateway-fixture-key" })).reason,
+			(await observeCacheDeployment(gateway, "route/model", { routerApiKey: "gateway-fixture-key" })).reason,
 			"gateway-cache-transport-unverified",
 		);
 		strictEqual(requests[0]?.auth, "Bearer gateway-fixture-key");

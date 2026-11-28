@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import type { ContextOperationFact } from "../../core/context-operation.js";
 import { gitVia } from "../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { sumFacts } from "../../core/telemetry/pricing.js";
 import { createTomlFileReader } from "../../core/toml.js";
 import { enumerateWorkspaceFilesAsync } from "../../core/workspace-files.js";
-import { FULL_PROJECT_CONTEXT_MAX_CHARS, FULL_PROJECT_CONTEXT_MAX_LINES } from "../prompts/preload.js";
 import { detectProjectType, type ProjectType } from "../session/workspace/project-type.js";
 import {
 	type AdoptionScanResult,
@@ -105,6 +105,7 @@ import {
 	serializePancodeMd,
 	tryReadPancodeMd,
 } from "./pancode-md.js";
+import { FULL_PROJECT_CONTEXT_MAX_CHARS, FULL_PROJECT_CONTEXT_MAX_LINES } from "./preload.js";
 import { indexProgressSink } from "./progress.js";
 import {
 	type BootstrapGenerationState,
@@ -496,7 +497,7 @@ function serializeBootstrapOutput(output: BootstrapStructuredOutput): string {
 
 function writePancodeMdFile(cwd: string, output: BootstrapStructuredOutput): string {
 	const pancodeMdPath = join(cwd, "PANCODE.md");
-	mkdirSync(dirname(pancodeMdPath), { recursive: true });
+	makeDirectorySync(dirname(pancodeMdPath));
 	const serialized = serializeBootstrapOutput(output);
 	safeResourceWrite(pancodeMdPath, serialized);
 	return pancodeMdPath;

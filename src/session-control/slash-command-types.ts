@@ -14,20 +14,20 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import type { InstalledExtension } from "../domains/extensions/index.js";
 import type { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
-import type { DoctorFinding } from "../domains/install/doctor.js";
-import type { InteropAgentId, InteropProposal, InteropReport } from "../domains/interop/index.js";
-import type { OperatorMemoryScope } from "../domains/memory/operator-statement.js";
-import type { PanesOperations, PanesPresetId } from "../domains/mux/operations.js";
-import type { ProvidersContract, ResolvedModelRef } from "../domains/providers/index.js";
-import type { BundleRequest } from "../domains/report/bundle-flow.js";
-import type { ReportTextDuplicate, ReportTextHost } from "../domains/report/text-flow.js";
 import type {
 	HubCategory,
 	HubOperation,
 	PromptTemplate,
 	PromptTemplateExpansion,
 	ResourceList,
-} from "../domains/resources/index.js";
+} from "../domains/hub/index.js";
+import type { DoctorFinding } from "../domains/install/doctor.js";
+import type { InteropAgentId, InteropProposal, InteropReport } from "../domains/interop/index.js";
+import type { OperatorMemoryScope } from "../domains/memory/operator-statement.js";
+import type { PanesOperations, PanesPresetId } from "../domains/panes/operations.js";
+import type { ProvidersContract, ResolvedModelRef } from "../domains/providers/index.js";
+import type { BundleRequest } from "../domains/report/bundle-flow.js";
+import type { ReportTextDuplicate, ReportTextHost } from "../domains/report/text-flow.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { ShareImportPlan } from "../domains/share/index.js";
 import type { UserTaskAcceptance } from "../domains/user-tasks/acceptance.js";
@@ -152,6 +152,8 @@ type SlashCommandVariant =
 	/** `/fleet run <playbook> [task words]`: compile the plan, show it for approval, dispatch on accept. */
 	| { kind: "fleet-run"; name: string; vars: Record<string, string>; task?: string; resume?: string }
 	| { kind: "fleet" }
+	/** `/fleet collectives`: the session's collectives beside Fleet Runs, read only. */
+	| { kind: "fleet-collectives" }
 	/** `/loop`: a bounded recurring job, or one of its control verbs. The words are parsed by loop-command.ts. */
 	| { kind: "loop"; command: LoopCommand }
 	| { kind: "agents"; connect?: boolean }
@@ -630,6 +632,7 @@ interface SessionCommandContext {
 	applyModelRef?: (ref: ResolvedModelRef) => "applied" | "reported";
 	openSettings?: (area?: SettingsAreaId) => void;
 	openFleetRuns?: () => void;
+	openCollectives?: () => void;
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume?: (target?: string) => void;
 	renameSession?: (name?: string) => void;

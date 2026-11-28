@@ -709,18 +709,18 @@ async function ensureLmStudioResidencyUnlocked(
 }
 
 /** The LM Studio server and model key behind one LiteLLM route. */
-interface GatewayLmStudioDeployment {
+interface RoutedLmStudioDeployment {
 	controlUrl: string;
 	modelKey: string;
 }
 
 /**
  * Read the LM Studio deployment behind `alias` from a LiteLLM `/v1/model/info` body.
- * Only a route with exactly one deployment that the gateway declares as
+ * Only a route with exactly one deployment that the router declares as
  * `model_info.runtime: lm-studio` qualifies, the same deployment declaration the
  * thinking controls rely on; a host name, port or alias is never taken as evidence.
  */
-export function lmStudioDeploymentFromModelInfo(body: unknown, alias: string): GatewayLmStudioDeployment | null {
+export function lmStudioDeploymentFromModelInfo(body: unknown, alias: string): RoutedLmStudioDeployment | null {
 	const data = (body as { data?: unknown } | null)?.data;
 	if (!Array.isArray(data)) return null;
 	const rows = data.filter(
@@ -746,40 +746,40 @@ export function lmStudioDeploymentFromModelInfo(body: unknown, alias: string): G
 	return { controlUrl: lmStudioRootUrl(apiBase), modelKey };
 }
 
-const GATEWAY_DEPLOYMENT_TTL_MS = 5 * 60_000;
-const gatewayDeployments = new Map<string, { at: number; deployment: GatewayLmStudioDeployment | null }>();
+const ROUTED_DEPLOYMENT_TTL_MS = 5 * 60_000;
+const routedDeployments = new Map<string, { at: number; deployment: RoutedLmStudioDeployment | null }>();
 
-async function gatewayLmStudioDeployment(
+async function routedLmStudioDeployment(
 	model: Model<"openai-completions">,
 	options: { apiKey?: string; signal?: AbortSignal },
-): Promise<GatewayLmStudioDeployment | null> {
+): Promise<RoutedLmStudioDeployment | null> {
 	if (!model.baseUrl) return null;
 	const root = lmStudioRootUrl(model.baseUrl);
 	const cacheKey = `${root}\u0000${model.id}`;
-	const cached = gatewayDeployments.get(cacheKey);
-	if (cached && Date.now() - cached.at < GATEWAY_DEPLOYMENT_TTL_MS) return cached.deployment;
+	const cached = routedDeployments.get(cacheKey);
+	if (cached && Date.now() - cached.at < ROUTED_DEPLOYMENT_TTL_MS) return cached.deployment;
 	const headers = new Headers(model.headers);
 	if (options.apiKey?.trim() && !headers.has("authorization"))
 		headers.set("authorization", `Bearer ${options.apiKey.trim()}`);
 	const response = await requestLmStudioJson(`${root}/v1/model/info`, { headers }, 5_000, options.signal);
-	// Detail metadata may be restricted to admin keys; without it the route stays gateway-owned.
+	// Detail metadata may be restricted to admin keys; without it the route stays router-owned.
 	const deployment = response.ok ? lmStudioDeploymentFromModelInfo(response.data, model.id) : null;
-	gatewayDeployments.set(cacheKey, { at: Date.now(), deployment });
+	routedDeployments.set(cacheKey, { at: Date.now(), deployment });
 	return deployment;
 }
 
-/** The LM Studio control-plane model that residency runs against for a gateway route. */
-function gatewayControlModel(
+/** The LM Studio control-plane model that residency runs against for a routed model. */
+function routedControlModel(
 	model: Model<"openai-completions">,
-	deployment: GatewayLmStudioDeployment,
+	deployment: RoutedLmStudioDeployment,
 	load: LmStudioLoad,
 ): Model<"openai-completions"> {
 	const info = metadata(model);
 	// The control model is keyed by LM Studio's own model key, so a context the
-	// operator pinned under the gateway alias is re-keyed for the residency rule.
+	// operator pinned under the router alias is re-keyed for the residency rule.
 	const pinned = hasExplicitLmStudioContext(info?.lmstudio, model.id) && load.contextLength !== undefined;
-	const { headers: _gatewayHeaders, ...rest } = model;
-	// The gateway's credentials stay with the gateway; the LM Studio server gets none.
+	const { headers: _routerHeaders, ...rest } = model;
+	// The router's credentials stay with the router; the LM Studio server gets none.
 	return {
 		...rest,
 		id: deployment.modelKey,
@@ -798,7 +798,7 @@ function gatewayControlModel(
 }
 
 /** Whether a LiteLLM route carries an LM Studio load profile PanCode may enforce. */
-export function gatewayLmStudioProfile(model: Model<Api>): LmStudioLoad | undefined {
+export function routedLmStudioProfile(model: Model<Api>): LmStudioLoad | undefined {
 	const info = metadata(model);
 	if (info?.runtimeId !== "litellm" || !residencyManagedFor(info.lifecycle)) return undefined;
 	return effectiveLmStudioLoad(info.lmstudio, model.id);
@@ -806,19 +806,19 @@ export function gatewayLmStudioProfile(model: Model<Api>): LmStudioLoad | undefi
 
 /**
  * Load a LiteLLM route's LM Studio model with the target's load profile before the
- * request, on the LM Studio server the gateway names for that route. A route that is not
- * a single declared LM Studio deployment, or a gateway that hides its detail metadata,
- * stays gateway-owned and untouched. The request itself still goes to the gateway alias.
+ * request, on the LM Studio server the router names for that route. A route that is not
+ * a single declared LM Studio deployment, or a router that hides its detail metadata,
+ * stays router-owned and untouched. The request itself still goes to the router alias.
  */
-export async function ensureGatewayLmStudioResidency(
+export async function ensureRoutedLmStudioResidency(
 	model: Model<"openai-completions">,
 	options: LmStudioResidencyOptions = {},
 ): Promise<() => Promise<void>> {
-	const load = gatewayLmStudioProfile(model);
+	const load = routedLmStudioProfile(model);
 	if (!load) return NO_LEASE;
-	const deployment = await gatewayLmStudioDeployment(model, options);
+	const deployment = await routedLmStudioDeployment(model, options);
 	if (!deployment) return NO_LEASE;
-	const control = gatewayControlModel(model, deployment, load);
+	const control = routedControlModel(model, deployment, load);
 	const residency = await ensureLmStudioResidency(control, {
 		...(options.signal ? { signal: options.signal } : {}),
 		onAdmission: options.onAdmission,
@@ -829,16 +829,16 @@ export async function ensureGatewayLmStudioResidency(
 	return residency.release;
 }
 
-/** Resident model keys on the LM Studio server behind a gateway route, for the degraded-inference notice. */
-export async function listGatewayLmStudioResidentModels(
+/** Resident model keys on the LM Studio server behind a routed model, for the degraded-inference notice. */
+export async function listRoutedLmStudioResidentModels(
 	model: Model<"openai-completions">,
 	options: { apiKey?: string; signal?: AbortSignal } = {},
 ): Promise<ResidentModelInfo[]> {
-	const load = gatewayLmStudioProfile(model);
-	const deployment = load ? await gatewayLmStudioDeployment(model, options) : null;
+	const load = routedLmStudioProfile(model);
+	const deployment = load ? await routedLmStudioDeployment(model, options) : null;
 	if (!load || !deployment) return [];
 	return listLmStudioResidentModels(
-		gatewayControlModel(model, deployment, load),
+		routedControlModel(model, deployment, load),
 		options.signal ? { signal: options.signal } : {},
 	);
 }

@@ -11,9 +11,10 @@
  * written and fsynced on the next macrotask. A failed write turns the store `failed`; nothing is dropped silently, and
  * every later append and flush throws.
  */
-import { closeSync, fsyncSync, mkdirSync, openSync, truncateSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, truncateSync, unlinkSync, writeSync } from "node:fs";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLockSection } from "../../core/state-file-lock.js";
 import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
 import { LEDGER_ENTRY_MAX_BYTES, parseLedgerEntry } from "../../lib/worker-wire/agentives.js";
@@ -284,7 +285,7 @@ export class LedgerStore implements LedgerSource {
 			this.current = "fenced";
 			throw this.stateError();
 		}
-		mkdirSync(this.dir, { recursive: true });
+		makeDirectorySync(this.dir);
 		let created = false;
 		for (const segment of new Set(batch.map((line) => line.segment))) {
 			created ||= segment > this.diskNewest;

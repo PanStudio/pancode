@@ -3,8 +3,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { publishAgentLedgerEntry } from "../../src/domains/dispatch/agent-ledger-hub.js";
-import { appendAgentLedgerEntry, openAgentLedger } from "../../src/domains/dispatch/agent-ledger-store.js";
+import { hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { DispatchPrefixGroup } from "../../src/domains/dispatch/contract.js";
 import {
 	claimCacheLane,
@@ -13,7 +12,9 @@ import {
 	startAfterPrefixHold,
 	waitForPrefixLeader,
 } from "../../src/domains/dispatch/prefix-stagger.js";
+import type { WorkerLedgerLink } from "../../src/domains/dispatch/worker-channel/ledger-pager.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
+import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
@@ -232,37 +233,56 @@ test("a held follower receives the board posts made during its hold once its wor
 		spawnWorker: () => {
 			const next = { ...fakeWorker(), sent: [] as unknown[] };
 			spawned.push(next);
+			// A pager stand-in: each wake pulls everything past its cursor, as the real one does under credit.
+			let source: LedgerPageSource | null = null;
+			let cursor = 0;
+			const link: WorkerLedgerLink = {
+				attach: (bound) => {
+					source ??= bound;
+				},
+				wake: () => {
+					if (source === null) return true;
+					const page = source(cursor);
+					cursor = page.head;
+					if (page.entries.length > 0) next.sent.push(page.entries);
+					return true;
+				},
+				ack: () => undefined,
+			};
 			return {
 				...next.worker,
 				pid: 5_000 + spawned.length,
-				send: (value: unknown) => {
-					next.sent.push(value);
-					return true;
-				},
+				send: () => true,
+				ledger: () => link,
 			};
 		},
 	});
 	await bundle.extension.start();
 	try {
 		const ledgerId = "ledger-board-batch";
-		await openAgentLedger(ledgerId);
-		const request = {
+		const peers = await openPeerCollective({
+			ledger: ledgerId,
+			origin: "test",
+			tasks: [
+				{ title: "first", brief: "Inspect the fixture." },
+				{ title: "second", brief: "Inspect the fixture." },
+			],
+		});
+		const request = (task: string) => ({
 			agentId: "scout",
 			executionRole: "explorer" as const,
 			task: "Inspect the fixture.",
 			requestOrigin: "internal" as const,
-			ledger: { id: ledgerId, sequence: 0 },
-		};
-		const batch = await bundle.contract.dispatchBatch([request, request]);
+			ledger: { id: ledgerId, collective: peers.collective, task },
+		});
+		const batch = await bundle.contract.dispatchBatch(peers.tasks.map(request));
 		// The board rides after the prompt the members share, so the second member holds behind the first.
 		strictEqual(spawned.length, 1, "the follower is held behind its leader");
-		const posted = await appendAgentLedgerEntry(
-			ledgerId,
-			{ runId: "other-run", assignmentId: "other-run", agentId: "coder", nodeId: "local" },
-			{ kind: "message", to: "all", text: "posted during the hold" },
+		const posted = (await hostLedger(ledgerId)).propose(
+			{ principal: "main" },
+			{ collective: peers.collective, body: { kind: "message", text: "posted during the hold" } },
 		);
 		ok(posted.ok);
-		publishAgentLedgerEntry(ledgerId, posted.entry);
 		spawned[0]?.finish();
 		await followerLive;
 		const delivered = JSON.stringify(spawned[1]?.sent ?? []);

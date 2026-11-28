@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parse, stringify } from "yaml";
-import { validateHubPack } from "../src/domains/resources/hub-validation.js";
+import { validateHubPack } from "../src/domains/hub/hub-validation.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
 import { generateClaudeMcpFiles, generateHubMarketplace, REMOTE_SOURCE_URL } from "./generate-hub-marketplace.js";
 import {
@@ -294,7 +294,7 @@ if (!skillResult.ok) {
 		if (skillResult.indexDrift) {
 			process.stderr.write(`pin-skills: ${skillResult.indexPath} does not match the catalog\n`);
 		}
-		process.stderr.write("pin-skills: run `pnpm run skills:pin` or `pnpm run hub:pin` and commit the result\n");
+		process.stderr.write("pin-skills: run `pnpm run hub:skill:pin` or `pnpm run hub:pin` and commit the result\n");
 	}
 	process.exit(1);
 }

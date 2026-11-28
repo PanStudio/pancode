@@ -47,7 +47,7 @@ Non-interactive flags:
   --api-key <literal>              store API key in credentials.yaml
   --force                          save a model outside the runtime catalog, or one the
                                    connection does not advertise, without refusing
-  --gateway                        mark the connection as a gateway
+  --model-router                   mark the connection as a model router (one URL, a backend per model)
   --lifecycle <user-managed|pancode-managed>
                                    resident model lifecycle policy
   --set-orchestrator               use this connection for chat
@@ -90,7 +90,7 @@ export interface ParsedArgs {
 	apiKeyEnv?: string;
 	apiKey?: string;
 	force: boolean;
-	gateway: boolean;
+	modelRouter: boolean;
 	lifecycle?: ConnectionDescriptor["lifecycle"];
 	setOrchestrator: boolean;
 	setBackground: boolean;
@@ -118,7 +118,7 @@ export function parseSetupArgs(argv: ReadonlyArray<string>): ParsedArgs {
 		quick: false,
 		settings: false,
 		force: false,
-		gateway: false,
+		modelRouter: false,
 		setOrchestrator: false,
 		setBackground: false,
 		setWorkerDefault: false,
@@ -208,8 +208,8 @@ export function parseSetupArgs(argv: ReadonlyArray<string>): ParsedArgs {
 			case "--force":
 				out.force = true;
 				break;
-			case "--gateway":
-				out.gateway = true;
+			case "--model-router":
+				out.modelRouter = true;
 				break;
 			case "--lifecycle": {
 				const v = need();
@@ -281,7 +281,7 @@ export function emptyArgs(): ParsedArgs {
 		quick: false,
 		settings: false,
 		force: false,
-		gateway: false,
+		modelRouter: false,
 		setOrchestrator: false,
 		setBackground: false,
 		setWorkerDefault: false,

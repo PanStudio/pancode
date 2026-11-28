@@ -18,7 +18,7 @@ import { assessCapabilityMismatch } from "../../src/domains/dispatch/capability-
 import { normalizeDispatchIntent } from "../../src/domains/dispatch/intent.js";
 import { mergeOperatorNamedChecks, operatorNamedChecks } from "../../src/domains/dispatch/operator-checks.js";
 import { scoutReadWorkspace } from "../../src/domains/dispatch/scout-workspace.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { streamSimple } from "../../src/engine/ai.js";
 import type { EngineModel } from "../../src/engine/types.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";

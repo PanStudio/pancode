@@ -230,7 +230,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		const projected = runUsageFromCallRecords(frames.map(({ record }) => record));
 		equal(factKnownValue(projected.sums.totalTokens), 13);
 		equal(projected.facts.apiCalls.kind, "unknown", "a CLI turn can contain multiple provider calls");
-		equal(projected.facts.pricing.pricedBy, "target-rates", "declared target rates price it");
+		equal(projected.facts.pricing.pricedBy, "connection-rates", "declared target rates price it");
 		ok(Math.abs(factKnownValue(projected.sums.usd) - 27 / 1_000_000) < 1e-12);
 		equal(projected.usageFacts.reasoning.unknownCount, 1);
 		equal(result.exitCode, 0);

@@ -6,7 +6,7 @@
  *
  *   keygen  --out <dir>
  *           write a root private key (PKCS#8 PEM, mode 0600) as <dir>/hub-root.key.pem and print the base64
- *           public key and the line for src/domains/resources/hub-keys.ts
+ *           public key and the line for src/domains/hub/hub-keys.ts
  *   certify --root-key <file> [--root-key <file>] --sequence <n>
  *           --key <base64 public key>:<notBefore>:<notAfter> [--key ...] [--revoke <keyId> ...] --out <file>
  *           write a key certificate (hub/keys/signing.json) signed by each root key; refuses a sequence that is
@@ -20,14 +20,14 @@ import { createPrivateKey, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { HUB_ROOT_PUBLIC_KEYS } from "../src/domains/resources/hub-keys.ts";
+import { HUB_ROOT_PUBLIC_KEYS } from "../src/domains/hub/hub-keys.ts";
 import {
 	HUB_KEYS_PAYLOAD_TYPE,
 	hubKeyId,
 	hubPublicKeyBase64,
 	signHubEnvelope,
 	verifyKeyCertificate,
-} from "../src/domains/resources/hub-signature.ts";
+} from "../src/domains/hub/hub-signature.ts";
 
 const TOOL = "hub-root";
 const DATE = String.raw`\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?`;
@@ -63,7 +63,7 @@ function keygen(values) {
 	const pub = hubPublicKeyBase64(publicKey);
 	console.log(`root private key: ${file} (keep offline)`);
 	console.log(`root public key: ${pub} (key id ${hubKeyId(pub)})`);
-	console.log("src/domains/resources/hub-keys.ts:");
+	console.log("src/domains/hub/hub-keys.ts:");
 	console.log(`export const HUB_ROOT_PUBLIC_KEYS: ReadonlyArray<string> = [${JSON.stringify(pub)}];`);
 }
 

@@ -3,7 +3,7 @@
 
 import { PROJECT_PRELOAD_MODES } from "../../core/telemetry/session-vocabulary.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import type { ProjectPreloadClass } from "../prompts/preload.js";
+import type { ProjectPreloadClass } from "../context/index.js";
 import { readSessionPromptCompiles } from "../telemetry/index.js";
 import type { SessionMeta } from "./contract.js";
 

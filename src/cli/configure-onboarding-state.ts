@@ -227,7 +227,7 @@ export function offeredRow(route: OfferedRoute): { label: string; hint: string }
 			? `${name}, with the key in ${route.source}`
 			: route.kind === "stored-login"
 				? `${name}, ${route.runtime.auth === "api-key" ? "stored key" : "signed in"}`
-				: route.kind === "configured-target"
+				: route.kind === "configured-connection"
 					? `${name}, saved in your settings`
 					: route.kind === "project"
 						? `${name}, from this project's settings`

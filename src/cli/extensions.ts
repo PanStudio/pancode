@@ -8,7 +8,6 @@ import { readLayeredSettings } from "../core/settings-layers.js";
 import { approveOperatorProjectInstall, captureProjectInstallBaseline } from "../core/workspace-trust.js";
 import { pancodeConfigDir } from "../core/xdg.js";
 import { envelopeReviewLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
-import { assignExtensionServiceModel, createExtensionHostServices } from "../domains/extensions/host-services.js";
 import {
 	assignExtensionModel,
 	disableExtension,
@@ -35,6 +34,7 @@ import {
 import type { ExtensionWorkOptions } from "../domains/extensions/services/work.js";
 import { bundledPluginCatalog } from "../domains/plugins/catalog.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
+import { assignExtensionServiceModel, createExtensionHostServices } from "../tools/extension-host-services.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { installStopSignals } from "./stop-signals.js";
 
@@ -705,7 +705,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 				await domains.providers(),
 				{
 					id,
-					target: parsed.model.slice(0, slash),
+					connection: parsed.model.slice(0, slash),
 					model: parsed.model.slice(slash + 1),
 					declared: declared.sessionTokens,
 					...(parsed.sessionTokens !== undefined ? { sessionTokens: parsed.sessionTokens } : {}),
@@ -750,7 +750,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 			`embedding: ${extension.runtimeV2?.services?.embedding ? "declared" : "not declared"}`,
 			declared
 				? assigned
-					? `model: ${assigned.target}/${assigned.model} at ${assigned.endpoint}, up to ${Math.min(declared.sessionTokens, assigned.sessionTokens ?? declared.sessionTokens)} tokens a session, ${declared.maxOutputTokens} a reply (assigned ${assigned.assignedAt})`
+					? `model: ${assigned.connection}/${assigned.model} at ${assigned.endpoint}, up to ${Math.min(declared.sessionTokens, assigned.sessionTokens ?? declared.sessionTokens)} tokens a session, ${declared.maxOutputTokens} a reply (assigned ${assigned.assignedAt})`
 					: `model: none assigned, so its completions are refused; assign one with pancode extensions services ${id} --model <connection>/<model>`
 				: "model: not declared",
 			store

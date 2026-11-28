@@ -11,9 +11,10 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { atomicWrite } from "../../engine/session.js";
@@ -175,7 +176,7 @@ export function stagePendingProtectedArtifact(
 		integrity: { algorithm: "sha256", digest: digest(without) },
 	};
 	const directory = journalDirectory(sessionId);
-	mkdirSync(directory, { recursive: true });
+	makeDirectorySync(directory);
 	const path = join(directory, `${id}.json`);
 	atomicWrite(path, JSON.stringify(record, null, 2));
 	return { record, path };

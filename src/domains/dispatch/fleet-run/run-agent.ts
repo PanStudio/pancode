@@ -13,7 +13,7 @@ import type { ExecutionHandoff } from "../execution-handoff.js";
 import type { ExecutionPlanAgentStep } from "../execution-plan.js";
 import { gateAuthorContractKind } from "../execution-role.js";
 import type { ExecutionStepResult } from "../execution-scheduler.js";
-import { gateBaselineFailure } from "../fleet-gate.js";
+import { expectRedFailure, gateBaselineFailure } from "../fleet-gate.js";
 import { fleetPlanWaveIndex, fleetStepIntent, stepRunOf } from "../fleet-step-run.js";
 import { type FleetRunScope, stepRequestOrigin, verifyDispatchStepRoute } from "./scope.js";
 
@@ -22,7 +22,7 @@ export async function runFleetAgentStep(
 	step: ExecutionPlanAgentStep,
 	handoffs: ReadonlyArray<ExecutionHandoff>,
 	reservation: { ownerId: string; memberId: string },
-	ledger?: { id: string; sequence: number },
+	ledger?: DispatchRequest["ledger"],
 	signal?: AbortSignal,
 ): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }> {
 	const {
@@ -96,8 +96,9 @@ export async function runFleetAgentStep(
 				}
 			: {}),
 		...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-		...(step.target !== undefined ? { target: step.target } : {}),
+		...(step.connection !== undefined ? { target: step.connection } : {}),
 		...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
+		...(step.expect === "red" ? { expect: "red" as const } : {}),
 		...(step.plan !== undefined
 			? { resultContractOverride: { kind: "delegation-plan" as const } }
 			: step.gate !== undefined
@@ -194,9 +195,11 @@ export async function runFleetAgentStep(
 			// The result is the one dispatch handed back in memory: authentic as held.
 			const integrityValid = true;
 			const succeeded = receipt.exitCode === 0 && (receipt.outcome === undefined || receipt.outcome === "succeeded");
-			let stepSucceeded = succeeded;
+			// A test-first step that left no host-observed red hands on a test that states nothing.
+			const redFailure = step.expect === "red" && succeeded ? expectRedFailure(receipt.verdict?.assurance) : null;
+			let stepSucceeded = succeeded && redFailure === null;
 			let failureReason: string | undefined = succeeded
-				? undefined
+				? (redFailure ?? undefined)
 				: (receipt.outcomeDetail ?? receipt.outcomeCode ?? receipt.outcome ?? "worker failed");
 			let gatePathHash: string | undefined;
 			let delegationPlanHash: string | undefined;

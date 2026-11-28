@@ -5,8 +5,8 @@ import { mainShellContained, yoloShellState } from "../../core/sandbox/main-sess
 import { sandboxOutcome } from "../../core/sandbox/status.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { renderEffectivePromptContext } from "../../domains/context/index.js";
+import { selectProjectPreload } from "../../domains/context/preload.js";
 import { summarizeTrustStatus } from "../../domains/evidence/index.js";
-import { selectProjectPreload } from "../../domains/prompts/preload.js";
 import { resolveModelRuntimeCapabilitiesForProviders } from "../../domains/providers/index.js";
 import { createQuotaSummaryFeed } from "../../domains/quota/summary-feed.js";
 import type { TokenThroughputSnapshot } from "../../domains/telemetry/index.js";

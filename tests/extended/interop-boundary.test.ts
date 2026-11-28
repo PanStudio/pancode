@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { readSettings } from "../../src/core/config.js";
 import { initializePancodeHome } from "../../src/core/init.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
 import {
 	acceptInteropAgents,
 	declineInteropAgents,
@@ -16,7 +17,6 @@ import {
 	readInteropReport,
 } from "../../src/domains/interop/index.js";
 import type { InteropReport } from "../../src/domains/interop/types.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 

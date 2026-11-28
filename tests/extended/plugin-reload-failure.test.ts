@@ -11,16 +11,17 @@ import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { PluginsReloadedPayload } from "../../src/core/telemetry/live-events.js";
 import { createAgentsBundle } from "../../src/domains/agents/extension.js";
 import type { ConfigContract } from "../../src/domains/config/index.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { clearPluginSnapshots, disablePlugin, installPlugin, removePlugin } from "../../src/domains/plugins/index.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { reloadPluginResourcesAndNotify } from "../../src/entry/plugin-reload.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const recipe = readFileSync(
 	fileURLToPath(new URL("../../src/domains/agents/builtins/researcher.md", import.meta.url)),
 	"utf8",
-).replace("audience: shadow\n", "");
+).replace("audience: shadow", "audience: custom");
 
 it("refreshes agent recipes and prompt inputs only on plugin resource reload", async () => {
 	const env = await isolatePancodeEnv("pancode-reload-ownership-");
@@ -39,7 +40,7 @@ it("refreshes agent recipes and prompt inputs only on plugin resource reload", a
 		},
 	};
 	const agents = createAgentsBundle(context, { loadSkills });
-	const prompts = createPromptsBundle(context, { noContextFiles: true });
+	const prompts = createPromptsBundle(context, { fleetInventory: renderFleetInventory, noContextFiles: true });
 	try {
 		const cwd = join(env.dir, "workspace");
 		mkdirSync(cwd);

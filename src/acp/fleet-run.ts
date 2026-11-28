@@ -112,7 +112,7 @@ export function projectFleetCard(card: FleetRunCard): Extract<AcpFleetPreview, {
 						: {}),
 					...(step.loop !== undefined ? { loop: { ...step.loop, loopId: previewText(step.loop.loopId) } } : {}),
 					...(step.gate !== undefined ? { gate: { path: previewText(step.gate.path) } } : {}),
-					...(step.target !== undefined ? { target: previewText(step.target) } : {}),
+					...(step.connection !== undefined ? { connection: previewText(step.connection) } : {}),
 					...(step.profile !== undefined ? { profile: previewText(step.profile) } : {}),
 					...(step.replayed === true ? { replayed: true as const } : {}),
 				}),

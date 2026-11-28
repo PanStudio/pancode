@@ -159,8 +159,8 @@ test("targets HTTP: ACP probe reaps its child and failed administrative CLI exit
 					.split("\n")
 					.filter(Boolean)
 					.map((line) => JSON.parse(line));
-				assert.ok(frames.some((frame) => frame.method === "_pancode/targets/probe"));
-				assert.ok(frames.some((frame) => frame.method === "_pancode/targets/list"));
+				assert.ok(frames.some((frame) => frame.method === "_pancode/connections/probe"));
+				assert.ok(frames.some((frame) => frame.method === "_pancode/connections/list"));
 				assert.ok(!frames.some((frame) => frame.method === "session/new"));
 				assert.deepEqual(await h.supervisor.children.rows(), []);
 			} else {

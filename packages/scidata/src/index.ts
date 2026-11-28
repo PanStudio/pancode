@@ -52,7 +52,7 @@ import type { SqliteInspectResult, SqliteReader, SqliteSelectResult } from "./sq
  */
 
 export type { ReaderAsset, ResolveAsset, ResolveAssetOptions } from "./assets.js";
-export { fetchPinnedAsset, SCIENTIFIC_READERS } from "./assets.js";
+export { SCIENTIFIC_READERS } from "./assets.js";
 
 export type {
 	CsvColumnReport,
@@ -637,8 +637,8 @@ export interface Scidata {
 
 /**
  * The readers for one host. `cacheDir` holds the pinned HDF5 and Parquet
- * reader packages, fetched on first use by `resolveAsset` (default
- * fetchPinnedAsset) and accepted only when their sha256 matches the pin.
+ * reader packages, fetched on first use by `resolveAsset` and accepted only
+ * when their sha256 matches the pin.
  * Scientific reads run in a worker thread with a hard timeout, honour the
  * caller's AbortSignal, and keep the worker's stdout off the host's streams.
  */

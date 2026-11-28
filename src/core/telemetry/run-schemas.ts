@@ -63,7 +63,7 @@ export const RunUsageSchema = Type.Object(
 		pricing: Type.Object(
 			{
 				usd: FactSumSchema,
-				pricedBy: vocabulary(["provider", "target-rates", "catalog", "free", "none"]),
+				pricedBy: vocabulary(["provider", "connection-rates", "catalog", "free", "none"]),
 				freeRule: Type.Optional(FreeRuleSchema),
 			},
 			closed,

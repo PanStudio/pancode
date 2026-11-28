@@ -78,7 +78,7 @@ const WINDOW_CHECKED_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set([
  * The background memory role, resolved to the endpoint it would call.
  *
  * The endpoint key joins the existing dispatch capacity evidence and local
- * request holds. A gateway key does not identify one physical model server or
+ * request holds. A router key does not identify one physical model server or
  * imply a one-slot limit; the configured protocol owns downstream routing.
  */
 interface BackgroundMemoryRoute {
@@ -411,11 +411,11 @@ function memoryAdmissionLimitFor(
 
 /**
  * The slot key a background memory step admits against. Behind a model-routed
- * gateway that nothing bounds (no override, no discovered slots), the step's
+ * router that nothing bounds (no override, no discovered slots), the step's
  * own model is the scheduler it competes with, so it counts only that model's
- * streams; another model's turn through the same gateway no longer reads as
- * busy. Once the gateway carries a bound, the step admits against the
- * gateway total exactly as before, so optional work never exceeds what the
+ * streams; another model's turn through the same router no longer reads as
+ * busy. Once the router carries a bound, the step admits against the
+ * router total exactly as before, so optional work never exceeds what the
  * operator declared.
  */
 function backgroundMemoryEndpointKey(
@@ -427,12 +427,12 @@ function backgroundMemoryEndpointKey(
 	return backgroundSlotKey(
 		target,
 		wireModelId,
-		(gateway) =>
+		(router) =>
 			resolveEndpointCapacities({
 				statuses: providers.list(),
 				targets,
 				runtimeFor: (id) => providers.getRuntime(id),
-			})[gateway] !== undefined,
+			})[router] !== undefined,
 	);
 }
 
@@ -460,7 +460,7 @@ function prepareBackgroundMemoryRoute(
 ): BackgroundMemoryRoute {
 	const initial = prepareBackgroundMemoryModel(providers, targetId, wireModelId, thinkingLevel);
 	const { refined } = initial;
-	const gatewayKey = canonicalEndpointKey(refined.target);
+	const routerKey = canonicalEndpointKey(refined.target);
 	const endpointKey = backgroundMemoryEndpointKey(providers, refined.target, refined.wireModelId, targets);
 	const routeFacts = backgroundRouteFacts(refined);
 	return {
@@ -545,7 +545,7 @@ function prepareBackgroundMemoryRoute(
 					releaseHold = budget?.sideShare?.hold(request.purpose, request.maxTokens, request.sideShareAttempt);
 					await prepareBackgroundModelMetadata(providers, targetId, request.signal);
 					const { model, refined } = prepareBackgroundMemoryModel(providers, targetId, wireModelId, thinkingLevel);
-					if (refined.runtimeId !== initial.refined.runtimeId || canonicalEndpointKey(refined.target) !== gatewayKey) {
+					if (refined.runtimeId !== initial.refined.runtimeId || canonicalEndpointKey(refined.target) !== routerKey) {
 						throw new Error("background memory connection changed during preparation");
 					}
 					if (WINDOW_CHECKED_PURPOSES.has(request.purpose)) {

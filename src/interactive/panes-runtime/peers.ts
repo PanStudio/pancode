@@ -9,8 +9,8 @@ import type { PancodeSettings } from "../../core/config.js";
 import { PANE_PEER_IDS } from "../../core/pane-peers.js";
 import { relaunchScript } from "../../core/relaunch-script.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
-import { pancodePaneEnv } from "../../domains/mux/child-env.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../../domains/mux/index.js";
+import { pancodePaneEnv } from "../../domains/panes/child-env.js";
+import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../../domains/panes/index.js";
 import {
 	PANE_HANDOFF_LABEL_SUFFIX,
 	PANE_INTERRUPT_KEYS,
@@ -20,8 +20,8 @@ import {
 	type PanesSendResult,
 	type PanesWaitResult,
 	panePeerBinary,
-} from "../../domains/mux/operations.js";
-import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../domains/mux/peer-inbox.js";
+} from "../../domains/panes/operations.js";
+import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../domains/panes/peer-inbox.js";
 
 const DEFAULT_READ_LINES = 120;
 const MAX_READ_LINES = 400;

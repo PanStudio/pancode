@@ -30,8 +30,8 @@ import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS } from "../src/core/defaults.js";
 import { resolvePackageRoot } from "../src/core/package-root.js";
 import { ALL_TOOL_NAMES } from "../src/core/tool-names.js";
-import { loadFragments } from "../src/domains/prompts/fragment-loader.js";
-import { renderRowConditions, type SessionFacts } from "../src/domains/prompts/preconditions.js";
+import { loadFragments } from "../src/lib/fragments/fragment-loader.js";
+import { renderRowConditions, type SessionFacts } from "../src/lib/fragments/preconditions.js";
 import { listDocsCorpus, slugify } from "../src/tools/context/docs-engine.js";
 import { isPackagedPath } from "./package-files.js";
 import { readmeInstallVersion } from "./release-version-policy.mjs";
@@ -359,6 +359,15 @@ async function checkThirdPartyNotices(): Promise<void> {
 async function checkLicenseHeaders(): Promise<void> {
 	const result = await runProcess("node", ["scripts/license-headers.mjs", "--check"], {});
 	if (result.status !== 0) fail("license-headers", result.output.trim());
+}
+
+// ---------------------------------------------------------------------------
+// runtime-registration: the committed src/domains/extensions/runtime-registration.mjs
+// is what scripts/build-runtime-registration.ts generates from the sdk source.
+// ---------------------------------------------------------------------------
+async function checkRuntimeRegistration(): Promise<void> {
+	const drift = (await import("./build-runtime-registration.js")).runtimeRegistrationDrift();
+	if (drift !== null) fail("runtime-registration", drift);
 }
 
 // ---------------------------------------------------------------------------
@@ -745,6 +754,53 @@ function checkTierDiscipline(): void {
 		fail(
 			"tier-discipline",
 			`the presentation tier is compared to a literal; read a budget from tierPolicy() instead:\n  ${offenders.join("\n  ")}`,
+		);
+}
+
+// ---------------------------------------------------------------------------
+// recursive-mkdir: Node's recursive mkdir before 26.12 (nodejs/node#66340) retries ENOENT without a bound below a
+// dead directory, and the sync form never returns to the event loop. Every recursive create goes through
+// src/core/make-directory.ts; retire this rule with the helper once the Node floor carries the fix.
+// ---------------------------------------------------------------------------
+const RECURSIVE_MKDIR_HOME = "src/core/make-directory.ts";
+const MKDIR_NAMES = new Set(["mkdir", "mkdirSync"]);
+
+function checkRecursiveMkdir(): void {
+	const files = [...typescriptSources(join(root, "src")), ...typescriptSources(join(root, "apps/pancode-gui/server"))];
+	const offenders: string[] = [];
+	for (const file of files) {
+		const path = relative(root, file);
+		if (path === RECURSIVE_MKDIR_HOME) continue;
+		const text = readFileSync(file, "utf8");
+		if (!text.includes("mkdir") || !text.includes("recursive")) continue;
+		const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+		const visit = (node: ts.Node): void => {
+			if (ts.isCallExpression(node)) {
+				const callee = node.expression;
+				const name = ts.isIdentifier(callee)
+					? callee.text
+					: ts.isPropertyAccessExpression(callee)
+						? callee.name.text
+						: undefined;
+				const recursive = node.arguments.some(
+					(argument) =>
+						ts.isObjectLiteralExpression(argument) &&
+						argument.properties.some(
+							(property) =>
+								property.name !== undefined && ts.isIdentifier(property.name) && property.name.text === "recursive",
+						),
+				);
+				if (name !== undefined && MKDIR_NAMES.has(name) && recursive)
+					offenders.push(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(source);
+	}
+	if (offenders.length > 0)
+		fail(
+			"recursive-mkdir",
+			`a recursive mkdir can spin forever below a dead directory on Node < 26.12; call makeDirectorySync or makeDirectory from ${RECURSIVE_MKDIR_HOME}:\n  ${offenders.join("\n  ")}`,
 		);
 }
 
@@ -1588,6 +1644,7 @@ const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["hub-pin", checkHubPin],
 	["third-party-notices", checkThirdPartyNotices],
 	["license-headers", checkLicenseHeaders],
+	["runtime-registration", checkRuntimeRegistration],
 	["site-docs-snapshot", checkSiteDocsSnapshot],
 	["readme-install-block", checkReadmeInstallBlock],
 	["documentation-links", checkDocumentationLinks],
@@ -1600,6 +1657,7 @@ const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["theme-discipline", checkThemeDiscipline],
 	["tier-discipline", checkTierDiscipline],
 	["glyph-discipline", checkGlyphDiscipline],
+	["recursive-mkdir", checkRecursiveMkdir],
 	["packaging", checkPackaging],
 	["gitignored-reference", checkGitignoredReference],
 	["tracked-ignored", checkTrackedIgnored],

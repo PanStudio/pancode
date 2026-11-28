@@ -166,7 +166,7 @@ export function UsagePage({ client }: { client: Client }) {
 									<table className="usage-cache-table">
 										<thead>
 											<tr>
-												<th scope="col">Task</th>
+												<th scope="col">Session</th>
 												<th scope="col">Uncached prefill tokens</th>
 												<th scope="col">Reprocessed prefix tokens · estimated</th>
 												<th scope="col">Measured cache breaks</th>

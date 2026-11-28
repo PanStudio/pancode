@@ -33,7 +33,7 @@ import type { AgentAutomationAuthority } from "../agents/spec.js";
 import type { ExecutionPlan, ExecutionPlanLoop, ExecutionPlanScope, ExecutionPlanStepInput } from "./execution-plan.js";
 import { compileExecutionPlan } from "./execution-plan.js";
 import type { ExecutionRole } from "./execution-role.js";
-import { renderFleetCheckTask, renderFleetNodeTask } from "./fleet-node-prompt.js";
+import { FLEET_EXPECT_RED_DIRECTIVE, renderFleetCheckTask, renderFleetNodeTask } from "./fleet-node-prompt.js";
 
 /** Where an agent node sits, so the caller can resolve its role and authority. */
 export interface FleetPlanAgentContext {
@@ -44,7 +44,7 @@ export interface FleetPlanAgentContext {
 	attempt: number;
 	/** Set when this node is a loop's verification, which is a gate position. */
 	gateRole?: "reviewer";
-	target?: string;
+	connection?: string;
 	profile?: string;
 	planRole?: true;
 	gateAuthorRole?: true;
@@ -213,6 +213,7 @@ export function compileFleetExecutionPlan(input: CompileFleetPlanInput): Executi
 		extra?: {
 			gate?: { path: string; commandId: string };
 			plan?: { roster: ReadonlyArray<string>; maxTasks: number; proposals: boolean };
+			expect?: "red";
 		},
 		checkInstructions?: string,
 	): ExecutionPlanStepInput => {
@@ -227,7 +228,9 @@ export function compileFleetExecutionPlan(input: CompileFleetPlanInput): Executi
 						note: checkNote,
 						...(checkInstructions !== undefined ? { instructions: checkInstructions } : {}),
 					})
-				: task;
+				: extra?.expect === "red"
+					? `${task}\n\n${FLEET_EXPECT_RED_DIRECTIVE}`
+					: task;
 		return {
 			kind: "agent",
 			id: context.stepId,
@@ -241,13 +244,13 @@ export function compileFleetExecutionPlan(input: CompileFleetPlanInput): Executi
 			executionRole: resolved.executionRole,
 			...boundary(context.scope, writes),
 			...(loop !== undefined ? { loop } : {}),
-			...(context.target !== undefined ? { target: context.target } : {}),
+			...(context.connection !== undefined ? { connection: context.connection } : {}),
 			...(context.profile !== undefined ? { profile: context.profile } : {}),
 			...extra,
 		};
 	};
-	const routeOf = (value: { target?: string; profile?: string }): { target?: string; profile?: string } => ({
-		...(value.target !== undefined ? { target: value.target } : {}),
+	const routeOf = (value: { connection?: string; profile?: string }): { connection?: string; profile?: string } => ({
+		...(value.connection !== undefined ? { connection: value.connection } : {}),
 		...(value.profile !== undefined ? { profile: value.profile } : {}),
 	});
 
@@ -259,6 +262,8 @@ export function compileFleetExecutionPlan(input: CompileFleetPlanInput): Executi
 					{ stepId: step.id, agentId: step.agent, scope: nodeScope(step.scope), attempt: 0, ...routeOf(step) },
 					dependencies,
 					step.writes,
+					undefined,
+					step.expect === "red" ? { expect: "red" } : undefined,
 				),
 			);
 			continue;

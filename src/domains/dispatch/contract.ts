@@ -12,6 +12,7 @@ import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { NumericTolerance } from "../../tools/verify/numeric.js";
 import type { PerfBudgetSpec } from "../../tools/verify/perf.js";
 import type { DeclaredReproduce } from "../../tools/verify/reproduce.js";
+import type { LedgerSeatRef } from "../agentives/index.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
 import type { AgentAutomationAuthority, AgentSpec, AgentTrait } from "../agents/spec.js";
 import type { WorkerContextSeed } from "../context/worker/contract.js";
@@ -111,6 +112,8 @@ export interface DispatchRequest extends JobSpec {
 	contextSeed?: WorkerContextSeed;
 	/** Coordinator-owned result contract override for a fleet plan step. */
 	resultContractOverride?: ResultContract;
+	/** A fleet test-first step (playbook `expect: red`): a check the host observed failing is its deliverable. */
+	expect?: "red";
 	/** Inline-summary allowance for a mutation-report worker, range-checked at the tool boundary. */
 	resultSummary?: DispatchResultSummaryAllowance;
 	/** Orchestrator-prepared task worktree state. Model arguments cannot author it. */
@@ -166,8 +169,11 @@ export interface DispatchRequest extends JobSpec {
 	routeApproval?: ApprovedAssignmentRoute;
 	/** Resolver-authored active decision for this approved recovery attempt. */
 	routeAttemptDecision?: ApprovedAssignmentRoute["decision"];
-	/** The agent ledger concurrent peers coordinate on; absent, the ledger tool is stripped from the run. */
-	ledger?: { id: string; sequence: number };
+	/**
+	 * The peers collective this run's attempts sit in, and its task there; absent, the ledger tool is stripped from the
+	 * run. Each attempt takes its own seat on admission.
+	 */
+	ledger?: LedgerSeatRef;
 	/**
 	 * Absolute root-assignment deadline, preserved through retries. Every dispatched run gets one from its wall clock
 	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), lowered by an explicit deadline or the call's timeout_ms.

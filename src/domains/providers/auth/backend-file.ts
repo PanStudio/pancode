@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { type AclHost, applyOwnerOnlyAcl } from "../../../core/owner-only-acl.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../../core/state-file-lock.js";
 import { resolvePancodeDirs } from "../../../core/xdg.js";
 import type { AuthOperationOptions } from "../../../engine/types.js";
-
 import type { AuthStorageBackend, LockResult } from "./storage.js";
 
 // Both the sync and async lock paths funnel through the canonical writer. It is
@@ -53,7 +53,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	}
 
 	private ensureParentDir(): void {
-		mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+		makeDirectorySync(dirname(this.path), 0o700);
 	}
 
 	// Writers publish complete files with an atomic rename, so a reader sees

@@ -98,7 +98,7 @@ function seed(home: ReturnType<typeof makeScratchHome>, url: string): string {
 					runtime: "openai-compat",
 					url,
 					defaultModel: "alpha",
-					gateway: true,
+					modelRouter: true,
 					capabilities: { contextWindow: 32768, maxTokens: 4096, reasoning: false },
 				},
 			],
@@ -544,7 +544,7 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 			const saved = parse(readFileSync(file, "utf8")) as PancodeSettings;
 			deepStrictEqual(saved.chat, before.chat);
 			deepStrictEqual(saved.fleet, before.fleet);
-			strictEqual(saved.connections[0]?.gateway, true);
+			strictEqual(saved.connections[0]?.modelRouter, true);
 			deepStrictEqual(saved.connections[0]?.capabilities, before.connections[0]?.capabilities);
 			strictEqual(saved.connections[0]?.defaultModel, "beta");
 			deepStrictEqual(saved.connections[0]?.auth, existingTarget.auth);

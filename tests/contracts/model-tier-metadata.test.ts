@@ -12,18 +12,18 @@ import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import { createResourcesLoader } from "../../src/domains/hub/loader.js";
+import {
+	expandPromptTemplateInput,
+	loadPromptTemplates,
+	promptTemplateBody,
+} from "../../src/domains/hub/prompts/loader.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
 import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
-import { createResourcesLoader } from "../../src/domains/resources/loader.js";
-import {
-	expandPromptTemplateInput,
-	loadPromptTemplates,
-	promptTemplateBody,
-} from "../../src/domains/resources/prompts/loader.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { buildExtensionRuntimeHooks, evaluateWorkerHookRequest } from "../../src/entry/extension-runtime-hooks.js";
 import { parseWorkerHookRequest } from "../../src/lib/worker-wire/protocol.js";
@@ -33,7 +33,7 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const SMALL: ModelRunInfo = {
 	id: "qwen3-8b",
-	target: "local",
+	connection: "local",
 	contextWindow: 32_768,
 	thinkingLevel: "off",
 	promptCaching: true,
@@ -89,7 +89,7 @@ describe("model tier", () => {
 		strictEqual(snapshot.modelTier, "frontier");
 		deepStrictEqual(snapshotModelInfo(snapshot), runtimeModelInfo(override.target));
 		strictEqual(runtimeModelInfo(override.target).id, "llama-3.1-8b");
-		strictEqual(runtimeModelInfo(override.target).target, "tier-override");
+		strictEqual(runtimeModelInfo(override.target).connection, "tier-override");
 	});
 });
 
@@ -160,7 +160,7 @@ describe("hook inputs carry the model", () => {
 		deepStrictEqual(events[0]?.model, SMALL);
 
 		// A worker's call names the worker's own model, not the session's.
-		const workerModel: ModelRunInfo = { ...SMALL, id: "gpt-6-luna", target: "openai-codex", tier: "frontier" };
+		const workerModel: ModelRunInfo = { ...SMALL, id: "gpt-6-luna", connection: "openai-codex", tier: "frontier" };
 		const request = parseWorkerHookRequest({
 			requestId: "r1",
 			hookId: "extension:tiers:before_tool:0",

@@ -7,7 +7,7 @@
  * the stage that builds it runs is a getter, read at call time, and each stage's output is a getter.
  */
 
-import type { PanesWatchController } from "../../domains/mux/operations.js";
+import type { PanesWatchController } from "../../domains/panes/operations.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import type { ApplicationController } from "../application-controller.js";

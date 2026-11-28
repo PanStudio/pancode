@@ -14,8 +14,8 @@ export type ModelTier = "small" | "standard" | "frontier";
 export interface ModelRunInfo {
 	/** Wire model id. */
 	id: string;
-	/** Target id the model is served through. */
-	target: string;
+	/** Connection id the model is served through. */
+	connection: string;
 	/** Effective context window in tokens, or null when nothing reported one. */
 	contextWindow: number | null;
 	/** The thinking level the requests actually carry after the model's limits. */

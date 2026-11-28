@@ -16,7 +16,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gitExecFileSync } from "../../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
-import { loadFragments } from "../../prompts/fragment-loader.js";
+import { loadFragments } from "../../../lib/fragments/fragment-loader.js";
 import { type DecisionLedgerEntry, decisionRef } from "../../session/entries.js";
 import { renderCodewikiDigest } from "../codewiki/digest.js";
 import type { Codewiki } from "../codewiki/schema.js";

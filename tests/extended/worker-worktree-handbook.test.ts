@@ -210,7 +210,10 @@ async function capturedWorkerContext(repo: string, peer: boolean, worktree = fal
 /** The hints a session starting in `repo` shows; the handbook compile it starts has landed when this returns. */
 async function sessionStartHints(repo: string, host: StartupHintHost): Promise<StartupHint[]> {
 	const bus = createTelemetryHub();
-	const context = createContextBundle({ bus, getContract: () => undefined }, { startupHintHost: host });
+	const context = createContextBundle(
+		{ bus, getContract: () => undefined },
+		{ memoryCount: () => 0, startupHintHost: host },
+	);
 	const previous = process.cwd();
 	await context.extension.start();
 	try {

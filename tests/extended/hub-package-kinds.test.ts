@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { readSettings, updateSettings } from "../../src/core/config.js";
+import { loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { HUB_PLUGIN_BACKED_KINDS, type HubEntryKind } from "../../src/domains/plugins/hub-types.js";
 import {
 	disablePlugin,
@@ -18,8 +20,6 @@ import {
 	removePlugin,
 	updatePlugin,
 } from "../../src/domains/plugins/index.js";
-import { loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 

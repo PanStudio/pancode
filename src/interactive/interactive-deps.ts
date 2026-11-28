@@ -13,13 +13,13 @@ import type { DispatchContract, RouteBreakerView } from "../domains/dispatch/con
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import type { ExtensionsContract } from "../domains/extensions/index.js";
 import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-hook-bridge.js";
+import type { HubContract } from "../domains/hub/index.js";
+import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "../domains/hub/submit-expansion.js";
 import type { InteropContract } from "../domains/interop/index.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
-import type { MuxContract } from "../domains/mux/index.js";
-import type { PanesOperations, PanesWatchController } from "../domains/mux/operations.js";
+import type { MuxContract } from "../domains/panes/index.js";
+import type { PanesOperations, PanesWatchController } from "../domains/panes/operations.js";
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
-import type { ResourcesContract } from "../domains/resources/index.js";
-import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "../domains/resources/submit-expansion.js";
 import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
 import type { FleetNodeSnapshot } from "../domains/scheduling/cluster.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
@@ -85,7 +85,7 @@ export interface InteractiveDeps {
 	yoloRefusal?: string | null;
 	/** The session was started at yolo and holds at default until the operator accepts it once (#407). */
 	yoloHeldAtBoot?: boolean;
-	resources?: ResourcesContract;
+	resources?: HubContract;
 	extensions?: ExtensionsContract;
 	/** `/reload extensions` seam; the composition root supplies the coordinator. */
 	reloadExtensions?: SlashCommandContext["reloadExtensions"];

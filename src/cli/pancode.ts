@@ -129,7 +129,7 @@ export async function runPancodeCommand(
 		// every clean path passes through. Registered before the first early return (a refused
 		// home, a declined folder, an unusable route), or the launcher stays attached to the pane's shell.
 		const { captureFailureForLauncher, clearWorkspaceExit, hostedInWorkspace, markWorkspaceExit } = await import(
-			"../domains/mux/workspace/exit-marker.js"
+			"../domains/panes/workspace/exit-marker.js"
 		);
 		if (hostedInWorkspace()) {
 			clearWorkspaceExit();
@@ -192,7 +192,7 @@ export async function runPancodeCommand(
 		// other target is borrowed for the session. One that only lacks its
 		// credential still opens, unavailable; one that cannot drive a session at
 		// all stops here with the reason. An unset route keeps discovery below.
-		const keptRoute = existingHome && verdict.kind !== "usable" && verdict.kind !== "no-target";
+		const keptRoute = existingHome && verdict.kind !== "usable" && verdict.kind !== "no-connection";
 		if (keptRoute) {
 			if (verdict.kind !== "missing-credential") {
 				process.stderr.write(

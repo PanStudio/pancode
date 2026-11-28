@@ -5,7 +5,7 @@ import { readSettings } from "../core/config.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { renderAgentLedgerBoard } from "../domains/dispatch/agent-ledger-store.js";
+import { renderAgentLedgerSection } from "../domains/dispatch/agent-ledger.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
 import { type RunFeedLine, readRunFeed, runFeedPath } from "../domains/dispatch/run-feed.js";
 import { callReportedModelLabel, responseModelIdWords } from "../domains/dispatch/run-upstream.js";
@@ -358,7 +358,7 @@ function journalUnavailableReason(): string {
 
 /** The shared ledger's board, only when a peer posted to it; an empty ledger says nothing about this run. */
 function agentLedgerBoardOf(ledgerId: string | null | undefined): { agentLedgerBoard?: string } {
-	const board = ledgerId === undefined || ledgerId === null ? null : renderAgentLedgerBoard(ledgerId);
+	const board = ledgerId === undefined || ledgerId === null ? null : renderAgentLedgerSection(ledgerId);
 	return board === null ? {} : { agentLedgerBoard: board };
 }
 

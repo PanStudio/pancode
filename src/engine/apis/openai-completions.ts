@@ -22,10 +22,10 @@ import {
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import type { BackendCompletionTimings, BackendTimingsSource } from "../../core/cache-telemetry.js";
 import {
-	type GatewayRoutingObservation,
-	liteLLMGatewayRoutingFromHeaders,
 	liteLLMRouteFailureMessage,
-} from "../../core/gateway-routing.js";
+	liteLLMRoutingFromHeaders,
+	type ModelRoutingObservation,
+} from "../../core/model-router-routing.js";
 import type { ResponseModelIdObservation } from "../../core/response-model-id.js";
 import type { CacheReadField, CacheWriteField } from "../../core/token-split.js";
 import { stripDeadToolCallMarkup } from "../../core/tool-call-markup.js";
@@ -66,11 +66,11 @@ import {
 } from "./diffusion-frames.js";
 import { ensureLlamaCppResidency, listLlamaCppResidentModels } from "./llamacpp-residency.js";
 import {
-	ensureGatewayLmStudioResidency,
 	ensureLmStudioResidency,
-	gatewayLmStudioProfile,
-	listGatewayLmStudioResidentModels,
+	ensureRoutedLmStudioResidency,
 	listLmStudioResidentModels,
+	listRoutedLmStudioResidentModels,
+	routedLmStudioProfile,
 } from "./lmstudio.js";
 import { estimateReasoningTokens, outputBudgetShortfall, remainingContextMaxTokens } from "./output-budget.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
@@ -89,7 +89,7 @@ declare module "@earendil-works/pi-ai" {
 		/** Direct observation of model-id presence in an OpenAI-compatible response. */
 		responseModelIdObservation?: ResponseModelIdObservation;
 		/** Route, fallback, retry, and proxy timing facts reported by LiteLLM. */
-		gatewayRouting?: GatewayRoutingObservation;
+		gatewayRouting?: ModelRoutingObservation;
 		/** Backend-reported prefill and prediction timings when available. */
 		backendTimings?: BackendCompletionTimings;
 	}
@@ -103,7 +103,7 @@ interface PancodeRuntimeMetadata {
 		runtimeId: string;
 		/** Present only when settings set the target lifecycle explicitly. */
 		lifecycle?: "user-managed" | "pancode-managed";
-		gateway?: boolean;
+		modelRouter?: boolean;
 		quirks?: LocalModelQuirks;
 		chatTemplateKwargsUnsupported?: boolean;
 		lmstudio?: LmStudioConnectionSettings;
@@ -129,7 +129,7 @@ interface ResponseModelIdCapture {
 	cacheWriteField: CacheWriteField;
 	backendTimings: BackendCompletionTimings | null;
 	backendTimingsSource: BackendTimingsSource | null;
-	gatewayRouting: GatewayRoutingObservation | null;
+	gatewayRouting: ModelRoutingObservation | null;
 	/** Latest non-2xx body, read from a clone before the SDK truncates its copy. */
 	errorBody: Promise<string | null> | null;
 	/** Whole-response frames seen on the wire, in order; null when frames were not requested. */
@@ -336,7 +336,7 @@ async function captureResponseModelId(
 	streaming: boolean,
 ): Promise<Response> {
 	if (runtimeMetadata(model)?.runtimeId === "litellm") {
-		capture.gatewayRouting = liteLLMGatewayRoutingFromHeaders(response.headers);
+		capture.gatewayRouting = liteLLMRoutingFromHeaders(response.headers);
 	}
 	capture.nonStreamBody = null;
 	if (!response.ok) capture.errorBody = captureErrorBody(response);
@@ -1187,11 +1187,11 @@ async function ensureLocalResidency(
 		}
 		return { model: wireModelId === model.id ? model : { ...model, id: wireModelId }, release };
 	}
-	if (gatewayLmStudioProfile(model)) {
+	if (routedLmStudioProfile(model)) {
 		// The gateway keeps the route; PanCode only fixes the load behind it.
 		return {
 			model,
-			release: await ensureGatewayLmStudioResidency(model, { ...options, onAdmission: modelAdmissionReporter(options) }),
+			release: await ensureRoutedLmStudioResidency(model, { ...options, onAdmission: modelAdmissionReporter(options) }),
 		};
 	}
 	await ensureResidencyForModel(model, options);
@@ -1206,8 +1206,8 @@ function degradedWatchOptions(
 	const baseUrl = model.baseUrl;
 	const listResident = isLmStudioModel(model)
 		? () => listLmStudioResidentModels({ ...model, headers: localRequestHeaders(model, options) }, options)
-		: gatewayLmStudioProfile(model)
-			? () => listGatewayLmStudioResidentModels(model, options)
+		: routedLmStudioProfile(model)
+			? () => listRoutedLmStudioResidentModels(model, options)
 			: () =>
 					listLlamaCppResidentModels(baseUrl, fetch, {
 						headers: localRequestHeaders(model, options),
@@ -1231,7 +1231,7 @@ export function withLocalResidency(
 	options: LocalRequestOptions,
 	sourceFactory: (requestModel: Model<"openai-completions">) => AssistantMessageEventStream,
 ): AssistantMessageEventStream {
-	if (!isManagedLlamaCppModel(model) && !isLmStudioModel(model) && !gatewayLmStudioProfile(model)) {
+	if (!isManagedLlamaCppModel(model) && !isLmStudioModel(model) && !routedLmStudioProfile(model)) {
 		return sourceFactory(model);
 	}
 	const startResponseDeadline = deferResponseDeadline(options);

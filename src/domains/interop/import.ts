@@ -7,13 +7,14 @@
  * seam with foreign trust, then reports publication, validation and runtime
  * admission as three separate facts.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
+import { type HubPackValidationResult, validateHubPack } from "../hub/hub-validation.js";
 import { fetchPluginSource, parsePluginGithubSource, pluginLocalPath } from "../plugins/catalog.js";
 import { installHubPack, listInstalledPlugins, pluginBaseDir, readPluginManifest } from "../plugins/index.js";
 import type { ForeignPackFormat, PluginOrigin } from "../plugins/types.js";
-import { type HubPackValidationResult, validateHubPack } from "../resources/hub-validation.js";
 import {
 	type PreparedAdoption,
 	prepareBareSkillPackage,
@@ -221,7 +222,7 @@ export function applyHubImport(
 		staging = mkdtempSync(path.join(tmpdir(), "pancode-hub-import-"));
 		for (const [file, text] of Object.entries(plan.files)) {
 			const target = path.join(staging, file);
-			mkdirSync(path.dirname(target), { recursive: true });
+			makeDirectorySync(path.dirname(target));
 			writeFileSync(target, text, { mode: 0o644 });
 		}
 		const candidate = readPluginManifest(staging);

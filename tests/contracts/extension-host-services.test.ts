@@ -32,13 +32,6 @@ import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import type { CallSettled } from "../../src/core/telemetry/schemas.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
-	assignExtensionServiceModel,
-	createExtensionHostServices,
-	type ExtensionHostServicesDeps,
-	type ExtensionServiceBinding,
-	type ExtensionServiceHost,
-} from "../../src/domains/extensions/host-services.js";
-import {
 	type ExtensionCommandRow,
 	extensionInvocation,
 	resolveExtensionAliases,
@@ -67,8 +60,9 @@ import {
 	listInstalledExtensions,
 	removeExtension,
 } from "../../src/domains/extensions/state.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/mux/contract.js";
-import type { MuxPaneRecord } from "../../src/domains/mux/types.js";
+import type { ExtensionServiceBinding, ExtensionServiceHost } from "../../src/domains/extensions/types.js";
+import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/panes/contract.js";
+import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { modelEndpointKey } from "../../src/domains/providers/index.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
@@ -84,6 +78,11 @@ import { settleExtensionKeys } from "../../src/interactive/surfaces/extension-pa
 import { createDockKeyGate } from "../../src/lib/panes/dock-keys.js";
 import { currentProgramPlatform } from "../../src/lib/programs/index.js";
 import { resolveExtensionLine } from "../../src/session-control/extension-line.js";
+import {
+	assignExtensionServiceModel,
+	createExtensionHostServices,
+	type ExtensionHostServicesDeps,
+} from "../../src/tools/extension-host-services.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 type Faux = ReturnType<typeof registerEngineFauxProvider>;
@@ -166,7 +165,7 @@ function assignedNow(routes: ReturnType<typeof fixtureRoutes>): NonNullable<Exte
 	ok(target);
 	const endpoint = modelEndpointKey(target, "chat");
 	ok(endpoint);
-	const assignment = { target: "fixture", model: "chat", endpoint, assignedAt: "2026-01-01T00:00:00Z" };
+	const assignment = { connection: "fixture", model: "chat", endpoint, assignedAt: "2026-01-01T00:00:00Z" };
 	return () => assignment;
 }
 
@@ -592,7 +591,7 @@ test("the noninteractive host completes and puts the same as the attended one", 
 	await backend.getOrCreateTag("drafts");
 	const assigned = assignExtensionServiceModel(
 		providers,
-		{ id: "scribe", target: "fixture", model: "chat" },
+		{ id: "scribe", connection: "fixture", model: "chat" },
 		{ cwd, scope: "user" },
 	);
 	ok(assigned.endpoint, JSON.stringify(assigned.diagnostics));

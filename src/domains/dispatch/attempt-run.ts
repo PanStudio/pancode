@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
-import { subscribeAgentLedger } from "./agent-ledger-hub.js";
-import type { AgentLedgerAttribution } from "./agent-ledger-store.js";
 import { renameStoredAssignment } from "./assignment-store.js";
+import { followSeat, joinAttemptSeat } from "./attempt-ledger.js";
 import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { budgetExemptRoute, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
@@ -26,8 +26,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	let subscribeHeldBoard = attempt.subscribeHeldBoard;
 	const {
 		abort,
-		agentLedgerId,
-		appendLedgerPost,
+		admitLedgerPost,
 		closeRunJournal,
 		endpoint,
 		foldWorkerEvent,
@@ -100,46 +99,51 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			}
 			launch.adopt(attempt.lineage.rootRunId);
 		}
-		if (agentLedgerId !== null) {
-			const attribution: AgentLedgerAttribution = {
-				runId: envelope.id,
-				assignmentId: attempt.lineage.rootRunId,
-				agentId: req.agentId,
-				nodeId: placed.id,
+		const seat = attempt.ledgerSeat;
+		if (seat !== null) {
+			const http = lifecycle.runtimeKind === "http";
+			// B1 capability row: an HTTP worker reads its board and proposes over
+			// the wire; a CLI peer has neither channel.
+			joinAttemptSeat(seat, {
+				agent: req.agentId,
+				role: lifecycle.runRole,
+				run: envelope.id,
+				node: placed.id,
+				route: { target: lifecycle.target.target.id, model: lifecycle.target.wireModelId },
+				capabilities: {
+					hostFacts: false,
+					readBoard: http,
+					propose: http,
+					peerData: false,
+					directive: false,
+					abort: false,
+				},
+			});
+			// The pager starts at cursor 0, so this worker's first pages are a
+			// snapshot of its view whatever its spawn timing was, then deltas. A
+			// held follower has no ledger channel until its worker exists, so that
+			// run subscribes when it starts. An entry carrying flow restrictions is
+			// visible only where this run's flow policy admits it.
+			const flowAdmits = (set: FlowRestrictionSet): boolean => {
+				if (set.restrictions.length === 0) return true;
+				if (attempt.spec.flowPolicy === undefined || !http) return false;
+				return (
+					flowTransferRefusal(
+						compileWorkerFlowPolicy(attempt.spec.flowPolicy),
+						set,
+						resolveModelDestination({
+							targetId: lifecycle.target.target.id,
+							runtimeId: lifecycle.target.runtime.id,
+							url: lifecycle.target.target.url,
+							model: lifecycle.target.wireModelId,
+						}),
+					) === null
+				);
 			};
-			attempt.agentLedgerAttribution = attribution;
-			// The hub replays the whole board on subscription, so this mirror is
-			// complete whatever this run's spawn timing was. A held follower's
-			// handle refuses deliveries until its worker exists, and the hub drops a
-			// subscriber that refuses one, so that run subscribes when it starts.
-			const ledgerId = agentLedgerId;
-			const boardRunId = envelope.id;
-			const subscribeBoard = (): (() => void) | null =>
-				lifecycle.runtimeKind !== "http"
-					? null
-					: subscribeAgentLedger(ledgerId, boardRunId, (entries) =>
-							attempt.sendToWorker === undefined
-								? false
-								: attempt.sendToWorker({
-										type: "ledger_delta",
-										entries: entries.filter((entry) => {
-											if ((entry.flowRestrictions?.restrictions.length ?? 0) === 0) return true;
-											if (attempt.spec.flowPolicy === undefined || lifecycle.runtimeKind !== "http") return false;
-											return (
-												flowTransferRefusal(
-													compileWorkerFlowPolicy(attempt.spec.flowPolicy),
-													entry.flowRestrictions ?? null,
-													resolveModelDestination({
-														targetId: lifecycle.target.target.id,
-														runtimeId: lifecycle.target.runtime.id,
-														url: lifecycle.target.target.url,
-														model: lifecycle.target.wireModelId,
-													}),
-												) === null
-											);
-										}),
-									}),
-						);
+			const subscribeBoard = (): (() => void) | null => {
+				const link = http ? (attempt.worker.ledger?.() ?? null) : null;
+				return link === null ? null : followSeat(seat, link, flowAdmits);
+			};
 			if (heldFollower) {
 				subscribeHeldBoard = () => {
 					attempt.unsubscribeAgentLedger = subscribeBoard();
@@ -147,7 +151,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			} else {
 				attempt.unsubscribeAgentLedger = subscribeBoard();
 			}
-			for (const post of heldLedgerPosts.splice(0)) appendLedgerPost(attribution, post.body, post.flowRestrictions);
+			for (const post of heldLedgerPosts.splice(0)) post.answer(admitLedgerPost(post.proposal, post.flow));
 		}
 		identity = detectRunIdentity();
 		runRegistryRef.update(envelope.id, {

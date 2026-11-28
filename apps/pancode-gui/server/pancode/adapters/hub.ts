@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir } from "node:os";
 import { listInstalledExtensions } from "../../../../../src/domains/extensions/state.js";
-import { readHubInventory } from "../../../../../src/domains/resources/hub-inventory.js";
+import { readHubInventory } from "../../../../../src/domains/hub/hub-inventory.js";
 
 /**
  * The home to pin for compatibility roots, or none so the loaders resolve it as they do for the CLI and TUI.

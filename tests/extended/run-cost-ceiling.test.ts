@@ -150,7 +150,7 @@ describe("--max-cost-usd and parallel dispatches", () => {
 							record: {
 								...makeTelemetryRecord(
 									"call.settled",
-									{ ...started, stages: { settle: 1 }, ...callSettlementFromMessage(message, "target-rates") },
+									{ ...started, stages: { settle: 1 }, ...callSettlementFromMessage(message, "connection-rates") },
 									{ ...context, callId: started.callId, attemptId: started.attemptId },
 									{ t: new Date().toISOString(), mono: call },
 								),
@@ -246,7 +246,7 @@ test("--require-priced: parsed into limits, carried to admission, and refuses on
 		requirePricedRefusal("none", "proxy/gpt-x", required) ?? "",
 		/^--require-priced: proxy\/gpt-x has no known pricing; declare connections\[\]\.pricing/,
 	);
-	for (const pricedBy of ["catalog", "target-rates", "free"])
+	for (const pricedBy of ["catalog", "connection-rates", "free"])
 		strictEqual(requirePricedRefusal(pricedBy, "t/m", required), undefined);
 	strictEqual(requirePricedRefusal("none", "proxy/gpt-x", {}), undefined);
 });

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isMap, isSeq, parseDocument, stringify, type YAMLMap } from "yaml";
 import { compareCodepoints } from "../core/ordering.js";
@@ -41,6 +41,7 @@ import {
 
 export type { VerifierProposalAuthority, VerifierProvenance, VerifierSignalKind } from "../tools/verify/toolchain.js";
 
+import { makeDirectorySync } from "../core/make-directory.js";
 import { type NumericTolerance, normalizeNumericTolerance } from "../tools/verify/numeric.js";
 import { type DeclaredReproduce, REPRODUCE_CATALOG_FIELDS, reproduceCatalogFields } from "../tools/verify/reproduce.js";
 import { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot } from "../tools/verify/scripts.js";
@@ -891,7 +892,7 @@ export function previewVerifierDraft(draft: VerifierDraft, options: VerifierPrev
 
 function writeValidatedDraft(draft: VerifierDraft, validation: Extract<VerifierDraftValidation, { ok: true }>): void {
 	const directory = path.dirname(draft.catalogPath);
-	mkdirSync(directory, { recursive: true });
+	makeDirectorySync(directory);
 	const realRoot = realpathSync(draft.workspaceRoot);
 	const realDirectory = realpathSync(directory);
 	resolveSafeCwd(realDirectory, realRoot);

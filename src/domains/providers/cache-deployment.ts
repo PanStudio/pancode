@@ -43,7 +43,7 @@ function record(value: unknown): Record<string, unknown> {
 export async function observeCacheDeployment(
 	target: ConnectionDescriptor,
 	wireModelId: string,
-	options: { signal?: AbortSignal; gatewayApiKey?: string; fetchImpl?: typeof fetch } = {},
+	options: { signal?: AbortSignal; routerApiKey?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<CacheDeploymentObservation> {
 	const binding = target.cache?.deployment;
 	const observation: CacheDeploymentObservation = {
@@ -88,14 +88,14 @@ export async function observeCacheDeployment(
 			if (!response.ok) throw new Error("discovery unavailable");
 			return (await response.json()) as unknown;
 		};
-		const gateway = target.runtime === "litellm";
-		if (gateway) {
-			if (!binding.gatewayDeploymentId || !target.url) return { ...observation, reason: "gateway-unbound" };
-			const gatewayRoot = target.url.replace(/\/$/, "").replace(/\/v1$/, "");
+		const modelRouter = target.runtime === "litellm";
+		if (modelRouter) {
+			if (!binding.routerDeploymentId || !target.url) return { ...observation, reason: "gateway-unbound" };
+			const routerRoot = target.url.replace(/\/$/, "").replace(/\/v1$/, "");
 			const info = record(
-				await get(`${gatewayRoot}/v1/model/info`, {
+				await get(`${routerRoot}/v1/model/info`, {
 					...target.auth?.headers,
-					...(options.gatewayApiKey ? { authorization: `Bearer ${options.gatewayApiKey}` } : {}),
+					...(options.routerApiKey ? { authorization: `Bearer ${options.routerApiKey}` } : {}),
 				}),
 			);
 			const rows = Array.isArray(info.data) ? info.data.map(record).filter((row) => row.model_name === wireModelId) : [];
@@ -106,7 +106,7 @@ export async function observeCacheDeployment(
 			const modelInfo = record(row?.model_info);
 			if (
 				!row ||
-				modelInfo.id !== binding.gatewayDeploymentId ||
+				modelInfo.id !== binding.routerDeploymentId ||
 				(params.model !== binding.model && params.model !== `openai/${binding.model}`) ||
 				canonicalEndpointUrl(typeof params.api_base === "string" ? params.api_base : undefined) !== observation.endpoint
 			) {
@@ -186,7 +186,7 @@ export async function observeCacheDeployment(
 		if (!Array.isArray(slots) || slots.length === 0 || slots.some((slot) => record(slot).is_processing !== false)) {
 			return { ...observation, reason: "endpoint-busy-or-unknown" };
 		}
-		if (gateway) return { ...observation, reason: "gateway-cache-transport-unverified" };
+		if (router) return { ...observation, reason: "gateway-cache-transport-unverified" };
 		return { ...observation, requestControls: ["cache_prompt"], warm: "bounded", reason: "loaded-idle-deployment" };
 	} catch {
 		return { ...observation, reason: options.signal?.aborted ? "superseded" : "deployment-unavailable" };

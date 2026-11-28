@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { openAgentLedger } from "../domains/dispatch/agent-ledger-store.js";
+import { openPeerCollective, type PeerCollective } from "../domains/agentives/index.js";
 import type { DetachedBatchRun } from "../domains/dispatch/batch-store.js";
 import type { DispatchContract, DispatchRequest, WorkerGrantView } from "../domains/dispatch/contract.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
@@ -77,11 +77,13 @@ export function watchGrantYield(dispatch: DispatchContract, runIds: () => Readon
  * Ledger seam: detached runs are concurrent peers too, so two or more get a board; a lone run gets none (null).
  * Collection closes it, which can happen in a later process, so the batch record carries the id.
  */
-async function openDetachedLedger(requests: ReadonlyArray<DispatchRequest>): Promise<string | null> {
+async function openDetachedLedger(requests: ReadonlyArray<DispatchRequest>): Promise<PeerCollective | null> {
 	if (requests.length < 2) return null;
-	const ledgerId = newGateGroupId("ledger");
-	await openAgentLedger(ledgerId);
-	return ledgerId;
+	return openPeerCollective({
+		ledger: newGateGroupId("ledger"),
+		origin: "dispatch detached batch",
+		tasks: requests.map((request) => ({ title: request.agentId, brief: request.task })),
+	});
 }
 
 /**
@@ -101,9 +103,15 @@ export async function runDetached(
 	if (!detached) {
 		return { kind: "error", message: "dispatch: detach is not supported in this context" };
 	}
-	const ledgerId = await openDetachedLedger(requests);
+	const collective = await openDetachedLedger(requests);
+	const ledgerId = collective?.ledger ?? null;
 	const ledgered =
-		ledgerId === null ? requests : requests.map((request) => ({ ...request, ledger: { id: ledgerId, sequence: 0 } }));
+		collective === null
+			? requests
+			: requests.map((request, index) => ({
+					...request,
+					ledger: { id: collective.ledger, collective: collective.collective, task: collective.tasks[index] as string },
+				}));
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
 		handle,

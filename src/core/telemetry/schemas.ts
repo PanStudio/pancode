@@ -88,7 +88,7 @@ export type FreeRule = Static<typeof FreeRuleSchema>;
 export const PricingSchema = Type.Object(
 	{
 		usd: factSchema(duration),
-		pricedBy: vocabulary(["provider", "target-rates", "catalog", "free", "none"]),
+		pricedBy: vocabulary(["provider", "connection-rates", "catalog", "free", "none"]),
 		freeRule: Type.Optional(FreeRuleSchema),
 		rateRef: Type.Optional(ObjectRefSchema),
 	},

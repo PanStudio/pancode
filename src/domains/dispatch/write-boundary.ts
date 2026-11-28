@@ -37,7 +37,6 @@ import {
 	existsSync,
 	fstatSync,
 	lstatSync,
-	mkdirSync,
 	readlinkSync,
 	realpathSync,
 	rmdirSync,
@@ -48,6 +47,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import {
 	asDirectoryPathBoundary,
 	describePathBoundary,
@@ -538,7 +538,7 @@ function rollbackPath(
 	}
 	try {
 		const content = gitBytes(snapshot.root, ["cat-file", "blob", `${snapshot.head}:${change.path}`]);
-		mkdirSync(dirname(full), { recursive: true });
+		makeDirectorySync(dirname(full));
 		// Written directly rather than through `git checkout`, which would also
 		// stage the path and quietly rewrite an operator's index.
 		writeFileSync(full, content);

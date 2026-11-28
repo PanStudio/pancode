@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { HubEntryKind } from "../domains/resources/index.js";
+import type { HubEntryKind } from "../domains/hub/index.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
 import { createOverlayAuthLifecycle } from "./overlay-auth-lifecycle.js";
@@ -209,6 +209,7 @@ export interface OverlayLifecycleController {
 	openInteropOverlayState(): void;
 	openProjectTrustState: import("./overlay-resource-openers.js").OverlayResourceOpeners["openProjectTrustState"];
 	toggleDispatchBoardOverlay(): void;
+	openCollectivesOverlayState(): void;
 	openQueueNavigatorState(): void;
 	confirmPermission(): void;
 	/** The live card offers its sandbox escape's session option (M-7), and choosing it. */
@@ -651,6 +652,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openInteropOverlayState: overlayResourceOpeners.openInteropOverlayState,
 		openProjectTrustState: overlayResourceOpeners.openProjectTrustState,
 		toggleDispatchBoardOverlay,
+		openCollectivesOverlayState: overlayGeneralOpeners.openCollectives,
 		openQueueNavigatorState,
 		// The router holds Enter and the session grant while the card settles and while its choices are scrolled out of
 		// view (7.4); the card's own dimmed-allow row reads only the settle window.

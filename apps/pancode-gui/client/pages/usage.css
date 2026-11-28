@@ -35,7 +35,7 @@
 }
 .usage-introduction {
 	font-size: var(--text-reading);
-	margin: var(--space-5) 0 var(--space-6);
+	margin: var(--space-5) 0 var(--space-5);
 	color: var(--ink-muted);
 }
 .usage-totals {
@@ -43,7 +43,7 @@
 	grid-template-columns: repeat(4, minmax(0, 1fr));
 	border-block: 1px solid var(--line-strong);
 	background: var(--surface);
-	margin-bottom: var(--space-6);
+	margin-bottom: var(--space-5);
 }
 .usage-totals > article {
 	padding: var(--space-5);
@@ -52,7 +52,7 @@
 }
 .usage-totals > article:first-child {
 	border-top: 3px solid var(--accent);
-	padding-top: calc(var(--space-5) - 3px);
+	padding-top: calc(var(--space-5) - var(--space-1));
 }
 .usage-totals > article:last-child {
 	border-right: 0;
@@ -90,7 +90,7 @@
 .usage-coverage-note .icon {
 	flex-shrink: 0;
 	align-self: flex-start;
-	margin-top: 3px;
+	margin-top: var(--space-1);
 }
 .usage-page .usage-kicker {
 	font-family: var(--font-mono);
@@ -162,16 +162,16 @@
 .usage-secondary {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
-	margin-top: var(--space-8);
+	margin-top: var(--space-6);
 	border-top: 1px solid var(--line-strong);
 }
 .usage-secondary > section {
 	min-width: 0;
-	padding: var(--space-6) var(--space-6) var(--space-6) 0;
+	padding: var(--space-5) var(--space-5) var(--space-5) 0;
 }
 .usage-secondary > section + section {
 	border-left: 1px solid var(--line);
-	padding-left: var(--space-6);
+	padding-left: var(--space-5);
 }
 .usage-bars {
 	list-style: none;

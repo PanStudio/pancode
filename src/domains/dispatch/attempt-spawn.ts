@@ -60,7 +60,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		narrowPermitToLiveLevel,
 		onGrantRequest,
 		onHookRequest,
-		onLedgerPost,
+		onLedgerPropose,
 		onModelLoaded,
 		placement,
 		preparation,
@@ -98,7 +98,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			monotonicNow,
 			onModelLoaded,
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),
-			...(agentLedgerId !== null ? { onLedgerPost } : {}),
+			...(agentLedgerId !== null ? { onLedgerPropose } : {}),
 			...(grantAttempt !== undefined ? { onGrantRequest } : {}),
 			...(attempt.spec.extensionHooks !== undefined ? { onHookRequest } : {}),
 			...(attempt.modelRoute !== null
@@ -232,7 +232,12 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					if (steeringProvenanceClosed) return false;
 					const canonicalText = text.trim();
 					const sequence = steeringProvenance.length + 1;
-					if (canonicalText.length === 0 || !sendToWorker({ type: "steer", text: canonicalText, sequence })) return false;
+					if (canonicalText.length === 0) return false;
+					attempt.directives?.record(sequence, canonicalText);
+					if (!sendToWorker({ type: "steer", text: canonicalText, sequence })) {
+						attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");
+						return false;
+					}
 					steeringProvenance.push({
 						sequence,
 						bytes: Buffer.byteLength(canonicalText, "utf8"),

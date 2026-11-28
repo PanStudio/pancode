@@ -51,6 +51,7 @@ import {
 	validateHarness,
 } from "../agents/harness-validate.js";
 import { shadowedPlaybooks } from "../agents/playbook.js";
+import { loadSkills, type SkillSource } from "../hub/skills/loader.js";
 import { detectInteropAgents, interopAgentKind, resolveOnPath } from "../interop/index.js";
 import { inspectMemoryStoreRepair, type MemoryStoreRepair, repairMemoryStore } from "../memory/index.js";
 import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../providers/auth/index.js";
@@ -60,7 +61,6 @@ import { fingerprintNativeRuntime } from "../providers/probe/fingerprint.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../providers/types/runtime-descriptor.js";
 import { readPackagedChangelog, reportsDoctorDetail } from "../report/index.js";
-import { loadSkills, type SkillSource } from "../resources/skills/loader.js";
 import { workspaceTelemetryCapture } from "../telemetry/consent.js";
 import { loadSessionTelemetrySource } from "../telemetry/index.js";
 import { cacheReport } from "../telemetry/read-model-cache.js";

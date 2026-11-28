@@ -499,7 +499,7 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	}
 	const settings = layered.settings;
 	const verdict = classifyDefaultTarget(settings);
-	if (verdict.kind === "no-target") return warn(UNCONFIGURED);
+	if (verdict.kind === "no-connection") return warn(UNCONFIGURED);
 	if (verdict.kind === "ineligible-runtime") {
 		return broken(`cannot run: ${describeVerdict(verdict)} Run \`pancode configure\` to choose a chat connection.`);
 	}

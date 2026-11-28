@@ -36,7 +36,7 @@ export type WorkerTransportKind = "local" | "ssh";
  * What a placement hands a transport: every process option except the env,
  * which each transport owns. This is derived from WorkerProcessOptions rather
  * than restated, because a restated subset is how a placed worker's
- * `onLedgerPost` went missing: this type once listed only cwd, both transports
+ * ledger callback went missing: this type once listed only cwd, both transports
  * forwarded exactly that, and every callback dispatch passed for a worker on a
  * fleet node was dropped at the seam. Assigning the wider option literal to the
  * narrower parameter is legal, so nothing complained.

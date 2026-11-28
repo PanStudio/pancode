@@ -275,8 +275,8 @@ describe("dispatch failure classification", () => {
 			strictEqual(decideRetry(failureClass, 0, 2).retry, false, tail);
 			strictEqual(affectsConnectionBreaker(failureClass), false, tail);
 		}
-		strictEqual(classifyTail("ACP peer reported HTTP 500: server error"), "target-transient");
-		strictEqual(classifyTail("ACP peer reported HTTP 408: request was rejected"), "target-transient");
+		strictEqual(classifyTail("ACP peer reported HTTP 500: server error"), "connection-transient");
+		strictEqual(classifyTail("ACP peer reported HTTP 408: request was rejected"), "connection-transient");
 	});
 
 	it("does not resend a request the provider rejected with a 4xx, except 408 and 429", () => {
@@ -286,16 +286,16 @@ describe("dispatch failure classification", () => {
 			strictEqual(classifyTail(tail(status)), "deterministic-task", String(status));
 			strictEqual(decideRetry(classifyTail(tail(status)), 0, 2).retry, false, String(status));
 		}
-		strictEqual(classifyTail(tail(429)), "target-rate-limit");
+		strictEqual(classifyTail(tail(429)), "connection-rate-limit");
 		// The ACP adapter's typed usage limit for an Antigravity quota failure moves off the target like a 429; another
 		// runtime's quota or limit wording does not.
 		strictEqual(
 			classifyTail("Antigravity quota exhausted for gemini-x-high; resets at 2026-11-21T01:00:00.000Z"),
-			"target-rate-limit",
+			"connection-rate-limit",
 		);
 		for (const tail of ["Error: disk quota exhausted", "inotify watch usage limit reached"])
 			strictEqual(classifyTail(tail), "worker-runtime", tail);
-		strictEqual(classifyTail(tail(408)), "target-transient");
+		strictEqual(classifyTail(tail(408)), "connection-transient");
 		strictEqual(decideRetry(classifyTail(tail(408)), 0, 2).retry, true);
 	});
 
@@ -334,16 +334,16 @@ describe("dispatch failure classification", () => {
 		}
 		strictEqual(
 			classifyTail(`${WORKER_PROVIDER_HTTP_STATUS_MARKER}401\n[worker] agent ended with stopReason=error: nope`),
-			"target-auth",
+			"connection-auth",
 		);
 		strictEqual(
 			classifyTail(`${WORKER_PROVIDER_HTTP_STATUS_MARKER}529\n[worker] agent ended with stopReason=error: busy`),
-			"target-transient",
+			"connection-transient",
 		);
 		const overloaded = classifyTail(
 			'[worker] agent ended with stopReason=error: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
 		);
-		strictEqual(overloaded, "target-transient", "overloaded_error");
+		strictEqual(overloaded, "connection-transient", "overloaded_error");
 		strictEqual(decideRetry(overloaded, 0, 2).excludedRouteParts.includes("node"), false);
 	});
 
@@ -355,7 +355,7 @@ describe("dispatch failure classification", () => {
 			"[worker] provider error: read ECONNRESET",
 			"[worker] provider error: TypeError: fetch failed",
 		]) {
-			strictEqual(classifyTail(tail), "target-transient", tail);
+			strictEqual(classifyTail(tail), "connection-transient", tail);
 		}
 	});
 

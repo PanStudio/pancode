@@ -8,7 +8,8 @@
  * A reader's subsequence only grows. When it cannot (the epoch changed under the reader, or a council barrier opens
  * entries the reader already scanned past) the page says `resync` and the reader takes a new snapshot.
  */
-import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
+import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
+import type { LedgerEntry, LedgerWireEntry } from "../../lib/worker-wire/agentives.js";
 import type { BarrierIndex, LedgerReader } from "./audience.js";
 import { visibleTo } from "./audience.js";
 import type { AgentivesState } from "./fold.js";
@@ -106,6 +107,47 @@ export function deltas(
 		seq = entry.seq;
 	}
 	return { resync: false, ledger: source.ledger, cursor: { epoch: source.epoch, seq }, entries: page, more: false };
+}
+
+/** What a worker is paged: its visible entries after `after`, each citing its flow set by digest, and those sets. */
+export interface WorkerLedgerPage {
+	/** The last seq scanned, visible or not. */
+	head: number;
+	entries: LedgerWireEntry[];
+	flows: ReadonlyMap<string, FlowRestrictionSet>;
+}
+
+/**
+ * A member's page for the worker wire (spec 6.1). The worker needs each cited set, because reading a restricted entry
+ * carries its restrictions into the reader's own flow state; only surfaces get the stripped view. The cursor is a bare
+ * seq: a worker lives inside one host writer's epoch, and a member of a round collective is not paged until G1.
+ */
+export function workerPage(
+	source: LedgerSource,
+	reader: LedgerReader,
+	after: number,
+	maxBytes: number = DELTA_PAGE_MAX_BYTES,
+): WorkerLedgerPage {
+	const entries = source.entries;
+	const barriers = barriersOf(entries.slice(0, after));
+	const page: LedgerWireEntry[] = [];
+	const flows = new Map<string, FlowRestrictionSet>();
+	let head = after;
+	let bytes = 0;
+	for (const entry of entries.slice(after)) {
+		noteBarrier(barriers, entry);
+		if (visibleTo(reader, entry, barriers, source.flows)) {
+			const { prev: _, ...wire } = entry;
+			const size = Buffer.byteLength(JSON.stringify(wire));
+			if (page.length > 0 && bytes + size > maxBytes) break;
+			page.push(wire);
+			bytes += size;
+			const set = wire.flow === undefined ? undefined : source.flows.get(wire.flow);
+			if (wire.flow !== undefined && set !== undefined) flows.set(wire.flow, set);
+		}
+		head = entry.seq;
+	}
+	return { head, entries: page, flows };
 }
 
 function barrierRound(entry: LedgerEntry): number {

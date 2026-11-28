@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { canonicalCheckout, checkoutHead } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -376,7 +377,7 @@ export function createClaimsDeliveryRegistrations(options: {
 		if (sessionKey === undefined || states.length === 0) return;
 		try {
 			const path = offersPath(project);
-			mkdirSync(dirname(path), { recursive: true });
+			makeDirectorySync(dirname(path));
 			const at = now().toISOString();
 			appendFileSync(path, states.map((state) => `${JSON.stringify({ session: sessionKey, state, at })}\n`).join(""), {
 				mode: 0o600,

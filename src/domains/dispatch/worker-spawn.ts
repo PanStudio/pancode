@@ -60,8 +60,8 @@ import {
 	serveIsolatedWorker,
 } from "../../core/sandbox/worker-isolation.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import type { LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import {
-	type AgentLedgerBody,
 	isControlLine,
 	isReceiptBearingFrame,
 	parseBulkFrame,
@@ -80,6 +80,7 @@ import type { HeartbeatStamp } from "./heartbeat.js";
 import { createAttestationGate } from "./worker-channel/attestation.js";
 import { createBulkLane } from "./worker-channel/bulk-lane.js";
 import { createControlLane } from "./worker-channel/control-lane.js";
+import { createLedgerPager, type WorkerLedgerLink } from "./worker-channel/ledger-pager.js";
 import { createLineReader } from "./worker-channel/line-reader.js";
 import type { WorkerChannelScope } from "./worker-channel/scope.js";
 import { createStdinLane } from "./worker-channel/stdin-lane.js";
@@ -159,6 +160,8 @@ export interface SpawnedWorker {
 	attestation?(): WorkerAttestation | null;
 	/** Current and peak bulk-lane retention, for capacity diagnostics. */
 	bulkLaneStats?(): WorkerBulkLaneStats;
+	/** The ledger channel; null when the spec names no ledger or the worker does not exist yet. */
+	ledger?(): WorkerLedgerLink | null;
 }
 
 export interface WorkerBulkLaneStats {
@@ -181,7 +184,7 @@ export interface WorkerBulkLaneStats {
  * rather than restating a subset of them, because a subset is how the callbacks
  * went missing: this interface once listed only cwd, env, workerEntryPath, and
  * shutdownGraceMs, `spawnNativeWorker` forwarded exactly those three, and every
- * local worker's `onLedgerPost` was dropped on the floor. The call site spreads
+ * local worker's ledger post callback was dropped on the floor. The call site spreads
  * its option literal, which suppresses excess-property checking, so nothing
  * complained.
  */
@@ -228,11 +231,16 @@ export interface WorkerProcessOptions {
 	 */
 	onControl?: (frame: { kind: "heartbeat" | "cancel_ack" }) => void;
 	/**
-	 * One agent-ledger post from the worker. The worker supplies the body and
-	 * nothing else; the orchestrator stamps every attribution field from its own
-	 * admission record, so this callback only ever receives a validated body.
+	 * One agent-ledger proposal from the worker, within its attempt budget and
+	 * already checked against the kernel's proposal shape and entry bound. The
+	 * worker supplies the proposal and its flow set and nothing else; the host
+	 * stamps every other entry field from its own admission record. The result
+	 * is the worker's ack; a refusal's reason reaches the model.
 	 */
-	onLedgerPost?: (body: AgentLedgerBody, flowRestrictions?: FlowRestrictionSet) => void;
+	onLedgerPropose?: (
+		proposal: LedgerProposal,
+		flowRestrictions?: FlowRestrictionSet,
+	) => Promise<{ id: string } | { refusal: LedgerRefusalCode; reason: string }>;
 	/**
 	 * One model the worker's request loaded and pinned. The orchestrator owns the
 	 * release of worker loads, so dispatch adopts each report into its own
@@ -405,11 +413,14 @@ function attachWorkerChannel(
 			return abort;
 		},
 	};
-	const { send, failChannel, reportStdoutFailure } = createStdinLane(scope);
+	const stdinLane = createStdinLane(scope);
+	const { send, failChannel, reportStdoutFailure } = stdinLane;
 	const { queue, events, push, end, overflowBulkLane } = createBulkLane(scope);
 	const gate = createAttestationGate(scope, push);
 	const { preAnnounce, clearAnnounceDeadline, startAnnounceDeadline, failAttestation, startAttestationGrace } = gate;
-	const { handleControlLine } = createControlLane(scope, gate, send);
+	const ledgerPager = spec.ledger === undefined ? null : createLedgerPager(scope, stdinLane, spec.ledger.view);
+	if (ledgerPager !== null) stdinLane.onIdle(ledgerPager.pump);
+	const { handleControlLine } = createControlLane(scope, gate, send, ledgerPager);
 
 	let malformedStdoutLines = 0;
 	let stderrTail = Buffer.alloc(0);
@@ -729,6 +740,7 @@ function attachWorkerChannel(
 		send,
 		lastChannelFailure: () => scope.channelFailure,
 		attestation: () => scope.attestation,
+		ledger: () => ledgerPager,
 		bulkLaneStats: () => {
 			const stats = queue.stats();
 			return {

@@ -51,7 +51,7 @@
 }
 
 .toolchain-discovery {
-	margin-block: var(--space-6);
+	margin-block: var(--space-5);
 	padding: var(--space-4);
 	background: var(--surface);
 	border-block: 1px solid var(--line);

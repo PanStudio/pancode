@@ -6,7 +6,7 @@
  */
 
 import type { PancodeSettings } from "../../core/config.js";
-import { findBuiltinRuntimeBootMetadata } from "../providers/runtimes/boot-manifest.js";
+import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import type { ChoiceResolution } from "./selection.js";
 import { effectiveSystemOne, resolveChoice, routeNames } from "./selection.js";
 

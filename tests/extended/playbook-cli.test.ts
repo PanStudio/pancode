@@ -164,7 +164,7 @@ describe("playbook CLI variables", () => {
 				"  - kind: agent",
 				"    id: build",
 				"    agent: coder",
-				"    target: project-route",
+				"    connection: project-route",
 				"    scope: readonly",
 				"    dependencies: []",
 				"maxWorkers: 1",

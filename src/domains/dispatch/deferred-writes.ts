@@ -14,9 +14,10 @@
  * always a whole prefix of what was appended to it, and an exit in that window costs its last lines.
  */
 
-import { closeSync, constants, lstatSync, mkdirSync, openSync, writeSync } from "node:fs";
-import { type FileHandle, lstat, mkdir, open } from "node:fs/promises";
+import { closeSync, constants, lstatSync, openSync, writeSync } from "node:fs";
+import { type FileHandle, lstat, open } from "node:fs/promises";
 import { dirname } from "node:path";
+import { makeDirectory, makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 
 const APPEND_FLAGS = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
@@ -184,10 +185,7 @@ async function appendHandle(path: string, pending: Extract<Pending, { kind: "app
 	if (pending.plainDirectories !== undefined && !(await directoriesArePlainAsync(pending.plainDirectories))) {
 		throw new Error("run state directory is not a regular directory");
 	}
-	await mkdir(dirname(path), {
-		recursive: true,
-		...(pending.mkdirMode !== undefined ? { mode: pending.mkdirMode } : {}),
-	});
+	await makeDirectory(dirname(path), pending.mkdirMode);
 	if (pending.plainDirectories !== undefined && !(await directoriesArePlainAsync(pending.plainDirectories))) {
 		throw new Error("run state directory is not a regular directory");
 	}
@@ -237,10 +235,7 @@ function writePendingSync(path: string, pending: Pending): void {
 	if (pending.plainDirectories !== undefined && !directoriesArePlainSync(pending.plainDirectories)) {
 		throw new Error("run state directory is not a regular directory");
 	}
-	mkdirSync(dirname(path), {
-		recursive: true,
-		...(pending.mkdirMode !== undefined ? { mode: pending.mkdirMode } : {}),
-	});
+	makeDirectorySync(dirname(path), pending.mkdirMode);
 	if (pending.plainDirectories !== undefined && !directoriesArePlainSync(pending.plainDirectories)) {
 		throw new Error("run state directory is not a regular directory");
 	}

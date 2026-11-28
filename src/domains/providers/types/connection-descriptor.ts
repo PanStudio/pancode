@@ -27,8 +27,8 @@ export interface ConnectionCacheSettings {
 		model: string;
 		/** Required for build-pinned llama.cpp/vLLM deployments. */
 		build?: string;
-		/** Required for a gateway binding; compared with its current route inventory. */
-		gatewayDeploymentId?: string;
+		/** Required for a model-router binding; compared with its current route inventory. */
+		routerDeploymentId?: string;
 	};
 	/** Local warm bounds. Paid routes remain ineligible. */
 	warm?: { startup?: boolean; maxInputTokens?: number; maxDurationMs?: number; cooldownMs?: number };
@@ -113,7 +113,7 @@ export interface ConnectionDescriptor {
 	wireModels?: string[];
 	capabilities?: Partial<CapabilityFlags>;
 	lifecycle?: ConnectionLifecycle;
-	gateway?: boolean;
+	modelRouter?: boolean;
 	pricing?: ConnectionPricing | "free";
 	funding?: FundingBinding;
 	cache?: ConnectionCacheSettings;

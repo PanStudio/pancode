@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
@@ -120,7 +121,7 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 	}
 	const target = claudeSdkComponentDir();
 	pancodeDataDir();
-	mkdirSync(dirname(target), { recursive: true });
+	makeDirectorySync(dirname(target));
 	return withStateFileLock(
 		target,
 		async () => {

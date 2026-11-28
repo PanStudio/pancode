@@ -12,8 +12,8 @@
  * conversational target; reach it through `RuntimeDescriptor.decide()`.
  */
 
+import { TYPESAFE_DEFAULT_MODEL } from "../../../../core/runtimes/typesafe-model.js";
 import type { Api, Model } from "../../../../engine/types.js";
-
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
@@ -22,7 +22,6 @@ import type { DecideOptions, DecideResult } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
 import { postSystemOne, systemOneBaseUrl } from "../common/systemone-wire.js";
-import { TYPESAFE_DEFAULT_MODEL } from "../typesafe-model.js";
 
 const TYPESAFE_BASE_URL = "https://api.typesafe.ai/v1";
 // TypeSafe answers this pin though `/models` lists only the moving names, so a

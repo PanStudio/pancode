@@ -49,7 +49,7 @@ export function readoutChips(readouts: SessionReadouts | undefined, turnRunning:
 		if (window?.halted)
 			chips.push({
 				key: "window",
-				text: "yolo paused",
+				text: "YOLO paused",
 				tone: "warn",
 				...(window.haltDetail !== undefined ? { title: window.haltDetail } : {}),
 				announce: true,

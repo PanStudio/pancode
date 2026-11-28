@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox/main-session.js";
 import type { BrowserComponent } from "../../domains/install/browser-component.js";
@@ -95,7 +96,7 @@ class BrowserWorker {
 		key: string,
 		onGone: () => void,
 	): Promise<BrowserWorker> {
-		mkdirSync(scratchDir, { recursive: true });
+		makeDirectorySync(scratchDir);
 		const argv = browserDriverArgv();
 		let file = argv[0] as string;
 		let args = argv.slice(1);
