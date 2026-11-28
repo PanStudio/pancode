@@ -201,7 +201,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 		await page.getByText("Permission rejected.", { exact: true }).waitFor();
 		const refused = page.locator(".diff.is-rejected").last();
 		await refused.waitFor();
-		assert.match(await refused.innerText(), /not applied · rejected/i);
+		assert.match(await refused.innerText(), /not applied · denied/i);
 		assert.match(await refused.innerText(), /Nothing was written/);
 		assert.match(await refused.innerText(), /approved/, "The refused content stays readable.");
 		await check("permission-rejected");
@@ -367,7 +367,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 		// A scripted move up of less than a viewport while the turn runs (find-in-page, assistive
 		// technology) leaves the live edge like a reader's scroll; only a browser clamp is pinned back.
 		// The move waits out the send's hold, while the dock's reflow still counts as a clamp; the held
-		// stream runs until Stop turn, so the move always lands mid-turn.
+		// stream runs until Cancel turn, so the move always lands mid-turn.
 		const transcript = page.locator(".chat-transcript");
 		await page.waitForFunction(() => {
 			const element = document.querySelector<HTMLElement>(".chat-transcript");
@@ -457,7 +457,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 		await aside.getByText("The readings are in README.md.", { exact: true }).waitFor();
 		await check("aside-question");
 		await closeDialog(questionDialog);
-		const draftsDialog = await slashAction("draft", "Drafts", "Compare approaches");
+		const draftsDialog = await slashAction("draft", "Drafts", "Drafts");
 		const drafts = draftsDialog.locator(".aside-panel");
 		await drafts.getByLabel("Request to draft", { exact: true }).fill("How should the report show readings?");
 		await drafts.getByLabel("Drafts", { exact: true }).selectOption("2");
@@ -509,7 +509,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 			await page.screenshot({ path: join(output, `context-window-${width}.png`) });
 		}
 		// The session timeline: the journal seeded above, newest first, every figure in the server's words (#434 §11.3).
-		await pane.getByLabel("Inspect task", { exact: true }).selectOption("timeline");
+		await pane.getByLabel("Inspect session", { exact: true }).selectOption("timeline");
 		const timelinePanel = pane.locator(".timeline-panel");
 		const timelineCall = timelinePanel.locator(".timeline-panel__rows > li", { hasText: / call · / }).first();
 		await timelineCall.waitFor();
@@ -580,7 +580,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 	await step("handoff", async () => {
 		// Handoff: a draft is reviewed and edited before anything is written; starting the new
 		// conversation moves there.
-		const handoffDialog = await slashAction("handoff", "Hand off to a new conversation", "Continue in a new session");
+		const handoffDialog = await slashAction("handoff", "Hand off to a new session", "Hand off to a new session");
 		const handoff = handoffDialog.locator(".handoff-panel");
 		await handoff
 			.getByLabel("What should the next conversation accomplish?", { exact: true })

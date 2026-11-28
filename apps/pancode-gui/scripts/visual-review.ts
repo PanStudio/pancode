@@ -173,7 +173,7 @@ if (values.serve) {
 			}
 			if (want("help")) {
 				await page.keyboard.press("Control+/");
-				await page.getByRole("heading", { name: "Shortcuts & help", exact: true }).waitFor();
+				await page.getByRole("heading", { name: "Help and shortcuts", exact: true }).waitFor();
 				await shot("help");
 				await page.keyboard.press("Escape");
 			}
@@ -302,7 +302,7 @@ if (values.serve) {
 				if (want("pane")) {
 					// The session header's Details control; its name gains a suffix when project files need review.
 					if ((await page.locator(".pane:not([hidden])").count()) === 0)
-						await page.getByRole("button", { name: /^Show task details/ }).click();
+						await page.getByRole("button", { name: /^Show session details/ }).click();
 					await page.locator(".pane:not([hidden]) .pane__body").waitFor();
 					await shot("pane");
 				}

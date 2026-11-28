@@ -236,7 +236,7 @@ export async function conversationSteps(run: SmokeRun) {
 							element.querySelector(".wb-bar__readings")?.before(chip);
 						}
 						const edge = element.getBoundingClientRect();
-						const [review, details] = ['[title="Review changes"]', '[title^="Task details"]'].map((selector) => {
+						const [review, details] = ['[title="Review changes"]', '[title^="Session details"]'].map((selector) => {
 							const box = element.querySelector(selector)?.getBoundingClientRect();
 							return !!box && box.left >= edge.left && box.right <= edge.right + 0.5;
 						});
@@ -332,7 +332,7 @@ export async function conversationSteps(run: SmokeRun) {
 			await check(`pane-${name.toLowerCase()}`);
 			if (width === 1600 || width === 390)
 				await page.screenshot({ path: join(output, `pane-${name.toLowerCase()}-${width}.png`), fullPage: true });
-			// The drill moves focus to its title. Docked, Escape steps back to the task details without
+			// The drill moves focus to its title. Docked, Escape steps back to the session details without
 			// closing the pane. The slide-over below 1440px closes on Escape from any view, so there the
 			// header's Back is the way back.
 			assert.equal(
@@ -342,11 +342,11 @@ export async function conversationSteps(run: SmokeRun) {
 			);
 			if ((zoom === 2 ? 800 : width) >= 1440) {
 				await page.keyboard.press("Escape");
-				await pane.locator(".pane__title", { hasText: "Task details" }).waitFor();
+				await pane.locator(".pane__title", { hasText: "Session details" }).waitFor();
 				assert.equal(await pane.count(), 1, "Escape in a drill-in closed the pane");
 			} else {
-				await pane.getByRole("button", { name: "Back to task details", exact: true }).click();
-				await pane.locator(".pane__title", { hasText: "Task details" }).waitFor();
+				await pane.getByRole("button", { name: "Back to session details", exact: true }).click();
+				await pane.locator(".pane__title", { hasText: "Session details" }).waitFor();
 			}
 		}
 		// Changes has no drill-in before a file changes; the top bar's Review control opens the view itself.

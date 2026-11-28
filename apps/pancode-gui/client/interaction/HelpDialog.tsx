@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// The body of Shortcuts & help. The dialog around it is eager (`LazyDialogs.tsx`), so the keys typed
+// The body of Help and shortcuts. The dialog around it is eager (`LazyDialogs.tsx`), so the keys typed
 // while this chunk loads land in the search field rather than the message box behind it.
 
 import type { RefObject } from "react";
@@ -77,7 +77,7 @@ export function HelpReferenceBody({
 		<div className="help-reference">
 			<div className="help-toolbar">
 				<label className="sr-only" htmlFor={inputId}>
-					Search shortcuts and help
+					Search help and shortcuts
 				</label>
 				<div className="help-search">
 					<Icon name="search" />
@@ -149,7 +149,7 @@ export function HelpReferenceBody({
 			>
 				<p className="help-context" role="status">
 					{content.searching
-						? `${content.count} ${content.count === 1 ? "result" : "results"} across shortcuts and help`
+						? `${content.count} ${content.count === 1 ? "result" : "results"} across help and shortcuts`
 						: view === "shortcuts"
 							? "Ctrl on Windows / Linux · Cmd on Mac. Tab moves between controls."
 							: view === "guide"

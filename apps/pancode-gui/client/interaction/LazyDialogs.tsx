@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// The command palette and Shortcuts & help open on a key, and the first keys after that chord belong
+// The command palette and Help and shortcuts open on a key, and the first keys after that chord belong
 // to them. Their bodies are lazy chunks, so the dialog frame and its search field are eager: the
 // frame mounts, traps focus and collects typing on the same frame as the chord, and the real body
 // swaps in with that text once its chunk lands. A lazy component under `<Suspense>` rendered nothing
@@ -177,7 +177,7 @@ export function HelpFrame({
 	const Body = state && "module" in state ? state.module.HelpReferenceBody : null;
 	return (
 		<Dialog
-			title="Shortcuts & help"
+			title="Help and shortcuts"
 			eyebrow="PanCode"
 			size="wide"
 			className="help-dialog"
@@ -197,7 +197,7 @@ export function HelpFrame({
 			) : (
 				<LoadingField
 					inputRef={input}
-					label="Search shortcuts and help"
+					label="Search help and shortcuts"
 					placeholder="Search actions, keys or help…"
 					value={seed}
 					onChange={setSeed}
