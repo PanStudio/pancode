@@ -5,7 +5,6 @@ import {
 	type Component,
 	fuzzyFilter,
 	Input,
-	Markdown,
 	matchesKey,
 	type OverlayHandle,
 	stripTerminalSequences,
@@ -36,16 +35,15 @@ import {
 	innerDivider,
 	keyCap,
 	listGroupHeader,
-	markdownTheme,
 	padAnsi,
 	pancodeTheme,
 	positionRow,
 	rule,
 	selectionRow,
-	wrapPaths,
 } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { confirmOnceRail } from "./confirm-once.js";
+import { type DetailMemo, detailLines, padLine, renderDetail } from "./list-overlay/detail-pane.js";
 import type { ListOverlayItem, ListOverlayTab, RenderedRow } from "./list-overlay-model.js";
 import { groupedByBestMatch, NARROW_ROW_WIDTH } from "./list-overlay-model.js";
 
@@ -182,7 +180,7 @@ export class ListOverlayView implements Component {
 	/** The pane has the body to itself, so the detail key is the way back to the rows. */
 	private detailTakeover = false;
 	private listScrollOffset = 0;
-	private detailScrollOffset = 0;
+	detailScrollOffset = 0;
 	/**
 	 * Whether the last frame actually drew a detail pane.
 	 *
@@ -206,9 +204,9 @@ export class ListOverlayView implements Component {
 	/** Rows one PgUp or PgDn moves the selection by while no pane takes those keys. */
 	private listPage = 1;
 	/** Lines one PgUp or PgDn moves the pane by: the rows it shows, never a fixed count. */
-	private detailPage = 1;
+	detailPage = 1;
 	/** Rendered rows of the pinned head the last frame drew, for the key row to check against. */
-	private detailHeadText = "";
+	detailHeadText = "";
 	private readonly input: Input;
 	/**
 	 * The live item set. Separate from `options.items` because a surface backed by
@@ -226,13 +224,7 @@ export class ListOverlayView implements Component {
 	 */
 	private filterMemo: { query: string; items: ReadonlyArray<ListOverlayItem> } | null = null;
 	/** Detail pane memo: one Markdown render per (item, width), not per frame. */
-	private detailMemo: {
-		item: ListOverlayItem;
-		width: number;
-		epoch: number;
-		tier: number;
-		lines: readonly string[];
-	} | null = null;
+	detailMemo: DetailMemo | null = null;
 	/** Rendered-frame memo keyed on every render input, for frame-cache identity. */
 	private renderMemo: { key: string; lines: string[] } | null = null;
 	/** Bumped on every keystroke routed into the filter input; part of the memo key. */
@@ -420,7 +412,7 @@ export class ListOverlayView implements Component {
 			if (active) {
 				const position = tabs.findIndex((tab) => tab.id === active.id) + 1;
 				return [
-					this.padLine(
+					padLine(
 						theme.fg(
 							"selectedOption",
 							`${GLYPH.cursor} ${active.label} ${this.tabCounts.get(active.id) ?? 0} ${GLYPH.sep} ${position}/${tabs.length} ${GLYPH.leftRight}`,
@@ -430,7 +422,7 @@ export class ListOverlayView implements Component {
 				];
 			}
 		}
-		return [this.padLine(full, width)];
+		return [padLine(full, width)];
 	}
 
 	/**
@@ -694,12 +686,6 @@ export class ListOverlayView implements Component {
 		return { entries: hintEntries, esc: this.escapeVerb() };
 	}
 
-	private padLine(line: string, targetWidth: number): string {
-		const w = visibleWidth(line);
-		if (w >= targetWidth) return truncateToWidth(line, targetWidth, GLYPH.ellipsis, true);
-		return line + " ".repeat(targetWidth - w);
-	}
-
 	/**
 	 * The lead column of a two-column list at this width: the widest lead among
 	 * the rows that have one, capped so the text column always keeps most of
@@ -778,7 +764,7 @@ export class ListOverlayView implements Component {
 	private focusLineRows(width: number, focused: ListOverlayItem | undefined): string[] {
 		const theme = pancodeTheme();
 		const cells = focused?.cells;
-		const rows: string[] = [this.padLine(`  ${innerDivider(theme, Math.max(1, width - 4))}`, width)];
+		const rows: string[] = [padLine(`  ${innerDivider(theme, Math.max(1, width - 4))}`, width)];
 		// The short lead is whole where it exists; the text is what the row cut, so it gets the rows.
 		const lead = cells?.narrowLead ?? cells?.lead ?? "";
 		const room = Math.max(1, width - 4);
@@ -801,7 +787,7 @@ export class ListOverlayView implements Component {
 			const row = wrapped[index] ?? "";
 			const cut = index === FOCUS_LINE_ROWS - 2 && wrapped.length > FOCUS_LINE_ROWS - 1;
 			rows.push(
-				this.padLine(
+				padLine(
 					`  ${cut ? truncateToWidth(row, Math.max(1, width - 4 - visibleWidth(GLYPH.ellipsis)), "", false) + GLYPH.ellipsis : row}`,
 					width,
 				),
@@ -824,13 +810,13 @@ export class ListOverlayView implements Component {
 		} else {
 			rows = (item.facts?.(room) ?? this.derivedFacts(room, item)).slice(0, SELECTION_FACT_ROWS);
 		}
-		return rows.map((row) => this.padLine(`  ${row}`, width));
+		return rows.map((row) => padLine(`  ${row}`, width));
 	}
 
 	/** The first detail rows after the title, which the list row already states. */
 	private derivedFacts(width: number, item: ListOverlayItem): string[] {
 		if (!item.detail) return [];
-		const rows = this.detailLines(width, item).filter((line) => stripTerminalSequences(line).trim().length > 0);
+		const rows = detailLines(this, width, item).filter((line) => stripTerminalSequences(line).trim().length > 0);
 		return (rows.length > 1 ? rows.slice(1) : rows).slice(0, SELECTION_FACT_ROWS);
 	}
 
@@ -920,7 +906,7 @@ export class ListOverlayView implements Component {
 			const kept = rows.slice(0, Math.max(1, listMaxLines));
 			for (const [index, wrapped] of kept.entries()) {
 				const cut = index === kept.length - 1 && kept.length < rows.length;
-				lines.push(this.padLine(`  ${wrapped}${cut ? ` ${GLYPH.ellipsis}` : ""}`, width));
+				lines.push(padLine(`  ${wrapped}${cut ? ` ${GLYPH.ellipsis}` : ""}`, width));
 			}
 		} else {
 			const leadWidth = this.leadWidth(width - 2, filteredItems);
@@ -965,7 +951,7 @@ export class ListOverlayView implements Component {
 
 			for (const row of visibleRows) {
 				if (row.type === "group") {
-					lines.push(this.padLine(listGroupHeader(pancodeTheme(), row.groupName ?? "", width), width));
+					lines.push(padLine(listGroupHeader(pancodeTheme(), row.groupName ?? "", width), width));
 				} else {
 					const item = row.item;
 					if (!item) {
@@ -1000,7 +986,7 @@ export class ListOverlayView implements Component {
 				const total = renderedRows.filter((row) => row.type === "item").length;
 				const start = Math.min(before + 1, total);
 				lines.push(
-					this.padLine(
+					padLine(
 						positionRow(
 							pancodeTheme(),
 							{
@@ -1020,100 +1006,6 @@ export class ListOverlayView implements Component {
 		}
 
 		return lines;
-	}
-
-	/** The pane's lines for an item at a width, memoized per item, width and skin. */
-	private detailLines(width: number, selectedItem: ListOverlayItem): readonly string[] {
-		if (
-			this.detailMemo &&
-			this.detailMemo.item === selectedItem &&
-			this.detailMemo.width === width &&
-			this.detailMemo.epoch === skinEpoch() &&
-			this.detailMemo.tier === tierRevision()
-		) {
-			return this.detailMemo.lines;
-		}
-		const detailLines = selectedItem.detail?.(width) ?? [];
-		let lines: readonly string[];
-		if (selectedItem.detailFormat === "rows") {
-			// Rows laid out from the primitives already fit; only prose that was
-			// handed over unwrapped folds here, at the pane's real width.
-			lines = detailLines.flatMap((line) => (visibleWidth(line) <= width ? [line] : wrapPaths(line, Math.max(1, width))));
-		} else {
-			const md = new Markdown(detailLines.join("\n"), 0, 0, markdownTheme(pancodeTheme()));
-			lines = md.render(width);
-		}
-		this.detailMemo = { item: selectedItem, width, epoch: skinEpoch(), tier: tierRevision(), lines };
-		return lines;
-	}
-
-	/**
-	 * The pane at `height` rows: a pinned head when the item names one and the
-	 * rows leave room to scroll under it, a divider under that head, then the
-	 * window over the rest, then the position row while more remain. The
-	 * position row counts the rows under the divider, so an unscrolled pane
-	 * starts at 1, and its page is the page PgUp and PgDn move by, so no row is
-	 * ever skipped.
-	 */
-	private renderDetail(width: number, height: number, selectedItem: ListOverlayItem | undefined): string[] {
-		this.detailHeadText = "";
-		if (!selectedItem?.detail || height <= 0) {
-			return [];
-		}
-		const all = this.detailLines(width, selectedItem);
-		const fit = (line: string): string => {
-			const w = visibleWidth(line);
-			if (w >= width) return truncateToWidth(line, width, GLYPH.ellipsis, true);
-			return line + " ".repeat(width - w);
-		};
-		if (all.length <= height) {
-			this.detailScrollOffset = 0;
-			this.detailPage = Math.max(1, height);
-			return all.map(fit);
-		}
-		// A pinned head keeps the title, status and keys on screen; it gives way
-		// when it would leave fewer than two rows to scroll, because a pane that
-		// cannot move is worse than one whose keys scroll. A one-row pane has no
-		// room for its position either and shows the row alone.
-		const wanted =
-			selectedItem.detailFormat === "rows" ? Math.max(0, Math.floor(selectedItem.detailHead?.(width) ?? 0)) : 0;
-		// The divider under a pinned head takes the place of the blank row that opens the rest, when there is one,
-		// so scrolled text never runs into the head's last sentence (tui-verify 2).
-		const blankAfter = (index: number): boolean => stripTerminalSequences(all[index] ?? "").trim() === "";
-		const dividerCost = blankAfter(wanted) ? 0 : 1;
-		// The head stays pinned only while a third of the pane is left to scroll; a
-		// tall head over a two-row window showed almost none of the detail.
-		const head =
-			height > 1 && wanted > 0 && height - wanted - dividerCost - 1 >= Math.max(2, Math.ceil(height / 3))
-				? Math.min(wanted, all.length)
-				: 0;
-		const divider = head > 0 ? 1 : 0;
-		const scrollable = all.slice(head > 0 && blankAfter(head) ? head + 1 : head);
-		const below = height - head - divider;
-		const withPosition = below >= 2;
-		const page = withPosition ? below - 1 : Math.max(1, below);
-		const maxScrollOffset = Math.max(0, scrollable.length - page);
-		this.detailScrollOffset = Math.max(0, Math.min(this.detailScrollOffset, maxScrollOffset));
-		this.detailPage = page;
-		const headRows = all.slice(0, head).map(fit);
-		this.detailHeadText = stripTerminalSequences(headRows.join("\n"));
-		if (divider > 0) headRows.push(pancodeTheme().fg("divider", GLYPH.rule.repeat(Math.max(1, width))));
-		const window = scrollable.slice(this.detailScrollOffset, this.detailScrollOffset + page).map(fit);
-		if (!withPosition) return [...headRows, ...window];
-		const position = this.padLine(
-			positionRow(
-				pancodeTheme(),
-				{
-					start: this.detailScrollOffset + 1,
-					end: this.detailScrollOffset + window.length,
-					total: scrollable.length,
-					keys: ["PgUp/PgDn scroll"],
-				},
-				width,
-			),
-			width,
-		);
-		return [...headRows, ...window, position];
 	}
 
 	setBodyRows(rows: number): void {
@@ -1160,7 +1052,7 @@ export class ListOverlayView implements Component {
 				theme,
 				dropped.map((entry) => `${keyCap(theme, entry.key)} ${theme.fg("menuDescription", label(entry))}`),
 				width,
-			).map((row) => this.padLine(row, width));
+			).map((row) => padLine(row, width));
 		const full = rows((entry) => entry.verb);
 		if (full.length <= 1) return full;
 		// More than one row of keys: the short verbs, the way the rail shortens
@@ -1210,7 +1102,7 @@ export class ListOverlayView implements Component {
 		const theme = pancodeTheme();
 
 		let tabRows = this.renderTabBar(width);
-		let statusRows = status !== undefined ? [this.padLine(status, width)] : [];
+		let statusRows = status !== undefined ? [padLine(status, width)] : [];
 		let filterRows: string[] = [];
 		if (this.options.filterable) {
 			this.input.focused = this.isFilterFocused;
@@ -1274,7 +1166,7 @@ export class ListOverlayView implements Component {
 					const detailWidth = Math.max(32, Math.floor(width * 0.45)) - 1;
 					const listWidth = width - detailWidth - 3;
 					const listLines = this.renderList(listWidth, avail, filteredItems, renderedRows);
-					const detailLines = this.renderDetail(detailWidth, avail, selectedItem);
+					const detailLines = renderDetail(this, detailWidth, avail, selectedItem);
 					const rows = Math.min(avail, Math.max(listLines.length, detailLines.length));
 					const separator = theme.fg("border", GLYPH.rail);
 					for (let i = 0; i < rows; i++) {
@@ -1294,7 +1186,7 @@ export class ListOverlayView implements Component {
 					const listShare = Math.max(listFloor, Math.min(renderedRows.length, Math.floor((avail - 1) / 2)));
 					const detailCeiling = avail - 1 - listShare;
 					if (detailCeiling >= STACKED_DETAIL_MIN_ROWS) {
-						const detailLines = this.renderDetail(width, detailCeiling, selectedItem);
+						const detailLines = renderDetail(this, width, detailCeiling, selectedItem);
 						const listMaxLines = Math.max(listFloor, avail - 1 - detailLines.length);
 						lines.push(...this.renderList(width, listMaxLines, filteredItems, renderedRows));
 						lines.push(...keyLines);
@@ -1310,7 +1202,7 @@ export class ListOverlayView implements Component {
 					}
 					if (avail >= STACKED_DETAIL_MIN_ROWS && this.takeoverAllowed) {
 						lines.push(...keyLines);
-						const detailLines = this.renderDetail(width, avail, selectedItem);
+						const detailLines = renderDetail(this, width, avail, selectedItem);
 						lines.push(...detailLines);
 						return { lines, headText: this.detailHeadText, drawn: true, takeover: true, paneRows: detailLines.length };
 					}
@@ -1353,12 +1245,12 @@ export class ListOverlayView implements Component {
 				while (kept.length < most - 1 && rest.length > 0) {
 					let take = rest.length;
 					while (take > 1 && visibleWidth(rest.slice(0, take).join(separator)) > width) take -= 1;
-					kept.push(this.padLine(rest.slice(0, take).join(separator), width));
+					kept.push(padLine(rest.slice(0, take).join(separator), width));
 					rest = rest.slice(take);
 					overflow -= take;
 				}
 				if (rest.length > 0) {
-					kept.push(this.padLine(fitUnits(theme, "", rest, width), width));
+					kept.push(padLine(fitUnits(theme, "", rest, width), width));
 					overflow -= fitUnitsKept(theme, "", rest, width);
 				}
 				return kept;
