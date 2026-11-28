@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -316,6 +316,19 @@ test("fleet status answers from its leaf with and without ledger rows (CLI-P11)"
 			].join(""),
 			stderr: "",
 		});
+		// An owner killed mid-run leaves its row open until the next start's recovery; status, which is read-only, says the
+		// worker is gone rather than listing it as running, as fleet list reads the root (D1).
+		ledger.update(row.id, { pid: spawnSync(process.execPath, ["-e", ""]).pid });
+		await ledger.persist();
+		const orphaned = JSON.parse((await leaf(["--json"])).stdout) as {
+			running: unknown[];
+			runs: Array<{ runId: string; state: string }>;
+		};
+		deepStrictEqual(
+			[orphaned.running, orphaned.runs.map(({ runId, state }) => ({ runId, state }))],
+			[[], [{ runId: row.id, state: "orphaned" }]],
+		);
+		match((await leaf([])).stdout, new RegExp(`running: none\\n[^]*  ${row.id}  agent  orphaned  `, "u"));
 	} finally {
 		home.restore();
 	}
