@@ -213,7 +213,7 @@ describe("ledger tool", () => {
 				role: "builder",
 				run: `run-${member}`,
 				node: "local",
-				route: { target: "t", model: "m" },
+				route: { connection: "t", model: "m" },
 				capabilities: { hostFacts: true, readBoard: true, propose: true, peerData: true, directive: true, abort: true },
 			});
 		f.port.acceptPage(

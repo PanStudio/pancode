@@ -271,7 +271,7 @@ test("a joined seat is handed the messages addressed to it after its join, once 
 				role: "explorer",
 				run,
 				node: "local",
-				route: { target: "t", model: "m" },
+				route: { connection: "t", model: "m" },
 				capabilities,
 			});
 		}
@@ -332,7 +332,7 @@ test("a retried attempt keeps its task's seat once the earlier attempt ended, an
 			role: "builder",
 			run: "run-1",
 			node: "local",
-			route: { target: "t", model: "m" },
+			route: { connection: "t", model: "m" },
 			capabilities,
 		});
 		endAttemptSeat(first, { ...projection().receipt, outcome: "failed" }, false);
