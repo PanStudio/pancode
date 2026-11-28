@@ -298,7 +298,6 @@ export interface RuntimeDescriptor {
 		network: "externally-governed-unobserved";
 		budget: "external-one-shot";
 		generatingRetry: "forbidden" | "allowed";
-		modelCatalog: "live-authoritative" | "static";
 	};
 	/**
 	 * When true, this id is a real, distinct runtime (e.g. `llamacpp-anthropic`,

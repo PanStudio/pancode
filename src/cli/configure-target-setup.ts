@@ -437,7 +437,7 @@ async function pickRuntimeFromEntries(
 	// A default here reads as a recommendation, and the only basis this list has
 	// for one is the featured flag. Falling back to the first entry made the
 	// default whatever sorted first by label, so the bucket that advertises
-	// llama.cpp, vLLM, and SGLang offered Antigravity CLI to anyone who pressed
+	// llama.cpp, vLLM, and SGLang offered an unrelated CLI to anyone who pressed
 	// Enter. With no featured entry there is no recommendation to make, and Enter
 	// asks again rather than choosing on the user's behalf.
 	const defaultRuntimeId = entries.find((entry) => entry.featured)?.runtimeId ?? "";
@@ -726,7 +726,7 @@ export async function runTargetSetupInteractive(
 	});
 
 	if (existing?.auth?.headers) tentative.auth = { ...tentative.auth, headers: existing.auth.headers };
-	if (runtime.kind === "http" || runtime.externalAgentLoop?.modelCatalog === "live-authoritative") {
+	if (runtime.kind === "http") {
 		inventory = await resolveSupportedWireModels(runtime, tentative, existing ?? undefined, apiKeyLiteral);
 	}
 	const wireModels = chatPickerModels(inventory);

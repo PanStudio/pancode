@@ -57,7 +57,7 @@ export const CONFIGURE_CATEGORY_CHOICES: readonly CategoryChoice[] = [
 	{
 		category: "external-worker",
 		label: "An installed coding agent",
-		summary: "Codex, OpenCode, Pi, or Antigravity as a worker (not chat)",
+		summary: "Codex, OpenCode, or Pi as a worker (not chat)",
 		aliases: ["external", "worker", "agent"],
 	},
 ];

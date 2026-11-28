@@ -22,7 +22,7 @@ import type { QuotaReading } from "./reading.js";
 import type { QuotaAccess, QuotaOverage, UsageSnapshot, UsageWindow } from "./types.js";
 
 /** The billing namespaces a pseudonym is keyed under; adapters that spend one account share one namespace. */
-export type BillingNamespace = "chatgpt" | "anthropic" | "antigravity" | "github-copilot";
+export type BillingNamespace = "chatgpt" | "anthropic" | "github-copilot";
 
 const KEY_FILE = "quota-pool.key";
 const KEY_PATTERN = /^[0-9a-f]{64}$/;
