@@ -15,17 +15,15 @@ import { backOutOneLayer, type EscapeLayers, escapeHintEntry, innermostEscapeLay
 import { localKey } from "../keyboard-owner.js";
 import {
 	buildHint,
-	FILTER_HINT,
 	fitHintEntries,
-	fitHintEntryList,
 	type HintEntry,
 	type OverlayEscVerb,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
-import { chipRows, dotSep, fitUnits, fitUnitsKept, GLYPH, keyCap, pancodeTheme, rule } from "../theme/index.js";
+import { dotSep, fitUnits, fitUnitsKept, GLYPH, keyCap, pancodeTheme, rule } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
-import { confirmOnceRail } from "./confirm-once.js";
 import { type DetailMemo, padLine, renderDetail } from "./list-overlay/detail-pane.js";
+import { droppedKeys, hintEntries, keyRows } from "./list-overlay/hints.js";
 import {
 	type FilterMemo,
 	filteredItems as filterListItems,
@@ -37,11 +35,6 @@ import {
 import type { ListOverlayItem, ListOverlayTab } from "./list-overlay-model.js";
 
 const STACKED_DETAIL_MIN_ROWS = 2;
-
-/** The one key the body never repeats: a pane that overflows names it on its own position row. */
-const PANE_REMINDERS = new Set(["PgUp/PgDn"]);
-/** Keys the chrome may already show by their glyph alone: the compact tab bar ends in ←→. */
-const NAVIGATION_KEYS = new Set<string>([GLYPH.leftRight, GLYPH.upDown]);
 
 export interface ListOverlayOptions {
 	title: string;
@@ -131,13 +124,13 @@ export interface ListOverlayOptions {
 
 export class ListOverlayView implements Component {
 	/** A confirmGlobal key pressed once and waiting for its second press. */
-	private armedGlobal: string | null = null;
+	armedGlobal: string | null = null;
 	/** A confirmActions key pressed once on a row and waiting for its second press there. */
-	private armedAction: { key: string; id: string } | null = null;
+	armedAction: { key: string; id: string } | null = null;
 	private viewportRows = 24;
 	selectedIndex = 0;
 	filterText = "";
-	private isFilterFocused = false;
+	isFilterFocused = false;
 	private showDetail = false;
 	/** The operator put away the pane the detailed tier draws by default; the detail key brings it back. */
 	private paneDismissed = false;
@@ -154,7 +147,7 @@ export class ListOverlayView implements Component {
 	 */
 	private takeoverAllowed = false;
 	/** The pane has the body to itself, so the detail key is the way back to the rows. */
-	private detailTakeover = false;
+	detailTakeover = false;
 	listScrollOffset = 0;
 	detailScrollOffset = 0;
 	/**
@@ -166,9 +159,9 @@ export class ListOverlayView implements Component {
 	 * It starts on the router's own belief in `detailPaneVisible`, which is what
 	 * the scroll keys would do before any render has corrected it.
 	 */
-	private detailPaneDrawn: boolean;
+	detailPaneDrawn: boolean;
 	/** Whether the pane on screen is the split one, which Tab cannot put away. */
-	private detailPaneSplit = false;
+	detailPaneSplit = false;
 	/**
 	 * A detail key pressed since the last frame. Two presses that land before
 	 * a repaint each inverted the pane the last frame drew, so the second was
@@ -176,7 +169,7 @@ export class ListOverlayView implements Component {
 	 */
 	private detailKeyPending = false;
 	/** Cells the rail under this list has for keys, or zero while the composer has not said. */
-	private railRoom = 0;
+	railRoom = 0;
 	/** Rows one PgUp or PgDn moves the selection by while no pane takes those keys. */
 	listPage = 1;
 	/** Lines one PgUp or PgDn moves the pane by: the rows it shows, never a fixed count. */
@@ -471,7 +464,7 @@ export class ListOverlayView implements Component {
 	 * the hub with the category, mode and scope the operator set), and only
 	 * then does Esc close. The footer reads its Esc word from the same list.
 	 */
-	private escapeLayers(): EscapeLayers {
+	escapeLayers(): EscapeLayers {
 		const onBack = this.options.onBack;
 		return [
 			// A pane the operator opened with the detail key is a layer: Esc puts it
@@ -528,24 +521,8 @@ export class ListOverlayView implements Component {
 	}
 
 	/** The verb Esc carries right now, read from the layers the key backs out of. */
-	private escapeVerb(): OverlayEscVerb {
+	escapeVerb(): OverlayEscVerb {
 		return (innermostEscapeLayer(this.escapeLayers())?.verb ?? "close") as OverlayEscVerb;
-	}
-
-	/**
-	 * The tab entry a tabbed footer carries. The verb names the active tab and
-	 * how many rows it holds, so the count a reader sees is the count of the tab
-	 * they are on rather than of the overlay as a whole.
-	 */
-	private tabHintEntry(): HintEntry | null {
-		const tab = this.activeTab();
-		if (tab === undefined) return null;
-		// The rows on screen, not the tab bar's count, which a drilled-in tab keeps at its catalog's size.
-		const count = this.items.length;
-		const countLabel = tab.countLabel?.(count) ?? `${count} ${tab.label.toLowerCase()}`;
-		// The tab bar itself is on screen at every width, naming ←→ when it is
-		// narrow, so the footer entry is a reminder that gives way before a row's keys.
-		return { key: GLYPH.leftRight, verb: `tab ${GLYPH.sep} ${countLabel}`, short: "tab" };
 	}
 
 	/**
@@ -555,89 +532,12 @@ export class ListOverlayView implements Component {
 	 * it themselves.
 	 */
 	getHint(innerWidth?: number): string {
-		const { entries, esc } = this.hintEntries();
+		const { entries, esc } = hintEntries(this);
 		if (innerWidth === undefined) return buildHint(entries, esc);
 		return fitHintEntries(
 			[...entries, escapeHintEntry(this.escapeLayers()) ?? { key: "Esc", verb: esc }],
 			innerWidth - 3,
 		);
-	}
-
-	private hintEntries(): { entries: HintEntry[]; esc: OverlayEscVerb } {
-		if (this.options.explicitSearch && this.isFilterFocused) {
-			return {
-				entries: [{ key: "Enter", verb: "back to list", critical: true }],
-				esc: this.escapeVerb(),
-			};
-		}
-		const tabEntry = this.tabHintEntry();
-		// A list with no rows has no row to select, invoke, or act on. Offering
-		// those keys anyway is the same lie the empty state exists to stop telling.
-		// A tab key is the exception: on an empty tab it is the way to a full one.
-		if (this.items.length === 0)
-			return { entries: [...(tabEntry ? [tabEntry] : []), ...(this.options.globalHints ?? [])], esc: this.escapeVerb() };
-
-		const hintEntries: HintEntry[] = [];
-		const armed = this.armedGlobal !== null ? this.options.confirmGlobal?.[this.armedGlobal] : undefined;
-		if (this.armedGlobal !== null && armed !== undefined)
-			return { entries: confirmOnceRail(this.armedGlobal, armed.verb, armed.label), esc: this.escapeVerb() };
-		const armedRow = this.armedAction;
-		const armedAsk = armedRow !== null ? this.options.confirmActions?.[armedRow.key] : undefined;
-		const armedItem = armedRow !== null ? this.items.find((item) => item.id === armedRow.id) : undefined;
-		if (armedRow !== null && armedAsk !== undefined && armedItem !== undefined)
-			return { entries: confirmOnceRail(armedRow.key, armedAsk.verb, armedAsk.label(armedItem)), esc: this.escapeVerb() };
-		if (tabEntry) hintEntries.push(tabEntry);
-		hintEntries.push({ key: GLYPH.upDown, verb: "select" });
-		// Navigation before actions, which is the order a narrowing footer drops in:
-		// droppable entries go left to right, so the last one written is the last one
-		// standing. Scrolling a pane is reachable only once the pane is on screen, and
-		// it is the widest entry, so it goes with the arrows: at 120 columns it used
-		// to outlive every global key and leave n, b and s off the rail.
-		// The selected row decides: a list mixing rows advertised Tab on a row where the press does nothing.
-		const hasDetail = !!filterListItems(this)[this.selectedIndex]?.detail;
-		if (hasDetail && this.detailPaneDrawn) hintEntries.push({ key: "PgUp/PgDn", verb: "scroll detail" });
-		if (this.options.filterable) {
-			hintEntries.push(this.options.explicitSearch ? { key: "/", verb: "filter", critical: true } : FILTER_HINT);
-		}
-		hintEntries.push(...(this.options.globalHints ?? []));
-
-		// Below the split threshold the footer used to advertise the scroll keys,
-		// which did nothing, and drop `Enter/Tab detail`, which was the way in.
-		// While no pane is on screen this key is the only way to a row's facts,
-		// so a narrow footer keeps it; once a stacked pane is drawn it is a
-		// toggle. The split pane is always drawn beside the list, so there the
-		// key does nothing and is not advertised. While the pane has the body
-		// to itself it is the way back to the rows, so it goes after the row's
-		// own keys, which the pane names, and is the last key a rail lets go.
-		const detailKey: HintEntry | null =
-			hasDetail && !this.detailPaneSplit
-				? {
-						key: this.options.onSelect ? "Tab" : "Enter/Tab",
-						verb: this.detailPaneDrawn ? "hide detail" : "detail",
-						short: this.detailPaneDrawn ? "list" : "detail",
-						critical: !this.detailPaneDrawn || this.detailTakeover,
-					}
-				: null;
-		if (detailKey && !this.detailTakeover) hintEntries.push(detailKey);
-
-		const hints =
-			typeof this.options.hints === "function"
-				? this.options.hints(filterListItems(this)[this.selectedIndex])
-				: this.options.hints;
-		// A row's own keys are named in its detail pane; while no pane is drawn
-		// the footer is the only place they appear, so they outlive the
-		// navigation reminders there.
-		if (hints) {
-			const rowKeys = hints.map((hint) => (this.detailPaneDrawn ? hint : { ...hint, critical: hint.critical ?? true }));
-			if (this.options.leadWithHints) hintEntries.unshift(...rowKeys);
-			else hintEntries.push(...rowKeys);
-		}
-		if (detailKey && this.detailTakeover) hintEntries.push(detailKey);
-
-		// The footer follows clearFilterOrClose(). With a filter typed, Esc does
-		// not close, and saying it does sent operators out of an overlay they were
-		// still in and back in again to find out.
-		return { entries: hintEntries, esc: this.escapeVerb() };
 	}
 
 	setBodyRows(rows: number): void {
@@ -657,39 +557,6 @@ export class ListOverlayView implements Component {
 	/** Called by the mounted overlay's visibility callback before each render. */
 	setViewportRows(rows: number): void {
 		this.viewportRows = Math.max(1, Math.floor(rows));
-	}
-
-	/**
-	 * The entries the rail drops that nothing else on screen names: the arrow
-	 * reminder is left out because the pane's own position row names it, and a
-	 * key already drawn in the chrome (the status row's b, s and n, the compact
-	 * tab bar's ←→) or in the pinned pane head is not repeated. Shedding a
-	 * chrome row therefore brings the key it carried into the body.
-	 */
-	private droppedKeys(entries: ReadonlyArray<HintEntry>, esc: OverlayEscVerb, shownText: string): HintEntry[] {
-		if (this.railRoom <= 0) return [];
-		const all: HintEntry[] = [...entries, escapeHintEntry(this.escapeLayers()) ?? { key: "Esc", verb: esc }];
-		const { kept } = fitHintEntryList(all, this.railRoom);
-		const shown = (entry: HintEntry): boolean =>
-			shownText.includes(`[${entry.key}]`) || (NAVIGATION_KEYS.has(entry.key) && shownText.includes(entry.key));
-		return all.filter((entry) => !kept.includes(entry) && !PANE_REMINDERS.has(entry.key) && !shown(entry));
-	}
-
-	/** Dropped keys as key caps with their verbs, wrapped so none is lost. */
-	private keyRows(width: number, dropped: ReadonlyArray<HintEntry>): string[] {
-		if (dropped.length === 0) return [];
-		const theme = pancodeTheme();
-		const rows = (label: (entry: HintEntry) => string): string[] =>
-			chipRows(
-				theme,
-				dropped.map((entry) => `${keyCap(theme, entry.key)} ${theme.fg("menuDescription", label(entry))}`),
-				width,
-			).map((row) => padLine(row, width));
-		const full = rows((entry) => entry.verb);
-		if (full.length <= 1) return full;
-		// More than one row of keys: the short verbs, the way the rail shortens
-		// its labels before it drops any, so the pane and the list keep their rows.
-		return rows((entry) => entry.short ?? entry.verb);
 	}
 
 	render(width: number): string[] {
@@ -786,7 +653,7 @@ export class ListOverlayView implements Component {
 			const availableRows = Math.max(1, bodyRows - chrome.length);
 			this.detailPaneDrawn = assumeDrawn;
 			this.detailPaneSplit = isSplit && hasDetail && assumeDrawn;
-			const { entries, esc } = this.hintEntries();
+			const { entries, esc } = hintEntries(this);
 			let overflow = 0;
 
 			const layout = (keyLines: ReadonlyArray<string>): Layout => {
@@ -855,7 +722,7 @@ export class ListOverlayView implements Component {
 			// one key into the rows and bought a row for three others read as no
 			// gain by rows, and the frame kept a tab bar over every key it hid.
 			const cap = (dropped: ReadonlyArray<HintEntry>): string[] => {
-				const rows = this.keyRows(width, dropped);
+				const rows = keyRows(width, dropped);
 				// A pane that may take the body over keeps its two rows from the keys; a
 				// pane that only stacks is already behind the list's three.
 				const reserve = paneWanted && !isSplit && this.takeoverAllowed ? STACKED_DETAIL_MIN_ROWS : 1;
@@ -887,9 +754,9 @@ export class ListOverlayView implements Component {
 				}
 				return kept;
 			};
-			const first = layout(cap(this.droppedKeys(entries, esc, chromeText)));
+			const first = layout(cap(droppedKeys(this, entries, esc, chromeText)));
 			overflow = 0;
-			const final = layout(cap(this.droppedKeys(entries, esc, `${chromeText}\n${first.headText}`)));
+			const final = layout(cap(droppedKeys(this, entries, esc, `${chromeText}\n${first.headText}`)));
 			return { chrome, final, overflow };
 		};
 
