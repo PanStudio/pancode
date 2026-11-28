@@ -7,7 +7,7 @@ import { encodeDockTap, readExtensionDockFrame } from "../domains/extensions/doc
 import {
 	isKeyRelease,
 	matchesKey,
-	ProcessTerminal,
+	PassiveProcessTerminal,
 	parseKey,
 	sliceByColumn,
 	TuiAltScreen,
@@ -50,7 +50,7 @@ export async function runExtensionsView(argv: ReadonlyArray<string>): Promise<nu
 		process.stdout.write(`${result.ok ? [result.frame.title, ...result.frame.lines].join("\n") : result.reason}\n`);
 		return 0;
 	}
-	const terminal = new ProcessTerminal();
+	const terminal = new PassiveProcessTerminal();
 	const tui = new TuiAltScreen(terminal, undefined, undefined, {
 		// #437: confirm copies through a system clipboard tool instead of a bare OSC 52.
 		copySelection: (text) =>
