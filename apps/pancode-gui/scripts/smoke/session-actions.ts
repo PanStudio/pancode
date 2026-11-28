@@ -180,12 +180,12 @@ export async function sessionActionSteps(run: SmokeRun) {
 	await step("approvals", async () => {
 		await page.getByLabel("Message PanCode", { exact: true }).fill("[approval] Write the fixture file.");
 		await page.getByRole("button", { name: "Send", exact: true }).click();
-		await page.getByRole("button", { name: "Allow once", exact: true }).first().waitFor();
+		await page.getByRole("button", { name: "Approve once", exact: true }).first().waitFor();
 		await check("permission");
 		await dark(true);
 		await check("permission-dark");
 		await dark(false);
-		await page.getByRole("button", { name: "Allow once", exact: true }).first().click();
+		await page.getByRole("button", { name: "Approve once", exact: true }).first().click();
 		await page.getByText("Tool executed.", { exact: true }).waitFor();
 		// A settled group collapses, so open it the way an operator would before reading the card.
 		await page.locator(".activity__summary").last().click();
@@ -235,7 +235,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 			await planCard.scrollIntoViewIfNeeded();
 			await page.screenshot({ path: join(output, `permission-plan-${width}.png`) });
 		}
-		await page.getByRole("button", { name: "Allow once", exact: true }).first().click();
+		await page.getByRole("button", { name: "Approve once", exact: true }).first().click();
 		await page.getByText("The plan is running.", { exact: true }).waitFor();
 	});
 	await step("fleet steering", async () => {

@@ -45,7 +45,7 @@ export function modelCatalogView(input: {
 	// The setting saved a connection the running engine does not list; that is what fails, not the choice itself.
 	if (!target)
 		return noCatalog(
-			`PanCode's engine does not list ${targetId} among its connections, so its models cannot be shown here and new tasks cannot start on it. Repair or add it in Connections.`,
+			`PanCode's engine does not list ${targetId} among its connections, so its models cannot be shown here and new sessions cannot start on it. Repair or add it in Connections.`,
 		);
 	const checked = check?.operation;
 	const checking = !!check && (check.starting || checked?.status === "queued" || checked?.status === "running");

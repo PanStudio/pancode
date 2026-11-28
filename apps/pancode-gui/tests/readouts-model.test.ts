@@ -38,13 +38,13 @@ test("contained yolo shows its label then its window, in the engine's words", ()
 	);
 });
 
-test("a halted window is a yolo paused chip carrying the engine's reason", () => {
+test("a halted window is a YOLO paused chip carrying the engine's reason", () => {
 	const halted = {
 		...YOLO,
 		window: { display: "600/600 calls", tone: "warning", halted: true, haltDetail: "the call limit was reached" },
 	} as const;
 	const pause = readoutChips({ ...NONE, autonomy: halted }, false).find((chip) => chip.key === "window");
-	assert.equal(pause?.text, "yolo paused");
+	assert.equal(pause?.text, "YOLO paused");
 	assert.equal(pause?.title, "the call limit was reached");
 	assert.equal(pause?.tone, "warn");
 });

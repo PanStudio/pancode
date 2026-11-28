@@ -124,7 +124,7 @@ export function createClient(
 					title: "Server changed",
 					status: 503,
 					code: "unavailable",
-					detail: "PanCode restarted while this request was in flight. Refresh the task before continuing.",
+					detail: "PanCode restarted while this request was in flight. Refresh the session before continuing.",
 					instance: "browser",
 				});
 			return value;

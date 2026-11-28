@@ -314,7 +314,7 @@ export async function recoverySteps(run: SmokeRun) {
 			assert.ok(banner && card, "a countdown was missing from the banner or the card");
 			assert.equal(banner, card, "the banner and the card disagree on the time left");
 		}
-		await page.getByRole("button", { name: "Allow once", exact: true }).first().click();
+		await page.getByRole("button", { name: "Approve once", exact: true }).first().click();
 		await page.getByText("Tool executed.", { exact: true }).last().waitFor();
 		// A settled group folds; open it the way an operator would, then read the record at the call's row.
 		const lastGroup = page.locator(".chat-turn").last().locator("details.activity").last();
@@ -345,7 +345,7 @@ export async function recoverySteps(run: SmokeRun) {
 		await composerField.fill("[plan] Survey the samples and draft a report.");
 		await page.getByRole("button", { name: "Send", exact: true }).click();
 		await page.locator(".approval-card", { hasText: "Dispatch plan · 2 runs · in parallel" }).first().waitFor();
-		await page.getByRole("button", { name: "Allow once", exact: true }).first().click();
+		await page.getByRole("button", { name: "Approve once", exact: true }).first().click();
 		await page.getByText("The plan is running.", { exact: true }).last().waitFor();
 		const lastGroup = page.locator(".chat-turn").last().locator("details.activity").last();
 		if (!(await lastGroup.evaluate((node) => (node as HTMLDetailsElement).open)))

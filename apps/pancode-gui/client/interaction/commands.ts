@@ -56,12 +56,16 @@ export const DESTINATIONS: readonly Destination[] = [
 	{ label: "General settings", path: "/settings/general", keywords: ["theme", "appearance", "install", "app"] },
 	{ label: "Model settings", path: "/settings/models", keywords: ["model", "default", "thinking", "connection"] },
 	{
-		label: "Safety settings",
+		label: "Safety and limits",
 		path: "/settings/safety",
-		keywords: ["approval", "permissions", "limits", "autonomy", "spending"],
+		keywords: ["safety", "approval", "permissions", "limits", "autonomy", "spending"],
 	},
 	{ label: "Context and memory settings", path: "/settings/context", keywords: ["compaction", "memory", "window"] },
-	{ label: "All settings", path: "/settings/advanced", keywords: ["advanced", "registry", "search", "everything"] },
+	{
+		label: "Advanced settings",
+		path: "/settings/advanced",
+		keywords: ["all", "advanced", "registry", "search", "everything"],
+	},
 	{ label: "Fleet", path: "/fleet", keywords: ["dispatch", "workers", "runs"] },
 	{ label: "Evidence", path: "/evidence", keywords: ["records", "trust"] },
 	{ label: "Arena", path: "/arena", keywords: ["compare", "models", "vote", "bench"] },
@@ -71,10 +75,14 @@ export const DESTINATIONS: readonly Destination[] = [
 	{ label: "System", path: "/system", keywords: ["doctor", "health", "paths"] },
 	{ label: "Usage", path: "/usage", keywords: ["tokens", "cost", "spend", "report"] },
 	{ label: "Connections", path: "/settings/connections", keywords: ["providers", "models"] },
-	{ label: "Routing", path: "/settings/routing", keywords: ["profiles", "bindings", "offline"] },
+	{ label: "Fleet routes", path: "/settings/routing", keywords: ["routing", "profiles", "bindings", "offline"] },
 	{ label: "Effective settings", path: "/settings/effective", keywords: ["values", "layers", "origin"] },
-	{ label: "Why these settings", path: "/settings/why", keywords: ["provenance", "source"] },
-	{ label: "Other coding agents", path: "/system/interop", keywords: ["interop", "agents", "mcp", "external"] },
+	{ label: "Sources and timing", path: "/settings/why", keywords: ["why", "provenance", "source"] },
+	{
+		label: "External coding agents",
+		path: "/system/interop",
+		keywords: ["interop", "agents", "mcp", "external", "other"],
+	},
 ];
 
 export interface CommandSituation {
@@ -213,7 +221,7 @@ export function appCommands(situation: CommandSituation, handlers: CommandHandle
 	if (sessionId !== null && handlers.openWindow)
 		commands.push({
 			id: "session.window",
-			title: "Open this session in a new window",
+			title: "Open session in a new window",
 			group: "Session",
 			keywords: ["second", "another", "split", "side"],
 			binding: "newWindow",
@@ -297,9 +305,9 @@ export function appCommands(situation: CommandSituation, handlers: CommandHandle
 		});
 	commands.push({
 		id: "app.help",
-		title: "Keyboard and vocabulary reference",
+		title: "Help and shortcuts",
 		group: "App",
-		keywords: ["help", "documentation", "docs", "shortcuts", "keys", "glossary"],
+		keywords: ["help", "documentation", "docs", "shortcuts", "keys", "glossary", "vocabulary", "reference"],
 		binding: "help",
 		available: true,
 		run: handlers.openHelp,
@@ -315,9 +323,9 @@ export function appCommands(situation: CommandSituation, handlers: CommandHandle
 		});
 	commands.push({
 		id: "app.sidebar",
-		title: "Collapse or expand the sidebar",
+		title: "Toggle sidebar",
 		group: "App",
-		keywords: ["navigation", "rail", "menu", "hide", "show"],
+		keywords: ["navigation", "rail", "menu", "hide", "show", "collapse", "expand"],
 		binding: "sidebar",
 		available: true,
 		run: handlers.toggleSidebar,

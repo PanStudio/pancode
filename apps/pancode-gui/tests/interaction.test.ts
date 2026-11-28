@@ -130,8 +130,8 @@ test("help search matches every word across any field and reports nothing as not
 	assert.equal(searchHelp("").length, HELP_SECTIONS.length);
 	assert.equal(searchHelp("   ").length, HELP_SECTIONS.length);
 
-	const allow = searchHelp("allow");
-	const keyboard = allow.find((match) => match.section.id === "keyboard");
+	const approve = searchHelp("approve");
+	const keyboard = approve.find((match) => match.section.id === "keyboard");
 	assert.ok(keyboard);
 	assert.deepEqual(
 		keyboard.entries.map((entry) => entry.term),
