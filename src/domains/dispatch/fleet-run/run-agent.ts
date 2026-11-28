@@ -22,7 +22,7 @@ export async function runFleetAgentStep(
 	step: ExecutionPlanAgentStep,
 	handoffs: ReadonlyArray<ExecutionHandoff>,
 	reservation: { ownerId: string; memberId: string },
-	ledger?: { id: string },
+	ledger?: DispatchRequest["ledger"],
 	signal?: AbortSignal,
 ): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }> {
 	const {

@@ -447,17 +447,20 @@ async function recordRegressions(pending: ReadonlyMap<string, string[]>, now: Da
 /** Model-authored post text is clipped to this many characters in a dispute line. */
 const DISPUTE_TEXT_MAX_CHARS = 280;
 
-/** One agent-ledger post as `recordAgentLedgerDispute` reads it; the dispatch ledger's entry shape, structurally. */
+/** One agent-ledger post as `recordAgentLedgerDispute` reads it, with its author's run and agent resolved. */
 export interface AgentLedgerPostView {
 	id: string;
 	runId: string;
 	agentId: string;
+	/** Entries the post cites; a review's first ref is the entry it reviews. */
+	refs?: ReadonlyArray<string>;
 	body:
 		| { kind: "claim"; scope: ReadonlyArray<string>; intent: string }
 		| { kind: "finding"; claim: string; path?: string; line?: number }
-		| { kind: "review"; target: string; passed: boolean; evidence: string }
-		| { kind: "message"; to: string; text: string; replyTo?: string };
-	flowRestrictions?: unknown;
+		| { kind: "review"; passed: boolean; evidence: string }
+		| { kind: "message"; text: string };
+	/** True when the post carries flow restrictions. */
+	restricted?: boolean;
 }
 
 function disputePost(entry: AgentLedgerPostView, withhold: boolean): ClaimDisputePost {
@@ -505,11 +508,12 @@ export async function recordAgentLedgerDispute(input: {
 }): Promise<ClaimDisputeRecord | null> {
 	const body = input.review.body;
 	if (body.kind !== "review" || body.passed) return null;
-	const target = input.entries.find((entry) => entry.id === body.target);
+	const targetId = input.review.refs?.[0];
+	const target = input.entries.find((entry) => entry.id === targetId);
 	if (target === undefined || target.id === input.review.id) return null;
 	const checkout = claimsCaptureCheckout(input.projectCwd);
 	if (checkout === null) return null;
-	const withhold = target.flowRestrictions !== undefined || input.review.flowRestrictions !== undefined;
+	const withhold = target.restricted === true || input.review.restricted === true;
 	const targetPost = disputePost(target, withhold);
 	const reviewPost = disputePost(input.review, withhold);
 	const record: Omit<ClaimDisputeRecord, "id"> = {

@@ -8,11 +8,11 @@ import type { TaskWorktreeOverlay } from "../../tools/task-worktree-overlay.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import type { FlowRestrictionSet } from "../safety/information-flow.js";
 import type { TelemetrySessionLease } from "../telemetry/session-journals.js";
-import type { AgentLedgerAttribution } from "./agent-ledger-store.js";
 import type { admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
 import type { createAttemptFold } from "./attempt-fold.js";
 import type { gradeAttemptResult } from "./attempt-grade.js";
 import type { landAttemptWorktree } from "./attempt-land.js";
+import type { AttemptLedgerSeat } from "./attempt-ledger.js";
 import type { prepareAttemptWorker } from "./attempt-prepare.js";
 import type { createAttemptReceiptDraft } from "./attempt-receipt.js";
 import type { openAttemptRun } from "./attempt-run.js";
@@ -68,7 +68,8 @@ export interface NativeAttemptState {
 	escalationDeniedBy: "operator" | "main agent" | "safety judge" | undefined;
 	spec: WorkerSpec;
 	buildSpec: () => WorkerSpec;
-	agentLedgerAttribution: AgentLedgerAttribution | null;
+	/** This attempt's seat on its collective, when its request carries one and the ledger could be opened. */
+	ledgerSeat: AttemptLedgerSeat | null;
 	unsubscribeAgentLedger: (() => void) | null;
 	answerHook: ((frame: WorkerHookResultFrame) => boolean) | undefined;
 	checkoutBaseline: CheckoutSnapshot | null;

@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { runPlaybookGraph } from "../../src/cli/playbook-graph.js";
 import { setPresentationTier } from "../../src/core/presentation-tier.js";
+import { foldLedger, readLedgerSource } from "../../src/domains/agentives/index.js";
 import { parsePlaybook, renderPlaybookPrompt } from "../../src/domains/agents/playbook.js";
-import { readAgentLedger } from "../../src/domains/dispatch/agent-ledger-store.js";
 import type { ExecutionPlanAgentStep } from "../../src/domains/dispatch/execution-plan.js";
 import { compileExecutionPlan, spliceExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import type { ExecutionSchedulerAdapter, ExecutionStepResult } from "../../src/domains/dispatch/execution-scheduler.js";
@@ -87,7 +87,9 @@ function fixture() {
 		entered,
 		canceled,
 		log,
-		ledger: () => (ledgerId === undefined ? null : readAgentLedger(ledgerId)),
+		/** The close entry of the plan's collective; undefined while it is open. */
+		ledgerClose: () =>
+			ledgerId === undefined ? undefined : foldLedger(readLedgerSource(ledgerId).entries).collectives.at(-1)?.close,
 	};
 }
 
@@ -112,7 +114,7 @@ describe("execution scheduler lifecycle", () => {
 			await f.canceled.get("a")?.promise;
 			strictEqual(f.log.includes("release"), false);
 			strictEqual(f.log.includes("release-unconsumed"), false);
-			strictEqual(f.ledger()?.closedAt, null);
+			strictEqual(f.ledgerClose(), undefined);
 			terminal.resolve(result("a"));
 			await rejection;
 			deepStrictEqual(
@@ -120,7 +122,7 @@ describe("execution scheduler lifecycle", () => {
 				["cancel:a"],
 			);
 			strictEqual(f.log.includes("launch:dependent"), false);
-			ok(f.ledger()?.closedAt);
+			ok(f.ledgerClose());
 		});
 	}
 
@@ -172,7 +174,7 @@ describe("execution scheduler lifecycle", () => {
 		strictEqual(f.log.includes("release"), false);
 		sibling.resolve(result("b", false));
 		await rejection;
-		ok(f.ledger()?.closedAt);
+		ok(f.ledgerClose());
 	});
 
 	it("preserves primary startup and cleanup errors and attempts all releases", async () => {
@@ -208,7 +210,7 @@ describe("execution scheduler lifecycle", () => {
 		strictEqual(f.log.includes("release"), false);
 		terminal.resolve(result("a"));
 		await rejection;
-		ok(f.ledger()?.closedAt);
+		ok(f.ledgerClose());
 	});
 
 	it("preserves parallel successes, receipt handoffs, boundaries and downstream work", async () => {

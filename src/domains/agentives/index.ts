@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export type { LedgerReader } from "./audience.js";
 export { visibleTo } from "./audience.js";
+export type { BoardEntry, BoardOptions, CorroborationState } from "./board.js";
+export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
 export type {
 	AgentivesState,
 	AttemptView,
@@ -21,11 +23,33 @@ export type {
 	VerdictView,
 } from "./fold.js";
 export { foldLedger } from "./fold.js";
+export type {
+	AttemptEnd,
+	LedgerSeatRef,
+	OpenPeerCollectiveInput,
+	PeerCollective,
+	PeerTask,
+	SeatJoin,
+} from "./host.js";
+export {
+	assignSeat,
+	closeCollective,
+	closeLedgerCollectives,
+	endSeat,
+	heldLedger,
+	hostLedger,
+	joinSeat,
+	memberPageSource,
+	openCollectives,
+	openPeerCollective,
+	readLedgerSource,
+	releaseHostLedger,
+} from "./host.js";
 export type { HostEntryDraft, LedgerAdmission, LedgerIngress } from "./ledger.js";
 export { AgentLedger, LEDGER_COLLECTIVE_MAX_BYTES, LEDGER_INBOX_MAX_BYTES } from "./ledger.js";
 export type { LedgerScan } from "./segment.js";
 export { agentivesRoot, ledgerDir } from "./segment.js";
 export type { LedgerSource, LedgerStoreOptions, LedgerStoreState } from "./store.js";
 export { AgentLedgerError, readAgentLedgerFiles } from "./store.js";
-export type { LedgerCursor, LedgerDeltas, LedgerSnapshot, LedgerViewEntry } from "./view.js";
-export { DELTA_PAGE_MAX_BYTES, deltas, snapshot, visibleEntries } from "./view.js";
+export type { LedgerCursor, LedgerDeltas, LedgerSnapshot, LedgerViewEntry, WorkerLedgerPage } from "./view.js";
+export { DELTA_PAGE_MAX_BYTES, deltas, snapshot, viewEntry, visibleEntries, workerPage } from "./view.js";
