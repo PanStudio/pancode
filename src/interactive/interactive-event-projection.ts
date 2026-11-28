@@ -389,7 +389,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 				deps.notify(
 					notice.level,
 					notice.text,
-					notice.kind === "external-divergence" ? "config:routing-divergence" : "config:target-removed",
+					notice.kind === "external-divergence" ? "config:routing-divergence" : "config:connection-removed",
 					0,
 				);
 			}

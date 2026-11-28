@@ -179,7 +179,14 @@ test("a long turn streams usage_update per model response with the meter rising 
 		role: "assistant",
 		content: [{ type: "text", text }],
 		stopReason: "stop",
-		usage: { input: 100, output: 20, cacheRead: 50, totalTokens: 170, cost: { total: 0.25 }, pricedBy: "target-rates" },
+		usage: {
+			input: 100,
+			output: 20,
+			cacheRead: 50,
+			totalTokens: 170,
+			cost: { total: 0.25 },
+			pricedBy: "connection-rates",
+		},
 	});
 	const served = servePancodeAcpAgent({
 		transport,
@@ -370,7 +377,7 @@ test("the prompt response waits for the read model to fold the turn's last call,
 					role: "assistant",
 					content: [{ type: "text", text: "done" }],
 					stopReason: "stop",
-					usage: { input: 100, output: 20, totalTokens: 120, cost: { total: 0.25 }, pricedBy: "target-rates" },
+					usage: { input: 100, output: 20, totalTokens: 120, cost: { total: 0.25 }, pricedBy: "connection-rates" },
 				};
 				rememberMessageCalls(message, [settled.data]);
 				onEvent({ type: "agent_start", turnId: "turn-1" });

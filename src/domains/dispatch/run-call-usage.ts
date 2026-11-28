@@ -68,9 +68,9 @@ function noteProvenance(found: Map<string, Provenance>, payload: unknown): void 
 			const sum = value as FactSum;
 			const usd = key === "usd";
 			if (sum.coverage.estimated > 0)
-				note(key, usd && (pricedBy === "catalog" || pricedBy === "target-rates") ? pricedBy : "peer-report", undefined);
+				note(key, usd && (pricedBy === "catalog" || pricedBy === "connection-rates") ? pricedBy : "peer-report", undefined);
 			if (sum.coverage.measured > 0)
-				note(key, undefined, key === "apiCalls" || (usd && pricedBy === "target-rates") ? "local-count" : "provider");
+				note(key, undefined, key === "apiCalls" || (usd && pricedBy === "connection-rates") ? "local-count" : "provider");
 			return;
 		}
 		const priced = (value as { pricing?: { pricedBy?: unknown } }).pricing?.pricedBy ?? pricedBy;
@@ -99,7 +99,7 @@ function collapse(sum: FactSum, provenance: Provenance | undefined, fallback: Me
 const PRICED_BY_STRENGTH: readonly RunUsageFacts["pricing"]["pricedBy"][] = [
 	"none",
 	"catalog",
-	"target-rates",
+	"connection-rates",
 	"provider",
 ];
 

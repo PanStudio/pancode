@@ -365,7 +365,7 @@ for (const scenario of [
 						wireModelId: "fixture-model",
 						autonomy: "yolo",
 						// Declared rates price the fixture calls, so their cost is measured (#434).
-						pricedBy: "target-rates",
+						pricedBy: "connection-rates",
 						compiledPromptHash: null,
 						staticCompositionHash: null,
 						promptSignature: null,

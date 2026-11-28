@@ -76,7 +76,7 @@ it("plans against numCtx over the loaded window the next request will replace", 
 	const details = plan(target, 262_144, 32_768);
 
 	strictEqual(details.effectiveContextWindow, 65_536);
-	strictEqual(details.contextWindowSource, "target-override");
+	strictEqual(details.contextWindowSource, "connection-override");
 });
 
 it("caps numCtx at the model maximum and at a smaller explicit window", () => {

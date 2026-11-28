@@ -208,7 +208,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					delete retryReq.node;
 					delete retryReq.plannedNode;
 				}
-				if (decision.excludedRouteParts.includes("target")) {
+				if (decision.excludedRouteParts.includes("connection")) {
 					const alternate = eligibleAlternateRoute(
 						{ agents, getEffectiveSettings, providers, targetCooldownReason },
 						run,

@@ -464,9 +464,9 @@ export const noControls = "^[^\\u0000-\\u001f\\u007f]+$";
  */
 export const ACP_ADMISSION_REASONS = [
 	"orchestrator-not-configured",
-	"target-unknown",
-	"target-not-configured",
-	"target-not-found",
+	"connection-unknown",
+	"connection-not-configured",
+	"connection-not-found",
 	"runtime-not-registered",
 	"model-not-configured",
 	"chat-unsupported",
