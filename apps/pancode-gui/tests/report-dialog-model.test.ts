@@ -12,6 +12,7 @@ import {
 	reportReducer,
 	sendChoices,
 } from "../client/report/report-model.js";
+import { problemReportRowView } from "../client/report/report-row-model.js";
 import type { ProblemReportBundle, ProblemReportView } from "../contracts/problem-reports.js";
 import { ProblemReportsService } from "../server/services/problem-reports.js";
 
@@ -170,4 +171,33 @@ test("report dialog: Next waits for a title, whether the host planned none or th
 		true,
 	);
 	assert.equal(reportControls(INITIAL_REPORT_STATE).nextEnabled, false);
+});
+
+test("problem report rows map every outbox state accurately and drop non-http links", () => {
+	const base = {
+		id: "rpt_01JZ0000000000000000000000",
+		kind: "bug",
+		title: "Streaming stall",
+		url: null,
+	};
+	assert.deepEqual(
+		(["draft", "sending", "sent", "opened", "written", "withdrawn"] as const).map((state) => {
+			const row = problemReportRowView({ ...base, state });
+			return [state, row.tone, row.stateLabel];
+		}),
+		[
+			["draft", "neutral", "Draft"],
+			["sending", "running", "Sending"],
+			["sent", "success", "Sent"],
+			["opened", "success", "Opened"],
+			["written", "success", "Written"],
+			["withdrawn", "neutral", "Withdrawn"],
+		],
+	);
+	assert.equal(problemReportRowView({ ...base, state: "draft", title: "" }).title, "bug report");
+	assert.equal(
+		problemReportRowView({ ...base, state: "sent", url: "https://github.com/PanStudio/pancode/issues/1" }).href,
+		"https://github.com/PanStudio/pancode/issues/1",
+	);
+	assert.equal(problemReportRowView({ ...base, state: "sent", url: "javascript:alert(1)" }).href, null);
 });
