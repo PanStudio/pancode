@@ -13,6 +13,7 @@
  */
 
 import type { WorkerStdoutFailure } from "../../core/telemetry/run-vocabulary.js";
+import { flushStdout } from "../../core/termination.js";
 import {
 	WORKER_BULK_FRAME_MAX_BYTES,
 	WORKER_STDOUT_BACKLOG_MAX_BYTES,
@@ -108,29 +109,18 @@ export function emitEvent(event: unknown): void {
 
 /**
  * Resolve once every previously queued stdout line has been handed to the OS,
- * or after timeoutMs when the pipe is wedged (reader gone or paused). Write
- * callbacks are FIFO, so an empty write's callback fires only after all
- * buffered lines flushed. Resolves true only when the whole trail was handed
- * over; a timeout records the output failure, since process.exit would drop
- * whole buffered frames with no trace on the reader's side.
+ * or after timeoutMs when the pipe is wedged (reader gone or paused). Resolves
+ * true only when the whole trail was handed over; otherwise the output failure
+ * is recorded, since process.exit would drop whole buffered frames with no trace
+ * on the reader's side. Only a timeout reads as an undrained pipe (#425); a
+ * failed or closed stdout is a failed write.
  */
-function drainStdout(timeoutMs = 2000): Promise<boolean> {
-	return new Promise((resolve) => {
-		let done = false;
-		const finish = (drained: boolean): void => {
-			if (done) return;
-			done = true;
-			clearTimeout(timer);
-			if (!drained) failOutput(`${WORKER_STDOUT_UNDRAINED_REASON} ${timeoutMs} ms`, "undrained");
-			resolve(failure === null);
-		};
-		const timer = setTimeout(() => finish(false), timeoutMs);
-		try {
-			process.stdout.write("", (err) => finish(!err));
-		} catch {
-			finish(false);
-		}
-	});
+async function drainStdout(timeoutMs = 2000): Promise<boolean> {
+	const flush = await flushStdout(process.stdout, timeoutMs);
+	if (flush.kind === "timed-out") failOutput(`${WORKER_STDOUT_UNDRAINED_REASON} ${timeoutMs} ms`, "undrained");
+	else if (flush.kind === "failed")
+		failOutput(`stdout write failed: ${flush.error.message}`, "write-failed", flush.error);
+	return failure === null;
 }
 
 /** Exit after draining stdout; an incomplete trail turns a clean code into 1. */
