@@ -98,7 +98,7 @@ test("Anthropic named-tool rounds retain the entire tool prefix and resume think
 		{ kind: "required", toolName: "read" },
 	]);
 	// A pinned completions round keeps the full list and names the tool, so the cached tool block survives; the
-	// narrowed "required" request is the fallback for a server that refuses the object form (ctx F4).
+	// narrowed "required" request is the fallback for a server that refuses the object form.
 	assert.equal(local.context, request);
 	assert.deepEqual(local.options?.toolChoice, { type: "function", function: { name: "read" } });
 	assert.deepEqual(

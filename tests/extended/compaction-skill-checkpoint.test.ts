@@ -508,7 +508,7 @@ describe("mandatory request-fit compaction", () => {
 		ok(before.tokens + 8192 > 32768);
 		strictEqual(await f.context.runAutoCompact(f.runtime, true, undefined, "overflow", pending), true);
 		// The wire clamp would still send this request; admission keeps a usable eighth plus the wire's margin, the
-		// automatic trigger sits a tenth of the window under that fit line (ctx F2), and the suffix keeps 30% of the
+		// automatic trigger sits a tenth of the window under that fit line, and the suffix keeps 30% of the
 		// history space below the trigger so the checkpoint lands under it (bt-18).
 		const expectedKeep = Math.floor(
 			(Math.min(32768 * f.settings.context.compaction.threshold, 32768 - (32768 / 8 + 4096) - Math.ceil(32768 / 10)) -

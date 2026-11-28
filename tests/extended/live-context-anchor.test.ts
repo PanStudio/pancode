@@ -175,7 +175,7 @@ describe("live measured context anchor", () => {
 
 	it("counts the measured schema once and avoids the reproduced false pressure without losing pending or trailing text", async () => {
 		const f = fixture();
-		// The trigger sits a tenth of the window under the 8192-token fit line (ctx F2); this request still fits below it.
+		// The trigger sits a tenth of the window under the 8192-token fit line; this request still fits below it.
 		f.settings.context.compaction.threshold = 0.95;
 		f.context.reconcileUsage(usage());
 		const tail = result("source".repeat(500));
@@ -377,7 +377,7 @@ describe("live measured context anchor", () => {
 		const original = structuredClone(entries);
 		const expected = 20823 + estimateAgentMessageTokens(tail) + 100 - 1000;
 		// The summary's 8192-token reservation puts the fit line under the 0.85 threshold, so the trigger is a tenth of
-		// the window below 32768 - 8192 tokens (ctx F2), and the eviction alone clears it.
+		// the window below 32768 - 8192 tokens, and the eviction alone clears it.
 		const trigger = 32768 - 8192 - Math.ceil(32768 / 10);
 		ok(expected + 1000 >= trigger && expected < trigger);
 		strictEqual(await f.context.runAutoCompact(f.runtime, false), true);
@@ -392,7 +392,7 @@ describe("live measured context anchor", () => {
 	});
 
 	// r1 sits alone between two measured calls, so the provider measured it at 20650 - 18050 = 2600 tokens.
-	// Measured a tenth of the window under the 8192-token fit line's old figures, so r2 crosses the trigger (ctx F2).
+	// Measured a tenth of the window under the 8192-token fit line's old figures, so r2 crosses the trigger.
 	const U1 = usage(14723, 50);
 	const U2 = usage(17373, 50);
 	const callRow = (id: string, measured: Usage) => ({

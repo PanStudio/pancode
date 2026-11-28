@@ -704,7 +704,7 @@ export function createAutoCompactSummary(
 			decision.measure(compaction.compactionTokens.after);
 		};
 		// A failed overflow summary counts too, so later automatic folds stop paying a broken summarizer; overflow
-		// recovery and /compact still run while paused (ctx F3). Only an operator's /compact stays out of the count.
+		// recovery and /compact still run while paused. Only an operator's /compact stays out of the count.
 		const countAutomaticFailure = (): void => {
 			if ((!force || trigger === "overflow") && ++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
 				deps.emitNotice(

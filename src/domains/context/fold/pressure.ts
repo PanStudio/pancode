@@ -17,8 +17,8 @@ export interface FoldTriggerReserveInput {
 	summaryReserve: () => number;
 	/** The turn's own output reserve, the one admission checks. */
 	turnReserve: () => number;
-	/** Under 52,428 tokens, the fit line the trigger must sit below (ContextFold A5, ctx F2). */
-	fit?: { triggerWindow: number; fitReserve: () => number };
+	/** The fit line the trigger must sit below on a window under 52,428 tokens (ContextFold A5). */
+	fit: { triggerWindow: number; fitReserve: () => number };
 }
 
 /**
@@ -33,10 +33,10 @@ export interface FoldTriggerReserveInput {
 export function foldTriggerReserve(input: FoldTriggerReserveInput): number {
 	if (!(input.window > 0)) return input.summaryReserve();
 	const reserve = Math.max(Math.min(input.summaryReserve(), Math.floor(input.window / 2)), input.turnReserve());
-	if (input.fit === undefined || input.window >= SMALL_WINDOW_TOKENS) return reserve;
+	if (input.window >= SMALL_WINDOW_TOKENS) return reserve;
 	// Under 52,428 a route whose turn reserve is no more than the admissible one fits at the turn reserve, so its
 	// trigger landed on the fit line: the post-tool guard took the overflow path first, every fold was forced and no
-	// automatic pass, pause or rearm band ever ran (ctx A2 lens F2). The trigger stays a tenth of the window under the
+	// automatic pass, pause or rearm band ever ran. The trigger stays a tenth of the window under the
 	// fit line, the margin an overflow eviction leaves (`overflowEvictionInputLimit`); a lower trigger keeps its reserve.
 	const { triggerWindow, fitReserve } = input.fit;
 	const ceiling = input.window - fitReserve() - Math.ceil(input.window / 10);

@@ -313,7 +313,7 @@ function toolsRemovedRound(
  * A pinned round on completions, a terminal handoff or a middleware
  * requirement, keeps the full list too and names the tool in the object form,
  * so a local engine reuses the earlier rounds' prefill instead of rendering a
- * new tool block (dynamo measured about 0.9 s against 0.15 s warm; ctx F4). The
+ * new tool block (dynamo measured about 0.9 s against 0.15 s warm). The
  * narrowed "required" request rides along as the
  * fallback for a server that rejects the object form (llama.cpp, LM Studio);
  * that rejection, or a reply that ignores the choice, is remembered per target,
