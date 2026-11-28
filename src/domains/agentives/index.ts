@@ -42,6 +42,7 @@ export type {
 export {
 	assignSeat,
 	closeCollective,
+	deleteLedger,
 	endSeat,
 	followMainPeerData,
 	heldLedger,

@@ -8,6 +8,7 @@
  *
  * A surface in another process reads the files (`readLedgerSource`); only this registry writes.
  */
+import { rmSync } from "node:fs";
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
@@ -17,6 +18,7 @@ import { createPeerDelivery, type PeerDelivery } from "./delivery.js";
 import type { CollectiveView } from "./fold.js";
 import type { LedgerIngress } from "./ledger.js";
 import { AgentLedger } from "./ledger.js";
+import { ledgerDir } from "./segment.js";
 import type { LedgerSource } from "./store.js";
 import { readAgentLedgerFiles } from "./store.js";
 import type { WorkerLedgerPage } from "./view.js";
@@ -129,6 +131,16 @@ export async function releaseHostLedger(id: string, root?: string): Promise<void
 	});
 	closing.set(key, done);
 	await done;
+}
+
+/** Remove a ledger's files once this process's writer on it is released. False, keeping them, while it holds an open collective. */
+export async function deleteLedger(id: string, root?: string): Promise<boolean> {
+	const key = registryKey(id, root);
+	await releaseHostLedger(id, root);
+	if (live.has(key) || opened.has(key)) return false;
+	await closing.get(key);
+	rmSync(ledgerDir(id, root), { recursive: true, force: true, maxRetries: 3 });
+	return true;
 }
 
 export interface PeerTask {

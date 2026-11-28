@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join as joinPath } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -9,6 +10,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	closeCollective,
 	foldLedger,
+	ledgerDir,
 	openPeerCollective,
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
@@ -26,6 +28,8 @@ import { openRunTelemetry, settleOrphanedRunJournal } from "../../src/domains/di
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
+import { pruneSessionLedgers } from "../../src/domains/session/ledger-retention.js";
+import { seedForkCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { closeWhenSettled } from "../../src/tools/dispatch-ledger.js";
@@ -469,6 +473,57 @@ test("startup recovery ends a dead host's ledger attempts with their settled run
 		assert.equal(collectives("g-sessionless").find((collective) => collective.id === orphan)?.close, undefined);
 		await closeCollective("s-dead", running);
 		await closeCollective("g-sessionless", orphan);
+	} finally {
+		env.restore();
+	}
+});
+
+test("deleting a session prunes its ledger and each deleted ancestor's no recorded fork still reads, never a sessionless one", async () => {
+	const env = await isolatePancodeEnv("pancode-ledger-retention-");
+	try {
+		const stateDir = pancodeStateDir();
+		const sessionDir = (id: string) => joinPath(stateDir, "sessions", "w", id);
+		const ledgers = ["session-p", "session-f", "session-g", "session-u", "ledger-x"];
+		for (const id of ledgers.slice(0, 4)) mkdirSync(sessionDir(id), { recursive: true });
+		for (const [id, parent] of [
+			["session-f", "session-p"],
+			["session-g", "session-f"],
+		] as const) {
+			seedForkCallJournal(stateDir, id, {
+				parentSessionId: parent,
+				parentCwdHash: "w",
+				parentTurnId: `turn-${parent}`,
+				parentTurnAt: new Date().toISOString(),
+			});
+		}
+		for (const id of ledgers) {
+			const peers = await openPeerCollective({
+				ledger: id,
+				origin: "dispatch",
+				tasks: [{ title: "scout", brief: "Inspect" }],
+			});
+			await closeCollective(id, peers.collective);
+		}
+		const kept = () => ledgers.filter((id) => existsSync(ledgerDir(id)));
+		const remove = async (id: string) => {
+			rmSync(sessionDir(id), { recursive: true });
+			await pruneSessionLedgers(stateDir, id);
+		};
+
+		await remove("session-p");
+		await remove("session-f");
+		assert.deepEqual(kept(), ledgers, "the recorded fork session-g still reads both deleted ancestors");
+
+		const running = await openPeerCollective({
+			ledger: "session-g",
+			origin: "dispatch",
+			tasks: [{ title: "scout", brief: "Inspect" }],
+		});
+		await remove("session-g");
+		assert.deepEqual(kept(), ["session-g", "session-u", "ledger-x"], "a writer with an open collective keeps its files");
+		await closeCollective("session-g", running.collective);
+		await pruneSessionLedgers(stateDir, "session-g");
+		assert.deepEqual(kept(), ["session-u", "ledger-x"]);
 	} finally {
 		env.restore();
 	}
