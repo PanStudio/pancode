@@ -7,6 +7,7 @@ import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { Icon } from "../design/icons.js";
+import { announce } from "../interaction/announcer.js";
 import { useDetailsDismiss } from "../interaction/use-details-dismiss.js";
 import { useMenuShortcut } from "../interaction/use-shortcut.js";
 import { type AutonomyLevel, autonomyMenu, currentAutonomy, UNRECOGNIZED_MODE_NOTE } from "./autonomy-model.js";
@@ -41,8 +42,10 @@ export function AutonomyPill({
 	const panel = useRef<HTMLDetailsElement>(null);
 	const [open, setOpen] = useState(false);
 	const [confirming, setConfirming] = useState(false);
+	const [confirmingDefault, setConfirmingDefault] = useState(false);
 	useDetailsDismiss(panel);
 	const supported = capabilities?.session?.autonomy === true;
+	const canSaveDefault = capabilities?.settings?.get_safe === true && capabilities.settings.patch_safe === true;
 	const current = useQuery({
 		queryKey: ["session-autonomy", sessionId],
 		queryFn: () => client.call(routes.sessionAutonomy, { params: { id: sessionId }, query: {}, body: {} }),
@@ -65,11 +68,34 @@ export function AutonomyPill({
 			if (panel.current) panel.current.open = false;
 		},
 	});
+	const settings = useQuery({
+		queryKey: ["session-settings", sessionId],
+		queryFn: () => client.call(routes.sessionSettings, { params: { id: sessionId }, query: {}, body: {} }),
+		enabled: supported && canSaveDefault && open,
+		retry: false,
+	});
+	const saveDefault = useMutation({
+		meta: { errorSurface: "inline" },
+		retry: false,
+		mutationFn: (level: AutonomyLevel) =>
+			client.call(routes.patchSessionSettings, {
+				params: { id: sessionId },
+				query: {},
+				body: { "safety.autonomy": level },
+			}),
+		onSuccess: (saved) => {
+			queries.setQueryData(["session-settings", sessionId], saved);
+			void queries.invalidateQueries({ queryKey: ["settings-report"] });
+			setConfirmingDefault(false);
+			announce(`New sessions now start in ${LEVELS[saved.settings.safety.autonomy].label}.`);
+		},
+	});
 	useMenuShortcut("autonomyMenu", panel, open, setOpen, { enabled: chord && supported && !!current.data });
 	if (!supported || !current.data) return null;
 	const autonomy = currentAutonomy(current.data, pushed);
 	const level = autonomy.level;
-	const menu = autonomyMenu(autonomy);
+	const menu = autonomyMenu(autonomy, canSaveDefault ? settings.data?.settings.safety.autonomy : undefined);
+	const offered = menu.saveDefault;
 	const selected = menu.rows.find((row) => row.current);
 	const meta =
 		menu.unrecognized !== undefined
@@ -83,6 +109,10 @@ export function AutonomyPill({
 					short: LEVELS[level].short,
 					icon: LEVELS[level].icon,
 				};
+	const offerDefault = (next: AutonomyLevel) => {
+		if (next === "yolo" && !confirmingDefault) setConfirmingDefault(true);
+		else saveDefault.mutate(next);
+	};
 	const choose = (next: AutonomyLevel) => {
 		if (menu.unrecognized !== undefined || next === level) return;
 		if (next === "yolo" && !confirming) setConfirming(true);
@@ -95,7 +125,10 @@ export function AutonomyPill({
 			ref={panel}
 			onToggle={(event) => {
 				setOpen(event.currentTarget.open);
-				if (!event.currentTarget.open) setConfirming(false);
+				if (!event.currentTarget.open) {
+					setConfirming(false);
+					setConfirmingDefault(false);
+				}
 			}}
 		>
 			<summary title={meta.title}>
@@ -136,10 +169,43 @@ export function AutonomyPill({
 						</div>
 					</div>
 				) : null}
+				{offered !== undefined && !confirming && !confirmingDefault ? (
+					<button
+						type="button"
+						className="autonomy__default"
+						disabled={locked || saveDefault.isPending}
+						onClick={() => offerDefault(offered)}
+					>
+						{saveDefault.isPending ? "Saving default…" : `Start new sessions in ${LEVELS[offered].label}`}
+					</button>
+				) : null}
+				{confirmingDefault && offered === "yolo" ? (
+					<div className="autonomy__confirm" role="alert">
+						<p>{menu.defaultConfirmation}</p>
+						<div>
+							<button
+								type="button"
+								className="primary"
+								disabled={locked || saveDefault.isPending}
+								onClick={() => offerDefault("yolo")}
+							>
+								{saveDefault.isPending ? "Saving default…" : "Start new sessions in YOLO"}
+							</button>
+							<button type="button" onClick={() => setConfirmingDefault(false)}>
+								Keep saved default
+							</button>
+						</div>
+					</div>
+				) : null}
 				{locked ? <p className="autonomy__note">You can change this when the current turn finishes.</p> : null}
 				{set.error ? (
 					<p className="autonomy__note" role="alert">
 						{set.error.message}
+					</p>
+				) : null}
+				{saveDefault.error ? (
+					<p className="autonomy__note" role="alert">
+						{saveDefault.error.message}
 					</p>
 				) : null}
 			</fieldset>
