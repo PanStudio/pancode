@@ -8,7 +8,7 @@ import type { ChildRow, ChildrenFile } from "../children-file.js";
 import { AcpClient } from "../client.js";
 
 /** The Supervisor members unbound control peers read and write. */
-export interface ControlChildrenHost {
+interface ControlChildrenHost {
 	readonly children: ChildrenFile;
 	readonly env: NodeJS.ProcessEnv;
 	readonly controls: Set<Promise<void>>;

@@ -40,7 +40,7 @@ import { type SessionUpdateHost, update } from "./session-update.js";
 import { failTurn, finishReplay, hasQueue } from "./turn-slots.js";
 
 /** The Supervisor members starting and wiring one bound ACP child read and write. */
-export interface OpenSessionHost extends SessionUpdateHost, JobProjectionHost, RetirementHost {
+interface OpenSessionHost extends SessionUpdateHost, JobProjectionHost, RetirementHost {
 	readonly workspaces: WorkspaceService;
 	readonly hub: EventHub;
 	readonly env: NodeJS.ProcessEnv;
