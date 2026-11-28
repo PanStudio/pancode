@@ -9,7 +9,7 @@ import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-h
 import { type InstalledExtension, isLoadableExtension } from "../domains/extensions/types.js";
 import { sessionHoldsToolDetails, storeToolDetail } from "../domains/session/tool-details.js";
 import { builtin } from "./builtin-tool-catalog.js";
-import { createDetailLedgerTool } from "./ledger.js";
+import { createDetailTool } from "./detail.js";
 import type { ToolRegistry } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
@@ -24,8 +24,8 @@ function bounded(text: string): string {
 
 /**
  * A result with a summary reaches the model as that summary and a `detail_ref`; the full output is stored for the
- * session and `ledger(action="detail", ref=...)` returns it (WTF-P 0.8.3 C3). Without a session store to hold the
- * detail, the model gets the full output as before, so nothing becomes unreachable.
+ * session and `gateway(op="call", capability="detail", args={ref: ...})` returns it (WTF-P 0.8.3 C3; X2). Without a
+ * session store to hold the detail, the model gets the full output as before, so nothing becomes unreachable.
  */
 function compactResult(
 	summary: string,
@@ -42,39 +42,37 @@ function compactResult(
 	}
 	const bytes = Buffer.byteLength(full);
 	return {
-		output: `${summary}\ndetail_ref: ${ref} (${bytes} bytes; read it with ledger action="detail" ref="${ref}")`,
+		output: `${summary}\ndetail_ref: ${ref} (${bytes} bytes; read it with gateway(op="call", capability="detail", args={ref:"${ref}"}))`,
 		details: { detailRef: ref, detailBytes: bytes },
 	};
 }
 
 /**
- * A summary's `detail_ref` is read through `ledger(action="detail")`, which a session registers only beside dispatch.
- * Once a generation serves a runtime tool, a session without a ledger gets the detail-only one behind the gateway
- * (WTF-P 0.8.3 C3). Gateway placement with no startup prompt entry adds no schema or prompt byte to any request, so
- * the session's tool signature is the same with or without it, and it stays across reloads so a ref an earlier
- * generation produced stays readable.
+ * A summary's `detail_ref` is read through the standalone `detail` capability behind the gateway (X2 / D10).
+ * Gateway placement with no startup prompt entry adds no schema or prompt byte to any request, so the session's
+ * tool signature is unchanged, and it stays across reloads so a ref an earlier generation produced stays readable.
  */
-export function ensureDetailLedger(registry: Pick<ToolRegistry, "get" | "register">): void {
-	if (registry.get(ToolNames.Ledger)) return;
-	const ledger = builtin(createDetailLedgerTool(), { path: "src/tools/ledger.ts", scope: "core" });
+export function ensureDetailTool(registry: Pick<ToolRegistry, "get" | "register">): void {
+	if (registry.get(ToolNames.Detail)) return;
+	const detail = builtin(createDetailTool(), { path: "src/tools/detail.ts", scope: "core" });
 	registry.register({
-		...ledger,
+		...detail,
 		placement: "gateway",
-		...(ledger.metadata ? { metadata: { ...ledger.metadata, startupPrompt: false } } : {}),
+		...(detail.metadata ? { metadata: { ...detail.metadata, startupPrompt: false } } : {}),
 	});
 }
 
 /**
  * A resumed session whose extensions are gone still carries `detail_ref`s in its transcript, so the session switch
- * registers the detail-only ledger whenever the incoming session's detail store holds entries. The placement is the
- * same gateway one, so the session's tool schema set does not change.
+ * registers `detail` behind the gateway whenever the incoming session's detail store holds entries. The placement
+ * leaves the session's attached tool schema set unchanged.
  */
-export function ensureDetailLedgerForSession(
+export function ensureDetailToolForSession(
 	registry: Pick<ToolRegistry, "get" | "register">,
 	sessionId: string | null | undefined,
 ): void {
-	if (sessionId === null || sessionId === undefined || registry.get(ToolNames.Ledger)) return;
-	if (sessionHoldsToolDetails(sessionId)) ensureDetailLedger(registry);
+	if (sessionId === null || sessionId === undefined || registry.get(ToolNames.Detail)) return;
+	if (sessionHoldsToolDetails(sessionId)) ensureDetailTool(registry);
 }
 
 /**

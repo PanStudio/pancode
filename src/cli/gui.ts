@@ -28,9 +28,10 @@ background app is installed, it reopens that app at its stable address and
 returns your terminal. Otherwise it starts a private server for this terminal,
 prints its launch link and opens it; press Ctrl+C to stop it.
 
-A browser opens by itself only from an interactive terminal on a desktop.
---open always opens one, --no-open never does. --foreground always starts a
-private server, and so does any of --port, --idle-exit <duration>
+A browser or desktop app window opens by itself only from a local interactive
+terminal on a desktop; over SSH PanCode never opens a browser and prints the
+URL instead. --open opens on local desktops, --no-open never does. --foreground
+always starts a private server, and so does any of --port, --idle-exit <duration>
 or --log-file. --path opens a particular page. --reuse-background fails instead
 of starting a private server when the background app cannot be used.
 --token-stdin takes the launch token from the first line of stdin; the app on
@@ -50,10 +51,11 @@ sign-in entry on Windows. The shortcut wakes WSL, starts the app and brings
 its window to the front, opening a Chrome or Edge app window only when none
 is open; the sign-in entry only wakes WSL and starts it. pancode gui
 focuses the open window the same way, and --path then shows that page in it.
-On native Windows pancode gui prints the link instead of opening it unless
---open is given. Your CLI, terminal interface, headless runs, and
-graphical app use the same PanCode runtime, configuration and sessions, and
-the graphical app lists every project the terminal interface has worked in.
+On native Windows PowerShell and local WSL2, pancode gui opens the installed
+PanCode desktop app (or a standalone Chrome/Edge app window) rather than a
+browser tab. Your CLI, terminal interface, headless runs, and graphical app
+use the same PanCode runtime, configuration and sessions, and the graphical
+app lists every project the terminal interface has worked in.
 `;
 
 export async function runGuiCommand(args: string[]): Promise<number> {

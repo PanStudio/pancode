@@ -1,21 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { sessionWorkspaceFile } from "../../core/extension-session-files.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 
 export interface SessionWorkspace {
 	extensionId: string;
 	workspaceId: string;
-}
-
-/** One `<encoded session id>.json` per session that opened an extension workspace. */
-export function sessionWorkspacesDir(stateDir: string): string {
-	return join(stateDir, "extension-workspaces");
-}
-
-export function sessionWorkspaceFile(stateDir: string, sessionId: string): string {
-	return join(sessionWorkspacesDir(stateDir), `${encodeURIComponent(sessionId)}.json`);
 }
 
 export function writeSessionWorkspace(stateDir: string, sessionId: string, active: SessionWorkspace | null): void {

@@ -8,6 +8,8 @@ import type { Client } from "../api/client.js";
 import { ProblemAlert, reportProblem } from "../design/notifications.js";
 import { StatusMark } from "../design/status.js";
 import { Dialog } from "../interaction/Dialog.js";
+import { InventoryMore } from "../interaction/InventoryMore.js";
+import { useInventoryWindow } from "../interaction/use-inventory-window.js";
 import { searchWith } from "../shell/use-search-draft.js";
 import {
 	applyLabel,
@@ -456,8 +458,9 @@ export function HubCatalog({
 		}
 		setSearch((current) => searchWith(current, key, value));
 	};
-	const [limit, setLimit] = useState(40),
-		[request, setRequest] = useState<Request | null>(null);
+	const list = useRef<HTMLUListElement>(null);
+	const page = useInventoryWindow(`${workspaceId ?? ""}:${kind}:${installedOnly}:${filter}`);
+	const [request, setRequest] = useState<Request | null>(null);
 	const review = (input: Request) => {
 		// Release a native navigation dialog's top layer before the review claims focus.
 		onReview?.();
@@ -468,7 +471,7 @@ export function HubCatalog({
 		installedOnly,
 		filter,
 		selected,
-		limit,
+		limit: page.limit,
 	});
 	return (
 		<>
@@ -481,7 +484,6 @@ export function HubCatalog({
 						aria-pressed={kind === facet.name}
 						onClick={() => {
 							discover("kind", facet.name === "all" ? null : facet.name);
-							setLimit(40);
 						}}
 					>
 						{facet.label} · {facet.count}
@@ -492,7 +494,6 @@ export function HubCatalog({
 					aria-pressed={installedOnly}
 					onClick={() => {
 						discover("installed", installedOnly ? null : "true");
-						setLimit(40);
 					}}
 				>
 					Installed only · {installed}
@@ -535,7 +536,7 @@ export function HubCatalog({
 					</button>
 				</p>
 			)}
-			<ul className="hub-packages">
+			<ul className="hub-packages" ref={list}>
 				{displayed.map((pkg) => (
 					<li key={pkg.ref} aria-label={pkg.ref} data-selected={selected === pkg.ref}>
 						<div className="hub-package__identity">
@@ -673,10 +674,8 @@ export function HubCatalog({
 					</li>
 				))}
 			</ul>
-			{visible.length > limit && (
-				<button type="button" onClick={() => setLimit(limit + 40)}>
-					Show more packs
-				</button>
+			{visible.length > 0 && (
+				<InventoryMore total={visible.length} limit={page.limit} label="packs" list={list} onMore={page.more} />
 			)}
 			{request && (
 				<PlanDialog

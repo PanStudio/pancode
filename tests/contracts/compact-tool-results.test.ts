@@ -13,10 +13,10 @@ import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/r
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { storeToolDetail } from "../../src/domains/session/tool-details.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { createDetailTool } from "../../src/tools/detail.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
-import { buildExtensionRuntimeToolSpecs, ensureDetailLedger } from "../../src/tools/extension-runtime-tools.js";
+import { buildExtensionRuntimeToolSpecs, ensureDetailTool } from "../../src/tools/extension-runtime-tools.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
-import { createLedgerTool } from "../../src/tools/ledger.js";
 import { createMonitorTool } from "../../src/tools/monitor.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
@@ -41,7 +41,7 @@ function sessionStore(sessionId: string): void {
 	);
 }
 
-it("an api 2 tool's summary reaches the model and ledger(ref) returns the stored detail (WTF-P 0.8.3 C3)", async () => {
+it("an api 2 tool's summary reaches the model and detail(ref) returns the stored detail (WTF-P 0.8.3 C3)", async () => {
 	const dir = pancodeStateDir();
 	const root = path.join(dir, "..", "source");
 	const cwd = path.join(dir, "..", "workspace");
@@ -96,17 +96,15 @@ it("an api 2 tool's summary reaches the model and ledger(ref) returns the stored
 	ok(ref, shown);
 	ok(Buffer.byteLength(shown) < 512, `the compact result is bounded: ${Buffer.byteLength(shown)} bytes`);
 
-	// The board-less ledger reads the detail from the session's store; ref alone asks for it.
-	const ledger = createLedgerTool({});
-	const args = ledger.prepareArguments?.({ ref }) ?? { ref };
-	strictEqual(args.action, "detail");
+	// The standalone detail tool reads the detail from the session's store, paged by byte offset.
+	const detailTool = createDetailTool();
 	const pages: string[] = [];
 	let next: number | undefined = 0;
 	while (next !== undefined) {
-		const page = ok_(await ledger.run({ ...args, offset: next }, { sessionId }));
+		const page = ok_(await detailTool.run({ ref, offset: next }, { sessionId }));
 		const header = page.slice(0, page.indexOf("\n\n"));
 		pages.push(page.slice(header.length + 2));
-		const offset = /offset=(\d+)/u.exec(header)?.[1];
+		const offset = /offset:(\d+)/u.exec(header)?.[1];
 		next = offset === undefined ? undefined : Number(offset);
 	}
 	ok(pages.length > 1, "a detail past one page is read by offset");
@@ -114,11 +112,8 @@ it("an api 2 tool's summary reaches the model and ledger(ref) returns the stored
 
 	// Another session's store does not hold it, and a malformed ref is refused before any read.
 	sessionStore("other-session");
-	match(
-		(await ledger.run({ action: "detail", ref }, { sessionId: "other-session" })).kind === "error" ? "refused" : "",
-		/refused/u,
-	);
-	strictEqual((await ledger.run({ action: "detail", ref: "../escape" }, { sessionId })).kind, "error");
+	match((await detailTool.run({ ref }, { sessionId: "other-session" })).kind === "error" ? "refused" : "", /refused/u);
+	strictEqual((await detailTool.run({ ref: "../escape" }, { sessionId })).kind, "error");
 });
 
 it("a session without dispatch reads an extension result's detail_ref through the gateway (WTF-P 0.8.3 C3)", async () => {
@@ -129,19 +124,19 @@ it("a session without dispatch reads an extension result's detail_ref through th
 
 	const registry = createRegistry({ safety: createWorkerSafety({ cwd: pancodeStateDir() }), autonomy: () => "default" });
 	registry.register(createGatewayTool({ registry }));
-	strictEqual(registry.get(ToolNames.Ledger), undefined, "a session without dispatch registers no ledger");
-	ensureDetailLedger(registry);
-	ensureDetailLedger(registry);
-	const ledger = registry.get(ToolNames.Ledger);
-	strictEqual(ledger?.placement, "gateway");
-	strictEqual(ledger?.metadata?.startupPrompt, false, "no prompt map entry, so the request bytes do not move");
+	strictEqual(registry.get(ToolNames.Detail), undefined, "a session registers no detail capability until needed");
+	ensureDetailTool(registry);
+	ensureDetailTool(registry);
+	const detailTool = registry.get(ToolNames.Detail);
+	strictEqual(detailTool?.placement, "gateway");
+	strictEqual(detailTool?.metadata?.startupPrompt, false, "no prompt map entry, so the request bytes do not move");
 	deepStrictEqual(
 		registry.listGateway().map((spec) => spec.name),
-		[ToolNames.Ledger],
+		[ToolNames.Detail],
 	);
 
 	const verdict = await registry.invoke(
-		{ tool: ToolNames.Gateway, args: { op: "call", capability: ToolNames.Ledger, args: { ref } } },
+		{ tool: ToolNames.Gateway, args: { op: "call", capability: ToolNames.Detail, args: { ref } } },
 		{ sessionId },
 	);
 	ok(verdict.kind === "ok" && verdict.result.kind === "ok", JSON.stringify(verdict));

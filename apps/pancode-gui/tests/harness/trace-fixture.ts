@@ -102,6 +102,7 @@ export async function traceFixture(
 			pid: null,
 			heartbeatAt: null,
 			sessionId: null,
+			ledgerLocator: null,
 			cwd: state,
 			...measuredRunSpend({}, 0),
 		};

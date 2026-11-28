@@ -7,9 +7,9 @@ import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSummary } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { emptyInput, problemCode } from "../api/client.js";
-import { clock } from "../api/clock.js";
 import type { ConnectionState } from "../api/events.js";
 import { SWITCH_FRESHNESS, sessionCapabilitiesQuery } from "../api/queries.js";
+import { useSharedSecond } from "../api/second-clock.js";
 import { sessionQuery } from "../api/session-query.js";
 import { advanceSessionReadScope, SESSION_CACHES, sessionBuffer } from "../api/sessions.js";
 import { pendingPermission } from "../chat/approval-gate.js";
@@ -125,12 +125,7 @@ async function locateTask(
 	return { workspace: null, unread };
 }
 
-/**
- * One shared second for the whole conversation. It ticks only while something is live, and it reads
- * the server-adopted clock rather than `Date.now()`, so an elapsed figure cannot disagree with the
- * server by the connection's clock offset.
- */
-/** The Task actions menu's glyph for each session dialog it opens. */
+/** The session actions menu's glyph for each session dialog it opens. */
 const ACTION_ICONS: Readonly<Record<SlashAction, IconName>> = {
 	tree: "branch",
 	fork: "branch",
@@ -141,24 +136,6 @@ const ACTION_ICONS: Readonly<Record<SlashAction, IconName>> = {
 	"fleet-run": "play",
 	report: "warn",
 };
-
-function useSecond(active: boolean): number {
-	const [now, setNow] = useState(() => clock.now());
-	const [wasActive, setWasActive] = useState(active);
-	// The second held from the last live stretch is stale the moment a new one starts. Taking a fresh one during this
-	// render keeps a row that first appears now from recording that old second as its start.
-	if (active !== wasActive) {
-		setWasActive(active);
-		if (active) setNow(clock.now());
-	}
-	useEffect(() => {
-		if (!active) return;
-		setNow(clock.now());
-		const timer = setInterval(() => setNow(clock.now()), 1000);
-		return () => clearInterval(timer);
-	}, [active]);
-	return active ? now : 0;
-}
 
 const NO_ROWS: readonly HealthRow[] = [];
 
@@ -299,9 +276,10 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	const contextActivity = snapshot?.contextWork?.active;
 	const contextRunning = snapshot?.state === "open" && !!contextActivity;
 	const contextOperationRef = useContextOperationRef(snapshot?.contextWork);
-	const now = useSecond(
-		running || contextRunning || (snapshot?.permissions.some((item) => item.status === "pending") ?? false),
-	);
+	const clockActive =
+		running || contextRunning || (snapshot?.permissions.some((item) => item.status === "pending") ?? false);
+	const sharedNow = useSharedSecond(clockActive);
+	const now = clockActive ? sharedNow : 0;
 	// A deep link starts without a cached snapshot. Attach the observer only once
 	// the transcript element exists; a ref becoming non-null does not rerun an effect.
 	const follow = useFollowLatest(scroll, snapshot !== undefined, snapshot?.timeline, running);

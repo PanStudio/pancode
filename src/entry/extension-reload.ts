@@ -66,7 +66,7 @@ import {
 } from "../lib/worker-wire/protocol.js";
 import {
 	buildExtensionRuntimeToolSpecs,
-	ensureDetailLedger,
+	ensureDetailTool,
 	promotedRuntimeTools,
 } from "../tools/extension-runtime-tools.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
@@ -338,7 +338,7 @@ export function createExtensionReloadCoordinator(deps: ExtensionReloadCoordinato
 			toolRegistry.register(spec);
 			registeredTools.push(spec.name);
 		}
-		if (registeredTools.length > 0) ensureDetailLedger(toolRegistry);
+		if (registeredTools.length > 0) ensureDetailTool(toolRegistry);
 		for (const name of promotedRuntimeTools(publishedPackages).held)
 			lines.push(
 				`[pancode:extensions] promoted tool ${name} stays behind the gateway: a session attaches at most ${RUNTIME_V2_LIMITS.promotedToolsPerSession} promoted tools`,

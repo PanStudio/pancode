@@ -8,7 +8,7 @@ import { isSessionJsonlHeader, sessionCurrentPath } from "../../engine/session.j
 
 /**
  * The per-session store behind a compact tool result (WTF-P 0.8.3 C3). A tool whose output is large returns a short
- * summary to the model and parks the full detail here; the model fetches it with `ledger(action="detail", ref=...)`.
+ * summary to the model and parks the full detail here; the model fetches it through the gateway `detail` capability.
  * Details live in the session's own store directory, so they outlive compaction and resume and go when the session
  * is removed. A ref is content-addressed, so storing the same detail twice yields the same ref.
  */

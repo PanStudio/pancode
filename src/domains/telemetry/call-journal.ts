@@ -1,38 +1,25 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { Hash } from "node:crypto";
-import { createHash } from "node:crypto";
-import { constants, existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
-import { open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { processBirthToken } from "../../core/process-identity.js";
-import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { readRegularFile, readRegularFileFromSync } from "../../core/state-boundary.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import type { TelemetryCapture } from "../../core/telemetry/capture.js";
-import { captureAdmits, STANDARD_CAPTURE, sameTelemetryCapture } from "../../core/telemetry/capture.js";
+import { captureAdmits, STANDARD_CAPTURE } from "../../core/telemetry/capture.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { mainAgent, telemetryOwner } from "../../core/telemetry/context.js";
 import type { ClockOrigin, SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
-import { makeTelemetryRecord, readTelemetryRecord } from "../../core/telemetry/envelope.js";
-import type { EventPayload, JournalEventName, PreimageEventName } from "../../core/telemetry/events.js";
-import { PREIMAGE_SUBJECTS } from "../../core/telemetry/events.js";
-import {
-	TELEMETRY_JOURNAL_FILE,
-	telemetryBundlePath,
-	telemetryJournalFiles,
-	telemetryJournalPath,
-	telemetrySealMarkerPath,
-	telemetrySegmentFile,
-	telemetrySegmentSequence,
-	telemetrySessionDirectory,
-} from "../../core/telemetry/paths.js";
+import { makeTelemetryRecord } from "../../core/telemetry/envelope.js";
+import type { EventPayload, JournalEventName } from "../../core/telemetry/events.js";
+import { telemetryJournalFiles, telemetryJournalPath, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
 import type { PendingTelemetry, TelemetrySink } from "../../core/telemetry/producer.js";
 import {
 	registerProcessJournalSink,
@@ -40,30 +27,14 @@ import {
 	registerTelemetrySink,
 } from "../../core/telemetry/producer.js";
 import type { ObjectRef } from "../../core/telemetry/schemas.js";
-import type { SegmentScan, TelemetryChain } from "../../core/telemetry/segment.js";
-import {
-	chainTelemetryBytes,
-	EMPTY_TELEMETRY_CHAIN,
-	encodeAcceptedTelemetryLine,
-	encodeTelemetryLine,
-	scanTelemetrySegment,
-	telemetryChainHead,
-} from "../../core/telemetry/segment.js";
-import { createRedactionTally, redactSecretsDeep } from "../../lib/secrets/redact.js";
+import type { SegmentScan } from "../../core/telemetry/segment.js";
+import { encodeTelemetryLine, scanTelemetrySegment } from "../../core/telemetry/segment.js";
+import { flushJournalBatch } from "./call-journal/flush.js";
+import { openJournalSegment } from "./call-journal/open-segment.js";
+import { sealJournalScope } from "./call-journal/seal-writer.js";
+import type { CallJournalWriterState } from "./call-journal/writer-state.js";
 import { createTelemetryPreimages, storeTelemetryObject } from "./objects.js";
-import type { ScopeFileEntry } from "./seal.js";
-import {
-	describeSealMismatch,
-	listScopeObjects,
-	readTelemetryScopeFiles,
-	removeInterruptedObjectWrites,
-	SEAL_EVENTS,
-	scopeBundleManifest,
-	sealMarkerBytes,
-	telemetryScopeOf,
-	verifyTelemetryScope,
-	walkTelemetryChain,
-} from "./seal.js";
+import { telemetryScopeOf } from "./seal.js";
 
 export interface JournalHealth {
 	queueDepth: number;
@@ -120,33 +91,6 @@ export interface CallJournalOptions {
 	capture?: () => TelemetryCapture;
 	/** Research capture budget across the journal's segments and the preimages its records declare. */
 	researchBytes?: number;
-}
-
-/** Research mode is capped per session apart from standard retention (#434, §14). */
-const RESEARCH_SESSION_BYTES = 256 * 1024 * 1024;
-
-/** Preimage bytes a research record declares it stored in `objects/`. */
-function declaredBytes(record: TelemetryRecord): number {
-	const declared = (record.data as { bytes?: unknown }).bytes;
-	return typeof declared === "number" ? declared : 0;
-}
-
-/** Every segment of the journal counts toward the cap. */
-function researchBytesIn(scans: readonly SegmentScan[]): number {
-	let total = 0;
-	for (const scan of scans)
-		for (const row of scan.rows)
-			if (row.kind === "record" && row.record.tier === "research")
-				total += encodeTelemetryLine(row.record).length + declaredBytes(row.record);
-	return total;
-}
-
-/** The scope's rotated segments, oldest first, as the chain and the research cap read them on open. */
-async function readRotatedSegments(directory: string): Promise<Array<{ name: string; bytes: Buffer }>> {
-	const segments = [];
-	for (const name of telemetryJournalFiles(await readdir(directory)))
-		if (name !== TELEMETRY_JOURNAL_FILE) segments.push({ name, bytes: await readFile(join(directory, name)) });
-	return segments;
 }
 
 /**
@@ -295,340 +239,103 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 	const owner = withStateFileLock(
 		path,
 		async () => {
-			let capture = captureNow();
-			let header = callJournalHeader(options.writer, capture);
-			let bytes: Buffer;
-			try {
-				const existing = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-				try {
-					bytes = await existing.readFile();
-				} finally {
-					await existing.close();
-				}
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-				bytes = Buffer.alloc(0);
-			}
-			let scan = scanTelemetrySegment(bytes);
-			const first = scan.rows[0]?.kind;
-			if (bytes.length > 0 && first !== "header" && first !== "damaged") {
-				// Another installation may own a newer segment format. Never truncate or retire it (#434).
-				// A first line that fails its checksum is damage, retired whole below like any other damaged line.
-				throw new Error("call journal segment header is unsupported");
-			}
-			// The chain is a function of the bytes alone: replay the rotated segments, then the live prefix (#434).
-			let rotated: Array<{ name: string; bytes: Buffer }> = [];
-			let rotatedRead = true;
-			try {
-				rotated = await readRotatedSegments(options.directory);
-			} catch {
-				// An unreadable rotated segment leaves research capture at its cap, and the scope cannot be sealed.
-				rotatedRead = false;
-			}
-			const rotatedScans = rotated.map((segment) => scanTelemetrySegment(segment.bytes));
-			// A damaged segment cannot be chained or sealed; its records still read, and new calls still journal.
-			let intact = rotatedRead && rotatedScans.every((rotatedScan) => rotatedScan.corruptOffset === null);
-			const bundlePath = telemetryBundlePath(options.directory);
-			const markerPath = telemetrySealMarkerPath(options.directory);
-			// An object write a stopped process left half done is not an object; the lock makes it abandoned (#434).
-			await removeInterruptedObjectWrites(options.directory);
-			// A sealed scope must still verify before this writer makes it live, so reopening never launders an edit; a
-			// scope that lost its bundle is held to the seal its marker names (RL-7).
-			if (existsSync(bundlePath) || existsSync(markerPath)) {
-				const verdict = verifyTelemetryScope(await readTelemetryScopeFiles(options.directory));
-				if (verdict.status === "failed")
-					throw new Error(`sealed telemetry scope does not verify: ${describeSealMismatch(verdict.mismatch)}`);
-			}
-			const damaged = scan.corruptOffset !== null;
-			const prefix = damaged ? Buffer.alloc(0) : bytes.subarray(0, scan.validBytes);
-			// Every earlier seal must still match the history it covers, with or without a manifest (#434).
-			const walk = intact
-				? walkTelemetryChain([...rotated, ...(prefix.length > 0 ? [{ name: TELEMETRY_JOURNAL_FILE, bytes: prefix }] : [])])
-				: null;
-			if (walk && "mismatch" in walk)
-				throw new Error(`telemetry chain does not verify: ${describeSealMismatch(walk.mismatch)}`);
-			let chain: TelemetryChain = walk ? walk.chain : EMPTY_TELEMETRY_CHAIN;
-			const segments: ScopeFileEntry[] = walk ? walk.segments.slice(0, rotated.length) : [];
-			let sequence = rotated.reduce((max, { name }) => Math.max(max, telemetrySegmentSequence(name) ?? 0), 0);
-			// A damaged live segment is retired whole under the next sealed name, its bytes untouched, and a fresh one
-			// opens behind it, so one bad line never stops journaling or hides the records after it.
-			let retired: { name: string; lines: number } | undefined;
-			if (damaged) {
-				sequence += 1;
-				retired = {
-					name: telemetrySegmentFile(sequence),
-					lines: scan.rows.filter((row) => row.kind === "damaged").length,
-				};
-				await rename(path, join(options.directory, retired.name));
-				rotatedScans.push(scan);
-				intact = false;
-				bytes = Buffer.alloc(0);
-				scan = scanTelemetrySegment(bytes);
-			}
-			// Appending makes a sealed scope live again; its manifest goes before the first new byte (#434).
-			await rm(bundlePath, { force: true });
-			/** Whether this writer's seal is the scope's tip and its `bundle.json` is on disk. */
-			let sealCurrent = false;
-			const gap = (
-				reason: "torn-tail" | "writer-drop" | "invalid-record" | "mode-filtered" | "research-cap" | "interior-corruption",
-				count: number,
-				sink: string = TELEMETRY_JOURNAL_FILE,
-			) =>
-				makeTelemetryRecord("journal.gap", { sink, reason, count }, options.context, {
-					t: new Date().toISOString(),
-					mono: performance.now(),
-				});
-			// Initial creation and tail repair use the durable replacement primitive. Normal batches
-			// append with a checked async write and fsync under this exclusive lease (#434).
-			// A live segment opened after rotated ones continues their chain, as a rotation would have (#434).
-			const recovered = bytes.length === 0 ? telemetryChainHead(chain) : null;
-			const opening = Buffer.concat([
-				encodeTelemetryLine(recovered ? { ...header, chainHead: recovered } : header),
-				...(scan.tornTailBytes ? [encodeTelemetryLine(gap("torn-tail", 1))] : []),
-				...(retired ? [encodeTelemetryLine(gap("interior-corruption", retired.lines, retired.name))] : []),
-			]);
-			if (bytes.length === 0 || scan.tornTailBytes > 0) {
-				await safeResourceWriteAsync(path, Buffer.concat([prefix, opening]), { mode: 0o600 });
-				handle = await open(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
-			} else {
-				handle = await open(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
-				await appendAll(handle, opening);
-				await handle.sync();
-			}
-			if (subscribed(hubOwner))
-				publishPersisted(
-					hubOwner,
-					scan.tornTailBytes > 0 || retired
-						? { kind: "rewritten" }
-						: { kind: "appended", bytes: opening, origin: header.clockOrigin },
-				);
-			let size = prefix.length + opening.length;
-			chain = chainTelemetryBytes(chain, opening);
-			let live: Hash = createHash("sha256").update(prefix).update(opening);
-			const researchCap = options.researchBytes ?? RESEARCH_SESSION_BYTES;
-			let researchBytes = rotatedRead ? researchBytesIn([scan, ...rotatedScans]) : researchCap;
-			let capped = 0;
-			let reportedCapped = 0;
+			const publish = (event: PersistedTelemetry) => {
+				if (subscribed(hubOwner)) publishPersisted(hubOwner, event);
+			};
+			const headerFor = (nextCapture: TelemetryCapture) => callJournalHeader(options.writer, nextCapture);
+			const setHandle = (nextHandle: FileHandle | undefined) => {
+				handle = nextHandle;
+			};
+			const openedSegment = await openJournalSegment({
+				directory: options.directory,
+				path,
+				context: options.context,
+				researchBytes: options.researchBytes,
+				captureNow,
+				headerFor,
+				publish,
+				setHandle,
+			});
 			const capacity = options.queueCapacity ?? 4096;
 			if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1_000_000)
 				throw new Error("invalid call journal queue capacity");
-			const ring: Array<PendingTelemetry | undefined> = new Array(capacity);
-			let head = 0;
-			let count = 0;
-			let dropped = 0;
-			let reportedDrops = 0;
-			let invalid = 0;
-			let filtered = 0;
-			let persisted = 0;
-			let writeErrors = 0;
+			const state: CallJournalWriterState = {
+				directory: options.directory,
+				path,
+				bundlePath: openedSegment.bundlePath,
+				markerPath: openedSegment.markerPath,
+				context: options.context,
+				writer: options.writer,
+				scope: telemetryScopeOf(options.context),
+				segmentBytes: options.segmentBytes ?? 32 * 1024 * 1024,
+				researchCap: openedSegment.researchCap,
+				capacity,
+				ring: new Array<PendingTelemetry | undefined>(capacity),
+				captureNow,
+				headerFor,
+				publish,
+				setHandle,
+				handle: openedSegment.handle,
+				capture: openedSegment.capture,
+				header: openedSegment.header,
+				intact: openedSegment.intact,
+				chain: openedSegment.chain,
+				segments: openedSegment.segments,
+				sequence: openedSegment.sequence,
+				sealCurrent: false,
+				size: openedSegment.size,
+				live: openedSegment.live,
+				researchBytes: openedSegment.researchBytes,
+				capped: 0,
+				reportedCapped: 0,
+				head: 0,
+				count: 0,
+				dropped: 0,
+				reportedDrops: 0,
+				invalid: 0,
+				filtered: 0,
+				persisted: 0,
+				writeErrors: 0,
+				failed: false,
+			};
 			let closed = false;
-			let failed = false;
 			let scheduled: NodeJS.Immediate | undefined;
 			let flushing: Promise<void> | undefined;
-			const skipped = scan.rows.filter((row) => row.kind === "skipped").length;
+			const skipped = openedSegment.skipped;
 			const health = (): JournalHealth => ({
-				queueDepth: count,
-				persisted,
-				dropped,
-				invalid,
-				filtered,
-				capped,
-				writeErrors,
+				queueDepth: state.count,
+				persisted: state.persisted,
+				dropped: state.dropped,
+				invalid: state.invalid,
+				filtered: state.filtered,
+				capped: state.capped,
+				writeErrors: state.writeErrors,
 				skipped,
 			});
+			const pending = () => state.count > 0 || state.dropped > state.reportedDrops || state.capped > state.reportedCapped;
 			const schedule = () => {
-				if (scheduled || flushing || closed || failed) return;
+				if (scheduled || flushing || closed || state.failed) return;
 				scheduled = setImmediate(() => {
 					scheduled = undefined;
 					void flush();
 				});
 			};
 			const flush = (): Promise<void> => {
-				if (failed) return Promise.resolve();
+				if (state.failed) return Promise.resolve();
 				// Behind a batch in flight, check again once it lands: another waiter may have started the next batch with
 				// the records queued meanwhile, and this flush must not return before that batch is written either (#434).
 				if (flushing) return flushing.then(flush);
-				if (count === 0 && dropped === reportedDrops && capped === reportedCapped) return Promise.resolve();
+				if (!pending()) return Promise.resolve();
 				if (scheduled) {
 					clearImmediate(scheduled);
 					scheduled = undefined;
 				}
-				flushing = (async () => {
-					let batchCount = 0;
-					let dequeued = 0;
-					try {
-						if (sealCurrent) {
-							// Content stored below and every line after it postdate the seal.
-							await rm(bundlePath, { force: true });
-							sealCurrent = false;
-						}
-						const lines: Buffer[] = [];
-						// Records already queued are written under the new mode, so a change record enqueued after
-						// the settings changed is the first record of the new segment (#434).
-						const next = captureNow();
-						const modeChanged = !sameTelemetryCapture(next, capture);
-						if (modeChanged) {
-							capture = next;
-							header = callJournalHeader(options.writer, capture);
-						}
-						if (dropped > reportedDrops) {
-							lines.push(encodeTelemetryLine(gap("writer-drop", dropped - reportedDrops)));
-							reportedDrops = dropped;
-						}
-						let invalidBatch = 0;
-						let filteredBatch = 0;
-						let unstoredBatch = 0;
-						while (count > 0) {
-							const pending = ring[head];
-							ring[head] = undefined;
-							head = (head + 1) % capacity;
-							count -= 1;
-							if (!pending) continue;
-							dequeued += 1;
-							if (!captureAdmits(capture, pending.kind)) {
-								filteredBatch += 1;
-								continue;
-							}
-							let data = pending.data;
-							if (pending.preimage !== undefined) {
-								// Content is reserved against the cap and durable in objects/ before a record cites it (#434).
-								const subject = Object.hasOwn(PREIMAGE_SUBJECTS, pending.kind)
-									? PREIMAGE_SUBJECTS[pending.kind as PreimageEventName]
-									: undefined;
-								let bytes: number;
-								try {
-									if (subject === undefined) throw new Error("kind carries no preimage");
-									bytes = Buffer.byteLength(canonicalJsonStrict(pending.preimage));
-								} catch {
-									invalidBatch += 1;
-									continue;
-								}
-								if (researchBytes + bytes > researchCap) {
-									capped += 1;
-									continue;
-								}
-								researchBytes += bytes;
-								try {
-									const content = await storeTelemetryObject(options.directory, subject, pending.preimage);
-									data = { ...pending.data, content, bytes } as typeof data;
-								} catch {
-									researchBytes -= bytes;
-									unstoredBatch += 1;
-									continue;
-								}
-							}
-							const record = redactSecretsDeep(
-								{
-									...makeTelemetryRecord(pending.kind, data, pending.ctx, {
-										t: new Date(pending.wallMs).toISOString(),
-										mono: pending.mono,
-									}),
-									...(pending.recordId ? { id: pending.recordId } : {}),
-									...(pending.origin ? { origin: pending.origin } : {}),
-								},
-								createRedactionTally(),
-							);
-							const accepted = readTelemetryRecord(record);
-							if (accepted.kind !== "record") {
-								invalidBatch += 1;
-								continue;
-							}
-							const line = encodeAcceptedTelemetryLine(accepted.record);
-							if (record.tier === "research") {
-								// The preimage was reserved before it was stored; only the record itself is new here.
-								const cost = line.length;
-								if (researchBytes + cost > researchCap) {
-									capped += 1;
-									continue;
-								}
-								researchBytes += cost;
-							}
-							lines.push(line);
-							batchCount += 1;
-						}
-						invalid += invalidBatch;
-						if (invalidBatch) lines.push(encodeTelemetryLine(gap("invalid-record", invalidBatch)));
-						filtered += filteredBatch;
-						if (filteredBatch) lines.push(encodeTelemetryLine(gap("mode-filtered", filteredBatch)));
-						// A preimage that could not be stored drops its record; nothing may cite content that is not on disk.
-						dropped += unstoredBatch;
-						if (dropped > reportedDrops) {
-							lines.push(encodeTelemetryLine(gap("writer-drop", dropped - reportedDrops)));
-							reportedDrops = dropped;
-						}
-						if (capped > reportedCapped) {
-							lines.push(encodeTelemetryLine(gap("research-cap", capped - reportedCapped)));
-							reportedCapped = capped;
-						}
-						if (!handle) throw new Error("call journal closed before flush");
-						let rotation: Buffer[] = [];
-						if (size >= (options.segmentBytes ?? 32 * 1024 * 1024)) {
-							const closing = encodeTelemetryLine(
-								makeTelemetryRecord("journal.segment_closed", { reason: "rotation" }, options.context, {
-									t: new Date().toISOString(),
-									mono: performance.now(),
-								}),
-							);
-							await appendAll(handle, closing);
-							await handle.sync();
-							await handle.close();
-							handle = undefined;
-							sequence += 1;
-							const name = telemetrySegmentFile(sequence);
-							await rename(path, join(options.directory, name));
-							chain = chainTelemetryBytes(chain, closing);
-							segments.push({ name, sha256: live.update(closing).digest("hex"), bytes: size + closing.length });
-							// The new segment's header carries the head, so the rotated segments form one chain (#434).
-							const opened = encodeTelemetryLine({ ...header, chainHead: telemetryChainHead(chain) as string });
-							await safeResourceWriteAsync(path, opened, { mode: 0o600 });
-							handle = await open(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
-							size = opened.length;
-							chain = chainTelemetryBytes(chain, opened);
-							live = createHash("sha256").update(opened);
-							rotation = [closing, opened];
-						} else if (modeChanged) {
-							// A mode change closes the segment in place and opens one whose header admits what follows.
-							lines.unshift(
-								encodeTelemetryLine(
-									makeTelemetryRecord("journal.segment_closed", { reason: "mode-change" }, options.context, {
-										t: new Date().toISOString(),
-										mono: performance.now(),
-									}),
-								),
-								encodeTelemetryLine(header),
-							);
-						}
-						const batch = Buffer.concat(lines);
-						await appendAll(handle, batch);
-						await handle.sync();
-						size += batch.length;
-						chain = chainTelemetryBytes(chain, batch);
-						live.update(batch);
-						persisted += batchCount;
-						// Nothing is decoded or copied for a headless run or worker that nobody reads live (#434).
-						if (subscribed(hubOwner))
-							publishPersisted(hubOwner, {
-								kind: "appended",
-								bytes: rotation.length > 0 ? Buffer.concat([...rotation, batch]) : batch,
-								origin: header.clockOrigin,
-							});
-					} catch {
-						// A partial write is repaired by the next owner. Do not append behind an uncertain tail (#434).
-						writeErrors += 1;
-						failed = true;
-						dropped += dequeued + count;
-						ring.fill(undefined);
-						count = 0;
-						if (subscribed(hubOwner)) publishPersisted(hubOwner, { kind: "failed" });
-					}
-				})().finally(() => {
+				flushing = flushJournalBatch(state).finally(() => {
 					flushing = undefined;
-					if (count > 0 || dropped > reportedDrops || capped > reportedCapped) schedule();
+					if (pending()) schedule();
 				});
 				return flushing;
 			};
-			const scope = telemetryScopeOf(options.context);
-			const pending = () => count > 0 || dropped > reportedDrops || capped > reportedCapped;
 			/** Seals, object stores and close run one at a time, in call order (#434). */
 			let exclusive: Promise<unknown> = Promise.resolve();
 			const exclusively = <T>(work: () => Promise<T>): Promise<T> => {
@@ -646,7 +353,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 			const holdingBatches = async <T>(work: () => Promise<T>): Promise<T> => {
 				for (;;) {
 					await flush();
-					if (!flushing && (failed || !pending())) break;
+					if (!flushing && (state.failed || !pending())) break;
 				}
 				let done!: () => void;
 				flushing = new Promise<void>((resolve) => {
@@ -660,64 +367,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 					if (pending()) schedule();
 				}
 			};
-			const sealNow = async (): Promise<boolean> => {
-				// Without every rotated segment's bytes the seal could not list the files it covers.
-				if (failed || !handle || !intact) return false;
-				if (sealCurrent) return true;
-				const current = handle;
-				let objects: Awaited<ReturnType<typeof listScopeObjects>>;
-				try {
-					// Every object write of this writer is serialized behind the seal, so a temp file is abandoned.
-					await removeInterruptedObjectWrites(options.directory);
-					objects = await listScopeObjects(options.directory);
-				} catch {
-					// An object that cannot be read or does not match its id refuses the seal; nothing was written.
-					return false;
-				}
-				try {
-					const head = telemetryChainHead(chain);
-					if (head === null) throw new Error("telemetry chain is empty");
-					const record = makeTelemetryRecord(
-						SEAL_EVENTS[scope.kind],
-						{
-							head,
-							records: chain.lines,
-							segments: [...segments, { name: TELEMETRY_JOURNAL_FILE, sha256: live.copy().digest("hex"), bytes: size }],
-							objects,
-						},
-						options.context,
-						{ t: new Date().toISOString(), mono: performance.now() },
-					);
-					const line = encodeTelemetryLine(record);
-					await appendAll(current, line);
-					await current.sync();
-					size += line.length;
-					chain = chainTelemetryBytes(chain, line);
-					live.update(line);
-					const manifest = scopeBundleManifest({
-						scope,
-						sealedAt: record.t,
-						writer: options.writer,
-						host: header.clockOrigin.host,
-						segments: [...segments, { name: TELEMETRY_JOURNAL_FILE, sha256: live.copy().digest("hex"), bytes: size }],
-						objects,
-						seal: { recordId: record.id, head: telemetryChainHead(chain) as string },
-					});
-					// The marker lands first, so whenever the bundle names this seal the marker does too (RL-7).
-					await safeResourceWriteAsync(markerPath, sealMarkerBytes(manifest, chain.lines), { mode: 0o600 });
-					await safeResourceWriteAsync(bundlePath, `${JSON.stringify(manifest, null, "\t")}\n`, { mode: 0o600 });
-					sealCurrent = true;
-					if (subscribed(hubOwner))
-						publishPersisted(hubOwner, { kind: "appended", bytes: line, origin: header.clockOrigin });
-					return true;
-				} catch {
-					// A seal that did not land leaves the scope unsealed; nothing appends behind an uncertain tail.
-					writeErrors += 1;
-					failed = true;
-					if (subscribed(hubOwner)) publishPersisted(hubOwner, { kind: "failed" });
-					return false;
-				}
-			};
+			const sealNow = () => sealJournalScope(state);
 			let finishing: Promise<boolean> | undefined;
 			/**
 			 * Close the writer, sealing first when asked. One operation: new appends and object stores are refused at
@@ -745,11 +395,11 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 					return exclusively(() => holdingBatches(sealNow));
 				},
 				storeObject(subject, value) {
-					if (closed || failed) return Promise.reject(new Error("call journal is closed"));
+					if (closed || state.failed) return Promise.reject(new Error("call journal is closed"));
 					return exclusively(async () => {
-						if (sealCurrent) {
-							await rm(bundlePath, { force: true });
-							sealCurrent = false;
+						if (state.sealCurrent) {
+							await rm(state.bundlePath, { force: true });
+							state.sealCurrent = false;
 						}
 						return storeTelemetryObject(options.directory, subject, value, preimages);
 					});
@@ -758,32 +408,37 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 					return captureAdmits(captureNow(), kind);
 				},
 				reserveResearchBytes(bytes) {
-					if (closed || failed) return false;
-					if (!Number.isSafeInteger(bytes) || bytes < 0 || researchBytes + bytes > researchCap) {
-						capped += 1;
+					if (closed || state.failed) return false;
+					if (!Number.isSafeInteger(bytes) || bytes < 0 || state.researchBytes + bytes > state.researchCap) {
+						state.capped += 1;
 						schedule();
 						return false;
 					}
-					researchBytes += bytes;
+					state.researchBytes += bytes;
 					return true;
 				},
 				dropUnstored(bytes) {
-					if (Number.isSafeInteger(bytes) && bytes > 0) researchBytes = Math.max(0, researchBytes - bytes);
-					dropped += 1;
+					if (Number.isSafeInteger(bytes) && bytes > 0) state.researchBytes = Math.max(0, state.researchBytes - bytes);
+					state.dropped += 1;
 					schedule();
 				},
 				enqueue(record) {
-					if (closed || failed || telemetryOwner(record.ctx) !== telemetryOwner(options.context) || count === capacity) {
-						dropped += 1;
+					if (
+						closed ||
+						state.failed ||
+						telemetryOwner(record.ctx) !== telemetryOwner(options.context) ||
+						state.count === state.capacity
+					) {
+						state.dropped += 1;
 						schedule();
 						return false;
 					}
 					if (record.kind === "call.started") economy.noteCallStarted(record.data);
-					ring[(head + count) % capacity] =
+					state.ring[(state.head + state.count) % state.capacity] =
 						record.kind === "call.settled"
 							? { ...record, data: economy.stampCallEconomics(record.data, record.wallMs) }
 							: record;
-					count += 1;
+					state.count += 1;
 					schedule();
 					return true;
 				},
@@ -818,15 +473,6 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 	});
 	void owner.catch(reject);
 	return opened;
-}
-
-async function appendAll(handle: FileHandle, bytes: Buffer): Promise<void> {
-	let offset = 0;
-	while (offset < bytes.length) {
-		const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset);
-		if (bytesWritten === 0) throw new Error("call journal append made no progress");
-		offset += bytesWritten;
-	}
 }
 
 export interface CallJournalRead {
