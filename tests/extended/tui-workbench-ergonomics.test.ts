@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolveToolBudgetEnvelope } from "../../src/core/run-budget-envelope.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import { closeCollective, openPeerCollective } from "../../src/domains/agentives/index.js";
 import { stripTerminalSequences, type Terminal, TuiMainScreen, visibleWidth } from "../../src/engine/tui.js";
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
@@ -22,6 +24,7 @@ import {
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import type { WorkerEntryState } from "../../src/session-control/worker-stream.js";
 import { footerState } from "../harness/footer-fixture.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const widths = [40, 44, 60, 92, 120];
 const plain = (rows: string[]) => rows.map(stripTerminalSequences).join("\n");
@@ -270,6 +273,46 @@ for (const width of widths) {
 		assert.match(text, /Enter.*detail/u);
 	});
 }
+
+test("the board offers [c] collectives only once the session has a collective", async () => {
+	const env = await isolatePancodeEnv("pancode-board-collectives-");
+	try {
+		const peers = await openPeerCollective({
+			ledger: "s-with",
+			origin: "dispatch",
+			tasks: [{ title: "scout", brief: "Inspect" }],
+		});
+		await closeCollective("s-with", peers.collective);
+		let sessionId = "s-without";
+		let hint: ((width: number) => string | undefined) | undefined;
+		const deps = {
+			transitions: { state: "closed" },
+			dispatchBoard: createDispatchBoardView(
+				() => [],
+				() => undefined,
+			),
+			terminal: { columns: 92 },
+			stateDir: pancodeStateDir(),
+			getSessionId: () => sessionId,
+			requestRender() {},
+			startDispatchBoardTicker() {},
+			showOverlayFrame: (
+				_tui: unknown,
+				_child: unknown,
+				options: { footerHint: (width: number) => string | undefined },
+			) => {
+				hint = options.footerHint;
+				return {};
+			},
+		} as unknown as OverlayGeneralOpenersDeps;
+		createOverlayGeneralOpeners(deps).toggleDispatchBoard();
+		assert.equal(hint?.(92), "[Esc] close");
+		sessionId = "s-with";
+		assert.equal(hint?.(92), "[c] collectives · [Esc] close");
+	} finally {
+		env.restore();
+	}
+});
 
 for (const width of widths) {
 	test(`idle footer stays bounded and names live workers at ${width} columns`, () => {
