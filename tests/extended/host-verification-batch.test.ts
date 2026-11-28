@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import {
@@ -37,12 +37,18 @@ import {
 	runProjectCheck,
 } from "../../src/tools/verify/scripts.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { settledRunTrust, writeSettledRun } from "../harness/settled-run.js";
 
 // The verification slot is machine-wide; keep this file's slot in scratch.
 const slotDir = mkdtempSync(join(tmpdir(), "pancode-verification-slot-"));
 process.env.PANCODE_VERIFICATION_SLOT_DIR = slotDir;
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-host-verification-batch-");
+});
 
 type ResolvedCheck = NonNullable<DispatchRequest["resolvedVerification"]>[number];
 
@@ -64,6 +70,8 @@ afterEach(() => {
 		const dir = scratches.pop();
 		if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
 	}
+	isolatedEnv?.restore();
+	isolatedEnv = null;
 });
 
 function git(root: string, ...args: string[]): void {
@@ -788,7 +796,6 @@ describe("batch-settled host verification", () => {
 describe("host verification capture and provenance parity", () => {
 	for (const size of [2 * 1024 * 1024, JUDGED_CHECK_MAX_OUTPUT_BYTES + 4096]) {
 		it(`agrees with direct verification for ${size} bytes of numeric output`, async () => {
-			const env = await isolatePancodeEnv("pancode-host-capture-");
 			const previous = process.cwd();
 			try {
 				const scratch = makeScratch();
@@ -865,7 +872,6 @@ describe("host verification capture and provenance parity", () => {
 				}
 			} finally {
 				process.chdir(previous);
-				env.restore();
 			}
 		});
 	}

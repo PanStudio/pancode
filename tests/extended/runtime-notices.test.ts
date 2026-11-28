@@ -3,7 +3,7 @@
 import { deepStrictEqual, match, strictEqual } from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -21,8 +21,19 @@ import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
 import { ollamaNativeApiProvider } from "../../src/engine/apis/ollama-native.js";
 import { withLocalResidency } from "../../src/engine/apis/openai-completions.js";
 import { runtimeNoticeProducers, setResidencyNoticeSink } from "../../src/engine/apis/residency.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
-afterEach(() => setResidencyNoticeSink(null));
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-runtime-notices-");
+});
+
+afterEach(() => {
+	setResidencyNoticeSink(null);
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function partial(): AssistantMessage {
 	return {

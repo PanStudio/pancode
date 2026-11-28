@@ -4,7 +4,7 @@ import { deepStrictEqual, notStrictEqual, ok, strictEqual, throws } from "node:a
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { createExtensionsBundle } from "../../src/domains/extensions/extension.js";
 import type { InstalledExtensionRecord } from "../../src/domains/extensions/listing.js";
@@ -21,8 +21,19 @@ import {
 } from "../../src/domains/extensions/state.js";
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-extension-snapshot-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function scratch(): string {
 	const root = mkdtempSync(path.join(tmpdir(), "pancode-extension-snapshot-"));

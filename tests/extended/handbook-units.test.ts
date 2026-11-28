@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { judgeInstructionFiles } from "../../src/domains/context/bootstrap-verify.js";
 import type { ProjectPromptContext } from "../../src/domains/context/contract.js";
 import {
@@ -18,6 +18,16 @@ import { treeFacts } from "../../src/domains/context/tree-facts.js";
 import { peerInstructionsStaleMessage, resolvePeerInstructions } from "../../src/domains/dispatch/peer-instructions.js";
 import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
 import { opencodeCliRuntime, piCliRuntime } from "../../src/domains/providers/runtimes/external-cli-peers.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-handbook-units-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 const PATH = "/repo/PANCODE.md";
 const HANDBOOK = `# Demo

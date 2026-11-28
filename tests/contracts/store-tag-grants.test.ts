@@ -23,6 +23,7 @@ import {
 } from "../../src/core/store-shared-grant.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
+import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { isDispatchIntent, normalizeDispatchIntent } from "../../src/domains/dispatch/intent.js";
 import { resolveDispatchPathScope } from "../../src/domains/dispatch/path-scope.js";
@@ -53,6 +54,7 @@ async function withWorkspace(fn: (root: string) => Promise<void>): Promise<void>
 		writeFileSync(join(root, "out", "summary.csv"), "a,b\n1,2\n");
 		await fn(root);
 	} finally {
+		await stopSisterRepositoryRefreshes();
 		env.restore();
 	}
 }

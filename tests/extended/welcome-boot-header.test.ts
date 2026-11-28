@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { isDevVersion, readPancodeVersionLabel } from "../../src/core/build-info.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { JobRecord } from "../../src/core/job-types.js";
@@ -38,6 +38,18 @@ import {
 	WELCOME_PROJECT_CONTEXT_TTL_MS,
 	type WelcomeDashboardDeps,
 } from "../../src/interactive/welcome-dashboard.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-welcome-boot-header-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 /** Content assertions ignore the box; geometry tests below inspect raw rendered rows. */
 function stripTerminalSequences(line: string): string {

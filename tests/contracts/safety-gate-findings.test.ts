@@ -22,8 +22,8 @@ describe("safety gate findings", () => {
 	let policy: SafetyPolicyEngine;
 
 	before(async () => {
-		await runBashCommand("true");
 		isolated = await isolatePancodeEnv("pancode-gate-findings-");
+		await runBashCommand("true");
 		scratch = mkdtempSync(join(tmpdir(), "pancode-gate-findings-ws-"));
 		workspace = join(scratch, "ws");
 		home = join(scratch, "home");

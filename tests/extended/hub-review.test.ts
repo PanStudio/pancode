@@ -17,15 +17,20 @@ import { stringify } from "yaml";
 import { type ChangedFile, type HubReviewDeps, reviewHubChanges } from "../../scripts/hub-review.js";
 import type { RegistryRow } from "../../scripts/pin-hub-remote.js";
 import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 let root: string;
+let isolatedEnv: IsolatedPancodeEnv | null = null;
 
-beforeEach(() => {
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-hub-review-env-");
 	root = mkdtempSync(path.join(tmpdir(), "pancode-hub-review-"));
 });
 
 afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
+	isolatedEnv?.restore();
+	isolatedEnv = null;
 });
 
 const ONE = "1".repeat(40);

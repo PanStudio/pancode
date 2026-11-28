@@ -3,7 +3,7 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { it } from "node:test";
+import { afterEach, beforeEach, it } from "node:test";
 import {
 	BASH_HARD_CAP_BYTES,
 	type BashCommandResult,
@@ -17,7 +17,18 @@ import {
 	lastActivePytestTest,
 } from "../../src/tools/bash.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-bash-output-cap-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 it("reports the last announced pytest test when a bounded run times out", async () => {
 	const command = "printf 'tests/test_commands.py::TestProcessCommand::test_process_json\\n'; sleep 5; : pytest";
@@ -89,64 +100,54 @@ it("marks an exit status that belongs only to a chained command's last command",
 	}
 });
 
-it("keeps both bash output ends in a 16 KiB model context including multibyte text", async () => {
-	const env = await isolatePancodeEnv("pancode-bash-context-");
-	try {
-		const output = `HEAD matches\n${"€ x ".repeat(6000)}\nTAIL diagnostic`;
-		const result = shapeToolResult(
-			bashTool,
-			{ kind: "ok", output },
-			{ sessionId: "head-tail" },
-			BASH_DEFAULT_RESULT_DISPOSITION,
-		);
-		strictEqual(result.kind, "ok");
-		const context = result.modelContext ?? "";
-		ok(Buffer.byteLength(context) > 10 * 1024, "the old 10 KiB budget must not truncate the retained context");
-		ok(Buffer.byteLength(context) <= 16 * 1024, "the head, tail and metadata share one byte budget");
-		match(context, /HEAD matches/u);
-		match(context, /TAIL diagnostic/u);
-		strictEqual(context.includes("�"), false, "UTF-8 characters remain whole at both cut points");
-		const disposition = result.details?.resultDisposition as { context: { maxBytes: number; excerpt: string } };
-		strictEqual(disposition.context.maxBytes, 16 * 1024);
-		strictEqual(disposition.context.excerpt, "head-tail");
-	} finally {
-		env.restore();
-	}
+it("keeps both bash output ends in a 16 KiB model context including multibyte text", () => {
+	const output = `HEAD matches\n${"€ x ".repeat(6000)}\nTAIL diagnostic`;
+	const result = shapeToolResult(
+		bashTool,
+		{ kind: "ok", output },
+		{ sessionId: "head-tail" },
+		BASH_DEFAULT_RESULT_DISPOSITION,
+	);
+	strictEqual(result.kind, "ok");
+	const context = result.modelContext ?? "";
+	ok(Buffer.byteLength(context) > 10 * 1024, "the old 10 KiB budget must not truncate the retained context");
+	ok(Buffer.byteLength(context) <= 16 * 1024, "the head, tail and metadata share one byte budget");
+	match(context, /HEAD matches/u);
+	match(context, /TAIL diagnostic/u);
+	strictEqual(context.includes("�"), false, "UTF-8 characters remain whole at both cut points");
+	const disposition = result.details?.resultDisposition as { context: { maxBytes: number; excerpt: string } };
+	strictEqual(disposition.context.maxBytes, 16 * 1024);
+	strictEqual(disposition.context.excerpt, "head-tail");
 });
 
 it("stops a child at the Bash cap and preserves partial output and recovery instructions", async () => {
-	const env = await isolatePancodeEnv("pancode-bash-cap-");
-	try {
-		const started = Date.now();
-		const result = await bashTool.run({
-			command: "printf 'partial-stderr\\n' >&2; head -c 17825792 /dev/zero | tr '\\0' x; sleep 30",
-		});
-		ok(Date.now() - started < 10_000, "cap cancellation must not wait for the trailing sleep");
-		strictEqual(result.kind, "error");
-		if (result.kind !== "error") return;
-		strictEqual(result.details?.outputCapped, true);
-		strictEqual(result.details?.outcome, "output-cap");
-		ok(result.details?.signal === "SIGTERM" || result.details?.signal === "SIGKILL");
-		strictEqual(result.details?.outputBytes, BASH_HARD_CAP_BYTES);
-		match(result.message, /16777216-byte \(16 MiB\) hard cap/);
-		match(result.message, /stdout: \d+ bytes, stderr: \d+ bytes/);
-		match(result.message, /Partial output offloaded to/);
-		match(result.message, /run_script.*unbounded.*\.pancode\/runs\/<runId>\//);
-		const shaped = shapeToolResult(bashTool, result, { sessionId: "cap" }, BASH_DEFAULT_RESULT_DISPOSITION);
-		strictEqual(shaped.kind, "error");
-		if (shaped.kind !== "error") return;
-		const path = (shaped.details?.resultSize as { offloadPath?: string } | undefined)?.offloadPath;
-		ok(typeof path === "string");
-		ok(shaped.message.includes(path));
-		match(shaped.message, /hard cap.*stdout:.*stderr:/);
-		const saved = readFileSync(path, "utf8");
-		strictEqual(Buffer.byteLength(saved), BASH_HARD_CAP_BYTES);
-		ok(saved.startsWith("x".repeat(1024)));
-		match(shaped.message, /1 decoded output bytes discarded from the offload/);
-		match(bashTool.description, /16 MiB hard cap that stops the child/);
-	} finally {
-		env.restore();
-	}
+	const started = Date.now();
+	const result = await bashTool.run({
+		command: "printf 'partial-stderr\\n' >&2; head -c 17825792 /dev/zero | tr '\\0' x; sleep 30",
+	});
+	ok(Date.now() - started < 10_000, "cap cancellation must not wait for the trailing sleep");
+	strictEqual(result.kind, "error");
+	if (result.kind !== "error") return;
+	strictEqual(result.details?.outputCapped, true);
+	strictEqual(result.details?.outcome, "output-cap");
+	ok(result.details?.signal === "SIGTERM" || result.details?.signal === "SIGKILL");
+	strictEqual(result.details?.outputBytes, BASH_HARD_CAP_BYTES);
+	match(result.message, /16777216-byte \(16 MiB\) hard cap/);
+	match(result.message, /stdout: \d+ bytes, stderr: \d+ bytes/);
+	match(result.message, /Partial output offloaded to/);
+	match(result.message, /run_script.*unbounded.*\.pancode\/runs\/<runId>\//);
+	const shaped = shapeToolResult(bashTool, result, { sessionId: "cap" }, BASH_DEFAULT_RESULT_DISPOSITION);
+	strictEqual(shaped.kind, "error");
+	if (shaped.kind !== "error") return;
+	const path = (shaped.details?.resultSize as { offloadPath?: string } | undefined)?.offloadPath;
+	ok(typeof path === "string");
+	ok(shaped.message.includes(path));
+	match(shaped.message, /hard cap.*stdout:.*stderr:/);
+	const saved = readFileSync(path, "utf8");
+	strictEqual(Buffer.byteLength(saved), BASH_HARD_CAP_BYTES);
+	ok(saved.startsWith("x".repeat(1024)));
+	match(shaped.message, /1 decoded output bytes discarded from the offload/);
+	match(bashTool.description, /16 MiB hard cap that stops the child/);
 });
 
 it("counts every received byte separately from retained bytes across the cap", () => {
@@ -185,59 +186,54 @@ function capped(stdout: string): BashCommandResult & BashStreamByteCounts {
 	};
 }
 
-it("reports inline, complete offload, ceiling loss and failed retention under every output policy", async () => {
-	const env = await isolatePancodeEnv("pancode-cap-dispositions-");
-	try {
-		for (const policy of ["full", "bounded", "summary", "metadata-only"] as const) {
-			const raw = "x".repeat(policy === "full" || policy === "bounded" ? 20_000 : 100);
-			const result = bashOutputCapResult(capped(raw), policy, { sessionId: "retention" });
-			ok(result.kind === "error");
-			match(result.message, /Partial output offloaded to/);
-			const retention = result.details?.retention as { offloadPath: string; discardedBytes: number };
-			strictEqual(readFileSync(retention.offloadPath, "utf8"), raw);
-			strictEqual(retention.discardedBytes, 0);
-			const shaped = shapeToolResult(bashTool, result, { sessionId: "retention" }, BASH_DEFAULT_RESULT_DISPOSITION);
-			strictEqual(shaped.modelContext, result.message);
-			ok(shaped.modelContext?.includes(retention.offloadPath));
-			if (policy === "summary" || policy === "metadata-only") strictEqual(shaped.modelContext?.includes(raw), false);
-		}
-		const inline = bashOutputCapResult(capped("small\n"), "bounded");
-		ok(inline.kind === "error");
-		match(inline.message, /^small\n/);
+it("reports inline, complete offload, ceiling loss and failed retention under every output policy", () => {
+	for (const policy of ["full", "bounded", "summary", "metadata-only"] as const) {
+		const raw = "x".repeat(policy === "full" || policy === "bounded" ? 20_000 : 100);
+		const result = bashOutputCapResult(capped(raw), policy, { sessionId: "retention" });
+		ok(result.kind === "error");
+		match(result.message, /Partial output offloaded to/);
+		const retention = result.details?.retention as { offloadPath: string; discardedBytes: number };
+		strictEqual(readFileSync(retention.offloadPath, "utf8"), raw);
+		strictEqual(retention.discardedBytes, 0);
+		const shaped = shapeToolResult(bashTool, result, { sessionId: "retention" }, BASH_DEFAULT_RESULT_DISPOSITION);
+		strictEqual(shaped.modelContext, result.message);
+		ok(shaped.modelContext?.includes(retention.offloadPath));
+		if (policy === "summary" || policy === "metadata-only") strictEqual(shaped.modelContext?.includes(raw), false);
+	}
+	const inline = bashOutputCapResult(capped("small\n"), "bounded");
+	ok(inline.kind === "error");
+	match(inline.message, /^small\n/);
+	strictEqual(
+		shapeToolResult(bashTool, inline, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
+		inline.message,
+	);
+	match(inline.message, /Partial output shown inline \(6 decoded output bytes\)/);
+	const raw = "x".repeat(BASH_HARD_CAP_BYTES + 17);
+	const truncated = bashOutputCapResult(capped(raw), "metadata-only");
+	ok(truncated.kind === "error");
+	strictEqual(
+		shapeToolResult(bashTool, truncated, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
+		truncated.message,
+	);
+	match(truncated.message, /17 decoded output bytes discarded from the offload/);
+	const retention = truncated.details?.retention as { offloadPath: string };
+	strictEqual(readFileSync(retention.offloadPath, "utf8"), raw.slice(0, BASH_HARD_CAP_BYTES));
+	const state = process.env.PANCODE_STATE_DIR;
+	ok(state);
+	mkdirSync(state, { recursive: true });
+	writeFileSync(join(state, "scratch", "blocked"), "file blocks directory");
+	for (const policy of ["bounded", "summary", "metadata-only"] as const) {
+		const failed = bashOutputCapResult(capped("x".repeat(20_000)), policy, { sessionId: "blocked" });
+		ok(failed.kind === "error");
 		strictEqual(
-			shapeToolResult(bashTool, inline, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
-			inline.message,
+			shapeToolResult(bashTool, failed, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
+			failed.message,
 		);
-		match(inline.message, /Partial output shown inline \(6 decoded output bytes\)/);
-		const raw = "x".repeat(BASH_HARD_CAP_BYTES + 17);
-		const truncated = bashOutputCapResult(capped(raw), "metadata-only");
-		ok(truncated.kind === "error");
-		strictEqual(
-			shapeToolResult(bashTool, truncated, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
-			truncated.message,
-		);
-		match(truncated.message, /17 decoded output bytes discarded from the offload/);
-		const retention = truncated.details?.retention as { offloadPath: string };
-		strictEqual(readFileSync(retention.offloadPath, "utf8"), raw.slice(0, BASH_HARD_CAP_BYTES));
-		const state = process.env.PANCODE_STATE_DIR;
-		ok(state);
-		mkdirSync(state, { recursive: true });
-		writeFileSync(join(state, "scratch", "blocked"), "file blocks directory");
-		for (const policy of ["bounded", "summary", "metadata-only"] as const) {
-			const failed = bashOutputCapResult(capped("x".repeat(20_000)), policy, { sessionId: "blocked" });
-			ok(failed.kind === "error");
-			strictEqual(
-				shapeToolResult(bashTool, failed, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
-				failed.message,
-			);
-			match(failed.message, /retention failed; no offload was written/);
-			const facts = failed.details?.retention as { status: string; discardedBytes: number };
-			strictEqual(facts.status, "failed");
-			const shown = policy === "bounded" ? 14_336 : 0;
-			strictEqual(facts.discardedBytes, 20_000 - shown);
-			ok(failed.modelContext?.includes(`${facts.discardedBytes} decoded output bytes discarded`));
-		}
-	} finally {
-		env.restore();
+		match(failed.message, /retention failed; no offload was written/);
+		const facts = failed.details?.retention as { status: string; discardedBytes: number };
+		strictEqual(facts.status, "failed");
+		const shown = policy === "bounded" ? 14_336 : 0;
+		strictEqual(facts.discardedBytes, 20_000 - shown);
+		ok(failed.modelContext?.includes(`${facts.discardedBytes} decoded output bytes discarded`));
 	}
 });
