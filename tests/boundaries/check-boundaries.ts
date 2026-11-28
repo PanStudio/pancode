@@ -794,7 +794,6 @@ const FUNCTION_LINE_CEILING = 500;
  */
 const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/cli/modes/print.ts#runHeadlessMainAgent", 851],
-	["src/domains/dispatch/admission.ts#createCapacityAdmissionController", 547],
 	["src/domains/dispatch/execution-scheduler.ts#executePlan", 662],
 	["src/domains/dispatch/fleet-run.ts#runFleetHoldingWorkspace", 1023],
 	["src/domains/dispatch/worker-spawn.ts#attachWorkerChannel", 738],
