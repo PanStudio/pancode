@@ -83,7 +83,6 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/resources -> src/domains/mcp", 6],
 		["src/domains/resources -> src/domains/plugins", 4],
 		["src/domains/safety -> src/domains/evidence", 2],
-		["src/domains/scheduling -> src/domains/dispatch", 1],
 		["src/domains/semantic -> src/domains/dispatch", 1],
 		["src/domains/semantic -> src/domains/providers", 3],
 		["src/domains/semantic -> src/domains/safety", 1],
@@ -105,6 +104,5 @@ export const LAYER_EXEMPTIONS: {
 		["extensions -> providers", 5],
 		["extensions -> telemetry", 2],
 		["prompts -> dispatch", 2],
-		["scheduling -> dispatch", 1],
 	]),
 };
