@@ -221,9 +221,11 @@ try {
 		page.on("request", (request) => {
 			const path = new URL(request.url()).pathname;
 			if (path === "/api/evidence" && request.method() === "GET") evidenceReads++;
-			// Issuing and rotating this window's credential and stream tickets changes nothing it shows.
-			const credentialPlumbing = path.startsWith("/api/auth/") || path === "/api/events/ticket";
-			if (path.startsWith("/api/") && !credentialPlumbing && !["GET", "HEAD", "OPTIONS"].includes(request.method()))
+			// Issuing and rotating this window's credential and stream tickets changes nothing it shows, and neither does
+			// the once-a-minute residency sighting (use-shown.ts), which a slow step can catch mid-inspection.
+			const plumbing =
+				path.startsWith("/api/auth/") || path === "/api/events/ticket" || /^\/api\/sessions\/[^/]+\/view$/.test(path);
+			if (path.startsWith("/api/") && !plumbing && !["GET", "HEAD", "OPTIONS"].includes(request.method()))
 				apiWrites.push(`${request.method()} ${path}`);
 		});
 		page.on("pageerror", (error) => errors.push(error.message));
