@@ -93,7 +93,7 @@ export function selectApprovedRecoveryCandidates(input: {
 			return false;
 		return input.decision.excludedRouteParts.some((part) => {
 			if (part === "agent") return candidate.agentId !== input.current.agentId;
-			if (part === "target") return candidate.target !== input.current.target;
+			if (part === "connection") return candidate.target !== input.current.target;
 			if (part === "model") return candidate.model !== input.current.model;
 			if (part === "node") return candidate.node !== input.current.node;
 			return false;

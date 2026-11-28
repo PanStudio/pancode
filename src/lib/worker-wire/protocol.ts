@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { canonicalJson } from "../../core/canonical-json.js";
+import { canonicalJson, canonicalJsonStrict } from "../../core/canonical-json.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { isFlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { sha256Hex } from "../../core/hash.js";
 import { type ModelRunInfo, parseModelRunInfo } from "../../core/model-tier.js";
 import { isRecord } from "../../core/type-guards.js";
+import {
+	LEDGER_REFUSAL_CODES,
+	type LedgerProposal,
+	type LedgerRefusalCode,
+	type LedgerWireEntry,
+	parseLedgerWireEntry,
+} from "./agentives.js";
+import type { LedgerDelivery } from "./peer-data.js";
+import { parseLedgerDeliveries } from "./peer-data.js";
 /**
  * Worker wire protocol: lanes, bounds, and the attestation frame schema.
  *
@@ -213,303 +222,120 @@ export interface WorkerAttestation {
 	resources: WorkerResourceFacts;
 }
 
+/** What a post learned: the admitted entry id, or a refusal token and, when the host gave one, its reason. */
 /**
- * The agent ledger is the bounded coordination surface concurrent dispatch
- * workers share. Its wire shapes live here because both the worker and the
- * orchestrator validate them and src/worker may not value-import src/domains.
- *
- * A claim stakes a scope, a finding carries a citation, a review targets an
- * existing entry, and a bounded message carries an intended recipient and an
- * optional reply reference. None of these entries grant execution authority.
+ * A kernel refusal from the host, or what the worker itself knows: no ledger
+ * was assigned, the channel is closed, or it closed before the host answered.
  */
-export type AgentLedgerBody =
-	| { kind: "claim"; scope: ReadonlyArray<string>; intent: string }
-	| { kind: "finding"; claim: string; path?: string; line?: number }
-	| { kind: "review"; target: string; passed: boolean; evidence: string }
-	| { kind: "message"; to: string; text: string; replyTo?: string };
+export type AgentLedgerPostRefusal = LedgerRefusalCode | "no-ledger" | "channel-closed" | "outcome-unknown";
+export type AgentLedgerPostOutcome =
+	| { ok: true; id: string }
+	| { ok: false; reason: AgentLedgerPostRefusal; detail?: string };
 
-/** Bounds on one posted body. Out-of-bounds input is refused, never truncated. */
-export const AGENT_LEDGER_SCOPE_MAX_ENTRIES = 8;
-export const AGENT_LEDGER_SCOPE_ENTRY_MAX_CHARS = 200;
-export const AGENT_LEDGER_INTENT_MAX_CHARS = 200;
-export const AGENT_LEDGER_CLAIM_MAX_CHARS = 400;
-export const AGENT_LEDGER_EVIDENCE_MAX_CHARS = 400;
-export const AGENT_LEDGER_PATH_MAX_CHARS = 400;
-
-/** `e<sequence>`: short enough that a weak model can retype it from a board. */
-const AGENT_LEDGER_ENTRY_ID = /^e[1-9][0-9]*$/;
-
-/** True when a string has the shape of a ledger entry id. */
-function isAgentLedgerEntryId(value: unknown): value is string {
-	return typeof value === "string" && AGENT_LEDGER_ENTRY_ID.test(value);
-}
-
-export type AgentLedgerBodyParse = { ok: true; body: AgentLedgerBody } | { ok: false; reason: string };
-
-function boundedString(value: unknown, max: number): value is string {
-	return typeof value === "string" && value.length > 0 && value.length <= max;
+/** One reader's board: wire entries in seq order and the flow sets they cite, by digest. */
+export interface AgentLedgerBoard {
+	open: boolean;
+	/** The last seq this reader has scanned, visible or not. */
+	watermark: number;
+	entries: ReadonlyArray<LedgerWireEntry>;
+	flows: ReadonlyMap<string, FlowRestrictionSet>;
 }
 
 /**
- * The length the model sent, so an over-long body says by how much instead of
- * leaving a weak model to guess how hard to cut. A non-string has no length to report.
- */
-function sentLength(value: unknown): string {
-	return typeof value === "string" ? `; got ${value.length}` : "";
-}
-
-/**
- * The single shared validator. The worker tool calls it to refuse a model
- * synchronously and the orchestrator calls it again at append, because the
- * control lane is one-way and only the orchestrator's verdict is authoritative.
- */
-export function parseAgentLedgerBody(value: unknown): AgentLedgerBodyParse {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return { ok: false, reason: "ledger body is not an object" };
-	}
-	const record = value as Record<string, unknown>;
-	switch (record.kind) {
-		case "message": {
-			if (!boundedString(record.to, 200) || !boundedString(record.text, 1000)) {
-				return { ok: false, reason: "message requires to (1..200 characters) and text (1..1000 characters)" };
-			}
-			if (record.replyTo !== undefined && !isAgentLedgerEntryId(record.replyTo)) {
-				return { ok: false, reason: "message replyTo must be an entry id such as e3" };
-			}
-			return {
-				ok: true,
-				body: {
-					kind: "message",
-					to: record.to,
-					text: record.text,
-					...(record.replyTo === undefined ? {} : { replyTo: record.replyTo as string }),
-				},
-			};
-		}
-		case "claim": {
-			const scope = record.scope;
-			if (!Array.isArray(scope) || scope.length === 0) {
-				return { ok: false, reason: "claim scope must be a non-empty array of path prefixes" };
-			}
-			if (scope.length > AGENT_LEDGER_SCOPE_MAX_ENTRIES) {
-				return { ok: false, reason: `claim scope exceeds ${AGENT_LEDGER_SCOPE_MAX_ENTRIES} entries` };
-			}
-			for (const entry of scope) {
-				if (!boundedString(entry, AGENT_LEDGER_SCOPE_ENTRY_MAX_CHARS)) {
-					return {
-						ok: false,
-						reason: `claim scope entries must be 1..${AGENT_LEDGER_SCOPE_ENTRY_MAX_CHARS} characters${sentLength(entry)}`,
-					};
-				}
-			}
-			if (!boundedString(record.intent, AGENT_LEDGER_INTENT_MAX_CHARS)) {
-				return {
-					ok: false,
-					reason: `claim intent must be 1..${AGENT_LEDGER_INTENT_MAX_CHARS} characters${sentLength(record.intent)}`,
-				};
-			}
-			return { ok: true, body: { kind: "claim", scope: scope.map(String), intent: record.intent } };
-		}
-		case "finding": {
-			if (!boundedString(record.claim, AGENT_LEDGER_CLAIM_MAX_CHARS)) {
-				return {
-					ok: false,
-					reason: `finding claim must be 1..${AGENT_LEDGER_CLAIM_MAX_CHARS} characters${sentLength(record.claim)}`,
-				};
-			}
-			const body: { kind: "finding"; claim: string; path?: string; line?: number } = {
-				kind: "finding",
-				claim: record.claim,
-			};
-			if (record.path !== undefined) {
-				if (!boundedString(record.path, AGENT_LEDGER_PATH_MAX_CHARS)) {
-					return {
-						ok: false,
-						reason: `finding path must be 1..${AGENT_LEDGER_PATH_MAX_CHARS} characters${sentLength(record.path)}`,
-					};
-				}
-				body.path = record.path;
-			}
-			if (record.line !== undefined) {
-				const line = record.line;
-				if (typeof line !== "number" || !Number.isSafeInteger(line) || line <= 0) {
-					return { ok: false, reason: "finding line must be a positive safe integer" };
-				}
-				body.line = line;
-			}
-			return { ok: true, body };
-		}
-		case "review": {
-			if (!isAgentLedgerEntryId(record.target)) {
-				return { ok: false, reason: "review target must be a ledger entry id such as e3" };
-			}
-			if (typeof record.passed !== "boolean") {
-				return { ok: false, reason: "review passed must be a boolean" };
-			}
-			if (!boundedString(record.evidence, AGENT_LEDGER_EVIDENCE_MAX_CHARS)) {
-				return {
-					ok: false,
-					reason: `review evidence must be 1..${AGENT_LEDGER_EVIDENCE_MAX_CHARS} characters${sentLength(record.evidence)}`,
-				};
-			}
-			return {
-				ok: true,
-				body: { kind: "review", target: record.target, passed: record.passed, evidence: record.evidence },
-			};
-		}
-		default:
-			return { ok: false, reason: `unknown ledger entry kind ${String(record.kind)}` };
-	}
-}
-
-/**
- * One admitted entry. Every attribution field is stamped by the orchestrator
- * from its own admission record; no worker-supplied value reaches any of them.
- */
-export interface AgentLedgerEntry {
-	/** `e<sequence>`, unique within one ledger. Weak models must be able to retype it. */
-	id: string;
-	sequence: number;
-	at: string;
-	runId: string;
-	agentId: string;
-	nodeId: string;
-	body: AgentLedgerBody;
-	flowRestrictions?: FlowRestrictionSet;
-	/** Host-stamped final receipt projection; never supplied by a worker post. */
-	source?: "receipt";
-	/** Entry ids of live peer claims this claim's scope overlaps. Orchestrator-computed. */
-	conflictsWith?: ReadonlyArray<string>;
-}
-
-/**
- * Parse one attributed entry off the stdin lane. The worker re-validates what
- * the orchestrator stamped because a mirror that accepted a malformed entry
- * would render it back to the model as if it were an admitted contribution.
- */
-export function parseAgentLedgerEntry(value: unknown): AgentLedgerEntry | null {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-	const record = value as Record<string, unknown>;
-	const sequence = record.sequence;
-	if (typeof sequence !== "number" || !Number.isSafeInteger(sequence) || sequence <= 0) return null;
-	if (!isAgentLedgerEntryId(record.id) || record.id !== `e${sequence}`) return null;
-	if (record.flowRestrictions !== undefined && !isFlowRestrictionSet(record.flowRestrictions)) return null;
-	for (const key of ["at", "runId", "agentId", "nodeId"] as const) {
-		if (typeof record[key] !== "string" || (record[key] as string).length === 0) return null;
-	}
-	if (record.source !== undefined && record.source !== "receipt") return null;
-	const body = parseAgentLedgerBody(record.body);
-	if (!body.ok) return null;
-	const conflicts = record.conflictsWith;
-	if (conflicts !== undefined && !(Array.isArray(conflicts) && conflicts.every(isAgentLedgerEntryId))) return null;
-	return {
-		id: record.id,
-		sequence,
-		at: record.at as string,
-		runId: record.runId as string,
-		agentId: record.agentId as string,
-		nodeId: record.nodeId as string,
-		body: body.body,
-		...(record.source === "receipt" ? { source: "receipt" as const } : {}),
-		...(record.flowRestrictions === undefined
-			? {}
-			: { flowRestrictions: structuredClone(record.flowRestrictions as FlowRestrictionSet) }),
-		...(conflicts === undefined ? {} : { conflictsWith: [...(conflicts as string[])] }),
-	};
-}
-
-/** What a post learned: the admitted entry id, or why it did not land. */
-export type AgentLedgerPostOutcome = { ok: true; id: string } | { ok: false; reason: string };
-
-/**
- * The port both sides share. A worker's `post` resolves on the orchestrator's
- * ack, or with `outcome-unknown` once the channel closes with it pending;
- * `read` answers from the local mirror and returns null when this run has no
+ * The port the ledger tool drives, for a worker and for the main session. A
+ * proposal names its collective and task from `scope`; every other field of
+ * the entry is host-stamped. A worker's `post` resolves on the orchestrator's
+ * ack, or with `outcome-unknown` once the channel closes with it pending.
+ * `read` answers from a local view and both return null when there is no
  * ledger at all.
  */
 export interface AgentLedgerPort {
+	scope(): { collective: string; task?: string } | null;
 	post(
-		body: AgentLedgerBody,
+		proposal: LedgerProposal,
 		flowRestrictions?: FlowRestrictionSet,
 	): AgentLedgerPostOutcome | Promise<AgentLedgerPostOutcome>;
-	read(): { open: boolean; watermark: number; entries: ReadonlyArray<AgentLedgerEntry> } | null;
+	read(): AgentLedgerBoard | null;
 }
 
 /**
  * Protocol 3 ledger wire. A worker proposes on the control lane and learns the
  * outcome from an ack; the orchestrator pages the worker's view down stdin
- * under a credit window the worker returns with `ledger_cursor`.
+ * under a credit window the worker returns with `ledger_cursor`. The cursor
+ * is a kernel seq: a worker lives inside one host writer's epoch.
  *
  * The audience a worker reads. "all" is the shared audience of a peers
- * collective, the only form today's board has.
+ * collective, the only form paged today.
  */
 export type WorkerLedgerView = "all";
 
-/** Discretionary proposals one attempt may make (D9). */
-export const LEDGER_PROPOSALS_PER_ATTEMPT = 20;
-/** Encoded bytes of one proposed body (spec 7.1). */
-export const LEDGER_PROPOSAL_BODY_MAX_BYTES = 8 * 1024;
 /** One `ledger_delta` line, counted on the encoded frame. */
 export const LEDGER_PAGE_MAX_BYTES = 256 * 1024;
 /** Page bytes the worker has not yet confirmed with `ledger_cursor`. */
 export const LEDGER_PAGES_IN_FLIGHT_MAX_BYTES = 1024 * 1024;
+/** Characters of host reason text one refusal ack carries. */
+export const LEDGER_REFUSAL_REASON_MAX_CHARS = 400;
 
-export const LEDGER_REFUSALS = [
-	"invalid-body",
-	"too-large",
-	"post-budget",
-	"ledger-closed",
-	"ledger-full",
-	"append-failed",
-] as const;
-export type LedgerRefusal = (typeof LEDGER_REFUSALS)[number];
-
-/** Answers one proposal `p`: the admitted entry id or a typed refusal. Best effort (D17). */
-export type LedgerAck = { p: number; id: string } | { p: number; refusal: LedgerRefusal };
-
-/** An entry as a page carries it: its flow set is cited by digest and travels once in the page's `flows`. */
-export type AgentLedgerWireEntry = Omit<AgentLedgerEntry, "flowRestrictions"> & { flow?: string };
+/** Answers one proposal `p`: the admitted entry id, or a kernel refusal code with the host's reason. Best effort (D17). */
+export type LedgerAck = { p: number; id: string } | { p: number; refusal: LedgerRefusalCode; reason?: string };
 
 export interface WorkerLedgerDeltaFrame {
 	type: "ledger_delta";
 	view: WorkerLedgerView;
-	/** The source position this page reaches, whether or not an entry there was visible. */
+	/** The seq this page reaches, whether or not the entry there was visible. */
 	cursor: number;
-	entries: AgentLedgerWireEntry[];
+	entries: LedgerWireEntry[];
 	flows: Record<string, FlowRestrictionSet>;
 	acks: LedgerAck[];
+	/** Messages addressed to this attempt, handed over once as peer data at its next turn boundary (spec 5.3). */
+	deliver?: LedgerDelivery[];
 }
 
 /**
- * Where a pager reads its view. `entries` are the visible entries after
- * `after`, in sequence order; `head` is the last position scanned. Today's
- * store binds it; the agentives reader's `deltas` replaces it.
+ * Where a pager reads its view: the visible entries after `after` in seq
+ * order, the flow sets they cite, and `head`, the last seq scanned. The host
+ * binds a member's page source from the kernel.
  */
-export type LedgerPageSource = (after: number) => { head: number; entries: ReadonlyArray<AgentLedgerEntry> };
+export type LedgerPageSource = (after: number) => {
+	head: number;
+	entries: ReadonlyArray<LedgerWireEntry>;
+	flows: ReadonlyMap<string, FlowRestrictionSet>;
+};
 
-/** Digest a page cites a flow set by. */
+/** The digest a ledger entry cites its flow set by; the kernel stores sets under the same one. */
 export function ledgerFlowDigest(set: FlowRestrictionSet): string {
-	return sha256Hex(`pancode.ledgerFlow:${canonicalJson(set)}`);
+	return sha256Hex(canonicalJsonStrict(set));
 }
 
 function isPositiveInteger(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
+const LEDGER_ENTRY_ID = /^e[1-9][0-9]*$/;
+
 function parseLedgerAck(value: unknown): LedgerAck | null {
 	if (!isRecord(value) || !isPositiveInteger(value.p)) return null;
-	if (isAgentLedgerEntryId(value.id) && value.refusal === undefined) return { p: value.p, id: value.id };
-	const refusal = LEDGER_REFUSALS.find((token) => token === value.refusal);
-	if (refusal !== undefined && value.id === undefined) return { p: value.p, refusal };
-	return null;
+	if (typeof value.id === "string" && LEDGER_ENTRY_ID.test(value.id) && value.refusal === undefined) {
+		return { p: value.p, id: value.id };
+	}
+	const refusal = LEDGER_REFUSAL_CODES.find((code) => code === value.refusal);
+	if (refusal === undefined || value.id !== undefined) return null;
+	const reason = value.reason;
+	if (reason === undefined) return { p: value.p, refusal };
+	if (typeof reason !== "string" || reason.length === 0 || reason.length > LEDGER_REFUSAL_REASON_MAX_CHARS) return null;
+	return { p: value.p, refusal, reason };
 }
 
-/** One page as the worker applies it: entries carry their flow sets again. */
+/** One page as the worker applies it. */
 export interface WorkerLedgerPage {
 	view: string;
 	cursor: number;
-	entries: AgentLedgerEntry[];
+	entries: LedgerWireEntry[];
+	/** The sets the kept entries cite, each verified against its digest. */
+	flows: Map<string, FlowRestrictionSet>;
 	acks: LedgerAck[];
+	/** Messages handed to this attempt as peer data; absent when the page carries none. */
+	deliver?: LedgerDelivery[];
 	/** Entries dropped because they were malformed or cited a flow set the page did not carry intact. */
 	dropped: number;
 }
@@ -526,32 +352,30 @@ export function parseLedgerDeltaFrame(value: unknown): WorkerLedgerPage | null {
 	const cursor = value.cursor;
 	if (typeof cursor !== "number" || !Number.isSafeInteger(cursor) || cursor < 0) return null;
 	if (!Array.isArray(value.entries) || !Array.isArray(value.acks) || !isRecord(value.flows)) return null;
-	const flows = new Map<string, FlowRestrictionSet>();
+	const carried = new Map<string, FlowRestrictionSet>();
 	for (const [digest, set] of Object.entries(value.flows)) {
-		if (isFlowRestrictionSet(set) && ledgerFlowDigest(set) === digest) flows.set(digest, set);
+		if (isFlowRestrictionSet(set) && ledgerFlowDigest(set) === digest) carried.set(digest, structuredClone(set));
 	}
-	const entries: AgentLedgerEntry[] = [];
+	const entries: LedgerWireEntry[] = [];
+	const flows = new Map<string, FlowRestrictionSet>();
 	let dropped = 0;
 	for (const candidate of value.entries) {
-		if (!isRecord(candidate) || candidate.flowRestrictions !== undefined) {
+		const entry = parseLedgerWireEntry(candidate);
+		const set = entry?.flow === undefined ? undefined : carried.get(entry.flow);
+		if (entry === null || (entry.flow !== undefined && set === undefined)) {
 			dropped += 1;
 			continue;
 		}
-		const { flow, ...rest } = candidate;
-		const set = flow === undefined ? undefined : typeof flow === "string" ? flows.get(flow) : undefined;
-		const entry =
-			flow !== undefined && set === undefined
-				? null
-				: parseAgentLedgerEntry(set ? { ...rest, flowRestrictions: set } : rest);
-		if (entry === null) dropped += 1;
-		else entries.push(entry);
+		entries.push(structuredClone(entry));
+		if (entry.flow !== undefined && set !== undefined) flows.set(entry.flow, set);
 	}
 	const acks: LedgerAck[] = [];
 	for (const candidate of value.acks) {
 		const ack = parseLedgerAck(candidate);
 		if (ack !== null) acks.push(ack);
 	}
-	return { view: value.view, cursor, entries, acks, dropped };
+	const deliver = parseLedgerDeliveries(value.deliver);
+	return { view: value.view, cursor, entries, flows, acks, ...(deliver.length > 0 ? { deliver } : {}), dropped };
 }
 
 /**
@@ -754,7 +578,8 @@ export type WorkerControlFrame =
 	| { kind: "announce"; attestation: WorkerAttestation }
 	| { kind: "heartbeat" }
 	| { kind: "cancel_ack"; at: number }
-	| { kind: "ledger_propose"; p: number; body: AgentLedgerBody; flow?: FlowRestrictionSet }
+	/** The proposal is checked where it is admitted, so a malformed one still earns an `invalid-body` ack. */
+	| { kind: "ledger_propose"; p: number; proposal: unknown; flow?: unknown }
 	| { kind: "ledger_cursor"; cursor: number }
 	| { kind: "model_loaded"; load: WorkerModelLoad }
 	| { kind: "grant_request"; request: WorkerGrantRequestFrame };
@@ -1132,18 +957,13 @@ export function parseControlFrame(line: string): FrameParseResult<WorkerControlF
 		}
 		case "ledger_propose": {
 			if (!isPositiveInteger(record.p)) return { ok: false, reason: "ledger_propose requires a positive integer p" };
-			const body = parseAgentLedgerBody(record.body);
-			if (!body.ok) return { ok: false, reason: `ledger_propose frame rejected: ${body.reason}` };
-			if (record.flow !== undefined && !isFlowRestrictionSet(record.flow)) {
-				return { ok: false, reason: "ledger_propose has an invalid flow set" };
-			}
 			return {
 				ok: true,
 				value: {
 					kind: "ledger_propose",
 					p: record.p,
-					body: body.body,
-					...(record.flow === undefined ? {} : { flow: structuredClone(record.flow as FlowRestrictionSet) }),
+					proposal: record.proposal,
+					...(record.flow === undefined ? {} : { flow: record.flow }),
 				},
 			};
 		}
@@ -1190,6 +1010,7 @@ const RECEIPT_BEARING_BULK_TYPES = new Set([
 	"pancode_permission_resolved",
 	"pancode_permission_grant_execution",
 	"pancode_steer_received",
+	"pancode_steer_rejected",
 	"pancode_repository_instructions",
 	"pancode_tool_start",
 	"pancode_tool_finish",

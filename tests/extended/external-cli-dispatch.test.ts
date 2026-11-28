@@ -10,8 +10,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainName } from "../../src/core/domain-loader.js";
 import { UNMEDIATED_ENFORCEMENT } from "../../src/core/runtime-enforcement.js";
+import {
+	closeCollective,
+	foldLedger,
+	openPeerCollective,
+	readLedgerSource,
+} from "../../src/domains/agentives/index.js";
 import { renderPromptContext } from "../../src/domains/context/prompt-context.js";
-import { closeAgentLedger, openAgentLedger, readAgentLedger } from "../../src/domains/dispatch/agent-ledger-store.js";
 import { type DispatchIntent, declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
 import codexCliRuntime from "../../src/domains/providers/runtimes/codex/codex-cli.js";
 import { opencodeCliRuntime, piCliRuntime } from "../../src/domains/providers/runtimes/external-cli-peers.js";
@@ -100,9 +105,21 @@ test("managed Codex CLI dispatch seals success and cancellation receipts", { tim
 	);
 	await bundle.extension.start();
 	try {
-		await openAgentLedger("external-board");
+		const peers = await openPeerCollective({
+			ledger: "external-board",
+			origin: "test",
+			tasks: [
+				{ title: "pong", brief: "Reply PONG" },
+				{ title: "hang", brief: "Reply PONG" },
+			],
+		});
+		const seat = (index: number) => ({
+			id: "external-board",
+			collective: peers.collective,
+			task: peers.tasks[index] ?? "",
+		});
 		const request = {
-			ledger: { id: "external-board", sequence: 0 },
+			ledger: seat(0),
 			agentId: "coder",
 			target: "codex-test",
 			task: "Reply PONG",
@@ -133,7 +150,7 @@ test("managed Codex CLI dispatch seals success and cancellation receipts", { tim
 
 		writeFileSync(join(root, "scenario.json"), JSON.stringify({ hang: true }));
 		rmSync(join(root, "started"), { force: true });
-		const hanging = await bundle.contract.dispatch(request);
+		const hanging = await bundle.contract.dispatch({ ...request, ledger: seat(1) });
 		const deadline = Date.now() + 5_000;
 		while (!existsSync(join(root, "started"))) {
 			ok(Date.now() < deadline, "fake CLI did not start");
@@ -146,19 +163,23 @@ test("managed Codex CLI dispatch seals success and cancellation receipts", { tim
 		equal(canceled.externalTelemetry?.exitReason, "aborted");
 		ok(verifyRunRecordReport(stateDir, hanging.runId).ok);
 		deepStrictEqual(bundle.contract.snapshot().running, []);
-		await closeAgentLedger("external-board");
-		const reports = readAgentLedger("external-board")?.entries ?? [];
+		await closeCollective("external-board", peers.collective);
+		const view = foldLedger(readLedgerSource("external-board").entries).collectives[0];
 		deepStrictEqual(
-			reports.map((entry) => [entry.runId, entry.source]),
+			view?.attempts.map((attempt) => [attempt.run, attempt.end?.outcome]),
 			[
-				[success.runId, "receipt"],
-				[hanging.runId, "receipt"],
+				[success.runId, "succeeded"],
+				[hanging.runId, "canceled"],
 			],
 		);
-		match(JSON.stringify(reports[0]?.body), /succeeded[\s\S]*PONG/);
+		equal(view?.close?.outcome, "partial");
+		deepStrictEqual(
+			view?.attempts.map((attempt) => attempt.task),
+			peers.tasks,
+		);
+		// The run's output carries flow restrictions, so its end keeps no preview every reader would see.
 		equal(receipt.safety?.flowRestrictions?.restrictions[0]?.ruleId, "private");
-		deepStrictEqual(reports[0]?.flowRestrictions, receipt.safety?.flowRestrictions);
-		match(JSON.stringify(reports[1]?.body), /canceled/);
+		equal(view?.attempts[0]?.end?.preview, undefined);
 	} finally {
 		await bundle.extension.stop?.();
 	}

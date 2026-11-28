@@ -93,7 +93,7 @@ describe("contracts/metering integrity", () => {
 				reportedModel: { kind: "measured", value: "served", source: "provider" },
 			},
 			stages: { settle: 1 },
-			...callSettlementFromMessage(message, "target-rates", undefined, interrupted),
+			...callSettlementFromMessage(message, "connection-rates", undefined, interrupted),
 		});
 		const first = settled(0, { stopReason: "stop", usage });
 		// Thinking the provider counted no reasoning for is estimated at chars/4, never above the measured output.

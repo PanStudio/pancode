@@ -89,6 +89,8 @@ interface DispatchWorkerSpecInput {
 	req: DispatchRequest;
 	/** The shared names of an SSH run's granted tags, which the receiving worker verifies. */
 	sharedStoreGrant?: SharedStoreGrant;
+	/** The member seat this attempt was assigned on its collective; absent when the run has no ledger seat. */
+	ledgerMember?: string;
 	role: RunRole;
 	flowRestrictions?: FlowRestrictionSet | null;
 	flowPolicy?: WorkerFlowPolicyInput;
@@ -379,7 +381,9 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		wireModelId: input.target.wireModelId,
 		thinkingLevel: input.target.thinkingLevel,
 		envelope: input.envelope,
-		...(input.req.ledger !== undefined ? { ledger: { id: input.req.ledger.id, view: "all" } } : {}),
+		...(input.req.ledger !== undefined && input.ledgerMember !== undefined
+			? { ledger: { ...input.req.ledger, member: input.ledgerMember, view: "all" as const } }
+			: {}),
 		budget: input.budget,
 		limits,
 		middlewareSnapshot: input.middlewareSnapshot,

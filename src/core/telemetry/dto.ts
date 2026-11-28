@@ -285,7 +285,7 @@ export type TurnQuantities = Static<typeof TurnQuantitiesSchema>;
 
 /** How many priced contributions each pricer stands behind, so a renderer can say free or estimated (#434). */
 export const PricedByCountsSchema = Type.Object(
-	{ provider: count, "target-rates": count, catalog: count, free: count, none: count },
+	{ provider: count, "connection-rates": count, catalog: count, free: count, none: count },
 	closed,
 );
 const pricedBy = PricedByCountsSchema;

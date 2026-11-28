@@ -70,20 +70,20 @@ export function externalUsageFacts(observation: ExternalUsageObservation): Exter
 	// Declared target rates price it as measured (#434); a peer's own total or a catalog rate stays an estimate.
 	const declaredRates =
 		usd.kind === "measured" &&
-		raw.pricedBy === "target-rates" &&
+		raw.pricedBy === "connection-rates" &&
 		external.cost !== "provider-reported" &&
 		observation.costEstimateMethod === undefined;
 	const estimatedUsd =
 		usd.kind === "measured" &&
 		!declaredRates &&
-		(raw.pricedBy === "catalog" || raw.pricedBy === "target-rates") &&
+		(raw.pricedBy === "catalog" || raw.pricedBy === "connection-rates") &&
 		external.cost !== "provider-reported"
 			? {
 					kind: "estimated" as const,
 					value: usd.value,
 					method:
 						observation.costEstimateMethod ??
-						(raw.pricedBy === "target-rates" ? ("target-rates" as const) : ("catalog" as const)),
+						(raw.pricedBy === "connection-rates" ? ("connection-rates" as const) : ("catalog" as const)),
 				}
 			: usd.kind === "measured" && declaredRates
 				? { kind: "measured" as const, value: usd.value, source: "local-count" as const }
@@ -99,12 +99,12 @@ export function externalUsageFacts(observation: ExternalUsageObservation): Exter
 				estimatedUsd.kind === "estimated"
 					? observation.costEstimateMethod === "peer-report"
 						? "provider"
-						: raw.pricedBy === "target-rates"
-							? "target-rates"
+						: raw.pricedBy === "connection-rates"
+							? "connection-rates"
 							: "catalog"
 					: estimatedUsd.kind === "measured"
 						? declaredRates
-							? "target-rates"
+							? "connection-rates"
 							: "provider"
 						: "none",
 		},
@@ -230,7 +230,7 @@ function priceExternalUsage(input: WorkerRunInput, facts: ExternalUsageFacts, mi
 				}),
 				source: "local-count" as const,
 			},
-			pricedBy: "target-rates" as const,
+			pricedBy: "connection-rates" as const,
 		},
 	};
 }

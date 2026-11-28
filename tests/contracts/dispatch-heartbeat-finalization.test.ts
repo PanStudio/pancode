@@ -250,7 +250,7 @@ it("never rewrites runs.json for a live worker's spend; a heartbeat transition d
 								reportedModel: { kind: "unknown" as const, reason: "not-observed" as const },
 							},
 							stages: { settle: 1 },
-							...callSettlementFromMessage(message, "target-rates"),
+							...callSettlementFromMessage(message, "connection-rates"),
 						};
 						yield {
 							type: "pancode_telemetry",

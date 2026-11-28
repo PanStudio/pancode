@@ -310,7 +310,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 					if (options.providers?.getTarget(target) === null || options.providers === undefined) {
 						throw new AcpRequestError(-32602, "connection is not configured", {
 							code: "invalid_params",
-							reason: "target-unknown",
+							reason: "connection-unknown",
 						});
 					}
 					patch[key] = target;
@@ -426,7 +426,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		if (options.providers.getTarget(connectionId) === null) {
 			throw new AcpRequestError(-32602, "connection is not configured", {
 				code: "invalid_params",
-				reason: "target-unknown",
+				reason: "connection-unknown",
 			});
 		}
 		try {

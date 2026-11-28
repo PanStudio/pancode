@@ -20,7 +20,7 @@ export function measuredSpend(
 		calls?: number;
 	} = {},
 	usd: number | null = null,
-	pricedBy: PricedBy = usd === null ? "none" : "target-rates",
+	pricedBy: PricedBy = usd === null ? "none" : "connection-rates",
 ): RunUsageFacts {
 	const measured = (value: number) => ({ kind: "measured" as const, value, source: "provider" as const });
 	const input = counts.input ?? 0;

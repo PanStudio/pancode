@@ -147,7 +147,7 @@ function harness(
 	return { service, calls, tempRoot, cleanup: () => rmSync(tempRoot, { recursive: true, force: true }) };
 }
 
-const base = { prompt: "do it", target: "openai-codex", model: "gpt-6-luna", timeoutSeconds: 60 };
+const base = { prompt: "do it", connection: "openai-codex", model: "gpt-6-luna", timeoutSeconds: 60 };
 
 describe("extension run service", () => {
 	it("launches a headless stream-json run and pages its frames to run_end", async () => {
@@ -182,7 +182,7 @@ describe("extension run service", () => {
 			return error.code === "refused";
 		});
 		await assert.rejects(h.service.start({ ...base, timeoutSeconds: 601 }), /timeoutSeconds/u);
-		await assert.rejects(h.service.start({ ...base, target: "--evil" }), /target/u);
+		await assert.rejects(h.service.start({ ...base, connection: "--evil" }), /connection/u);
 		const { id } = await h.service.start({ ...base, prompt: "hang", maxCostUsd: 50 });
 		const call = h.calls[0] as Call;
 		assert.equal(call.args[call.args.indexOf("--max-cost-usd") + 1], "2");
@@ -591,7 +591,7 @@ describe("paths a verb's command line grants", () => {
 const driverSource = `export default (api) => {
 	api.handle("drive", async (args, ctx) => {
 		ctx.progress("starting " + args);
-		const { id } = await ctx.runs.start({ prompt: args, target: "fixture", model: "chat", timeoutSeconds: 60 });
+		const { id } = await ctx.runs.start({ prompt: args, connection: "fixture", model: "chat", timeoutSeconds: 60 });
 		const end = await ctx.runs.wait(id);
 		ctx.progress("waited");
 		ctx.progress("finished");
@@ -1058,7 +1058,7 @@ describe("extension run service: routes a run may leave to the operator", () => 
 	it("keeps dispatch unless delegate is false, and a named route gets only its own credentials", async () => {
 		const h = routed("chat");
 		try {
-			const { id } = await h.service.start({ prompt: "go", target: "other", model: "m", timeoutSeconds: 60 });
+			const { id } = await h.service.start({ prompt: "go", connection: "other", model: "m", timeoutSeconds: 60 });
 			await h.service.wait(id);
 			const call = h.calls[0] as Call;
 			assert.equal(call.args.includes("--no-delegate"), false);
@@ -1074,8 +1074,8 @@ describe("extension run service: routes a run may leave to the operator", () => 
 		const h = routed(null);
 		try {
 			await assert.rejects(
-				h.service.start({ prompt: "go", target: "chat", timeoutSeconds: 60 }),
-				(error: ExtensionRunError) => error.code === "invalid" && /target and model go together/u.test(error.message),
+				h.service.start({ prompt: "go", connection: "chat", timeoutSeconds: 60 }),
+				(error: ExtensionRunError) => error.code === "invalid" && /connection and model go together/u.test(error.message),
 			);
 			await assert.rejects(
 				h.service.start({ prompt: "go", model: "m", timeoutSeconds: 60 }),

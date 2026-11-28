@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
+import type { LedgerEntry, LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
+import {
+	type AgentLedger,
+	assignSeat,
+	endSeat,
+	hostLedger,
+	joinSeat,
+	type LedgerIngress,
+	type LedgerSeatRef,
+	type LedgerViewEntry,
+	memberPageSource,
+	type SeatJoin,
+	visibleEntries,
+} from "../agentives/index.js";
+import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import type { RunResult } from "./types.js";
+
+/**
+ * One attempt's seat on its collective. The seat is assigned before the worker spawns, joined once the run has an
+ * envelope, and ended when the run seals. Every authored field comes from this process's admission record; the
+ * worker contributes only a proposal body.
+ */
+export interface AttemptLedgerSeat {
+	readonly ledger: AgentLedger;
+	readonly ref: LedgerSeatRef;
+	readonly member: string;
+	readonly attempt: string;
+	ingress: LedgerIngress | null;
+	run: string | null;
+}
+
+export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
+
+/** Assign the attempt its seat. A ledger that cannot be opened leaves the run without one rather than failing it. */
+export async function seatAttempt(ref: LedgerSeatRef): Promise<AttemptLedgerSeat | null> {
+	try {
+		const ledger = await hostLedger(ref.id);
+		const { member, attempt } = assignSeat(ledger, ref);
+		return { ledger, ref, member, attempt, ingress: null, run: null };
+	} catch (error) {
+		reportDispatchDiagnostic(`seat run on agent ledger ${ref.id}`, error);
+		return null;
+	}
+}
+
+/** Record the seat's run; from here its proposals are admitted. */
+export function joinAttemptSeat(seat: AttemptLedgerSeat, join: Omit<SeatJoin, "member" | "attempt">): boolean {
+	try {
+		seat.ingress = joinSeat(seat.ledger, seat.ref.collective, { ...join, member: seat.member, attempt: seat.attempt });
+		seat.run = join.run;
+		return true;
+	} catch (error) {
+		reportDispatchDiagnostic(`join run ${join.run} to agent ledger ${seat.ref.id}`, error);
+		return false;
+	}
+}
+
+/**
+ * Admit one proposal from the seat's worker. A failing review is also kept past the dispatch as a dispute in the
+ * project's claims log (#406).
+ */
+export function proposeFromSeat(
+	seat: AttemptLedgerSeat,
+	proposal: LedgerProposal,
+	flow: FlowRestrictionSet | undefined,
+	projectCwd: string,
+): LedgerProposalAnswer {
+	if (seat.ingress === null) return { refusal: "invalid", reason: "the run has not joined its collective yet" };
+	const admitted = seat.ledger.propose(seat.ingress, proposal, flow);
+	if (!admitted.ok) return { refusal: admitted.code, reason: admitted.reason };
+	if (admitted.entry.body.kind === "review" && !admitted.entry.body.passed)
+		recordDispute(seat, admitted.entry, projectCwd);
+	return { id: admitted.entry.id };
+}
+
+function recordDispute(seat: AttemptLedgerSeat, review: LedgerViewEntry, projectCwd: string): void {
+	const entries = visibleEntries(seat.ledger.source, { role: "coord", flowAdmits: () => true });
+	const view = seat.ledger.collective(seat.ref.collective);
+	const agentOf = (member: string | undefined): string =>
+		view?.members.find((seat) => seat.id === member)?.join?.agent ?? member ?? "main";
+	const posts = entries.flatMap((entry) => {
+		const post = postView(entry, agentOf);
+		return post === null ? [] : [post];
+	});
+	const reviewPost = posts.find((post) => post.id === review.id);
+	if (reviewPost === undefined) return;
+	void recordAgentLedgerDispute({ ledgerId: seat.ref.id, review: reviewPost, entries: posts, projectCwd }).catch(
+		(error) => reportDispatchDiagnostic(`record agent ledger dispute for ${seat.run ?? seat.attempt}`, error),
+	);
+}
+
+function postView(entry: LedgerEntry, agentOf: (member: string | undefined) => string): AgentLedgerPostView | null {
+	const body = entry.body;
+	if (body.kind !== "claim" && body.kind !== "finding" && body.kind !== "review" && body.kind !== "message") return null;
+	return {
+		id: entry.id,
+		runId: entry.author.run ?? entry.author.principal,
+		agentId: agentOf(entry.author.member),
+		...(entry.refs === undefined ? {} : { refs: entry.refs }),
+		body,
+		...(entry.flow === undefined ? {} : { restricted: true }),
+	};
+}
+
+/** The member's own page source and a wake on every append. Returns the unsubscribe. */
+export function followSeat(
+	seat: AttemptLedgerSeat,
+	link: { attach(source: ReturnType<typeof memberPageSource>): void; wake(): void },
+	flowAdmits: (set: FlowRestrictionSet) => boolean,
+): () => void {
+	link.attach(
+		memberPageSource(seat.ledger, {
+			role: "member",
+			collective: seat.ref.collective,
+			member: seat.member,
+			flowAdmits,
+		}),
+	);
+	return seat.ledger.onAppend(() => link.wake());
+}
+
+const PREVIEW_MAX_CHARS = 1000;
+const PREVIEW_MARKER = "… [preview truncated]";
+
+/**
+ * Record how the attempt ended. The preview is the final report's head; a run whose output carries flow restrictions
+ * ends without one, so the end itself stays visible to every reader of the collective.
+ */
+export function endAttemptSeat(
+	seat: AttemptLedgerSeat,
+	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output">,
+	restricted: boolean,
+): void {
+	try {
+		endSeat(seat.ledger, seat.ref.collective, {
+			member: seat.member,
+			attempt: seat.attempt,
+			...(seat.run === null ? { noRun: "cancelled-before-spawn" as const } : { run: seat.run }),
+			outcome: receipt.outcome,
+			...(restricted || seat.run === null ? {} : { preview: reportPreview(seat.run, receipt) }),
+		});
+	} catch (error) {
+		reportDispatchDiagnostic(`end attempt ${seat.attempt} on agent ledger ${seat.ref.id}`, error);
+	}
+}
+
+function reportPreview(run: string, receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output">): string {
+	const output = receipt.output;
+	const text =
+		output?.state === "final" && output.text.trim().length > 0
+			? output.text
+			: (receipt.outcomeDetail ?? "No final output was captured.");
+	const incomplete = output?.truncated || output?.state === "partial" ? " (incomplete output)" : "";
+	const full = `${receipt.outcome}${incomplete}; full report: fleet view ${run}. ${text}`;
+	if (full.length <= PREVIEW_MAX_CHARS) return full;
+	let cut = PREVIEW_MAX_CHARS - PREVIEW_MARKER.length;
+	const last = full.charCodeAt(cut - 1);
+	if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
+	return full.slice(0, cut) + PREVIEW_MARKER;
+}

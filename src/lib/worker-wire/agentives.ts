@@ -297,3 +297,23 @@ export function parseLedgerEntry(value: unknown): LedgerEntry | null {
 	if (schema === undefined || !checkRecordSchema(schema, value.body)) return null;
 	return value as LedgerEntry;
 }
+
+/** One entry as a worker receives it: the chain link stays on the host, the flow set it cites rides once per page. */
+export type LedgerWireEntry = Omit<LedgerEntry, "prev">;
+
+const WireEnvelope = Type.Omit(Envelope, ["prev"]);
+
+/** Null for anything that is not a well-formed wire entry, so a mirror never renders a malformed one as admitted. */
+export function parseLedgerWireEntry(value: unknown): LedgerWireEntry | null {
+	if (!checkRecordSchema(WireEnvelope, value) || value.id !== `e${value.seq}`) return null;
+	const schema = BODY_SCHEMAS[value.body.kind];
+	if (schema === undefined || !checkRecordSchema(schema, value.body)) return null;
+	return value as LedgerWireEntry;
+}
+
+/**
+ * Why a proposal was refused, as a class the proposer can act on: fix the proposal (`invalid`), stop posting
+ * (`budget`, `closed`), wait for room (`full`), or nothing to do (`unavailable`: the store cannot take writes).
+ */
+export const LEDGER_REFUSAL_CODES = ["invalid", "budget", "closed", "full", "unavailable"] as const;
+export type LedgerRefusalCode = (typeof LEDGER_REFUSAL_CODES)[number];

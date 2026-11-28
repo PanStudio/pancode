@@ -247,7 +247,11 @@ function pancodePeerUsageSums(meta: AcpUsageMeta, coverage: RunUsage["coverage"]
 	const free =
 		session !== undefined &&
 		session.pricedBy.free > 0 &&
-		session.pricedBy.provider + session.pricedBy["target-rates"] + session.pricedBy.catalog + session.pricedBy.none === 0;
+		session.pricedBy.provider +
+			session.pricedBy["connection-rates"] +
+			session.pricedBy.catalog +
+			session.pricedBy.none ===
+			0;
 	const priced = usd.coverage.measured > 0 || usd.coverage.estimated > 0;
 	return {
 		usage: {
