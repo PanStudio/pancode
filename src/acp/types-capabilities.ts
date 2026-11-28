@@ -17,6 +17,7 @@ import {
 	ACP_CEILING_META_KEY,
 	ACP_COLLECTIVES_META_KEY,
 	ACP_COMMANDS_META_KEY,
+	ACP_CONNECTIONS_META_KEY,
 	ACP_CONTEXT_META_KEY,
 	ACP_DECISION_META_KEY,
 	ACP_ELICITATION_CANCEL_METHOD,
@@ -39,7 +40,6 @@ import {
 	ACP_SHELL_META_KEY,
 	ACP_SNAPSHOTS_META_KEY,
 	ACP_STEERING_META_KEY,
-	ACP_TARGETS_META_KEY,
 	ACP_TOOL_PROGRESS_META_KEY,
 	ACP_TOOLS_META_KEY,
 	ACP_TRUST_META_KEY,
@@ -56,8 +56,8 @@ import { ACP_READOUTS_META_KEY } from "./types-readouts.js";
 export const AcpSettingsCapability = Type.Object({ get_safe: Type.Boolean(), patch_safe: Type.Boolean() }, closed);
 export type AcpSettingsCapability = Static<typeof AcpSettingsCapability>;
 /** `agentCapabilities._meta["pancode/connections"]`. */
-export const AcpTargetsCapability = Type.Object({ list: Type.Boolean(), probe: Type.Boolean() }, closed);
-export type AcpTargetsCapability = Static<typeof AcpTargetsCapability>;
+export const AcpConnectionsCapability = Type.Object({ list: Type.Boolean(), probe: Type.Boolean() }, closed);
+export type AcpConnectionsCapability = Static<typeof AcpConnectionsCapability>;
 export const AcpSteeringCapability = Type.Object(
 	{
 		version: Type.Literal(1),
@@ -316,7 +316,7 @@ interface AcpCeilingCapability {
 interface AcpAgentCapabilitiesMeta {
 	[ACP_SESSION_META_KEY]: { close: boolean; label: boolean };
 	[ACP_SETTINGS_META_KEY]: AcpSettingsCapability;
-	[ACP_TARGETS_META_KEY]: AcpTargetsCapability;
+	[ACP_CONNECTIONS_META_KEY]: AcpConnectionsCapability;
 	[ACP_TRUST_META_KEY]: AcpTrustCapability;
 	[ACP_BUDGET_META_KEY]: AcpBudgetCapability;
 	[ACP_CEILING_META_KEY]?: AcpCeilingCapability;

@@ -3,11 +3,11 @@
 import type { SessionDelta } from "./sessions.js";
 
 export {
+	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_MAX_JOBS,
-	ACP_TARGET_MODEL_LIMIT,
 	ASIDE_TEXT_MAX_CHARACTERS,
 	MAX_SERVED_ARTIFACT_IDS,
-	MODEL_TARGET_PATHS,
+	MODEL_CONNECTION_PATHS,
 } from "../server/pancode/wire-runtime.js";
 
 export const API_VERSION = 1;

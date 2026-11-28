@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
 	ACP_SESSION_TRUST_METHOD,
+	AcpConnectionsCapability,
 	AcpSettingsCapability,
-	AcpTargetsCapability,
 	AcpCommandsCapability as CommandsCapability,
 	AcpDecisionCapability as DecisionCapability,
 	AcpEventsCapability as EventsCapability,
@@ -71,7 +71,7 @@ export const AgentCapabilities = Type.Object(
 		trustRefresh: Type.Optional(Type.Literal(ACP_SESSION_TRUST_METHOD)),
 		session: Type.Optional(SessionCapability),
 		settings: Type.Optional(AcpSettingsCapability),
-		targets: Type.Optional(AcpTargetsCapability),
+		targets: Type.Optional(AcpConnectionsCapability),
 		steering: Type.Optional(SteeringCapability),
 		/** Edit, reorder and send one waiting message. */
 		queue: Type.Optional(QueueCapability),
