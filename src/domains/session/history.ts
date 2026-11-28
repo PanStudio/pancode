@@ -9,12 +9,14 @@ import {
 	cwdHash,
 	type PancodeSessionOwner,
 	readSessionFileEntries,
+	readSessionMeta,
 	SESSION_FILE_MODE,
 	sessionPaths,
 } from "../../engine/session.js";
 import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionMeta } from "./contract.js";
+import { resolveSessionCwd } from "./cwd-fallback.js";
 import { isSessionHeader, type LabelEntry, type SessionInfoEntry } from "./entries.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 
@@ -92,6 +94,22 @@ export function resolveSessionIdForCwd(cwd: string, idOrPrefix: string): string 
 	if (matches.length === 1) return matches[0] as string;
 	const candidates = new Set(matches);
 	return { ambiguous: listSessionsForCwd(cwd).flatMap((meta) => (candidates.has(meta.id) ? [meta.id] : [])) };
+}
+
+/**
+ * The session whose full id is `id`, from any workspace, when its recorded directory is gone (C199). Every resume
+ * selector lists one workspace's sessions, so a session whose directory was deleted or renamed is listed by none; an
+ * exact id still reaches it here, and the resume then offers Continue / Fork here. A session of another directory that
+ * still exists is not returned: it resumes from that directory.
+ */
+export function sessionWithMissingCwd(id: string): SessionMeta | null {
+	let meta: SessionMeta;
+	try {
+		meta = readSessionMeta(id) as SessionMeta;
+	} catch {
+		return null;
+	}
+	return meta.id === id && !resolveSessionCwd(meta).ok ? meta : null;
 }
 
 /**

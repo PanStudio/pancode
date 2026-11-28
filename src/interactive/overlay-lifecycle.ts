@@ -201,6 +201,8 @@ export interface OverlayLifecycleController {
 	applyModelSessionState(ref: PendingModelScope): void;
 	openSettingsOverlayState(section?: SettingsSectionId, rowId?: SettingsCenterRowId): void;
 	openResumeOverlayState(target?: string): void;
+	/** After a boot resume, offer Continue / Fork here when the session's directory is gone (C199). */
+	probeBootResumeCwdState(): void;
 	openTreeOverlayState(): void;
 	openMessagePickerOverlayState(name?: string): void;
 	openHelpOverlayState(query?: string): void;
@@ -643,6 +645,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		applyModelSessionState: overlayModelSelectors.applyModelSessionState,
 		openSettingsOverlayState: overlayModelSelectors.openSettingsOverlayState,
 		openResumeOverlayState,
+		probeBootResumeCwdState: overlaySessions.probeBootResumeCwd,
 		openTreeOverlayState,
 		openMessagePickerOverlayState,
 		openHelpOverlayState: overlayResourceOpeners.openHelpOverlayState,
