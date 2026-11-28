@@ -98,7 +98,7 @@ import {
 	classifyTurnEnding,
 	noteWrittenCalls,
 	proseBeforeWrittenCalls,
-} from "../../src/session-control/chat-loop-messages.js";
+} from "../../src/session-control/chat-loop/messages.js";
 import { loopTransitionNotices } from "../../src/session-control/loop-command.js";
 import { type AgentStatus, INITIAL_STATUS, type ModelRequestFacts } from "../../src/session-control/status-types.js";
 import type { RetryStatusPayload, TurnRecoveryDeps } from "../../src/session-control/turn-recovery.js";

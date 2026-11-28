@@ -9,7 +9,7 @@ import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
 import { normalizeContext } from "../../src/engine/context.js";
 import { lockedSynthesisRepromptMessages } from "../../src/engine/loop-guard-synthesis.js";
-import { assistantSessionPayload } from "../../src/session-control/chat-loop-messages.js";
+import { assistantSessionPayload } from "../../src/session-control/chat-loop/messages.js";
 import { buildReplayAgentMessagesFromTurns } from "../../src/session-control/session-replay-messages.js";
 
 const usage = {

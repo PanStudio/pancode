@@ -6,15 +6,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
+import { extensionDataPaths, extensionDockPaths, pinnedContextFile } from "../../src/core/extension-session-files.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { extensionDockPaths } from "../../src/domains/extensions/dock-frame.js";
-import {
-	pinnedContextDelta,
-	pinnedContextFile,
-	renderPinnedContext,
-} from "../../src/domains/extensions/pinned-context.js";
+import { pinnedContextDelta, renderPinnedContext } from "../../src/domains/extensions/pinned-context.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
-import { extensionDataPaths } from "../../src/domains/extensions/runtime-state.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, SessionMeta } from "../../src/domains/session/contract.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";

@@ -28,7 +28,7 @@ import type {
 	ResponsesCacheDiagnostic,
 	Usage,
 } from "../../engine/types.js";
-import { backendCacheVerdict, extractUserText, sumRunUsage } from "../chat-loop-messages.js";
+import { backendCacheVerdict, extractUserText, sumRunUsage } from "../chat-loop/messages.js";
 import { coldCacheNoticeText } from "../cold-reasons.js";
 import { extractTurnText } from "../session-replay-messages.js";
 import type { ExpectedColdReason, TurnContext } from "../turn-context.js";

@@ -16,7 +16,7 @@ import {
 	renderAgentLedgerBoard,
 } from "../../src/domains/dispatch/agent-ledger-store.js";
 import { finishRunResult, settleFinishedRun } from "../../src/domains/dispatch/run-settlement.js";
-import { openLedger } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
@@ -138,10 +138,10 @@ test("projection survives run-row resume and renders an empty board and worker s
 	const env = await isolatePancodeEnv("pancode-ledger-projection-");
 	try {
 		const p = projection();
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		ledger.create({ ...p.sealed, cwd: env.dir });
 		await ledger.persist();
-		assert.deepEqual(openLedger().get(p.sealed.id)?.projection, p.sealed.projection);
+		assert.deepEqual(openRunRegistry().get(p.sealed.id)?.projection, p.sealed.projection);
 		await openAgentLedger("board");
 		assert.match(renderAgentLedgerBoard("board", p) ?? "", /Assignments:/u);
 		const messages = buildDynamicPromptMessages(

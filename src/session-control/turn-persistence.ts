@@ -46,7 +46,7 @@ import {
 	sumRunUsage,
 	terminalFailureFromAssistantMessage,
 	toolResultSummary,
-} from "./chat-loop-messages.js";
+} from "./chat-loop/messages.js";
 import type { HostInserts } from "./host-inserts.js";
 import { retireActiveUserContextForNextOperator } from "./session-replay-messages.js";
 import type { QueuedMessageKind } from "./turn-queues.js";

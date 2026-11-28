@@ -39,7 +39,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		hostRun,
 		inFlightCalls,
 		launch,
-		ledgerRef,
+		runRegistryRef,
 		lifecycle,
 		observer,
 		placed,
@@ -62,7 +62,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 
 	let identity!: ReturnType<typeof detectRunIdentity>;
 	try {
-		envelope = ledgerRef.create({
+		envelope = runRegistryRef.create({
 			projection: runLedgerProjection(req, lifecycle.pathScope, lifecycle.envelope.withheld),
 			...(req.runIdHint !== undefined ? { id: req.runIdHint } : {}),
 			agentId: req.agentId,
@@ -86,7 +86,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			toolSignature: lifecycle.toolSignature,
 		});
 		if (req.record === true)
-			ledgerRef.update(envelope.id, {
+			runRegistryRef.update(envelope.id, {
 				recording: recordingJournal.start(envelope.id, placement?.node ?? LOCAL_RUN_NODE),
 			});
 		attempt.runIdForPermissionAudit = envelope.id;
@@ -150,7 +150,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			for (const post of heldLedgerPosts.splice(0)) appendLedgerPost(attribution, post.body, post.flowRestrictions);
 		}
 		identity = detectRunIdentity();
-		ledgerRef.update(envelope.id, {
+		runRegistryRef.update(envelope.id, {
 			status: "running",
 			pid: worker.pid,
 			lineage: publishedLineage(attempt.lineage, hostRun),
@@ -177,7 +177,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		// Awaited only after `active` holds the run: an fsync wait here kept a
 		// spawned retry out of `active`, so snapshot and abort could not see it.
 		// A failed write leaves the row dirty for the terminal persist (#428).
-		runningRowPersisted = rt.runs.persistLedgerInBackground(ledgerRef, envelope.id);
+		runningRowPersisted = rt.runs.persistLedgerInBackground(runRegistryRef, envelope.id);
 
 		// Fleet-visibility facts for the board: node placement, gate role,
 		// reroute lineage depth, and the model context window for the
@@ -248,11 +248,11 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				try {
 					// Replace only this process's own vouch: a row written after the start already names the
 					// worker, and one that settled meanwhile keeps what it recorded.
-					if (ledgerRef.get(runId)?.pid === process.pid) {
+					if (runRegistryRef.get(runId)?.pid === process.pid) {
 						// The pid goes with the follower's own heartbeat: `fleet cancel` tells a recycled pid from
 						// this worker by a heartbeat later than its start, and no spend write refreshes it (FL-24).
-						ledgerRef.update(runId, { pid: started.pid, heartbeatAt: rt.heartbeat.heartbeatIso(started.heartbeatAt) });
-						void rt.runs.persistLedgerInBackground(ledgerRef, runId);
+						runRegistryRef.update(runId, { pid: started.pid, heartbeatAt: rt.heartbeat.heartbeatIso(started.heartbeatAt) });
+						void rt.runs.persistLedgerInBackground(runRegistryRef, runId);
 					}
 					subscribeHeldBoard?.();
 					publishStarted(started);

@@ -10,7 +10,6 @@ import type {
 	SideQuestionOptions,
 	SideQuestionOutcome,
 } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import {
 	DRAFT_MAX_TOKENS,
 	DRAFT_TEMPERATURES,
@@ -20,6 +19,7 @@ import {
 } from "../drafts.js";
 import { runHandoffRound } from "../handoff-round.js";
 import { runOutOfTurnRound, type SideQuestionResult } from "../side-question.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /**
  * The out-of-turn rounds the operator runs beside the session: a side question, candidate drafts and a handoff

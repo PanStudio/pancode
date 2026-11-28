@@ -11,6 +11,7 @@ import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { keepTargetOrigins } from "../core/project-target-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
+import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
 import { readStrictLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
 import { getTerminationCoordinator } from "../core/termination.js";
@@ -23,7 +24,7 @@ import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { forcedAcpAgentId } from "../domains/interop/peer-modes.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
-import { SESSION_COST_CEILING_EXIT_CODE, SessionCostCeilingError } from "../domains/scheduling/budget.js";
+import { SessionCostCeilingError } from "../domains/scheduling/budget.js";
 import type { ImageContent } from "../engine/types.js";
 import type { HeadlessRunDeadline } from "../entry/boot-options.js";
 import { redactUrlCredentials } from "../lib/secrets/redaction.js";
@@ -581,7 +582,7 @@ async function executeRunCommand(
 				// enforce is exit 2 schema_unsupported. The module loads only when the flag is given.
 				let outputSchema: Record<string, unknown> | undefined;
 				const structured =
-					parsed.outputSchema === undefined ? undefined : await import("../session-control/chat-loop-messages.js");
+					parsed.outputSchema === undefined ? undefined : await import("../session-control/chat-loop/messages.js");
 				if (structured !== undefined && parsed.outputSchema !== undefined) {
 					const loaded = await structured.loadOutputSchema(parsed.outputSchema);
 					if (!loaded.ok) {
@@ -831,7 +832,7 @@ async function runDispatch(
 		/** `--output-schema` (SPEC 6.8): validate the sealed final answer once; no repair, no schema on the request. */
 		outputSchema?: {
 			schema: Record<string, unknown>;
-			finish: typeof import("../session-control/chat-loop-messages.js");
+			finish: typeof import("../session-control/chat-loop/messages.js");
 		};
 	},
 ): Promise<number> {

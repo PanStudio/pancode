@@ -462,7 +462,7 @@ export interface ExtensionToolResult {
 	text: string;
 	/**
 	 * A short form the model sees in place of `text` and `data`, at most 2048 bytes. The host stores the full result
-	 * for the session and gives the model a `detail_ref` it fetches with `ledger(action="detail", ref=...)`.
+	 * for the session and gives the model a `detail_ref` it fetches through the gateway `detail` capability.
 	 */
 	summary?: string;
 	data?: unknown;

@@ -7,7 +7,7 @@ import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import type { ExecutionStepResult } from "../domains/dispatch/execution-scheduler.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
-import { openLedger, readFleetRun } from "../domains/dispatch/state.js";
+import { openRunRegistry, readFleetRun } from "../domains/dispatch/state.js";
 import { WRITE_BOUNDARY_VIOLATION_REASON } from "../domains/dispatch/write-boundary.js";
 import { type CodeStepRowV1, codeStepsReport, runTelemetry } from "../domains/telemetry/read-model-runs.js";
 import { loadRunTelemetrySource } from "../domains/telemetry/telemetry-source.js";
@@ -93,7 +93,7 @@ export function loadFleetRunViewModel(
 ): FleetRunViewModel | null {
 	const record = readFleetRun(rootId);
 	if (record === null) return null;
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	if (options.scope !== undefined && !options.scope.seesRoot(record, (id) => ledger.get(id))) return null;
 	const now = options.now ?? (() => Date.now());
 	const settled = new Map<string, Partial<ExecutionStepResult>>();
@@ -173,7 +173,7 @@ export function loadCodeStepViewModel(
 	} catch {
 		return null;
 	}
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	for (const rootId of roots) {
 		const root = readFleetRun(rootId);
 		if (root === null || !scope.seesRoot(root, (id) => ledger.get(id))) continue;

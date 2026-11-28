@@ -64,22 +64,22 @@ import type { AskUserToolPolicy, ToolInvokeOptions, ToolRegistry } from "../tool
 import type { VisionSidecar } from "../tools/vision-sidecar.js";
 import type { ApprovalRequestView } from "./approval-request-view.js";
 import { createChatLoopAdmission } from "./chat-loop/admission.js";
+import { createChatLoopBus } from "./chat-loop/bus.js";
 import { createChatLoopCancel } from "./chat-loop/cancel.js";
+import { createChatLoopComposition } from "./chat-loop/composition.js";
 import { createChatLoopContextCommands } from "./chat-loop/context-commands.js";
 import { createChatLoopMachineTurn } from "./chat-loop/machine-turn.js";
 import { createChatLoopNotices } from "./chat-loop/notices.js";
 import { createTurnPreparation } from "./chat-loop/preparation.js";
 import { createChatLoopRouteMove } from "./chat-loop/route-move.js";
+import type { ChatLoopScope } from "./chat-loop/scope.js";
 import { createChatLoopSessionCommands } from "./chat-loop/session-commands.js";
 import { createChatLoopSessionReset } from "./chat-loop/session-reset.js";
 import { createChatLoopSideRounds } from "./chat-loop/side-rounds.js";
+import { createChatLoopStateMachine } from "./chat-loop/state-machine.js";
+import { createChatLoopSteering } from "./chat-loop/steering.js";
+import { createChatLoopSubmit } from "./chat-loop/submit.js";
 import { createChatLoopToolOptions, toolInvokeOptions } from "./chat-loop/tool-options.js";
-import { createChatLoopBus } from "./chat-loop-bus.js";
-import { createChatLoopComposition } from "./chat-loop-composition.js";
-import type { ChatLoopScope } from "./chat-loop-scope.js";
-import { createChatLoopStateMachine } from "./chat-loop-state-machine.js";
-import { createChatLoopSteering } from "./chat-loop-steering.js";
-import { createChatLoopSubmit } from "./chat-loop-submit.js";
 import type { HandoffRepairInput } from "./handoff-round.js";
 import type { NoticeSource } from "./notice-source.js";
 import type { OperatorMemoryChip, OperatorMemoryCommands, OperatorMemoryStorePort } from "./operator-memory.js";
@@ -97,7 +97,7 @@ import type {
 	SteeringMode,
 } from "./turn-queues.js";
 import type { RetryForecast, RetryStatusEvent } from "./turn-recovery.js";
-import type { AssistantDeltaEvent } from "./turn-runtime-types.js";
+import type { AssistantDeltaEvent } from "./turn-runtime/types.js";
 import {
 	type AgentRuntime,
 	type ChatLoopRunSnapshot,

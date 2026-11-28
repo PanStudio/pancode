@@ -66,6 +66,7 @@ const base: RunEnvelope = {
 	pid: null,
 	heartbeatAt: null,
 	sessionId: null,
+	ledgerLocator: null,
 	cwd: process.argv[2] ?? "",
 	...measuredRunSpend({ input: 100, output: 25 }, 0),
 	council: { group: "fixture-council", label: "reviewer", round: 1 },

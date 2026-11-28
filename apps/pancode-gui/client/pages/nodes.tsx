@@ -8,12 +8,12 @@ import type { Node, NodeAdd, NodeAttachment, NodeMutation } from "../../contract
 import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
 import { emptyInput } from "../api/client.js";
-import { clock } from "../api/clock.js";
 import { Icon } from "../design/icons.js";
 import { StatusMark } from "../design/status.js";
 import { setPageTitle } from "../interaction/announcer.js";
 import { Dialog } from "../interaction/Dialog.js";
 import { attachInstallCommand, attachmentStatus, openAction } from "../shell/node-switcher-model.js";
+import { useMinuteClock } from "../shell/sessions.js";
 import { useNodeAttach } from "../shell/use-node-attach.js";
 import { liveSearchWith, searchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import type { NodeDraft, NodeRequest } from "./nodes-model.js";
@@ -392,7 +392,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 	const attach = useNodeAttach(local, client.machine === null);
 	const selection = useWorkspaceSelection(client);
 	const { id } = selection;
-	const [now, setNow] = useState(() => clock.now());
+	const now = useMinuteClock();
 	const [search, setSearch] = useSearchParams();
 	const selectedId = search.get("node") ?? "";
 	const query = search.get("q") ?? "";
@@ -428,10 +428,6 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 		retry: false,
 	});
 	const epochChanged = !!request?.epoch && !!meta.data && request.epoch !== meta.data.epoch;
-	useEffect(() => {
-		const timer = setInterval(() => setNow(clock.now()), 30_000);
-		return () => clearInterval(timer);
-	}, []);
 	// With no workspace open the registry still lists and accepts machines; readiness needs a project.
 	const resolved = !selection.workspaces.isPending && !selection.missing;
 	const inventory = useQuery({

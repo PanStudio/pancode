@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { readDispatchScopeNotice } from "../../core/dispatch-scope-notice.js";
 import { reminderGist } from "../../core/reminder-gist.js";
 import { runOverrides, withRunOverrides } from "../../core/run-overrides.js";
+import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { isUnreportedUsageNotice } from "../../core/telemetry/pricing.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -22,12 +23,10 @@ import {
 } from "../../domains/safety/autonomy-window.js";
 import { standingDispatchRuns } from "../../domains/safety/observed-checks.js";
 import { createRunEffectsRecorder, notRunCheckIds, type RunEffectsRecorder } from "../../domains/safety/run-effects.js";
-import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../domains/scheduling/budget.js";
 import { formatStatedWait } from "../../domains/session/retry.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { redactFinalUrlCredentials, redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
-import type { ChatLoop } from "../../session-control/chat-loop.js";
 import {
 	messageCallSpends,
 	type StructuredVerdict,
@@ -36,7 +35,8 @@ import {
 	structuredRepairPrompt,
 	THINKING_LENGTH_STOP_REASON,
 	validateStructuredAnswer,
-} from "../../session-control/chat-loop-messages.js";
+} from "../../session-control/chat-loop/messages.js";
+import type { ChatLoop } from "../../session-control/chat-loop.js";
 import { sealCompletion } from "../../tools/finish.js";
 import { openSteerChannel } from "../headless-steer.js";
 import { EXPLORATION_STALLED_EXIT_CODE } from "../lib/exit-codes.js";
