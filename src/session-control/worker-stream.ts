@@ -243,7 +243,7 @@ function runtimeIdentity(payload: DispatchStartedPayload): WorkerRunRuntime {
 }
 
 /** Short route label for an attempt line: the model that ran it, or the peer that did. */
-export function workerTargetLabel(runtime: WorkerRunRuntime): string {
+export function workerConnectionLabel(runtime: WorkerRunRuntime): string {
 	if (runtime.kind === "acp") return runtime.peerId ?? "acp";
 	if (runtime.connectionId !== undefined && runtime.wireModelId !== undefined) {
 		return `${runtime.connectionId}/${runtime.wireModelId}`;
@@ -386,7 +386,7 @@ export function createWorkerStream(options: WorkerStreamOptions = {}): WorkerStr
 				delete existing.result;
 				existing.attempts.push({
 					runId,
-					targetLabel: workerTargetLabel(runtime),
+					targetLabel: workerConnectionLabel(runtime),
 					...(payload.routeMove !== undefined ? { moveReason: payload.routeMove.reason } : {}),
 				});
 				assignmentByRun.set(runId, assignmentId);
@@ -417,7 +417,7 @@ export function createWorkerStream(options: WorkerStreamOptions = {}): WorkerStr
 				...(payload.budget === undefined
 					? {}
 					: { toolCallLimit: payload.budget.effective.ceiling ?? payload.budget.effective.toolCalls }),
-				attempts: [{ runId, targetLabel: workerTargetLabel(runtime) }],
+				attempts: [{ runId, targetLabel: workerConnectionLabel(runtime) }],
 				pending: true,
 				...(payload.council !== undefined ? { council: { ...payload.council } } : {}),
 				...(payload.parentToolCallId !== undefined ? { parentToolCallId: payload.parentToolCallId } : {}),

@@ -224,6 +224,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		budget: budgetEnvelope,
 		runId: envelope.id,
 		req,
+		ledgerSeat: delegation.ledgerSeat,
 		abort: acp.abort,
 		kill: acp.kill,
 		...(acp.steer !== undefined ? { steer: steerAcp(acp.steer) } : {}),

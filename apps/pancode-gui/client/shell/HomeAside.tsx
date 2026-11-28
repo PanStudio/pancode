@@ -7,7 +7,7 @@ import type { Workspace } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { Icon } from "../design/icons.js";
 import { StatusMark } from "../design/status.js";
-import { useSetupStatus } from "../pages/target-onboarding.js";
+import { useSetupStatus } from "../pages/connection-onboarding.js";
 import { setAsideExpanded, useAsideExpanded } from "./aside-state.js";
 import { useSessionOverview } from "./sessions.js";
 import { useShell } from "./shell-context.js";

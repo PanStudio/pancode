@@ -6,6 +6,7 @@ import { DEFAULT_CANCEL_GRACE_MS } from "../../acp/adapter.js";
 import { DEFAULT_TERMINATION_GRACE_MS, DEFAULT_TERMINATION_WAIT_MS } from "../../acp/transport.js";
 import { asAssignmentId } from "./assignment.js";
 import { cancelStoredAssignment, getStoredAssignment, subscribeStoredAssignments } from "./assignment-store.js";
+import { suppressRetrySeat } from "./attempt-ledger.js";
 import {
 	getDetachedBatch,
 	listDetachedBatches,
@@ -214,6 +215,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				clearTimeout(retry.timer);
 				retry.settleCanceled();
 				rt.retry.retryQueue.delete(finishedRunId);
+				suppressRetrySeat(retry.ledgerSeat, "canceled", `scheduled retry ${retry.attempt} cancelled by the operator`);
 				if (retry.rootRunId === rootRunId) {
 					rt.runs.settleAssignmentDurably(asAssignmentId(rootRunId), retry.terminalCandidate, "canceled");
 				}

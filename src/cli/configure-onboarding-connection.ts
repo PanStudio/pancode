@@ -10,6 +10,19 @@ import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { greetLmStudio } from "../domains/providers/runtimes/common/lmstudio-http.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
+import {
+	connectionUrlProblem,
+	deriveConnectionId,
+	isUntrustedCertificate,
+	normalizeUrl,
+	offeredUrlFor,
+	PROTOCOL_COMPAT_RUNTIME_IDS,
+	plainConnectionProblem,
+	probeReadings,
+	requiredUrlGuidance,
+	runtimeProbe,
+	runtimesForCategory,
+} from "./configure-connection.js";
 import { commitImport, describeImport, importChangesNothing, prepareImport } from "./configure-import.js";
 import type { ConfigureCategory } from "./configure-layout.js";
 import { CONFIGURE_CATEGORY_CHOICES } from "./configure-layout.js";
@@ -29,19 +42,6 @@ import {
 	supportFor,
 	type Wizard,
 } from "./configure-onboarding-state.js";
-import {
-	deriveTargetId,
-	isUntrustedCertificate,
-	normalizeUrl,
-	offeredUrlFor,
-	PROTOCOL_COMPAT_RUNTIME_IDS,
-	plainConnectionProblem,
-	probeReadings,
-	requiredUrlGuidance,
-	runtimeProbe,
-	runtimesForCategory,
-	targetUrlProblem,
-} from "./configure-target.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { shortenPath } from "./install-presenter.js";
 import { inferKeyProvider } from "./key-prefix.js";
@@ -153,7 +153,7 @@ export const HAVE_STEP: Step = {
 			const runtime = registry.get("openai-compat") ?? undefined;
 			if (runtime && answers.runtime === undefined) {
 				answers.runtime = runtime;
-				answers.targetId = deriveTargetId(runtime.id, readSettings().connections);
+				answers.targetId = deriveConnectionId(runtime.id, readSettings().connections);
 			}
 		}
 		wizard.answer("You have", choices.find((choice) => choice.value === result.value)?.label ?? result.value);
@@ -222,7 +222,7 @@ export const KEY_STEP: Step = {
 		}
 		answers.runtime = runtime;
 		answers.keyProvider = runtime?.id;
-		answers.targetId = runtime ? deriveTargetId(runtime.id, readSettings().connections) : undefined;
+		answers.targetId = runtime ? deriveConnectionId(runtime.id, readSettings().connections) : undefined;
 		if (runtime) wizard.answer("Provider", `${runtime.displayName}  ${chalk.dim("(from the key)")}`);
 		return "next";
 	},
@@ -378,7 +378,7 @@ export const RUNTIME_STEP: Step = {
 		if (!runtime) return "back";
 		if (answers.runtime?.id !== runtime.id) {
 			answers.targetId =
-				answers.mode === "edit" ? answers.existing?.id : deriveTargetId(runtime.id, readSettings().connections);
+				answers.mode === "edit" ? answers.existing?.id : deriveConnectionId(runtime.id, readSettings().connections);
 			answers.url = undefined;
 			answers.detected = undefined;
 			// A key pasted on the first-run key screen belongs to whichever provider is picked for it.
@@ -396,7 +396,7 @@ export const RUNTIME_STEP: Step = {
 			answers.inventoryKey = undefined;
 		}
 		answers.runtime = runtime;
-		answers.targetId ??= deriveTargetId(runtime.id, readSettings().connections);
+		answers.targetId ??= deriveConnectionId(runtime.id, readSettings().connections);
 		wizard.answer("Provider", `${runtime.displayName}  ${chalk.dim(`(${runtime.id})`)}`);
 		return "next";
 	},
@@ -519,7 +519,7 @@ export const URL_STEP: Step = {
 							? required
 								? `the ${required.label} is required`
 								: "a URL is required for this runtime"
-							: targetUrlProblem(value),
+							: connectionUrlProblem(value),
 					input: wizard.input,
 					output: wizard.output,
 				});

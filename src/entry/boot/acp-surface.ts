@@ -9,6 +9,7 @@ import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { routingChangeNotices } from "../../core/session-routing.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
+import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
@@ -117,6 +118,9 @@ export async function runAcpSurface(
 	// ACP is operatorless too: bound a runaway turn with the shared
 	// interrupt->stop subscriber, the same way the headless path does.
 	const unsubscribeAcpLoopGuardStop = subscribeLoopGuardStop(bus, chat);
+	const unsubscribeAcpLedgerWake = onHostLedgerAppend((ledger, seq) => {
+		bus.emit("ledger.appended", { ledger, seq });
+	});
 	const unsubscribeAcpRoutingNotices = bus.subscribe("config.next_turn_scheduled", (payload) => {
 		const evt = payload as { diff?: { nextTurn?: string[] }; settings?: Readonly<PancodeSettings> } | null | undefined;
 		if (!evt?.settings || !Array.isArray(evt.diff?.nextTurn)) return;
@@ -412,6 +416,7 @@ export async function runAcpSurface(
 			collectives: {
 				service: createCollectivesViewService({
 					hub: bus,
+					liveSource: (id) => heldLedger(id)?.source,
 				}),
 				resolveScope: (sessionId, reader) => resolveSessionCollectivesScope(pancodeStateDir(), sessionId, reader),
 			},
@@ -518,5 +523,6 @@ export async function runAcpSurface(
 		acpWorkerRuns.dispose();
 		unsubscribeAcpRoutingNotices();
 		unsubscribeAcpLoopGuardStop();
+		unsubscribeAcpLedgerWake();
 	}
 }

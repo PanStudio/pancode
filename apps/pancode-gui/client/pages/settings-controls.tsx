@@ -7,10 +7,11 @@ import { routes } from "../../contracts/runtime-routes.js";
 import type { SettingControl, SettingsControls, SettingWritten } from "../../contracts/settings-controls.js";
 import { STRUCTURED_SETTINGS } from "../../contracts/structured-settings.js";
 import { ApiProblem, type Client, emptyInput } from "../api/client.js";
-import { targetsOperationResult, targetsQuery, useOperation } from "../api/queries.js";
+import { connectionsOperationResult, connectionsQuery, useOperation } from "../api/queries.js";
 import { Switch } from "../design/Switch.js";
 import { settingsDestination } from "../shell/shell-model.js";
 import { liveSearchWith, useSearchDraft } from "../shell/use-search-draft.js";
+import { ConnectionSetup } from "./connection-onboarding.js";
 import { modelCatalogView } from "./model-catalog-model.js";
 import { MODEL_TARGET_PATHS } from "./model-picker-model.js";
 import { ModelSelect } from "./model-select.js";
@@ -36,7 +37,6 @@ import {
 	writtenSentences,
 } from "./settings-control-model.js";
 import { useSettingsDrafts } from "./settings-drafts.js";
-import { ConnectionSetup } from "./target-onboarding.js";
 import "./settings-controls.css";
 import { useRevealCurrent } from "../interaction/use-reveal-current.js";
 
@@ -536,7 +536,7 @@ export function SettingsControlsView({
 	const sectionBar = useRevealCurrent<HTMLElement>(showDrafts ? "unsaved" : active);
 	const modelsVisible = editorControls.some((control) => MODEL_TARGET_PATHS[control.path]);
 	const inventory = useQuery({
-		...targetsQuery(client, workspaceId),
+		...connectionsQuery(client, workspaceId),
 		enabled: modelsVisible,
 	});
 	const [check, setCheck] = useState<{ operationId: string; targetId: string } | null>(null);
@@ -549,8 +549,8 @@ export function SettingsControlsView({
 		onSuccess: (value, targetId) => setCheck({ operationId: value.operationId, targetId }),
 	});
 	useEffect(() => {
-		const updated = targetsOperationResult(checkOperation.data);
-		if (updated) queries.setQueryData(targetsQuery(client, workspaceId).queryKey, updated);
+		const updated = connectionsOperationResult(checkOperation.data);
+		if (updated) queries.setQueryData(connectionsQuery(client, workspaceId).queryKey, updated);
 	}, [checkOperation.data, client, queries, workspaceId]);
 	const catalogFor = (control: SettingControl): ModelCatalog | undefined => {
 		const targetPath = MODEL_TARGET_PATHS[control.path];

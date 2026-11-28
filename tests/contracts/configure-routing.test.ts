@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { parse, stringify } from "yaml";
-import { assignTarget } from "../../src/cli/configure-routing.js";
+import { assignConnection } from "../../src/cli/configure-routing.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
@@ -75,11 +75,11 @@ for (const role of ["chat", "fleet", "memory"] as const) {
 			const saved = parse(readFileSync(file, "utf8"));
 			return role === "chat" ? saved.chat : role === "fleet" ? saved.fleet.default : saved.context.memory;
 		};
-		await assignTarget(io, role);
+		await assignConnection(io, role);
 		assert.equal(route().connection, "chosen");
 		assert.equal(route().model, "chosen-other");
 		inherit = true;
-		await assignTarget(io, role);
+		await assignConnection(io, role);
 		assert.equal(route().model, null, "inheritance must remain null in the saved document");
 		updateSettings((settings) => {
 			const target = settings.connections.find((target) => target.id === "chosen");
@@ -103,7 +103,7 @@ test("memory offers the chat route even when no eligible connections exist", asy
 	const home = await isolatePancodeEnv("pancode-configure-rules-");
 	t.after(() => home.restore());
 	registerBuiltinRuntimes(getRuntimeRegistry());
-	await assignTarget(
+	await assignConnection(
 		{
 			rl: {
 				async choose(label, choices) {
@@ -139,7 +139,7 @@ test("an unavailable inventory without a configured default cannot invent a rout
 	const before = readFileSync(file, "utf8");
 	let prompts = 0;
 	let warning = "";
-	await assignTarget(
+	await assignConnection(
 		{
 			rl: {
 				async choose(label, choices) {
@@ -177,7 +177,7 @@ test("fleet routing to a connection on an unregistered runtime warns and saves n
 	);
 	const before = readFileSync(file, "utf8");
 	let warning = "";
-	await assignTarget(
+	await assignConnection(
 		{
 			rl: {
 				async choose(_label, choices) {

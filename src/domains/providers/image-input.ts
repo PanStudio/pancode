@@ -11,7 +11,6 @@ export function acceptsImageInput(input: {
 	if (
 		input.runtimeId === "claude-code" ||
 		input.runtimeId === "claude-sdk" ||
-		input.runtimeId === "antigravity-code" ||
 		input.runtimeId === "codex-cli" ||
 		input.runtimeId === "pi-cli" ||
 		input.runtimeId === "opencode-cli"

@@ -1465,8 +1465,8 @@ function movableLadder(retries: { enabled: boolean; maxRetries: number }) {
 	} as unknown as AgentRuntime;
 	const state = createTurnState();
 	const statuses: RetryStatusPayload[] = [];
-	const from = { targetId: "a", modelId: "first" };
-	const to = { targetId: "a", modelId: "second" };
+	const from = { connectionId: "a", modelId: "first" };
+	const to = { connectionId: "a", modelId: "second" };
 	let applied = 0;
 	const recovery = createTurnRecovery({
 		state,

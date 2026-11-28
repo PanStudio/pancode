@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Client } from "../api/client.js";
 import { settingsDestination } from "../shell/shell-model.js";
+import { setupLink } from "./connection-onboarding.js";
 import type { SettingsScopeId } from "./settings-control-model.js";
 import { SettingsControlsView } from "./settings-controls.js";
-import { setupLink } from "./target-onboarding.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 import "./general.css";
 

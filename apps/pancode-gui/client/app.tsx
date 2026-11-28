@@ -24,7 +24,7 @@ import { appCommands, liveStopTarget, type PaletteTask } from "./interaction/com
 import { focusComposerSoon } from "./interaction/focus-return.js";
 import { HelpFrame, PaletteFrame, preloadDialogs } from "./interaction/LazyDialogs.js";
 import { useLayersActive, useShortcut } from "./interaction/use-shortcut.js";
-import { useSetupStatus } from "./pages/target-onboarding.js";
+import { useSetupStatus } from "./pages/connection-onboarding.js";
 import { onReportRequest, type ReportRequest } from "./report/report-events.js";
 import { offerNotice } from "./report/report-model.js";
 import { ASIDE_DOCK_QUERY, toggleAside, useAsideExpanded } from "./shell/aside-state.js";

@@ -30,7 +30,7 @@ import { reconcileFirstSession, useFirstSession } from "./use-first-session.js";
 import "../chat/composer-box.css";
 import "./home.css";
 import { metaQuery, workspacesQuery } from "../api/queries.js";
-import { setupLink, useSetupStatus } from "./target-onboarding.js";
+import { setupLink, useSetupStatus } from "./connection-onboarding.js";
 
 const TASK_STARTERS = [
 	{

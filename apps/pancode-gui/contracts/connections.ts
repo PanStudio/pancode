@@ -3,9 +3,9 @@
 import { Type } from "typebox";
 import { AcpTarget } from "./wire.js";
 
-export { AcpTargetProbe as TargetProbe } from "./wire.js";
+export { AcpTargetProbe as ConnectionProbe } from "./wire.js";
 
-export const SessionTargets = Type.Object(
+export const SessionConnections = Type.Object(
 	{
 		connections: Type.Array(Type.Pick(AcpTarget, ["id", "runtime", "models", "thinkingLevels", "isOrchestrator"]), {
 			maxItems: 64,

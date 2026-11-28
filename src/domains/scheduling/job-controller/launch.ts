@@ -14,9 +14,12 @@ import {
 	type LiveExecution,
 	POLL_MS,
 } from "./runtime.js";
-import { settle } from "./settle.js";
+import { type SettleRuntime, settle } from "./settle.js";
 
-export function launch(rt: JobRuntime, id: string, kind: LiveExecution["kind"]): void {
+export type LaunchRuntime = SettleRuntime &
+	Pick<JobRuntime, "records" | "owned" | "live" | "canStart" | "startExecution">;
+
+export function launch(rt: LaunchRuntime, id: string, kind: LiveExecution["kind"]): void {
 	const {
 		current,
 		records,
@@ -129,7 +132,7 @@ export function launch(rt: JobRuntime, id: string, kind: LiveExecution["kind"]):
 	})();
 }
 
-export function tick(rt: JobRuntime): void {
+export function tick(rt: LaunchRuntime & Pick<JobRuntime, "closed" | "pumping" | "pauseForNavigation">): void {
 	const {
 		records,
 		owned,

@@ -29,6 +29,7 @@ import {
 	CollectivesUpdateNotification,
 } from "../../contracts/collectives.js";
 import { Id } from "../../contracts/common.js";
+import { ConnectionProbe, SessionConnections } from "../../contracts/connections.js";
 import { WireContextLedger } from "../../contracts/context-ledger.js";
 import { ContextOperationStatus } from "../../contracts/context-work.js";
 import {
@@ -80,7 +81,6 @@ import {
 	type SteerRequest,
 	SteerResult,
 } from "../../contracts/steering.js";
-import { SessionTargets, TargetProbe } from "../../contracts/targets.js";
 import { TelemetryQuota, TelemetryUpdate } from "../../contracts/telemetry.js";
 import { isTranscriptNoticeKey, TRANSCRIPT_NOTICE_KIND } from "../../contracts/transcript-notice.js";
 import { SessionUsage } from "../../contracts/usage.js";
@@ -1316,18 +1316,18 @@ export class Supervisor {
 		const raw = Value.Clean(AcpTargetList, await client.request(ACP_TARGETS_LIST_METHOD, {}));
 		if (!Value.Check(AcpTargetList, raw))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
-		const projected = Value.Clean(SessionTargets, {
+		const projected = Value.Clean(SessionConnections, {
 			connections: raw.connections,
 			truncated: record(raw._meta)[ACP_TRUNCATED_META_KEY] === true,
 		});
-		if (!Value.Check(SessionTargets, projected))
+		if (!Value.Check(SessionConnections, projected))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
 		return projected;
 	}
 	probe(id: string, targetId: string) {
 		if (!this.active(id).client.capabilities.connections?.probe)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
-		return this.projected(id, ACP_TARGETS_PROBE_METHOD, { connectionId: targetId }, TargetProbe);
+		return this.projected(id, ACP_TARGETS_PROBE_METHOD, { connectionId: targetId }, ConnectionProbe);
 	}
 	async autonomy(id: string, level?: Static<typeof AutonomyLevel>) {
 		const autonomy = await this.active(id).client.autonomy(id, level);

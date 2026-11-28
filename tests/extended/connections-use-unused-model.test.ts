@@ -4,7 +4,7 @@ import { deepStrictEqual, match, strictEqual, throws } from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
-import { runTargetsCommand } from "../../src/cli/targets.js";
+import { runConnectionsCommand } from "../../src/cli/connections.js";
 import { ConnectionUseRefusal, updateSettings, useConnectionInSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
@@ -59,7 +59,7 @@ it("exits 2 from the CLI, names the flag that sets chat, and writes nothing", as
 	}) as typeof process.stderr.write;
 	let code: number;
 	try {
-		code = await runTargetsCommand([
+		code = await runConnectionsCommand([
 			"use",
 			"blade",
 			"--model",
@@ -100,7 +100,7 @@ it("lists an agent binding kept only in trusted project-local settings", async (
 	}) as typeof process.stdout.write;
 	try {
 		// The bindings listing writes synchronously, so stdout is restored before the await.
-		pending = runTargetsCommand(["profile", "bindings", "--json"]);
+		pending = runConnectionsCommand(["profile", "bindings", "--json"]);
 	} finally {
 		process.stdout.write = original;
 		process.chdir(cwd);
@@ -120,7 +120,7 @@ async function stdoutOf(args: string[]): Promise<{ code: number; output: string 
 		return true;
 	}) as typeof process.stdout.write;
 	try {
-		const code = await runTargetsCommand(args);
+		const code = await runConnectionsCommand(args);
 		return { code, output: written.join("") };
 	} finally {
 		process.stdout.write = original;

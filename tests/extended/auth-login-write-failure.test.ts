@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { readApiKey, runAuthCommand } from "../../src/cli/auth.js";
-import { runTargetRemove } from "../../src/cli/configure-target-setup.js";
-import { listLogoutChoices } from "../../src/cli/provider-target.js";
+import { runConnectionRemove } from "../../src/cli/configure-connection-setup.js";
+import { listLogoutChoices } from "../../src/cli/provider-connection.js";
 import { credentialFileProtection } from "../../src/cli/shared.js";
 
 const LOGOUT_SETTINGS = [
@@ -366,7 +366,7 @@ describe("contracts/auth logout of a key stored for the desktop app", () => {
 	});
 });
 
-describe("contracts/targets remove and the removed target's stored key", () => {
+describe("contracts/connections remove and the removed target's stored key", () => {
 	it("drops the key the target owned and keeps the runtime's key, saying which", async () => {
 		const scratch = await isolatePancodeEnv("pancode-target-remove-key-");
 		try {
@@ -406,14 +406,14 @@ describe("contracts/targets remove and the removed target's stored key", () => {
 				].join("\n"),
 				{ encoding: "utf8", mode: 0o600 },
 			);
-			const own = await captureCli(() => runTargetRemove("openai"));
+			const own = await captureCli(() => runConnectionRemove("openai"));
 			strictEqual(own.code, 0, own.stderr);
 			ok(own.stdout.includes("removed its stored key target:openai"), own.stdout);
 			let left = readFileSync(credentials, "utf8");
 			ok(!left.includes("target:openai"), left);
 			ok(/^\s+openai:/mu.test(left), left);
 
-			const shared = await captureCli(() => runTargetRemove("mirror"));
+			const shared = await captureCli(() => runConnectionRemove("mirror"));
 			strictEqual(shared.code, 0, shared.stderr);
 			ok(shared.stdout.includes("kept the stored key openai"), shared.stdout);
 			left = readFileSync(credentials, "utf8");
@@ -452,7 +452,7 @@ describe("contracts/targets remove and the removed target's stored key", () => {
 				["version: 2", "entries:", "  target:work:", "    type: api_key", `    key: "${STORED_KEY}"`, ""].join("\n"),
 				{ encoding: "utf8", mode: 0o600 },
 			);
-			const removed = await captureCli(() => runTargetRemove("work-a"));
+			const removed = await captureCli(() => runConnectionRemove("work-a"));
 			strictEqual(removed.code, 0, removed.stderr);
 			ok(removed.stdout.includes("kept the stored key target:work: work-b still uses it"), removed.stdout);
 			ok(readFileSync(credentials, "utf8").includes("target:work"));
@@ -500,12 +500,12 @@ describe("contracts/targets remove and the removed target's stored key", () => {
 				].join("\n"),
 				{ encoding: "utf8", mode: 0o600 },
 			);
-			const first = await captureCli(() => runTargetRemove("desk-a"));
+			const first = await captureCli(() => runConnectionRemove("desk-a"));
 			strictEqual(first.code, 0, first.stderr);
 			ok(first.stdout.includes("kept the stored key env:WORK_OPENAI_KEY: desk-b still uses it"), first.stdout);
 			ok(readFileSync(credentials, "utf8").includes("env:WORK_OPENAI_KEY"));
 
-			const last = await captureCli(() => runTargetRemove("desk-b"));
+			const last = await captureCli(() => runConnectionRemove("desk-b"));
 			strictEqual(last.code, 0, last.stderr);
 			ok(last.stdout.includes("removed its stored key env:WORK_OPENAI_KEY"), last.stdout);
 			const left = readFileSync(credentials, "utf8");

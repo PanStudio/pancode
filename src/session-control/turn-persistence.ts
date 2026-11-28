@@ -51,7 +51,7 @@ import type { HostInserts } from "./host-inserts.js";
 import { retireActiveUserContextForNextOperator } from "./session-replay-messages.js";
 import type { QueuedMessageKind } from "./turn-queues.js";
 import type { RetryStatusPayload } from "./turn-recovery.js";
-import type { AgentRuntime, ChatLoopTarget, TurnPersistenceState } from "./turn-state.js";
+import type { AgentRuntime, ChatLoopConnection, TurnPersistenceState } from "./turn-state.js";
 
 interface TurnPersistenceDeps {
 	/** Runs before any turn is written, so a ledger fact can precede the text it describes. */
@@ -138,7 +138,7 @@ export interface TurnPersistence {
 	appendBudgetBlock(block: BudgetBlockData): void;
 	appendInRunContinuation(): void;
 	appendRetryStatus(status: RetryStatusPayload): void;
-	appendModelChangeEntry(target: ChatLoopTarget): void;
+	appendModelChangeEntry(target: ChatLoopConnection): void;
 	/** `effectiveLevel` is the level the route clamps `thinkingLevel` to; a session's first row records it (bt-37). */
 	appendThinkingLevelChangeEntry(thinkingLevel: string, effectiveEffort?: string, effectiveLevel?: string): void;
 }
