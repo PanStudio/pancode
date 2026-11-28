@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
 
@@ -11,13 +12,41 @@ interface BashShellHost {
 	platform: NodeJS.Platform;
 	env: NodeJS.ProcessEnv;
 	isFile(file: string): boolean;
+	gitShellPath?: (gitExe: string) => string | null;
 }
 
 const LIVE_HOST: BashShellHost = {
 	platform: process.platform,
 	env: process.env,
 	isFile: (file) => statSync(file, { throwIfNoEntry: false })?.isFile() === true,
+	gitShellPath: (gitExe) => {
+		const result = spawnSync(gitExe, ["var", "GIT_SHELL_PATH"], {
+			encoding: "utf-8",
+			timeout: 5_000,
+			windowsHide: true,
+		});
+		return result.status === 0 ? result.stdout.trim() : null;
+	},
 };
+
+const GIT_FOR_WINDOWS_SHELL_SUFFIX = path.win32.join("usr", "bin", "sh.exe");
+
+/** Ask `git.exe` on PATH for its Git for Windows installation root via `git var GIT_SHELL_PATH`. */
+function findGitBashFromGitOnPath(pathDirs: readonly string[], host: BashShellHost): string | undefined {
+	if (host.gitShellPath === undefined) return undefined;
+	const win = path.win32;
+	const gitExe = pathDirs.map((dir) => win.join(dir, "git.exe")).find((file) => host.isFile(file));
+	if (gitExe === undefined) return undefined;
+	const raw = host.gitShellPath(gitExe);
+	if (!raw) return undefined;
+	const gitShell = win.normalize(raw);
+	if (!gitShell.toLowerCase().endsWith(`\\${GIT_FOR_WINDOWS_SHELL_SUFFIX}`)) return undefined;
+	const root = gitShell.slice(0, -GIT_FOR_WINDOWS_SHELL_SUFFIX.length);
+	const launcher = win.join(root, "bin", "bash.exe");
+	if (host.isFile(launcher)) return launcher;
+	const direct = win.join(root, "usr", "bin", "bash.exe");
+	return host.isFile(direct) ? direct : undefined;
+}
 
 /** Windows env names are case-insensitive, and an injected env is a plain object. */
 function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
@@ -48,10 +77,14 @@ export function resolveBashShell(host: BashShellHost = LIVE_HOST): string | null
 		const normalized = win.normalize(file).toLowerCase();
 		return wslLauncherDirs.some((dir) => normalized.startsWith(dir)) || normalized.includes("\\microsoft\\windowsapps\\");
 	};
+	const pathDirs: string[] = [];
 	const candidates: string[] = [];
 	for (const entry of (envValue(host.env, "PATH") ?? "").split(";")) {
 		const dir = entry.trim().replace(/^"(.*)"$/u, "$1");
-		if (dir.length > 0 && win.isAbsolute(dir)) candidates.push(win.join(dir, "bash.exe"));
+		if (dir.length > 0 && win.isAbsolute(dir)) {
+			pathDirs.push(dir);
+			candidates.push(win.join(dir, "bash.exe"));
+		}
 	}
 	for (const root of ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"].map((name) => envValue(host.env, name))) {
 		if (root !== undefined) candidates.push(win.join(root, "Git", "bin", "bash.exe"));
@@ -59,7 +92,8 @@ export function resolveBashShell(host: BashShellHost = LIVE_HOST): string | null
 	const localAppData = envValue(host.env, "LOCALAPPDATA");
 	if (localAppData !== undefined) candidates.push(win.join(localAppData, "Programs", "Git", "bin", "bash.exe"));
 	candidates.push("C:\\Program Files\\Git\\bin\\bash.exe");
-	const found = candidates.find((file) => !isWslLauncher(file) && host.isFile(file));
+	const found =
+		candidates.find((file) => !isWslLauncher(file) && host.isFile(file)) ?? findGitBashFromGitOnPath(pathDirs, host);
 	if (found === undefined) return null;
 	const dir = win.dirname(found);
 	if (win.basename(dir).toLowerCase() !== "bin" || win.basename(win.dirname(dir)).toLowerCase() === "usr") return found;

@@ -15,6 +15,7 @@ import {
 	resolveShutdownHookBudgetMs,
 	ShutdownBudgetExceeded,
 	TerminationCoordinator,
+	terminationSignals,
 } from "../../src/core/termination.js";
 import { MemoryManifest } from "../../src/domains/memory/index.js";
 import { checkDomainContractAccess, checkRecipeIdBranches } from "../boundaries/check-boundaries.js";
@@ -407,4 +408,10 @@ test("shutdown flushes piped stdout before process.exit and tolerates stalled or
 	});
 	await flushStdout(broken, 50);
 	await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("terminationSignals includes SIGBREAK on Windows only", () => {
+	deepStrictEqual(terminationSignals("win32"), ["SIGTERM", "SIGHUP", "SIGBREAK"]);
+	deepStrictEqual(terminationSignals("linux"), ["SIGTERM", "SIGHUP"]);
+	deepStrictEqual(terminationSignals("darwin"), ["SIGTERM", "SIGHUP"]);
 });

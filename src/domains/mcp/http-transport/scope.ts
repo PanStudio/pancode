@@ -14,6 +14,8 @@ export const DEFAULT_RETRY_DELAYS_MS = [200, 400, 800, 1600] as const;
 export const MAX_REDIRECTS = 5;
 /** Bytes of a non-JSON error body an answer quotes. */
 export const ERROR_BODY_BYTES = 512;
+/** Bytes of an error status body read while looking for a JSON-RPC error; the rest is never read. */
+export const ERROR_BODY_READ_BYTES = 64 * 1024;
 export const ACCEPT = "application/json, text/event-stream";
 /** A connection failure before any byte reached the server; the message was not delivered and may be sent again. */
 export const UNREACHED = new Set([
@@ -81,23 +83,24 @@ export function fetchFailure(error: unknown): { code: string; message: string } 
 	return { code, message: errorText(cause) };
 }
 
-/** Read a body up to `cap` bytes; null when it is longer. */
-export async function readBounded(response: Response, cap: number): Promise<Buffer | null> {
-	if (response.body === null) return Buffer.alloc(0);
+/** Read a body up to `cap` bytes; a longer one is cancelled after its first `cap` bytes. */
+export async function readBounded(response: Response, cap: number): Promise<{ bytes: Buffer; whole: boolean }> {
+	if (response.body === null) return { bytes: Buffer.alloc(0), whole: true };
 	const reader = response.body.getReader();
 	const chunks: Buffer[] = [];
 	let total = 0;
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		total += value.byteLength;
-		if (total > cap) {
+		if (total + value.byteLength > cap) {
+			chunks.push(Buffer.from(value.subarray(0, cap - total)));
 			await reader.cancel().catch(() => {});
-			return null;
+			return { bytes: Buffer.concat(chunks), whole: false };
 		}
+		total += value.byteLength;
 		chunks.push(Buffer.from(value));
 	}
-	return Buffer.concat(chunks);
+	return { bytes: Buffer.concat(chunks), whole: true };
 }
 
 /**
@@ -107,7 +110,8 @@ export async function readBounded(response: Response, cap: number): Promise<Buff
  * and `retry` fields are ignored, since no stream is resumed.
  */
 export function createSseParser(cap: number): { push(chunk: Uint8Array): Buffer[] | "oversized" } {
-	let carry = Buffer.alloc(0);
+	let carry: Buffer[] = [];
+	let carryBytes = 0;
 	let data: Buffer[] = [];
 	let dataBytes = 0;
 	let eventType = "";
@@ -142,22 +146,32 @@ export function createSseParser(cap: number): { push(chunk: Uint8Array): Buffer[
 	return {
 		push(chunk) {
 			const out: Buffer[] = [];
-			let buffer = carry.length === 0 ? Buffer.from(chunk) : Buffer.concat([carry, chunk]);
-			if (skipLf && buffer[0] === 0x0a) buffer = buffer.subarray(1);
-			skipLf = false;
+			const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
 			let start = 0;
-			for (let index = 0; index < buffer.length; index++) {
-				const byte = buffer[index];
+			if (skipLf && bytes.length > 0) {
+				if (bytes[0] === 0x0a) start = 1;
+				skipLf = false;
+			}
+			// Only the new bytes are scanned; an unfinished line is joined once, when it ends.
+			for (let index = start; index < bytes.length; index++) {
+				const byte = bytes[index];
 				if (byte !== 0x0a && byte !== 0x0d) continue;
-				if (!line(buffer.subarray(start, index), out)) return "oversized";
+				const tail = bytes.subarray(start, index);
+				const whole = carry.length === 0 ? tail : Buffer.concat([...carry, tail]);
+				carry = [];
+				carryBytes = 0;
+				if (!line(whole, out)) return "oversized";
 				if (byte === 0x0d) {
-					if (index + 1 === buffer.length) skipLf = true;
-					else if (buffer[index + 1] === 0x0a) index++;
+					if (index + 1 === bytes.length) skipLf = true;
+					else if (bytes[index + 1] === 0x0a) index++;
 				}
 				start = index + 1;
 			}
-			carry = Buffer.from(buffer.subarray(start));
-			if (carry.length > cap + 16) return "oversized";
+			if (start < bytes.length) {
+				carry.push(Buffer.from(bytes.subarray(start)));
+				carryBytes += bytes.length - start;
+			}
+			if (carryBytes > cap + 16) return "oversized";
 			return out;
 		},
 	};

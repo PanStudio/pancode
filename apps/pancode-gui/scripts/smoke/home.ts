@@ -256,8 +256,8 @@ export async function homeSteps(run: SmokeRun) {
 		};
 		await openInspectors("evidence-detail");
 		await page.keyboard.press("Control+/");
-		await page.getByRole("heading", { name: "Shortcuts & help", exact: true }).waitFor();
-		await page.getByRole("searchbox", { name: "Search shortcuts and help", exact: true }).waitFor();
+		await page.getByRole("heading", { name: "Help and shortcuts", exact: true }).waitFor();
+		await page.getByRole("searchbox", { name: "Search help and shortcuts", exact: true }).waitFor();
 		assert.equal(await page.getByRole("link", { name: "Open public documentation ↗", exact: true }).count(), 0);
 		await page.getByRole("tab", { name: "Documentation", exact: true }).click();
 		const publicHelp = page.getByRole("link", { name: "Open public documentation ↗", exact: true });

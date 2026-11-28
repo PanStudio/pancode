@@ -54,6 +54,8 @@ export interface BootOptions {
 	apiKey?: string;
 	noContextFiles?: boolean;
 	noSkills?: boolean;
+	/** Global `--no-mcp`: no MCP server starts, no MCP capability is offered, and dispatched workers get none. */
+	noMcp?: boolean;
 	skillPaths?: ReadonlyArray<string>;
 	/** Internal Stage 0 terminal owner; never supplied by ACP/headless callers. */
 	terminalLease?: TerminalLease;

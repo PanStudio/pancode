@@ -3,13 +3,15 @@
 /**
  * cwd-fallback overlay.
  *
- * Two-choice overlay shown after `session.resume(...)` when the recorded
- * cwd no longer exists on disk (see src/domains/session/cwd-fallback.ts).
- * Continue uses the terminal's current cwd; Cancel returns the user to
- * whatever session was current before the resume and closes the overlay.
+ * Choice overlay shown after `session.resume(...)` when the recorded cwd no
+ * longer exists on disk (see src/domains/session/cwd-fallback.ts). Continue
+ * uses the terminal's current cwd without modifying the session; Fork copies
+ * the session into a new session whose recorded cwd is this terminal's cwd;
+ * Cancel returns the user to whatever session was current before the resume
+ * and closes the overlay.
  *
  * The facts lead: what the session recorded, why it cannot be used, and
- * where this terminal is. The two choices follow, each with its consequence.
+ * where this terminal is. The choices follow, each with its consequence.
  */
 
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
@@ -30,11 +32,16 @@ export interface OpenCwdFallbackOverlayDeps {
 	/** Invoked when the user picks Continue. */
 	onContinue: () => void;
 	/**
+	 * Invoked when the user picks Fork here. Omitted when the session has no
+	 * committed turn to fork from.
+	 */
+	onFork?: () => void;
+	/**
 	 * Invoked when the user picks Cancel or presses Esc. The caller should
 	 * restore the prior session (if any) or re-open the /resume overlay.
 	 */
 	onCancel: () => void;
-	/** Close the overlay. Always fires before onContinue/onCancel returns. */
+	/** Close the overlay. Always fires before onContinue/onFork/onCancel returns. */
 	onClose: () => void;
 }
 
@@ -50,8 +57,17 @@ export function openCwdFallbackOverlay(tui: TUI, deps: OpenCwdFallbackOverlayDep
 			{
 				value: "continue",
 				label: "Continue here",
-				description: "resume the session in this terminal's directory",
+				description: "resume the session in this terminal's directory; asks again next time",
 			},
+			...(deps.onFork
+				? [
+						{
+							value: "fork",
+							label: "Fork here",
+							description: "copy into a new session in this terminal's directory; original stays unchanged",
+						},
+					]
+				: []),
 			{ value: "cancel", label: "Cancel", description: "return to the session picker" },
 		],
 		lead: (width) => {
@@ -70,6 +86,7 @@ export function openCwdFallbackOverlay(tui: TUI, deps: OpenCwdFallbackOverlayDep
 		},
 		onSelect: (item) => {
 			if (item.value === "continue") deps.onContinue();
+			else if (item.value === "fork") deps.onFork?.();
 			else deps.onCancel();
 			deps.onClose();
 		},

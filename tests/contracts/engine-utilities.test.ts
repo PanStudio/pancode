@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, notStrictEqual, strictEqual } from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { copyToSystemClipboard } from "../../src/engine/clipboard.js";
 import {
 	BRANCH_SUMMARY_PREFIX,
 	BRANCH_SUMMARY_SUFFIX,
@@ -10,7 +14,7 @@ import {
 	COMPACTION_SUMMARY_SUFFIX,
 } from "../../src/engine/messages.js";
 import { parseCommandArgs, substituteArgs } from "../../src/engine/prompt-templates.js";
-import { truncateHead, truncateTail } from "../../src/engine/truncate.js";
+import { truncateHead, truncateLine, truncateTail } from "../../src/engine/truncate.js";
 
 test("truncation counts UTF-8 bytes and preserves complete head lines", () => {
 	const head = truncateHead("é\n😀\nend", { maxBytes: 7 });
@@ -33,6 +37,31 @@ test("tail truncation never splits a UTF-8 character and replaces unpaired surro
 	strictEqual(truncateTail("prefix😀界", { maxBytes: 7 }).content, "😀界");
 	strictEqual(truncateTail("prefix\ud800x", { maxBytes: 4 }).content, "�x");
 	strictEqual(truncateTail("😀", { maxBytes: 0 }).content, "");
+});
+
+test("tail truncation keeps partial bytes of an oversized line followed by trailing blank lines (C76)", () => {
+	const oversized = `${"a".repeat(200)}\n\n`;
+	const tail = truncateTail(oversized, { maxBytes: 50 });
+	strictEqual(tail.truncated, true);
+	strictEqual(tail.truncatedBy, "bytes");
+	strictEqual(tail.lastLinePartial, true);
+	strictEqual(tail.outputLines, 2);
+	strictEqual(tail.outputBytes, 50);
+	strictEqual(tail.content, `${"a".repeat(49)}\n`);
+	// Whitespace-only trailing lines also count as blank.
+	const withSpaces = `${"b".repeat(200)}\n  \n`;
+	const spaced = truncateTail(withSpaces, { maxBytes: 50 });
+	strictEqual(spaced.lastLinePartial, true);
+	strictEqual(spaced.outputBytes, 50);
+	strictEqual(spaced.content, `${"b".repeat(47)}\n  `);
+});
+
+test("truncateLine never splits a UTF-16 surrogate pair at maxChars (C260)", () => {
+	const line = `${"a".repeat(9)}😀b`;
+	const truncated = truncateLine(line, 10);
+	strictEqual(truncated.wasTruncated, true);
+	strictEqual(truncated.text, `${"a".repeat(9)}... [truncated]`);
+	doesNotMatch(truncated.text, /[\ud800-\udfff]/);
 });
 
 test("summaries frame their payload and bash replay retains output, exit, cancellation and recovery metadata", () => {
@@ -94,4 +123,114 @@ test("prompt arguments retain quoted, positional, slice and raw substitution sem
 	strictEqual(substituteArgs("${ARGUMENTS:-d}", parseCommandArgs(" \t "), " \t "), "d");
 	// biome-ignore lint/suspicious/noTemplateCurlyInString: These are prompt placeholders passed to the substitution API.
 	strictEqual(substituteArgs("$1|${@:1:1}", ["$@", "b"]), "$@|$@");
+});
+
+test("parseCommandArgs preserves mid-word apostrophes, unclosed quotes, and escaped quotes (C250)", () => {
+	deepStrictEqual(parseCommandArgs("why doesn't the user's cache work"), [
+		"why",
+		"doesn't",
+		"the",
+		"user's",
+		"cache",
+		"work",
+	]);
+	deepStrictEqual(parseCommandArgs("'tis the season"), ["'tis", "the", "season"]);
+	deepStrictEqual(parseCommandArgs('say "quoted \\"text\\""'), ["say", 'quoted "text"']);
+	deepStrictEqual(parseCommandArgs("say 'it\\'s fine'"), ["say", "it's fine"]);
+	deepStrictEqual(parseCommandArgs('"C:\\dir\\file"'), ["C:\\dir\\file"]);
+	deepStrictEqual(parseCommandArgs('unclosed "trailing'), ["unclosed", '"trailing']);
+	deepStrictEqual(parseCommandArgs("say '"), ["say", "'"]);
+	deepStrictEqual(parseCommandArgs('"'), ['"']);
+});
+
+function readProcessGroupId(pid: number): number {
+	const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+	const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+	return Number(fields[2]);
+}
+
+async function withWaylandClipboardStub(
+	run: (ctx: { seenFile: string }) => Promise<void>,
+	extraEnv: Record<string, string | undefined> = {},
+): Promise<void> {
+	const dir = mkdtempSync(path.join(tmpdir(), "pancode-clipboard-"));
+	const seenFile = path.join(dir, "seen.json");
+	const wlCopy = path.join(dir, "wl-copy");
+	writeFileSync(
+		wlCopy,
+		`#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'const fs = require("fs"); const stat = fs.readFileSync("/proc/self/stat", "utf8"); const pgrp = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]); const input = fs.readFileSync(0, "utf8"); fs.writeFileSync(process.argv[1], JSON.stringify({ args: process.argv.slice(2), pgrp, input }));' ${JSON.stringify(seenFile)} "$@"\n`,
+	);
+	chmodSync(wlCopy, 0o755);
+	// On WSL, clip.exe and powershell.exe precede wl-copy; stub them to fail so wl-copy is exercised and the host clipboard is untouched.
+	for (const wslTool of ["clip.exe", "powershell.exe"]) {
+		const stub = path.join(dir, wslTool);
+		writeFileSync(stub, "#!/bin/sh\nexit 1\n");
+		chmodSync(stub, 0o755);
+	}
+	const saved: Record<string, string | undefined> = {};
+	const nextEnv: Record<string, string | undefined> = {
+		PATH: dir,
+		WAYLAND_DISPLAY: "wayland-test",
+		DISPLAY: undefined,
+		SSH_CONNECTION: undefined,
+		SSH_CLIENT: undefined,
+		SSH_TTY: undefined,
+		PANCODE_CLIPBOARD_OSC52: undefined,
+		...extraEnv,
+	};
+	for (const [key, value] of Object.entries(nextEnv)) {
+		saved[key] = process.env[key];
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	try {
+		await run({ seenFile });
+	} finally {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test("Wayland wl-copy passes --type text/plain so snippets are not MIME-sniffed", {
+	skip: process.platform !== "linux",
+}, async () => {
+	await withWaylandClipboardStub(async ({ seenFile }) => {
+		const osc52: string[] = [];
+		const result = await copyToSystemClipboard("<div>plain copy</div>", (seq) => osc52.push(seq));
+		strictEqual(result, true);
+		strictEqual(osc52.length, 0);
+		const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { args: string[]; input: string };
+		deepStrictEqual(seen.args, ["--type", "text/plain"]);
+		strictEqual(seen.input, "<div>plain copy</div>");
+	});
+});
+
+test("clipboard helpers run in their own process group so Ctrl+Z does not suspend them", {
+	skip: process.platform !== "linux",
+}, async () => {
+	await withWaylandClipboardStub(async ({ seenFile }) => {
+		const result = await copyToSystemClipboard("detached copy", () => {});
+		strictEqual(result, true);
+		const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { pgrp: number };
+		notStrictEqual(seen.pgrp, readProcessGroupId(process.pid));
+	});
+});
+
+test("PANCODE_CLIPBOARD_OSC52=1 emits OSC 52 after a successful local clipboard write", {
+	skip: process.platform !== "linux",
+}, async () => {
+	await withWaylandClipboardStub(
+		async ({ seenFile }) => {
+			const osc52: string[] = [];
+			const result = await copyToSystemClipboard("remote mux copy", (seq) => osc52.push(seq));
+			strictEqual(result, true);
+			const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { input: string };
+			strictEqual(seen.input, "remote mux copy");
+			deepStrictEqual(osc52, [`\x1b]52;c;${Buffer.from("remote mux copy").toString("base64")}\x07`]);
+		},
+		{ PANCODE_CLIPBOARD_OSC52: "1" },
+	);
 });

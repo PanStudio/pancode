@@ -123,6 +123,28 @@ export function createAppInput(scope: ApplicationScope) {
 			.queueEntries()
 			.filter((entry) => entry.origin === undefined)
 			.map((entry) => entry.display?.text ?? entry.text);
+	const suspendProcess = (): void => {
+		if (process.platform === "win32") {
+			notify("info", "Suspend is not supported on Windows.", "keyboard:suspend");
+			return;
+		}
+		// Fullscreen leaves the alternate screen as it found the shell's: stopping
+		// otherwise reprints the whole transcript, draft included, into the shell's
+		// scrollback on every Ctrl+Z. Inline mode moves below its frame first.
+		void suspendTerminalAsync(suspendProcessUntilContinued, tui instanceof TuiAltScreen).then(
+			(suspended) => {
+				if (!suspended) {
+					notify("info", "Ctrl+Z needs PanCode started from an interactive shell with job control", "keyboard:suspend");
+				}
+			},
+			(err: unknown) => {
+				notify("error", `Could not suspend: ${err instanceof Error ? err.message : String(err)}`, "keyboard:suspend");
+			},
+		);
+	};
+	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
+	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
+	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
 		...extensionPane.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
@@ -169,25 +191,7 @@ export function createAppInput(scope: ApplicationScope) {
 		keybindings,
 		dispatchAction: dispatchInteractiveAction,
 		actions: {
-			suspendProcess: () => {
-				if (process.platform === "win32") {
-					notify("info", "Suspend is not supported on Windows.", "keyboard:suspend");
-					return;
-				}
-				// Fullscreen leaves the alternate screen as it found the shell's: stopping
-				// otherwise reprints the whole transcript, draft included, into the shell's
-				// scrollback on every Ctrl+Z. Inline mode moves below its frame first.
-				void suspendTerminalAsync(suspendProcessUntilContinued, tui instanceof TuiAltScreen).then(
-					(suspended) => {
-						if (!suspended) {
-							notify("info", "Ctrl+Z needs PanCode started from an interactive shell with job control", "keyboard:suspend");
-						}
-					},
-					(err: unknown) => {
-						notify("error", `Could not suspend: ${err instanceof Error ? err.message : String(err)}`, "keyboard:suspend");
-					},
-				);
-			},
+			suspendProcess,
 			canExit: () => {
 				const blocker = exitBlocker();
 				if (blocker === "settling") exitAfterSettle();

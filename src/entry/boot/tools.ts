@@ -263,6 +263,7 @@ export function registerBootTools(input: BootToolsInput) {
 		detachable: options.headless === undefined,
 	});
 	const toolBootstrap = registerAllTools(toolRegistry, {
+		...(options.noMcp === true ? { mcpCapabilities: false } : {}),
 		...(fleetRuns ? { fleetRuns: fleetRuns.launcher, playbooks: fleetRuns.playbooks } : {}),
 		jobTool: jobHost.tool,
 		jobs: jobHost.operations,

@@ -19,13 +19,8 @@
  */
 
 import { hostname } from "node:os";
-import { processAlive, processStartedAtMs } from "../core/process-identity.js";
-import {
-	assignmentProcessOwnerAlive,
-	type DurableAssignmentRecord,
-	listStoredAssignments,
-	settleStoredAssignment,
-} from "../domains/dispatch/assignment-store.js";
+import { type OwnerState, ownerState, processAlive, processStartedAtMs } from "../core/process-identity.js";
+import { pancodeStateDir } from "../core/xdg.js";
 import {
 	cancelDetail,
 	clearRunCancelRequest,
@@ -40,12 +35,15 @@ import {
 	readFleetResult,
 	readFleetRootRecord,
 } from "../domains/dispatch/fleet-root-record.js";
+import { ledgerCollective } from "../domains/dispatch/ledger-assignment.js";
+import { endRecoveredAttempts, sealOrphanedFleetRoots } from "../domains/dispatch/ledger-recovery.js";
 import { isOpenRunRow, sealRowFromSettledRun } from "../domains/dispatch/orphan-recovery.js";
 import { runStatusForOutcome } from "../domains/dispatch/outcome.js";
 import type { RunRegistry } from "../domains/dispatch/state.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { ensurePancodeState } from "../domains/install/index.js";
+import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
@@ -61,8 +59,6 @@ const POLL_MS = 250;
 const ORPHAN_TERM_GRACE_MS = 3_000;
 /** processStartedAtMs resolves to about a second; see its doc comment. */
 const START_TIME_TOLERANCE_MS = 1_500;
-
-type OwnerState = "alive" | "gone" | "unknown";
 
 interface CancelReport {
 	runId: string;
@@ -127,28 +123,25 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * The running assignment that owns this row. A hosted worker's published lineage root names the main run, which keys
- * no assignment, and `attempts` holds only finalized attempts. So a live first attempt is found by its own id, which
- * is its assignment id, and a live retry by the earlier attempt it continues.
- */
-function assignmentFor(row: RunEnvelope): DurableAssignmentRecord | null {
-	const rootRunId = row.lineage?.rootRunId ?? row.id;
-	const retriedFrom = row.lineage !== undefined && row.lineage.attempt > 0 ? row.lineage.parentRunId : null;
-	const records = listStoredAssignments().filter((record) => record.status === "running");
-	return (
-		records.find((record) => record.assignmentId === rootRunId) ??
-		records.find((record) => record.assignmentId === row.id) ??
-		records.find(
-			(record) => record.attempts.includes(row.id) || (retriedFrom !== null && record.attempts.includes(retriedFrom)),
-		) ??
-		null
-	);
+interface RunOwner {
+	state: OwnerState;
+	pid: number | null;
+	/** The fleet root whose owner drives the run, when it is a fleet step. */
+	fleetRoot: string | null;
 }
 
-function ownerState(record: DurableAssignmentRecord | null): OwnerState {
-	if (record?.processOwner === undefined) return "unknown";
-	return assignmentProcessOwnerAlive(record) ? "alive" : "gone";
+/**
+ * The process that drives this run: a fleet step's root owner, read from its collective's root record, or else the
+ * session that dispatched it, read from that session's live record. A session that left no live record is unknown.
+ */
+function runOwner(row: RunEnvelope): RunOwner {
+	const root = row.ledgerLocator ? ledgerCollective(row.ledgerLocator)?.policy.root : undefined;
+	const record = root === undefined ? null : readFleetRootRecord(root);
+	if (record !== null) return { state: ownerState(record.owner), pid: record.pid, fleetRoot: record.rootId };
+	const view = row.sessionId === null ? null : liveSessionView(row.sessionId);
+	if (view === null) return { state: "unknown", pid: null, fleetRoot: null };
+	const owner = ownerOnThisHost(view);
+	return { state: owner === "foreign" ? "unknown" : owner, pid: view.record.pid, fleetRoot: null };
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {
@@ -203,7 +196,7 @@ async function waitForOwnerSeal(ledger: RunRegistry, runId: string, waitMs: numb
 async function cancelOrphan(
 	ledger: RunRegistry,
 	row: RunEnvelope,
-	record: DurableAssignmentRecord | null,
+	owner: RunOwner,
 	reason: string | null,
 ): Promise<CancelReport | string> {
 	let action: CancelReport["action"] = "sealed_orphan";
@@ -233,12 +226,14 @@ async function cancelOrphan(
 		});
 	}
 	await ledger.persist();
-	if (record !== null) await settleStoredAssignment(record.assignmentId, row.id, "canceled");
+	await (owner.fleetRoot === null
+		? endRecoveredAttempts(ledger, [row.id], pancodeStateDir())
+		: sealOrphanedFleetRoots(ledger, pancodeStateDir()));
 	const sealed = ledger.get(row.id);
 	return {
 		runId: row.id,
 		owner: "gone",
-		ownerPid: record?.processOwner?.pid ?? null,
+		ownerPid: owner.pid,
 		action,
 		state: "sealed",
 		outcome: sealed?.outcome ?? null,
@@ -320,11 +315,10 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 	if (row.identity !== undefined && row.identity.host !== hostname()) {
 		return refuse(CANCEL_PATH, `run ${runId} belongs to host ${row.identity.host}; run fleet cancel there`, json);
 	}
-	const record = assignmentFor(row);
-	const owner = ownerState(record);
-	if (owner === "gone") {
+	const owner = runOwner(row);
+	if (owner.state === "gone") {
 		try {
-			const result = await cancelOrphan(ledger, row, record, reason);
+			const result = await cancelOrphan(ledger, row, owner, reason);
 			if (typeof result === "string") return refuse(CANCEL_PATH, result, json);
 			render(result, json);
 			return exitForState(result.state);
@@ -337,15 +331,15 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 	const sealed = await waitForOwnerSeal(ledger, runId, settleWaitMs);
 	const report: CancelReport = {
 		runId,
-		owner,
-		ownerPid: record?.processOwner?.pid ?? null,
+		owner: owner.state,
+		ownerPid: owner.pid,
 		action: "requested",
 		state: sealed === null ? "pending" : "sealed",
 		outcome: sealed?.outcome ?? null,
 		outcomeDetail: sealed?.outcomeDetail ?? null,
-		...(owner === "unknown"
+		...(owner.state === "unknown"
 			? {
-					note: "no live assignment owner is recorded for this run; only a process still holding it can apply the request",
+					note: "no live owner is recorded for this run; only a process still holding it can apply the request",
 				}
 			: {}),
 	};

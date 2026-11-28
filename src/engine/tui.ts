@@ -80,6 +80,7 @@ export {
 	Container,
 	Editor,
 	fuzzyFilter,
+	fuzzyMatch,
 	getCapabilities,
 	getKeybindings,
 	getSelectPageIndex,

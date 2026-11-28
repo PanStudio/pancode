@@ -208,7 +208,7 @@ export function failAttemptSeat(
 	else endAttemptSeat(seat, { outcome: canceled === true ? "canceled" : "failed", outcomeDetail: detail }, true);
 }
 
-const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
+export const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
 
 /**
  * Record how the attempt ended, citing the settlement: the digest of the journaled run.settled record. The preview is
@@ -217,7 +217,10 @@ const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
  */
 export function endAttemptSeat(
 	seat: AttemptLedgerSeat,
-	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output"> & { digest?: string },
+	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output"> & {
+		digest?: string;
+		command?: AttemptEnd["command"];
+	},
 	restricted: boolean,
 	noRun: NonNullable<AttemptEnd["noRun"]> = "cancelled-before-spawn",
 ): void {
@@ -228,6 +231,7 @@ export function endAttemptSeat(
 			...(seat.run === null ? { noRun } : { run: seat.run }),
 			outcome: receipt.outcome,
 			...(receipt.digest !== undefined && SETTLEMENT_DIGEST.test(receipt.digest) ? { settlement: receipt.digest } : {}),
+			...(receipt.command === undefined ? {} : { command: receipt.command }),
 			...(restricted || seat.run === null ? {} : { preview: reportPreview(seat.run, receipt) }),
 		});
 	} catch (error) {

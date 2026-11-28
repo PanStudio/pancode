@@ -50,7 +50,13 @@ const SIGNAL_EXIT_CODES: Partial<Record<NodeJS.Signals, number>> = {
 	SIGHUP: 129,
 	SIGINT: 130,
 	SIGTERM: 143,
+	SIGBREAK: 149,
 };
+
+/** Non-interrupt signals that trigger graceful shutdown on `platform` (including Ctrl+Break on Windows). */
+export function terminationSignals(platform: NodeJS.Platform = process.platform): readonly NodeJS.Signals[] {
+	return platform === "win32" ? ["SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGTERM", "SIGHUP"];
+}
 
 /** ANSI-aware line wrapper for shutdown notices. Core cannot import the terminal engine, so the interactive terminal lease installs it; a run with no TUI writes notices unwrapped. */
 export type ShutdownTextWrapper = (text: string, width: number) => string[];
@@ -282,7 +288,7 @@ export class TerminationCoordinator {
 			// The restarted child owns interactive signals. The handoff supplies the
 			// guardian's forwarding handlers after these shutdown handlers retire.
 			if (this.signalHandler)
-				for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.off(signal, this.signalHandler);
+				for (const signal of ["SIGINT", ...terminationSignals()] as const) process.off(signal, this.signalHandler);
 			try {
 				this.exitCode = await this.exitHandoff();
 			} catch (error) {
@@ -371,8 +377,7 @@ export class TerminationCoordinator {
 		};
 		this.signalHandler = handler;
 		process.on("SIGINT", handler);
-		process.once("SIGTERM", handler);
-		process.once("SIGHUP", handler);
+		for (const signal of terminationSignals()) process.once(signal, handler);
 	}
 
 	/**

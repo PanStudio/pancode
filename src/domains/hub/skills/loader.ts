@@ -20,7 +20,7 @@ import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../../cor
 import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../../core/project-root.js";
 import type { PendingSkillRequest } from "../../../core/skill-activation.js";
-import { isToolLimitName } from "../../../core/tool-limit-flags.js";
+import { isToolLimitEntry } from "../../../core/tool-limit-flags.js";
 import { isHarnessExtensionToolName, isMcpToolName, type ToolName, ToolNames } from "../../../core/tool-names.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import { cachedFrontmatterParser, resolvePackReferences, withFrontmatterCache } from "../../agents/index.js";
@@ -556,8 +556,9 @@ function declaredToolSurface(
  * turn to read plus one MCP tool could not reach that tool at all. Core names
  * are canonicalized; any other name valid under the flag grammar is kept
  * verbatim, because MCP and extension tools register after templates load.
- * Only a kept name that is neither core, MCP-form nor extension-form is worth
- * a warning; warning on `extension_<id>__<tool>` names printed one line per
+ * A glob (`mcp_radius__*`) is kept too and matched when a tool is checked.
+ * Only a kept name that is neither core, MCP-form, extension-form nor a glob
+ * is worth a warning; warning on `extension_<id>__<tool>` names printed one line per
  * WTF-P template on every load.
  */
 export function templateToolSurface(
@@ -573,13 +574,18 @@ export function templateToolSurface(
 	const invalid: string[] = [];
 	for (const entry of declared) {
 		const name = TOOL_NAMES_BY_LOWERCASE.get(entry.toLowerCase()) ?? entry;
-		if (!isToolLimitName(name)) {
+		if (!isToolLimitEntry(name)) {
 			invalid.push(entry);
 			continue;
 		}
 		if (tools.includes(name)) continue;
 		tools.push(name);
-		if (!TOOL_NAMES_BY_LOWERCASE.has(name) && !isMcpToolName(name) && !isHarnessExtensionToolName(name))
+		if (
+			!name.includes("*") &&
+			!TOOL_NAMES_BY_LOWERCASE.has(name) &&
+			!isMcpToolName(name) &&
+			!isHarnessExtensionToolName(name)
+		)
 			deferred.push(name);
 	}
 	if (invalid.length > 0) {

@@ -257,6 +257,10 @@ interface RgSearchInput {
 	options: ToolInvokeOptions | undefined;
 }
 
+function normalizeGrepGlob(glob: string): string {
+	return glob.replace(/^(!?)(?:\.\/)+/, "$1");
+}
+
 function buildRgArgs(input: RgSearchInput): string[] {
 	const args: string[] = [];
 	if (input.mode === "content") {
@@ -270,8 +274,10 @@ function buildRgArgs(input: RgSearchInput): string[] {
 	args.push("--color=never", ...rgIgnoreArgs(input.searchPath, input.includeIgnored));
 	if (input.ignoreCase) args.push("--ignore-case");
 	if (input.literal) args.push("--fixed-strings");
-	if (input.glob) args.push("--glob", input.glob);
-	args.push("--", input.pattern, input.searchPath);
+	if (input.glob) args.push("--glob", normalizeGrepGlob(input.glob));
+	// When searching a directory, run rg with cwd=searchPath and target "." so
+	// --glob patterns resolve relative to searchPath rather than process.cwd (Pi #11895).
+	args.push("--", input.pattern, input.isDirectory ? "." : input.searchPath);
 	return args;
 }
 
@@ -280,7 +286,9 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 	let matchCount = 0;
 	let limitHit = false;
 	let linesTruncated = false;
-	const relPath = (filePath: string): string => formatPath(filePath, input.searchPath, input.isDirectory);
+	const resolveRgPath = (filePath: string): string =>
+		input.isDirectory ? path.resolve(input.searchPath, filePath) : path.resolve(filePath);
+	const relPath = (filePath: string): string => formatPath(resolveRgPath(filePath), input.searchPath, input.isDirectory);
 	let lastMatch: RenderedLine["location"];
 
 	const onContentLine = (line: string, stop: () => void): void => {
@@ -299,7 +307,8 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 		const lineNumber = data?.line_number;
 		const lineText = rgJsonText(data?.lines);
 		if (typeof filePath !== "string" || typeof lineNumber !== "number" || typeof lineText !== "string") return;
-		if (!input.pathFilter.allows(filePath)) return;
+		const resolvedPath = resolveRgPath(filePath);
+		if (!input.pathFilter.allows(resolvedPath)) return;
 		const isMatch = type === "match";
 		if (isMatch && matchCount >= input.limit) {
 			limitHit = true;
@@ -309,7 +318,7 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 		if (
 			!isMatch &&
 			matchCount >= input.limit &&
-			(lastMatch === undefined || lastMatch.file !== path.resolve(filePath) || lineNumber > lastMatch.line + input.context)
+			(lastMatch === undefined || lastMatch.file !== resolvedPath || lineNumber > lastMatch.line + input.context)
 		) {
 			return;
 		}
@@ -318,11 +327,11 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 		rendered.push({
 			text: isMatch ? `${relPath(filePath)}:${lineNumber}: ${text}` : `${relPath(filePath)}-${lineNumber}- ${text}`,
 			isMatch,
-			location: { file: path.resolve(filePath), line: lineNumber },
+			location: { file: resolvedPath, line: lineNumber },
 		});
 		if (isMatch) {
 			matchCount += 1;
-			lastMatch = { file: path.resolve(filePath), line: lineNumber };
+			lastMatch = { file: resolvedPath, line: lineNumber };
 		}
 	};
 
@@ -330,7 +339,7 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 		const trimmed = line.replace(/\r$/, "");
 		if (trimmed.length === 0) return;
 		const filePath = input.mode === "count" ? trimmed.slice(0, trimmed.lastIndexOf(":")) : trimmed;
-		if (!input.pathFilter.allows(filePath)) return;
+		if (!input.pathFilter.allows(resolveRgPath(filePath))) return;
 		if (matchCount >= input.limit) {
 			limitHit = true;
 			stop();
@@ -348,8 +357,9 @@ async function runRipgrep(input: RgSearchInput): Promise<ToolResult> {
 	};
 
 	const search = newSearchCompleteness();
-	const diagnostics = createSearchDiagnostics(search, (filePath) => input.pathFilter.allows(path.resolve(filePath)));
+	const diagnostics = createSearchDiagnostics(search, (filePath) => input.pathFilter.allows(resolveRgPath(filePath)));
 	const result = await spawnLineStream(input.rgPath, buildRgArgs(input), {
+		...(input.isDirectory ? { cwd: input.searchPath } : {}),
 		...(input.options?.signal ? { signal: input.options.signal } : {}),
 		onLine: input.mode === "content" ? onContentLine : onListLine,
 		onStderrLine: diagnostics.onLine,
@@ -440,7 +450,8 @@ async function fallbackGrep(input: FallbackSearchInput): Promise<ToolResult> {
 	const regex = built.regex;
 	let globMatcher: RegExp | null = null;
 	if (input.glob) {
-		const normalized = input.glob.includes("/") ? input.glob : `**/${input.glob}`;
+		const stripped = normalizeGrepGlob(input.glob);
+		const normalized = stripped.includes("/") ? stripped : `**/${stripped}`;
 		try {
 			globMatcher = compileGlobRegex(normalized);
 		} catch (err) {

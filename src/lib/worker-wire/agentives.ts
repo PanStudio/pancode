@@ -40,8 +40,7 @@ const Strict = { additionalProperties: false } as const;
 const Audience = Type.String({ pattern: "^(coord|all|slot:m[1-9][0-9]*|round:[1-9][0-9]*:m[1-9][0-9]*)$" });
 export type LedgerAudience = "coord" | "all" | `slot:${string}` | `round:${number}:${string}`;
 
-export const LEDGER_PRINCIPALS = ["host", "main", "operator", "member", "acp-client"] as const;
-export type LedgerPrincipal = (typeof LEDGER_PRINCIPALS)[number];
+const LEDGER_PRINCIPALS = ["host", "main", "operator", "member", "acp-client"] as const;
 
 const Author = Type.Object(
 	{
@@ -100,12 +99,12 @@ const Settle = Type.Union([
 	),
 ]);
 
-export const COLLECTIVE_FORMS = ["peers", "competitors", "serialized"] as const;
-export const AUDIENCE_POLICIES = ["all", "slot", "round"] as const;
+const COLLECTIVE_FORMS = ["peers", "competitors", "serialized"] as const;
+const AUDIENCE_POLICIES = ["all", "slot", "round"] as const;
 export type AudiencePolicy = (typeof AUDIENCE_POLICIES)[number];
-export const ATTEMPT_OUTCOMES = [...RUN_OUTCOMES, "abandoned"] as const;
-export const GRANT_STATES = ["pending", "authorized", "denied", "expired", "revoked", "completed", "failed"] as const;
-export const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"] as const;
+const ATTEMPT_OUTCOMES = [...RUN_OUTCOMES, "abandoned"] as const;
+const GRANT_STATES = ["pending", "authorized", "denied", "expired", "revoked", "completed", "failed"] as const;
+const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"] as const;
 
 /** Appended by the host only; each records what its named authority decided (spec 2.3). */
 const HOST_BODIES = {
@@ -180,6 +179,8 @@ const HOST_BODIES = {
 		noRun: Type.Optional(Type.Enum(["cancelled-before-spawn", "queue-timeout", "retry-suppressed"] as const)),
 		outcome: Type.Enum(ATTEMPT_OUTCOMES),
 		settlement: Type.Optional(Digest),
+		/** A code step's command record in place of a settlement: the `code_step.settled` for `run` in run journal `journal`, whose report digest is `digest`. */
+		command: Type.Optional(Type.Object({ journal: Text(128), digest: Digest }, Strict)),
 		evidence: Type.Optional(Text(400)),
 		preview: Type.Optional(Text(1000)),
 	}),
@@ -236,8 +237,7 @@ export type ProposedBody = BodiesOf<typeof PROPOSED_BODIES>;
 export type HostBody = BodiesOf<typeof HOST_BODIES>;
 export type LedgerBody = ProposedBody | HostBody;
 export type LedgerKind = LedgerBody["kind"];
-export type ProposedKind = ProposedBody["kind"];
-export type HostKind = HostBody["kind"];
+type ProposedKind = ProposedBody["kind"];
 export type BodyOf<K extends LedgerKind> = Extract<LedgerBody, { kind: K }>;
 export type CollectiveOpenBody = BodyOf<"collective.open">;
 export type LedgerTaskDef = Static<typeof TaskDef>;
@@ -261,7 +261,7 @@ const Proposal = Type.Object(
 );
 export type LedgerProposal = Omit<Static<typeof Proposal>, "body"> & { body: ProposedBody };
 
-export type LedgerParse<T> = { ok: true; value: T } | { ok: false; reason: string };
+type LedgerParse<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 /**
  * The first schema error as one line a weak model can act on: where, what it accepts, and what was sent (a string's
@@ -329,10 +329,7 @@ export type LedgerEntry = Omit<Static<typeof Envelope>, "body" | "aud"> & { aud:
 
 /** Null for anything that is not a well-formed entry, so a mirror never renders a malformed one as admitted. */
 export function parseLedgerEntry(value: unknown): LedgerEntry | null {
-	if (!checkRecordSchema(Envelope, value) || value.id !== `e${value.seq}`) return null;
-	const schema = BODY_SCHEMAS[value.body.kind];
-	if (schema === undefined || !checkRecordSchema(schema, value.body)) return null;
-	return value as LedgerEntry;
+	return wellFormed(Envelope, value) ? (value as LedgerEntry) : null;
 }
 
 /** One entry as a worker receives it: the chain link stays on the host, the flow set it cites rides once per page. */
@@ -342,10 +339,14 @@ const WireEnvelope = Type.Omit(Envelope, ["prev"]);
 
 /** Null for anything that is not a well-formed wire entry, so a mirror never renders a malformed one as admitted. */
 export function parseLedgerWireEntry(value: unknown): LedgerWireEntry | null {
-	if (!checkRecordSchema(WireEnvelope, value) || value.id !== `e${value.seq}`) return null;
+	return wellFormed(WireEnvelope, value) ? (value as LedgerWireEntry) : null;
+}
+
+/** The envelope holds, its id names its sequence, and its body is a known kind in that kind's shape. */
+function wellFormed(envelope: typeof Envelope | typeof WireEnvelope, value: unknown): boolean {
+	if (!checkRecordSchema(envelope, value) || value.id !== `e${value.seq}`) return false;
 	const schema = BODY_SCHEMAS[value.body.kind];
-	if (schema === undefined || !checkRecordSchema(schema, value.body)) return null;
-	return value as LedgerWireEntry;
+	return schema !== undefined && checkRecordSchema(schema, value.body);
 }
 
 /**

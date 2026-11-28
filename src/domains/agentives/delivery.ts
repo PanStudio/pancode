@@ -16,14 +16,14 @@ import type { LedgerViewEntry } from "./view.js";
 
 type DeliverableEntry = LedgerEntry | LedgerViewEntry | LedgerWireEntry;
 
-export type PeerRecipient = { kind: "member"; collective: string; member: string } | { kind: "main" };
+type PeerRecipient = { kind: "member"; collective: string; member: string } | { kind: "main" };
 
 export interface PeerDelivery {
 	/** The entries of `entries` to hand the recipient now, in sequence order; each at most once. */
 	select(entries: ReadonlyArray<DeliverableEntry>): LedgerDelivery[];
 }
 
-export interface PeerDeliveryOptions {
+interface PeerDeliveryOptions {
 	recipient: PeerRecipient;
 	/** The ledger head when the attempt (or main's run) began: nothing at or before it is pushed. */
 	after: number;
