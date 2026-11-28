@@ -43,11 +43,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		);
 	}
 	const requestedThinkingLevel = target.runtimeResolution.requestedThinkingLevel;
-	persistence.appendThinkingLevelChangeEntry(
-		requestedThinkingLevel,
-		target.runtimeResolution.modelRuntime.thinking.effort ?? target.runtimeResolution.effectiveThinkingLevel,
-		target.runtimeResolution.effectiveThinkingLevel,
-	);
+	persistence.appendThinkingLevelChangeEntry(requestedThinkingLevel, target.runtimeResolution.effectiveThinkingLevel);
 	if (
 		state.runtime &&
 		state.runtime.connectionId === target.target.id &&
