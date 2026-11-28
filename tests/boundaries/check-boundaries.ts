@@ -815,7 +815,7 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
 	["src/entry/orchestrator.ts#bootOrchestrator", 953],
 	["src/interactive/interactive-application.ts#createInteractiveApplication", 583],
-	["src/interactive/interactive-presentation.ts#createInteractivePresentation", 913],
+	["src/interactive/interactive-presentation.ts#createInteractivePresentation", 632],
 	["src/interactive/overlay-general-openers.ts#createOverlayGeneralOpeners", 646],
 	["src/interactive/overlay-lifecycle.ts#createOverlayLifecycle", 577],
 	["src/interactive/overlay-permission-lifecycle.ts#createOverlayPermissionLifecycle", 671],

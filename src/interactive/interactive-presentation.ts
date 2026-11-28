@@ -4,10 +4,9 @@ import { existsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
 import { outputStyleLabel } from "../core/defaults.js";
-import { peekHarnessProfile, recordLessonShown, subscribeHarnessProfile } from "../core/harness-profile.js";
+import { peekHarnessProfile, recordLessonShown } from "../core/harness-profile.js";
 import { setPresentationTier, tierPolicy } from "../core/presentation-tier.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import type { CompactionPayload } from "../core/telemetry/live-events.js";
 import { motionEnabled } from "../core/terminal-preferences.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
@@ -26,25 +25,20 @@ import type { SessionContract, TaskBoardSnapshot } from "../domains/session/inde
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { Component, ScrollView, TUI } from "../engine/tui.js";
-import { truncateToWidth } from "../engine/tui.js";
 import type { ChatLoop, ChatLoopEvent } from "../session-control/chat-loop.js";
 import type { RunIo } from "../session-control/slash-command-types.js";
-import { parseSlashCommand } from "../session-control/slash-commands.js";
 import type { JobOperations } from "../tools/job-types.js";
-import { createBackgroundCallTracker } from "./background-calls.js";
 import type { ChatPanel } from "./chat-panel.js";
 import { createChatPanel } from "./chat-panel.js";
 import type { CoalescingChatRenderer } from "./chat-renderer.js";
 import { createCoalescingChatRenderer } from "./chat-renderer.js";
 import { createCommandOutputRunIo } from "./command-output.js";
-import { createContextActivityStore, createContextProgressRail } from "./context-activity.js";
-import { admissionHint } from "./context-operation-view.js";
+import { createContextActivityStore } from "./context-activity.js";
 import type { DispatchBoardView } from "./dispatch-board.js";
 import { createDispatchBoardView } from "./dispatch-board.js";
 import { createDispatchBoardStore } from "./dispatch-board-store.js";
-import { dockTop, setDockFooterRows } from "./dock.js";
-import { parseEditorBashCommand, unguardPastedEditorOperator } from "./editor-bash.js";
-import { parseEditorSteerMention, resolveSteerTarget } from "./editor-steer.js";
+import { dockTop } from "./dock.js";
+import { resolveSteerTarget } from "./editor-steer.js";
 import {
 	createFileReferenceCompletionSource,
 	type FileReferenceCompletionSource,
@@ -52,16 +46,13 @@ import {
 import type { FollowUpQueuePanel } from "./follow-up-queue-panel.js";
 import { createFollowUpQueuePanel } from "./follow-up-queue-panel.js";
 import { harnessEditorChrome, projectThinkingRail } from "./footer/chrome-projection.js";
-import type { FooterDashboardDeps, FooterDashboardPanel } from "./footer/dashboard.js";
+import type { FooterDashboardPanel } from "./footer/dashboard.js";
 import { buildFooterDashboard } from "./footer/dashboard.js";
-import { createFleetBand, type FleetBand } from "./footer/fleet-band.js";
-import type { ComposerKeyContext } from "./footer/key-hints.js";
 import type { NotificationCenter } from "./footer/notifications.js";
-import { createNotificationCenter, type Notification, routeAppliedNoticeKey } from "./footer/notifications.js";
+import { createNotificationCenter } from "./footer/notifications.js";
 import { COMPACT_KEYS_DOOR_LIFETIME } from "./footer/teaching.js";
 import type { ShellSettlement } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
-import { createHarnessFactsSource } from "./harness-facts.js";
 import { resolveThinkingCapability } from "./interactive-slash-runtime.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
 import { createKeybindingManager, formatKeyLabel } from "./keybinding-manager.js";
@@ -69,6 +60,9 @@ import { buildLayout, preserveTranscriptScroll } from "./layout.js";
 import { mcpPromptArgumentSource, mcpPromptTemplates, mcpReferenceSource } from "./mcp-completion.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
+import { draftOperator, willEnterSteerActiveWork } from "./presentation/draft.js";
+import { createPresentationFacts } from "./presentation/facts.js";
+import { createPresentationFooter } from "./presentation/footer.js";
 import { createPresentationLoops } from "./presentation/loops.js";
 import { createPresentationPanels } from "./presentation/panels.js";
 import type { PresentationScope } from "./presentation/scope.js";
@@ -81,7 +75,6 @@ import { createStatusController } from "./status/index.js";
 import type { SmoothStreamingMode } from "./stream-pacer.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import type { WorkspaceSurfaces } from "./surfaces/registry.js";
-import { createDropAlerts } from "./telemetry-drops.js";
 import { ACTIVITY_STEP_MS } from "./theme/glyphs.js";
 import { animationStep, GLYPH } from "./theme/index.js";
 import { modelNickname } from "./theme/labels.js";
@@ -284,61 +277,6 @@ const DEFAULT_FACTORIES: InteractivePresentationFactories = {
 };
 
 /**
- * A draft whose Enter is not a message: PanCode runs it, wherever a turn is. `text` is what Enter submits
- * (`getTextForSubmit`): a pasted `!` stays a prompt, and a slash command reads through the paste envelope.
- */
-function draftOperator(text: string): "command" | "shell" | null {
-	if (parseEditorBashCommand(text)) return "shell";
-	const kind = parseSlashCommand(unguardPastedEditorOperator(text).trim()).kind;
-	return kind === "unknown" || kind === "empty" ? null : "command";
-}
-
-/** What Enter does with this draft, for the hint row, read from the text Enter submits. An empty composer has nothing to say about Enter. */
-function draftKeyContext(
-	submitted: string,
-	streaming: boolean,
-	holding: boolean,
-	localShell: boolean,
-	runsCommand: (token: string) => boolean = () => false,
-): ComposerKeyContext {
-	const text = unguardPastedEditorOperator(submitted);
-	const empty = text.trim().length === 0;
-	if (parseEditorBashCommand(submitted)) {
-		if (streaming || localShell) return "shell-refused";
-		return holding ? "hold" : "send-shell";
-	}
-	if (!empty && draftOperator(submitted) === "command") {
-		const parsed = parseSlashCommand(text.trim());
-		const name = truncateToWidth(text.trim().split(/\s+/u)[0] ?? "", 24, GLYPH.ellipsis, false);
-		if (parsed.kind === "usage-error") return `usage:${name}`;
-		// The parser knows only built-in commands; an installed extension's command runs too, and saying
-		// Enter only "checks" it read as if the command were not there.
-		if (parsed.kind === "unknown-command" && !runsCommand(parsed.token)) return `check:${name}`;
-		return streaming ? `run-command:${name}` : `command:${name}`;
-	}
-	if (streaming) return empty ? "steer-empty" : "steer";
-	if (holding) return empty ? "hold-empty" : "hold";
-	if (localShell) return "shell";
-	return empty ? "idle" : "send";
-}
-
-function willEnterSteerActiveWork(deps: InteractivePresentationDeps, text: string): boolean {
-	const trimmed = text.trim();
-	if (trimmed.length === 0 || parseEditorBashCommand(text)) return false;
-	const mention = parseEditorSteerMention(trimmed);
-	if (mention) {
-		let running: Array<{ runId: string; agentId: string }> = [];
-		try {
-			running = deps.dispatch.snapshot().running.map((run) => ({ runId: run.runId, agentId: run.agentId }));
-		} catch {
-			running = [];
-		}
-		if (running.length > 0) return resolveSteerTarget(mention.target, running).kind === "match";
-	}
-	return parseSlashCommand(trimmed).kind === "unknown";
-}
-
-/**
  * Construct the terminal-independent presentation graph around an injected
  * TUI. The composition root retains process/session ownership; this unit owns
  * visual components, their mutable footer projection, and their refresh
@@ -366,6 +304,13 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		cachedToolCounts: null,
 		lastTurnSummary: null,
 		liveGeneration: false,
+		localBashStartedAt: null,
+		composerEditor: null,
+		localBashCommand: null,
+		localBashCancelledAt: null,
+		lastShell: null,
+		lastCompactionStop: null,
+		dropCheck: undefined,
 		get footer() {
 			return footer;
 		},
@@ -387,6 +332,12 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		get panelsStage() {
 			return panelsStage;
 		},
+		get factsStage() {
+			return factsStage;
+		},
+		get footerStage() {
+			return footerStage;
+		},
 	};
 	const loopsStage = createPresentationLoops(scope);
 	const { resetLoopJobs, unsubscribeLoops } = loopsStage;
@@ -396,327 +347,33 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		banner,
 		chatPanel,
 		contextActivityStore,
-		currentLiveThroughput,
-		currentToolCounts,
 		dispatchBoardStore,
 		fleetOwnsLiveProgress,
 		followUpQueuePanel,
 		footerActiveTools,
 		footerToolCounts,
-		getExtensionStats,
-		getLiveWorkspaceSnapshot,
 		keybindings,
 		quotaSummary,
-		reasoningRoutes,
 		recordChatEvent,
 		refreshLiveWorkspaceGit,
 		renderTrace,
-		routeKey,
 		settings,
 		statusController,
-		thinkingNotesDelivered,
 		unbindRunReaders,
 	} = panelsStage;
-	let footer: FooterDashboardPanel;
-	const backgroundCalls = createBackgroundCallTracker(deps.bus, () => {
-		footer?.refresh();
-		requestRender();
-	});
-	/** A notice about the session's route stops the moment the route moves on, or the fault it reported clears. */
-	const routeNoticeStands = (notice: Notification): boolean => {
-		if (!notice.key?.startsWith("route-applied:")) return true;
-		const route = deps.getSettings?.().chat;
-		if (notice.key !== routeAppliedNoticeKey(route?.connection, route?.model)) return false;
-		if (notice.level !== "warning") return true;
-		return deps.providers.list().find((status) => status.target.id === route?.connection)?.health.status === "down";
-	};
-	const notifications = factories.createNotificationCenter({
-		onChange: () => {
-			footer?.refresh();
-			requestRender();
-		},
-		stillTrue: routeNoticeStands,
-	});
-	const notify = (level: NotificationLevel, text: string, key?: string, ttlMs?: number): void => {
-		notifications.add({ level, text, ...(key ? { key } : {}), ...(ttlMs === undefined ? {} : { ttlMs }) });
-	};
-	const dismissContextBootstrapNotices = (): void => {
-		for (const notice of notifications.list()) {
-			if (
-				/^(?:pancode|pancode): (No PanCode(?:-CODER)?\.md detected|malformed PanCode(?:-CODER)?\.md ignored|Imported agent context changed)/.test(
-					notice.text,
-				)
-			) {
-				notifications.dismiss(notice.id);
-			}
-		}
-	};
-	const announceTaskMemorySeedOffer = (): void => {
-		const offer = deps.getTaskMemorySeedOffer?.() ?? null;
-		if (!offer || offer.count === 0) return;
-		notify(
-			"info",
-			`task memory: ${offer.count} handoff entr${offer.count === 1 ? "y" : "ies"} available from ${offer.source}; run /memory seed to import`,
-			"memory:seed-offer",
-		);
-	};
-
-	let localBashStartedAt: number | null = null;
-	// The footer composes once before the editor exists; until then no list can be open.
-	let composerEditor: PancodeEditor | null = null;
-	let localBashCommand: string | null = null;
-	let localBashCancelledAt: number | null = null;
-	/** The last direct shell line, until a model turn settles after it; idle leads with it while it is the newest event. */
-	let lastShell: ShellSettlement | null = null;
-	/** A compaction that stopped or failed since the last turn or shell line; the rail leads with it until either. */
-	let lastCompactionStop: "cancelled" | "failed" | null = null;
-	const currentAgentStatus = () => {
-		const status = statusController.current();
-		if (localBashStartedAt === null || (status.phase !== "idle" && status.phase !== "ended")) return status;
-		return {
-			...status,
-			phase: localBashCancelledAt === null ? ("tool_running" as const) : ("cancelling" as const),
-			since: localBashStartedAt,
-			lastMeaningfulAt: Math.max(status.lastMeaningfulAt, localBashStartedAt),
-			toolStartedAt: localBashStartedAt,
-			activeTools: [],
-			...(localBashCancelledAt === null ? {} : { cancelRequestedAt: localBashCancelledAt }),
-			tool: {
-				toolName: "bash",
-				toolPreview: "local shell",
-				startedAt: localBashStartedAt,
-				operatorShell: true,
-				...(localBashCommand === null ? {} : { toolSubject: localBashCommand }),
-			},
-		};
-	};
-	const harnessFacts = createHarnessFactsSource({
-		providers: deps.providers,
-		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		getAgentStatus: currentAgentStatus,
-		isStreaming: () => deps.chat.isStreaming(),
-		getTurnPreparation: () => deps.chat.turnPreparation(),
-		getContextUsage: () => deps.chat.contextUsage(),
-		getContextLedger: () => deps.chat.contextLedger(),
-		...(deps.getContextState
-			? { getContextState: () => deps.getContextState?.(getCwd()) ?? { pancodeMd: "none", memoryCount: 0 } }
-			: {}),
-		getContextActivity: () => contextActivityStore.current(),
-		getDispatchRows: () => dispatchBoardStore.rows(),
-		getLiveDispatchRows: () => dispatchBoardStore.liveRows?.() ?? dispatchBoardStore.activeRows(),
-		// A failure an earlier PanCode recorded is history for /fleet, never a live alarm in the band (fleet finding 14).
-		getSettledWorkerRows: () => dispatchBoardStore.sessionWorkerRows?.() ?? [],
-		getLoops: () => scope.loopSnapshot,
-		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
-		...(deps.getLocalCapacity ? { getLocalCapacity: deps.getLocalCapacity } : {}),
-		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
-		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
-		getTokenThroughput: () => (scope.liveGeneration ? currentLiveThroughput() : null),
-		getQuotaSnapshots: () => {
-			quotaSummary.peekSnapshots();
-			return deps.telemetry.read?.quota().providers ?? [];
-		},
-		getToolCounts: currentToolCounts,
-		getWorkspaceSnapshot: getLiveWorkspaceSnapshot,
-		getSessionInfo: () => {
-			const meta = deps.session?.current();
-			return {
-				id: meta?.id ?? deps.getSessionId?.() ?? null,
-				name: meta?.name ?? null,
-				turns: deps.sessionTranscript.liveSessionTurns(),
-			};
-		},
-		getLastTurnSummary: () => scope.lastTurnSummary,
-		getLastShell: () => lastShell,
-		getLastCompactionStop: () => lastCompactionStop,
-		getExtensionStats,
-		...(deps.getLifecycleHint ? { getLifecycleHint: deps.getLifecycleHint } : {}),
-		...(deps.getConnections ? { getConnections: deps.getConnections } : {}),
-		...(deps.getTaskMemoryStatus ? { getTaskMemoryStatus: deps.getTaskMemoryStatus } : {}),
-		getNotifications: () => notifications.list(),
-		getEndedNotifications: () => notifications.ended(),
-		getBackgroundCalls: () => backgroundCalls.active(),
-		...(deps.getLeaderArmed ? { getLeaderArmed: deps.getLeaderArmed } : {}),
-		...(deps.getShutdownArmed ? { getShutdownArmed: deps.getShutdownArmed } : {}),
-		getActiveEggs: () => deps.chat?.activeEggs?.() ?? [],
-		getActiveSkillSurface: () => deps.chat?.activeSkillSurface?.() ?? [],
-		getAutonomyStatus: () => deps.chat?.autonomyStatus?.() ?? null,
-		hasReasoningRoute: (targetId, modelId) => reasoningRoutes.has(routeKey(targetId, modelId)),
-		hasDeliveredThinkingNote: (targetId, modelId, level) =>
-			thinkingNotesDelivered.has(`${routeKey(targetId, modelId)}#${level}`),
-		getDismissKeyLabel: () => keybindings.actionLabel("pancode.notifications.dismiss"),
-	});
-	scope.bumpFacts = () => harnessFacts.bump();
-	// Only bump footer facts when footer-visible status fields change; steady-state text_delta
-	// updates only advance `lastMeaningfulAt` (read directly by `silenceRow`) and must not force
-	// `facts.snapshot()` / `#historyBudget` recomputation during streaming.
-	let lastBumpedStatus = statusController.current();
-	const unsubscribeStatusFacts = statusController.subscribe?.((next) => {
-		const prev = lastBumpedStatus;
-		if (
-			prev.phase === next.phase &&
-			prev.since === next.since &&
-			prev.watchdogTier === next.watchdogTier &&
-			prev.phaseSince === next.phaseSince &&
-			prev.toolStartedAt === next.toolStartedAt &&
-			prev.cancelRequestedAt === next.cancelRequestedAt &&
-			prev.preparingToolCall === next.preparingToolCall &&
-			prev.writingCallAsText === next.writingCallAsText &&
-			prev.tool?.toolName === next.tool?.toolName &&
-			prev.tool?.toolSubject === next.tool?.toolSubject &&
-			prev.tool?.judging === next.tool?.judging &&
-			prev.tool?.operatorShell === next.tool?.operatorShell &&
-			prev.retry === next.retry &&
-			prev.summary === next.summary &&
-			prev.modelRequest === next.modelRequest &&
-			(prev.activeTools?.length ?? 0) === (next.activeTools?.length ?? 0) &&
-			(prev.activeTools ?? []).every((item, idx) => item === next.activeTools?.[idx])
-		) {
-			return;
-		}
-		lastBumpedStatus = next;
-		harnessFacts.bump();
-	});
-	const fleetBand: FleetBand = createFleetBand({
-		facts: harnessFacts,
-		isDeckOpen: () => footer?.isExpanded() === true,
-		isDockOpen: () =>
-			dockTop(deps.tui) !== null || (deps.getOverlayState !== undefined && deps.getOverlayState() !== "closed"),
-		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
-		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
-		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
-		...(deps.now ? { now: deps.now } : {}),
-	});
-	scope.fleetBandRef = fleetBand;
-	const contextProgress = createContextProgressRail(
-		() => contextActivityStore.current(),
-		(activity) =>
-			admissionHint(activity, {
-				streaming: deps.chat.isStreaming(),
-				preparation: deps.chat.turnPreparation().phase,
-			}),
-	);
-	const footerDeps: FooterDashboardDeps = {
-		facts: harnessFacts,
-		providers: deps.providers,
-		fleetBand,
-		contextProgress,
-		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
-		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		getWelcomeVisible: () => banner.isLaunchpadVisible?.() === true,
-		...(deps.getLastCommand ? { getLastCommand: deps.getLastCommand } : {}),
-		...(deps.workspaceSurfaces
-			? {
-					getExtensionFacts: () => deps.workspaceSurfaces?.statusFacts() ?? [],
-					getWorkspaceLine: (width: number) => deps.workspaceSurfaces?.footerLine(width) ?? null,
-				}
-			: {}),
-		getTerminalColumns: () => deps.terminal.columns,
-		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
-		onHeightChange: (rows) => {
-			if (setDockFooterRows(deps.tui, rows)) requestRender();
-		},
-		getKeyContext: () => {
-			if (dockTop(deps.tui) !== null || composerEditor?.isShowingAutocomplete()) return "surface";
-			const text = composerEditor?.getText() ?? "";
-			const trimmed = text.trimStart();
-			const streaming = deps.chat.isStreaming();
-			const holding = deps.chat.turnPreparation().phase !== "idle";
-			const localShell = localBashStartedAt !== null;
-			// Fast path for plain non-empty drafts: cannot be a shell (`!`), slash (`/`), or `@agent` steer mention.
-			if (trimmed.length > 0) {
-				const lead = trimmed.charCodeAt(0);
-				if (lead !== 33 /* ! */ && lead !== 47 /* / */ && lead !== 64 /* @ */) {
-					return streaming ? "steer" : holding ? "hold" : localShell ? "shell" : "send";
-				}
-			}
-			// The rail under a draft addressed to a worker already names its Enter and Esc.
-			if (trimmed.length > 0 && composerEditor?.steerTarget(text)) return "surface";
-			// A stop already asked for owns an empty composer's hint until the work has exited.
-			const stopping = localBashCancelledAt !== null || currentAgentStatus().phase === "cancelling";
-			if (stopping && trimmed.length === 0) return "stopping";
-			const context = draftKeyContext(
-				trimmed.length === 0 ? "" : (composerEditor?.getTextForSubmit() ?? ""),
-				streaming,
-				holding,
-				localShell,
-				(token) => deps.extensionCommands?.().some((row) => row.available && row.invocation === token) ?? false,
-			);
-			// A failed turn is the newest thing on screen until a shell line or another turn follows it.
-			return context === "idle" && lastShell === null && scope.lastTurnSummary?.stopReason === "error"
-				? "recover"
-				: context;
-		},
-		getKeyHintFacts: () => {
-			const mechanism = harnessFacts.thinking().capability?.mechanism;
-			return {
-				...(deps.getQueuedMessageCount ? { queued: deps.getQueuedMessageCount() } : {}),
-				workers: dispatchBoardStore.rows().length,
-				...(deps.workersDockAvailable ? { workersDock: deps.workersDockAvailable() } : {}),
-				thinkingCycles: mechanism === "effort-levels" || mechanism === "budget-tokens",
-				learned: (feature: string) => (peekHarnessProfile().profile.features[feature] ?? 0) > 0,
-			};
-		},
-	};
-	footer = factories.buildFooter(footerDeps);
-	const unsubscribeProfile = subscribeHarnessProfile(() => {
-		harnessFacts.bump();
-		footer.refresh();
-		requestRender();
-	});
-	const unsubscribeProjection = deps.telemetry.subscribe((snapshot) => {
-		telemetrySnapshot = snapshot;
-		harnessFacts.bump();
-		footer.refresh();
-		requestRender();
-	});
-	// Spend repaints on persisted batches only, coalesced to 10 Hz by the read model; never per token (#434 §11.3).
-	// One listener for every topic, so an update naming several repaints once.
-	const repaintSpend = () => {
-		harnessFacts.bump();
-		footer.refresh();
-		requestRender();
-	};
-	const unsubscribeTelemetry = (["session", "calls", "cost", "runs", "quota"] as const).map(
-		(topic) => deps.telemetry.read?.subscribe(topic, repaintSpend) ?? (() => {}),
-	);
-	// A journal that loses records raises one notice per owner a minute; a rise held by the window is checked when
-	// the window ends, so it is never left unreported (#434 §14).
-	const dropAlerts = createDropAlerts();
-	let dropCheck: NodeJS.Timeout | undefined;
-	const checkDrops = () => {
-		const readModel = deps.telemetry.read;
-		if (!readModel) return;
-		const now = Date.now();
-		const alerts = dropAlerts.observe(readModel.health(), now);
-		for (const alert of alerts) notify("warning", alert.text, alert.key);
-		if (alerts.length > 0) requestRender();
-		if (dropCheck) clearTimeout(dropCheck);
-		dropCheck = undefined;
-		const due = dropAlerts.nextCheckAt();
-		if (due === null) return;
-		dropCheck = setTimeout(checkDrops, Math.max(0, due - now));
-		dropCheck.unref();
-	};
-	unsubscribeTelemetry.push(deps.telemetry.read?.subscribe("health", checkDrops) ?? (() => {}));
-	// A compaction's end is the rail's newest fact until a turn or shell line replaces it.
-	if (typeof deps.bus?.subscribe === "function") {
-		unsubscribeTelemetry.push(
-			deps.bus.subscribe("context.activity_changed", () => {
-				harnessFacts.bump();
-				footer?.refresh();
-				requestRender();
-			}),
-			deps.bus.subscribe("compaction.started", () => {
-				lastCompactionStop = null;
-			}),
-			deps.bus.subscribe("compaction.ended", (payload: CompactionPayload) => {
-				lastCompactionStop = payload?.outcome === "cancelled" || payload?.outcome === "failed" ? payload.outcome : null;
-				footer?.refresh();
-				requestRender();
-			}),
-		);
-	}
+	let footer!: FooterDashboardPanel;
+	const factsStage = createPresentationFacts(scope);
+	const {
+		announceTaskMemorySeedOffer,
+		backgroundCalls,
+		dismissContextBootstrapNotices,
+		harnessFacts,
+		notifications,
+		notify,
+		unsubscribeStatusFacts,
+	} = factsStage;
+	const footerStage = createPresentationFooter(scope);
+	const { unsubscribeProfile, unsubscribeProjection, unsubscribeTelemetry } = footerStage;
 
 	let compactKeysDoorCounted = false;
 	const editorChrome: EditorChrome = {
@@ -763,7 +420,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		getNewlineKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.newLine")[0], "Ctrl+J"),
 	};
 	const editor = deps.editor ?? factories.createEditor(deps.tui, editorChrome);
-	composerEditor = editor;
+	scope.composerEditor = editor;
 	// The setting the operator chose, not the rail's reading of it: a capability probe landing after launch moved the
 	// label and announced `Think Off` as if someone had changed it (F5).
 	const readSettingState = () => ({
@@ -1067,7 +724,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		deps.isAwaitingApproval?.() === true || dockTop(deps.tui)?.frame.dockAwaitingInput?.() === true;
 	const workIsMoving = (): boolean => {
 		if (awaitingOperator()) return false;
-		if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle" || localBashStartedAt !== null)
+		if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle" || scope.localBashStartedAt !== null)
 			return true;
 		const phase = statusController.current().phase;
 		return phase !== "idle" && phase !== "ended" && phase !== "tool_blocked";
@@ -1096,7 +753,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			silenceRow.observe(statusController.current(), Date.now());
 			const statusActive =
 				!["idle", "ended"].includes(statusController.current().phase) ||
-				localBashStartedAt !== null ||
+				scope.localBashStartedAt !== null ||
 				backgroundCalls.active().length > 0 ||
 				dispatchBoardStore.rows().some((row) => row.status === "running");
 			if (deps.chat.isStreaming() || statusActive || scope.loopSnapshot.some((job) => job.nextDueAt !== null)) {
@@ -1134,7 +791,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		unsubscribeProfile();
 		unsubscribeProjection();
 		for (const off of unsubscribeTelemetry) off();
-		if (dropCheck) clearTimeout(dropCheck);
+		if (scope.dropCheck) clearTimeout(scope.dropCheck);
 		contextActivityStore.unsubscribe();
 		unsubscribeLoops?.();
 		backgroundCalls.dispose();
@@ -1172,18 +829,18 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		io,
 		root,
 		setLocalBashRunning(running, command, settled) {
-			lastShell = running ? null : (settled ?? null);
-			lastCompactionStop = null;
-			localBashStartedAt = running ? Date.now() : null;
-			localBashCommand = running ? (command ?? null) : null;
-			localBashCancelledAt = null;
+			scope.lastShell = running ? null : (settled ?? null);
+			scope.lastCompactionStop = null;
+			scope.localBashStartedAt = running ? Date.now() : null;
+			scope.localBashCommand = running ? (command ?? null) : null;
+			scope.localBashCancelledAt = null;
 			harnessFacts.bump();
 			footer.refresh();
 			requestRender();
 		},
 		setLocalBashCancelling() {
-			if (localBashStartedAt === null) return;
-			localBashCancelledAt = Date.now();
+			if (scope.localBashStartedAt === null) return;
+			scope.localBashCancelledAt = Date.now();
 			harnessFacts.bump();
 			footer.refresh();
 			requestRender();
@@ -1226,8 +883,8 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		toolCounts: () => footerToolCounts,
 		setLastTurnSummary: (summary) => {
 			scope.lastTurnSummary = summary;
-			lastShell = null;
-			lastCompactionStop = null;
+			scope.lastShell = null;
+			scope.lastCompactionStop = null;
 			harnessFacts.bump();
 		},
 		resetForNewSession: () => {
@@ -1239,8 +896,8 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			scope.footerToolTruncatedResults = 0;
 			scope.cachedToolCounts = null;
 			scope.lastTurnSummary = null;
-			lastShell = null;
-			lastCompactionStop = null;
+			scope.lastShell = null;
+			scope.lastCompactionStop = null;
 			scope.liveGeneration = false;
 			statusController.reset();
 			harnessFacts.bump();

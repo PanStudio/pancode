@@ -12,9 +12,12 @@ import type { TelemetryContract } from "../../domains/telemetry/index.js";
 import type { FooterDashboardPanel } from "../footer/dashboard.js";
 import type { FleetBand } from "../footer/fleet-band.js";
 import type { NotificationCenter } from "../footer/notifications.js";
-import type { ToolTallySnapshot } from "../footer/widgets.js";
+import type { ShellSettlement, ToolTallySnapshot } from "../footer/widgets.js";
 import type { InteractivePresentationDeps, InteractivePresentationFactories } from "../interactive-presentation.js";
+import type { PancodeEditor } from "../pancode-editor.js";
 import type { TurnSummary } from "../status/index.js";
+import type { createPresentationFacts } from "./facts.js";
+import type { createPresentationFooter } from "./footer.js";
 import type { createPresentationLoops } from "./loops.js";
 import type { createPresentationPanels } from "./panels.js";
 
@@ -35,6 +38,16 @@ export interface PresentationScope {
 	cachedToolCounts: ToolTallySnapshot | null;
 	lastTurnSummary: TurnSummary | null;
 	liveGeneration: boolean;
+	localBashStartedAt: number | null;
+	// The footer composes once before the editor exists; until then no list can be open.
+	composerEditor: PancodeEditor | null;
+	localBashCommand: string | null;
+	localBashCancelledAt: number | null;
+	/** The last direct shell line, until a model turn settles after it; idle leads with it while it is the newest event. */
+	lastShell: ShellSettlement | null;
+	/** A compaction that stopped or failed since the last turn or shell line; the rail leads with it until either. */
+	lastCompactionStop: "cancelled" | "failed" | null;
+	dropCheck: NodeJS.Timeout | undefined;
 
 	footer: FooterDashboardPanel;
 	telemetrySnapshot: ReturnType<TelemetryContract["snapshot"]>;
@@ -42,4 +55,6 @@ export interface PresentationScope {
 
 	readonly loopsStage: ReturnType<typeof createPresentationLoops>;
 	readonly panelsStage: ReturnType<typeof createPresentationPanels>;
+	readonly factsStage: ReturnType<typeof createPresentationFacts>;
+	readonly footerStage: ReturnType<typeof createPresentationFooter>;
 }
