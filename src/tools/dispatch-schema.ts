@@ -601,6 +601,28 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 				description: `Stored inline summary limit in UTF-8 bytes for mutation-report workers (coder, documenter); default 16384. Other steps ignore it. max_output_bytes separately limits the returned preview.`,
 			}),
 		),
+		collective: Type.Optional(
+			Type.String({
+				description:
+					"Open collective id to add tasks to via a live graph edit (spec 5.2). Tasks may depend on existing tasks in the collective, including completed ones.",
+			}),
+		),
+		admit_proposal: Type.Optional(
+			Type.String({
+				description:
+					"Pending graph.propose entry id in the target collective to admit and cite in refs when adding tasks.",
+			}),
+		),
+		id: Type.Optional(
+			Type.String({
+				description: "Step id for a single task added to an open collective.",
+			}),
+		),
+		depends_on: Type.Optional(
+			Type.Array(Type.String(), {
+				description: "Task or step ids in the open collective that a single added task depends on.",
+			}),
+		),
 	});
 }
 

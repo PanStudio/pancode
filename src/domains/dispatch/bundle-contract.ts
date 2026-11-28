@@ -19,6 +19,7 @@ import type { DispatchContract } from "./contract.js";
 import { sealCouncilSynthesis } from "./council-synthesis.js";
 import { dispatchBatch } from "./dispatch-batch.js";
 import { decideGrantAsMain } from "./grant-decision.js";
+import { createLiveCollectiveRegistry } from "./live-collectives.js";
 import {
 	getDispatchReservation,
 	releaseDispatchReservation,
@@ -58,6 +59,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		derivedGrants: (req) => rt.preview.previewFixedStages(req, getEffectiveSettings()).grants,
 		planAgentSelection: rt.route.planAgentSelection,
 		routeCandidates: rt.route.routeCandidates,
+		collectives: createLiveCollectiveRegistry(),
 		reservations: {
 			prepare: rt.capacity.prepareReservation,
 			release: (ownerId) => releaseDispatchReservation(ownerId, now()),
