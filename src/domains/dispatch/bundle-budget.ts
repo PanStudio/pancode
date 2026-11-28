@@ -3,7 +3,7 @@
 
 import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { renderUsdEstimate, renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
-import { resolveAuthTarget, resolveRuntimeAuthTarget } from "../providers/auth/index.js";
+import { resolveAuthConnection, resolveRuntimeAuthConnection } from "../providers/auth/index.js";
 import type { EffectivePricing } from "../providers/catalog.js";
 import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
 import { DEFAULT_QUOTA_CACHE_TTL_MS } from "../quota/cache.js";
@@ -65,7 +65,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 	): Promise<void> {
 		const providerId = quotaProviderIdForRuntime(runtime.id);
 		if (providerId === null) return;
-		if (resolveAuthTarget(target, runtime).providerId !== resolveRuntimeAuthTarget(runtime).providerId) return;
+		if (resolveAuthConnection(target, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId) return;
 		const nowMs = now();
 		const shared = readSharedQuotaState(quotaSharedStatePath(), nowMs);
 		const entry = shared.entries.get(providerId);

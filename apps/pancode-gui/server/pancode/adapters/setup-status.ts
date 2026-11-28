@@ -6,8 +6,8 @@ import { readLayeredSettings } from "../../../../../src/core/settings-layers.js"
 import { describeMissing, setupStatus } from "../../../../../src/domains/install/setup-status.js";
 import {
 	openAuthStorage,
-	resolveAuthTarget,
-	targetRequiresAuth,
+	resolveAuthConnection,
+	connectionRequiresAuth,
 } from "../../../../../src/domains/providers/auth/index.js";
 import { getRuntimeRegistry } from "../../../../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../../../../src/domains/providers/runtimes/builtins.js";
@@ -25,12 +25,12 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 	const settings = cwd ? readLayeredSettings(cwd).settings : readSettings();
 	const target = settings.connections.find((entry) => entry.id === settings.chat.connection);
 	const runtime = target ? registry.get(target.runtime) : undefined;
-	const authTarget = target && runtime ? resolveAuthTarget(target, runtime) : undefined;
+	const authConnection = target && runtime ? resolveAuthConnection(target, runtime) : undefined;
 	const envVariable = target?.auth?.apiKeyEnvVar?.trim();
 	const projectUrl = target ? projectChosenTargetUrl(target, true) : null;
 	const status = setupStatus({
 		chat: settings.chat,
-		...(target && runtime?.kind === "http" && authTarget
+		...(target && runtime?.kind === "http" && authConnection
 			? {
 					target: {
 						id: target.id,
@@ -38,11 +38,11 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 						...(target.url !== undefined ? { url: target.url } : {}),
 						...(target.defaultModel !== undefined ? { defaultModel: target.defaultModel } : {}),
 						drivesChat: true,
-						...(targetRequiresAuth(target, runtime)
+						...(connectionRequiresAuth(target, runtime)
 							? {
 									credential: {
-										available: openAuthStorage().statusForTarget(authTarget, { includeFallback: false }).available,
-										provider: authTarget.providerId,
+										available: openAuthStorage().statusForConnection(authConnection, { includeFallback: false }).available,
+										provider: authConnection.providerId,
 										...(envVariable ? { envVariable } : {}),
 										...(projectUrl !== null ? { projectUrl } : {}),
 									},

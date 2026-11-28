@@ -75,7 +75,7 @@ export interface ResearchCampaign {
 	allowNoisy: boolean;
 	keep: boolean;
 	/** `yolo` is always contained yolo: the run keeps default's sandbox, judge and caps and never waits for a person. */
-	agent: { target?: string; model?: string; autonomy: ResearchAutonomy; goal?: string };
+	agent: { connection?: string; model?: string; autonomy: ResearchAutonomy; goal?: string };
 	/** Commit the campaign started from; the research branch is created here. */
 	base: string;
 	/** Full ref name of the research branch, `refs/heads/pancode/research/<id>`. */

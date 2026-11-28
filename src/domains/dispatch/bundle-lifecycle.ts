@@ -20,7 +20,7 @@ import {
 } from "../context/sister-repository.js";
 import { ensureClaudeAgentSdk } from "../install/claude-sdk-install.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
-import { targetRequiresAuth } from "../providers/index.js";
+import { connectionRequiresAuth } from "../providers/index.js";
 import { type WorkerMcpAttestation, workerPermissionModeForPermit } from "../safety/worker-permit.js";
 import {
 	assertStoreGrantAdmissible,
@@ -488,8 +488,8 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const sessionShellHash = staticCompositionHash;
 		const personaOverride = personaOverrideFor(req, staticCompositionHash);
 		const currentToolSignature = toolSignatureOf(effectiveTools);
-		const auth = targetRequiresAuth(target.target, target.runtime)
-			? await providers.auth.resolveForTarget(target.target, target.runtime)
+		const auth = connectionRequiresAuth(target.target, target.runtime)
+			? await providers.auth.resolveForConnection(target.target, target.runtime)
 			: null;
 		const claudeCredential =
 			target.runtime.auth === "claude-cli"

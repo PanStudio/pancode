@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import {
-	type AuthTarget,
+	type AuthConnection,
+	connectionRequiresAuth,
 	openAuthStorage,
-	resolveAuthTarget,
-	targetRequiresAuth,
+	resolveAuthConnection,
 } from "../domains/providers/auth/index.js";
 import { type CopilotAuthState, copilotAuthState } from "../domains/providers/copilot-setup.js";
 import {
@@ -15,7 +15,7 @@ import {
 	type ProviderSupportEntry,
 	type ResolvedProviderReference,
 	resolveProviderReference,
-	resolveRuntimeAuthTarget,
+	resolveRuntimeAuthConnection,
 	supportGroupLabel,
 } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -41,7 +41,7 @@ export const CONNECTABLE_LIST_CAPTION =
 export interface ConnectableProviderRow {
 	entry: ProviderSupportEntry;
 	/** The stored or environment credential; null for a runtime that signs in through its own CLI. */
-	status: ReturnType<ReturnType<typeof openAuthStorage>["statusForTarget"]> | null;
+	status: ReturnType<ReturnType<typeof openAuthStorage>["statusForConnection"]> | null;
 	targetCount: number;
 	/** The runtime's own login, once asked (`withOwnLogin`). */
 	login?: CopilotAuthState;
@@ -72,7 +72,7 @@ export function resolveCliProviderReference(input: string): ResolvedProviderRefe
 				throw new Error(`runtime ${oauthProvider.id} is auth-only in this context`);
 			},
 		},
-		authTarget: {
+		authConnection: {
 			providerId: oauthProvider.id,
 			runtimeAuth: "oauth",
 		},
@@ -89,14 +89,16 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 			const runtime = getRuntimeRegistry().get(entry.runtimeId);
 			const targets = settings.connections.filter((target) => target.runtime === entry.runtimeId);
 			if (!entry.connectable) return { entry, status: null, targetCount: targets.length };
-			let status = runtime ? auth.statusForTarget(resolveRuntimeAuthTarget(runtime), { includeFallback: false }) : null;
+			let status = runtime
+				? auth.statusForConnection(resolveRuntimeAuthConnection(runtime), { includeFallback: false })
+				: null;
 			// configure stores a target's key under its own `apiKeyRef` (`target:<id>`),
 			// which the runtime's credential never reads. A connected target connects
 			// the runtime.
 			if (runtime && status && !status.available) {
 				for (const target of targets) {
-					if (!targetRequiresAuth(target, runtime)) continue;
-					const targetStatus = auth.statusForTarget(resolveAuthTarget(target, runtime), { includeFallback: false });
+					if (!connectionRequiresAuth(target, runtime)) continue;
+					const targetStatus = auth.statusForConnection(resolveAuthConnection(target, runtime), { includeFallback: false });
 					if (targetStatus.available) {
 						status = targetStatus;
 						break;
@@ -119,7 +121,7 @@ export function resolveLogoutReference(input: string): ResolvedProviderReference
 	ensureRegistryPopulated();
 	const runtime = getRuntimeRegistry().get(input.slice(RUNTIME_LOGOUT_PREFIX.length));
 	if (!runtime) return null;
-	return { input, target: null, runtime, authTarget: resolveRuntimeAuthTarget(runtime) };
+	return { input, target: null, runtime, authConnection: resolveRuntimeAuthConnection(runtime) };
 }
 
 /** One stored credential `auth logout` can remove, named by an id that removes exactly it. */
@@ -130,8 +132,8 @@ export interface LogoutChoice {
 	group: ProviderSupportEntry["group"];
 	source: "stored-api-key" | "stored-oauth";
 	/** The credential removing this choice drops. */
-	authTarget: AuthTarget;
-	/** The storage key that credential lives under: a stored copy of the target's key variable, else `authTarget.providerId`. */
+	authConnection: AuthConnection;
+	/** The storage key that credential lives under: a stored copy of the target's key variable, else `authConnection.providerId`. */
 	entry: string;
 }
 
@@ -150,7 +152,7 @@ export function listLogoutChoices(): LogoutChoice[] {
 	const byKey = new Map<string, { choice: LogoutChoice; sharedWith: string[] }>();
 	// Rows are keyed by the entry logout would remove: a target's stored copy of its key variable is its own.
 	const add = (choice: Omit<LogoutChoice, "source" | "entry">, status: AuthStatus): void => {
-		const key = status.storedRef ?? choice.authTarget.providerId;
+		const key = status.storedRef ?? choice.authConnection.providerId;
 		const existing = byKey.get(key);
 		if (existing) {
 			existing.sharedWith.push(choice.id);
@@ -163,18 +165,18 @@ export function listLogoutChoices(): LogoutChoice[] {
 		if (!entry.connectable) continue;
 		const runtime = getRuntimeRegistry().get(entry.runtimeId);
 		if (!runtime) continue;
-		const runtimeAuth = resolveRuntimeAuthTarget(runtime);
+		const runtimeAuth = resolveRuntimeAuthConnection(runtime);
 		const id = targetIds.has(entry.runtimeId) ? `${RUNTIME_LOGOUT_PREFIX}${entry.runtimeId}` : entry.runtimeId;
 		add(
-			{ id, label: entry.label, group: entry.group, authTarget: runtimeAuth },
-			auth.statusForTarget(runtimeAuth, { includeFallback: false }),
+			{ id, label: entry.label, group: entry.group, authConnection: runtimeAuth },
+			auth.statusForConnection(runtimeAuth, { includeFallback: false }),
 		);
 		for (const target of settings.connections) {
-			if (target.runtime !== entry.runtimeId || !targetRequiresAuth(target, runtime)) continue;
-			const targetAuth = resolveAuthTarget(target, runtime);
+			if (target.runtime !== entry.runtimeId || !connectionRequiresAuth(target, runtime)) continue;
+			const targetAuth = resolveAuthConnection(target, runtime);
 			add(
-				{ id: target.id, label: `${entry.label} connection`, group: entry.group, authTarget: targetAuth },
-				auth.statusForTarget(targetAuth, { includeFallback: false }),
+				{ id: target.id, label: `${entry.label} connection`, group: entry.group, authConnection: targetAuth },
+				auth.statusForConnection(targetAuth, { includeFallback: false }),
 			);
 		}
 	}

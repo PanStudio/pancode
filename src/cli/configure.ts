@@ -3,12 +3,12 @@
 import { stdin as input, stdout as output } from "node:process";
 import { readSettings, settingsPath } from "../core/config.js";
 import { resolveSharedSettingsArea } from "../core/settings-areas.js";
-import { openAuthStorage, targetRequiresAuth } from "../domains/providers/auth/index.js";
+import { connectionRequiresAuth, openAuthStorage } from "../domains/providers/auth/index.js";
 import {
-	configuredTargetsForRuntime,
+	configuredConnectionsForRuntime,
 	describeRuntimeModels,
 	listProviderSupportEntries,
-	resolveRuntimeAuthTarget,
+	resolveRuntimeAuthConnection,
 	supportGroupLabel,
 } from "../domains/providers/index.js";
 import { closestRuntimeId, getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -62,7 +62,7 @@ function printRuntimeList(includeHidden: boolean): void {
 		const runtime = getRuntimeRegistry().get(entry.runtimeId);
 		const status =
 			runtime && entry.connectable
-				? auth.statusForTarget(resolveRuntimeAuthTarget(runtime), {
+				? auth.statusForConnection(resolveRuntimeAuthConnection(runtime), {
 						includeFallback: false,
 					})
 				: null;
@@ -74,7 +74,7 @@ function printRuntimeList(includeHidden: boolean): void {
 				: runtime?.auth === "api-key"
 					? status?.available
 						? "credential"
-						: targetRequiresAuth({ id: entry.runtimeId, runtime: entry.runtimeId }, runtime)
+						: connectionRequiresAuth({ id: entry.runtimeId, runtime: entry.runtimeId }, runtime)
 							? "needs-key"
 							: "key-optional"
 					: (runtime?.externalLogin ?? runtime?.auth ?? "none");
@@ -83,7 +83,7 @@ function printRuntimeList(includeHidden: boolean): void {
 			runtimeId: entry.runtimeId,
 			label: entry.label,
 			auth: authLabel,
-			targets: configuredTargetsForRuntime(settings, entry.runtimeId).length,
+			targets: configuredConnectionsForRuntime(settings, entry.runtimeId).length,
 			models: describeRuntimeModels(entry, 2),
 		});
 	}

@@ -149,7 +149,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 						resultContractKind: spec.resultContract.kind,
 						specs: agents.listSpecs(),
 						intent: req.intent ?? null,
-						...(req.readOnly === true ? { readOnly: true } : {}),
+						// Harness-origin requests require readOnly: true as an admission floor, so they still declare empty intent to override prose classification.
+						...(req.readOnly === true && req.requestOrigin !== "harness" ? { readOnly: true } : {}),
 					});
 		if (capabilityMismatch?.verdict === "refuse") throw new Error(capabilityMismatch.detail);
 		const planOutside = architectPlanOutsideWriteRoots(req.agentId, spec.resultContract, req.intent);

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
-import type { TargetStatus } from "./contract.js";
+import type { ConnectionStatus } from "./contract.js";
 import { acceptsImageInput } from "./image-input.js";
 import { type CapabilityFlags, EMPTY_CAPABILITIES } from "./types/capability-flags.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
@@ -112,7 +112,7 @@ function applyImageTransportResolution(caps: CapabilityFlags, runtimeId: string)
 /**
  * Resolve the effective capability set for one target/model pair.
  *
- * TargetStatus stores a merged target-level view in `capabilities`, which
+ * ConnectionStatus stores a merged target-level view in `capabilities`, which
  * is adequate for health/readiness, but the model picker and thinking controls
  * need the selected row's own profile hit. When model-keyed
  * `probeCapabilities` are present for this same wire model, rebuild the stack as:
@@ -130,7 +130,7 @@ function applyImageTransportResolution(caps: CapabilityFlags, runtimeId: string)
  * actually do, without baking the detection into the runtime defaults.
  */
 type ProbeCapabilityStatus = Pick<
-	TargetStatus,
+	ConnectionStatus,
 	"target" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId"
 >;
 
@@ -150,7 +150,7 @@ export function probeCapabilitiesForModel(
 
 export function resolveModelCapabilities(
 	status: Pick<
-		TargetStatus,
+		ConnectionStatus,
 		"target" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId"
 	>,
 	wireModelId: string | null | undefined,

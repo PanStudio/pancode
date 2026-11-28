@@ -22,6 +22,7 @@ import {
 	SteeringCapability,
 	ToolProgressCapability,
 } from "../../contracts/capabilities.js";
+import { CollectivesCapability } from "../../contracts/collectives.js";
 import { ContextCapability } from "../../contracts/context-ledger.js";
 import {
 	ELICITATION_CANCEL_METHOD,
@@ -43,6 +44,7 @@ import {
 	ACP_ASIDE_META_KEY,
 	ACP_BOARD_META_KEY,
 	ACP_BRANCHES_META_KEY,
+	ACP_COLLECTIVES_META_KEY,
 	ACP_COMMANDS_META_KEY,
 	ACP_CONTEXT_META_KEY,
 	ACP_DECISION_META_KEY,
@@ -137,6 +139,7 @@ function readCapabilities(result: unknown): AgentCapabilities {
 		...maybe("snapshots", optional(SnapshotsCapability, meta[ACP_SNAPSHOTS_META_KEY])),
 		...maybe("handoff", optional(HandoffCapability, meta[ACP_HANDOFF_META_KEY])),
 		...maybe("fleet", optional(FleetCapability, meta[ACP_FLEET_META_KEY])),
+		...maybe("collectives", optional(CollectivesCapability, meta[ACP_COLLECTIVES_META_KEY])),
 		...maybe("jobs", optional(JobsCapability, meta[ACP_JOBS_META_KEY])),
 		...maybe("context", optional(ContextCapability, meta[ACP_CONTEXT_META_KEY])),
 		...maybe("artifacts", optional(ArtifactsCapability, meta[ACP_ARTIFACTS_META_KEY])),

@@ -14,6 +14,7 @@ import {
 } from "./board.js";
 import { BranchRequest, BranchSwitched, Forked, SessionTree } from "./branches.js";
 import { AgentCapabilities } from "./capabilities.js";
+import { CollectivesDeltas, CollectivesDeltasRequest, CollectivesSnapshot } from "./collectives.js";
 import { Empty, Id } from "./common.js";
 import { ContextLedger } from "./context-ledger.js";
 import { ContextOperationStatus } from "./context-work.js";
@@ -344,6 +345,22 @@ export const sessionWorkRoutes = {
 		response: FleetRunResult,
 		summary: "Start a playbook only when its plan still hashes to the approved one",
 		...runtimeRoutes.startFleetRun,
+	}),
+	sessionCollectives: defineRoute({
+		...get,
+		params: operationParams,
+		response: CollectivesSnapshot,
+		summary: "Read-only operator snapshot of collectives visible to this session",
+		...runtimeRoutes.sessionCollectives,
+	}),
+	sessionCollectivesDeltas: defineRoute({
+		...post,
+		status: 200,
+		params: operationParams,
+		body: CollectivesDeltasRequest,
+		response: CollectivesDeltas,
+		summary: "Paged read-only deltas (or resync notice) for collectives visible to this session",
+		...runtimeRoutes.sessionCollectivesDeltas,
 	}),
 	prepareHandoff: defineRoute({
 		...post,

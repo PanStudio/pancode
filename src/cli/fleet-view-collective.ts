@@ -63,7 +63,7 @@ export function isCollectiveIdToken(value: string): boolean {
 }
 
 /** List ledger directories currently present under `<state>/agentives` (sorted). */
-export function listAgentLedgerIds(root: string = agentivesRoot()): string[] {
+function listAgentLedgerIds(root: string = agentivesRoot()): string[] {
 	try {
 		return readdirSync(root, { withFileTypes: true })
 			.filter((entry) => entry.isDirectory())
@@ -84,25 +84,6 @@ export function resolveAgentLedgerId(
 	const matches = ids.filter((id) => id.startsWith(input));
 	if (matches.length === 1 && matches[0] !== undefined) return { ledgerId: matches[0] };
 	return { candidates: matches };
-}
-
-export interface LoadCollectivesViewOptions {
-	readonly root?: string;
-	readonly stateDir?: string;
-	readonly collectiveId?: string;
-}
-
-export function loadCollectivesView(
-	ledgerId: string,
-	options: LoadCollectivesViewOptions = {},
-): { snapshot: CollectivesSnapshot; scope: CollectivesViewScope } {
-	const stateDir = options.stateDir ?? pancodeStateDir();
-	const scope = resolveSessionCollectivesScope(stateDir, ledgerId, { role: "coord" });
-	const service = createCollectivesViewService({
-		...(options.root !== undefined ? { root: options.root } : {}),
-	});
-	const snapshot = service.snapshot(scope);
-	return { snapshot, scope };
 }
 
 function filterSnapshot(snapshot: CollectivesSnapshot, collectiveId?: string): CollectivesSnapshot {

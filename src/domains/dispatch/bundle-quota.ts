@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { codexAccountScope } from "../../core/codex-account.js";
-import { resolveAuthTarget, resolveRuntimeAuthTarget } from "../providers/auth/index.js";
+import { resolveAuthConnection, resolveRuntimeAuthConnection } from "../providers/auth/index.js";
 import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
 import { createQuotaCache, DEFAULT_QUOTA_CACHE_TTL_MS, type QuotaCache } from "../quota/cache.js";
 import { observedAnthropicQuota, observedCodexQuota, STREAM_QUOTA_TTL_MS } from "../quota/observed.js";
@@ -22,7 +22,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	function routeQuotaProvider(target: ConnectionDescriptor, runtime: RuntimeDescriptor): QuotaProvider | string {
 		const providerId = quotaProviderIdForRuntime(runtime.id);
 		if (providerId === null) return `runtime ${runtime.id} reports no quota`;
-		if (resolveAuthTarget(target, runtime).providerId !== resolveRuntimeAuthTarget(runtime).providerId)
+		if (resolveAuthConnection(target, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
 			return "the route spends a credential the quota reader does not read";
 		return (
 			(options?.quotaProviders ?? buildQuotaProviders)().find((candidate) => candidate.id === providerId) ??
@@ -65,7 +65,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 		nowMs: number,
 	): { snapshot: UsageSnapshot; source: BudgetPoolView["source"] } | null {
 		if (runtime.id !== "openai-codex" && runtime.id !== "anthropic-max") return null;
-		const status = providers.auth.statusForTarget(target, runtime);
+		const status = providers.auth.statusForConnection(target, runtime);
 		if (runtime.id === "anthropic-max") {
 			const profile = status.source === "stored-oauth" ? status.providerId : null;
 			const snapshot = observedAnthropicQuota(target.id, nowMs, profile)?.snapshot;
@@ -137,7 +137,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 
 	/** The chat route by the effective settings, or null when there is none. */
 	function chatQuotaRoute(): { target: ConnectionDescriptor; runtime: RuntimeDescriptor } | null {
-		const target = providers.getTarget(getEffectiveSettings()?.chat?.connection ?? "");
+		const target = providers.getConnection(getEffectiveSettings()?.chat?.connection ?? "");
 		const runtime = target === null ? null : providers.getRuntime(target.runtime);
 		return target === null || runtime === null ? null : { target, runtime };
 	}

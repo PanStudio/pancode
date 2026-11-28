@@ -7,7 +7,7 @@ import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
 import type { Candidate } from "../domains/install/setup-status.js";
-import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../domains/providers/auth/index.js";
+import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { offeredAsChatModel } from "../domains/providers/index.js";
@@ -150,8 +150,8 @@ export async function detectChatRoutes(
 		// A copilot-sdk target holds no key of its own: it rides the Copilot sign-in, which headless keeps closed.
 		if (headless && runtime.id === "copilot-sdk") continue;
 		if (
-			targetRequiresAuth(target, runtime) &&
-			!auth.statusForTarget(resolveAuthTarget(target, runtime), { includeFallback: false }).available
+			connectionRequiresAuth(target, runtime) &&
+			!auth.statusForConnection(resolveAuthConnection(target, runtime), { includeFallback: false }).available
 		)
 			continue;
 		const model = target.defaultModel ?? curatedModel(runtime);

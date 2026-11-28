@@ -30,8 +30,8 @@ export function match(
 		timeoutSeconds: 60,
 		maxCostUsd: null,
 		check: null,
-		contenders: contenders.map(([target, model], index) => ({
-			target,
+		contenders: contenders.map(([connection, model], index) => ({
+			connection,
 			model,
 			index,
 			status: "done",
