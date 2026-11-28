@@ -110,7 +110,8 @@ export function cacheKeepaliveRoute(request: CacheKeepaliveRequest): CacheKeepal
 			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
 		case "openai-codex-responses":
 			// Codex accepts max_output_tokens (the 16-token-capped request's unmodified follow-up read 1280 of its
-			// 1408 prompt tokens from cache, 2026-10-30); Pi's adapter sends no cap, so the replay adds it to the body.
+			// 1408 prompt tokens from cache, 2026-10-30); the Codex runtime turns Pi's cap off (supportsMaxOutputTokens),
+			// so the replay adds it to the body.
 			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
 		default:
 			return route(lifetime, 1);
@@ -201,7 +202,7 @@ export function cacheKeepaliveOptions(
 		signal,
 	};
 	if (request.model.api !== "openai-codex-responses") return options;
-	// Pi's Codex adapter ignores maxTokens; the cap goes on the body after the turn's own payload edits.
+	// The Codex runtime keeps maxTokens off the request; the cap goes on the body after the turn's own payload edits.
 	const onPayload = request.options?.onPayload;
 	return {
 		...options,
