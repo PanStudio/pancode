@@ -49,7 +49,7 @@ async function warmWorkerTarget(input: StartupPreparation, status: ConnectionSta
 	) {
 		telemetryHub().emit("prewarm.decided", {
 			round: "worker",
-			targetId: target.id,
+			connectionId: target.id,
 			model: modelId,
 			ran: false,
 			reason: deployment.reason,
@@ -86,7 +86,7 @@ async function warmWorkerTarget(input: StartupPreparation, status: ConnectionSta
 	}
 	telemetryHub().emit("prewarm.settled", {
 		round: "worker",
-		targetId: target.id,
+		connectionId: target.id,
 		model: modelId,
 		ttftMs: result.timing.ttftMs,
 		apiMs: result.timing.apiMs,

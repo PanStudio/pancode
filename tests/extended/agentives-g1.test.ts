@@ -8,24 +8,33 @@ import { afterEach, describe, it } from "node:test";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import {
-	contestIsolationOf,
-	openContestBoard,
-	openCouncilBoard,
-	openReviewBoard,
-} from "../../src/domains/agentives/contests.js";
-import {
+	AgentLedger,
+	AgentLedgerError,
 	assignSeat,
 	closeCollective,
+	contestIsolationOf,
 	foldLedger,
+	heldLedger,
 	hostLedger,
+	memberCapabilities,
+	openContestBoard,
+	openCouncilBoard,
 	openPeerCollective,
+	openReviewBoard,
 	readLedgerSource,
+	visibleEntries,
 } from "../../src/domains/agentives/index.js";
-import { AgentLedger } from "../../src/domains/agentives/ledger.js";
-import { AgentLedgerError } from "../../src/domains/agentives/store.js";
-import { visibleEntries } from "../../src/domains/agentives/view.js";
+import { COUNCIL_SEAT_NOT_RUN_ID } from "../../src/domains/agents/result-contract-council.js";
+import {
+	endAttemptSeat,
+	joinAttemptSeat,
+	proposeFromSeat,
+	seatAttempt,
+} from "../../src/domains/dispatch/attempt-ledger.js";
 import { pancodeControlPaths } from "../../src/lib/secrets/secret-paths.js";
 import { competeResult } from "../../src/tools/dispatch-compete.js";
+import { councilResult, runCouncil } from "../../src/tools/dispatch-council.js";
+import { reviewGateResult } from "../../src/tools/dispatch-review.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -832,6 +841,317 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 			const competeDetails = (res.details as { compete?: { isolation?: string; board?: string } } | undefined)?.compete;
 			assert.equal(competeDetails?.isolation, "unenforced");
 			assert.match(competeDetails?.board ?? "", /isolation=unenforced/);
+		}
+	});
+
+	it("shares hostLedger across openContestBoard and sibling collectives and enforces live slot seating", async () => {
+		const prevState = process.env.PANCODE_STATE_DIR;
+		const stateDir = makeTempRoot();
+		process.env.PANCODE_STATE_DIR = stateDir;
+		const ledgerId = `g1-host-${Date.now()}`;
+		try {
+			const peer = await openPeerCollective({
+				ledger: ledgerId,
+				origin: "parallel:sibling",
+				tasks: [{ title: "sibling task", brief: "keep ledger open" }],
+			});
+			const board = await openContestBoard({
+				ledgerId,
+				origin: "compete:live-slot",
+				confirm: "operator",
+				isolation: "unenforced",
+				candidateCount: 2,
+				title: "Live slot contest",
+				brief: "Two candidates isolated by slot",
+			});
+			assert.ok(board);
+			assert.equal(board.ledger, heldLedger(ledgerId), "contest board must reuse process hostLedger");
+			assert.equal(
+				readLedgerSource(ledgerId).entries.some((e) => e.collective === board.collective),
+				true,
+				"live contest entries must be visible through readLedgerSource before close",
+			);
+
+			const seat1 = await seatAttempt({
+				id: board.ledgerId,
+				collective: board.collective,
+				task: board.task,
+				member: board.seatForSlot(1),
+				slot: 1,
+			});
+			const seat2 = await seatAttempt({
+				id: board.ledgerId,
+				collective: board.collective,
+				task: board.task,
+				member: board.seatForSlot(2),
+				slot: 2,
+			});
+			assert.ok(seat1 && seat2);
+			assert.equal(seat1.member, "m1");
+			assert.equal(seat2.member, "m2");
+			const caps = memberCapabilities({
+				runtime: { id: "native", kind: "http" },
+				bridgesLedger: true,
+				peerData: true,
+				steers: true,
+			});
+			assert.equal(
+				joinAttemptSeat(seat1, {
+					agent: "coder",
+					role: "candidate",
+					run: "live-run-1",
+					node: "local",
+					route: { target: "openai-codex", model: "gpt-6-luna" },
+					capabilities: caps,
+				}),
+				true,
+			);
+			assert.equal(
+				joinAttemptSeat(seat2, {
+					agent: "coder",
+					role: "candidate",
+					run: "live-run-2",
+					node: "local",
+					route: { target: "openai-codex", model: "gpt-6-luna" },
+					capabilities: caps,
+				}),
+				true,
+			);
+			assert.equal(board.hasMemberRun(1, "live-run-1"), true);
+			assert.equal(board.hasMemberRun(2, "live-run-2"), true);
+			assert.equal(board.hasMemberRun(1, "unseated-run"), false);
+
+			const m2Post = proposeFromSeat(
+				seat2,
+				{ collective: board.collective, task: board.task, body: { kind: "finding", claim: "slot-2 private finding" } },
+				undefined,
+				stateDir,
+			);
+			assert.equal("id" in m2Post, true);
+			const m2EntryId = "id" in m2Post ? m2Post.id : "";
+
+			const m1AddressM2 = proposeFromSeat(
+				seat1,
+				{ collective: board.collective, to: ["m2"], body: { kind: "message", text: "peek" } },
+				undefined,
+				stateDir,
+			);
+			assert.equal("refusal" in m1AddressM2, true, "live slot seat must not address competitor");
+
+			const m1CiteM2 = proposeFromSeat(
+				seat1,
+				{
+					collective: board.collective,
+					refs: [m2EntryId],
+					body: { kind: "review", passed: true, evidence: "cited peer" },
+				},
+				undefined,
+				stateDir,
+			);
+			assert.equal("refusal" in m1CiteM2, true, "live slot seat must not cite competitor entry");
+
+			const m1Visible = visibleEntries(board.ledger.source, {
+				role: "member",
+				collective: board.collective,
+				member: "m1",
+			});
+			assert.equal(
+				m1Visible.some((e) => e.id === m2EntryId),
+				false,
+				"m1 view must hide m2 finding",
+			);
+
+			endAttemptSeat(
+				seat1,
+				{ outcome: "succeeded", output: { state: "final", text: "c1", bytes: 2, truncated: false }, digest: DIGEST_A },
+				false,
+			);
+			endAttemptSeat(
+				seat2,
+				{ outcome: "succeeded", output: { state: "final", text: "c2", bytes: 2, truncated: false }, digest: DIGEST_B },
+				false,
+			);
+
+			await board.close("succeeded", "compete:live-slot");
+			assert.ok(
+				heldLedger(ledgerId),
+				"closing contest board must not release hostLedger while sibling collective is open",
+			);
+
+			await closeCollective(ledgerId, peer.collective);
+			assert.equal(heldLedger(ledgerId), undefined, "hostLedger releases once last collective closes");
+		} finally {
+			if (prevState === undefined) delete process.env.PANCODE_STATE_DIR;
+			else process.env.PANCODE_STATE_DIR = prevState;
+		}
+	});
+
+	it("surfaces D15 isolation: unenforced in councilResult and reviewGateResult (pass and exhausted)", async () => {
+		const fakeDeps = {
+			dispatch: {},
+			getAgentSpecs: () => [],
+		} as unknown as DispatchToolDeps;
+
+		const councilRes = councilResult(fakeDeps, {
+			group: "council-d15",
+			isolation: "unenforced",
+			board: "collective c1 (peers, audience=round, status=succeeded, isolation=unenforced)",
+			runs: [],
+			report: {
+				members: [
+					{ label: "m1", runId: "r1", round: 1, answer: "answer one" },
+					{ label: "m2", runId: COUNCIL_SEAT_NOT_RUN_ID, round: 1, answer: "", failed: { reason: "target down" } },
+				],
+				synthesis: { kind: "none" },
+			},
+		});
+		assert.equal(councilRes.kind, "ok");
+		if (councilRes.kind === "ok") {
+			assert.match(councilRes.output, /isolation: unenforced/);
+			assert.doesNotMatch(councilRes.output.toLowerCase(), /\bsealed\b/);
+		}
+
+		const reviewPass = await reviewGateResult(
+			fakeDeps,
+			{
+				runs: [],
+				decisions: [],
+				group: "review-d15",
+				verdict: "pass",
+				cycles: 1,
+				isolation: "unenforced",
+				board: "collective c2 (serialized, audience=all, status=succeeded, isolation=unenforced)",
+			},
+			4096,
+			"compact",
+		);
+		assert.equal(reviewPass.kind, "ok");
+		if (reviewPass.kind === "ok") {
+			assert.match(reviewPass.output, /isolation: unenforced/);
+			assert.doesNotMatch(reviewPass.output.toLowerCase(), /\bsealed\b/);
+			const gate = (reviewPass.details as { gate?: { group?: string; isolation?: string; board?: string } } | undefined)
+				?.gate;
+			assert.equal(gate?.group, "review-d15");
+			assert.equal(gate?.isolation, "unenforced");
+			assert.match(gate?.board ?? "", /isolation=unenforced/);
+		}
+
+		const reviewExhausted = await reviewGateResult(
+			fakeDeps,
+			{
+				runs: [],
+				decisions: [],
+				group: "review-exhaust-d15",
+				verdict: null,
+				cycles: 2,
+				isolation: "unenforced",
+				board:
+					"collective c3 (serialized, audience=all, status=failed, isolation=unenforced)\n  verdict e9: exhausted cycle=2",
+				needsDecision: "review gate exhausted after 2 cycles",
+			},
+			4096,
+			"compact",
+		);
+		assert.equal(reviewExhausted.kind, "error");
+		if (reviewExhausted.kind === "error") {
+			assert.match(reviewExhausted.message, /isolation: unenforced/);
+			assert.match(reviewExhausted.message, /exhausted/);
+			assert.doesNotMatch(reviewExhausted.message.toLowerCase(), /\bsealed\b/);
+			const gate = (reviewExhausted.details as { gate?: { isolation?: string; board?: string } } | undefined)?.gate;
+			assert.equal(gate?.isolation, "unenforced");
+			assert.match(gate?.board ?? "", /exhausted/);
+		}
+	});
+
+	it("closes council collective as partial when a seat fails at runtime and failed when all seats fail", async () => {
+		const prevState = process.env.PANCODE_STATE_DIR;
+		const stateDir = makeTempRoot();
+		process.env.PANCODE_STATE_DIR = stateDir;
+		try {
+			const makeCouncilDeps = (outcomes: Record<string, "succeeded" | "failed">): Parameters<typeof runCouncil>[0] => {
+				let n = 0;
+				return {
+					dispatch: {
+						dispatch: async (req: { council?: { label: string; round?: number }; target?: string; model?: string }) => {
+							const runId = `council-run-${++n}`;
+							const label = req.council?.label ?? "member";
+							const outcome = outcomes[label] ?? "succeeded";
+							return {
+								runId,
+								events: (async function* () {})(),
+								finalPromise: Promise.resolve({
+									runId,
+									agentId: "scout",
+									targetId: req.target ?? "openai-codex",
+									wireModelId: req.model ?? "gpt-6-luna",
+									outcome,
+									exitCode: outcome === "succeeded" ? 0 : 1,
+									...(outcome === "failed" ? { outcomeDetail: "provider 400" } : {}),
+									output: { state: "final", text: outcome === "succeeded" ? "answer" : "", bytes: 6, truncated: false },
+									council: req.council,
+									node: { id: "local", kind: "local" },
+									safety: { sandbox: { mode: "off", backend: null, available: null } },
+								}),
+							};
+						},
+						abort: () => {},
+						getRun: () => undefined,
+					},
+					getAgentSpecs: () => [],
+					getSandboxIsolation: () => "unenforced",
+				} as unknown as Parameters<typeof runCouncil>[0];
+			};
+
+			const partialId = `g1-council-partial-${Date.now()}`;
+			await runCouncil(
+				makeCouncilDeps({ ok: "succeeded", broken: "failed" }),
+				{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
+				{
+					members: [
+						{ label: "ok", target: "openai-codex", model: "gpt-6-luna" },
+						{ label: "broken", target: "openai-codex", model: "missing-model" },
+					],
+					rounds: 1,
+					synthesis: "none",
+				},
+				undefined,
+				undefined,
+				undefined,
+				partialId,
+			);
+			const partialEntries = readLedgerSource(partialId).entries;
+			const partialBarrier = partialEntries.find((e) => e.body.kind === "round.barrier");
+			const partialClose = partialEntries.find((e) => e.body.kind === "collective.close");
+			assert.ok(partialBarrier && partialBarrier.body.kind === "round.barrier");
+			assert.deepEqual(partialBarrier.body.present, ["m1"]);
+			assert.equal(partialBarrier.body.missing.length, 1);
+			assert.equal(partialBarrier.body.missing[0]?.member, "m2");
+			assert.ok(partialClose && partialClose.body.kind === "collective.close");
+			assert.equal(partialClose.body.outcome, "partial");
+
+			const failedId = `g1-council-failed-${Date.now()}`;
+			await runCouncil(
+				makeCouncilDeps({ a: "failed", b: "failed" }),
+				{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
+				{
+					members: [
+						{ label: "a", target: "openai-codex", model: "missing-a" },
+						{ label: "b", target: "openai-codex", model: "missing-b" },
+					],
+					rounds: 1,
+					synthesis: "none",
+				},
+				undefined,
+				undefined,
+				undefined,
+				failedId,
+			);
+			const failedClose = readLedgerSource(failedId).entries.find((e) => e.body.kind === "collective.close");
+			assert.ok(failedClose && failedClose.body.kind === "collective.close");
+			assert.equal(failedClose.body.outcome, "failed");
+		} finally {
+			if (prevState === undefined) delete process.env.PANCODE_STATE_DIR;
+			else process.env.PANCODE_STATE_DIR = prevState;
 		}
 	});
 });

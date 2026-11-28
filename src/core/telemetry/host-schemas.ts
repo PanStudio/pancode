@@ -203,7 +203,7 @@ export const PrewarmDecidedSchema = Type.Object(
 	{
 		round: vocabulary(["prompt", "worker"]),
 		trigger: Type.Optional(prewarmLabel),
-		targetId: Type.Optional(ExistingId),
+		connectionId: Type.Optional(ExistingId),
 		model: Type.Optional(ExistingId),
 		ran: Type.Boolean(),
 		reason: Type.Optional(prewarmLabel),
@@ -216,7 +216,7 @@ export const PrewarmDecidedSchema = Type.Object(
 export const PrewarmSettledSchema = Type.Object(
 	{
 		round: vocabulary(["prompt", "model-wake", "worker"]),
-		targetId: ExistingId,
+		connectionId: ExistingId,
 		model: ExistingId,
 		trigger: Type.Optional(prewarmLabel),
 		ttftMs: Type.Union([duration, Type.Null()]),

@@ -683,7 +683,7 @@ function renderRunSummary(run: SettledRunView, report: RunRecordVerificationRepo
 	const tokens = factValue(settled.totalTokens);
 	return [
 		`Agent: ${settled.agentId} · Run: ${run.runId}`,
-		`Model: ${settled.route.wireModelId} (${settled.route.targetId})`,
+		`Model: ${settled.route.wireModelId} (${settled.route.connectionId})`,
 		...(result?.failureMessage ? [result.failureMessage] : []),
 		...(result?.outcomeDetail ? [result.outcomeDetail] : []),
 		"",

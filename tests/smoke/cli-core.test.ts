@@ -521,7 +521,7 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 			strictEqual(run.settled.exitCode, 0);
 			strictEqual(run.settled.outcome, "succeeded");
 			strictEqual(run.settled.agentId, "main-agent");
-			strictEqual(run.settled.route.targetId, "local-smoke");
+			strictEqual(run.settled.route.connectionId, "local-smoke");
 			strictEqual(run.settled.route.wireModelId, "mock-model");
 			strictEqual(run.row.runId, runIds[0]);
 			ok(typeof run.row.sessionId === "string" && run.row.sessionId.length > 0);

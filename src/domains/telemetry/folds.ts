@@ -243,7 +243,7 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 					attemptId: data.attemptId,
 					attempt: data.attempt,
 					// A response model is learned at settlement; it is not part of the request identity (#434).
-					target: { ...data.target, reportedModel: { kind: "unknown", reason: "not-observed" } },
+					connection: { ...data.connection, reportedModel: { kind: "unknown", reason: "not-observed" } },
 					roundKind: data.roundKind,
 					toolChoice: data.toolChoice,
 				} satisfies CallStarted,

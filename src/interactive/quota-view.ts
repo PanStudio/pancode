@@ -408,8 +408,9 @@ function recordedStatus(run: RunTelemetryV1): DispatchStatusPresentation {
 function recordedRoute({ run, enqueued }: RecordedWorkerRun): string {
 	const route = run.settled?.route ?? enqueued;
 	if (!route) return "Route not recorded";
+	const connectionId = "connectionId" in route ? route.connectionId : route.targetId;
 	const node = run.settled ? run.settled.node?.id : enqueued?.node;
-	return `${route.targetId} / ${route.wireModelId}${node && node !== "local" ? ` ${GLYPH.sep} ${node}` : ""}`;
+	return `${connectionId} / ${route.wireModelId}${node && node !== "local" ? ` ${GLYPH.sep} ${node}` : ""}`;
 }
 
 /**

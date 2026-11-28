@@ -158,9 +158,9 @@ function peerCharge(input: WorkerRunInput, pricing: Pricing): ProviderCharge | n
 	return { currency: "USD", amount, ...(freeRoute && amount.value > 0 ? { discrepancy: "free-route" as const } : {}) };
 }
 
-function externalTarget(input: WorkerRunInput) {
+function externalConnection(input: WorkerRunInput) {
 	return {
-		targetId: input.target.id,
+		connectionId: input.target.id,
 		runtimeId: input.runtime.id,
 		api: input.runtime.id,
 		requestedModel: input.wireModelId,
@@ -250,7 +250,7 @@ export function recordExternalUsagePart(
 			scope: "run",
 			partId,
 			revision: 0,
-			target: externalTarget(input),
+			connection: externalConnection(input),
 		},
 		input.telemetryContext,
 	);
@@ -270,7 +270,7 @@ export function observeExternalWorkerRun(
 		{ host: hostname(), pid: process.pid, birthToken: processBirthToken(), monoEpochWallMs: performance.timeOrigin },
 		emit,
 	);
-	const target = externalTarget(input);
+	const connection = externalConnection(input);
 
 	let revision = 0;
 	const calls = new Set<string>();
@@ -316,7 +316,7 @@ export function observeExternalWorkerRun(
 							callId,
 							attemptId,
 							attempt: 0,
-							target: { ...target, reportedModel: reportedModelFromMessage(payload) },
+							connection: { ...connection, reportedModel: reportedModelFromMessage(payload) },
 							roundKind: "unknown",
 							toolChoice: "unknown",
 							stages: { settle: null },
@@ -339,7 +339,7 @@ export function observeExternalWorkerRun(
 						source: input.runtime.id === "claude-sdk" ? "claude-sdk" : "external-cli",
 						scope: "run",
 						revision: revision++,
-						target,
+						connection,
 					},
 					context,
 				);

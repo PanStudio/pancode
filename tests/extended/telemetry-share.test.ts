@@ -204,7 +204,7 @@ test("a content-free share drops a planted secret, verifies as an archive, and i
 			makeTelemetryRecord("prompt.compiled", { structure, layoutVersion: 1, tokenEstimate: 10, sections: 1 }, context, at),
 			makeTelemetryRecord(
 				"call.started",
-				{ ...call, objects: { toolSchemas }, target: { ...call.target, requestedModel: MODEL_PATH } },
+				{ ...call, objects: { toolSchemas }, connection: { ...call.connection, requestedModel: MODEL_PATH } },
 				{ ...context, callId: call.callId, attemptId: call.attemptId },
 				at,
 			),
@@ -280,7 +280,7 @@ test("a content-free share drops a planted secret, verifies as an archive, and i
 		for (const leak of [CLAIM, USER, PRIVATE_PATH, MODEL_PATH, "ledger-private", PRIVATE_HOST, PASSWORD, "horse"])
 			ok(!unpacked.includes(leak), `${leak} left in the archive`);
 		// A provider's plain model id is no path and stays readable.
-		ok(unpacked.includes((golden.record.data as EventPayload<"run.settled">).route.targetId));
+		ok(unpacked.includes((golden.record.data as EventPayload<"run.settled">).route.connectionId));
 		const check = verifyShareArchive(archive);
 		strictEqual(check.failure, null);
 		strictEqual(check.manifest?.installId, installId);
@@ -504,7 +504,10 @@ async function prewarmedProcess(stateDir: string) {
 			["hostname-vllm", "qwen3.8-27b"],
 			["site-b-sglang", "qwen3.8-27b"],
 			["lab-c-litellm", "claude-opus-5-5"],
-		].map(([targetId, model]) => ({ kind: "prewarm.decided", data: { round: "prompt", ran: true, targetId, model } })),
+		].map(([connectionId, model]) => ({
+			kind: "prewarm.decided",
+			data: { round: "prompt", ran: true, connectionId, model },
+		})),
 	);
 	return resolveShareScopes(stateDir, {
 		sessions: [],
@@ -546,7 +549,7 @@ test("a report share anonymizes target ids, verifies, and rejects a target id ed
 			if (row.kind === "header") return row.header;
 			const data = row.record.data as EventPayload<"prewarm.decided">;
 			return row.record.k === "prewarm.decided"
-				? { ...row.record, data: { ...data, targetId: "hostname-vllm" } }
+				? { ...row.record, data: { ...data, connectionId: "hostname-vllm" } }
 				: row.record;
 		});
 		const resealed = sealSharedScope({
