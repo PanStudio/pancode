@@ -41,6 +41,12 @@ import type { LedgerSnapshot } from "../domains/dispatch/state.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
+import {
+	isCollectiveIdToken,
+	parseCollectiveTarget,
+	resolveAgentLedgerId,
+	runCollectiveView,
+} from "./fleet-view-collective.js";
 import { DEFAULT_WIDTH, loadRunViewModel, MIN_WIDTH, resolveRunId, truncatePlain } from "./fleet-view-model.js";
 import {
 	COLOR_DEPTHS,
@@ -65,13 +71,17 @@ import {
 	renderFleetRunView,
 } from "./fleet-view-root.js";
 
-const HELP = `pancode fleet view <runId|fleetRootId> [--follow] [--all]
+const HELP = `pancode fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--follow] [--all]
+pancode fleet view <ledgerId> --collective [<collectiveId>] [--follow] [--json]
 pancode fleet view <runId> --follow --pane [--all]
 pancode fleet view <runId> --json [--all]
 pancode fleet view --watch <selection-file> [--dock-taps <file>] [--color-depth <depth>] [--all]
 
 Follow one dispatched run from its durable state: the run ledger entry, the
-run's display feed, and the run's sealed record once it settles.
+run's display feed, and the run's sealed record once it settles. Or read an
+agentives ledger (session id or fleet root id) directly from disk to inspect
+collectives, their task graph, seats, attempts, board, verdicts, directives
+and grants.
 
 Once the run's seal verifies, the snapshot also names the model the run
 requested next to the models the providers reported, the cost with its pricing
@@ -80,8 +90,9 @@ provenance, and the label the route settled with.
 A code step id (code-...) a fleet root lists shows the step's settled record
 and its captured command output.
 
-  --json       print the snapshot and the sealed run record as JSON
-  --follow     keep tailing until the run's terminal line, then stay open (q exits)
+  --collective [cN]  read collectives from the ledger (optionally filtered to one collective id)
+  --json       print the snapshot (or collective view) as JSON
+  --follow     keep tailing whole lines as they land, then stay open (q exits)
   --pane       with --follow: the logs pane, one clipped row per event at the pane's
                width, detail from the TUI's output detail (the logs pane runs this)
   --watch      the workers dashboard: a board of this session's workers, and a
@@ -123,6 +134,8 @@ function fail(message: string): number {
 
 interface ParsedViewArgs {
 	runId?: string;
+	collective: boolean;
+	collectiveId?: string;
 	watchPath?: string;
 	tapPath?: string;
 	colorDepth?: ColorDepth;
@@ -140,10 +153,26 @@ interface ParsedViewArgs {
 }
 
 function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
-	const parsed: ParsedViewArgs = { follow: false, pane: false, all: false, json: false, help: false };
+	const parsed: ParsedViewArgs = {
+		collective: false,
+		follow: false,
+		pane: false,
+		all: false,
+		json: false,
+		help: false,
+	};
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i];
 		if (arg === undefined) continue;
+		if (arg === "--collective") {
+			parsed.collective = true;
+			const next = args[i + 1];
+			if (next !== undefined && isCollectiveIdToken(next)) {
+				parsed.collectiveId = next;
+				i += 1;
+			}
+			continue;
+		}
 		if (arg === "--follow") {
 			parsed.follow = true;
 			continue;
@@ -226,6 +255,9 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 	if (parsed.pane && !parsed.follow) {
 		return "--pane belongs to --follow";
 	}
+	if (parsed.collective && (parsed.watchPath !== undefined || parsed.pane)) {
+		return "--collective reads an agentives ledger; drop --watch and --pane";
+	}
 	return parsed;
 }
 
@@ -300,15 +332,55 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		process.stderr.write(HELP);
 		return 2;
 	}
+	const collectiveTarget = parseCollectiveTarget(parsed.runId);
+	const requestedCollectiveId = parsed.collectiveId ?? collectiveTarget.collectiveId;
+	if (parsed.collective || collectiveTarget.collectiveId !== undefined) {
+		const resolvedLedger = resolveAgentLedgerId(collectiveTarget.ledgerInput);
+		if (!("ledgerId" in resolvedLedger)) {
+			return resolvedLedger.candidates.length === 0
+				? fail(`unknown agent ledger '${collectiveTarget.ledgerInput}' (none under ${pancodeStateDir()}/agentives)`)
+				: fail(
+						`agent ledger id '${collectiveTarget.ledgerInput}' is ambiguous: ${resolvedLedger.candidates.slice(0, 8).join(", ")}`,
+					);
+		}
+		return runCollectiveView({
+			ledgerId: resolvedLedger.ledgerId,
+			...(requestedCollectiveId !== undefined ? { collectiveId: requestedCollectiveId } : {}),
+			follow: parsed.follow,
+			json: parsed.json,
+			width: terminalWidth(),
+		});
+	}
 	// A fleet root names a whole run, not a dispatched one, so it renders as the
-	// step index rather than as a run. --follow has nothing to tail on a root:
-	// the index changes only when a step settles.
+	// step index rather than as a run. When an agentives ledger exists for the
+	// fleet root, `--follow` follows its whole lines directly.
 	if (parsed.runId.startsWith(FLEET_ROOT_PREFIX)) {
 		const root = resolveFleetRootId(parsed.runId, scope);
 		if (!("rootId" in root)) {
+			const fallbackLedger = resolveAgentLedgerId(parsed.runId);
+			if ("ledgerId" in fallbackLedger) {
+				if (parsed.pane) return fail("--pane follows a run id, not a collective ledger");
+				return runCollectiveView({
+					ledgerId: fallbackLedger.ledgerId,
+					follow: parsed.follow,
+					json: parsed.json,
+					width: terminalWidth(),
+				});
+			}
 			return root.candidates.length === 0
 				? fail(`unknown fleet run '${parsed.runId}' (no record under ${fleetRunsDir()})`)
 				: fail(`fleet root id '${parsed.runId}' is ambiguous: ${root.candidates.slice(0, 8).join(", ")}`);
+		}
+		if (parsed.follow && !parsed.pane) {
+			const ledgerForRoot = resolveAgentLedgerId(root.rootId);
+			if ("ledgerId" in ledgerForRoot) {
+				return runCollectiveView({
+					ledgerId: ledgerForRoot.ledgerId,
+					follow: true,
+					json: parsed.json,
+					width: terminalWidth(),
+				});
+			}
 		}
 		const fleetModel = loadFleetRunViewModel(root.rootId, { scope });
 		if (fleetModel === null) return fail(`unknown fleet run '${root.rootId}'`);
@@ -331,6 +403,19 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		}
 	}
 	if (!("runId" in resolved)) {
+		const resolvedLedger = resolveAgentLedgerId(parsed.runId);
+		if ("ledgerId" in resolvedLedger) {
+			if (parsed.pane) return fail("--pane follows a run id, not a collective ledger");
+			return runCollectiveView({
+				ledgerId: resolvedLedger.ledgerId,
+				follow: parsed.follow,
+				json: parsed.json,
+				width: terminalWidth(),
+			});
+		}
+		if (resolvedLedger.candidates.length > 0) {
+			return fail(`agent ledger id '${parsed.runId}' is ambiguous: ${resolvedLedger.candidates.slice(0, 8).join(", ")}`);
+		}
 		return resolved.candidates.length === 0
 			? fail(`unknown run '${parsed.runId}' (not in the run ledger under ${pancodeStateDir()})`)
 			: fail(`run id '${parsed.runId}' is ambiguous: ${resolved.candidates.slice(0, 8).join(", ")}`);
