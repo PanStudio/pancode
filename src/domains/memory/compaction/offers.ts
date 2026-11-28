@@ -174,10 +174,11 @@ export function createFoldOffers(
 		const proposed = build(offer.text);
 		const price = (userText: string) =>
 			estimateAgentContextTokens({ systemPrompt, messages: [buildUserMessage(userText)] });
+		const proposedTokens = price(proposed);
 		const fits =
-			input.model.contextWindow > 0 && price(proposed) + (maxTokens ?? summaryRoom) + 64 <= input.model.contextWindow;
-		if (!fits) return declined("no-fit", { proposed: price(proposed), window: input.model.contextWindow });
-		const use = { originalInputTokens: price(raw), substitutedInputTokens: price(proposed) };
+			input.model.contextWindow > 0 && proposedTokens + (maxTokens ?? summaryRoom) + 64 <= input.model.contextWindow;
+		if (!fits) return declined("no-fit", { proposed: proposedTokens, window: input.model.contextWindow });
+		const use = { originalInputTokens: price(raw), substitutedInputTokens: proposedTokens };
 		if (use.substitutedInputTokens >= use.originalInputTokens)
 			return declined("no-gain", { proposed: use.substitutedInputTokens, raw: use.originalInputTokens });
 		fold.memoryOffer = offer;

@@ -12,7 +12,24 @@ import {
 } from "../overlays/rewind.js";
 import type { OverlayGeneralOpenersDeps } from "./types.js";
 
-export function createRewindOpener(deps: OverlayGeneralOpenersDeps): () => void {
+export function createRewindOpener(
+	deps: Pick<
+		OverlayGeneralOpenersDeps,
+		| "isTurnInFlight"
+		| "notify"
+		| "transitions"
+		| "tui"
+		| "terminal"
+		| "closeOverlay"
+		| "dismissNotification"
+		| "getSlashNotice"
+		| "refreshFooter"
+		| "requestRender"
+		| "getSessionId"
+		| "stateDir"
+		| "getSessionMeta"
+	>,
+): () => void {
 	/** Files are only written while no turn runs: a turn in flight is about to change them again. */
 	const turnBlocksRewind = (): boolean => {
 		if (deps.isTurnInFlight?.() !== true) return false;

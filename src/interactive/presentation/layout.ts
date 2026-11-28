@@ -12,7 +12,20 @@ import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import { animationStep } from "../theme/index.js";
 import type { PresentationScope } from "./scope.js";
 
-export function createPresentationLayout(scope: PresentationScope) {
+export function createPresentationLayout(
+	scope: Pick<
+		PresentationScope,
+		| "deps"
+		| "factories"
+		| "requestRender"
+		| "panelsStage"
+		| "factsStage"
+		| "editorStage"
+		| "telemetrySnapshot"
+		| "footer"
+		| "transcriptView"
+	>,
+) {
 	const { deps, factories, requestRender } = scope;
 	const { banner, chatPanel, contextActivityStore, dispatchBoardStore, followUpQueuePanel, renderTrace, settings } =
 		scope.panelsStage;
