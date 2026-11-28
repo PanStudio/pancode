@@ -888,7 +888,14 @@ function openFenceRows(
 		layout.parentThrough !== parent.through
 	) {
 		// The opening line and one short code line draw the opening line's rows and one more.
-		const rows = markdownRows(chatMarkdown(`${open.opener}\nx`, bareFences), width, bareFences);
+		const rows = markdownRows(
+			chatMarkdown(`${open.opener}\nx`, bareFences),
+			width,
+			bareFences,
+			undefined,
+			undefined,
+			marks,
+		);
 		const header = rows.length - 1;
 		const start = open.opener.length + 1;
 		layout = {
@@ -920,7 +927,7 @@ function openFenceRows(
 	if (settleTo - 1 > layout.through) {
 		const code = region.slice(layout.through, settleTo - 1);
 		const md = fenceMarkdown(`${open.opener}\n${code}`, bareFences, open, layout.carry);
-		const rows = markdownRows(md, width, bareFences);
+		const rows = markdownRows(md, width, bareFences, undefined, undefined, marks);
 		appendChunkRows(layout, rows.slice(layout.header), SETTLED_CHUNK_MIN_ROWS);
 		const lexer = open.lexer;
 		if (lexer !== null && layout.carry !== undefined) {
@@ -937,6 +944,8 @@ function openFenceRows(
 		width,
 		bareFences,
 		memo,
+		undefined,
+		marks,
 	).slice(layout.header);
 }
 
