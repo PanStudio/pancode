@@ -1,6 +1,6 @@
 # Arena
 
-`pancode arena` gives one prompt to 2 to 4 target/model pairs side by side. You see their answers and diffs without
+`pancode arena` gives one prompt to 2 to 4 connection/model pairs side by side. You see their answers and diffs without
 knowing which model produced which, vote, and get standings from your votes. PanCode records results and never judges:
 no model grades a contender, and standings come only from your votes.
 
@@ -33,10 +33,10 @@ It has no file, program or network permission of its own: everything it runs goe
 
 ## Quick start
 
-Name two `<target>/<model>` pairs from `pancode targets` and give them a prompt:
+Name two `<connection>/<model>` pairs from `pancode connections` and give them a prompt:
 
 ```bash
-pancode arena run --contender <target>/<model> --contender <target>/<model> \
+pancode arena run --contender <connection>/<model> --contender <connection>/<model> \
   -- "Fix the bug in calc.py so test_calc.py passes."
 pancode arena show <match-id>          # the id run printed; answers and diffs under blind labels
 pancode arena vote <match-id> A        # or B, tie, both-bad
@@ -44,7 +44,7 @@ pancode arena vote <match-id> A        # or B, tie, both-bad
 
 | You want to | Use |
 | --- | --- |
-| Pick a model or target for a kind of task in your own repository | `arena run`, then `arena vote` and `arena standings` |
+| Pick a model or connection for a kind of task in your own repository | `arena run`, then `arena vote` and `arena standings` |
 | See how two models approach the same bug before trusting either | `arena run --check <id>` |
 
 Every subcommand works headless with `--json`, and `pancode arena --help` lists every flag. `--cwd <dir>` runs it for
@@ -59,7 +59,7 @@ pancode arena run --suite bugs --check unit \
   -- "Fix the bug in calc.py so test_calc.py passes. Keep the change minimal."
 ```
 
-A contender is `<target>/<model>`, split at the first `/`, so models with slashes in their names work. Every contender
+A contender is `<connection>/<model>`, split at the first `/`, so models with slashes in their names work. Every contender
 runs as a normal `pancode run`, so the same safety policy, cost accounting and run evidence apply. Inside Git, every
 contender runs in its own worktree from `HEAD`. Uncommitted changes are not part of the baseline, and the worktrees are
 removed when the match ends, after each contender's diff is saved. Outside Git, or with `--read-only`, contenders only
@@ -104,15 +104,15 @@ pancode arena standings --suite bugs
 ```
 
 Before a vote, `show` lists each contender's answer, diff, turns, tool calls, writes, blocks and check result. It hides
-the target, model, duration, tokens and cost, and redacts identifying text such as session ids and worktree paths.
+the connection, model, duration, tokens and cost, and redacts identifying text such as session ids and worktree paths.
 `--reveal` before a vote is refused. One vote counts per match. `--replace` changes it, and the journal keeps both. The
 choices are a label, `tie` or `both-bad`. A diff longer than 256 KiB, or one that would take the answer past 1 MiB, is
 cut and marked `diffTruncated`; the whole diff stays in the match directory.
 
 `arena list [--suite <name>]` lists the recorded matches with their status, contender count, vote, suite and prompt. It
-names the target/model pairs (under `--json`) only for a voted match, so it never unblinds a pending one.
+names the connection/model pairs (under `--json`) only for a voted match, so it never unblinds a pending one.
 
-`standings` counts wins, losses, ties and both-bad votes per target/model. Once an identity has 5 votes, it also shows an
+`standings` counts wins, losses, ties and both-bad votes per connection/model. Once an identity has 5 votes, it also shows an
 Elo rating. Every identity starts at 1000, and the votes are replayed in match order with K 32, so the same records
 always give the same ratings. A win beats every other contender in the match, `tie` is a draw between each pair, and
 `both-bad` leaves ratings alone. In a 3- or 4-way match, K is split across the opponents.
@@ -139,8 +139,8 @@ under `.pancode/arena/` by PanCode 0.9.1 and earlier are not read.
 Contenders do not inherit your whole environment. Each gets the safe command variables (`PATH`, `HOME`, `USER`, `LANG`,
 `TMPDIR`, the XDG base dirs), PanCode's own `PANCODE_*`, `LC_*`, `TERM`, `SHELL`, `TZ`, `NODE_OPTIONS`, proxy and CA
 variables, git author and committer names and emails, and the names in `safety.sandboxPassEnv`. From the credentials
-it gets only its own target's: the target's `auth.apiKeyEnvVar`, its runtime's default key variable, and that runtime's
-own variables. A contender loses everything else: other targets' keys, `GITHUB_TOKEN`/`GH_TOKEN`, `SSH_AUTH_SOCK`,
+it gets only its own connection's: the connection's `auth.apiKeyEnvVar`, its runtime's default key variable, and that runtime's
+own variables. A contender loses everything else: other connections' keys, `GITHUB_TOKEN`/`GH_TOKEN`, `SSH_AUTH_SOCK`,
 cloud logins its runtime does not read, `HERDR_*`, `DISPLAY`, `EDITOR`, and toolchain variables such as `VIRTUAL_ENV`.
 Add a name it needs to `safety.sandboxPassEnv`.
 

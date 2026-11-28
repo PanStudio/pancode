@@ -22,8 +22,8 @@ completion (its finish claim, the host's assessment and the facts that lowered
 it) and verification (outcome and cause codes).
 
 The roster file is a mapping with one key, roster: a list of entries, each with
-target, model, an optional thinking level and an optional label (default
-<target>/<model>[@<thinking>]); labels must be unique. The answers file is a
+connection, model, an optional thinking level and an optional label (default
+<connection>/<model>[@<thinking>]); labels must be unique. The answers file is a
 \`pancode run --answers\` file and is validated before anything starts; a fixture
 that asks no questions takes \`answers: []\`.
 
@@ -32,7 +32,7 @@ pass after another; each run is its own entry with its pass in entry.json
 (repetition, from 0) and, when N > 1, in its directory (<NN-label>-r<K>). Each
 entry gets a fresh copy of the fixture and its own
 empty PanCode data, state and cache under --out, so entries share no sessions
-or memory. Each uses your config directory as it is (targets, credentials,
+or memory. Each uses your config directory as it is (connections, credentials,
 installed extensions), as your own \`pancode run\` would: nothing secret is
 copied under --out, and a login an entry refreshes is saved to your credential
 store. Each also reads the runtime components you installed with

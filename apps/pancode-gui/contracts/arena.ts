@@ -14,7 +14,7 @@ export const ArenaNote = Type.String({ minLength: 1, maxLength: 500, pattern: "^
 const ArenaPrompt = Type.String({ minLength: 1, maxLength: 8000 });
 const ArenaTimeoutSeconds = Type.Integer({ minimum: 30, maximum: 3600 });
 
-const ArenaContenderRequest = Type.Object({ target: Id, model: ModelRef }, closed);
+const ArenaContenderRequest = Type.Object({ connection: Id, model: ModelRef }, closed);
 export const ArenaStartRequest = Type.Object(
 	{
 		prompt: ArenaPrompt,
@@ -72,7 +72,7 @@ export const ArenaEntry = Type.Object(
 			Type.Object(
 				{
 					index: Type.Integer({ minimum: 0 }),
-					target: Type.String(),
+					connection: Type.String(),
 					model: Type.String(),
 					durationMs: Nullable(Type.Number({ minimum: 0 })),
 					sessionId: Nullable(Type.String()),
@@ -129,7 +129,7 @@ export type ArenaMatches = Static<typeof ArenaMatches>;
 export const ArenaStanding = Type.Object(
 	{
 		identity: Type.String(),
-		target: Type.String(),
+		connection: Type.String(),
 		model: Type.String(),
 		votes: Type.Integer({ minimum: 0 }),
 		wins: Type.Integer({ minimum: 0 }),

@@ -291,7 +291,7 @@
 		"route": {
 			"type": "object",
 			"properties": {
-				"target": { "type": "string" },
+				"connection": { "type": "string" },
 				"model": { "type": "string" },
 				"thinking": { "type": "string" }
 			}
