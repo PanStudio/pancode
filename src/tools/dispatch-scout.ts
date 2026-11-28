@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Authenticated two-call Scout continuation protocol and the dependency plan runner it shares with model-authored DAGs. */
 
+import { renderUsdLimit } from "../core/telemetry/render.js";
 import type { ScoutResult } from "../domains/agents/result-contract-types.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { DispatchContract, DispatchPlanTaskResolution, DispatchRequest } from "../domains/dispatch/contract.js";
@@ -126,6 +127,14 @@ export async function runDependencyPlan<T, S>(input: {
 	const stepOrder: string[] = input.plan.steps.map((step) => step.id);
 	let collectiveId: string | undefined;
 	let ledgerId: string | undefined;
+	let planReserved = false;
+	const heldCostByOwner = new Map<string, number>();
+	const resolutionByStep = new Map<string, DispatchPlanTaskResolution>();
+	const resolutionOf = (stepId: string): DispatchPlanTaskResolution => {
+		const resolution = resolutionByStep.get(stepId);
+		if (resolution === undefined) throw new Error(`plan step '${stepId}' was not preflighted`);
+		return resolution;
+	};
 	const byStep = new Map<
 		string,
 		{ task: ResolvedDispatchPlanArtifact["tasks"][number] | null; request: DispatchRequest }
@@ -168,15 +177,44 @@ export async function runDependencyPlan<T, S>(input: {
 				if (bound.task !== null && !approvedRouteHolds(input.artifact, bound.task, resolution)) {
 					throw new Error(`plan step '${step.id}' drifted from its approved route`);
 				}
+				resolutionByStep.set(step.id, resolution);
 				return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, nodeId: resolution.node.id };
 			},
-			reserve(_plan, admissions) {
+			// The plan's own reservation was prepared at admission. A live addition or restart gets a reservation of its
+			// own, so its members exist to be consumed and a refused edit rolls back only what it reserved; the approved
+			// ceiling bounds everything the plan holds, a restart's new attempt on top of the one it replaced.
+			reserve(reservedPlan, admissions) {
 				const cost = admissions.reduce((sum, admission) => sum + admission.costUpperBoundUsd, 0);
 				const ceilingUsd = input.artifact.costCeilingUsd;
-				if (!Number.isFinite(cost) || (ceilingUsd > 0 && cost > ceilingUsd)) {
-					throw new Error("dependency plan drifted above its approved cost ceiling");
+				const heldUsd = [...heldCostByOwner.values()].reduce((sum, usd) => sum + usd, 0);
+				if (!planReserved) {
+					if (!Number.isFinite(cost) || (ceilingUsd > 0 && cost > ceilingUsd)) {
+						throw new Error("dependency plan drifted above its approved cost ceiling");
+					}
+					planReserved = true;
+					heldCostByOwner.set(input.reservationOwnerId, cost);
+					return { ownerId: input.reservationOwnerId };
 				}
-				return { ownerId: input.reservationOwnerId };
+				if (!Number.isFinite(cost) || (ceilingUsd > 0 && heldUsd + cost > ceilingUsd)) {
+					throw new Error(
+						`dependency plan edit refused: the plan would hold ${renderUsdLimit(heldUsd + cost)} against its approved cost ceiling of ${renderUsdLimit(ceilingUsd)}`,
+					);
+				}
+				const reservations = input.dispatch.reservations;
+				if (reservations === undefined) throw new Error("dependency plan edit refused: reservations are unavailable");
+				const record = reservations.prepare({
+					topology: "parallel",
+					tasks: admissions.map(({ step }) => ({
+						memberId: step.id,
+						wave: Math.max(
+							0,
+							reservedPlan.waves.findIndex((wave) => wave.includes(step.id)),
+						),
+						resolution: resolutionOf(step.id),
+					})),
+				});
+				heldCostByOwner.set(record.ownerId, cost);
+				return { ownerId: record.ownerId };
 			},
 			ledgerId: sessionLedgerId(input.dispatch, null),
 			async run(step, handoffs, reservation, place) {
@@ -208,7 +246,10 @@ export async function runDependencyPlan<T, S>(input: {
 				};
 			},
 			cancel: (assignmentId, reason) => input.dispatch.abort(assignmentId, reason),
-			release: (ownerId) => input.dispatch.reservations?.release(ownerId),
+			release: (ownerId) => {
+				heldCostByOwner.delete(ownerId);
+				input.dispatch.reservations?.release(ownerId);
+			},
 			releaseUnconsumed: (ownerId) => input.dispatch.reservations?.rollbackUnconsumed(ownerId),
 		},
 		input.signal,

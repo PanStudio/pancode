@@ -2,10 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { promisify } from "node:util";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import {
 	AgentLedger,
@@ -27,6 +29,8 @@ import {
 	markDetachedBatchOwnerTold,
 	registerDetachedBatch,
 } from "../../src/domains/dispatch/detached-batches.js";
+import { cwdHash } from "../../src/engine/session.js";
+import { liveRecordPath, liveSessionsDir } from "../../src/lib/heartbeat/heartbeat.js";
 
 const tempDirs: string[] = [];
 
@@ -265,6 +269,54 @@ describe("D2 detached batches on the agent ledger", () => {
 			await releaseHostLedger("shared-id");
 		} finally {
 			env2.restore();
+		}
+	});
+
+	it("leaves a live owner's ledger unfenced when another process collects its batch", async () => {
+		const env = withTempState();
+		try {
+			const batch = await openPeerCollective({
+				ledger: "owner-1",
+				origin: "dispatch detached batch",
+				tasks: [{ title: "work", brief: "do work" }],
+			});
+			const batchId = `${batch.ledger}/${batch.collective}`;
+			await registerDetachedBatch({
+				batchId,
+				collective: { ledger: batch.ledger, collective: batch.collective },
+				runs: [{ runId: "r1", assignmentId: "r1", agentId: "scout" }],
+				sessionId: "owner-1",
+				cwd: env.stateDir,
+			});
+			await closeCollective(batch.ledger, batch.collective);
+			// This process owns session owner-1 and still runs another dispatch on its ledger.
+			const live = await openPeerCollective({
+				ledger: "owner-1",
+				origin: "dispatch parallel",
+				tasks: [{ title: "live", brief: "still running" }],
+			});
+			const now = new Date().toISOString();
+			mkdirSync(liveSessionsDir(), { recursive: true });
+			writeFileSync(
+				liveRecordPath("owner-1"),
+				`${JSON.stringify({ schema: 1, id: "owner-1", cwd: env.stateDir, cwdHash: cwdHash(env.stateDir), host: hostname(), pid: process.pid, birth: null, startedAt: now, at: now, surface: "run", version: "0.0.0", user: "u" })}\n`,
+			);
+
+			const module = new URL("../../src/domains/dispatch/detached-batches.ts", import.meta.url).href;
+			const script = `const { markDetachedBatchCollected } = await import(${JSON.stringify(module)});
+				process.stdout.write(JSON.stringify(await markDetachedBatchCollected(${JSON.stringify(batchId)}, "fork-1")));`;
+			const { stdout } = await promisify(execFile)(
+				process.execPath,
+				["--import", "tsx", "--input-type=module", "-e", script],
+				{ env: process.env },
+			);
+			await closeCollective(live.ledger, live.collective);
+			strictEqual(JSON.parse(stdout), null);
+			const views = foldLedger(readAgentLedgerFiles("owner-1").entries).collectives;
+			ok(views.find((view) => view.id === live.collective)?.close !== undefined);
+			strictEqual(getDetachedBatch(batchId)?.collectedAt, null);
+		} finally {
+			env.restore();
 		}
 	});
 });
