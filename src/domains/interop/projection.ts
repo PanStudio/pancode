@@ -300,6 +300,7 @@ export function projectAgent(input: {
 		name,
 		tools: { required: ["read"], optional: ["grep", "find", "ls"] },
 		skills: [...(input.bindSkills ?? [])],
+		audience: "custom",
 		category: "research",
 		capabilityClass: "read-only",
 		latencyClass: "balanced",
