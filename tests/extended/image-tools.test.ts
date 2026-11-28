@@ -5,27 +5,26 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ToolNames } from "../../src/core/tool-names.js";
+import { omitImageBlocks } from "../../src/engine/image-context.js";
 import { readTool } from "../../src/tools/read.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5X8AAAAASUVORK5CYII=";
 
-test("read returns bounded image content for vision and a named limitation otherwise", async () => {
+test("read returns bounded image content regardless of route vision so history survives model switches", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "pancode-images-"));
 	const path = join(dir, "image.bin");
 	writeFileSync(path, Buffer.from(PNG, "base64"));
 	try {
-		const result = await readTool.run({ path }, { supportsImages: true });
-		strictEqual(result.kind, "ok");
-		if (result.kind === "ok") {
-			strictEqual(result.images?.length, 1);
-			strictEqual(result.images?.[0]?.mimeType, "image/png");
-		}
-		for (const supportsImages of [false, undefined]) {
-			const limited = await readTool.run({ path }, supportsImages === undefined ? {} : { supportsImages });
-			strictEqual(limited.kind, "error");
-			if (limited.kind === "error") match(limited.message, /IMAGE_INPUT_UNSUPPORTED/);
+		for (const supportsImages of [true, false, undefined]) {
+			const result = await readTool.run({ path }, supportsImages === undefined ? {} : { supportsImages });
+			strictEqual(result.kind, "ok");
+			if (result.kind === "ok") {
+				strictEqual(result.images?.length, 1);
+				strictEqual(result.images?.[0]?.mimeType, "image/png");
+			}
 		}
 		writeFileSync(path, "ordinary text");
 		const text = await readTool.run({ path }, { supportsImages: true });
@@ -163,6 +162,7 @@ test("agent adapter emits visual content blocks and nonvision shaping explains o
 	});
 	registry.register({
 		...readTool,
+		name: ToolNames.Verify,
 		run: async () => ({
 			kind: "ok",
 			output: "visual evidence",
@@ -207,6 +207,49 @@ test("agent adapter emits visual content blocks and nonvision shaping explains o
 
 test("read surface advertises supported images with an explicit vision condition", () => {
 	match(readTool.description, /PNG, JPEG, GIF, or WebP image when the routed model supports vision/);
+});
+
+test("read keeps image content in session history on non-vision models for per-request projection (C138)", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pancode-c138-"));
+	const path = join(dir, "plot.png");
+	writeFileSync(path, Buffer.from(PNG, "base64"));
+	try {
+		const raw = await readTool.run({ path }, { supportsImages: false });
+		strictEqual(raw.kind, "ok");
+		if (raw.kind !== "ok") return;
+		strictEqual(raw.images?.length, 1);
+		ok(!/IMAGE_INPUT_UNSUPPORTED|omitted/i.test(raw.output), raw.output);
+
+		const shaped = shapeToolResult(readTool, raw, { supportsImages: false, toolResultMaxBytes: 65_536 });
+		strictEqual(shaped.kind, "ok");
+		if (shaped.kind !== "ok") return;
+		strictEqual(shaped.images?.length, 1);
+		ok(!/IMAGE_INPUT_UNSUPPORTED|omitted/i.test(shaped.output), shaped.output);
+
+		// Session history keeps the image block intact; per-request projection omits it on text-only models.
+		const historyMessage = {
+			role: "toolResult" as const,
+			toolCallId: "read-1",
+			toolName: "read",
+			content: [{ type: "text" as const, text: shaped.output }, ...(shaped.images ?? [])],
+			isError: false,
+			timestamp: 0,
+		};
+		const projected = omitImageBlocks([historyMessage]);
+		const projectedContent = projected[0]?.role === "toolResult" ? projected[0].content : [];
+		strictEqual(projectedContent.filter((block) => block.type === "image").length, 0);
+		match(
+			projectedContent
+				.filter((block) => block.type === "text")
+				.map((block) => block.text)
+				.join("\n"),
+			/Image omitted from this request/,
+		);
+		// Original session history still retains the image for a later vision-capable model turn.
+		strictEqual(historyMessage.content.filter((block) => block.type === "image").length, 1);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("image reads charge encoded pixels to the shared observation pool", async () => {
