@@ -4,7 +4,7 @@
 import { type CheckoutRootLookup, checkoutRootLookup } from "../../tools/task-worktree.js";
 import { admitAttemptRoute, delegateToAcpPeer, openAttemptAdmission } from "./attempt-admit.js";
 import { createAttemptFold } from "./attempt-fold.js";
-import { failAttemptSeat } from "./attempt-ledger.js";
+import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
 import { prepareAttemptWorker } from "./attempt-prepare.js";
 import { createAttemptReceiptDraft } from "./attempt-receipt.js";
 import { openAttemptRun } from "./attempt-run.js";
@@ -40,15 +40,17 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		);
 		const delegated = await delegateToAcpPeer(rt, openedAttempt);
 		if (delegated !== undefined) return delegated;
-		const admittedAttempt = Object.assign(openedAttempt, await admitAttemptRoute(rt, openedAttempt));
+		// Seated before capacity admission, so a request that times out in the queue ends its attempt there.
+		attempt.ledgerSeat = await seatRequest(openedAttempt.req);
 		const runningAttempt = await (async () => {
 			try {
+				const admittedAttempt = Object.assign(openedAttempt, await admitAttemptRoute(rt, openedAttempt));
 				const preparedAttempt = Object.assign(admittedAttempt, await prepareAttemptWorker(rt, admittedAttempt));
 				const spawnedAttempt = Object.assign(preparedAttempt, await spawnAttemptWorker(rt, preparedAttempt));
 				const foldingAttempt = Object.assign(spawnedAttempt, createAttemptFold(rt, spawnedAttempt));
 				return Object.assign(foldingAttempt, await openAttemptRun(rt, foldingAttempt));
 			} catch (error) {
-				// The seat (assigned while preparing) has no run that will seal; its attempt ends here.
+				// The seat has no run that will seal; its attempt ends here.
 				failAttemptSeat(attempt.ledgerSeat, error, preparation?.signal?.aborted);
 				throw error;
 			}

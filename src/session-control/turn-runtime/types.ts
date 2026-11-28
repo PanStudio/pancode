@@ -21,7 +21,7 @@ import type { HostInserts } from "../host-inserts.js";
 import type { TurnContext } from "../turn-context.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
 import type { TurnPersistence } from "../turn-persistence.js";
-import type { AgentRuntime, ChatLoopTarget, TurnRuntimeState } from "../turn-state.js";
+import type { AgentRuntime, ChatLoopConnection, TurnRuntimeState } from "../turn-state.js";
 
 export type AssistantDeltaEvent =
 	| {
@@ -159,9 +159,9 @@ export interface TurnRuntime {
 	/** Where the run's current model call stands: what decides whether a route pick can still move it. */
 	callWait(): RunningCallWait;
 	/** Resolve a route without touching the live agent. Throws as `ensureRuntime` does on a route that cannot run. */
-	previewRoute(route?: { target: string; model: string }): { target: ChatLoopTarget; model: EngineModel } | null;
+	previewRoute(route?: { target: string; model: string }): { target: ChatLoopConnection; model: EngineModel } | null;
 	/** Put a settled agent on another route for its next call, keeping its conversation, subscribers and run. */
-	rebindRoute(target: ChatLoopTarget): void;
+	rebindRoute(target: ChatLoopConnection): void;
 	/**
 	 * Install on the session tool surface so admission verdicts reach the panel.
 	 * The engine's `tool_execution_end` carries only `isError` and result text,

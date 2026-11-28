@@ -15,7 +15,7 @@ import type { AgentMessage, EngineModel } from "../../engine/types.js";
 import type { resolveAgentTools } from "../../tools/agent-tools.js";
 import { fallbackIdentityPrompt } from "../chat-loop/messages.js";
 import { stalledRequestEnd } from "../turn-recovery.js";
-import type { AgentRuntime, ChatLoopTarget } from "../turn-state.js";
+import type { AgentRuntime, ChatLoopConnection } from "../turn-state.js";
 import { createStreamAdmission } from "./admission.js";
 import { createCallTelemetry } from "./calls.js";
 import { createContinuation } from "./continuation.js";
@@ -132,9 +132,9 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 
 /** What ensureRuntime settled before it builds a new agent for the selected route. */
 interface AgentBuildInputs {
-	readonly target: ChatLoopTarget;
+	readonly target: ChatLoopConnection;
 	readonly model: EngineModel;
-	readonly initialThinkingLevel: ChatLoopTarget["runtimeResolution"]["effectiveThinkingLevel"];
+	readonly initialThinkingLevel: ChatLoopConnection["runtimeResolution"]["effectiveThinkingLevel"];
 	readonly tools: ReturnType<typeof resolveAgentTools>;
 	readonly priorMessages: AgentMessage[];
 	readonly targetSettings: string;

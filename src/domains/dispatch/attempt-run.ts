@@ -12,6 +12,7 @@ import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { budgetExemptRoute, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
+import { connectionToolCapability } from "./connection-resolution.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { startDispatchEventPump } from "./event-pump.js";
 import { withAttemptRole } from "./execution-role.js";
@@ -103,6 +104,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		if (grantAttempt !== undefined)
 			rt.grants.grantRunFallbacks.set(envelope.id, attempt.spec.escalation?.fallback ?? "deny");
 		attempt.lineage = rt.control.lineageFor(req, envelope.id);
+		const queuedAs = launch.lease.assignmentId;
 		if (req.lineage === undefined) {
 			if (launch.lease.assignmentId !== attempt.lineage.rootRunId) {
 				rt.capacity.capacityAdmission.rename(launch.lease.leaseId, attempt.lineage.rootRunId);
@@ -113,13 +115,19 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		const seat = attempt.ledgerSeat;
 		if (seat !== null) {
 			const http = lifecycle.runtimeKind === "http";
+			const ledgerAdmitted =
+				seat.board &&
+				connectionToolCapability(lifecycle.target) &&
+				lifecycle.envelope.tools.direct.includes(ToolNames.Ledger);
 			const capabilities = workerRuntimeCapabilities(lifecycle.target.runtime, {
-				ledgerAdmitted: lifecycle.envelope.tools.direct.includes(ToolNames.Ledger),
+				ledgerAdmitted,
+				steeringEnabled: rt.options?.workerSteering !== false,
 			});
 			joinAttemptSeat(seat, {
 				agent: req.agentId,
 				role: lifecycle.runRole,
 				run: envelope.id,
+				...(queuedAs === envelope.id ? {} : { alias: queuedAs }),
 				node: placed.id,
 				route: { target: lifecycle.target.target.id, model: lifecycle.target.wireModelId },
 				capabilities,
@@ -333,6 +341,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	const activeRun: ActiveRun = {
 		runId: envelope.id,
 		req,
+		ledgerSeat: attempt.ledgerSeat,
 		abort: () => {
 			attempt.callsAtAbort ??= [...inFlightCalls.values()];
 			abort();

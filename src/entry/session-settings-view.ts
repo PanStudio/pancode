@@ -513,7 +513,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			const effectiveAvailable = thinking?.supportedLevels ?? (["off"] as ThinkingLevel[]);
 			return advanceThinkingLevel(thinking?.effectiveLevel ?? current.chat.thinkingLevel ?? "off", effectiveAvailable);
 		},
-		nextScopedTarget: (direction) => advanceScopedTarget(getCurrentSettings(), direction),
+		nextScopedConnection: (direction) => advanceScopedTarget(getCurrentSettings(), direction),
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),
 	});
 	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null =>

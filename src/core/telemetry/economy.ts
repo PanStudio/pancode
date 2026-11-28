@@ -390,7 +390,7 @@ export const EconomyProjectionSchema = Type.Object(
 			{
 				role: Type.Array(EconomyGroupSchema),
 				model: Type.Array(EconomyGroupSchema),
-				target: Type.Array(EconomyGroupSchema),
+				connection: Type.Array(EconomyGroupSchema),
 				pool: Type.Array(EconomyPoolRowSchema),
 			},
 			closed,

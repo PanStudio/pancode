@@ -245,8 +245,8 @@ it("never rewrites runs.json for a live worker's spend; a heartbeat transition d
 						};
 						const data = {
 							...{ callId, attemptId, attempt: 0, roundKind: "normal" as const, toolChoice: "auto" as const },
-							target: {
-								...{ targetId: "fixture", runtimeId: "fixture", api: "fixture", requestedModel: "fixture" },
+							connection: {
+								...{ connectionId: "fixture", runtimeId: "fixture", api: "fixture", requestedModel: "fixture" },
 								reportedModel: { kind: "unknown" as const, reason: "not-observed" as const },
 							},
 							stages: { settle: 1 },

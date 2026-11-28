@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
-import { chatPickerModels } from "../../src/cli/configure-target.js";
+import { chatPickerModels } from "../../src/cli/configure-connection.js";
 import type { ConnectionStatus } from "../../src/domains/providers/contract.js";
 import {
 	canonicalizeWireModelId,

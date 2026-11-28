@@ -6,6 +6,15 @@ export type { BoardEntry, BoardOptions, CorroborationState } from "./board.js";
 export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
 export type { MemberCapabilities, MemberCapabilitiesInput } from "./capabilities.js";
 export { memberCapabilities, SUBPROCESS_MEMBER_CAPABILITIES } from "./capabilities.js";
+export type { ContestBoard, ContestIsolation, CouncilBoard } from "./contests.js";
+export {
+	contestIsolationOf,
+	ledgerOutcomeOf,
+	normalizeLedgerId,
+	openContestBoard,
+	openCouncilBoard,
+	openReviewBoard,
+} from "./contests.js";
 export type { PeerDelivery, PeerDeliveryOptions, PeerRecipient } from "./delivery.js";
 export { createPeerDelivery } from "./delivery.js";
 export type { DirectiveRecorder, DirectiveRecorderOptions } from "./directives.js";
@@ -16,6 +25,7 @@ export type {
 	ClaimView,
 	CollectiveStatus,
 	CollectiveView,
+	DetachedCollectiveView,
 	DirectiveView,
 	FindingView,
 	GrantView,
@@ -31,6 +41,7 @@ export type {
 export { foldLedger } from "./fold.js";
 export type {
 	AttemptEnd,
+	DetachCollectiveInput,
 	LedgerSeatRef,
 	OpenCollectiveInput,
 	OpenPeerCollectiveInput,
@@ -41,23 +52,29 @@ export type {
 export {
 	assignSeat,
 	closeCollective,
-	closeLedgerCollectives,
+	collectCollective,
+	deleteLedger,
+	detachCollective,
 	endSeat,
+	followMainPeerData,
 	heldLedger,
 	hostLedger,
 	joinSeat,
+	listHostLedgerIds,
 	memberPageSource,
+	onHostLedgerAppend,
 	openCollective,
-	openCollectives,
 	openPeerCollective,
 	readLedgerSource,
 	releaseHostLedger,
+	SESSIONLESS_COLLECTOR,
 	skipTasks,
+	tellCollectiveOwner,
 } from "./host.js";
 export type { HostEntryDraft, LedgerAdmission, LedgerIngress } from "./ledger.js";
 export { AgentLedger, LEDGER_COLLECTIVE_MAX_BYTES, LEDGER_INBOX_MAX_BYTES } from "./ledger.js";
 export type { LedgerScan } from "./segment.js";
-export { agentivesRoot, ledgerDir } from "./segment.js";
+export { agentivesRoot, ledgerDir, listLedgerIds } from "./segment.js";
 export type { LedgerSource, LedgerStoreOptions, LedgerStoreState } from "./store.js";
 export { AgentLedgerError, readAgentLedgerFiles } from "./store.js";
 export type { LedgerCursor, LedgerDeltas, LedgerSnapshot, LedgerViewEntry, WorkerLedgerPage } from "./view.js";

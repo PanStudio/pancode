@@ -35,6 +35,16 @@ import type { ConnectionDescriptor } from "../domains/providers/types/connection
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import type { SendChatTest } from "./chat-test.js";
 import { sendChatTest } from "./chat-test.js";
+import {
+	applyConnection,
+	assertOrchestratorReplacementEligible,
+	contextWindowUndiscovered,
+	deriveConnectionId,
+	PROTOCOL_COMPAT_RUNTIME_IDS,
+	railPrefix,
+	setOrchestratorPointer,
+	setWorkerDefaultPointer,
+} from "./configure-connection.js";
 import type { ConfigureWizardHost } from "./configure-host.js";
 import {
 	CATEGORY_STEP,
@@ -62,16 +72,6 @@ import {
 	type Step,
 	type Wizard,
 } from "./configure-onboarding-state.js";
-import {
-	applyTarget,
-	assertOrchestratorReplacementEligible,
-	contextWindowUndiscovered,
-	deriveTargetId,
-	PROTOCOL_COMPAT_RUNTIME_IDS,
-	railPrefix,
-	setOrchestratorPointer,
-	setWorkerDefaultPointer,
-} from "./configure-target.js";
 import type { InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, shortenPath } from "./install-presenter.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
@@ -137,7 +137,7 @@ function applyAnswers(
 		throw new Error(`Connection '${descriptor.id}' already exists; use Edit a connection.`);
 	}
 	assertOrchestratorReplacementEligible(settings, descriptor);
-	applyTarget(settings, descriptor);
+	applyConnection(settings, descriptor);
 	// The first target is the one everything points at. A second target is a
 	// choice, and that is what the settings menu is for; asking a new user
 	// which of their one target should answer chat is not a question.
@@ -225,8 +225,8 @@ export async function runOnboardingWizard(
 	const offered: OfferedRoute[] = [];
 	if (options.mode === "first" && !options.runtime) {
 		const settings = readSettings();
-		const { classifyDefaultTarget } = await import("./default-target.js");
-		if (classifyDefaultTarget(settings).kind !== "usable") {
+		const { classifyDefaultConnection } = await import("./default-connection.js");
+		if (classifyDefaultConnection(settings).kind !== "usable") {
 			const { collectSetupCandidates } = await import("./detect-chat-routes.js");
 			const registry = getRuntimeRegistry();
 			for (const candidate of await collectSetupCandidates(settings)) {
@@ -256,7 +256,7 @@ export async function runOnboardingWizard(
 		targetId:
 			existing?.id ??
 			(options.mode !== "edit" && options.runtime
-				? deriveTargetId(options.runtime.id, readSettings().connections)
+				? deriveConnectionId(options.runtime.id, readSettings().connections)
 				: undefined),
 		url: existing?.url,
 		model: existing?.defaultModel,
@@ -385,7 +385,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 	if (answers.mode !== "edit" && answers.runtime && answers.targetId !== undefined) {
 		const taken = readSettings().connections;
 		if (taken.some((target) => target.id === answers.targetId))
-			answers.targetId = deriveTargetId(answers.runtime.id, taken);
+			answers.targetId = deriveConnectionId(answers.runtime.id, taken);
 	}
 	const targetId = answers.targetId;
 	if (!runtime || targetId === undefined)
@@ -459,7 +459,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		updateSettings((settings) => applyAnswers(settings, answers, descriptor, chatEligible));
 		if (typeof answers.tested === "object" && answers.model !== undefined)
 			recordConnectionCheck(descriptor, answers.model, answers.tested.latencyMs);
-		wizard.host?.onTargetSaved?.();
+		wizard.host?.onConnectionSaved?.();
 	} catch (error) {
 		presenter.fail("settings were not written", error instanceof Error ? error.message : String(error));
 		presenter.done("Connection settings not saved");

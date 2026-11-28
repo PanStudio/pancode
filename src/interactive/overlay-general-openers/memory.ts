@@ -14,7 +14,23 @@ import {
 import { openMemoryOverlay } from "../memory-overlay.js";
 import type { OverlayGeneralOpenersDeps } from "./types.js";
 
-export function createMemoryOpener(deps: OverlayGeneralOpenersDeps): () => void {
+export function createMemoryOpener(
+	deps: Pick<
+		OverlayGeneralOpenersDeps,
+		| "openMemoryOverlay"
+		| "transitions"
+		| "getTaskMemoryStatus"
+		| "dataDir"
+		| "notify"
+		| "stateDir"
+		| "getSessionMeta"
+		| "tui"
+		| "getSettings"
+		| "closeOverlay"
+		| "sessionFlowRestricted"
+		| "requestRender"
+	>,
+): () => void {
 	const openMemoryOverlayFactory = deps.openMemoryOverlay ?? openMemoryOverlay;
 	return (): void => {
 		if (deps.transitions.state !== "closed" || !deps.getTaskMemoryStatus) return;

@@ -34,7 +34,7 @@ export const CLAUDE_SDK_WORKER_CAPABILITIES: Readonly<WorkerAdapterCapabilities>
 	abort: true,
 });
 
-/** Honest row for single-shot subprocess runtimes (`codex-cli`, `claude-code`, `opencode-cli`, `pi-cli`, `antigravity-code`). */
+/** Honest row for single-shot subprocess runtimes (`codex-cli`, `claude-code`, `opencode-cli`, `pi-cli`). */
 export const SUBPROCESS_WORKER_CAPABILITIES: Readonly<WorkerAdapterCapabilities> = Object.freeze({
 	hostFacts: true,
 	readBoard: false,
@@ -68,7 +68,7 @@ export function workerRuntimeCapabilities(
 			hostFacts: true,
 			readBoard: ledger,
 			propose: ledger,
-			peerData: options.peerDataEnabled ?? true,
+			peerData: options.peerDataEnabled ?? ledger,
 			directive: options.steeringEnabled ?? true,
 			abort: true,
 		};

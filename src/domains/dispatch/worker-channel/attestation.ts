@@ -28,18 +28,25 @@ const DEFAULT_ATTESTATION_GRACE_MS = 2000;
 export interface AttestationGate {
 	readonly preAnnounce: BoundedEventQueue;
 	clearAnnounceDeadline(): void;
+	clearTimers(): void;
 	startAnnounceDeadline(): void;
 	failAttestation(message: string): void;
 	releaseHeldFrames(): void;
 	startAttestationGrace(): void;
 }
 
-export function createAttestationGate(scope: WorkerChannelScope, push: BulkLane["push"]): AttestationGate {
+export type AttestationGateScope = Pick<
+	WorkerChannelScope,
+	"opts" | "announceAccepted" | "announceFailed" | "appendStderr" | "forceOwnedKill"
+>;
+
+export function createAttestationGate(scope: AttestationGateScope, push: BulkLane["push"]): AttestationGate {
 	const { opts, appendStderr, forceOwnedKill } = scope;
 	const attestationGraceMs = opts?.attestationGraceMs ?? DEFAULT_ATTESTATION_GRACE_MS;
 	const announceDeadlineMs = opts?.announceDeadlineMs ?? WORKER_ANNOUNCE_DEADLINE_MS;
 
 	let announceDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+	let attestationGraceTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function clearAnnounceDeadline(): void {
 		if (announceDeadlineTimer === null) return;
@@ -47,8 +54,19 @@ export function createAttestationGate(scope: WorkerChannelScope, push: BulkLane[
 		announceDeadlineTimer = null;
 	}
 
+	function clearAttestationGrace(): void {
+		if (attestationGraceTimer === null) return;
+		clearTimeout(attestationGraceTimer);
+		attestationGraceTimer = null;
+	}
+
+	function clearTimers(): void {
+		clearAnnounceDeadline();
+		clearAttestationGrace();
+	}
+
 	/**
-	 * A protocol 2 worker produces no bulk output until it is admitted, so the
+	 * A worker produces no bulk output until it is admitted, so the
 	 * bulk-triggered grace below never starts for one that heartbeats but never
 	 * announces. This bound starts with the spec write, which for a held worker
 	 * is adoption rather than spawn.
@@ -68,7 +86,7 @@ export function createAttestationGate(scope: WorkerChannelScope, push: BulkLane[
 	function failAttestation(message: string): void {
 		if (scope.announceFailed) return;
 		scope.announceFailed = true;
-		clearAnnounceDeadline();
+		clearTimers();
 		// Held unattested frames are never released, so nothing keeps them.
 		preAnnounce.clear();
 		appendStderr(`[worker] ${message}\n`);
@@ -95,10 +113,7 @@ export function createAttestationGate(scope: WorkerChannelScope, push: BulkLane[
 	});
 
 	function releaseHeldFrames(): void {
-		if (scope.attestationGraceTimer !== null) {
-			clearTimeout(scope.attestationGraceTimer);
-			scope.attestationGraceTimer = null;
-		}
+		clearAttestationGrace();
 		for (let held = preAnnounce.take(); held !== undefined; held = preAnnounce.take()) push(held.value, held.bytes);
 	}
 
@@ -108,18 +123,19 @@ export function createAttestationGate(scope: WorkerChannelScope, push: BulkLane[
 	 * orchestrator waits for it before treating the peer as unattested.
 	 */
 	function startAttestationGrace(): void {
-		if (scope.attestationGraceTimer !== null || scope.announceAccepted || scope.announceFailed) return;
-		scope.attestationGraceTimer = setTimeout(() => {
-			scope.attestationGraceTimer = null;
+		if (attestationGraceTimer !== null || scope.announceAccepted || scope.announceFailed) return;
+		attestationGraceTimer = setTimeout(() => {
+			attestationGraceTimer = null;
 			if (scope.announceAccepted || scope.announceFailed) return;
 			failAttestation("Missing worker attestation: the peer produced output without announcing its route identity");
 		}, attestationGraceMs);
-		scope.attestationGraceTimer.unref?.();
+		attestationGraceTimer.unref?.();
 	}
 
 	return {
 		preAnnounce,
 		clearAnnounceDeadline,
+		clearTimers,
 		startAnnounceDeadline,
 		failAttestation,
 		releaseHeldFrames,

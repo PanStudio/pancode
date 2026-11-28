@@ -293,7 +293,7 @@ export function lifecycle(
 
 export function callRow(view: View, scope: "own" | "lineage" | "run", owner: string, attempt: Attempt): CallRowV1 {
 	const settled = attempt.settled;
-	const target = settled?.target ?? attempt.started.target;
+	const connection = settled?.connection ?? attempt.started.connection;
 	const q = (metric: FactMetric) => quantity(view, { scope, owner, attemptId: attempt.started.attemptId, metric });
 	const toolChoice = attempt.started.toolChoice;
 	return {
@@ -308,12 +308,12 @@ export function callRow(view: View, scope: "own" | "lineage" | "run", owner: str
 		},
 		startedAt: attempt.startedAt,
 		settledAt: attempt.settledAt,
-		target: {
-			targetId: target.targetId,
-			runtimeId: target.runtimeId,
-			api: target.api,
-			requestedModel: target.requestedModel,
-			reportedModel: textFact(target.reportedModel),
+		connection: {
+			connectionId: connection.connectionId,
+			runtimeId: connection.runtimeId,
+			api: connection.api,
+			requestedModel: connection.requestedModel,
+			reportedModel: textFact(connection.reportedModel),
 		},
 		roundKind: attempt.started.roundKind,
 		toolChoice: typeof toolChoice === "string" ? toolChoice : `tool:${toolChoice.name}`,

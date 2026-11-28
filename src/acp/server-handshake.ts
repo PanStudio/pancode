@@ -69,6 +69,7 @@ import {
 	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 	ACP_COMMANDS_INVOKE_METHOD,
 	ACP_COMMANDS_META_KEY,
+	ACP_CONNECTIONS_META_KEY,
 	ACP_DECISION_META_KEY,
 	ACP_DECISION_SUPERSEDE_METHOD,
 	ACP_DISPATCH_STEER_METHOD,
@@ -108,7 +109,6 @@ import {
 	ACP_SNAPSHOTS_LIST_METHOD,
 	ACP_SNAPSHOTS_META_KEY,
 	ACP_STEERING_META_KEY,
-	ACP_TARGETS_META_KEY,
 	ACP_TOOL_PROGRESS_META_KEY,
 	ACP_TOOLS_META_KEY,
 	ACP_USAGE_META_KEY,
@@ -426,7 +426,7 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 							get_safe: features.settings,
 							patch_safe: features.settings,
 						},
-						[ACP_TARGETS_META_KEY]: {
+						[ACP_CONNECTIONS_META_KEY]: {
 							list: features.providers,
 							probe: features.providers,
 						},

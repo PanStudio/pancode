@@ -187,15 +187,15 @@ const router = createBrowserRouter([
 			{
 				path: "/settings/connections",
 				lazy: async () => {
-					const { TargetsPage } = await import("./pages/targets.js");
-					return { element: <TargetsPage client={client} view="targets" /> };
+					const { ConnectionsPage } = await import("./pages/connections.js");
+					return { element: <ConnectionsPage client={client} view="targets" /> };
 				},
 			},
 			{
 				path: "/settings/routing",
 				lazy: async () => {
-					const { TargetsPage } = await import("./pages/targets.js");
-					return { element: <TargetsPage client={client} view="routing" /> };
+					const { ConnectionsPage } = await import("./pages/connections.js");
+					return { element: <ConnectionsPage client={client} view="routing" /> };
 				},
 			},
 			{

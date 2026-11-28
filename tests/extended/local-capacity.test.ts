@@ -19,7 +19,7 @@ import {
 	resolveLocalConcurrency,
 	WORKER_MEMORY_ESTIMATE_BYTES,
 } from "../../src/domains/scheduling/local-capacity.js";
-import { fleetNodeRows } from "../../src/interactive/overlays/settings-target-rows.js";
+import { fleetNodeRows } from "../../src/interactive/overlays/settings-connection-rows.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 

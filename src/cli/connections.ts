@@ -3,15 +3,15 @@
 import chalk from "chalk";
 import {
 	bindAgentProfileInSettings,
+	type ConnectionSelectionRole,
 	type PancodeSettings,
 	readSettings,
 	removeFleetProfileFromSettings,
 	setFleetProfileInSettings,
-	type TargetSelectionRole,
-	type UseTargetOptions,
+	type UseConnectionOptions,
 	unusedSharedModelReason,
 	updateSettings,
-	useTargetInSettings,
+	useConnectionInSettings,
 } from "../core/config.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { loadDomains } from "../core/domain-loader.js";
@@ -34,8 +34,8 @@ import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.
 import type { CapabilityFlags } from "../domains/providers/types/capability-flags.js";
 import type { RuntimeTier } from "../domains/providers/types/runtime-descriptor.js";
 import { printError, printOk } from "./argv.js";
-import { inventoryNote, resolveSupportedWireModels } from "./configure-target.js";
-import { runTargetRemove, runTargetRename } from "./configure-target-setup.js";
+import { inventoryNote, resolveSupportedWireModels } from "./configure-connection.js";
+import { runConnectionRemove, runConnectionRename } from "./configure-connection-setup.js";
 import { column, terminalColumns, truncate, wrapPlain } from "./text-layout.js";
 
 type ProviderOutputTier = RuntimeTier | "unknown";
@@ -179,7 +179,7 @@ function parseListArgs(args: ReadonlyArray<string>): ListArgs {
 	return parsed;
 }
 
-export async function runTargetsCommand(args: ReadonlyArray<string>): Promise<number> {
+export async function runConnectionsCommand(args: ReadonlyArray<string>): Promise<number> {
 	const subcommand = args[0];
 	if (subcommand === "use") return runUse(args.slice(1));
 	if (subcommand === "profile") return runProfile(args.slice(1));
@@ -310,7 +310,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		printError(`usage: ${USE_USAGE}`);
 		return 2;
 	}
-	const options: UseTargetOptions = {
+	const options: UseConnectionOptions = {
 		...(parsed.model !== undefined ? { model: parsed.model } : {}),
 		...(parsed.orchestratorModel !== undefined ? { orchestratorModel: parsed.orchestratorModel } : {}),
 		...(parsed.workerModel !== undefined ? { workerModel: parsed.workerModel } : {}),
@@ -332,12 +332,12 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 	const candidate = structuredClone(settings);
-	const selection = useTargetInSettings(candidate, target.id, options);
+	const selection = useConnectionInSettings(candidate, target.id, options);
 	if (!selection) {
 		printError(`no connection with id ${parsed.workerTarget}`);
 		return 1;
 	}
-	const labels: Record<TargetSelectionRole, string> = {
+	const labels: Record<ConnectionSelectionRole, string> = {
 		chat: "chat",
 		fleet: "fleet dispatch",
 		memory: "background memory",
@@ -395,7 +395,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	}
 	// Re-read under the settings lock. A changed endpoint/default invalidates the
 	// checked inventory; unrelated concurrent role edits are preserved by the scoped mutation.
-	let changedRoles: TargetSelectionRole[] = [];
+	let changedRoles: ConnectionSelectionRole[] = [];
 	try {
 		updateSettings((fresh) => {
 			for (const [id, descriptor] of checkedTargets) {
@@ -403,7 +403,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 					throw new Error(`connection '${id}' changed while checking models; retry connections use`);
 				}
 			}
-			const applied = useTargetInSettings(fresh, target.id, options);
+			const applied = useConnectionInSettings(fresh, target.id, options);
 			if (!applied) throw new Error("connection changed while checking models; retry connections use");
 			changedRoles = applied.changedRoles;
 		});
@@ -495,7 +495,7 @@ function parseProfileBindArgs(args: ReadonlyArray<string>): ProfileBindArgs | nu
 	};
 }
 
-function resolveDispatchProfileTarget(
+function resolveDispatchProfileConnection(
 	settings: PancodeSettings,
 	targetId: string,
 	role = "fleet profile connection",
@@ -539,7 +539,7 @@ function runProfileSet(
 	}
 	ensurePancodeState();
 	const settings = readSettings();
-	const resolved = resolveDispatchProfileTarget(settings, parsed.targetId);
+	const resolved = resolveDispatchProfileConnection(settings, parsed.targetId);
 	if ("exitCode" in resolved) return resolved.exitCode;
 	const { target } = resolved;
 	updateSettings((fresh) => {
@@ -847,7 +847,7 @@ function runRemove(args: ReadonlyArray<string>): number {
 		return 2;
 	}
 	ensurePancodeState();
-	return runTargetRemove(args[0]);
+	return runConnectionRemove(args[0]);
 }
 
 function runRename(args: ReadonlyArray<string>): number {
@@ -857,7 +857,7 @@ function runRename(args: ReadonlyArray<string>): number {
 		return 2;
 	}
 	ensurePancodeState();
-	return runTargetRename(args[0], args[1]);
+	return runConnectionRename(args[0], args[1]);
 }
 
 const CONVERT_USAGE = "pancode connections convert <id> --runtime <runtimeId>";
@@ -926,7 +926,7 @@ function runConvert(args: ReadonlyArray<string>): number {
 }
 
 /** One row's cells as plain text, before any width has been applied. */
-export interface TargetTableRow {
+export interface ConnectionTableRow {
 	id: string;
 	runtime: string;
 	auth: string;
@@ -937,11 +937,11 @@ export interface TargetTableRow {
 	notes: string;
 }
 
-type TargetTableColumn = Exclude<keyof TargetTableRow, "notes">;
-type TargetTableWidths = Record<TargetTableColumn, number>;
+type ConnectionTableColumn = Exclude<keyof ConnectionTableRow, "notes">;
+type ConnectionTableWidths = Record<ConnectionTableColumn, number>;
 
 /** The tier is each group's heading, so it is not also a column. */
-const TABLE_COLUMNS: ReadonlyArray<TargetTableColumn> = ["id", "runtime", "auth", "url", "model", "health", "caps"];
+const TABLE_COLUMNS: ReadonlyArray<ConnectionTableColumn> = ["id", "runtime", "auth", "url", "model", "health", "caps"];
 const TABLE_GAP = 1;
 
 /**
@@ -952,7 +952,7 @@ const TABLE_GAP = 1;
  * something that reads like an identifier and is not one. The badges are one
  * letter per capability and mean nothing partially printed.
  */
-const TABLE_SHRINK_ORDER: ReadonlyArray<readonly [TargetTableColumn, number]> = [
+const TABLE_SHRINK_ORDER: ReadonlyArray<readonly [ConnectionTableColumn, number]> = [
 	["url", 12],
 	["model", 12],
 	["auth", 6],
@@ -970,17 +970,17 @@ const TABLE_SHRINK_ORDER: ReadonlyArray<readonly [TargetTableColumn, number]> = 
  * the terminal has above that minimum is given back here, url and model first
  * because they are the two columns whose whole job is to be told apart.
  */
-const TABLE_GROW_ORDER: ReadonlyArray<TargetTableColumn> = ["url", "model", "auth", "runtime"];
+const TABLE_GROW_ORDER: ReadonlyArray<ConnectionTableColumn> = ["url", "model", "auth", "runtime"];
 
-function tableWidths(rows: ReadonlyArray<TargetTableRow>, width: number): TargetTableWidths {
-	const natural = {} as TargetTableWidths;
+function tableWidths(rows: ReadonlyArray<ConnectionTableRow>, width: number): ConnectionTableWidths {
+	const natural = {} as ConnectionTableWidths;
 	for (const key of TABLE_COLUMNS) {
 		natural[key] = rows.reduce((widest, row) => Math.max(widest, row[key].length), key.length);
 	}
 	const widths = { ...natural };
 	for (const [key, floor] of TABLE_SHRINK_ORDER) widths[key] = Math.min(widths[key], floor);
 	// A terminal too narrow for even the minimum keeps it and takes the row cut
-	// that formatTargetTable applies; there is nothing left to give back.
+	// that formatConnectionTable applies; there is nothing left to give back.
 	let surplus = width - tableWidth(widths);
 	for (const key of TABLE_GROW_ORDER) {
 		if (surplus <= 0) break;
@@ -991,7 +991,7 @@ function tableWidths(rows: ReadonlyArray<TargetTableRow>, width: number): Target
 	return widths;
 }
 
-function tableWidth(widths: TargetTableWidths): number {
+function tableWidth(widths: ConnectionTableWidths): number {
 	return TABLE_COLUMNS.reduce((sum, key) => sum + widths[key], 0) + TABLE_GAP * (TABLE_COLUMNS.length - 1);
 }
 
@@ -1010,10 +1010,10 @@ function tableWidth(widths: TargetTableWidths): number {
  * cut to its width, marked the same way. Colour is dropped on those rows because
  * the ansi bytes would sit inside the cut; a wrapped row costs more than colour.
  */
-function formatTargetTable(
-	rows: ReadonlyArray<TargetTableRow>,
+function formatConnectionTable(
+	rows: ReadonlyArray<ConnectionTableRow>,
 	width: number,
-	paintHealth: (cell: string, row: TargetTableRow) => string = (cell) => cell,
+	paintHealth: (cell: string, row: ConnectionTableRow) => string = (cell) => cell,
 ): { header: string; rows: ReadonlyArray<string>; details: ReadonlyArray<ReadonlyArray<string>> } {
 	const widths = tableWidths(rows, width);
 	const notesInline = rows.every((row) => tableWidth(widths) + TABLE_GAP + row.notes.length <= width);
@@ -1054,8 +1054,8 @@ const CAPABILITY_LEGEND = "caps: C chat, T tools, R reasoning, V vision, E embed
 
 function renderTable(providers: ProvidersContract, entries: ReadonlyArray<ConnectionStatus>): void {
 	const sorted = [...entries].sort(compareStatusByTier);
-	const table = formatTargetTable(
-		sorted.map((status) => targetTableRow(providers, status)),
+	const table = formatConnectionTable(
+		sorted.map((status) => connectionTableRow(providers, status)),
 		terminalColumns(),
 		// The cell is padded before it is painted, so the ansi bytes land outside
 		// the width arithmetic instead of having to be guessed at with slack.
@@ -1076,7 +1076,7 @@ function renderTable(providers: ProvidersContract, entries: ReadonlyArray<Connec
 		process.stdout.write(`${chalk.dim(line)}\n`);
 }
 
-function targetTableRow(providers: ProvidersContract, status: ConnectionStatus): TargetTableRow {
+function connectionTableRow(providers: ProvidersContract, status: ConnectionStatus): ConnectionTableRow {
 	return {
 		id: status.target.id,
 		runtime: status.runtime ? status.runtime.id : status.target.runtime,

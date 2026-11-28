@@ -6,17 +6,18 @@ import { DEFAULT_CANCEL_GRACE_MS } from "../../acp/adapter.js";
 import { DEFAULT_TERMINATION_GRACE_MS, DEFAULT_TERMINATION_WAIT_MS } from "../../acp/transport.js";
 import { asAssignmentId } from "./assignment.js";
 import { cancelStoredAssignment, getStoredAssignment, subscribeStoredAssignments } from "./assignment-store.js";
+import { suppressRetrySeat } from "./attempt-ledger.js";
+import type { DispatchRuntime } from "./bundle-runtime.js";
+import { DISPATCH_DRAIN_GRACE_MS } from "./bundle-support.js";
+import type { DispatchContract } from "./contract.js";
+import { sealCouncilSynthesis } from "./council-synthesis.js";
 import {
 	getDetachedBatch,
 	listDetachedBatches,
 	markDetachedBatchCollected,
 	markDetachedBatchOwnerTold,
 	registerDetachedBatch,
-} from "./batch-store.js";
-import type { DispatchRuntime } from "./bundle-runtime.js";
-import { DISPATCH_DRAIN_GRACE_MS } from "./bundle-support.js";
-import type { DispatchContract } from "./contract.js";
-import { sealCouncilSynthesis } from "./council-synthesis.js";
+} from "./detached-batches.js";
 import { dispatchBatch } from "./dispatch-batch.js";
 import { decideGrantAsMain } from "./grant-decision.js";
 import {
@@ -214,6 +215,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				clearTimeout(retry.timer);
 				retry.settleCanceled();
 				rt.retry.retryQueue.delete(finishedRunId);
+				suppressRetrySeat(retry.ledgerSeat, "canceled", `scheduled retry ${retry.attempt} cancelled by the operator`);
 				if (retry.rootRunId === rootRunId) {
 					rt.runs.settleAssignmentDurably(asAssignmentId(rootRunId), retry.terminalCandidate, "canceled");
 				}

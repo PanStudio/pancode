@@ -38,7 +38,19 @@ function longestBacktickRun(lines: ReadonlyArray<string>): number {
 }
 
 export function createSlashOperations(
-	scope: SlashRuntimeScope,
+	scope: Pick<
+		SlashRuntimeScope,
+		| "deps"
+		| "cwd"
+		| "appendCommandNotice"
+		| "submit"
+		| "activeDraft"
+		| "latestAdmission"
+		| "activeAdmissionSignal"
+		| "activeAdmissionCaptured"
+		| "activeOperatorText"
+		| "latestLocalOperation"
+	>,
 ): Pick<
 	SlashCommandContext,
 	| "exportTranscript"
@@ -256,7 +268,6 @@ export function createSlashOperations(
 				scope.activeOperatorText,
 				draft,
 			);
-			void scope.latestAdmission;
 		},
 		runLocalOperation: (operation) => {
 			scope.latestLocalOperation = scope.latestLocalOperation.catch(() => undefined).then(operation);

@@ -21,7 +21,7 @@ import { AcpRequestError } from "../../src/acp/errors.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
 import { runAuthCommand } from "../../src/cli/auth.js";
-import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli/configure-target.js";
+import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli/configure-connection.js";
 import { isCopilotRefusal } from "../../src/core/copilot-refusal.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createHostPolicyMessage } from "../../src/core/host-policy-message.js";
@@ -826,11 +826,11 @@ test("a seat call started before its runtime connects settles at the listing rea
 		id: "seat-billed",
 		billing: { tokenPrices: { inputPrice: 100, outputPrice: 800, batchSize: 1_000_000 } },
 	});
-	const target = { targetId: "seat", runtimeId: "copilot-sdk", api: undefined, requestedModel: "seat-billed" };
+	const connection = { connectionId: "seat", runtimeId: "copilot-sdk", api: undefined, requestedModel: "seat-billed" };
 	const measured = (value: number) => ({ kind: "measured", value, source: "provider" }) as const;
 	try {
 		await copilotSdkRestartIdle();
-		noteCallStarted({ attemptId: "attempt-seat", target } as unknown as CallStarted);
+		noteCallStarted({ attemptId: "attempt-seat", connection } as unknown as CallStarted);
 		await listCopilotSdkModels();
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		const settled = stampCallEconomics(
@@ -848,7 +848,7 @@ test("a seat call started before its runtime connects settles at the listing rea
 					reasoning: measured(0),
 				},
 				pricing: { usd: { kind: "unknown", reason: "not-observed" }, pricedBy: "none" },
-				target: { ...target, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
+				connection: { ...connection, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
 			} as unknown as CallSettled,
 			Date.now(),
 		);
@@ -1774,7 +1774,7 @@ test("a side call leaves one spare session, and the next side call of its config
 		const served = { kind: "measured", value: "fake-model", source: "provider" };
 		for (const call of [one, two]) {
 			deepStrictEqual(call?.billing, seat);
-			deepStrictEqual(call?.target.reportedModel, served);
+			deepStrictEqual(call?.connection.reportedModel, served);
 		}
 		deepStrictEqual(transport(two), {
 			kind: "subprocess",

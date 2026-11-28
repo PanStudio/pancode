@@ -239,7 +239,7 @@ function journalUsage(record: TelemetryRecord<"call.settled">): CallUsage | null
 		output: measured(usage.output) ?? 0,
 		from: "journal",
 		coldReasons: record.data.cache.expectedColdReasons,
-		api: record.data.target.api,
+		api: record.data.connection.api,
 	};
 }
 

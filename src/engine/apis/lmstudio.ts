@@ -3,7 +3,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 
 import type { ModelAdmissionReporter } from "../../core/model-admission.js";
-import { residencyTargetKey } from "../../core/residency-target-key.js";
+import { residencyConnectionKey } from "../../core/residency-connection-key.js";
 import {
 	invalidateLmStudioCatalog,
 	type LmStudioLoadedInstance,
@@ -329,7 +329,7 @@ export async function ensureLmStudioResidency(
 	) {
 		// Read the catalog after taking the lock so concurrent loads reuse the new instance.
 		return withResidencyLock(
-			residencyTargetKey("lmstudio", lmStudioRootUrl(model.baseUrl)),
+			residencyConnectionKey("lmstudio", lmStudioRootUrl(model.baseUrl)),
 			() => ensureLmStudioResidencyUnlocked(model, options),
 			options.signal,
 			{ wants: model.id, report: options.onAdmission },
@@ -406,7 +406,7 @@ async function ensureLmStudioResidencyUnlocked(
 	let instances = catalog.models.flatMap((entry) =>
 		entry.loadedInstances.map((instance) => ({ modelKey: entry.key, identifier: instance.id, instance })),
 	);
-	const targetKey = residencyTargetKey("lmstudio", target.url ?? model.baseUrl);
+	const targetKey = residencyConnectionKey("lmstudio", target.url ?? model.baseUrl);
 	const contextLength = load.contextLength;
 	const explicitContext = hasExplicitLmStudioContext(info.lmstudio, model.id);
 	const ownership = await pancodeOwnership(targetKey);

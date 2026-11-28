@@ -142,7 +142,7 @@ function formatRelativeTime(iso: string | null | undefined, now: number = Date.n
 }
 
 /** The session's connection and model the way the composer names them: `mock · mock/judge-model`. */
-function shortTarget(meta: SessionMeta): string {
+function shortConnection(meta: SessionMeta): string {
 	const target = sanitizeCallTargetText(meta.target ?? "");
 	const model = sanitizeCallTargetText(meta.model ?? "");
 	if (!target && !model) return "no connection";
@@ -184,7 +184,7 @@ function metaStrip(meta: SessionMeta, status: "glyph" | "words"): string {
 	const lead = status === "glyph" ? [`${open.glyph} ${countLabel}`] : [`${open.glyph} ${open.word}`, countLabel];
 	const folder = sanitizeCallTargetText(meta.cwd ? basename(meta.cwd) : "") || "no folder";
 	// meta.json describes the session, not its spend; the picker shows no spend (#434).
-	return [...lead, folder, shortTarget(meta)].join(` ${GLYPH.sep} `);
+	return [...lead, folder, shortConnection(meta)].join(` ${GLYPH.sep} `);
 }
 
 /** What the detailed tier adds for the selection: the id `--resume` takes, the whole folder, and the open state. */

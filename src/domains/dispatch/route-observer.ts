@@ -66,9 +66,9 @@ function receiptHasUnknownCost(receipt: RunResult): boolean {
  * is not an execution role, so it is no current route's evidence.
  */
 function entryCandidate(entry: RouteHistoryEntry): RouteCandidate | null {
-	const { thinkingLevel, executionRole, ...rest } = entry.route;
+	const { thinkingLevel, executionRole, connectionId, ...rest } = entry.route;
 	if (!isExecutionRole(executionRole)) return null;
-	return { ...rest, executionRole, ...(thinkingLevel !== null ? { thinkingLevel } : {}) };
+	return { ...rest, targetId: connectionId, executionRole, ...(thinkingLevel !== null ? { thinkingLevel } : {}) };
 }
 
 /**
@@ -112,7 +112,7 @@ function attemptEconomics(entry: RouteHistoryEntry): Omit<RouteAttemptEvidence, 
 			economics: runEconomicsOf(entry.facts),
 			settled: true,
 			...(entry.reportedNanoAiu ? { reportedNanoAiu: entry.reportedNanoAiu } : {}),
-			cut: { role: entry.route.executionRole, model: entry.route.modelId, target: entry.route.targetId },
+			cut: { role: entry.route.executionRole, model: entry.route.modelId, target: entry.route.connectionId },
 		},
 	]).total;
 	const folded = { marginalCharge, seatCredits };
@@ -314,7 +314,7 @@ function routeTuple(candidate: RouteCandidate): RouteTuple {
 	return {
 		agentId: candidate.agentId,
 		executionRole: candidate.executionRole,
-		targetId: candidate.targetId,
+		connectionId: candidate.targetId,
 		modelId: candidate.modelId,
 		runtimeId: candidate.runtimeId,
 		nodeId: candidate.nodeId,

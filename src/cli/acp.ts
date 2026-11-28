@@ -175,6 +175,7 @@ export async function runAcpCommand(
 				branches: true,
 				handoff: true,
 				fleet: true,
+				collectives: true,
 				contextLedger: true,
 				artifacts: true,
 				extensions: true,

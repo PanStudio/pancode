@@ -129,7 +129,8 @@ test("parallel dispatch returns scheduler assignments on a board with no worker 
 							...(index === 1 ? { lineage } : {}),
 							projection: {
 								version: 1 as const,
-								ledgerId: request.ledger?.id ?? null,
+								board:
+									request.ledger === undefined ? null : { ledger: request.ledger.id, collective: request.ledger.collective },
 								readRoots: [],
 								writeRoots: [],
 								scopeSource: "none" as const,

@@ -338,7 +338,7 @@ export interface HarnessFactsSource {
 	taskBoard(): TaskBoardSnapshot | null;
 	liveDispatchRows(): ReadonlyArray<DispatchBoardRow>;
 	/** Lightweight O(1) stamp of the current target's availability/health for idle chrome memoization. */
-	targetHealthKey(): string;
+	connectionHealthKey(): string;
 	route(): HarnessRouteFacts;
 	thinking(): HarnessThinkingFacts;
 	autonomy(): HarnessAutonomyFacts;
@@ -428,7 +428,7 @@ function sameRecord<T extends object>(a: T | null | undefined, b: T | null | und
 	return true;
 }
 
-function sameTargetStatus(a: ConnectionStatus | null, b: ConnectionStatus | null): boolean {
+function sameConnectionStatus(a: ConnectionStatus | null, b: ConnectionStatus | null): boolean {
 	if (a === b) return true;
 	if (!a || !b) return false;
 	return (
@@ -490,7 +490,7 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.route.runtimeId === next.route.runtimeId &&
 		prev.route.runtimeTier === next.route.runtimeTier &&
 		prev.route.wireModelId === next.route.wireModelId &&
-		sameTargetStatus(prev.route.targetStatus, next.route.targetStatus) &&
+		sameConnectionStatus(prev.route.targetStatus, next.route.targetStatus) &&
 		prev.thinking.requestedLevel === next.thinking.requestedLevel &&
 		prev.thinking.resolvedModelId === next.thinking.resolvedModelId &&
 		prev.thinking.alwaysThinks === next.thinking.alwaysThinks &&
@@ -677,7 +677,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	const taskBoard = (): TaskBoardSnapshot | null => producers.getTaskBoard?.() ?? null;
 	const liveDispatchRows = (): ReadonlyArray<DispatchBoardRow> =>
 		producers.getLiveDispatchRows?.() ?? producers.getDispatchRows?.() ?? EMPTY_ROWS;
-	const targetHealthKey = (): string => {
+	const connectionHealthKey = (): string => {
 		const target = currentTargetStatus(producers.getSettings?.());
 		if (!target) return "";
 		return `${target.target.id}|${target.available ? 1 : 0}|${target.health?.status ?? ""}|${target.reason ?? ""}`;
@@ -879,7 +879,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		loops,
 		taskBoard,
 		liveDispatchRows,
-		targetHealthKey,
+		connectionHealthKey,
 		route,
 		thinking,
 		autonomy,

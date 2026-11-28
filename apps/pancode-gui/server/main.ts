@@ -27,6 +27,7 @@ import { relaunchWindow } from "./relaunch-model.js";
 import { ArenaService } from "./services/arena.js";
 import { CliRunner } from "./services/cli-runner.js";
 import { ClientRegistry } from "./services/clients.js";
+import { ConnectionsService } from "./services/connections-cli.js";
 import { EventHub } from "./services/event-hub.js";
 import { EvidenceService } from "./services/evidence.js";
 import { FleetService } from "./services/fleet.js";
@@ -45,7 +46,6 @@ import { SessionService } from "./services/sessions.js";
 import { SettingsService, turnCapacitySetting } from "./services/settings.js";
 import { SetupService } from "./services/setup.js";
 import { SystemService } from "./services/system.js";
-import { TargetsService } from "./services/targets-cli.js";
 import { TelemetryService } from "./services/telemetry.js";
 import { TraceService } from "./services/traces.js";
 import { WorkspaceService } from "./services/workspaces.js";
@@ -284,7 +284,7 @@ export async function main(args = process.argv.slice(2)) {
 		arena,
 		research,
 		evidence: new EvidenceService(reads, cli, workspaces, operations),
-		targets: new TargetsService(cli, workspaces, settingsService, operations, supervisor),
+		connections: new ConnectionsService(cli, workspaces, settingsService, operations, supervisor),
 		sessions,
 		idle: () => !(operations.activeCount || cli.activeCount || setup.busy) && supervisor.restartSafe,
 		clientDir,

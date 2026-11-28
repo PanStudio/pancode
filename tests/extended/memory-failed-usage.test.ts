@@ -472,7 +472,7 @@ test("production runtime fallback calls chat once and keeps failed and fallback 
 		notices.push(event.message);
 	});
 	bus.subscribe("memory.step_completed", (event) => {
-		ended.push(event.targetId);
+		ended.push(event.connectionId);
 	});
 	const callbacks = createBackgroundMemoryRouting(providers, () => settings, bus);
 	const bank = new TaskMemoryBank();

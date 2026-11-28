@@ -12,7 +12,7 @@ export type CostGroupBy = CostReportDto["groupBy"];
 
 export const COST_GROUP_OPTIONS: readonly { value: CostGroupBy; label: string }[] = [
 	{ value: "model", label: "Model" },
-	{ value: "target", label: "Connection" },
+	{ value: "connection", label: "Connection" },
 	{ value: "role", label: "Role" },
 	{ value: "turn", label: "Turn" },
 ];
@@ -129,7 +129,7 @@ export function projectWhyStopped(report: WhyStoppedDto): WhyStoppedSummary {
 	}
 	const quotaLimited = report.quota.filter((q) => q.limitReached === true);
 	if (quotaLimited.length > 0) {
-		notes.push(`Provider quota limit reached on ${quotaLimited.map((q) => q.targetId).join(", ")}.`);
+		notes.push(`Provider quota limit reached on ${quotaLimited.map((q) => q.connectionId).join(", ")}.`);
 	}
 
 	return {
@@ -166,12 +166,12 @@ export function projectCalls(report: CallsReportDto): readonly TelemetryCallView
 		} else if (call.stop?.reason) {
 			details.push({ label: "Stop", value: humanize(call.stop.reason), factRef: null });
 		}
-		const model = call.target.reportedModel.display || call.target.requestedModel;
+		const model = call.connection.reportedModel.display || call.connection.requestedModel;
 		return {
 			key: `${call.callId}:${call.attemptId}`,
 			tone: callTone(call.disposition, call.stop?.failure),
 			disposition: humanize(call.disposition),
-			title: `${call.agent.role} · ${call.target.targetId} / ${model}`,
+			title: `${call.agent.role} · ${call.connection.connectionId} / ${model}`,
 			at: call.startedAt,
 			details,
 		};

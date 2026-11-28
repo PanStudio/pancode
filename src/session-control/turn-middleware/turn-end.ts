@@ -49,7 +49,7 @@ const lastAssistantReplyText = (messages: ReadonlyArray<AgentMessage>): string =
 
 /** The turn_end hook: the host's seal of the ended turn, and the effects that carry the turn on or close it. */
 export function createTurnEnd(
-	scope: TurnMiddlewareScope,
+	scope: Pick<TurnMiddlewareScope, "deps" | "state" | "pendingReminders" | "armed">,
 	buffer: ReturnType<typeof createReminderBuffer>,
 	hooks: ReturnType<typeof createHookRunners>,
 	appliers: ReturnType<typeof createEffectAppliers>,

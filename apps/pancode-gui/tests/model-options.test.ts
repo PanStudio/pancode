@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	ACP_TARGET_MODEL_LIMIT,
+	ACP_CONNECTION_MODEL_LIMIT,
 	catalogMayBeCut,
-	MODEL_TARGET_PATHS,
-	modelAfterTargetChange,
+	MODEL_CONNECTION_PATHS,
+	modelAfterConnectionChange,
 	modelOptions,
 	OTHER_MODEL,
 } from "../client/pages/model-picker-model.js";
@@ -26,20 +26,20 @@ test("modelOptions offers the target's catalog, keeps a saved id it lacks, and e
 });
 
 test("a catalog as long as the wire allows may be cut, and says so", () => {
-	assert.equal(catalogMayBeCut(Array.from({ length: ACP_TARGET_MODEL_LIMIT }, (_, index) => `m${index}`)), true);
+	assert.equal(catalogMayBeCut(Array.from({ length: ACP_CONNECTION_MODEL_LIMIT }, (_, index) => `m${index}`)), true);
 	assert.equal(catalogMayBeCut(["one", "two"]), false);
 });
 
 test("a target change keeps the model only when the new target lists it", () => {
-	assert.equal(modelAfterTargetChange("mercury-2", ["mercury-2.5", "mercury-2"]), "mercury-2");
-	assert.equal(modelAfterTargetChange("gpt-6-astra", ["mercury-2.5"]), "");
-	assert.equal(modelAfterTargetChange("gpt-6-astra", null), "", "an unread catalog cannot vouch for the model");
-	assert.equal(modelAfterTargetChange("", ["mercury-2.5"]), "");
+	assert.equal(modelAfterConnectionChange("mercury-2", ["mercury-2.5", "mercury-2"]), "mercury-2");
+	assert.equal(modelAfterConnectionChange("gpt-6-astra", ["mercury-2.5"]), "");
+	assert.equal(modelAfterConnectionChange("gpt-6-astra", null), "", "an unread catalog cannot vouch for the model");
+	assert.equal(modelAfterConnectionChange("", ["mercury-2.5"]), "");
 });
 
 test("every model setting names the target whose catalog it picks from", () => {
-	assert.equal(MODEL_TARGET_PATHS["chat.model"], "chat.connection");
-	assert.equal(MODEL_TARGET_PATHS["fleet.default.model"], "fleet.default.connection");
-	assert.equal(MODEL_TARGET_PATHS["context.memory.model"], "context.memory.connection");
-	assert.equal(MODEL_TARGET_PATHS["context.compaction.model"], "chat.connection");
+	assert.equal(MODEL_CONNECTION_PATHS["chat.model"], "chat.connection");
+	assert.equal(MODEL_CONNECTION_PATHS["fleet.default.model"], "fleet.default.connection");
+	assert.equal(MODEL_CONNECTION_PATHS["context.memory.model"], "context.memory.connection");
+	assert.equal(MODEL_CONNECTION_PATHS["context.compaction.model"], "chat.connection");
 });

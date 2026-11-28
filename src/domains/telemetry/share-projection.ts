@@ -73,8 +73,8 @@ function keep<const K extends string>(...fields: K[]): Record<K, "keep"> {
  * and discovery accepts provider-returned ids verbatim, so these go through `model-id` rather than `keep`, and one
  * path anonymizes to the same id in a call's target, a settled route and a route decision (#434).
  */
-const TARGET = {
-	targetId: "model-id",
+const CONNECTION = {
+	connectionId: "model-id",
 	runtimeId: "runtime",
 	api: "token",
 	requestedModel: "model-id",
@@ -85,10 +85,10 @@ const ROUTE_TUPLE = {
 	agentId: "name",
 	runtimeId: "runtime",
 	nodeId: "host",
-	targetId: "model-id",
+	connectionId: "model-id",
 	modelId: "model-id",
 } as const satisfies FieldProjection;
-const MEMORY_ROUTE = { targetId: "model-id", modelId: "model-id" } as const satisfies FieldProjection;
+const MEMORY_ROUTE = { connectionId: "model-id", modelId: "model-id" } as const satisfies FieldProjection;
 /** A fact keeps its kind and provenance; its value is projected as `value` says. */
 const fact = (value: FieldProjection) => ({ ...keep("kind", "source", "method", "reason"), value }) as const;
 // A tool choice is a mode or a tool's name: `tool` keeps the modes with the built-in tools.
@@ -97,7 +97,7 @@ const CALL = {
 	callId: "id",
 	attemptId: "id",
 	toolChoice: "tool",
-	target: TARGET,
+	connection: CONNECTION,
 } as const satisfies FieldProjection;
 const QUOTA_WINDOW = {
 	...keep("usedPct", "resetsAt", "unit", "durationSeconds", "access", "unlimited", "qualification"),
@@ -214,7 +214,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		verification: { ...keep("state", "basis"), detail: "withhold" },
 		identity: { host: "host", user: "user" },
 		node: { id: "host", kind: "keep" },
-		route: { runtimeKind: "keep", runtimeId: "runtime", targetId: "model-id", wireModelId: "model-id" },
+		route: { runtimeKind: "keep", runtimeId: "runtime", connectionId: "model-id", wireModelId: "model-id" },
 		routeDecision: {
 			...keep("mode", "durationMs", "constraintsValid"),
 			decisionHash: "id",
@@ -299,7 +299,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 	"run.usage_reported": {
 		...keep("source", "scope", "revision", "coverage", "usage", "totalTokens", "apiCalls", "unmeteredCalls", "pricing"),
 		partId: "id",
-		target: TARGET,
+		connection: CONNECTION,
 	},
 	"run.linked": { runId: "id" },
 	"run.enqueued": {
@@ -309,7 +309,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		runtimeId: "runtime",
 		node: "host",
 		gate: { role: "token", cycle: "keep" },
-		targetId: "model-id",
+		connectionId: "model-id",
 		wireModelId: "model-id",
 	},
 	"run.started": { ...keep("pid", "attempt"), assignmentId: "id" },
@@ -364,13 +364,13 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		trigger: "token",
 		reason: "token",
 		detail: "withhold",
-		targetId: "model-id",
+		connectionId: "model-id",
 		model: "model-id",
 	},
 	"prewarm.settled": {
 		...keep("round", "ttftMs", "apiMs", "promptTokens", "aborted", "detached", "failed"),
 		trigger: "token",
-		targetId: "model-id",
+		connectionId: "model-id",
 		model: "model-id",
 	},
 	// Trust axes, finding tags and verdicts are vocabularies and ids; the finding prose is the referenced object (#434).
@@ -413,7 +413,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		displayName: "withhold",
 		plan: "token",
 		credits: { display: "withhold", usedPct: "keep", unit: "keep" },
-		targetId: "model-id",
+		connectionId: "model-id",
 		message: "withhold",
 		// Already an opaque digest whose pattern an anonymous id cannot satisfy; the field is optional, so it goes.
 		account: "drop",
@@ -528,7 +528,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		askRule: "name",
 		rule: "name",
 		noVerdict: "token",
-		target: "model-id",
+		connection: "model-id",
 		model: "model-id",
 		judgeCallId: "id",
 		parentCallId: "id",
@@ -697,7 +697,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 	},
 	"context.resumed": keep("priorTokens", "projectedTokens", "estimatedTokens", "inputSource"),
 	// An endpoint key is the provider URL, which can name a private host.
-	"memory.step_completed": { endpointKey: "endpoint", targetId: "model-id" },
+	"memory.step_completed": { endpointKey: "endpoint", connectionId: "model-id" },
 	"memory.step_decided": {
 		...keep(
 			"triggerReasons",
@@ -1195,7 +1195,7 @@ const REPORT_CONTEXT = {
  */
 function reportOverride(projection: FieldProjection, anonymizeModels: boolean, field?: string): FieldProjection {
 	if (projection === "model-id") {
-		if (field === "targetId" || field === "target") return "name";
+		if (field === "connectionId" || field === "connection") return "name";
 		return anonymizeModels ? "model" : projection;
 	}
 	if (typeof projection === "string")
@@ -1298,7 +1298,7 @@ export function shareEconomy(projection: EconomyProjection, anonymize: Anonymize
 		groups: {
 			role: cut(projection.groups.role, (value) => value),
 			model: cut(projection.groups.model, model),
-			target: cut(projection.groups.target, model),
+			connection: cut(projection.groups.connection, model),
 		},
 		references: projection.references,
 		sources: projection.sources,

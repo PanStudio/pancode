@@ -326,7 +326,7 @@ export interface TelemetryCall {
 	/** The last 2xx response this attempt observed. */
 	lastResponse?(): ObservedResponse | undefined;
 	/** The first settlement returns the enqueued facts for read-only live projections (#434). */
-	settle(data: Settlement, reportedModel?: CallStarted["target"]["reportedModel"]): CallSettled | undefined;
+	settle(data: Settlement, reportedModel?: CallStarted["connection"]["reportedModel"]): CallSettled | undefined;
 	/**
 	 * Settle an attempt its owner moves past without a message, so no call.started stays open (#434, R9). It was
 	 * never sent unless its send stage began; nothing else about it was observed.
@@ -482,7 +482,7 @@ export function beginCall(
 				const facts: CallSettled = {
 					...metadata,
 					...settlement,
-					target: { ...metadata.target, reportedModel: reportedModel ?? metadata.target.reportedModel },
+					connection: { ...metadata.connection, reportedModel: reportedModel ?? metadata.connection.reportedModel },
 					stages,
 				};
 				telemetryHub().emit("call.settled", facts, scope);

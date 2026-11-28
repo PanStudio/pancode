@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The settings page's model catalog note. Apart from model-picker-model.ts, which the task view loads with the picker.
 import type { Operation } from "../../contracts/operations.js";
-import { ACP_TARGET_MODEL_LIMIT } from "../../contracts/runtime.js";
+import { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
 import { formatTime } from "../api/clock.js";
 
 /** A model setting's catalog: the paired target's models as PanCode last read them, and where from. */
@@ -14,7 +14,7 @@ export interface ModelCatalogView {
 	readonly check: { readonly targetId: string; readonly checking: boolean } | null;
 }
 
-interface CatalogTarget {
+interface CatalogConnection {
 	readonly id: string;
 	readonly models: readonly string[];
 	readonly defaultModel: string | null;
@@ -29,7 +29,7 @@ export function modelCatalogView(input: {
 	readonly targetLabel: string;
 	readonly inventory: {
 		readonly pending: boolean;
-		readonly targets: readonly CatalogTarget[] | null;
+		readonly targets: readonly CatalogConnection[] | null;
 		readonly error: string | null;
 	};
 	/** The last "Check again", only when it asked this target. */
@@ -60,7 +60,7 @@ export function modelCatalogView(input: {
 		models: target.models.length > 0 ? target.models : target.defaultModel ? [target.defaultModel] : null,
 		defaultModel: target.defaultModel,
 		note: target.modelsTruncated
-			? `${source} The list shows the first ${ACP_TARGET_MODEL_LIMIT}; choose Advanced: unverified model id for one not shown.`
+			? `${source} The list shows the first ${ACP_CONNECTION_MODEL_LIMIT}; choose Advanced: unverified model id for one not shown.`
 			: source,
 		check: { targetId, checking },
 	};

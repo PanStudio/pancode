@@ -24,7 +24,7 @@ import type {
 	ToolCall as OllamaToolCall,
 } from "ollama";
 import type { ModelAdmissionReporter } from "../../core/model-admission.js";
-import { residencyTargetKey } from "../../core/residency-target-key.js";
+import { residencyConnectionKey } from "../../core/residency-connection-key.js";
 import {
 	type AppliedThinking,
 	resolveModelRuntimeCapabilitiesForModel,
@@ -105,7 +105,7 @@ async function reconcileOllamaResidency(
 	if (!residencyManagedFor(metadata?.lifecycle)) return false;
 	let resident: ResidentModelInfo[] = [];
 	const adapter: ResidencyAdapter = {
-		targetKey: residencyTargetKey("ollama", baseUrl),
+		targetKey: residencyConnectionKey("ollama", baseUrl),
 		targetId: ollamaTargetId(model),
 		runtimeId: "ollama",
 		keepModelId: model.id,
@@ -321,7 +321,7 @@ async function unloadOllamaModel(
 	headers?: Record<string, string>,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const targetKey = residencyTargetKey("ollama", baseUrl);
+	const targetKey = residencyConnectionKey("ollama", baseUrl);
 	const owned = ownedModelsByTarget.get(targetKey);
 	const ids = [entry.modelId, ...(entry.aliasIds ?? [])];
 	if (!ids.some((id) => owned?.has(id))) throw new Error("Ollama model ownership is unknown");
@@ -586,7 +586,7 @@ function runStream(
 					started = true;
 				}
 				if (pin && !recordedOwnership && model.baseUrl) {
-					const targetKey = residencyTargetKey("ollama", model.baseUrl);
+					const targetKey = residencyConnectionKey("ollama", model.baseUrl);
 					let owned = ownedModelsByTarget.get(targetKey);
 					if (!owned) {
 						owned = new Set<string>();

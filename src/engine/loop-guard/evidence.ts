@@ -12,11 +12,13 @@ import {
 	bumpBoundedCounter,
 	CROSS_ARGUMENT_RESULT_MIN_BYTES,
 	collectBlockedLongEnough,
-	LOOP_GUARD_TURN_LIMIT,
+	getOrCreateBoundedMap,
 	NO_TURN_BUCKET,
 	RESULT_STAGNATION_THRESHOLD,
 	resultCarriesEvidence,
 	SUCCEEDED_FINGERPRINT_LIMIT,
+	setBoundedEntry,
+	setBoundedLruEntry,
 } from "./shared.js";
 
 export function createLoopGuardEvidence(onStateChange: () => void) {
@@ -115,18 +117,16 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		const lastResult = typeof outcome === "string" ? outcome : null;
 		const changed =
 			previous !== undefined && previous.lastResult !== null && lastResult !== null && previous.lastResult !== lastResult;
-		if (previous === undefined) {
-			while (repeatCredit.size >= SUCCEEDED_FINGERPRINT_LIMIT) {
-				const oldest = repeatCredit.keys().next().value;
-				if (typeof oldest !== "string") break;
-				repeatCredit.delete(oldest);
-			}
-		}
-		repeatCredit.set(key, {
-			epoch: (previous?.epoch ?? 0) + (ranLong || changed ? 1 : 0),
-			lastResult,
-			repeatedResult: previous !== undefined && lastResult !== null && previous.lastResult === lastResult,
-		});
+		setBoundedEntry(
+			repeatCredit,
+			key,
+			{
+				epoch: (previous?.epoch ?? 0) + (ranLong || changed ? 1 : 0),
+				lastResult,
+				repeatedResult: previous !== undefined && lastResult !== null && previous.lastResult === lastResult,
+			},
+			SUCCEEDED_FINGERPRINT_LIMIT,
+		);
 		return ranLong;
 	};
 
@@ -141,14 +141,12 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		// poll spends real time rather than tokens, and without it a coordinator
 		// waiting on one slow worker loses its tools on the third poll (D3).
 		if (previous !== undefined && pendingCount >= previous.pendingCount && !collectBlockedLongEnough(input)) return;
-		if (previous === undefined) {
-			while (monitorCollectProgress.size >= SUCCEEDED_FINGERPRINT_LIMIT) {
-				const oldest = monitorCollectProgress.keys().next().value;
-				if (typeof oldest !== "string") break;
-				monitorCollectProgress.delete(oldest);
-			}
-		}
-		monitorCollectProgress.set(key, { pendingCount, epoch: previous === undefined ? 0 : previous.epoch + 1 });
+		setBoundedEntry(
+			monitorCollectProgress,
+			key,
+			{ pendingCount, epoch: previous === undefined ? 0 : previous.epoch + 1 },
+			SUCCEEDED_FINGERPRINT_LIMIT,
+		);
 	};
 
 	// after_tool touchpoint: the parent workspace changed. A failed dispatch can
@@ -181,16 +179,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		const turnKey = input.turnId ?? NO_TURN_BUCKET;
 		bumpBoundedCounter(stateChangesByTurn, turnKey);
 		if (input.toolName !== undefined) {
-			let byIdentity = stateChangesByIdentityByTurn.get(turnKey);
-			if (byIdentity === undefined) {
-				while (stateChangesByIdentityByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-					const oldest = stateChangesByIdentityByTurn.keys().next().value;
-					if (typeof oldest !== "string") break;
-					stateChangesByIdentityByTurn.delete(oldest);
-				}
-				byIdentity = new Map();
-				stateChangesByIdentityByTurn.set(turnKey, byIdentity);
-			}
+			const byIdentity = getOrCreateBoundedMap(stateChangesByIdentityByTurn, turnKey);
 			// Evicting an identity only raises its epoch, which admits more, never less.
 			bumpBoundedCounter(byIdentity, callIdentity(input.toolName, input.toolArgs), SUCCEEDED_FINGERPRINT_LIMIT);
 		}
@@ -213,14 +202,8 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 				input.metadata?.resultKind !== "ok" && typeof input.metadata?.errorMessage === "string"
 					? clipFailure(input.metadata.errorMessage)
 					: undefined;
-			failedResults.delete(identity);
-			if (failure !== undefined) {
-				if (failedResults.size >= SUCCEEDED_FINGERPRINT_LIMIT) {
-					const oldest = failedResults.keys().next().value;
-					if (oldest !== undefined) failedResults.delete(oldest);
-				}
-				failedResults.set(identity, failure);
-			}
+			if (failure !== undefined) setBoundedLruEntry(failedResults, identity, failure, SUCCEEDED_FINGERPRINT_LIMIT);
+			else failedResults.delete(identity);
 		}
 		if (input.metadata?.resultKind !== "ok") return;
 		if (!resultCarriesEvidence(input.toolResultDetails)) return;
@@ -261,14 +244,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 			previous.streak += 1;
 			return;
 		}
-		if (!stagnationByTurn.has(turnKey)) {
-			while (stagnationByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = stagnationByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				stagnationByTurn.delete(oldest);
-			}
-		}
-		stagnationByTurn.set(turnKey, { reducedFingerprint, resultFingerprint, streak: 1 });
+		setBoundedEntry(stagnationByTurn, turnKey, { reducedFingerprint, resultFingerprint, streak: 1 });
 	};
 
 	// Diagnostic-only coverage for tools that accept a substantive argument but
@@ -310,14 +286,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 			}
 			return [];
 		}
-		if (!crossArgumentResultsByTurn.has(turnKey)) {
-			while (crossArgumentResultsByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = crossArgumentResultsByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				crossArgumentResultsByTurn.delete(oldest);
-			}
-		}
-		crossArgumentResultsByTurn.set(turnKey, {
+		setBoundedEntry(crossArgumentResultsByTurn, turnKey, {
 			tool,
 			resultFingerprint,
 			argumentFingerprints: new Set([argumentFingerprint]),

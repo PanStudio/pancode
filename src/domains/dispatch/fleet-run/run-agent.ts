@@ -12,17 +12,36 @@ import { buildDelegationProposalBriefing, validateDelegationPlan } from "../dele
 import type { ExecutionHandoff } from "../execution-handoff.js";
 import type { ExecutionPlanAgentStep } from "../execution-plan.js";
 import { gateAuthorContractKind } from "../execution-role.js";
-import type { ExecutionStepResult } from "../execution-scheduler.js";
+import type { ExecutionStepResult, PlanSeat } from "../execution-scheduler.js";
 import { expectRedFailure, gateBaselineFailure } from "../fleet-gate.js";
 import { fleetPlanWaveIndex, fleetStepIntent, stepRunOf } from "../fleet-step-run.js";
 import { type FleetRunScope, stepRequestOrigin, verifyDispatchStepRoute } from "./scope.js";
 
 export async function runFleetAgentStep(
-	fleet: FleetRunScope,
+	fleet: Pick<
+		FleetRunScope,
+		| "refuseCanceledAdmission"
+		| "receiptsByStep"
+		| "workspaceRoot"
+		| "input"
+		| "decisionRefs"
+		| "fleetRootId"
+		| "proposalMembers"
+		| "dispatch"
+		| "memberReceipts"
+		| "recordMemberReceipts"
+		| "stepDispatched"
+		| "collectMemberReceipts"
+		| "announceSettled"
+		| "notice"
+		| "livePlan"
+		| "validationFresh"
+		| "independentReviewFresh"
+	>,
 	step: ExecutionPlanAgentStep,
 	handoffs: ReadonlyArray<ExecutionHandoff>,
 	reservation: { ownerId: string; memberId: string },
-	ledger?: DispatchRequest["ledger"],
+	place: PlanSeat,
 	signal?: AbortSignal,
 ): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }> {
 	const {
@@ -81,7 +100,7 @@ export async function runFleetAgentStep(
 			depth: parentReceipt === undefined ? 1 : 2,
 		},
 		reservation,
-		...(ledger !== undefined ? { ledger } : {}),
+		...place,
 		...(step.loop?.role === "check"
 			? {
 					gate: {

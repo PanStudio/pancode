@@ -5,7 +5,9 @@ import type { MiddlewareEffect, MiddlewareReminderSeverity } from "../../domains
 import type { PendingReminder, TurnMiddlewareScope } from "./scope.js";
 
 /** The pending-reminder buffer, and settling the firings it and a request's holds still carry. */
-export function createReminderBuffer(scope: TurnMiddlewareScope) {
+export function createReminderBuffer(
+	scope: Pick<TurnMiddlewareScope, "deps" | "pendingReminders" | "taken" | "armed" | "gated">,
+) {
 	const { deps, pendingReminders, armed, gated } = scope;
 	const entryFirings = (entries: ReadonlyArray<PendingReminder>): string[] =>
 		entries.flatMap((entry) => entry.firingIds ?? []);

@@ -247,7 +247,6 @@ function routeAccount(route: Pick<DispatchBoardRow, "runtimeId" | "node">, provi
 			"claude-code": "claude-code",
 			"claude-sdk": "claude-code",
 			"anthropic-max": "anthropic-max",
-			"antigravity-code": "antigravity",
 		} as Record<string, string>
 	)[route.runtimeId];
 	return providers.find((item) => provider !== undefined && item.credentials.includes(provider));
@@ -258,19 +257,7 @@ export function routeWeeklyQuota(
 	providers: QuotaProviders,
 ): { label: string; account: string; severity: QuotaSeverity } | null {
 	const account = routeAccount(route, providers);
-	const weekly = account?.windows.filter((window) => {
-		if (window.key !== "weekly" && !window.key.endsWith(".weekly")) return false;
-		if (account.provider !== "antigravity") return true;
-		const label = (window.label ?? "").toLowerCase();
-		const model = route.wireModelId.toLowerCase();
-		return model.includes("gemini")
-			? label.includes("gemini")
-			: /claude|opus|sonnet|haiku/.test(model)
-				? label.includes("claude")
-				: model.includes("gpt")
-					? label.includes("gpt")
-					: false;
-	});
+	const weekly = account?.windows.filter((window) => window.key === "weekly" || window.key.endsWith(".weekly"));
 	if (account?.status !== "ok" || weekly?.length !== 1) return null;
 	const window = weekly[0];
 	if (!window) return null;
@@ -289,7 +276,6 @@ const SUBSCRIPTION_RUNTIME_PROVIDER: Readonly<Record<string, string>> = {
 	"claude-code": "claude-code",
 	"claude-sdk": "claude-code",
 	"anthropic-max": "anthropic-max",
-	"antigravity-code": "antigravity",
 	"openai-codex": "codex",
 	"codex-cli": "codex-cli",
 	"copilot-sdk": "copilot",
@@ -422,8 +408,9 @@ function recordedStatus(run: RunTelemetryV1): DispatchStatusPresentation {
 function recordedRoute({ run, enqueued }: RecordedWorkerRun): string {
 	const route = run.settled?.route ?? enqueued;
 	if (!route) return "Route not recorded";
+	const connectionId = "connectionId" in route ? route.connectionId : route.targetId;
 	const node = run.settled ? run.settled.node?.id : enqueued?.node;
-	return `${route.targetId} / ${route.wireModelId}${node && node !== "local" ? ` ${GLYPH.sep} ${node}` : ""}`;
+	return `${connectionId} / ${route.wireModelId}${node && node !== "local" ? ` ${GLYPH.sep} ${node}` : ""}`;
 }
 
 /**

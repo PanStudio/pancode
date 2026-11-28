@@ -3,12 +3,12 @@
 import { type Static, Type } from "typebox";
 import { Id } from "./common.js";
 import { SettingsOrigin, SettingsReport } from "./settings.js";
-import { AcpTargetProbe as TargetProbe } from "./wire.js";
+import { AcpConnectionProbe as ConnectionProbe } from "./wire.js";
 
 const closed = { additionalProperties: false };
 const text = Type.String({ maxLength: 256 });
 const nullable = Type.Union([text, Type.Null()]);
-export const CliTargets = Type.Object(
+export const CliConnections = Type.Object(
 	{
 		targets: Type.Array(
 			Type.Object(
@@ -34,15 +34,15 @@ export const CliTargets = Type.Object(
 	},
 	closed,
 );
-export const TargetOperationResult = Type.Object(
+export const ConnectionOperationResult = Type.Object(
 	{
 		kind: Type.Literal("targets"),
 		id: Id,
 		message: Type.String(),
 		exitCode: Type.Literal(0),
-		targets: CliTargets,
+		targets: CliConnections,
 		/** What a connection check found, so the panel names a missing component rather than a reachability verdict. */
-		probe: Type.Optional(TargetProbe),
+		probe: Type.Optional(ConnectionProbe),
 		settings: Type.Optional(SettingsReport),
 	},
 	closed,
@@ -103,6 +103,6 @@ export const Routing = Type.Object(
 	},
 	closed,
 );
-export type CliTargets = Static<typeof CliTargets>;
-export type TargetOperationResult = Static<typeof TargetOperationResult>;
+export type CliConnections = Static<typeof CliConnections>;
+export type ConnectionOperationResult = Static<typeof ConnectionOperationResult>;
 export type Routing = Static<typeof Routing>;

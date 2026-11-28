@@ -263,7 +263,10 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		if (!descriptor) return { ran: false, reason: "unresolved" };
 		const auth = await deps.providers.auth.resolveForConnection(target, descriptor, { signal: controller.signal });
 		if (auth.refused) return { ran: false, reason: "unresolved", detail: "credential-refused" };
-		const observeOptions = { signal: controller.signal, ...(auth.apiKey ? { gatewayApiKey: auth.apiKey } : {}) };
+		const observeOptions: Parameters<typeof observeCacheDeployment>[2] = {
+			signal: controller.signal,
+			...(auth.apiKey ? { routerApiKey: auth.apiKey } : {}),
+		};
 		const selectedModel = deps.getSettings().chat.model ?? target.defaultModel ?? "";
 		const stillSelected = () =>
 			JSON.stringify(deps.providers.getConnection(target.id)) === targetSettings &&
@@ -343,7 +346,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				});
 				telemetryHub().emit("prewarm.settled", {
 					round: "model-wake",
-					targetId: target.id,
+					connectionId: target.id,
 					model: selectedModel,
 					ttftMs: wake.timing.ttftMs,
 					apiMs: wake.timing.apiMs,
@@ -451,7 +454,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		}
 		telemetryHub().emit("prewarm.settled", {
 			round: "prompt",
-			targetId: runtime.targetId,
+			connectionId: runtime.targetId,
 			model: runtime.wireModelId,
 			trigger,
 			ttftMs: result.timing.ttftMs,
@@ -530,7 +533,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 					telemetryHub().emit("prewarm.decided", {
 						round: "prompt",
 						trigger,
-						...(target ? { targetId: target } : {}),
+						...(target ? { connectionId: target } : {}),
 						...(model ? { model } : {}),
 						durationMs: Math.round(performance.now() - diagnosticStart),
 						ran: outcome.ran,
