@@ -195,7 +195,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		publishDispatchPathScope(req, pathScope);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope);
 		const targets = readWorkerConnections(settings);
-		const resolveTarget = () =>
+		const resolveConnection = () =>
 			resolveDispatchConnection(
 				req,
 				recipe,
@@ -208,13 +208,13 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		// The route the listing serves is the one resolution would pick now, else the named target.
 		const listingTargetId = (): string | null => {
 			try {
-				return resolveTarget().target.id;
+				return resolveConnection().target.id;
 			} catch {
 				return req.target ?? null;
 			}
 		};
 		await prepareWorkerModelListing(providers, listingTargetId, metadataDeadlineAt, signal, now);
-		let target = resolveTarget();
+		let target = resolveConnection();
 		// Before the SDK install ask: a runtime that cannot carry the recipe's MCP
 		// capabilities is refused whether or not its SDK is present.
 		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, target.runtime);
@@ -257,7 +257,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			]);
 		const selectedIdentity = identity(target);
 		await prepareWorkerModelMetadata(providers, target.target.id, metadataDeadlineAt, signal, now);
-		target = resolveTarget();
+		target = resolveConnection();
 		if (identity(target) !== selectedIdentity) {
 			throw new Error("dispatch: worker route changed during model metadata preparation; request a fresh admission");
 		}

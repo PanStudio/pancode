@@ -9,7 +9,7 @@ import type { ConnectionDescriptor } from "../../types/connection-descriptor.js"
 import type { CompleteOptions, CompletionChunk, InfillOptions } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { synthLocalModel, targetRootUrl, withV1 } from "../common/local-synth.js";
+import { connectionRootUrl, synthLocalModel, withV1 } from "../common/local-synth.js";
 import {
 	detectModelMismatch,
 	probeLlamaCppModelStatus,
@@ -31,8 +31,8 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: 4096,
 };
 
-function targetUrl(target: ConnectionDescriptor): string | null {
-	return targetRootUrl(target);
+function connectionUrl(target: ConnectionDescriptor): string | null {
+	return connectionRootUrl(target);
 }
 
 interface RawCompletionChunk {
@@ -155,7 +155,7 @@ const llamacppCompletionRuntime: RuntimeDescriptor = {
 	defaultCapabilities,
 	hidden: true,
 	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
@@ -179,7 +179,7 @@ const llamacppCompletionRuntime: RuntimeDescriptor = {
 		return enriched;
 	},
 	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) return [];
 		return probeOpenAIModels(base, ctx);
 	},
@@ -191,17 +191,17 @@ const llamacppCompletionRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "openai-completions",
 			provider: "llamacpp",
-			baseUrlForTarget: withV1,
+			baseUrlForConnection: withV1,
 		});
 	},
 	async *complete(target: ConnectionDescriptor, opts: CompleteOptions): AsyncIterable<CompletionChunk> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) throw new Error("connection has no url");
 		const body = await postStream(`${base}/completion`, buildCompleteBody(opts), opts.signal);
 		for await (const chunk of streamSse(body)) yield chunk;
 	},
 	async *infill(target: ConnectionDescriptor, opts: InfillOptions): AsyncIterable<CompletionChunk> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) throw new Error("connection has no url");
 		const body = await postStream(`${base}/infill`, buildInfillBody(opts), opts.signal);
 		for await (const chunk of streamSse(body)) yield chunk;

@@ -220,7 +220,7 @@ const lmstudioRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "openai-completions",
 			provider: "lmstudio",
-			baseUrlForTarget: (url) => withV1(url.replace(/^ws:/u, "http:").replace(/^wss:/u, "https:")),
+			baseUrlForConnection: (url) => withV1(url.replace(/^ws:/u, "http:").replace(/^wss:/u, "https:")),
 		});
 		const metadata = (
 			model as Model<Api> & {

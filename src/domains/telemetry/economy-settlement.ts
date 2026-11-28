@@ -697,10 +697,10 @@ function remember(callId: string, attemptId: string, settled: Settled): void {
 	}
 }
 
-type TargetFunding = { target: ConnectionDescriptor | undefined; funding: FundingResolution };
+type ConnectionFunding = { target: ConnectionDescriptor | undefined; funding: FundingResolution };
 
 /** The target and the pool it draws on, as the user's settings bind them now. */
-function targetFundingOf(targetId: string, runtimeId: string): TargetFunding {
+function connectionFundingOf(targetId: string, runtimeId: string): ConnectionFunding {
 	const settings = currentSettings();
 	const target = settings?.connections.find((candidate) => candidate.id === targetId);
 	const definitions = settings?.funding ?? {};
@@ -718,7 +718,7 @@ function targetFundingOf(targetId: string, runtimeId: string): TargetFunding {
 	};
 }
 
-const fundingAtStart = new Map<string, TargetFunding>();
+const fundingAtStart = new Map<string, ConnectionFunding>();
 const START_MEMORY = 1024;
 
 /**
@@ -728,7 +728,10 @@ const START_MEMORY = 1024;
 export function noteCallStarted(started: CallStarted): void {
 	try {
 		warmSeatListing(started.connection.runtimeId);
-		fundingAtStart.set(started.attemptId, targetFundingOf(started.connection.connectionId, started.connection.runtimeId));
+		fundingAtStart.set(
+			started.attemptId,
+			connectionFundingOf(started.connection.connectionId, started.connection.runtimeId),
+		);
 		while (fundingAtStart.size > START_MEMORY) {
 			const oldest = fundingAtStart.keys().next().value;
 			if (oldest === undefined) break;
@@ -742,7 +745,7 @@ export function noteCallStarted(started: CallStarted): void {
 function inputsFor(
 	route: { targetId: string; runtimeId: string; api: string | undefined },
 	model: string | null,
-	resolved: TargetFunding,
+	resolved: ConnectionFunding,
 	busy: BusyInterval | undefined,
 ): CallEconomyInputs {
 	const { target, funding } = resolved;
@@ -759,7 +762,7 @@ function inputsFor(
 
 function hostInputs(settled: CallSettled, wallMs: number): CallEconomyInputs {
 	const { connectionId, runtimeId, api } = settled.connection;
-	const resolved = fundingAtStart.get(settled.attemptId) ?? targetFundingOf(connectionId, runtimeId);
+	const resolved = fundingAtStart.get(settled.attemptId) ?? connectionFundingOf(connectionId, runtimeId);
 	fundingAtStart.delete(settled.attemptId);
 	return inputsFor(
 		{ targetId: connectionId, runtimeId, api },
@@ -848,7 +851,7 @@ function settleRest(
 		const inputs = inputsFor(
 			{ targetId: connectionId, runtimeId, api: undefined },
 			model,
-			targetFundingOf(connectionId, runtimeId),
+			connectionFundingOf(connectionId, runtimeId),
 			undefined,
 		);
 		const economics = settleSpend(
