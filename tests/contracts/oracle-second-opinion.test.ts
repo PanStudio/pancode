@@ -94,7 +94,7 @@ function oracleHost(options: { refusePinned?: boolean; profiles?: Record<string,
 	});
 	const providers = {
 		list: () => [status("gw", "qwen3-27b", ["qwen3-coder"]), status("gw2", "gemma-3-27b")],
-		getTarget: () => null,
+		getConnection: () => null,
 	} as unknown as AcpCommandHost["providers"];
 	const host: AcpCommandHost = {
 		dispatch,

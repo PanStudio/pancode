@@ -8,7 +8,7 @@ import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
  * Claude Code subscription runtimes are worker-dispatch targets with their own
  * worker runners.
  */
-export function isTargetEligibleRuntime(runtime: RuntimeDescriptor): boolean {
+export function isConnectionEligibleRuntime(runtime: RuntimeDescriptor): boolean {
 	return (
 		runtime.kind === "http" ||
 		runtime.id === "claude-sdk" ||

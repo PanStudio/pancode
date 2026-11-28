@@ -168,7 +168,7 @@ test("the form sends only a request the contract accepts", () => {
 		scope: "src/**/*.{ts,tsx}\n  lib/*.py\n\n",
 		maxCostUsd: "2",
 		goal: "  make\n it   faster ",
-		target: "litellm",
+		connection: "litellm",
 		model: "mini/qwen3.8-27b-iq4r-v4",
 	});
 	assert.ok("request" in full);
@@ -188,7 +188,7 @@ test("the form sends only a request the contract accepts", () => {
 		[{ maxWallMinutes: "-3" }, /Max wall minutes/],
 		[{ goal: "--yolo" }, /goal cannot start with a dash/],
 		[{ model: "m" }, /Pick the connection/],
-		[{ target: "litellm", model: "bad model" }, /characters/],
+		[{ connection: "litellm", model: "bad model" }, /characters/],
 	];
 	for (const [change, problem] of refused) {
 		const result = researchRequest({ ...draft, ...change });

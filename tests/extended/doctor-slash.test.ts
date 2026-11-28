@@ -4,7 +4,7 @@ import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { collectDoctorFindings, doctorNotice } from "../../src/cli/doctor.js";
-import type { LiveProbeOptions, ProvidersContract, TargetStatus } from "../../src/domains/providers/contract.js";
+import type { ConnectionStatus, LiveProbeOptions, ProvidersContract } from "../../src/domains/providers/contract.js";
 import { visibleWidth } from "../../src/engine/tui.js";
 import { renderDoctorReport } from "../../src/interactive/renderers/doctor-report.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
@@ -166,13 +166,13 @@ describe("collectDoctorFindings with the session's providers", () => {
 	});
 	afterEach(() => env.restore());
 
-	function providers(status: Partial<TargetStatus>): { contract: ProvidersContract; probes: LiveProbeOptions[] } {
+	function providers(status: Partial<ConnectionStatus>): { contract: ProvidersContract; probes: LiveProbeOptions[] } {
 		const probes: LiveProbeOptions[] = [];
 		const contract = {
 			async probeAllLive(options?: LiveProbeOptions) {
 				probes.push(options ?? {});
 			},
-			list: () => [status as TargetStatus],
+			list: () => [status as ConnectionStatus],
 		} as unknown as ProvidersContract;
 		return { contract, probes };
 	}
@@ -194,7 +194,7 @@ describe("collectDoctorFindings with the session's providers", () => {
 				checkedAt: 0,
 				error: "no tool call in the stream",
 			},
-		} as unknown as Partial<TargetStatus>);
+		} as unknown as Partial<ConnectionStatus>);
 
 		const plain = await collectDoctorFindings({ deep: false });
 		strictEqual(probes.length, 0);

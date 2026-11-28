@@ -41,7 +41,7 @@ export const CONNECTABLE_LIST_CAPTION =
 export interface ConnectableProviderRow {
 	entry: ProviderSupportEntry;
 	/** The stored or environment credential; null for a runtime that signs in through its own CLI. */
-	status: ReturnType<ReturnType<typeof openAuthStorage>["statusForTarget"]> | null;
+	status: ReturnType<ReturnType<typeof openAuthStorage>["statusForConnection"]> | null;
 	targetCount: number;
 	/** The runtime's own login, once asked (`withOwnLogin`). */
 	login?: CopilotAuthState;
@@ -89,14 +89,16 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 			const runtime = getRuntimeRegistry().get(entry.runtimeId);
 			const targets = settings.connections.filter((target) => target.runtime === entry.runtimeId);
 			if (!entry.connectable) return { entry, status: null, targetCount: targets.length };
-			let status = runtime ? auth.statusForTarget(resolveRuntimeAuthTarget(runtime), { includeFallback: false }) : null;
+			let status = runtime
+				? auth.statusForConnection(resolveRuntimeAuthTarget(runtime), { includeFallback: false })
+				: null;
 			// configure stores a target's key under its own `apiKeyRef` (`target:<id>`),
 			// which the runtime's credential never reads. A connected target connects
 			// the runtime.
 			if (runtime && status && !status.available) {
 				for (const target of targets) {
 					if (!targetRequiresAuth(target, runtime)) continue;
-					const targetStatus = auth.statusForTarget(resolveAuthTarget(target, runtime), { includeFallback: false });
+					const targetStatus = auth.statusForConnection(resolveAuthTarget(target, runtime), { includeFallback: false });
 					if (targetStatus.available) {
 						status = targetStatus;
 						break;
@@ -167,14 +169,14 @@ export function listLogoutChoices(): LogoutChoice[] {
 		const id = targetIds.has(entry.runtimeId) ? `${RUNTIME_LOGOUT_PREFIX}${entry.runtimeId}` : entry.runtimeId;
 		add(
 			{ id, label: entry.label, group: entry.group, authTarget: runtimeAuth },
-			auth.statusForTarget(runtimeAuth, { includeFallback: false }),
+			auth.statusForConnection(runtimeAuth, { includeFallback: false }),
 		);
 		for (const target of settings.connections) {
 			if (target.runtime !== entry.runtimeId || !targetRequiresAuth(target, runtime)) continue;
 			const targetAuth = resolveAuthTarget(target, runtime);
 			add(
 				{ id: target.id, label: `${entry.label} connection`, group: entry.group, authTarget: targetAuth },
-				auth.statusForTarget(targetAuth, { includeFallback: false }),
+				auth.statusForConnection(targetAuth, { includeFallback: false }),
 			);
 		}
 	}

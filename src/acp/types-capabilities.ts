@@ -15,6 +15,7 @@ import {
 	ACP_BRANCHES_META_KEY,
 	ACP_BUDGET_META_KEY,
 	ACP_CEILING_META_KEY,
+	ACP_COLLECTIVES_META_KEY,
 	ACP_COMMANDS_META_KEY,
 	ACP_CONTEXT_META_KEY,
 	ACP_DECISION_META_KEY,
@@ -47,6 +48,7 @@ import {
 	closed,
 	wireMethod,
 } from "./types.js";
+import type { AcpCollectivesCapability } from "./types-collectives.js";
 import type { AcpReadoutsCapability } from "./types-readouts.js";
 import { ACP_READOUTS_META_KEY } from "./types-readouts.js";
 
@@ -338,6 +340,7 @@ interface AcpAgentCapabilitiesMeta {
 	[ACP_CONTEXT_META_KEY]?: AcpContextCapability;
 	[ACP_ARTIFACTS_META_KEY]?: AcpWire<AcpArtifactsCapability>;
 	[ACP_FLEET_META_KEY]?: AcpFleetCapability;
+	[ACP_COLLECTIVES_META_KEY]?: AcpCollectivesCapability;
 	[ACP_JOBS_META_KEY]?: AcpJobsCapability;
 	[ACP_HANDOFF_META_KEY]?: AcpHandoffCapability;
 	[ACP_SHELL_META_KEY]?: AcpShellCapability;

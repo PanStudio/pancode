@@ -65,7 +65,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 		nowMs: number,
 	): { snapshot: UsageSnapshot; source: BudgetPoolView["source"] } | null {
 		if (runtime.id !== "openai-codex" && runtime.id !== "anthropic-max") return null;
-		const status = providers.auth.statusForTarget(target, runtime);
+		const status = providers.auth.statusForConnection(target, runtime);
 		if (runtime.id === "anthropic-max") {
 			const profile = status.source === "stored-oauth" ? status.providerId : null;
 			const snapshot = observedAnthropicQuota(target.id, nowMs, profile)?.snapshot;
@@ -137,7 +137,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 
 	/** The chat route by the effective settings, or null when there is none. */
 	function chatQuotaRoute(): { target: ConnectionDescriptor; runtime: RuntimeDescriptor } | null {
-		const target = providers.getTarget(getEffectiveSettings()?.chat?.connection ?? "");
+		const target = providers.getConnection(getEffectiveSettings()?.chat?.connection ?? "");
 		const runtime = target === null ? null : providers.getRuntime(target.runtime);
 		return target === null || runtime === null ? null : { target, runtime };
 	}

@@ -8,6 +8,8 @@ import type { Councils, FleetGates } from "../../contracts/fleet.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
 import { formatTime } from "../api/clock.js";
+import { CollectivesList } from "../chat/CollectivesPanel.js";
+import { filterCollectives } from "../chat/collectives-model.js";
 import { Facts } from "../design/facts.js";
 import { PanelEmpty, PanelHeading } from "../design/panel.js";
 import { DISPATCH_SCOPE, emptyState, PANELS } from "../design/panel-model.js";
@@ -155,6 +157,11 @@ export function FleetPage({ client }: { client: Client }) {
 		queryKey: ["fleet-gates"],
 		queryFn: () => client.call(routes.fleetGates, emptyInput),
 	});
+	const collectives = useQuery({
+		meta: { errorSurface: "inline" },
+		queryKey: ["fleet-collectives"],
+		queryFn: () => client.call(routes.fleetCollectives, emptyInput),
+	});
 	const journalRuns = useInfiniteQuery({
 		meta: { errorSurface: "inline" },
 		queryKey: ["fleet-telemetry-runs"],
@@ -172,6 +179,11 @@ export function FleetPage({ client }: { client: Client }) {
 	const loadedRoots = admittedPages(roots).flatMap((page) => page.items);
 	const loadedRuns = admittedPages(runs).flatMap((page) => page.items);
 	const loadedJournals = admittedPages(journalRuns).flatMap((page) => page.runs);
+	const loadedCollectives = (collectives.data?.items ?? []).flatMap((snap) => snap.collectives);
+	const collectiveDamage = (collectives.data?.items ?? []).flatMap((snap) =>
+		snap.damage ? Object.entries(snap.damage).map(([ledger, reason]) => ({ ledger, reason })) : [],
+	);
+	const matchingCollectives = filterCollectives(loadedCollectives, q, status);
 	const matchingRoots = sortInspectionRecords(
 		loadedRoots.filter((run) => matchesText(q, [run.id, run.fleet]) && matchesRunStatus(status, run.endedAt)),
 		sort,
@@ -203,7 +215,14 @@ export function FleetPage({ client }: { client: Client }) {
 			<div className="actions">
 				<button
 					type="button"
-					disabled={roots.isFetching || runs.isFetching || councils.isFetching || gates.isFetching || journalRuns.isFetching}
+					disabled={
+						roots.isFetching ||
+						runs.isFetching ||
+						councils.isFetching ||
+						gates.isFetching ||
+						journalRuns.isFetching ||
+						collectives.isFetching
+					}
 					onClick={() => {
 						void Promise.all([
 							queryClient.resetQueries({ queryKey: ["fleet-roots"] }),
@@ -211,6 +230,7 @@ export function FleetPage({ client }: { client: Client }) {
 							queryClient.resetQueries({ queryKey: ["fleet-telemetry-runs"] }),
 							councils.refetch(),
 							gates.refetch(),
+							collectives.refetch(),
 						]);
 					}}
 				>
@@ -220,6 +240,7 @@ export function FleetPage({ client }: { client: Client }) {
 			{(!rootsLive || !runsLive) && <p role="status">Updating history. Detail links return when the refresh finishes.</p>}
 			<nav className="inspection-jumps" aria-label="Fleet history sections">
 				<a href="#fleet-roots">Fleet executions</a>
+				<a href="#fleet-collectives">Collectives</a>
 				<a href="#fleet-workers">Dispatched workers</a>
 				<a href="#fleet-journals">Run journals</a>
 				{/* biome-ignore lint/a11y/useValidAnchor: This jump navigates to the decisions section and opens its disclosure so the destination is visible. */}
@@ -277,6 +298,7 @@ export function FleetPage({ client }: { client: Client }) {
 			<InspectionSummary
 				figures={[
 					{ label: "Fleet executions loaded", value: loadedRoots.length },
+					{ label: "Collectives recorded", value: collectives.data ? loadedCollectives.length : "—" },
 					{ label: "Worker dispatches loaded", value: loadedRuns.length },
 					{ label: "Run journals loaded", value: loadedJournals.length },
 					{ label: "Council groups recorded", value: councils.data?.councils.length ?? "—" },
@@ -285,6 +307,7 @@ export function FleetPage({ client }: { client: Client }) {
 			/>
 			{Object.entries({
 				"Fleet executions": roots,
+				Collectives: collectives,
 				"Worker dispatches": runs,
 				"Run journals": journalRuns,
 				"Council groups": councils,
@@ -339,6 +362,28 @@ export function FleetPage({ client }: { client: Client }) {
 				))}
 			</div>
 			<LoadOlder pages={roots} label="Load older fleet runs" loading="Loading fleet runs…" />
+			<div className="inspection-section-heading">
+				<h2 id="fleet-collectives">Collectives</h2>
+				<span className="inspection-result-count">
+					{matchingCollectives.length} of {loadedCollectives.length} recorded
+				</span>
+			</div>
+			<p className="panel-note">
+				Read-only operator views of agent collectives recorded on disk, including members, tasks, governance metadata and
+				untrusted peer boards.
+			</p>
+			{collectives.isPending && <p>Reading collectives…</p>}
+			{!collectives.isPending && (
+				<CollectivesList
+					collectives={matchingCollectives}
+					damage={collectiveDamage}
+					emptyMessage={
+						loadedCollectives.length > 0
+							? "No recorded collective matches these filters."
+							: emptyState.emptyStore("collective")
+					}
+				/>
+			)}
 			<div className="inspection-section-heading">
 				<h2 id="fleet-workers">Dispatched workers</h2>
 				<span className="inspection-result-count">

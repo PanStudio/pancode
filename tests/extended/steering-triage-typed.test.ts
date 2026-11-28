@@ -374,10 +374,10 @@ for (const [level, enableThinking] of [
 		};
 		const bundle = createProvidersBundle(dispatchStubContext({ settings }));
 		for (const target of settings.connections)
-			bundle.contract.auth.setRuntimeOverrideForTarget(target, litellm, "fixture");
+			bundle.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
 		await bundle.extension.start();
 		// A live session's route has been probed; the gateway's thinking controls come from that metadata.
-		await bundle.contract.probeTarget("gw", { reasoning: false });
+		await bundle.contract.probeConnection("gw", { reasoning: false });
 		let release!: () => void;
 		const turnHeld = new Promise<void>((resolve) => {
 			release = resolve;

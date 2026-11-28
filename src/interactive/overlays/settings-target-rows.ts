@@ -6,10 +6,10 @@ import type { PancodeSettings } from "../../core/config.js";
 import { capacityLeaseUsage } from "../../domains/dispatch/capacity-lease.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import {
+	type ConnectionHealth,
 	endpointCapacitiesForStatuses,
 	endpointCapacityForStatus,
 	type ProvidersContract,
-	type TargetHealth,
 } from "../../domains/providers/index.js";
 import type { FleetNodeSnapshot } from "../../domains/scheduling/cluster.js";
 import { describeLocalCapacity } from "../../domains/scheduling/local-capacity.js";
@@ -116,7 +116,7 @@ export function targetRows(
 	});
 }
 
-function targetHealthSegment(status: TargetHealth["status"]): SettingsValueSegment {
+function targetHealthSegment(status: ConnectionHealth["status"]): SettingsValueSegment {
 	switch (status) {
 		case "healthy":
 			return { text: `${GLYPH.running} healthy`, tone: "healthy" };

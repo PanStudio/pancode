@@ -18,7 +18,7 @@ import { resolveFundingBinding } from "../core/funding-config.js";
 import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
 import { credentialsPresent } from "../domains/providers/credentials.js";
-import { FUNDING_SIGNAL_LABELS, targetFundingEvidence } from "../domains/providers/funding-evidence.js";
+import { connectionFundingEvidence, FUNDING_SIGNAL_LABELS } from "../domains/providers/funding-evidence.js";
 import {
 	isOrchestratorEligibleRuntime,
 	listKnownModelsForRuntime,
@@ -153,14 +153,14 @@ async function buildProbeContext(runtime?: RuntimeDescriptor, target?: Connectio
 	const auth = openAuthStorage();
 	const authTarget = resolveAuthTarget(target, runtime);
 	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-	if (auth.statusForTarget(authTarget, { includeFallback: false }).refused) {
+	if (auth.statusForConnection(authTarget, { includeFallback: false }).refused) {
 		probeCtx.credentialsPresent = new Set();
 		probeCtx.credentialRefused = true;
 		return probeCtx;
 	}
 	if (!targetRequiresAuth(target, runtime)) return probeCtx;
 	try {
-		const resolution = await auth.resolveForTarget(authTarget, {
+		const resolution = await auth.resolveForConnection(authTarget, {
 			includeFallback: false,
 		});
 		if (resolution.apiKey) probeCtx.authToken = resolution.apiKey;
@@ -598,7 +598,7 @@ export function applyContextTier(descriptor: ConnectionDescriptor, tier: Copilot
 }
 
 export function describeAuthStatus(runtime: RuntimeDescriptor, target?: ConnectionDescriptor): string {
-	const status = openAuthStorage().statusForTarget(
+	const status = openAuthStorage().statusForConnection(
 		target ? resolveAuthTarget(target, runtime) : resolveRuntimeAuthTarget(runtime),
 		{ includeFallback: false },
 	);
@@ -615,7 +615,7 @@ export function describeAuthStatus(runtime: RuntimeDescriptor, target?: Connecti
 export function describeTargetFunding(target: ConnectionDescriptor, definitions: PancodeSettings["funding"]): string {
 	const observation =
 		target.funding !== undefined && definitions[target.funding.pool]?.scheme === "detected"
-			? targetFundingEvidence(target).observation
+			? connectionFundingEvidence(target).observation
 			: undefined;
 	const resolved = resolveFundingBinding(definitions, target.funding, observation);
 	if (resolved.status === "unknown") {

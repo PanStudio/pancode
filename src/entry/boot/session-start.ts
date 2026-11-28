@@ -89,7 +89,7 @@ export async function startBootSession(input: BootSessionInput) {
 			resolveModelDestination({
 				targetId: destination.targetId,
 				runtimeId: destination.runtimeId,
-				url: providers?.getTarget(destination.targetId)?.url ?? null,
+				url: providers?.getConnection(destination.targetId)?.url ?? null,
 				model: destination.wireModelId,
 			}),
 		);

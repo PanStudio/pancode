@@ -327,7 +327,7 @@ export interface MainRunSettlementV2 {
 	startedAt: string;
 	endedAt: string;
 	sessionId?: string;
-	route?: { target?: string; model?: string };
+	route?: { connection?: string; model?: string };
 	/** The answer exactly as text mode prints it, without the trailing newline; empty when there is none. */
 	text: string;
 	facts: RunExitFact[];
@@ -505,7 +505,7 @@ export interface RunResultEnvelopeV2 {
 		structured?: Record<string, unknown>;
 		enforcedBy?: "host" | "host+provider";
 	};
-	route?: { target?: string; model?: string };
+	route?: { connection?: string; model?: string };
 	/** The compact scopes unless the run was given `--full-usage`. */
 	usage?: RunUsageV2 | RunUsageV2<RunScopeUsageCompactV2>;
 	tools?: { calls: number; refused: number; writes: number };

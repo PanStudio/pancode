@@ -43,7 +43,7 @@ async function setup(runtime = "lm-studio", beforeMetadata?: () => Promise<void>
 	settings.chat.model = "dynamo/qwen3.8-27b";
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }));
 	for (const target of settings.connections)
-		bundle.contract.auth.setRuntimeOverrideForTarget(target, litellm, "fixture");
+		bundle.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
 	await bundle.extension.start();
 	return {
 		env,
@@ -341,8 +341,8 @@ for (const stage of ["metadata", "auth"] as const) {
 			if (capacity !== undefined) target.maxConcurrentRequests = capacity;
 			if (stage === "auth") {
 				target.auth = { apiKeyEnvVar: "PANCODE_BACKGROUND_FIXTURE_KEY" };
-				const resolve = f.providers.auth.resolveForTarget;
-				f.providers.auth.resolveForTarget = async (...args) => {
+				const resolve = f.providers.auth.resolveForConnection;
+				f.providers.auth.resolveForConnection = async (...args) => {
 					await delay();
 					return resolve(...args);
 				};

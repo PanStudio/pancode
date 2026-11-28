@@ -132,7 +132,7 @@ function screenOver(
 ): SafetyJudgeScreen {
 	return createJudgeScreen({
 		systemOne: () => systemOne,
-		providers: { getTarget: () => null },
+		providers: { getConnection: () => null },
 		liveWindow: () => WINDOW,
 		flow: { current: () => null, refusal: () => null },
 		...overrides,
@@ -273,14 +273,14 @@ test("a route on the judge's own destination is skipped and the next route reads
 test("two targets on one slot key are one destination", () => {
 	const target = (id: string, url: string) =>
 		({ id, runtime: "openai-compatible", url, defaultModel: "m" }) as unknown as NonNullable<
-			ReturnType<Parameters<typeof onJudgeDestination>[0]["getTarget"]>
+			ReturnType<Parameters<typeof onJudgeDestination>[0]["getConnection"]>
 		>;
 	const targets = new Map([
 		["judge", target("judge", "http://10.0.0.5:8080/v1")],
 		["alias", target("alias", "http://10.0.0.5:8080/v1")],
 		["other", target("other", "http://10.0.0.6:8080/v1")],
 	]);
-	const providers = { getTarget: (id: string) => targets.get(id) ?? null };
+	const providers = { getConnection: (id: string) => targets.get(id) ?? null };
 	const judge = { targetId: "judge", model: "m" };
 	const at = (targetId: string): EngineDestination => ({ targetId, runtimeId: "r", wireModelId: "m" });
 	strictEqual(onJudgeDestination(providers, judge, at("judge")), true);

@@ -42,6 +42,10 @@ serveWorker(async (call) => {
 		const { readFleet } = await import("../pancode/adapters/fleet.js");
 		return readFleet(call.params);
 	}
+	if (call.method === "collectives.read") {
+		const { readCollectives } = await import("../pancode/adapters/collectives.js");
+		return readCollectives(call.params);
+	}
 	if (call.method === "settings.read") {
 		const { inspectSettings } = await import("../pancode/adapters/settings.js");
 		return inspectSettings(call.params.cwd ?? null);

@@ -102,7 +102,7 @@ export interface OllamaConnectionSettings {
  * Persisted target specification from settings.yaml (`targets:`). It binds a
  * user-facing target id to a RuntimeDescriptor id, target URL/auth metadata,
  * model defaults, and capability overrides. Runtime resolution combines this
- * spec with the registry/catalog to produce a ResolvedRuntimeTarget.
+ * spec with the registry/catalog to produce a ResolvedRuntimeConnection.
  */
 export interface ConnectionDescriptor {
 	id: string;

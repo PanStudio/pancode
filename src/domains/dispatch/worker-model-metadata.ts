@@ -61,7 +61,7 @@ export async function prepareWorkerModelMetadata(
 	try {
 		// The provider also fences publication after each await. Promise.race
 		// observes the probe's eventual rejection if an HTTP body settles late.
-		await Promise.race([providers.probeTarget(targetId, { reasoning: false, signal: controller.signal }), aborted]);
+		await Promise.race([providers.probeConnection(targetId, { reasoning: false, signal: controller.signal }), aborted]);
 		controller.signal.throwIfAborted();
 		if (now() >= deadlineAt) throw deadlineError;
 	} finally {

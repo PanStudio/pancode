@@ -21,6 +21,13 @@ import {
 	SessionBoard,
 } from "../../contracts/board.js";
 import { SessionTree } from "../../contracts/branches.js";
+import {
+	CollectivesDeltas,
+	type CollectivesDeltasRequest,
+	CollectivesFollowResult,
+	CollectivesSnapshot,
+	CollectivesUpdateNotification,
+} from "../../contracts/collectives.js";
 import { Id } from "../../contracts/common.js";
 import { WireContextLedger } from "../../contracts/context-ledger.js";
 import { ContextOperationStatus } from "../../contracts/context-work.js";
@@ -87,6 +94,10 @@ import {
 	ACP_ASIDE_DRAFT_METHOD,
 	ACP_BOARD_METHOD,
 	ACP_BUDGET_META_KEY,
+	ACP_COLLECTIVES_DELTAS_METHOD,
+	ACP_COLLECTIVES_FOLLOW_METHOD,
+	ACP_COLLECTIVES_SNAPSHOT_METHOD,
+	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 	ACP_COMMANDS_INVOKE_METHOD,
 	ACP_COMMANDS_LIST_METHOD,
 	ACP_CONTEXT_LEDGER_METHOD,
@@ -595,6 +606,16 @@ export class Supervisor {
 				if (Value.Check(TelemetryUpdate, update) && update.sessionId === owned.id)
 					this.hub.publish({ type: "telemetry.updated", payload: { resource: owned.id, update } });
 			});
+			// Coalesced wake notice from `_pancode/collectives/updated` (spec 8, 13 V3): invalidation only;
+			// the client pulls deltas or resyncs on its own schedule.
+			transport.onNotification(ACP_COLLECTIVES_UPDATE_NOTIFICATION, (params) => {
+				const notice = Value.Clean(CollectivesUpdateNotification, structuredClone(params));
+				if (Value.Check(CollectivesUpdateNotification, notice) && notice.sessionId === owned.id)
+					this.hub.publish({
+						type: "collectives.updated",
+						payload: { resource: owned.id, ledger: notice.ledger, seq: notice.seq },
+					});
+			});
 			// Each frame replaces the session's readouts whole. It is checked as sent, not cleaned first: cleaning would
 			// strip an unknown property and pass a frame this build does not understand. A bad frame is dropped and the
 			// turn goes on; one older than the newest applied is dropped too.
@@ -725,6 +746,7 @@ export class Supervisor {
 			else entry.queueEmpty = true;
 			if (entry.client.capabilities.context?.status === ACP_CONTEXT_STATUS_METHOD) await this.contextStatus(boundId);
 			await this.seedJobs(boundId);
+			if (entry.client.capabilities.collectives) void this.followCollectives(boundId).catch(() => {});
 			return this.get(boundId);
 		} catch (error) {
 			if (entry) await this.retire(entry);
@@ -1760,6 +1782,40 @@ export class Supervisor {
 		if (entry.turnId || entry.rebase || entry.drafting)
 			throw new AppProblem("conflict", "Wait for the current turn to finish before starting a fleet run.");
 		return this.projected(id, ACP_FLEET_RUN_METHOD, { sessionId: id, ...body }, FleetRunResult, BRANCH_TIMEOUT_MS);
+	}
+	hasActiveCollectives(id: string): boolean {
+		const entry = this.entries.get(id);
+		return Boolean(entry?.bound && entry.client.capabilities.collectives);
+	}
+	collectivesSnapshot(id: string) {
+		const entry = this.active(id);
+		if (!entry.client.capabilities.collectives)
+			throw new AppProblem("conflict", "This PanCode build does not report collectives.");
+		return this.projected(id, ACP_COLLECTIVES_SNAPSHOT_METHOD, { sessionId: id }, CollectivesSnapshot, BRANCH_TIMEOUT_MS);
+	}
+	collectivesDeltas(id: string, body: CollectivesDeltasRequest) {
+		const entry = this.active(id);
+		if (!entry.client.capabilities.collectives)
+			throw new AppProblem("conflict", "This PanCode build does not report collectives.");
+		return this.projected(
+			id,
+			ACP_COLLECTIVES_DELTAS_METHOD,
+			{ sessionId: id, cursor: body.cursor, ...(body.maxBytes !== undefined ? { maxBytes: body.maxBytes } : {}) },
+			CollectivesDeltas,
+			BRANCH_TIMEOUT_MS,
+		);
+	}
+	followCollectives(id: string, follow = true) {
+		const entry = this.active(id);
+		if (!entry.client.capabilities.collectives)
+			throw new AppProblem("conflict", "This PanCode build does not report collectives.");
+		return this.projected(
+			id,
+			ACP_COLLECTIVES_FOLLOW_METHOD,
+			{ sessionId: id, follow },
+			CollectivesFollowResult,
+			BRANCH_TIMEOUT_MS,
+		);
 	}
 	private handing(id: string) {
 		const entry = this.active(id);

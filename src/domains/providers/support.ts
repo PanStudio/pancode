@@ -220,7 +220,7 @@ export function listProviderSupportEntries(
 	return filtered.map((runtime) => buildProviderSupportEntry(runtime)).sort(compareProviderSupportEntries);
 }
 
-export function configuredTargetsForRuntime(
+export function configuredConnectionsForRuntime(
 	settings: Readonly<PancodeSettings>,
 	runtimeId: string,
 ): ReadonlyArray<ConnectionDescriptor> {

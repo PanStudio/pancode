@@ -331,6 +331,12 @@ export function subscribe(
 				for (const key of telemetryInvalidations(event.payload.update)) keys.add(key);
 				telemetry.set(event.payload.resource, keys);
 			}
+			if (event.type === "collectives.updated") {
+				const keys = refreshReads.get(event.payload.resource) ?? new Set<string>();
+				keys.add("session-collectives");
+				refreshReads.set(event.payload.resource, keys);
+				invalidate.add("fleet-collectives");
+			}
 			if (event.type === "node.attach") invalidate.add("node-attachments");
 			if (event.type === "session.control") {
 				const { resource, controller } = event.payload;
@@ -482,6 +488,7 @@ export function subscribe(
 			"elicitation.changed",
 			"queue.changed",
 			"telemetry.updated",
+			"collectives.updated",
 			"app.launch",
 			"session.control",
 			...Object.keys(SessionDeltas),

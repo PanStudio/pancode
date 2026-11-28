@@ -151,7 +151,7 @@ function printJsonSessionHeader(
 		id: meta.id,
 		timestamp: meta.createdAt,
 		cwd: meta.cwd,
-		target: active.connection ?? meta.target,
+		connection: active.connection ?? meta.target,
 		model: active.model ?? meta.model,
 		pancodeVersion: meta.pancodeVersion,
 	};
@@ -167,7 +167,7 @@ function printJsonSessionHeader(
  */
 function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmRequestAdmission): OneShotPort {
 	return async (request) => {
-		const target = providers.getTarget(request.targetId);
+		const target = providers.getConnection(request.targetId);
 		const wireModelId = request.model ?? target?.defaultModel ?? null;
 		if (target === null || wireModelId === null) {
 			throw new Error(`connection '${request.targetId}' names no model to ask`);

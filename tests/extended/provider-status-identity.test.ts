@@ -9,7 +9,7 @@ import { loadDomains } from "../../src/core/domain-loader.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { ConfigDomainModule } from "../../src/domains/config/module.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
-import type { TargetStatus } from "../../src/domains/providers/contract.js";
+import type { ConnectionStatus } from "../../src/domains/providers/contract.js";
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
 import {
 	readTargetModelSnapshot,
@@ -51,7 +51,7 @@ test("changing a target's probe identity drops the previous endpoint's health an
 			ok(config?.update && providers);
 			const runtime = providers.getRuntime(target.runtime);
 			ok(runtime);
-			providers.auth.setRuntimeOverrideForTarget(target, runtime, "fixture-key");
+			providers.auth.setRuntimeOverrideForConnection(target, runtime, "fixture-key");
 			for (const replacement of [
 				{ ...target, url: `${fixture.url}/different-endpoint` },
 				{ ...target, defaultModel: "different-model" },
@@ -60,14 +60,14 @@ test("changing a target's probe identity drops the previous endpoint's health an
 				config.update((settings) => {
 					settings.connections = [target];
 				}, "settings-ui");
-				const probed: TargetStatus | null = await providers.probeTarget(target.id, { reasoning: false });
+				const probed: ConnectionStatus | null = await providers.probeConnection(target.id, { reasoning: false });
 				ok(probed);
 				strictEqual(probed.health.status, "healthy");
 				deepStrictEqual(probed.discoveredModels, ["mock-model"]);
 				config.update((settings) => {
 					settings.connections = [replacement];
 				}, "settings-ui");
-				const current: TargetStatus | undefined = providers.list()[0];
+				const current: ConnectionStatus | undefined = providers.list()[0];
 				ok(current);
 				strictEqual(current.target.runtime, replacement.runtime);
 				strictEqual(current.target.url, replacement.url);
@@ -132,7 +132,7 @@ for (const ending of ["retargeted", "removed", "stopped", "overridden"] as const
 				settings.connections = [target];
 			});
 			const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
-			let pending: Promise<TargetStatus | null> | undefined;
+			let pending: Promise<ConnectionStatus | null> | undefined;
 			let publications = 0;
 			const unsubscribe = telemetryHub().subscribe("provider.health_changed", () => {
 				publications++;
@@ -143,8 +143,8 @@ for (const ending of ["retargeted", "removed", "stopped", "overridden"] as const
 				ok(config?.update && providers);
 				const runtime = providers.getRuntime(target.runtime);
 				ok(runtime);
-				providers.auth.setRuntimeOverrideForTarget(target, runtime, "fixture-key");
-				pending = providers.probeTarget(target.id, { reasoning: false });
+				providers.auth.setRuntimeOverrideForConnection(target, runtime, "fixture-key");
+				pending = providers.probeConnection(target.id, { reasoning: false });
 				await started;
 				if (ending === "stopped") await loaded.stop();
 				else

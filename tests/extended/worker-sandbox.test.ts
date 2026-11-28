@@ -2150,7 +2150,7 @@ describe("dispatch under process isolation", () => {
 			...baseProviders,
 			auth: {
 				...baseProviders.auth,
-				resolveForTarget: async () => ({
+				resolveForConnection: async () => ({
 					providerId: runtime.id,
 					available: true,
 					credentialType: "api_key",

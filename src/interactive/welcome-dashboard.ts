@@ -10,7 +10,7 @@ import type { SandboxOutcome } from "../core/sandbox/status.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import { markProjectSeen, projectSeen } from "../core/welcome-seen.js";
 import type { ContextState } from "../domains/context/index.js";
-import type { ProvidersContract, TargetStatus } from "../domains/providers/index.js";
+import type { ConnectionStatus, ProvidersContract } from "../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import { type Component, type Keybinding, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
@@ -202,9 +202,9 @@ function plainOneLine(value: string): string {
 }
 
 function findCurrentStatus(
-	statuses: ReadonlyArray<TargetStatus>,
+	statuses: ReadonlyArray<ConnectionStatus>,
 	settings: Readonly<PancodeSettings> | undefined,
-): TargetStatus | null {
+): ConnectionStatus | null {
 	const targetId = settings?.chat?.connection ?? null;
 	if (!targetId) return null;
 	return statuses.find((status) => status.target.id === targetId) ?? null;
@@ -216,7 +216,7 @@ function findCurrentStatus(
  * sanitized to one line and then cut by terminal columns — not by code units,
  * which would split a surrogate pair or a combining sequence.
  */
-function shortRouteReason(status: TargetStatus): string | null {
+function shortRouteReason(status: ConnectionStatus): string | null {
 	const cleaned = plainOneLine(status.health.lastError ?? status.reason ?? "");
 	if (cleaned.length === 0) return null;
 	return visibleWidth(cleaned) > ROUTE_REASON_MAX
@@ -225,7 +225,7 @@ function shortRouteReason(status: TargetStatus): string | null {
 }
 
 function deriveRoute(
-	current: TargetStatus | null,
+	current: ConnectionStatus | null,
 	targetLabel: string | null,
 	modelLabel: string | null,
 ): { route: WelcomeRouteState; routeReason: string | null } {
