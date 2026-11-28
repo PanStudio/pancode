@@ -479,7 +479,7 @@ export function validateTarget(
 		"wireModels",
 		"capabilities",
 		"lifecycle",
-		"gateway",
+		"modelRouter",
 		"pricing",
 		"funding",
 		"cache",
@@ -522,9 +522,9 @@ export function validateTarget(
 		const v = expectEnum(issues, `${path}.lifecycle`, value.lifecycle, ["user-managed", "pancode-managed"] as const);
 		if (v !== undefined) target.lifecycle = v;
 	}
-	if ("gateway" in value) {
-		const v = expectBoolean(issues, `${path}.gateway`, value.gateway);
-		if (v !== undefined) target.gateway = v;
+	if ("modelRouter" in value) {
+		const v = expectBoolean(issues, `${path}.modelRouter`, value.modelRouter);
+		if (v !== undefined) target.modelRouter = v;
 	}
 	if ("pricing" in value) {
 		const v = validatePricing(issues, `${path}.pricing`, value.pricing);
@@ -552,7 +552,7 @@ export function validateTarget(
 				const bindingPath = `${path}.cache.deployment`;
 				if (!isRecord(binding)) issues.add(bindingPath, "expected a map");
 				else {
-					issues.unknownKeys(bindingPath, binding, ["backend", "controlUrl", "model", "build", "gatewayDeploymentId"]);
+					issues.unknownKeys(bindingPath, binding, ["backend", "controlUrl", "model", "build", "routerDeploymentId"]);
 					const backend = expectEnum(issues, `${bindingPath}.backend`, binding.backend, [
 						"llamacpp",
 						"vllm",
@@ -573,10 +573,10 @@ export function validateTarget(
 						}
 					}
 					if (
-						binding.gatewayDeploymentId !== undefined &&
-						(typeof binding.gatewayDeploymentId !== "string" || !binding.gatewayDeploymentId.trim())
+						binding.routerDeploymentId !== undefined &&
+						(typeof binding.routerDeploymentId !== "string" || !binding.routerDeploymentId.trim())
 					)
-						issues.add(`${bindingPath}.gatewayDeploymentId`, "expected a nonempty string");
+						issues.add(`${bindingPath}.routerDeploymentId`, "expected a nonempty string");
 					if (
 						backend &&
 						typeof binding.controlUrl === "string" &&
@@ -588,7 +588,7 @@ export function validateTarget(
 							controlUrl: binding.controlUrl,
 							model: binding.model,
 							...(typeof binding.build === "string" ? { build: binding.build } : {}),
-							...(typeof binding.gatewayDeploymentId === "string" ? { gatewayDeploymentId: binding.gatewayDeploymentId } : {}),
+							...(typeof binding.routerDeploymentId === "string" ? { routerDeploymentId: binding.routerDeploymentId } : {}),
 						};
 					}
 				}

@@ -98,7 +98,7 @@ function formatGenerationStatus(generation: BootstrapGenerationState | undefined
 
 async function printContextStatus(): Promise<number> {
 	const context = await import("../domains/context/index.js");
-	const preload = await import("../domains/prompts/preload.js");
+	const preload = await import("../domains/context/preload.js");
 	const cwd = process.cwd();
 
 	const pancode = context.loadProjectPancodeMd(cwd);

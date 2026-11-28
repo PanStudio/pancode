@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type LoadedFragment, loadFragments } from "./fragment-loader.js";
-import { stripRowMarkers } from "./preconditions.js";
+import { type LoadedFragment, loadFragments } from "../../lib/fragments/fragment-loader.js";
+import { stripRowMarkers } from "../../lib/fragments/preconditions.js";
 
 let cachedGuidance: ReadonlyMap<string, LoadedFragment> | undefined;
 

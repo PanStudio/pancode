@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ExtensionObservationV2, ExtensionUsage } from "@pancode/sdk/extension";
-import type { Fact, FactSum } from "../../core/telemetry/fact.js";
-import type { TelemetryHub } from "../../core/telemetry/hub.js";
-import { sumFacts } from "../../core/telemetry/pricing.js";
-import { callSettlementFromMessage } from "../telemetry/call-facts.js";
+import type { Fact, FactSum } from "../core/telemetry/fact.js";
+import type { TelemetryHub } from "../core/telemetry/hub.js";
+import { sumFacts } from "../core/telemetry/pricing.js";
+import { callSettlementFromMessage } from "../domains/telemetry/call-facts.js";
 
 /**
  * Bus facts api 2 extensions may observe, as observations. Only metadata is

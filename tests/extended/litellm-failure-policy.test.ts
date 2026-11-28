@@ -3,7 +3,7 @@
 import { ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isLiteLLMConnectionFailure, liteLLMRouteFailureMessage } from "../../src/core/gateway-routing.js";
+import { isLiteLLMConnectionFailure, liteLLMRouteFailureMessage } from "../../src/core/model-router-routing.js";
 import type { AgentMessage } from "../../src/engine/types.js";
 import type { TurnContext } from "../../src/session-control/turn-context.js";
 import type { TurnPersistence } from "../../src/session-control/turn-persistence.js";

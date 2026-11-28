@@ -14,21 +14,7 @@
 		"node": ">=22.19.0"
 	},
 	"files": [
-		"dist",
 		"README.md",
 		"LICENSE"
-	],
-	"exports": {
-		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js"
-		},
-		"./worker": {
-			"types": "./dist/worker/index.d.ts",
-			"import": "./dist/worker/index.js"
-		}
-	},
-	"scripts": {
-		"build": "tsup"
-	}
+	]
 }

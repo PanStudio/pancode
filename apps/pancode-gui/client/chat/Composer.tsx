@@ -1142,7 +1142,7 @@ export const Composer = memo(function Composer({
 									return;
 								}
 							}
-							// Esc with nothing open stops the turn, as it does in the terminal, on the second press.
+							// Esc with nothing open cancels the turn on the second press (the terminal cancels on the first).
 							if (event.key === "Escape" && plain && running && !layerOwned && !optionsOpen) {
 								event.preventDefault();
 								if (stopArmed && !stopping) stopTurn();

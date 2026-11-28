@@ -38,7 +38,6 @@ import { autonomyCeilingRefusal, type YoloHostFacts, yoloRootRefusal } from "../
 import { evaluateMainGrant } from "../../src/domains/dispatch/grant-authority.js";
 import type { GrantRecord } from "../../src/domains/dispatch/grant-broker.js";
 import { compileWorker } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import { type ClassifierCall, resolveScratchDeleteOperands } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
 import { setValidationWrappers } from "../../src/domains/safety/check-prefix.js";
@@ -60,6 +59,7 @@ import {
 	effectiveYoloConfinement,
 	YOLO_CONFINEMENT_PIN_ENV,
 } from "../../src/lib/autonomy/autonomy.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { invokeRegisteredTool, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";

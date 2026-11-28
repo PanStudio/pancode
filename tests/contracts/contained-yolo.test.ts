@@ -21,7 +21,6 @@ import { runMiddlewareRegistrations } from "../../src/domains/middleware/runtime
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { CompletionFact, MiddlewareEffect, MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import { renderSessionPostureUpdate } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import {
 	createAutonomyWindow,
 	describeOpenDecision,
@@ -48,6 +47,7 @@ import {
 	YOLO_UNCONFINED_DECLINE_LABEL,
 } from "../../src/interactive/yolo-activation.js";
 import { admissionAutonomy, effectiveYoloConfinement } from "../../src/lib/autonomy/autonomy.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { createTurnMiddleware } from "../../src/session-control/turn-middleware.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
 import type { PermissionRequiredMeta, RegistryDeps } from "../../src/tools/registry/contract.js";

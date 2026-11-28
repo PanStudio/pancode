@@ -20,6 +20,7 @@ import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
 import type { isUserOriginAudienceRefusal } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { forcedAcpAgentId } from "../domains/interop/peer-modes.js";
@@ -870,7 +871,7 @@ async function runDispatch(
 	const { InteropDomainModule } = await import("../domains/interop/module.js");
 	const { PluginsDomainModule } = await import("../domains/plugins/module.js");
 	const { ensurePancodeState } = await import("../domains/install/index.js");
-	const { buildDispatchMemorySection } = await import("../domains/memory/index.js");
+	const { buildDispatchMemorySection, memoryRecordCount } = await import("../domains/memory/index.js");
 	const { createPromptsDomainModule } = await import("../domains/prompts/module.js");
 	const { resolveEffectivePricing } = await import("../domains/providers/catalog.js");
 	const { ProvidersDomainModule } = await import("../domains/providers/module.js");
@@ -897,6 +898,7 @@ async function runDispatch(
 		InteropDomainModule,
 		HubDomainModule,
 		createContextDomainModule({
+			memoryCount: memoryRecordCount,
 			noContextFiles: options.noContextFiles === true,
 			startupHintHost: {
 				initCommand: "pancode context init",
@@ -906,7 +908,7 @@ async function runDispatch(
 		}),
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: options.noContextFiles === true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: options.noContextFiles === true }),
 		createAgentsDomainModule({ loadSkills: loadSkillCatalog }),
 		workerHooks.middlewareModule,
 		SessionDomainModule,

@@ -15,13 +15,18 @@ import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { TOOL_RESULT_TRUST_CONTRACT } from "../../core/untrusted-content.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { isAutonomyLevel, modelMayActivateSkills, type YoloConfinement } from "../../lib/autonomy/autonomy.js";
+import type { FragmentTable, LoadedFragment } from "../../lib/fragments/fragment-loader.js";
+import {
+	type AutonomyCondition,
+	heldPreconditions,
+	renderRowConditions,
+	type SessionFacts,
+} from "../../lib/fragments/preconditions.js";
+import type { ProjectPreloadClass } from "../context/index.js";
 import { askRouteForMode, type WorkerPermit, workerPermitPromptLine } from "../safety/worker-permit.js";
 import { ceilChars } from "../session/context-accounting.js";
 import { DEMO_GUIDANCE } from "./demo-guidance.js";
-import type { FragmentTable, LoadedFragment } from "./fragment-loader.js";
 import { copilotRouteFragmentId, modelGuidanceFragmentId } from "./model-guidance.js";
-import { type AutonomyCondition, heldPreconditions, renderRowConditions, type SessionFacts } from "./preconditions.js";
-import type { ProjectPreloadClass } from "./preload.js";
 
 /**
  * Typed prompt compiler: immutable identity/contract, admitted capabilities,

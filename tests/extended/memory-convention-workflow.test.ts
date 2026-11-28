@@ -6,7 +6,7 @@ import { createMemoryInterventionRegistration } from "../../src/domains/memory/i
 import { TaskMemoryBank } from "../../src/domains/memory/task-bank.js";
 import { runTaskMemoryPolicy } from "../../src/domains/memory/task-memory-policy.js";
 import { compile } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 
 test("convention guidance reaches a session even when no memory record exists", () => {
 	const prompt = compile(loadFragments(), {

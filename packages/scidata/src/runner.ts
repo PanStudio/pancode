@@ -22,12 +22,8 @@ const WORKER_TIMEOUT_MS = 120_000;
 const STDERR_KEPT = 2048;
 
 export interface RunnerOptions extends ReaderAssetOptions {
-	/**
-	 * The reader worker module. Defaults to the package's own built worker
-	 * (`dist/worker/index.js`); a host that bundles the readers, or runs them
-	 * from TypeScript source, passes the URL of its own copy.
-	 */
-	workerUrl?: URL | undefined;
+	/** The reader worker module: the host's bundled copy, or its TypeScript source under tsx. */
+	workerUrl: URL;
 }
 
 export async function runScientific(
@@ -49,7 +45,7 @@ export async function runScientific(
 	if (signal?.aborted) return refusal("aborted", "aborted before the read started", { path });
 	// Piped stdout and stderr: the HDF5 library prints diagnostics, and a worker
 	// process's stdout is its NDJSON protocol lane, which one stray line corrupts.
-	const worker = new Worker(options.workerUrl ?? new URL("./worker/index.js", import.meta.url), {
+	const worker = new Worker(options.workerUrl, {
 		workerData: {
 			request,
 			...(entry !== undefined ? { entry } : {}),

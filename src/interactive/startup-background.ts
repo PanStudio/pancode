@@ -41,7 +41,7 @@ async function warmWorkerTarget(input: StartupPreparation, status: TargetStatus,
 	const auth = await input.providers.auth.resolveForTarget(target, runtime, { signal });
 	const deployment = await (input.observe ?? observeCacheDeployment)(target, modelId, {
 		signal,
-		...(auth.apiKey ? { gatewayApiKey: auth.apiKey } : {}),
+		...(auth.apiKey ? { routerApiKey: auth.apiKey } : {}),
 	});
 	if (
 		!deployment.endpoint ||
