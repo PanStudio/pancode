@@ -65,7 +65,7 @@ import {
 	type WorkerTranscriptEntry,
 } from "./chat-transcript-model.js";
 import { renderTurnUsageLine } from "./chat-turn-receipt.js";
-import { keepRows, keptPieceRows, keptRows, type RowPiece } from "./kept-rows.js";
+import { keepRows, keptPieceRows, type RowPiece } from "./kept-rows.js";
 import { renderNoticeRow } from "./renderers/notice.js";
 import { previewBudget, previewRows } from "./renderers/preview.js";
 import {
@@ -159,15 +159,21 @@ function hangRow(line: string, prefix: string, marks: boolean): string {
 		: `${copyMark(mark.kind, mark.cells + PROSE_GUTTER_WIDTH)}${prefix}${line.slice(mark.length)}`;
 }
 
+/** `rows[0, end)` hung: the first under `firstPrefix`, every later row under the prose gutter. */
+function hangRows(rows: readonly string[], firstPrefix: string, marks: boolean, end = rows.length): string[] {
+	const output: string[] = [];
+	for (let index = 0; index < end; index += 1)
+		output.push(hangRow(rows[index] ?? "", index === 0 ? firstPrefix : PROSE_GUTTER, marks));
+	return output;
+}
+
 function hangSegmentLines(seg: TextSegment, lines: string[], firstPrefix: string, marks: boolean): string[] {
 	const memo = seg.hung;
 	if (memo?.input === lines && memo.prefix === firstPrefix && memo.marks === marks) return memo.output;
 	// The unchanged rows lead: find where they end, copy their hung rows in one native slice, and hang the rest.
-	// The rows the layers below vouch for are not compared again (#428).
 	let same = 0;
 	if (memo?.prefix === firstPrefix && memo.marks === marks) {
 		const limit = Math.min(lines.length, memo.input.length);
-		same = keptRows(lines, memo.input);
 		while (same < limit && memo.input[same] === lines[same]) same += 1;
 	}
 	const hung = (index: number): string => hangRow(lines[index] ?? "", index === 0 ? firstPrefix : PROSE_GUTTER, marks);
@@ -183,8 +189,7 @@ function hangSegmentLines(seg: TextSegment, lines: string[], firstPrefix: string
 		}
 		for (let index = same; index < Math.min(lines.length, base.length); index += 1) output[index] = hung(index);
 	} else {
-		output = [];
-		for (let index = 0; index < lines.length; index += 1) output.push(hung(index));
+		output = hangRows(lines, firstPrefix, marks);
 	}
 	if (memo !== undefined) keepRows(output, memo.output, same);
 	seg.hung = { input: lines, prefix: firstPrefix, marks, output };
@@ -210,22 +215,13 @@ function hangSegmentParts(
 	for (let chunkIndex = 0; chunkIndex < parts.chunks.length; chunkIndex += 1) {
 		const chunk = parts.chunks[chunkIndex] as readonly string[];
 		if (chunkIndex === 0) {
-			if (cache.first?.input === chunk) {
-				hungChunks.push(cache.first.output);
-			} else {
-				const output: string[] = [];
-				for (let index = 0; index < chunk.length; index += 1)
-					output.push(hangRow(chunk[index] ?? "", index === 0 ? firstPrefix : PROSE_GUTTER, marks));
-				cache.first = { input: chunk, output };
-				hungChunks.push(output);
-			}
+			if (cache.first?.input !== chunk) cache.first = { input: chunk, output: hangRows(chunk, firstPrefix, marks) };
+			hungChunks.push(cache.first.output);
 			continue;
 		}
 		let hung = cache.rest.get(chunk);
 		if (hung === undefined) {
-			const output: string[] = [];
-			for (let index = 0; index < chunk.length; index += 1) output.push(hangRow(chunk[index] ?? "", PROSE_GUTTER, marks));
-			hung = output;
+			hung = hangRows(chunk, PROSE_GUTTER, marks);
 			cache.rest.set(chunk, hung);
 		}
 		hungChunks.push(hung);
@@ -236,8 +232,7 @@ function hangSegmentParts(
 	} else {
 		let end = parts.tail.length;
 		while (end > 0 && isBlankRow(parts.tail[end - 1] ?? "")) end -= 1;
-		tail = [];
-		for (let index = 0; index < end; index += 1) tail.push(hangRow(parts.tail[index] ?? "", PROSE_GUTTER, marks));
+		tail = hangRows(parts.tail, PROSE_GUTTER, marks, end);
 		cache.tail = { input: parts.tail, output: tail };
 	}
 	return { chunks: hungChunks, tail };
