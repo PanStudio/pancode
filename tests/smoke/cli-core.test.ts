@@ -383,6 +383,24 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 		}
 	});
 
+	it("drops an inherited OSC 7577 resume token at boot so no child inherits it", async () => {
+		const scratch = home();
+		try {
+			const seen = join(scratch.root, "boot-env.json");
+			// Preloaded before the CLI module: what is left in process.env at exit is what every child would inherit.
+			const probe = `import{writeFileSync}from"node:fs";process.on("exit",()=>writeFileSync(${JSON.stringify(seen)},JSON.stringify({token:process.env.OSC7577_TOKEN??null,home:process.env.PANCODE_HOME??null})));`;
+			const env = {
+				...scratch.env,
+				OSC7577_TOKEN: "outer-terminal-token",
+				NODE_OPTIONS: `--import=data:text/javascript;base64,${Buffer.from(probe).toString("base64")}`,
+			};
+			strictEqual((await runCli(["--version"], { env })).code, 0);
+			deepStrictEqual(JSON.parse(readFileSync(seen, "utf8")), { token: null, home: scratch.root });
+		} finally {
+			scratch.cleanup();
+		}
+	});
+
 	it("names its version and build commit in the process title", { skip: process.platform !== "linux" }, async () => {
 		const scratch = home();
 		const child = spawn(process.execPath, [CLI, "acp"], { cwd: ROOT, env: scratch.env, stdio: ["pipe", "pipe", "pipe"] });

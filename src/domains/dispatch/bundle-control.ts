@@ -3,11 +3,11 @@
 
 import { pancodeStateDir } from "../../core/xdg.js";
 import { forkParentSessionId } from "../session/fork-journal.js";
-import { listStoredAssignments } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import { ledgerAssignment } from "./ledger-assignment.js";
 import { sessionAncestorIds } from "./ownership.js";
 import type { RunLineage, RunResult } from "./types.js";
 
@@ -68,10 +68,10 @@ export function createControlRoots(rt: DispatchRuntime) {
 		if (live) return live.lineage.rootRunId;
 		const local = assignmentRootsByAttempt.get(id);
 		if (local !== undefined) return local;
-		// After restart the immutable attempt history identifies the logical
+		// After restart the ledger's attempt chain identifies the logical
 		// assignment; a receipt's root may instead name its main host run.
-		const stored = listStoredAssignments().find((record) => record.assignmentId === id || record.attempts.includes(id));
-		return stored?.assignmentId ?? rt.runs.ledger?.get(id)?.lineage?.rootRunId ?? id;
+		const row = rt.runs.ledger?.get(id) ?? null;
+		return ledgerAssignment(id, row?.ledgerLocator)?.assignmentId ?? row?.lineage?.rootRunId ?? id;
 	}
 
 	/**

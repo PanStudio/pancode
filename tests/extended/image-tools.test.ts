@@ -288,3 +288,51 @@ test("metadata-only disposition cannot carry image content around the context po
 		match(shaped.output, /context policy/);
 	}
 });
+
+test("resizeImage prefers a smaller JPEG over a fitting PNG and keeps PNG when PNG is smaller", async () => {
+	const { crc32, deflateSync } = await import("node:zlib");
+	const { resizeImage } = await import("../../src/lib/image/image-resize.js");
+	const makePng = (side: number, fill: (i: number) => number): string => {
+		const rows = Buffer.alloc(side * (side * 3 + 1));
+		for (let i = 0; i < rows.length; i++) rows[i] = i % (side * 3 + 1) === 0 ? 0 : fill(i) & 0xff;
+		const chunk = (type: string, body: Buffer) => {
+			const head = Buffer.alloc(4);
+			head.writeUInt32BE(body.length);
+			const typed = Buffer.concat([Buffer.from(type, "ascii"), body]);
+			const crc = Buffer.alloc(4);
+			crc.writeUInt32BE(crc32(typed));
+			return Buffer.concat([head, typed, crc]);
+		};
+		const ihdr = Buffer.alloc(13);
+		ihdr.writeUInt32BE(side, 0);
+		ihdr.writeUInt32BE(side, 4);
+		ihdr.set([8, 2, 0, 0, 0], 8);
+		return Buffer.concat([
+			Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+			chunk("IHDR", ihdr),
+			chunk("IDAT", deflateSync(rows)),
+			chunk("IEND", Buffer.alloc(0)),
+		]).toString("base64");
+	};
+	let seed = 0x9e3779b9;
+	const noisyPng = makePng(256, () => {
+		seed ^= seed << 13;
+		seed ^= seed >>> 17;
+		seed ^= seed << 5;
+		return seed;
+	});
+	const resizedNoisy = await resizeImage(
+		{ type: "image", mimeType: "image/png", data: noisyPng },
+		{ maxWidth: 200, maxHeight: 200, maxBytes: 500_000 },
+	);
+	ok(resizedNoisy);
+	strictEqual(resizedNoisy.mimeType, "image/jpeg");
+
+	const flatPng = makePng(256, () => 0x42);
+	const resizedFlat = await resizeImage(
+		{ type: "image", mimeType: "image/png", data: flatPng },
+		{ maxWidth: 200, maxHeight: 200, maxBytes: 500_000 },
+	);
+	ok(resizedFlat);
+	strictEqual(resizedFlat.mimeType, "image/png");
+});

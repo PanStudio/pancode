@@ -179,6 +179,12 @@ test("fleet inspection defaults to this project and --all deliberately shows eve
 		const globalRun = run("view", foreign.id, "--all");
 		strictEqual(globalRun.status, 0, globalRun.stderr);
 		ok(globalRun.stdout.includes("foreign-agent"));
+		// The run's JSON names its connection with the user-visible word, never the retired "target".
+		const ownJson = run("view", own.id, "--json");
+		strictEqual(ownJson.status, 0, ownJson.stderr);
+		const ownView = JSON.parse(ownJson.stdout) as Record<string, unknown>;
+		strictEqual(ownView.connection, "local");
+		ok(!("target" in ownView), ownJson.stdout);
 		const hiddenRoot = run("view", "fleet-foreign-root");
 		strictEqual(hiddenRoot.status, 2);
 		const globalRoot = run("view", "fleet-foreign-root", "--all");

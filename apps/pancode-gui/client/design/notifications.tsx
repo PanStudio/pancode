@@ -137,7 +137,7 @@ const NARROW_QUERY = "(max-width: 599.98px)";
 /**
  * On a task page the stack is a row at the top of the composer dock instead of an overlay. An overlay
  * there has nowhere to go: the approval card can sit anywhere in the transcript and the composer fills
- * the bottom, so on a short or narrow window it covered "Allow once" or Send. In the dock it takes
+ * the bottom, so on a short or narrow window it covered "Approve once" or Send. In the dock it takes
  * space from the transcript, which scrolls, and the workbench keeps its full height. The task page
  * renders the dock, so the slot is moved into it here and follows it from task to task.
  */

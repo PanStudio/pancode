@@ -12,7 +12,6 @@ import { runFleetEvents } from "../../src/cli/fleet-events.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { claimAssignmentVerdict } from "../../src/domains/dispatch/assignment-store.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import {
 	createFleetEventJournal,
@@ -20,6 +19,7 @@ import {
 	fleetStepEntryDigest,
 	readFleetEventJournal,
 } from "../../src/domains/dispatch/fleet-event-journal.js";
+import { writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { readFleetRun, writeFleetRun } from "../../src/domains/dispatch/state.js";
 import { readCallJournalSync } from "../../src/domains/telemetry/call-journal.js";
@@ -320,12 +320,12 @@ test("fleet events --follow stops when the process running the fleet is gone", {
 	const env = await isolatePancodeEnv("pancode-fleet-events-gone-");
 	try {
 		const rootId = "fleet-0123456789ad";
-		await claimAssignmentVerdict(rootId, "fleet");
-		// The same pid under another birth token is how a dead, reused pid reads.
-		const storePath = join(pancodeStateDir(), "assignments.json");
-		const store = JSON.parse(readFileSync(storePath, "utf8"));
-		store.assignments[0].processOwner.processBirthToken = "gone";
-		writeFileSync(storePath, JSON.stringify(store));
+		writeFleetRootRecord({ rootId, playbook: "f", cwd: env.dir });
+		// The same pid under another boot is how a dead, reused pid reads.
+		const ownerPath = join(pancodeStateDir(), "fleet-runs", "owners", `${rootId}.json`);
+		const owned = JSON.parse(readFileSync(ownerPath, "utf8"));
+		owned.owner.bootId = "another-boot";
+		writeFileSync(ownerPath, JSON.stringify(owned));
 		await writeFleetRun({
 			version: 1,
 			id: rootId,

@@ -61,6 +61,12 @@ export interface FleetRunStepOutcome extends FleetRunStepEvent {
 	result?: ExecutionStepResult;
 }
 
+/**
+ * What a runner notice reports: `gate` is a loop decision or checkpoint, `progress` an outcome the run meant (queued,
+ * kept or removed its task worktree), `write-boundary` a breach. A notice without a kind is a failure.
+ */
+export type FleetNoticeKind = "gate" | "progress" | "write-boundary";
+
 export interface ExecuteFleetRunInput {
 	plan: ExecutionPlan;
 	/** Playbook name, used for the deterministic commit subject only. */
@@ -123,7 +129,7 @@ export interface ExecuteFleetRunInput {
 	onStepDispatched?: (event: FleetRunStepEvent) => void;
 	onStepSettled?: (outcome: FleetRunStepOutcome) => void;
 	/** Operator-facing lines the caller renders wherever it shows the run. */
-	onNotice?: (text: string, kind?: "gate" | "write-boundary") => void;
+	onNotice?: (text: string, kind?: FleetNoticeKind) => void;
 	/** Fires once, after the run settles, when a `worktree` run kept its task worktree with its work committed. */
 	onWorktreeKept?: (kept: FleetKeptWorktree) => void;
 }

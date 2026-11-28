@@ -422,6 +422,7 @@ function completionManifest(view: CollectiveView): string {
 						run: attempt.run ?? null,
 						outcome: attempt.end?.outcome ?? null,
 						settlement: attempt.end?.settlement ?? null,
+						...(attempt.end?.command === undefined ? {} : { command: attempt.end.command }),
 					})),
 			})),
 		}),

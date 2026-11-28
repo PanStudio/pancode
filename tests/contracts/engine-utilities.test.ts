@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, notStrictEqual, strictEqual } from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { copyToSystemClipboard } from "../../src/engine/clipboard.js";
 import {
 	BRANCH_SUMMARY_PREFIX,
 	BRANCH_SUMMARY_SUFFIX,
@@ -137,4 +141,96 @@ test("parseCommandArgs preserves mid-word apostrophes, unclosed quotes, and esca
 	deepStrictEqual(parseCommandArgs('unclosed "trailing'), ["unclosed", '"trailing']);
 	deepStrictEqual(parseCommandArgs("say '"), ["say", "'"]);
 	deepStrictEqual(parseCommandArgs('"'), ['"']);
+});
+
+function readProcessGroupId(pid: number): number {
+	const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+	const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+	return Number(fields[2]);
+}
+
+async function withWaylandClipboardStub(
+	run: (ctx: { seenFile: string }) => Promise<void>,
+	extraEnv: Record<string, string | undefined> = {},
+): Promise<void> {
+	const dir = mkdtempSync(path.join(tmpdir(), "pancode-clipboard-"));
+	const seenFile = path.join(dir, "seen.json");
+	const wlCopy = path.join(dir, "wl-copy");
+	writeFileSync(
+		wlCopy,
+		`#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'const fs = require("fs"); const stat = fs.readFileSync("/proc/self/stat", "utf8"); const pgrp = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]); const input = fs.readFileSync(0, "utf8"); fs.writeFileSync(process.argv[1], JSON.stringify({ args: process.argv.slice(2), pgrp, input }));' ${JSON.stringify(seenFile)} "$@"\n`,
+	);
+	chmodSync(wlCopy, 0o755);
+	// On WSL, clip.exe and powershell.exe precede wl-copy; stub them to fail so wl-copy is exercised and the host clipboard is untouched.
+	for (const wslTool of ["clip.exe", "powershell.exe"]) {
+		const stub = path.join(dir, wslTool);
+		writeFileSync(stub, "#!/bin/sh\nexit 1\n");
+		chmodSync(stub, 0o755);
+	}
+	const saved: Record<string, string | undefined> = {};
+	const nextEnv: Record<string, string | undefined> = {
+		PATH: dir,
+		WAYLAND_DISPLAY: "wayland-test",
+		DISPLAY: undefined,
+		SSH_CONNECTION: undefined,
+		SSH_CLIENT: undefined,
+		SSH_TTY: undefined,
+		PANCODE_CLIPBOARD_OSC52: undefined,
+		...extraEnv,
+	};
+	for (const [key, value] of Object.entries(nextEnv)) {
+		saved[key] = process.env[key];
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	try {
+		await run({ seenFile });
+	} finally {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test("Wayland wl-copy passes --type text/plain so snippets are not MIME-sniffed", {
+	skip: process.platform !== "linux",
+}, async () => {
+	await withWaylandClipboardStub(async ({ seenFile }) => {
+		const osc52: string[] = [];
+		const result = await copyToSystemClipboard("<div>plain copy</div>", (seq) => osc52.push(seq));
+		strictEqual(result, true);
+		strictEqual(osc52.length, 0);
+		const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { args: string[]; input: string };
+		deepStrictEqual(seen.args, ["--type", "text/plain"]);
+		strictEqual(seen.input, "<div>plain copy</div>");
+	});
+});
+
+test("clipboard helpers run in their own process group so Ctrl+Z does not suspend them", {
+	skip: process.platform !== "linux",
+}, async () => {
+	await withWaylandClipboardStub(async ({ seenFile }) => {
+		const result = await copyToSystemClipboard("detached copy", () => {});
+		strictEqual(result, true);
+		const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { pgrp: number };
+		notStrictEqual(seen.pgrp, readProcessGroupId(process.pid));
+	});
+});
+
+test("PANCODE_CLIPBOARD_OSC52=1 emits OSC 52 after a successful local clipboard write", {
+	skip: process.platform !== "linux",
+}, async () => {
+	await withWaylandClipboardStub(
+		async ({ seenFile }) => {
+			const osc52: string[] = [];
+			const result = await copyToSystemClipboard("remote mux copy", (seq) => osc52.push(seq));
+			strictEqual(result, true);
+			const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { input: string };
+			strictEqual(seen.input, "remote mux copy");
+			deepStrictEqual(osc52, [`\x1b]52;c;${Buffer.from("remote mux copy").toString("base64")}\x07`]);
+		},
+		{ PANCODE_CLIPBOARD_OSC52: "1" },
+	);
 });

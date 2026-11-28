@@ -48,7 +48,7 @@ function installHumanStdoutHandler(command: string, subArgs: ReadonlyArray<strin
 	});
 }
 
-import { markPancodeAgentProcess } from "../core/agent-environment.js";
+import { dropInheritedTerminalHandles, markPancodeAgentProcess } from "../core/agent-environment.js";
 import { pancodeProcessTitle } from "../core/build-info.js";
 
 // Pi and other agent-aware developer tools use this generic marker to
@@ -56,6 +56,8 @@ import { pancodeProcessTitle } from "../core/build-info.js";
 // Set it unconditionally so every child inherits the actual spawning agent.
 // The inherited value is kept for lifecycle receipts before it is overwritten.
 markPancodeAgentProcess();
+// Before anything spawns: no child may sign a terminal resume record for this tab.
+dropInheritedTerminalHandles();
 
 // Only argument parsing and boot tracing load statically. Every subcommand is
 // imported dynamically through the command registry (see `dispatch`), so a bare `pancode`

@@ -449,6 +449,42 @@ describe("bash shell resolution", () => {
 	it("reports none when only the WSL launcher exists", () => {
 		strictEqual(windows({ PATH: "C:\\Windows\\System32" }, ["C:\\Windows\\System32\\bash.exe"]), null);
 	});
+
+	it("discovers Git Bash outside Program Files through git var GIT_SHELL_PATH", () => {
+		const env = { Path: "C:\\Windows\\System32;D:\\Scoop\\apps\\git\\current\\cmd", SystemRoot: "C:\\Windows" };
+		const files = [
+			"C:\\Windows\\System32\\bash.exe",
+			"D:\\Scoop\\apps\\git\\current\\cmd\\git.exe",
+			"D:\\Scoop\\apps\\git\\current\\bin\\bash.exe",
+			"D:\\Scoop\\apps\\git\\current\\usr\\bin\\bash.exe",
+		];
+		const queried: string[] = [];
+		const host = {
+			platform: "win32" as const,
+			env,
+			isFile: (file: string) => files.includes(file),
+			gitShellPath: (gitExe: string) => {
+				queried.push(gitExe);
+				return "D:/Scoop/apps/git/current/usr/bin/sh.exe";
+			},
+		};
+		strictEqual(resolveBashShell(host), "D:\\Scoop\\apps\\git\\current\\usr\\bin\\bash.exe");
+		deepStrictEqual(queried, ["D:\\Scoop\\apps\\git\\current\\cmd\\git.exe"]);
+		// Default Program Files install resolves without spawning git.
+		let spawned = 0;
+		strictEqual(
+			resolveBashShell({
+				...host,
+				isFile: (file) => file === gitBash || files.includes(file),
+				gitShellPath: () => {
+					spawned += 1;
+					return "D:/Scoop/apps/git/current/usr/bin/sh.exe";
+				},
+			}),
+			gitBash,
+		);
+		strictEqual(spawned, 0);
+	});
 });
 
 describe("bash timeout diagnostics when shell exits before background pipes close (C251)", {

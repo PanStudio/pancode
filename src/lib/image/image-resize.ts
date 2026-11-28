@@ -92,8 +92,15 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 			const resized = loadedPhoton.resize(loadedImage, width, height, loadedPhoton.SamplingFilter.Lanczos3);
 
 			try {
-				const candidates: EncodedCandidate[] = [encodeCandidate(resized.get_bytes(), "image/png")];
-				for (const quality of jpegQualities) {
+				const png = encodeCandidate(resized.get_bytes(), "image/png");
+				const [firstQuality, ...lowerQualities] = jpegQualities;
+				const primaryJpeg =
+					firstQuality === undefined ? undefined : encodeCandidate(resized.get_bytes_jpeg(firstQuality), "image/jpeg");
+				const candidates: EncodedCandidate[] =
+					primaryJpeg !== undefined && primaryJpeg.encodedSize < png.encodedSize
+						? [primaryJpeg, png]
+						: [png, ...(primaryJpeg === undefined ? [] : [primaryJpeg])];
+				for (const quality of lowerQualities) {
 					candidates.push(encodeCandidate(resized.get_bytes_jpeg(quality), "image/jpeg"));
 				}
 				return candidates;
