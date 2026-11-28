@@ -196,8 +196,9 @@ class AnswerEditor extends Editor {
 		const at = row?.indexOf(CURSOR_CELL) ?? -1;
 		if (row === undefined || at < 0) return lines;
 		const start = row.slice(0, at + CURSOR_CELL.length);
-		lines[1] = `${start}${pancodeTheme().fg("inputPlaceholder", truncateToWidth("type here", Math.max(0, width - 1), "", false))}`;
-		return lines;
+		const next = lines.slice();
+		next[1] = `${start}${pancodeTheme().fg("inputPlaceholder", truncateToWidth("type here", Math.max(0, width - 1), "", false))}`;
+		return next;
 	}
 
 	protected override renderBottomBorder(width: number, hiddenLineCount: number): string {

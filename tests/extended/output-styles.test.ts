@@ -30,7 +30,7 @@ import { ViewOverlayView } from "../../src/interactive/view/view-overlay.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { INITIAL_STATUS } from "../../src/session-control/status-types.js";
 
-const plain = (rows: string[]) => rows.map(stripTerminalSequences).join("\n");
+const plain = (rows: readonly string[]) => rows.map(stripTerminalSequences).join("\n");
 
 test("printed reports follow the live tier and preserve every sanitized row for inspection", async () => {
 	let style: OutputStyle = "compact";

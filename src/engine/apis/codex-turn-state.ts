@@ -4,10 +4,21 @@ import type { Api, Context, Model, SimpleStreamOptions, StreamOptions } from "@e
 import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import { isRecord } from "../../core/type-guards.js";
 import { cacheConversationOf } from "./cache-family.js";
-import { codexUserTurn } from "./codex-configuration.js";
 
 /** The Codex backend's sticky-routing token, named as native Codex names it (codex-rs `X_CODEX_TURN_STATE_HEADER`). */
 export const CODEX_TURN_STATE_HEADER = "x-codex-turn-state";
+
+/** Host metadata survives Pi's user-message copies but is omitted by its wire converter (#423). */
+function codexUserTurn(message: unknown): string | undefined {
+	return isRecord(message) && message.role === "user" && typeof message.pancodeCodexTurnId === "string"
+		? message.pancodeCodexTurnId
+		: undefined;
+}
+
+/** Name a user message by its durable ledger turn, so the turn identity below survives Pi's message copies. */
+export function bindCodexUserTurn(message: unknown, turnId: string): void {
+	if (isRecord(message) && message.role === "user") message.pancodeCodexTurnId = turnId;
+}
 
 /** One conversation's token, bound to the turn the backend issued it in. */
 interface TurnState {

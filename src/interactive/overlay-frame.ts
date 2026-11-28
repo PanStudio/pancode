@@ -71,7 +71,7 @@ export class FocusBox extends Box {
 	 * committed the hidden selection. The explanation now keeps its first rows
 	 * and closes on an ellipsis; the choices, and anything under them, stay whole.
 	 */
-	override render(width: number): string[] {
+	override render(width: number): readonly string[] {
 		const lines = super.render(width);
 		if (this.rows <= 0 || lines.length <= this.rows) return lines;
 		const index = this.inputTarget === null ? -1 : this.children.indexOf(this.inputTarget as Component);
@@ -306,7 +306,7 @@ export class ScrollingBody implements Component, RowBudgetedBody {
 	private rows = 0;
 	private windowed = false;
 	private readonly lines: CachedBody;
-	private memo: { all: string[]; offset: number; rows: number; visible: string[] } | null = null;
+	private memo: { all: readonly string[]; offset: number; rows: number; visible: string[] } | null = null;
 
 	constructor(
 		render: (width: number) => string[],
@@ -350,7 +350,7 @@ export class ScrollingBody implements Component, RowBudgetedBody {
 		this.requestRender();
 	}
 
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		const all = this.lines.render(width);
 		const page = this.pageHeight();
 		if (page === null || all.length <= page + 1) {
@@ -829,7 +829,7 @@ export class PancodeOverlayFrame implements Component {
 		| {
 				width: number;
 				rowBudget: number;
-				childLines: string[];
+				childLines: readonly string[];
 				title: string;
 				hint: string | undefined;
 				tone: PancodeToken | undefined;
@@ -918,7 +918,9 @@ export class PancodeOverlayFrame implements Component {
 	 * so every command and submenu occupies the same viewport.
 	 */
 	private dockContext: string | undefined;
-	private cachedDock: { contentWidth: number; bodyRows: number; childLines: string[]; lines: string[] } | undefined;
+	private cachedDock:
+		| { contentWidth: number; bodyRows: number; childLines: readonly string[]; lines: string[] }
+		| undefined;
 
 	renderDockBody(contentWidth: number, bodyRows: number): string[] {
 		this.syncSkin();

@@ -1114,7 +1114,9 @@ export class PancodeEditor extends Editor {
 				: emptyPromptFor(mode);
 			const compactDoor = mode === "MESSAGE" && prompt === EMPTY_PROMPT && this.chrome.showCompactKeysDoor?.() === true;
 			if (compactDoor) this.chrome.onCompactKeysDoorShown?.();
-			lines[1] = renderEmptyPrompt(lines[1], safeWidth, theme, prompt, compactDoor);
+			const next = lines.slice();
+			next[1] = renderEmptyPrompt(lines[1], safeWidth, theme, prompt, compactDoor);
+			lines = next;
 		}
 
 		if (docked !== null) {

@@ -165,9 +165,9 @@ export interface BottomRegionSpec {
 
 export interface BottomRegionManager {
 	/** Render the optional header strip within its per-tier, per-width cap. */
-	renderHeader(width: number): string[];
+	renderHeader(width: number): readonly string[];
 	/** Render all components in the ordered footer stack. */
-	renderFooterStack(width: number): string[];
+	renderFooterStack(width: number): readonly string[];
 	/** Render and budget all above-editor regions for the given frame geometry. */
 	budgetAboveEditor(
 		width: number,
@@ -192,7 +192,7 @@ interface AboveEditorCache {
 
 interface HeaderCache {
 	readonly key: string;
-	readonly lines: string[];
+	readonly lines: readonly string[];
 }
 
 export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionManager {
@@ -209,7 +209,7 @@ export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionM
 		return `${width}|${terminalRows ?? -1}|${tierRevision()}|${skinEpoch()}|${spec.getFactsRevision()}|${dynamic}`;
 	};
 
-	const renderHeader = (width: number): string[] => {
+	const renderHeader = (width: number): readonly string[] => {
 		const strip = spec.headerStrip;
 		if (!strip) return [];
 		const rows = spec.getTerminalRows?.();
@@ -233,7 +233,7 @@ export function createBottomRegionManager(spec: BottomRegionSpec): BottomRegionM
 		return lines;
 	};
 
-	const renderFooterStack = (width: number): string[] => {
+	const renderFooterStack = (width: number): readonly string[] => {
 		if (spec.footerStack.length === 1) return spec.footerStack[0]?.render(width) ?? [];
 		const out: string[] = [];
 		for (const part of spec.footerStack) out.push(...part.render(width));
