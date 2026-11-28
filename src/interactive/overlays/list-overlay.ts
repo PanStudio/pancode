@@ -3,7 +3,6 @@
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import {
 	type Component,
-	fuzzyFilter,
 	Input,
 	matchesKey,
 	type OverlayHandle,
@@ -11,7 +10,6 @@ import {
 	type TUI,
 	truncateToWidth,
 	visibleWidth,
-	wrapTextWithAnsi,
 } from "../../engine/tui.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry, innermostEscapeLayer } from "../escape-layers.js";
 import { localKey } from "../keyboard-owner.js";
@@ -24,43 +22,21 @@ import {
 	type OverlayEscVerb,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
-import {
-	chipRows,
-	dotSep,
-	emptyState,
-	errorState,
-	fitUnits,
-	fitUnitsKept,
-	GLYPH,
-	innerDivider,
-	keyCap,
-	listGroupHeader,
-	padAnsi,
-	pancodeTheme,
-	positionRow,
-	rule,
-	selectionRow,
-} from "../theme/index.js";
+import { chipRows, dotSep, fitUnits, fitUnitsKept, GLYPH, keyCap, pancodeTheme, rule } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { confirmOnceRail } from "./confirm-once.js";
-import { type DetailMemo, detailLines, padLine, renderDetail } from "./list-overlay/detail-pane.js";
-import type { ListOverlayItem, ListOverlayTab, RenderedRow } from "./list-overlay-model.js";
-import { groupedByBestMatch, NARROW_ROW_WIDTH } from "./list-overlay-model.js";
+import { type DetailMemo, padLine, renderDetail } from "./list-overlay/detail-pane.js";
+import {
+	type FilterMemo,
+	filteredItems as filterListItems,
+	renderedRowsFor,
+	renderList,
+	type SelectionReserve,
+	STACKED_LIST_MIN_ROWS,
+} from "./list-overlay/rows.js";
+import type { ListOverlayItem, ListOverlayTab } from "./list-overlay-model.js";
 
-/** The share of a row the lead column of a two-column list may take. */
-const LEAD_COLUMN_SHARE = 0.4;
-/** The focused row in full: a rule, then two rows of lead and text. */
-const FOCUS_LINE_ROWS = 3;
-/** A list shorter than this keeps every row for the cursor. */
-const FOCUS_LINE_MIN_LIST_ROWS = 8;
-/** Narrowest text column the focused row's text wraps in beside its lead. */
-const FOCUS_LINE_MIN_TEXT = 24;
-
-/** Fewest list rows a stacked detail pane may leave, and fewest rows it needs to be drawn at all. */
-const STACKED_LIST_MIN_ROWS = 3;
 const STACKED_DETAIL_MIN_ROWS = 2;
-/** Most rows the standard tier's key facts of the selection take under a list with no pane. */
-const SELECTION_FACT_ROWS = 4;
 
 /** The one key the body never repeats: a pane that overflows names it on its own position row. */
 const PANE_REMINDERS = new Set(["PgUp/PgDn"]);
@@ -159,8 +135,8 @@ export class ListOverlayView implements Component {
 	/** A confirmActions key pressed once on a row and waiting for its second press there. */
 	private armedAction: { key: string; id: string } | null = null;
 	private viewportRows = 24;
-	private selectedIndex = 0;
-	private filterText = "";
+	selectedIndex = 0;
+	filterText = "";
 	private isFilterFocused = false;
 	private showDetail = false;
 	/** The operator put away the pane the detailed tier draws by default; the detail key brings it back. */
@@ -169,7 +145,7 @@ export class ListOverlayView implements Component {
 	 * Rows the selection block holds at this width and tier: the most any selection asked for, so moving the cursor
 	 * never resizes the list window. Reset when the width, the tier or the rows change.
 	 */
-	private selectionReserve = { key: "", rows: 0 };
+	selectionReserve: SelectionReserve = { key: "", rows: 0 };
 	/**
 	 * Whether the pane may take the whole body over. An opener that shows the
 	 * pane by default gets it only when it stacks under the list; the takeover,
@@ -179,7 +155,7 @@ export class ListOverlayView implements Component {
 	private takeoverAllowed = false;
 	/** The pane has the body to itself, so the detail key is the way back to the rows. */
 	private detailTakeover = false;
-	private listScrollOffset = 0;
+	listScrollOffset = 0;
 	detailScrollOffset = 0;
 	/**
 	 * Whether the last frame actually drew a detail pane.
@@ -202,7 +178,7 @@ export class ListOverlayView implements Component {
 	/** Cells the rail under this list has for keys, or zero while the composer has not said. */
 	private railRoom = 0;
 	/** Rows one PgUp or PgDn moves the selection by while no pane takes those keys. */
-	private listPage = 1;
+	listPage = 1;
 	/** Lines one PgUp or PgDn moves the pane by: the rows it shows, never a fixed count. */
 	detailPage = 1;
 	/** Rendered rows of the pinned head the last frame drew, for the key row to check against. */
@@ -214,15 +190,15 @@ export class ListOverlayView implements Component {
 	 * second) replaces its rows without rebuilding the view, which is what keeps
 	 * the selection and the detail scroll where they were left.
 	 */
-	private items: ReadonlyArray<ListOverlayItem>;
+	items: ReadonlyArray<ListOverlayItem>;
 	/** Bumped by setItems; part of the render memo key so replaced rows never serve a stale frame. */
-	private itemsEpoch = 0;
+	itemsEpoch = 0;
 	/**
 	 * Filter memo: the item set is fixed at construction, so the fuzzy pass is a
 	 * pure function of the query. Re-scoring every item per frame defeated the
 	 * overlay frame's identity cache, since each frame returned a fresh array.
 	 */
-	private filterMemo: { query: string; items: ReadonlyArray<ListOverlayItem> } | null = null;
+	filterMemo: FilterMemo | null = null;
 	/** Detail pane memo: one Markdown render per (item, width), not per frame. */
 	detailMemo: DetailMemo | null = null;
 	/** Rendered-frame memo keyed on every render input, for frame-cache identity. */
@@ -235,7 +211,7 @@ export class ListOverlayView implements Component {
 	private tabCounts = new Map<string, number>();
 
 	constructor(
-		private readonly options: ListOverlayOptions,
+		readonly options: ListOverlayOptions,
 		private readonly onChange: () => void,
 	) {
 		this.isFilterFocused = !!options.filterable && !options.explicitSearch;
@@ -290,7 +266,7 @@ export class ListOverlayView implements Component {
 	 * different answers.
 	 */
 	selectById(id: string): boolean {
-		const index = this.filteredItems().findIndex((item) => item.id === id);
+		const index = filterListItems(this).findIndex((item) => item.id === id);
 		if (index === -1) return false;
 		this.selectIndex(index);
 		this.renderMemo = null;
@@ -323,7 +299,7 @@ export class ListOverlayView implements Component {
 		// With no pane to change the press changes nothing: a no-match filter or an
 		// empty tab has no row to describe, and the split pane is always drawn.
 		// Flipping the request here would surface later as a pane that moved on its own.
-		if (!this.filteredItems()[this.selectedIndex]?.detail || this.detailPaneSplit) {
+		if (!filterListItems(this)[this.selectedIndex]?.detail || this.detailPaneSplit) {
 			this.onChange();
 			return;
 		}
@@ -434,39 +410,17 @@ export class ListOverlayView implements Component {
 	 * selected; on any other row it is a position in a document that is gone.
 	 */
 	setItems(items: ReadonlyArray<ListOverlayItem>): void {
-		const selectedId = this.filteredItems()[this.selectedIndex]?.id;
+		const selectedId = filterListItems(this)[this.selectedIndex]?.id;
 		this.items = items;
 		this.itemsEpoch += 1;
 		this.filterMemo = null;
 		this.renderMemo = null;
-		const nextIndex = selectedId === undefined ? -1 : this.filteredItems().findIndex((item) => item.id === selectedId);
+		const nextIndex = selectedId === undefined ? -1 : filterListItems(this).findIndex((item) => item.id === selectedId);
 		if (nextIndex === -1) {
-			this.selectIndex(Math.max(0, Math.min(this.selectedIndex, this.filteredItems().length - 1)));
+			this.selectIndex(Math.max(0, Math.min(this.selectedIndex, filterListItems(this).length - 1)));
 			return;
 		}
 		this.selectedIndex = nextIndex;
-	}
-
-	private filteredItems(): ReadonlyArray<ListOverlayItem> {
-		const query = this.filterText.trim();
-		if (query.length === 0) return this.items;
-		if (this.filterMemo?.query === query) return this.filterMemo.items;
-		const searchText = (item: ListOverlayItem): string =>
-			item.searchGroup === false ? item.label : `${item.label} ${item.group ?? ""}`;
-		const ranked = fuzzyFilter([...this.items], query, searchText);
-		const words = query
-			.toLowerCase()
-			.split(/[\s/]+/u)
-			.filter(Boolean);
-		const exact = this.options.exactMatchesOnly
-			? ranked.filter((item) => {
-					const text = searchText(item).toLowerCase();
-					return words.every((word) => text.includes(word));
-				})
-			: [];
-		const items = groupedByBestMatch(exact.length > 0 ? exact : ranked);
-		this.filterMemo = { query, items };
-		return items;
 	}
 
 	private selectIndex(index: number): void {
@@ -640,7 +594,7 @@ export class ListOverlayView implements Component {
 		// it is the widest entry, so it goes with the arrows: at 120 columns it used
 		// to outlive every global key and leave n, b and s off the rail.
 		// The selected row decides: a list mixing rows advertised Tab on a row where the press does nothing.
-		const hasDetail = !!this.filteredItems()[this.selectedIndex]?.detail;
+		const hasDetail = !!filterListItems(this)[this.selectedIndex]?.detail;
 		if (hasDetail && this.detailPaneDrawn) hintEntries.push({ key: "PgUp/PgDn", verb: "scroll detail" });
 		if (this.options.filterable) {
 			hintEntries.push(this.options.explicitSearch ? { key: "/", verb: "filter", critical: true } : FILTER_HINT);
@@ -668,7 +622,7 @@ export class ListOverlayView implements Component {
 
 		const hints =
 			typeof this.options.hints === "function"
-				? this.options.hints(this.filteredItems()[this.selectedIndex])
+				? this.options.hints(filterListItems(this)[this.selectedIndex])
 				: this.options.hints;
 		// A row's own keys are named in its detail pane; while no pane is drawn
 		// the footer is the only place they appear, so they outlive the
@@ -684,328 +638,6 @@ export class ListOverlayView implements Component {
 		// not close, and saying it does sent operators out of an overlay they were
 		// still in and back in again to find out.
 		return { entries: hintEntries, esc: this.escapeVerb() };
-	}
-
-	/**
-	 * The lead column of a two-column list at this width: the widest lead among
-	 * the rows that have one, capped so the text column always keeps most of
-	 * the row. Measured over every filtered row, not the visible window, so the
-	 * column does not jump while the operator scrolls.
-	 */
-	private leadWidth(width: number, items: ReadonlyArray<ListOverlayItem>): number {
-		const narrow = width <= NARROW_ROW_WIDTH;
-		const cap = Math.max(8, Math.floor(width * LEAD_COLUMN_SHARE));
-		let widest = 0;
-		for (const item of items) {
-			const cells = item.cells;
-			if (!cells) continue;
-			const full = visibleWidth(cells.lead);
-			const short = cells.narrowLead === undefined ? full : visibleWidth(cells.narrowLead);
-			widest = Math.max(widest, narrow || full > cap ? short : full);
-		}
-		return Math.min(widest, cap);
-	}
-
-	/**
-	 * The meta column of a two-column list: the widest meta among its rows, so
-	 * every row's text is cut at one edge and the metas read as a column. Like
-	 * the lead it is measured over every filtered row, so scrolling never moves it.
-	 */
-	private metaWidth(items: ReadonlyArray<ListOverlayItem>): number {
-		let widest = 0;
-		for (const item of items) {
-			if (!item.cells) continue;
-			const meta = item.meta;
-			if (meta !== undefined) widest = Math.max(widest, visibleWidth(meta));
-		}
-		return widest;
-	}
-
-	/**
-	 * A row's label. A plain two-column row paints its lead in the option role
-	 * and its text in the description role; the focused row stays plain so the
-	 * selection rule paints it whole in the accent, which is how every other
-	 * list marks the cursor.
-	 */
-	private rowLabel(item: ListOverlayItem, focused: boolean, width: number, leadWidth: number): string {
-		const cells = item.cells;
-		if (!cells) return item.label;
-		const theme = pancodeTheme();
-		const narrow = width <= NARROW_ROW_WIDTH;
-		// A lead the column would cut takes its short form at any width: a whole
-		// `/run <agent> <task>` says more than `/run [--agent-profile <profile>] […`.
-		const lead =
-			cells.narrowLead !== undefined && (narrow || visibleWidth(cells.lead) > leadWidth) ? cells.narrowLead : cells.lead;
-		const fitted = padAnsi(truncateToWidth(lead, leadWidth, GLYPH.ellipsis, false), leadWidth);
-		if (focused) return `${fitted}  ${cells.text}`;
-		return `${theme.fg("menuOption", fitted)}  ${theme.fg("menuDescription", cells.text)}`;
-	}
-
-	/** Whether the width cuts the lead or the text of enough two-column rows to give the focused one its own line. */
-	private anyRowCut(width: number, items: ReadonlyArray<ListOverlayItem>, leadWidth: number): boolean {
-		const room = width - 2;
-		let rows = 0;
-		let cut = 0;
-		for (const item of items) {
-			const cells = item.cells;
-			if (!cells) continue;
-			rows += 1;
-			const lead = cells.narrowLead !== undefined && visibleWidth(cells.lead) > leadWidth ? cells.narrowLead : cells.lead;
-			if (visibleWidth(lead) > leadWidth || leadWidth + 2 + visibleWidth(cells.text) > room) cut += 1;
-		}
-		// A width that cuts one row in a hundred keeps its rows for the list; the detail key reads that one.
-		return cut > 0 && cut * 5 >= rows;
-	}
-
-	/**
-	 * The focused two-column row in full: its lead, then its whole text, wrapped under a quiet rule and held to
-	 * FOCUS_LINE_ROWS rows. A row the width did not cut is stated too, so the reserved rows never read as empty.
-	 */
-	private focusLineRows(width: number, focused: ListOverlayItem | undefined): string[] {
-		const theme = pancodeTheme();
-		const cells = focused?.cells;
-		const rows: string[] = [padLine(`  ${innerDivider(theme, Math.max(1, width - 4))}`, width)];
-		// The short lead is whole where it exists; the text is what the row cut, so it gets the rows.
-		const lead = cells?.narrowLead ?? cells?.lead ?? "";
-		const room = Math.max(1, width - 4);
-		const textColumn = visibleWidth(lead) + 2;
-		// The text wraps under its own column, as a table cell does; a lead too wide to leave the text a
-		// readable column takes the first row alone and the text starts under it.
-		let wrapped: string[] = [];
-		if (cells && room - textColumn >= FOCUS_LINE_MIN_TEXT) {
-			const text = wrapTextWithAnsi(theme.fg("menuDescription", cells.text), room - textColumn);
-			wrapped = text.map((row, index) =>
-				index === 0 ? `${theme.fg("menuOption", lead)}  ${row}` : `${" ".repeat(textColumn)}${row}`,
-			);
-		} else if (cells) {
-			wrapped = [
-				...wrapTextWithAnsi(theme.fg("menuOption", lead), room).slice(0, 1),
-				...wrapTextWithAnsi(theme.fg("menuDescription", cells.text), room),
-			];
-		}
-		for (let index = 0; index < FOCUS_LINE_ROWS - 1; index += 1) {
-			const row = wrapped[index] ?? "";
-			const cut = index === FOCUS_LINE_ROWS - 2 && wrapped.length > FOCUS_LINE_ROWS - 1;
-			rows.push(
-				padLine(
-					`  ${cut ? truncateToWidth(row, Math.max(1, width - 4 - visibleWidth(GLYPH.ellipsis)), "", false) + GLYPH.ellipsis : row}`,
-					width,
-				),
-			);
-		}
-		return rows;
-	}
-
-	/**
-	 * The selection as the tier states it under a list with no pane: one status row at compact, its key facts at
-	 * standard and detailed. A row with nothing to say about itself has no block.
-	 */
-	private selectionBlock(width: number, item: ListOverlayItem | undefined): string[] {
-		if (item === undefined) return [];
-		const room = Math.max(1, width - 2);
-		let rows: string[];
-		if (tierPolicy().pickerDetail === "status") {
-			const row = item.summary?.(room) ?? item.facts?.(room)[0] ?? this.derivedFacts(room, item)[0];
-			rows = row === undefined ? [] : [row];
-		} else {
-			rows = (item.facts?.(room) ?? this.derivedFacts(room, item)).slice(0, SELECTION_FACT_ROWS);
-		}
-		return rows.map((row) => padLine(`  ${row}`, width));
-	}
-
-	/** The first detail rows after the title, which the list row already states. */
-	private derivedFacts(width: number, item: ListOverlayItem): string[] {
-		if (!item.detail) return [];
-		const rows = detailLines(this, width, item).filter((line) => stripTerminalSequences(line).trim().length > 0);
-		return (rows.length > 1 ? rows.slice(1) : rows).slice(0, SELECTION_FACT_ROWS);
-	}
-
-	/** The selection block padded to the rows this width and tier reserve, so the list window holds still. */
-	private reservedSelectionBlock(width: number, items: ReadonlyArray<ListOverlayItem>): string[] {
-		const rows = this.selectionBlock(width, items[this.selectedIndex]);
-		const key = `${width}|${tierRevision()}|${this.itemsEpoch}|${this.filterText}`;
-		if (this.selectionReserve.key !== key) this.selectionReserve = { key, rows: 0 };
-		this.selectionReserve.rows = Math.max(this.selectionReserve.rows, rows.length);
-		while (rows.length < this.selectionReserve.rows) rows.push(" ".repeat(width));
-		return rows;
-	}
-
-	/** The list's rows in draw order: each group header, then its items. */
-	private renderedRowsFor(filteredItems: ReadonlyArray<ListOverlayItem>): RenderedRow[] {
-		const uniqueGroups: string[] = [];
-		const seenGroups = new Set<string>();
-		// A search has already put the best group first; with no search this is the list's own order.
-		for (const item of filteredItems) {
-			if (item.group && !seenGroups.has(item.group)) {
-				seenGroups.add(item.group);
-				uniqueGroups.push(item.group);
-			}
-		}
-
-		const grouped = new Map<string | undefined, ListOverlayItem[]>();
-		for (const item of filteredItems) {
-			const g = item.group;
-			if (!grouped.has(g)) {
-				grouped.set(g, []);
-			}
-			grouped.get(g)?.push(item);
-		}
-
-		// Indexes come from one pass over the filtered rows; `indexOf` per row
-		// made a five-thousand-row list quadratic on every keystroke.
-		const indexOf = new Map<ListOverlayItem, number>();
-		for (const [index, item] of filteredItems.entries()) indexOf.set(item, index);
-		const renderedRows: RenderedRow[] = [];
-		if (grouped.has(undefined)) {
-			for (const item of grouped.get(undefined) ?? []) {
-				renderedRows.push({ type: "item", item, itemIndex: indexOf.get(item) ?? -1 });
-			}
-		}
-		for (const group of uniqueGroups) {
-			if (grouped.has(group)) {
-				renderedRows.push({ type: "group", groupName: group });
-				for (const item of grouped.get(group) ?? []) {
-					renderedRows.push({ type: "item", item, itemIndex: indexOf.get(item) ?? -1 });
-				}
-			}
-		}
-		return renderedRows;
-	}
-
-	private renderList(
-		width: number,
-		listMaxLines: number,
-		filteredItems: ReadonlyArray<ListOverlayItem>,
-		renderedRows: ReadonlyArray<RenderedRow>,
-		focusLine = false,
-	): string[] {
-		const lines: string[] = [];
-		const allItems = this.items;
-
-		if (filteredItems.length === 0) {
-			// A list with nothing in it and a filter that matched nothing are
-			// different states. Only the first one is the caller's empty state, and
-			// it wraps rather than truncating so a remedy survives a narrow pane.
-			const empty =
-				typeof this.options.emptyMessage === "function" ? this.options.emptyMessage() : this.options.emptyMessage;
-			const remedy =
-				typeof this.options.emptyRemedy === "function" ? this.options.emptyRemedy() : this.options.emptyRemedy;
-			const noMatch = allItems.length > 0;
-			const error = noMatch ? undefined : this.options.emptyError?.();
-			const text = noMatch ? "No matches found" : (empty ?? "No matches found");
-			// A read that failed is not an empty hub. It says what failed, and
-			// the remedy beneath it is the key that reads again.
-			const rows =
-				error !== undefined
-					? errorState(pancodeTheme(), error, Math.max(1, width - 2), { detail: remedy ?? "" })
-					: emptyState(pancodeTheme(), text, Math.max(1, width - 2), {
-							remedy: noMatch ? "Esc clears the filter" : (remedy ?? ""),
-						});
-			// Keys sit below these rows and the frame cuts from the bottom, so the
-			// message gives up its tail before a key goes off screen.
-			const kept = rows.slice(0, Math.max(1, listMaxLines));
-			for (const [index, wrapped] of kept.entries()) {
-				const cut = index === kept.length - 1 && kept.length < rows.length;
-				lines.push(padLine(`  ${wrapped}${cut ? ` ${GLYPH.ellipsis}` : ""}`, width));
-			}
-		} else {
-			const leadWidth = this.leadWidth(width - 2, filteredItems);
-			const metaWidth = this.metaWidth(filteredItems);
-			// With no detail pane, a two-column row the width cuts is stated whole under the list for the focused
-			// row. The rows are reserved whenever any row is cut, so moving the cursor never resizes the window.
-			let focus =
-				focusLine && listMaxLines >= FOCUS_LINE_MIN_LIST_ROWS && this.anyRowCut(width - 2, filteredItems, leadWidth)
-					? this.focusLineRows(width, filteredItems[this.selectedIndex])
-					: [];
-			// With no pane the tier states the selection under the list, whether or not the width cut its text: the focus
-			// line restates the row, the block says what the row leaves out.
-			const block = focusLine ? this.reservedSelectionBlock(width, filteredItems) : [];
-			const windowFor = (blockRows: number): { scrollRows: number; itemRows: number } => {
-				const room = listMaxLines - focus.length - blockRows;
-				const scroll = renderedRows.length > room && listMaxLines > 1 ? 1 : 0;
-				return { scrollRows: scroll, itemRows: room - scroll };
-			};
-			// Before the list falls under the rows a cursor needs, the focus line gives way, then the block, last row first.
-			const listFloor = Math.min(STACKED_LIST_MIN_ROWS, renderedRows.length);
-			if (focus.length > 0 && windowFor(block.length).itemRows < listFloor) focus = [];
-			let blockRows = block.length;
-			while (blockRows > 0 && windowFor(blockRows).itemRows < listFloor) blockRows -= 1;
-			const scrollRows = windowFor(blockRows).scrollRows;
-			const itemRows = Math.max(1, windowFor(blockRows).itemRows);
-			const selectedRowIndex = renderedRows.findIndex(
-				(row) => row.type === "item" && row.itemIndex === this.selectedIndex,
-			);
-
-			if (selectedRowIndex !== -1) {
-				if (selectedRowIndex < this.listScrollOffset) {
-					this.listScrollOffset = selectedRowIndex;
-				} else if (selectedRowIndex >= this.listScrollOffset + itemRows) {
-					this.listScrollOffset = selectedRowIndex - itemRows + 1;
-				}
-			}
-
-			this.listScrollOffset = Math.max(0, Math.min(this.listScrollOffset, renderedRows.length - itemRows));
-			this.listPage = Math.max(1, itemRows);
-
-			const visibleRows = renderedRows.slice(this.listScrollOffset, this.listScrollOffset + itemRows);
-
-			for (const row of visibleRows) {
-				if (row.type === "group") {
-					lines.push(padLine(listGroupHeader(pancodeTheme(), row.groupName ?? "", width), width));
-				} else {
-					const item = row.item;
-					if (!item) {
-						continue;
-					}
-					const isSelected = row.itemIndex === this.selectedIndex;
-					// Read once: a row's meta may be a getter that composes its chips.
-					const meta = item.meta;
-					// The name comes first at every width. Metadata used to take whatever
-					// it wanted, so at 48 columns a row of origin, scope and state left
-					// the package name as a single ellipsis: a list of rows nobody could
-					// identify. `selectionRow` keeps the label at least half the row and
-					// compacts the metadata into what is left, for every list alike.
-					lines.push(
-						...selectionRow(pancodeTheme(), {
-							focused: isSelected,
-							label: this.rowLabel(item, isSelected, width - 2, leadWidth),
-							...(meta !== undefined && meta.length > 0 ? { meta } : {}),
-							...(item.cells !== undefined && metaWidth > 0 ? { metaWidth } : {}),
-							width,
-						}),
-					);
-				}
-			}
-
-			lines.push(...focus);
-			if (scrollRows > 0) {
-				// The position counts the rows a reader can select; a group header slides
-				// with the window but is not one of them. The unit says what the rows are.
-				const before = renderedRows.slice(0, this.listScrollOffset).filter((row) => row.type === "item").length;
-				const shown = visibleRows.filter((row) => row.type === "item").length;
-				const total = renderedRows.filter((row) => row.type === "item").length;
-				const start = Math.min(before + 1, total);
-				lines.push(
-					padLine(
-						positionRow(
-							pancodeTheme(),
-							{
-								start,
-								end: Math.max(start, before + shown),
-								total,
-								...(this.options.unit !== undefined ? { unit: this.options.unit } : {}),
-								...(this.detailPaneVisible() ? {} : { keys: ["PgUp/PgDn page"] }),
-							},
-							width,
-						),
-						width,
-					),
-				);
-			}
-			lines.push(...block.slice(0, blockRows));
-		}
-
-		return lines;
 	}
 
 	setBodyRows(rows: number): void {
@@ -1063,7 +695,7 @@ export class ListOverlayView implements Component {
 	render(width: number): string[] {
 		// Any frame has caught up with the presses, a memoized one too.
 		this.detailKeyPending = false;
-		const filteredItems = this.filteredItems();
+		const filteredItems = filterListItems(this);
 		const status = this.options.status?.(width);
 
 		if (this.selectedIndex >= filteredItems.length) {
@@ -1127,7 +759,7 @@ export class ListOverlayView implements Component {
 
 		// Every list is docked now and the dock's rows are the budget, so a list
 		// fills them rather than stopping at the twelve rows a floating box kept.
-		const renderedRows = this.renderedRowsFor(filteredItems);
+		const renderedRows = renderedRowsFor(filteredItems);
 		const paneWanted = hasDetail && (isSplit || this.showDetail || paneByTier);
 
 		interface Layout {
@@ -1165,7 +797,7 @@ export class ListOverlayView implements Component {
 					// pane's first word never touch the rule between them.
 					const detailWidth = Math.max(32, Math.floor(width * 0.45)) - 1;
 					const listWidth = width - detailWidth - 3;
-					const listLines = this.renderList(listWidth, avail, filteredItems, renderedRows);
+					const listLines = renderList(this, listWidth, avail, filteredItems, renderedRows);
 					const detailLines = renderDetail(this, detailWidth, avail, selectedItem);
 					const rows = Math.min(avail, Math.max(listLines.length, detailLines.length));
 					const separator = theme.fg("border", GLYPH.rail);
@@ -1188,7 +820,7 @@ export class ListOverlayView implements Component {
 					if (detailCeiling >= STACKED_DETAIL_MIN_ROWS) {
 						const detailLines = renderDetail(this, width, detailCeiling, selectedItem);
 						const listMaxLines = Math.max(listFloor, avail - 1 - detailLines.length);
-						lines.push(...this.renderList(width, listMaxLines, filteredItems, renderedRows));
+						lines.push(...renderList(this, width, listMaxLines, filteredItems, renderedRows));
 						lines.push(...keyLines);
 						lines.push(rule(theme, width));
 						lines.push(...detailLines);
@@ -1208,7 +840,7 @@ export class ListOverlayView implements Component {
 					}
 				}
 				this.detailHeadText = "";
-				lines.push(...this.renderList(width, avail, filteredItems, renderedRows, true));
+				lines.push(...renderList(this, width, avail, filteredItems, renderedRows, true));
 				lines.push(...keyLines);
 				return { lines, headText: "", drawn: false, takeover: false, paneRows: 0 };
 			};
@@ -1360,7 +992,7 @@ export class ListOverlayView implements Component {
 		return lines;
 	}
 
-	private detailPaneVisible(): boolean {
+	detailPaneVisible(): boolean {
 		return this.detailPaneDrawn;
 	}
 
@@ -1423,17 +1055,13 @@ export class ListOverlayView implements Component {
 			}
 		}
 
-		const filteredItems = this.filteredItems();
+		const filtered = filterListItems(this);
 
 		// With no pane on screen the page keys move the selection through the list.
 		if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) {
-			if (
-				filteredItems.length > 0 &&
-				!this.detailPaneVisible() &&
-				!(this.options.explicitSearch && this.isFilterFocused)
-			) {
+			if (filtered.length > 0 && !this.detailPaneVisible() && !(this.options.explicitSearch && this.isFilterFocused)) {
 				const next = this.selectedIndex + (matchesKey(data, "pageDown") ? this.listPage : -this.listPage);
-				this.selectIndex(Math.max(0, Math.min(next, filteredItems.length - 1)));
+				this.selectIndex(Math.max(0, Math.min(next, filtered.length - 1)));
 				this.isFilterFocused = false;
 				this.onChange();
 			}
@@ -1442,16 +1070,16 @@ export class ListOverlayView implements Component {
 
 		if (this.isFilterFocused) {
 			if (matchesKey(data, "up")) {
-				if (filteredItems.length > 0) {
-					this.selectIndex(this.selectedIndex === 0 ? filteredItems.length - 1 : this.selectedIndex - 1);
+				if (filtered.length > 0) {
+					this.selectIndex(this.selectedIndex === 0 ? filtered.length - 1 : this.selectedIndex - 1);
 				}
 				this.isFilterFocused = false;
 				this.onChange();
 				return;
 			}
 			if (matchesKey(data, "down")) {
-				if (filteredItems.length > 0) {
-					this.selectIndex(this.selectedIndex === filteredItems.length - 1 ? 0 : this.selectedIndex + 1);
+				if (filtered.length > 0) {
+					this.selectIndex(this.selectedIndex === filtered.length - 1 ? 0 : this.selectedIndex + 1);
 				}
 				this.isFilterFocused = false;
 				this.onChange();
@@ -1464,7 +1092,7 @@ export class ListOverlayView implements Component {
 					return;
 				}
 				if (this.options.onSelect) {
-					const selectedItem = filteredItems[this.selectedIndex];
+					const selectedItem = filtered[this.selectedIndex];
 					if (selectedItem) {
 						this.options.onSelect(selectedItem);
 					}
@@ -1501,22 +1129,22 @@ export class ListOverlayView implements Component {
 				return;
 			}
 			if (matchesKey(data, "up") || data === "k") {
-				if (filteredItems.length > 0) {
-					this.selectIndex(this.selectedIndex === 0 ? filteredItems.length - 1 : this.selectedIndex - 1);
+				if (filtered.length > 0) {
+					this.selectIndex(this.selectedIndex === 0 ? filtered.length - 1 : this.selectedIndex - 1);
 				}
 				this.onChange();
 				return;
 			}
 			if (matchesKey(data, "down") || data === "j") {
-				if (filteredItems.length > 0) {
-					this.selectIndex(this.selectedIndex === filteredItems.length - 1 ? 0 : this.selectedIndex + 1);
+				if (filtered.length > 0) {
+					this.selectIndex(this.selectedIndex === filtered.length - 1 ? 0 : this.selectedIndex + 1);
 				}
 				this.onChange();
 				return;
 			}
 			if (matchesKey(data, "enter") || data === "\n") {
 				if (this.options.onSelect) {
-					const selectedItem = filteredItems[this.selectedIndex];
+					const selectedItem = filtered[this.selectedIndex];
 					if (selectedItem) {
 						this.options.onSelect(selectedItem);
 					}
@@ -1534,7 +1162,7 @@ export class ListOverlayView implements Component {
 				return;
 			}
 
-			if (this.runAction(data, filteredItems)) return;
+			if (this.runAction(data, filtered)) return;
 
 			if (this.options.filterable && !this.options.explicitSearch && matchesKey(data, "backspace")) {
 				this.isFilterFocused = true;
