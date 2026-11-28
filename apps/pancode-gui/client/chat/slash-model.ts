@@ -401,7 +401,7 @@ export const SLASH_ALIASES: readonly SlashAliasSpec[] = [
 		target: { kind: "pane", view: "usage" },
 		available: (facts) => !!facts.capabilities?.telemetry && facts.paneAvailable,
 	},
-	{ names: ["help"], summary: "Open shortcuts and help", target: { kind: "control", control: "help" } },
+	{ names: ["help"], summary: "Open help and shortcuts", target: { kind: "control", control: "help" } },
 	{ names: ["settings", "config"], summary: "Open Settings", target: { kind: "navigate", path: "/settings" } },
 	{
 		names: ["login"],

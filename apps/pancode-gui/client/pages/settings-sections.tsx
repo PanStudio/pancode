@@ -102,7 +102,7 @@ export function SafetySettings({ client }: { client: Client }) {
 		<SettingsPageFrame
 			client={client}
 			scope="safety"
-			title="Safety"
+			title="Safety and limits"
 			lede="What PanCode may do without asking, and the limits on spending, tools and workers."
 		/>
 	);
@@ -124,13 +124,13 @@ export function AdvancedSettings({ client }: { client: Client }) {
 		<SettingsPageFrame
 			client={client}
 			scope="advanced"
-			title="All settings"
+			title="Advanced"
 			lede="Every other setting the runtime offers, with search. Each one is saved to your user settings."
 			before={(workspaceId) => (
 				<ul className="settings-page__links">
 					<li>
 						<Link to={settingsDestination("/settings/effective", workspaceId)}>
-							Effective values <span aria-hidden="true">→</span>
+							Effective settings <span aria-hidden="true">→</span>
 						</Link>
 						<small>What is in force right now, and which layer set it.</small>
 					</li>
