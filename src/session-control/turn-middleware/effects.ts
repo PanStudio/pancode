@@ -33,7 +33,10 @@ export function reminderNoticeLevel(severity: MiddlewareReminderSeverity): "info
 }
 
 /** Applies the reminder, continuation and operator effects a turn's hooks return, and writes their ledger entries. */
-export function createEffectAppliers(scope: TurnMiddlewareScope, buffer: ReturnType<typeof createReminderBuffer>) {
+export function createEffectAppliers(
+	scope: Pick<TurnMiddlewareScope, "deps" | "state">,
+	buffer: ReturnType<typeof createReminderBuffer>,
+) {
 	const { deps, state } = scope;
 	const { bufferReminder } = buffer;
 

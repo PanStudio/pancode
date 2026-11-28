@@ -22,7 +22,7 @@ import { resolveSummaryOutputCap, resolveTurnOutputReserve } from "../output-res
 import type { CompactionRouteView } from "../turn-context.js";
 import type { TurnContextScope } from "./scope.js";
 
-export function createTurnContextRoute(shared: TurnContextScope) {
+export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "state" | "summaryRouteMemo">) {
 	const resolveTargetWithoutRuntime = (): ResolvedRuntimeConnection | null => {
 		const settings = shared.deps.getSettings();
 		const targetId = settings.chat?.connection?.trim();
