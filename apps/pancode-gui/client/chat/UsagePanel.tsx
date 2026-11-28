@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { memo, useId, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { memo, useId, useMemo, useRef, useState } from "react";
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
+import { routes } from "../../contracts/runtime-routes.js";
 import type { LiveUsage } from "../../contracts/session-telemetry.js";
 import type { Client } from "../api/client.js";
 import { formatTime } from "../api/clock.js";
 import { StatusMark } from "../design/status.js";
 import { SessionDiagnostics } from "../pages/operator-metrics.js";
 import { Explained } from "../telemetry/Explained.js";
+import { COST_GROUP_OPTIONS, type CostGroupBy, projectCostGroups } from "../telemetry/session-journal-model.js";
 import { useSessionUsage, useTelemetrySession } from "./session-telemetry.js";
 import {
 	quotaCards,
@@ -44,12 +47,23 @@ export const UsagePanel = memo(function UsagePanel({
 	const supported = usageReadable(capabilities);
 	const id = useId();
 	const refreshButton = useRef<HTMLButtonElement>(null);
+	const [costOpen, setCostOpen] = useState(false);
+	const [costBy, setCostBy] = useState<CostGroupBy>("model");
 	// The header chips hold the same read, so opening this view costs no second request. The next settled turn
 	// changes its key; the last answer stays on screen until the new one lands, so rows (and the focus a row
 	// holds) do not vanish between the two reads.
 	const usage = useSessionUsage(client, sessionId, settledTurns, sessionOpen && supported);
 	// A closed task has no live usage read; the cold telemetry route folds its journal instead (#434).
 	const cold = useTelemetrySession(client, sessionId, !sessionOpen);
+	const costReport = useQuery({
+		meta: { errorSurface: "inline" },
+		queryKey: ["telemetry", sessionId, "cost", costBy],
+		queryFn: ({ signal }) =>
+			client.call(routes.telemetryCost, { params: { id: sessionId }, query: { by: costBy }, body: {} }, undefined, signal),
+		enabled: costOpen,
+		retry: false,
+	});
+	const costRows = useMemo(() => (costReport.data ? projectCostGroups(costReport.data) : []), [costReport.data]);
 	const summary = usageSummary(sessionOpen, usage.data, liveUsage, cold.data);
 	const quota = usage.data ? quotaCards(usage.data) : null;
 	const refresh = () => {
@@ -202,6 +216,60 @@ export const UsagePanel = memo(function UsagePanel({
 					</details>
 				</>
 			) : null}
+			<details className="pane-inspection-disclosure" onToggle={(event) => setCostOpen(event.currentTarget.open)}>
+				<summary id={`${id}-cost`}>
+					Cost breakdown
+					{costReport.data ? ` · ${costReport.data.total.usd.display}` : ""}
+				</summary>
+				<div className="pane-inspection-filters">
+					<label>
+						Group by
+						<select value={costBy} onChange={(event) => setCostBy(event.target.value as CostGroupBy)}>
+							{COST_GROUP_OPTIONS.map((option) => (
+								<option key={option.value} value={option.value}>
+									{option.label}
+								</option>
+							))}
+						</select>
+					</label>
+				</div>
+				{costReport.isPending && costOpen ? <p className="pane-empty">Folding session cost…</p> : null}
+				{costReport.error ? (
+					<p role="alert" className="pane-empty">
+						{costReport.error.message}{" "}
+						<button type="button" disabled={costReport.isFetching} onClick={() => void costReport.refetch()}>
+							Retry cost
+						</button>
+					</p>
+				) : null}
+				{costReport.data && costRows.length === 0 ? (
+					<p className="pane-empty">No priced calls recorded in this session's journal yet.</p>
+				) : null}
+				{costRows.length > 0 ? (
+					<ul className="drill__rows usage-panel__models" aria-label={`Spend grouped by ${costBy}`}>
+						{costRows.map((row) => (
+							<li key={row.key}>
+								<span className="drill__main">
+									<span className="usage-panel__route">{row.label}</span>
+									<small className="drill__num">
+										<Explained client={client} label={`Calls, ${row.label}`} {...row.calls} /> calls ·{" "}
+										<Explained client={client} label={`Tokens, ${row.label}`} {...row.tokens} /> tokens
+										{row.cacheShare ? (
+											<>
+												{" "}
+												· cache <Explained client={client} label={`Cache share, ${row.label}`} {...row.cacheShare} />
+											</>
+										) : null}
+									</small>
+								</span>
+								<span className="drill__num usage-panel__cost">
+									<Explained client={client} label={`Cost, ${row.label}`} {...row.usd} />
+								</span>
+							</li>
+						))}
+					</ul>
+				) : null}
+			</details>
 		</div>
 	);
 });
