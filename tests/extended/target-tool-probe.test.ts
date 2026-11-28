@@ -202,10 +202,10 @@ describe("targets --probe --tools", () => {
 		const server = await fixture();
 
 		const out = JSON.parse(await runTargets(server.url, ["--probe", "--json"])) as {
-			targets: Array<Record<string, unknown>>;
+			connections: Array<Record<string, unknown>>;
 		};
 
-		strictEqual(out.targets[0]?.toolProbe, undefined);
+		strictEqual(out.connections[0]?.toolProbe, undefined);
 		strictEqual(
 			server.requests.some((request) => Array.isArray(request.tools)),
 			false,
@@ -217,14 +217,14 @@ describe("targets --probe --tools", () => {
 		const server = await fixture();
 
 		const out = JSON.parse(await runTargets(server.url, ["--probe", "--tools", "--json"])) as {
-			targets: Array<{ toolProbe?: Record<string, unknown>; capabilities: { tools: boolean } }>;
+			connections: Array<{ toolProbe?: Record<string, unknown>; capabilities: { tools: boolean } }>;
 		};
 
-		const probe = out.targets[0]?.toolProbe;
+		const probe = out.connections[0]?.toolProbe;
 		strictEqual(probe?.status, "verified");
 		strictEqual(probe?.modelId, MODEL);
 		strictEqual(probe?.streamed, true);
-		strictEqual(out.targets[0]?.capabilities.tools, true);
+		strictEqual(out.connections[0]?.capabilities.tools, true);
 		strictEqual(server.requests.filter((request) => Array.isArray(request.tools)).length, 1);
 
 		const table = await runTargets(server.url, ["--probe", "--tools"]);
@@ -303,7 +303,7 @@ describe("targets --probe --tools", () => {
 		return { url, target, resident, releases };
 	}
 
-	type ToolProbeJson = { targets: Array<{ toolProbe?: ToolCallVerification }> };
+	type ToolProbeJson = { connections: Array<{ toolProbe?: ToolCallVerification }> };
 
 	it("releases a cold Ollama model the probe loaded before the command returns (#379)", async () => {
 		const ollama = await ollamaServer();
@@ -312,7 +312,7 @@ describe("targets --probe --tools", () => {
 			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.target),
 		) as ToolProbeJson;
 
-		strictEqual(out.targets[0]?.toolProbe?.status, "verified");
+		strictEqual(out.connections[0]?.toolProbe?.status, "verified");
 		deepStrictEqual(ollama.releases, [{ model: OLLAMA_MODEL, keep_alive: 0 }]);
 		strictEqual(ollama.resident.size, 0);
 	});
@@ -324,7 +324,7 @@ describe("targets --probe --tools", () => {
 			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.target),
 		) as ToolProbeJson;
 
-		strictEqual(out.targets[0]?.toolProbe?.status, "verified");
+		strictEqual(out.connections[0]?.toolProbe?.status, "verified");
 		deepStrictEqual(ollama.releases, []);
 		ok(ollama.resident.has(OLLAMA_MODEL));
 	});
@@ -337,7 +337,7 @@ describe("targets --probe --tools", () => {
 		const [passed, timedOut] = await Promise.all([
 			runTargets(slow.url, ["--probe", "--tools", "--json"], slow.target),
 			runTargets(bounded.url, ["--probe", "--tools", "--tools-timeout", "1", "--json"], bounded.target),
-		]).then((outputs) => outputs.map((output) => (JSON.parse(output) as ToolProbeJson).targets[0]?.toolProbe));
+		]).then((outputs) => outputs.map((output) => (JSON.parse(output) as ToolProbeJson).connections[0]?.toolProbe));
 
 		strictEqual(passed?.error, undefined);
 		strictEqual(passed?.status, "verified");

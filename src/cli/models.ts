@@ -16,7 +16,7 @@ import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { printError } from "./argv.js";
 
 export interface ModelRow {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	modelId: string | null;
 	label?: string;
@@ -140,7 +140,7 @@ function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: Provid
 		if (candidates.length === 0) {
 			const caps = resolveRowCapabilities(status, status.target.defaultModel ?? null, providers);
 			rows.push({
-				targetId: status.target.id,
+				connectionId: status.target.id,
 				runtimeId,
 				modelId: null,
 				source: status.discoveredModelsSource ?? "none",
@@ -154,7 +154,7 @@ function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: Provid
 			const caps = resolveRowCapabilities(status, modelId, providers);
 			const thinkingLevels = routeThinkingLevels(status, modelId, providers);
 			rows.push({
-				targetId: status.target.id,
+				connectionId: status.target.id,
 				runtimeId,
 				modelId,
 				...(candidate.label ? { label: candidate.label } : {}),
@@ -267,7 +267,7 @@ function modelTableLines(rows: ReadonlyArray<ModelRow>): string[] {
 			]
 		: ["connection", "runtime", "model", ...(includeLabel ? ["label"] : []), "source", "caps", "ctx", "max", "thinking"];
 	const cells = rows.map((row) => {
-		const base = [row.targetId, row.runtimeId, truncateModelId(row.modelId ?? "(no models)")];
+		const base = [row.connectionId, row.runtimeId, truncateModelId(row.modelId ?? "(no models)")];
 		if (includeLabel) base.push(row.label ?? "-");
 		base.push(row.source);
 		if (includeState) base.push(row.state ?? "-");
@@ -286,8 +286,8 @@ function modelTableLines(rows: ReadonlyArray<ModelRow>): string[] {
 			.join(COLUMN_GAP)
 			.trimEnd();
 	const notes = new Map<string, string>();
-	for (const row of rows) if (row.note && !notes.has(row.targetId)) notes.set(row.targetId, row.note);
-	const noteLines = [...notes].map(([targetId, note]) => `${targetId}: ${note}`);
+	for (const row of rows) if (row.note && !notes.has(row.connectionId)) notes.set(row.connectionId, row.note);
+	const noteLines = [...notes].map(([connectionId, note]) => `${connectionId}: ${note}`);
 	return [formatLine(headers), ...cells.map(formatLine), ...(noteLines.length > 0 ? ["", ...noteLines] : [])];
 }
 
@@ -303,7 +303,7 @@ function matchesSearch(row: ModelRow, search: string | undefined): boolean {
 	if (!search) return true;
 	const needle = search.toLowerCase();
 	return (
-		row.targetId.toLowerCase().includes(needle) ||
+		row.connectionId.toLowerCase().includes(needle) ||
 		row.runtimeId.toLowerCase().includes(needle) ||
 		(row.modelId ?? "").toLowerCase().includes(needle) ||
 		(row.state ?? "").toLowerCase().includes(needle)
