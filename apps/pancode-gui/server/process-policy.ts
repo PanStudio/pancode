@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcess, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import { access, mkdir, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -208,21 +209,24 @@ export function browserCommand(
 	);
 }
 
+/** True when the process is running inside an SSH session, where opening a local browser would fail or target the wrong machine. */
+export function isSshSession(env: NodeJS.ProcessEnv = process.env): boolean {
+	return Boolean(env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT);
+}
+
 /**
- * Whether a bare launch should open a browser without being asked. Only a person at an interactive
- * terminal with a desktop to open it on gets one: a pipe, a script, a test or an SSH session without
- * a forwarded display prints the link instead, and Windows prints it until its opener is accepted on a Windows desktop; --open still uses it.
+ * Whether a bare launch should open the desktop app or browser without being asked. Only a person at a
+ * local interactive terminal with a desktop gets one: a pipe, script, test or SSH session prints the link instead.
  */
 export function autoOpenBrowser(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 	interactive = process.stdout.isTTY === true,
 ) {
-	if (!interactive) return false;
-	if (platform === "darwin") return true;
+	if (!interactive || isSshSession(env)) return false;
+	if (platform === "darwin" || platform === "win32") return true;
 	if (platform !== "linux") return false;
-	// WSL opens the Windows browser through xdg-open or wslview even without a Linux display.
-	return !!(env.DISPLAY || env.WAYLAND_DISPLAY || env.WSL_DISTRO_NAME);
+	return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY || env.WSL_DISTRO_NAME || env.WSL_INTEROP);
 }
 
 /** Windows PowerShell as WSL interop reaches it; the shortcut and folder scripts below are the only users. */
@@ -241,22 +245,79 @@ export function isWsl(
 	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
 ) {
-	return platform === "linux" && !!env.WSL_DISTRO_NAME && exists(WINDOWS_POWERSHELL);
+	return platform === "linux" && Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP) && exists(WINDOWS_POWERSHELL);
+}
+
+/** Chromium derives an installed PWA app id by hashing its manifest id (`${origin}/`) twice with SHA-256. */
+export function chromiumPwaId(origin: string): string {
+	const first = createHash("sha256").update(`${origin}/`).digest();
+	const digest = createHash("sha256").update(first).digest();
+	let id = "";
+	for (let i = 0; i < 16; i += 1) {
+		const byte = digest[i] ?? 0;
+		id += String.fromCharCode(97 + (byte >> 4), 97 + (byte & 0x0f));
+	}
+	return id;
 }
 
 /**
- * From WSL the app opens as a standalone Chrome or Edge window on the Windows desktop, which is how an
- * installed web app presents itself. The URL stays one literal argument; nothing is interpreted by a shell.
+ * On native Windows and WSL, opens the app in a standalone Chrome or Edge window (preferring an installed
+ * PanCode PWA on native Windows). The URL stays one literal argument; nothing is interpreted by a shell.
  */
-function windowsAppCommand(
+export function windowsAppCommand(
 	url: string,
 	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
-) {
-	browserCommand(url, "linux", env);
-	if (!isWsl(env, "linux", exists)) return null;
+): { file: string; argv: string[]; cwd?: string } | null {
+	browserCommand(url, platform, env);
+	if (platform === "win32") {
+		const programFiles = env.ProgramFiles || "C:\\Program Files";
+		const programFilesX86 = env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+		const localAppData = env.LOCALAPPDATA;
+		const families = [
+			{
+				executables: [
+					win32.join(programFiles, "Google\\Chrome\\Application\\chrome.exe"),
+					win32.join(programFilesX86, "Google\\Chrome\\Application\\chrome.exe"),
+					...(localAppData ? [win32.join(localAppData, "Google\\Chrome\\Application\\chrome.exe")] : []),
+				],
+				userData: localAppData ? win32.join(localAppData, "Google\\Chrome\\User Data") : null,
+			},
+			{
+				executables: [
+					win32.join(programFilesX86, "Microsoft\\Edge\\Application\\msedge.exe"),
+					win32.join(programFiles, "Microsoft\\Edge\\Application\\msedge.exe"),
+					...(localAppData ? [win32.join(localAppData, "Microsoft\\Edge\\Application\\msedge.exe")] : []),
+				],
+				userData: localAppData ? win32.join(localAppData, "Microsoft\\Edge\\User Data") : null,
+			},
+		];
+		const parsed = new URL(url);
+		const pwaId = chromiumPwaId(parsed.origin);
+		let fallbackFile: string | null = null;
+		for (const family of families) {
+			const file = family.executables.find((candidate) => exists(candidate));
+			if (!file) continue;
+			fallbackFile ??= file;
+			if (family.userData) {
+				const pwaDir = win32.join(family.userData, "Default", "Web Applications", `_crx_${pwaId}`);
+				if (exists(win32.join(pwaDir, "PanCode.ico")) || exists(pwaDir))
+					return {
+						file,
+						argv: [
+							"--profile-directory=Default",
+							`--app-id=${pwaId}`,
+							`--app-launch-url-for-shortcuts-menu-item=${parsed.href}`,
+						],
+					};
+			}
+		}
+		return fallbackFile ? { file: fallbackFile, argv: [`--app=${parsed.href}`] } : null;
+	}
+	if (!isWsl(env, platform, exists)) return null;
 	const file = WINDOWS_APP_BROWSERS.find((candidate) => exists(candidate));
-	return file ? { file, argv: [`--app=${url}`] } : null;
+	return file ? { file, argv: [`--app=${url}`], cwd: "/mnt/c/Windows" } : null;
 }
 
 /** One short window-tool call: its exit code and stdout, bounded in time and size. Rejects when the tool is missing. */
@@ -316,9 +377,8 @@ export async function focusAppWindow(
 }
 
 /**
- * Opens the installed app. Under WSL that is a standalone Chrome or Edge window; everywhere else, and when
- * no such browser is installed, it is the ordinary opener. Only launcher entry points use it, so a foreground
- * server or a test that asks for a browser still goes through the system opener it was given.
+ * Opens the PanCode desktop app. On native Windows and WSL that is the installed PanCode PWA or a standalone
+ * Chrome or Edge app window; everywhere else, and when no such browser is installed, it uses the OS opener.
  *
  * Each launch delivers a fresh local link, so a window left on a retired port or token can reconnect.
  */
@@ -333,14 +393,20 @@ export async function openApp(
 		const managed = await openManagedWindowsApp(url, directory, reuse);
 		if (managed) return managed;
 	}
-	const app = windowsAppCommand(url, env);
+	const app = windowsAppCommand(url, env, process.platform);
 	if (!app) {
 		await openBrowser(url, env);
 		return "opened";
 	}
 	// A title cannot prove that a window has the current origin or token. Always deliver the launch link.
 	// A first launch keeps this process alive for the browser's whole life, so it is released, not awaited.
-	const child = spawn(app.file, app.argv, { cwd: "/mnt/c/Windows", env, shell: false, detached: true, stdio: "ignore" });
+	const child = spawn(app.file, app.argv, {
+		...(app.cwd ? { cwd: app.cwd } : {}),
+		env,
+		shell: false,
+		detached: true,
+		stdio: "ignore",
+	});
 	await new Promise<void>((resolve, reject) => {
 		child.once("error", reject);
 		child.once("spawn", resolve);

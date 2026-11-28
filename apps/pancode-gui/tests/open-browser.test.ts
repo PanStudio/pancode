@@ -180,6 +180,11 @@ test("--open uses the actual bound URL with its own launch ticket; a removed --t
 	const s = await serverProcess(t, ["--open", "--path", "/docs/architecture/safety-model.md", "--idle-exit", "1500"], {
 		PATH: join(dir, "bin"),
 		OPENER_LOG: log,
+		SSH_CONNECTION: "",
+		SSH_TTY: "",
+		SSH_CLIENT: "",
+		WSL_DISTRO_NAME: "",
+		WSL_INTEROP: "",
 	});
 	assert.equal(await s.exited, 0);
 	// The opener's argv carries its own single-use launch ticket, never the one the printed link spends.

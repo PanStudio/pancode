@@ -285,7 +285,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 														</span>
 													))}
 												</span>{" "}
-												<small>Recorded state: {row.state}</small>
+												<small>Recorded state: {row.state ?? "—"}</small>
 												<br />
 												Context: {reportedCount(row.context)} · Output: {reportedCount(row.maxOutputTokens)}
 											</dd>
