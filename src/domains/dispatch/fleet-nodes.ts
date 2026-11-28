@@ -101,7 +101,7 @@ async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflight
 			.map((profile) => profile.connection),
 	);
 	if (settings.fleet.defaultNode === nodeId) pinned.add(settings.fleet.default.connection);
-	const targets: FleetPreflightConnection[] = [];
+	const connections: FleetPreflightConnection[] = [];
 	for (const connection of settings.connections) {
 		const runtime = registry.get(connection.runtime);
 		const credentialed = pinned.has(connection.id);
@@ -121,7 +121,7 @@ async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflight
 				: family === "openai-completions" || family === "openai-responses"
 					? "openai"
 					: undefined;
-		targets.push({
+		connections.push({
 			id: connection.id,
 			runtimeId: connection.runtime,
 			headers,
@@ -130,7 +130,7 @@ async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflight
 			...(listing !== undefined ? { listing } : {}),
 		});
 	}
-	return targets;
+	return connections;
 }
 
 export async function testFleetNode(
@@ -141,7 +141,7 @@ export async function testFleetNode(
 	const node = fleetNode(id);
 	const result = await runFleetNodePreflight(node, resolve(projectRoot), {
 		...options,
-		targets: options.targets ?? (await fleetPreflightConnections(id)),
+		connections: options.connections ?? (await fleetPreflightConnections(id)),
 	});
 	if (result.ok && options.verifyProject !== false) {
 		result.project = await verifyFleetProject(
