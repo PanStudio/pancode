@@ -56,14 +56,7 @@ import { ACP_MAX_JOBS } from "../../contracts/runtime.js";
 import type { SetConfigOption } from "../../contracts/session-config.js";
 import { applySessionDelta, boundedText, emptySession } from "../../contracts/session-projection.js";
 import { BudgetBlock, MemoryCapture } from "../../contracts/session-telemetry.js";
-import {
-	Provenance,
-	type SessionDelta,
-	type SessionSnapshot,
-	type Turn,
-	TurnDetails,
-	Usage,
-} from "../../contracts/sessions.js";
+import { Provenance, type SessionDelta, type SessionSnapshot, TurnDetails, Usage } from "../../contracts/sessions.js";
 import {
 	CommandCatalog,
 	type CommandRequest,
@@ -173,6 +166,16 @@ import { Permissions, type PermissionTimers } from "./permissions.js";
 import { projectConfigOptions } from "./session-config.js";
 import { projectSessionOverview, SessionWorkers } from "./session-overview.js";
 import {
+	admit,
+	begin,
+	failTurn,
+	finish,
+	finishReplay,
+	hasQueue,
+	runningTurns,
+	turnFailure,
+} from "./supervisor/turn-slots.js";
+import {
 	projectTelemetryValue,
 	sessionInfoTitle,
 	sessionResultTelemetry,
@@ -212,11 +215,11 @@ function boundedTurnCapacity(value: unknown) {
 export class Supervisor {
 	readonly children: ChildrenFile;
 	private readonly snapshots = new Map<string, SessionSnapshot>();
-	private readonly entries = new Map<string, Entry>();
+	readonly entries = new Map<string, Entry>();
 	private readonly reapers = new Set<Promise<void>>();
 	private starting = 0;
 	/** Entries whose turn waits for a slot, oldest first. */
-	private readonly waiting: Entry[] = [];
+	readonly waiting: Entry[] = [];
 	/** Resumes in flight, so two windows showing one parked task start one child. */
 	private readonly waking = new Map<string, Promise<void>>();
 	/** Parked session ids, oldest first. */
@@ -239,7 +242,7 @@ export class Supervisor {
 	/** A raised limit sends waiting turns at once; a lowered one lets running turns finish and holds new ones. */
 	setTurnCapacity(value: number) {
 		this.capacity = boundedTurnCapacity(value);
-		this.admit();
+		admit(this);
 	}
 	constructor(
 		private readonly workspaces: WorkspaceService,
@@ -297,13 +300,6 @@ export class Supervisor {
 			!this.configuring.has(entry.id) &&
 			this.snapshots.get(entry.id)?.state === "open"
 		);
-	}
-	/** Turns whose request is with an agent now. A replayed turn and a queued one hold no slot. */
-	private get runningTurns() {
-		let count = 0;
-		for (const entry of this.entries.values())
-			if (entry.turnId !== null && entry.replay === null && !entry.queued) count++;
-		return count;
 	}
 	/** The live projection, never handed outside this class: callers that only read a field must not pay for a clone. */
 	private snapshot(id: string) {
@@ -363,14 +359,14 @@ export class Supervisor {
 	get restartSafe() {
 		return !this.busy && [...this.entries.values()].every((entry) => this.resting(entry));
 	}
-	private publish(event: SessionDelta) {
+	publish(event: SessionDelta) {
 		const current = this.snapshots.get(event.payload.resource);
 		if (!current) return;
 		if (event.payload.revision > this.floor) this.floor = event.payload.revision;
 		this.snapshots.set(current.id, applySessionDelta(current, event));
 		this.hub.publish(event);
 	}
-	private revision(id: string) {
+	revision(id: string) {
 		return this.snapshot(id).revision + 1;
 	}
 	private state(id: string, state: SessionSnapshot["state"], recoveredOrphan = false) {
@@ -706,7 +702,7 @@ export class Supervisor {
 			await entry.client.initialize();
 			const boundId = await entry.client.open(workspace.path, existingId, !resume);
 			delete entry.resuming;
-			if (entry.replay !== null && entry.turnId) this.finishReplay(entry);
+			if (entry.replay !== null && entry.turnId) finishReplay(this, entry);
 			if (resume) await this.restoreChoices(entry, boundId);
 			if (boundId !== id) {
 				if (this.entries.has(boundId))
@@ -742,7 +738,7 @@ export class Supervisor {
 			}
 			entry.activeAt = performance.now();
 			this.state(boundId, "open");
-			if (this.hasQueue(entry)) await this.queue(boundId).catch(() => {});
+			if (hasQueue(entry)) await this.queue(boundId).catch(() => {});
 			else entry.queueEmpty = true;
 			if (entry.client.capabilities.context?.status === ACP_CONTEXT_STATUS_METHOD) await this.contextStatus(boundId);
 			await this.seedJobs(boundId);
@@ -778,17 +774,17 @@ export class Supervisor {
 		entry.replay = null;
 		entry.activeAt = performance.now();
 		// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
-		const queued = this.runningTurns >= this.turnCapacity;
-		const turnId = this.begin(entry, text, "live", randomUUID(), images.length, files.length, queued);
+		const queued = runningTurns(this) >= this.turnCapacity;
+		const turnId = begin(this, entry, text, "live", randomUUID(), images.length, files.length, queued);
 		const run = () =>
 			entry.client
 				.prompt(id, text, images, files)
 				.then((result) => {
 					if (entry.turnId === turnId)
-						this.finish(entry, result.stopReason, result.usage, null, new Date().toISOString(), result.details);
+						finish(this, entry, result.stopReason, result.usage, null, new Date().toISOString(), result.details);
 				})
 				.catch((error) => {
-					if (entry.turnId === turnId) this.failTurn(entry, this.turnFailure(entry, error));
+					if (entry.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
 				});
 		if (queued)
 			entry.prompt = new Promise<void>((resolve) => {
@@ -797,99 +793,6 @@ export class Supervisor {
 			});
 		else entry.prompt = run();
 		return { turnId };
-	}
-	/** Send queued turns to their agents, oldest first, while slots are free. */
-	private admit() {
-		while (this.waiting.length > 0 && this.runningTurns < this.turnCapacity) {
-			const entry = this.waiting.shift();
-			const queued = entry?.queued;
-			if (!entry || !queued || entry.turnId === null) continue;
-			delete entry.queued;
-			this.publish({
-				type: "turn.admitted",
-				payload: {
-					resource: entry.id,
-					revision: this.revision(entry.id),
-					turnId: entry.turnId,
-					startedAt: new Date().toISOString(),
-				},
-			});
-			queued.admit();
-		}
-	}
-	private begin(
-		entry: Entry,
-		prompt: string,
-		origin: "live" | "replay",
-		id: string = randomUUID(),
-		images = 0,
-		files = 0,
-		queued = false,
-		/** A replayed turn's start as its ledger recorded it; never the current clock. */
-		recordedAt: string | null = null,
-	) {
-		const turn: Turn = {
-			id,
-			prompt,
-			origin,
-			status: "running",
-			startedAt: origin === "live" ? (queued ? null : new Date().toISOString()) : recordedAt,
-			finishedAt: null,
-			stopReason: null,
-			usage: null,
-			problem: null,
-			...(images > 0 ? { images } : {}),
-			...(files > 0 ? { files } : {}),
-			...(queued ? { queued: true as const } : {}),
-		};
-		entry.turnId = id;
-		entry.droppedFrames = 0;
-		if (origin === "live" && this.hasQueue(entry)) {
-			entry.queueEmpty = null;
-			entry.queueVersion++;
-		}
-		this.publish({ type: "turn.started", payload: { resource: entry.id, revision: this.revision(entry.id), turn } });
-		return id;
-	}
-	private finish(
-		entry: Entry,
-		stopReason: string,
-		usage: Turn["usage"],
-		problem: Turn["problem"],
-		finishedAt: string | null,
-		details?: Turn["details"],
-	) {
-		if (!entry.turnId) return;
-		entry.permissions?.cancel();
-		entry.interviews?.cancel();
-		entry.elicitations?.cancel();
-		this.publish({
-			type: "turn.finished",
-			payload: {
-				resource: entry.id,
-				revision: this.revision(entry.id),
-				turnId: entry.turnId,
-				stopReason,
-				usage,
-				problem,
-				finishedAt,
-				...(details ? { details } : {}),
-			},
-		});
-		entry.turnId = null;
-		delete entry.scheduled;
-		delete entry.stopUnconfirmedAt;
-		entry.activeAt = performance.now();
-		const queued = entry.queued;
-		if (queued) {
-			delete entry.queued;
-			const index = this.waiting.indexOf(entry);
-			if (index >= 0) this.waiting.splice(index, 1);
-			queued.drop();
-		}
-		if (entry.bound && !entry.closing && this.hasQueue(entry)) void this.queue(entry.id).catch(() => {});
-		// Whatever ended this turn freed its slot.
-		this.admit();
 	}
 	/**
 	 * A scheduled main turn streams `session/update` frames with no `session/prompt` around them. The
@@ -901,9 +804,9 @@ export class Supervisor {
 		if (job.turn && entry.turnId === null && entry.scheduled === undefined && entry.replay === null) {
 			entry.scheduled = job.jobId;
 			entry.activeAt = performance.now();
-			this.begin(entry, scheduledTurnPrompt(job), "live");
+			begin(this, entry, scheduledTurnPrompt(job), "live");
 		} else if (!job.turn && entry.scheduled === job.jobId) {
-			this.finish(entry, "end_turn", null, null, new Date().toISOString());
+			finish(this, entry, "end_turn", null, null, new Date().toISOString());
 		}
 		const held = this.snapshots.get(entry.id)?.jobs?.find((row) => row.jobId === job.jobId);
 		const now = performance.now();
@@ -964,25 +867,6 @@ export class Supervisor {
 				) === true
 		);
 	}
-	private finishReplay(entry: Entry) {
-		const reason = entry.replayStopReason ?? "end_turn";
-		const problem =
-			reason === "error" ? new AppProblem("upstream_acp", "The recorded turn ended with an error.").problem : null;
-		this.finish(entry, reason, entry.replayUsage ?? null, problem, entry.replayFinishedAt ?? null, entry.replayDetails);
-		delete entry.replayStopReason;
-		delete entry.replayFinishedAt;
-		delete entry.replayDetails;
-		delete entry.replayUsage;
-	}
-	private failTurn(entry: Entry, problem: AppProblem) {
-		this.finish(entry, "failed", null, problem.problem, new Date().toISOString());
-	}
-	/** A prompt that failed because the child ended on its own says so, rather than repeating the transport's words. */
-	private turnFailure(entry: Entry, error: unknown) {
-		return entry.client.transport.closed && !entry.closing
-			? new AppProblem("upstream_acp", ENGINE_ENDED)
-			: acpProblem(error);
-	}
 	/**
 	 * A frame this app cannot read is skipped and the session, its turn and its child go on. The task
 	 * hears once per fault class; a turn that keeps sending them is failed, never the child.
@@ -998,7 +882,7 @@ export class Supervisor {
 		if (entry.turnId === null) return;
 		entry.droppedFrames = (entry.droppedFrames ?? 0) + 1;
 		if (entry.droppedFrames > DROPPED_FRAMES_PER_TURN)
-			this.failTurn(entry, new AppProblem("upstream_acp", "Too many unreadable updates from PanCode in one turn."));
+			failTurn(this, entry, new AppProblem("upstream_acp", "Too many unreadable updates from PanCode in one turn."));
 	}
 	/** Keeps the task's newest 32 distinct notice texts. */
 	private notice(entry: Entry, value: string) {
@@ -1086,7 +970,7 @@ export class Supervisor {
 		const replayMeta = record(meta[ACP_REPLAY_META_KEY]);
 		const replay = replayMeta.turn;
 		if (typeof replay === "number" && Number.isInteger(replay) && replay > 0 && replay !== entry.replay) {
-			if (entry.turnId) this.finishReplay(entry);
+			if (entry.turnId) finishReplay(this, entry);
 			entry.replay = replay;
 			entry.replayStopReason =
 				typeof replayMeta.stopReason === "string" &&
@@ -1096,7 +980,7 @@ export class Supervisor {
 			const startedAt = recordedInstant(replayMeta.startedAt);
 			const finishedAt = startedAt === null ? null : recordedInstant(replayMeta.finishedAt);
 			if (finishedAt !== null) entry.replayFinishedAt = finishedAt;
-			this.begin(entry, "", "replay", `replay-${replay}`, 0, 0, false, startedAt);
+			begin(this, entry, "", "replay", `replay-${replay}`, 0, 0, false, startedAt);
 		}
 		if (entry.replay !== null && meta[ACP_TURN_META_KEY] !== undefined) {
 			const details = Value.Clean(TurnDetails, { ...record(meta[ACP_TURN_META_KEY]) });
@@ -1246,10 +1130,10 @@ export class Supervisor {
 			);
 		}
 		// A queued turn never reached the agent, so there is nothing to cancel there.
-		if (entry.queued) this.finish(entry, "cancelled", null, null, new Date().toISOString());
+		if (entry.queued) finish(this, entry, "cancelled", null, null, new Date().toISOString());
 		else if (entry.stopUnconfirmedAt !== undefined) {
 			// The operator asked twice and the agent confirmed neither. The child goes, the saved session stays.
-			this.failTurn(entry, new AppProblem("upstream_acp", STOP_FORCED));
+			failTurn(this, entry, new AppProblem("upstream_acp", STOP_FORCED));
 			entry.parking = true;
 			await this.retire(entry);
 		} else await this.cancelEntry(entry);
@@ -1355,9 +1239,6 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		return entry;
 	}
-	private hasQueue(entry: Entry) {
-		return entry.client.capabilities.steering?.main === true || entry.client.capabilities.queue !== undefined;
-	}
 	async steer(id: string, body: Static<typeof SteerRequest>) {
 		const entry = this.steering(id);
 		const previous = entry.queueEmpty;
@@ -1413,7 +1294,7 @@ export class Supervisor {
 		const excludeFromContext = body.excludeFromContext === true;
 		entry.replay = null;
 		entry.activeAt = performance.now();
-		const turnId = this.begin(entry, `${excludeFromContext ? "!!" : "!"}${command}`, "live");
+		const turnId = begin(this, entry, `${excludeFromContext ? "!!" : "!"}${command}`, "live");
 		entry.prompt = entry.client
 			.request<unknown>(
 				shell.run,
@@ -1449,10 +1330,10 @@ export class Supervisor {
 							},
 						},
 					});
-				this.finish(entry, outcome.cancelled ? "cancelled" : "end_turn", null, null, new Date().toISOString());
+				finish(this, entry, outcome.cancelled ? "cancelled" : "end_turn", null, null, new Date().toISOString());
 			})
 			.catch((error) => {
-				if (entry.turnId === turnId) this.failTurn(entry, this.turnFailure(entry, error));
+				if (entry.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
 			});
 		return { turnId };
 	}
@@ -1550,7 +1431,7 @@ export class Supervisor {
 			);
 			if (result.leafId !== turnId) throw new AppProblem("upstream_acp", "PanCode moved to a different turn.");
 			if (entry.rebase?.mode === "switch" && !entry.rebase.reset) this.resetTimeline(entry);
-			if (entry.replay !== null && entry.turnId) this.finishReplay(entry);
+			if (entry.replay !== null && entry.turnId) finishReplay(this, entry);
 			return { leafId: turnId, replayedTurns: this.snapshot(id).turns.length };
 		} finally {
 			delete entry.rebase;
@@ -1571,7 +1452,7 @@ export class Supervisor {
 			type: "session.telemetry",
 			payload: { resource: nextId, revision: this.revision(nextId), telemetry: entry.client.telemetry },
 		});
-		if (entry.replay !== null && entry.turnId) this.finishReplay(entry);
+		if (entry.replay !== null && entry.turnId) finishReplay(this, entry);
 		await this.children.bind(entry.row, nextId);
 		const options = projectConfigOptions(result.configOptions);
 		if (options !== undefined) {
@@ -2126,7 +2007,8 @@ export class Supervisor {
 		} catch {
 			await entry.client.transport.forceTerminate();
 		}
-		this.failTurn(
+		failTurn(
+			this,
 			entry,
 			new AppProblem("upstream_acp", entry.crashed ? ENGINE_ENDED : "ACP session closed during its turn."),
 		);
