@@ -76,7 +76,7 @@ function readyRouteObserver(): RouteObserver {
  * worker ran on. `windows` sets each target's context window.
  */
 async function retryFleet(
-	targetIds: ReadonlyArray<string>,
+	connectionIds: ReadonlyArray<string>,
 	failing: ReadonlySet<string>,
 	vision: ReadonlySet<string>,
 	options: {
@@ -96,7 +96,7 @@ async function retryFleet(
 ) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.safety.sandbox = "off";
-	settings.connections = targetIds.map((id) => ({
+	settings.connections = connectionIds.map((id) => ({
 		id,
 		runtime: "openai",
 		defaultModel: "gpt-4o",
@@ -120,9 +120,9 @@ async function retryFleet(
 				remoteVersion: null,
 				detail: null,
 				checks: { reachable: true, pancodePresent: true, versionMatch: true, pathParity: true, stateDirWritable: true },
-				targets: targetIds.map((targetId) => ({
+				targets: connectionIds.map((connectionId) => ({
 					nodeId: "local",
-					targetId,
+					connectionId,
 					reachable: "true" as const,
 					runtimeCompatible: "true" as const,
 					modelAvailable: "true" as const,

@@ -32,7 +32,7 @@ function boardRow(snapshot: WorkerProgressSnapshot): DispatchBoardRow {
 		requestOrigin: "user",
 		runtimeKind: "http",
 		runtimeId: "llamacpp",
-		targetId: "mini",
+		connectionId: "mini",
 		wireModelId: "ornith1.5-35b-moe-q4km",
 		status: "running",
 		elapsedMs: 20_000,

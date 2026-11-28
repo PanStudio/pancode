@@ -283,7 +283,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			task: run.task,
 			...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 			...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-			targetId: run.targetId,
+			connectionId: run.connectionId,
 			wireModelId: run.wireModelId,
 			runtimeId: run.runtimeId,
 			runtimeKind: run.runtimeKind,

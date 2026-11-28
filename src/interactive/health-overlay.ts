@@ -423,7 +423,7 @@ export function healthLines(data: HealthData, width: number, tier: OutputStyle =
 	if (provenance && breakers.length === 0) lines.push(...missing("No model route is paused or counting failures."));
 	for (const route of breakers)
 		lines.push(
-			`${statusChip(theme, route.state === "closed" ? "ok" : "warning")} ${theme.fg("footerIdentity", route.targetId)} ${theme.fg(route.state === "closed" ? "counter" : "warning", routeBreakerPhrase(route))}`,
+			`${statusChip(theme, route.state === "closed" ? "ok" : "warning")} ${theme.fg("footerIdentity", route.connectionId)} ${theme.fg(route.state === "closed" ? "counter" : "warning", routeBreakerPhrase(route))}`,
 		);
 
 	const systemOneStatus = everyRow ? (data.systemOneStatus ?? []) : [];

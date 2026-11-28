@@ -41,7 +41,7 @@ function fixture(
 	const model = llamacpp.synthesizeModel(target, "fixture", null);
 	if (budget.contextWindow !== undefined) model.contextWindow = budget.contextWindow;
 	const { agent } = createEngineAgent({ initialState: { model, thinkingLevel: "off" } });
-	const runtime = { agent, targetId: target.id, runtimeId: target.runtime, wireModelId: model.id } as AgentRuntime;
+	const runtime = { agent, connectionId: target.id, runtimeId: target.runtime, wireModelId: model.id } as AgentRuntime;
 	const rounds: Array<{ input: PrewarmRoundInput; finish: (value: PrewarmRoundResult) => void }> = [];
 	let started!: () => void;
 	const roundStarted = new Promise<void>((resolve) => {

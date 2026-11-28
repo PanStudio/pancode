@@ -136,8 +136,8 @@ export function endpointLabel(endpointKey: string): string {
 export function maxConcurrentRequestsRemedy(endpointKey: string, urlRemedy: string): string {
 	const router = routerEndpointKey(endpointKey);
 	if (!router.startsWith(COPILOT_SDK_KEY_PREFIX)) return urlRemedy;
-	const targetId = decodeURIComponent(router.slice(COPILOT_SDK_KEY_PREFIX.length));
-	return `set maxConcurrentRequests on connection '${targetId}' above its default of ${COPILOT_SDK_DEFAULT_CONCURRENCY}`;
+	const connectionId = decodeURIComponent(router.slice(COPILOT_SDK_KEY_PREFIX.length));
+	return `set maxConcurrentRequests on connection '${connectionId}' above its default of ${COPILOT_SDK_DEFAULT_CONCURRENCY}`;
 }
 
 function positiveInteger(value: unknown): number | undefined {

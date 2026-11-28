@@ -49,18 +49,18 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "targe
 	});
 	const tracking = useOperationRequest(client, "targets", (request) => {
 		const [scoped, user] = CONNECTION_ACTION_ROUTES[request.action as ConnectionAction];
-		const targetId = request.resourceId;
+		const connectionId = request.resourceId;
 		return request.workspaceId
 			? client.call(
 					scoped,
-					{ ...emptyInput, params: { id: request.workspaceId, connectionId: targetId } },
+					{ ...emptyInput, params: { id: request.workspaceId, connectionId: connectionId } },
 					request.key,
 					undefined,
 					request.epoch ?? undefined,
 				)
 			: client.call(
 					user,
-					{ ...emptyInput, params: { connectionId: targetId } },
+					{ ...emptyInput, params: { connectionId: connectionId } },
 					request.key,
 					undefined,
 					request.epoch ?? undefined,
@@ -170,7 +170,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "targe
 										<PanelEmpty>{emptyState.emptyStore("model", "for this connection")}</PanelEmpty>
 									)}
 								</details>
-								<ConnectionSetup targetId={target.id} />
+								<ConnectionSetup connectionId={target.id} />
 								<div className="actions connection-card__actions">
 									<button
 										type="button"

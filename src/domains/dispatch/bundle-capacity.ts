@@ -113,9 +113,9 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		}
 	}
 
-	function endpointCapacityForConnection(targetId: string): EndpointCapacity | null {
-		const status = providers.list().find((entry) => entry.target.id === targetId);
-		const target = status?.target ?? providers.getConnection(targetId);
+	function endpointCapacityForConnection(connectionId: string): EndpointCapacity | null {
+		const status = providers.list().find((entry) => entry.target.id === connectionId);
+		const target = status?.target ?? providers.getConnection(connectionId);
 		if (target === null || target === undefined) return null;
 		const endpoint =
 			status === undefined

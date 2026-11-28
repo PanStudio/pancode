@@ -588,7 +588,7 @@ export async function runConnectionSetupInteractive(
 		printError("connection id is required");
 		return 2;
 	}
-	const targetId = idInput;
+	const connectionId = idInput;
 
 	let url: string | undefined = existing?.url;
 	if (runtime.requiredUrl) {
@@ -631,11 +631,11 @@ export async function runConnectionSetupInteractive(
 		}
 		if (runtime.id === "lmstudio") {
 			const greeting = await greetLmStudio(
-				{ id: targetId, runtime: runtime.id, url },
+				{ id: connectionId, runtime: runtime.id, url },
 				{ credentialsPresent: new Set(), httpTimeoutMs: 750 },
 			);
 			if (!greeting.ok) {
-				printError(`refusing to save LM Studio connection '${targetId}': ${url} did not return the LM Studio greeting`);
+				printError(`refusing to save LM Studio connection '${connectionId}': ${url} did not return the LM Studio greeting`);
 				return 2;
 			}
 		}
@@ -655,7 +655,7 @@ export async function runConnectionSetupInteractive(
 		// needs no key at all defaults to skip instead: a local llama.cpp server
 		// wants no credential, and offering `env` sent the user to an unexplained
 		// `Env var name:` with nothing correct to type into it.
-		const needsCredential = connectionRequiresAuth({ id: targetId, runtime: runtime.id }, runtime);
+		const needsCredential = connectionRequiresAuth({ id: connectionId, runtime: runtime.id }, runtime);
 		const defaultSource =
 			existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key"
 				? "keep"
@@ -677,7 +677,7 @@ export async function runConnectionSetupInteractive(
 			);
 			if (literal !== null && literal.length > 0) {
 				apiKeyLiteral = literal;
-				apiKeyRef = connectionApiKeyRef(targetId, settings.connections);
+				apiKeyRef = connectionApiKeyRef(connectionId, settings.connections);
 			}
 		} else if (normalized === "env") {
 			const envDefault = defaults.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar ?? runtime.credentialsEnvVar ?? "";
@@ -707,7 +707,7 @@ export async function runConnectionSetupInteractive(
 
 	let model: string | undefined = defaults.model;
 	let inventory: WireModelInventory = { models: [], source: "none" };
-	const tentative = buildDescriptor(runtime, targetId, {
+	const tentative = buildDescriptor(runtime, connectionId, {
 		...(url !== undefined ? { url } : {}),
 		...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
 		...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
@@ -800,7 +800,7 @@ export async function runConnectionSetupInteractive(
 	const modelRouterDefault = defaults.modelRouter || existing?.modelRouter === true;
 	const modelRouterAnswer = modelRouterDefault ? true : await askYesNo(rl, "Mark as model router?", false);
 
-	const configured = buildDescriptor(runtime, targetId, {
+	const configured = buildDescriptor(runtime, connectionId, {
 		...(url !== undefined ? { url } : {}),
 		...(model !== undefined ? { model } : {}),
 		...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
@@ -872,7 +872,7 @@ export async function runConnectionSetupInteractive(
 				rl,
 				"Orchestrator model",
 				wireModels,
-				settings.chat.connection === targetId ? (settings.chat.model ?? model) : model,
+				settings.chat.connection === connectionId ? (settings.chat.model ?? model) : model,
 			)))
 		: undefined;
 	if (orchestratorModel === null) return 0;
@@ -882,7 +882,7 @@ export async function runConnectionSetupInteractive(
 				rl,
 				"Fleet model",
 				wireModels,
-				settings.fleet.default.connection === targetId ? (settings.fleet.default.model ?? model) : model,
+				settings.fleet.default.connection === connectionId ? (settings.fleet.default.model ?? model) : model,
 			)))
 		: undefined;
 	if (workerModel === null) return 0;
@@ -892,7 +892,7 @@ export async function runConnectionSetupInteractive(
 				rl,
 				"Background memory model",
 				wireModels,
-				settings.context.memory.connection === targetId ? (settings.context.memory.model ?? model) : model,
+				settings.context.memory.connection === connectionId ? (settings.context.memory.model ?? model) : model,
 			)))
 		: undefined;
 	if (backgroundModel === null) return 0;
@@ -918,7 +918,7 @@ export async function runConnectionSetupInteractive(
 	updateSettings(applyWizardChoice);
 
 	printSummary(settings, descriptor, probe);
-	printOk(`connection ${targetId} saved`);
+	printOk(`connection ${connectionId} saved`);
 	await runInteropReview({ rl });
 	return 0;
 }

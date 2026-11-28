@@ -79,7 +79,7 @@ describe("external-agent settings reach the session prompt cache", { concurrency
 				emitNotice: () => {},
 			});
 			const runtime = {
-				targetId: "local",
+				connectionId: "local",
 				runtimeId: "llama.cpp",
 				wireModelId: "model",
 				runtimeResolution: {

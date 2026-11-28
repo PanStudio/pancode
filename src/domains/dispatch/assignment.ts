@@ -96,7 +96,7 @@ export function applyActiveRouteSelection(req: DispatchRequest, decision: RouteD
 	}
 	const envelope = [decision.selected, ...decision.approvedFallbacks].map((candidate) => ({
 		agentId: candidate.agentId,
-		target: candidate.targetId,
+		target: candidate.connectionId,
 		model: candidate.modelId,
 		node: candidate.nodeId,
 	}));
@@ -104,7 +104,7 @@ export function applyActiveRouteSelection(req: DispatchRequest, decision: RouteD
 		...req,
 		agentId: decision.selected.agentId,
 		executionRole: decision.selected.executionRole,
-		target: decision.selected.targetId,
+		target: decision.selected.connectionId,
 		model: decision.selected.modelId,
 		workerRuntime: decision.selected.runtimeId,
 		node: decision.selected.nodeId,

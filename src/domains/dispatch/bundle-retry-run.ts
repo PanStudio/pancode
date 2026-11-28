@@ -37,7 +37,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 
 	function approvedRetryCandidates(run: ActiveRun, decision: RetryDecision): DispatchFailoverCandidate[] {
 		return recovery.selectApprovedRecoveryCandidates({
-			current: { agentId: run.agentId, target: run.targetId, model: run.wireModelId, node: run.node?.id ?? "local" },
+			current: { agentId: run.agentId, target: run.connectionId, model: run.wireModelId, node: run.node?.id ?? "local" },
 			allowed: run.req.allowedCandidates ?? [],
 			approval: run.req.routeApproval ?? null,
 			decision,
@@ -82,7 +82,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			requestOrigin: "internal",
 			// Policy reads the stamp above; the board still names who asked for the work.
 			rootRequestOrigin: run.req.rootRequestOrigin ?? requestOriginFor(run.req),
-			routeMove: { fromTargetId: run.targetId, fromModelId: run.wireModelId, reason: moveReason },
+			routeMove: { fromConnectionId: run.connectionId, fromModelId: run.wireModelId, reason: moveReason },
 			// A retry starts with no grants and runs no wider than this attempt.
 			...(run.permit !== undefined ? { inheritedPermitAllowance: { ...run.permit.allowance } } : {}),
 			lineage: {
@@ -188,7 +188,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				// Exact mode freezes the effective first-attempt tuple.
 				if (rt.retry.failoverModeFor(run.req) === "none") {
 					retryReq.agentId = run.agentId;
-					retryReq.target = run.targetId;
+					retryReq.target = run.connectionId;
 					retryReq.model = run.wireModelId;
 					retryReq.node = run.node?.id ?? "local";
 				}
@@ -265,7 +265,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				task: run.task,
 				...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 				...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-				targetId: run.targetId,
+				connectionId: run.connectionId,
 				wireModelId: run.wireModelId,
 				runtimeId: run.runtimeId,
 				runtimeKind: run.runtimeKind,
@@ -298,7 +298,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				agentId: run.agentId,
 				task: run.task,
 				...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-				targetId: run.targetId,
+				connectionId: run.connectionId,
 				wireModelId: run.wireModelId,
 				runtimeId: run.runtimeId,
 				runtimeKind: run.runtimeKind,
@@ -344,7 +344,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				)
 					throw error;
 				// A route on the failed target is another model, so the words name the model too.
-				const words = routeRefusalWords(target === run.targetId ? `${target}/${model}` : target, error);
+				const words = routeRefusalWords(target === run.connectionId ? `${target}/${model}` : target, error);
 				refused.push({ target, model, words });
 				context.bus.emit("run.progressed", {
 					runId: run.lineage.rootRunId,
@@ -352,13 +352,13 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					task: run.task,
 					...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 					...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-					targetId: run.targetId,
+					connectionId: run.connectionId,
 					wireModelId: run.wireModelId,
 					runtimeId: run.runtimeId,
 					runtimeKind: run.runtimeKind,
 					event: {
 						type: "route_refused",
-						targetId: target,
+						connectionId: target,
 						modelId: model,
 						reason: error instanceof Error ? error.message : String(error),
 					},
@@ -372,9 +372,9 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				if (next.node !== undefined) retryReq.node = next.node;
 				retryReq.runIdHint = newRunId();
 				retryReq.routeMove = {
-					fromTargetId: run.targetId,
+					fromConnectionId: run.connectionId,
 					fromModelId: run.wireModelId,
-					reason: `${moveReason}; ${skipped}, so ${next.target === run.targetId ? `${next.target}/${next.model}` : next.target} took the retry`,
+					reason: `${moveReason}; ${skipped}, so ${next.target === run.connectionId ? `${next.target}/${next.model}` : next.target} took the retry`,
 				};
 			}
 		}

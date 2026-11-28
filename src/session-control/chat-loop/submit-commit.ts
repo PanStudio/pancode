@@ -30,7 +30,7 @@ export interface SubmitCommitInput {
 	interrupted: boolean;
 	previousRunSnapshot: ChatLoopRunSnapshot | null;
 	previousThinkingLevel: string | undefined;
-	previousModel: { targetId: string; modelId: string } | undefined;
+	previousModel: { connectionId: string; modelId: string } | undefined;
 	reservedUserTurnId: string;
 	operatorText: string;
 	referencedPaths: readonly string[];
@@ -175,7 +175,7 @@ export async function commitSubmittedTurn(
 	// A request on another target or wire model shares no cached prefix with the previous call's (#434).
 	if (
 		previousModel !== undefined &&
-		(previousModel.targetId !== agentRuntime.targetId || previousModel.modelId !== agentRuntime.wireModelId)
+		(previousModel.connectionId !== agentRuntime.connectionId || previousModel.modelId !== agentRuntime.wireModelId)
 	) {
 		context.noteColdReason("model_changed");
 	}
@@ -184,7 +184,7 @@ export async function commitSubmittedTurn(
 	context.persistContextSnapshot(turnSnapshot);
 	const promptHash = compiledPrompt?.systemPromptHash ?? null;
 	state.lastRunSnapshot = {
-		targetId: agentRuntime.targetId,
+		connectionId: agentRuntime.connectionId,
 		targetUrl: agentRuntime.runtimeResolution.target.url ?? null,
 		runtimeId: agentRuntime.runtimeId,
 		runtimeKind: agentRuntime.runtimeResolution.runtimeKind,

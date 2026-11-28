@@ -191,9 +191,9 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 				list: () => [],
 				knowledgeBase: { lookup: () => null, entries: () => [] },
 			} as unknown as ProvidersContract;
-			const dispatch = resolveRuntimeConnection(providers, { targetId: target.id, use: "dispatch" });
+			const dispatch = resolveRuntimeConnection(providers, { connectionId: target.id, use: "dispatch" });
 			ok(dispatch.ok, `${runtime.id}: ${dispatch.diagnostics.map((item) => item.message).join("; ")}`);
-			const main = resolveRuntimeConnection(providers, { targetId: target.id, use: "orchestrator" });
+			const main = resolveRuntimeConnection(providers, { connectionId: target.id, use: "orchestrator" });
 			equal(main.ok, false);
 		}
 	});

@@ -528,14 +528,14 @@ function validateProtectedModels(value: unknown): void {
  */
 function validateWireConnection(value: unknown, runtimeId: string, runtimeAliases: ReadonlyArray<string>): void {
 	const target = readRecord(value, "WorkerSpec.target");
-	const targetId = readString(target.id, "WorkerSpec.target.id");
+	const connectionId = readString(target.id, "WorkerSpec.target.id");
 	const targetRuntime = readString(target.runtime, "WorkerSpec.target.runtime");
 	if (targetRuntime !== runtimeId && !runtimeAliases.includes(targetRuntime)) {
 		throw new Error(
 			`WorkerSpec target runtime mismatch: target.runtime=${targetRuntime} runtimeId=${runtimeId}. Set the connection's runtime to '${runtimeId}' in settings.yaml.`,
 		);
 	}
-	if (targetId.length === 0) throw new Error("WorkerSpec.target.id must be a non-empty string");
+	if (connectionId.length === 0) throw new Error("WorkerSpec.target.id must be a non-empty string");
 	readOptionalString(target, "url", "WorkerSpec.target");
 	readOptionalString(target, "defaultModel", "WorkerSpec.target");
 	readOptionalStringArray(target, "wireModels", "WorkerSpec.target");
@@ -899,7 +899,7 @@ function validateRuntimeCapabilityDecision(value: unknown, source: string): void
 function validateRuntimeResolution(value: unknown): void {
 	if (value === undefined) return;
 	const resolution = readRecord(value, "WorkerSpec.runtimeResolution");
-	readString(resolution.targetId, "WorkerSpec.runtimeResolution.targetId");
+	readString(resolution.connectionId, "WorkerSpec.runtimeResolution.connectionId");
 	readString(resolution.runtimeId, "WorkerSpec.runtimeResolution.runtimeId");
 	readEnum(resolution.runtimeKind, "WorkerSpec.runtimeResolution.runtimeKind", RUNTIME_KINDS);
 	readEnum(resolution.apiFamily, "WorkerSpec.runtimeResolution.apiFamily", RUNTIME_API_FAMILIES);

@@ -101,10 +101,10 @@ export function normalizeModelRefs(
 	refs: ReadonlyArray<string>,
 	targets: ReadonlyArray<PancodeSettings["connections"][number]>,
 ): string[] {
-	const targetIds = new Set(targets.map((target) => target.id));
+	const connectionIds = new Set(targets.map((target) => target.id));
 	return refs.filter((ref) => {
-		const [targetId, ...model] = ref.split("/");
-		return Boolean(targetId && targetIds.has(targetId) && model.join("/").trim());
+		const [connectionId, ...model] = ref.split("/");
+		return Boolean(connectionId && connectionIds.has(connectionId) && model.join("/").trim());
 	});
 }
 

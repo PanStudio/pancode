@@ -93,7 +93,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 		safetyDecisionCounts,
 		startedAt,
 		steeringProvenance,
-		targetId,
+		connectionId,
 		timing,
 		tokenMeter,
 		toolStats,
@@ -130,7 +130,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			task: req.task,
 			answerBudgetBytes: sealedAnswerBudgetBytes(req.answerBudgetBytes),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
-			targetId,
+			connectionId,
 			wireModelId,
 			runtimeId,
 			runtimeKind: "acp-delegation",
@@ -256,7 +256,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 		runId: envelope.id,
 		req,
 		requestOrigin: lifecycle.requestOrigin,
-		targetId,
+		connectionId,
 		wireModelId,
 		runtimeId,
 		runtimeKind: "acp-delegation",
@@ -464,7 +464,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				}
 			}
 			rt.runs.active.delete(envelope.id);
-			recordConnectionOutcome(envelope.id, targetId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
+			recordConnectionOutcome(envelope.id, connectionId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
 			delegation.targetOutcomeRecorded = true;
 			rt.runs.accumulateFinalizedTotals(receipt);
 			// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.

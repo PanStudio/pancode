@@ -100,7 +100,7 @@ export function runsReport(source: SessionSource): RunRowV1[] {
 /** The agent and route a run was enqueued under. */
 export interface EnqueuedRun {
 	agentId: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	node: string | null;
 }
@@ -114,7 +114,7 @@ export function runEnqueued(source: SessionSource, runId: string): EnqueuedRun |
 			if (record.k === "run.enqueued" && record.data.runId === runId && record.t >= at) {
 				at = record.t;
 				const { agentId, connectionId, wireModelId, node } = record.data;
-				enqueued = { agentId, targetId: connectionId, wireModelId, node: node ?? null };
+				enqueued = { agentId, connectionId: connectionId, wireModelId, node: node ?? null };
 			}
 	return enqueued;
 }

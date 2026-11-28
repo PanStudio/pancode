@@ -20,7 +20,7 @@ export interface StepRun {
 	runId: string;
 	digest: string;
 	agentId: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	nodeId: string;
@@ -34,7 +34,7 @@ export function stepRunOf(result: RunResult): StepRun {
 		runId: result.runId,
 		digest: result.digest,
 		agentId: result.agentId,
-		targetId: result.targetId,
+		connectionId: result.connectionId,
 		wireModelId: result.wireModelId,
 		runtimeId: result.runtimeId,
 		nodeId: result.node?.id ?? "local",
@@ -56,7 +56,7 @@ export function replayedStepRun(runId: string, digest: string): StepRun | null {
 		runId,
 		digest: settled.digest,
 		agentId: settled.agentId,
-		targetId: settled.route.connectionId,
+		connectionId: settled.route.connectionId,
 		wireModelId: settled.route.wireModelId,
 		runtimeId: settled.route.runtimeId,
 		nodeId: settled.node?.id ?? "local",
@@ -72,7 +72,7 @@ export function replayedStepRun(runId: string, digest: string): StepRun | null {
 export function fleetGateCorrelation(subject: StepRun, decider: StepRun): GateDecisionCorrelation {
 	const facts = (run: StepRun) => ({
 		agentId: run.agentId,
-		targetId: run.targetId,
+		connectionId: run.connectionId,
 		wireModelId: run.wireModelId,
 		runtimeId: run.runtimeId,
 		nodeId: run.nodeId,

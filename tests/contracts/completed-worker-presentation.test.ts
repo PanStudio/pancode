@@ -67,7 +67,7 @@ function board(entry: WorkerEntryState, width: number, extra: Partial<DispatchBo
 		agentId: entry.agentId,
 		runtimeKind: "http",
 		runtimeId: "test",
-		targetId: "test",
+		connectionId: "test",
 		wireModelId: "test",
 		status: entry.pending ? "running" : entry.result?.outcome === "failed" ? "failed" : "completed",
 		elapsedMs: 0,

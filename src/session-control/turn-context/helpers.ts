@@ -11,7 +11,7 @@ import type { ExpectedColdReason } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 
 export const memoryOrigin = (runtime: AgentRuntime): string =>
-	JSON.stringify([process.cwd(), runtime.targetId, runtime.runtimeId, runtime.wireModelId]);
+	JSON.stringify([process.cwd(), runtime.connectionId, runtime.runtimeId, runtime.wireModelId]);
 
 // #423: prefix-byte and reasoning changes can cool every tier. Residency,
 // dispatch traffic, and compaction retain the local-native disturbance gate.
@@ -51,7 +51,7 @@ export const anchorModelKey = (agentRuntime: AgentRuntime): string => {
 };
 
 export const sameRoute = (agentRuntime: AgentRuntime, route: EvictionAnchor["route"]): boolean =>
-	route.connectionId === agentRuntime.targetId &&
+	route.connectionId === agentRuntime.connectionId &&
 	route.runtimeId === agentRuntime.runtimeId &&
 	route.wireModelId === agentRuntime.wireModelId &&
 	route.modelKey === anchorModelKey(agentRuntime);

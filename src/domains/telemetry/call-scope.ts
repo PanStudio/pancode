@@ -23,7 +23,7 @@ export interface CallJournalOptions {
 	purpose?: SurfaceId;
 	/** The turn the call serves, journaled on its context so accounting charges it there. */
 	turnId?: string;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	pricedBy: EffectivePricing["pricedBy"];
 	freeRule?: EffectivePricing["freeRule"];
@@ -72,7 +72,7 @@ export async function openCallScope(options: CallJournalOptions | undefined, mod
 				: beginCall(
 						{
 							connection: {
-								connectionId: options.targetId,
+								connectionId: options.connectionId,
 								runtimeId: options.runtimeId,
 								api: model.api,
 								requestedModel: model.id,

@@ -229,7 +229,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			if (!state.targetOutcomeRecorded) {
 				recordConnectionOutcome(
 					envelope.id,
-					run.targetId,
+					run.connectionId,
 					run.runtimeId,
 					run.wireModelId,
 					runStatusForOutcome(landed.outcome),
@@ -275,14 +275,14 @@ export function createRunTable(rt: DispatchRuntime) {
 		});
 		await flushRunFeed(envelope.id);
 		settleAssignmentDurablyWithoutReceipt(run.lineage.rootRunId, envelope.id, "failed");
-		recordConnectionOutcome(envelope.id, run.targetId, run.runtimeId, run.wireModelId, "failed", 1, "internal");
+		recordConnectionOutcome(envelope.id, run.connectionId, run.runtimeId, run.wireModelId, "failed", 1, "internal");
 		context.bus.emit("run.failed", {
 			runId: envelope.id,
 			agentId: run.req.agentId,
 			task: run.req.task,
 			...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 			requestOrigin: run.requestOrigin,
-			targetId: run.targetId,
+			connectionId: run.connectionId,
 			wireModelId: run.wireModelId,
 			runtimeId: run.runtimeId,
 			runtimeKind: run.runtimeKind,

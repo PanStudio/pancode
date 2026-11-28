@@ -155,7 +155,7 @@ function verifiedFacts(spend: ExitSummarySnapshot["spend"], tier: OutputStyle): 
  */
 function routeLabel(target: string, model: string): string {
 	const named = model.startsWith(`${target}/`) ? model.slice(target.length + 1) : model;
-	return exactRouteLabel({ targetId: target, modelId: named }) ?? formatConnectionLabel(target, model);
+	return exactRouteLabel({ connectionId: target, modelId: named }) ?? formatConnectionLabel(target, model);
 }
 
 /**

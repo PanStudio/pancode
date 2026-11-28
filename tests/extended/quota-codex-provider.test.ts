@@ -245,7 +245,7 @@ it("captures stream quota without a request and keeps target/account evidence di
 	assert.ok(quota);
 	assert.doesNotMatch(JSON.stringify(quota), /account-a|signature/);
 	const state = createTurnState("off");
-	state.runtime = { targetId: "stream-test", runtimeId: "openai-codex" } as never;
+	state.runtime = { connectionId: "stream-test", runtimeId: "openai-codex" } as never;
 	const persisted: unknown[] = [];
 	const persistence = createTurnPersistence({
 		session: {
@@ -322,7 +322,7 @@ it("journals a codex.rate_limits event as one quota reading whose identity ignor
 	assert.ok(drifted);
 	assert.equal(quotaReadingFingerprint(drifted), quotaReadingFingerprint(reading));
 	assert.equal(quotaAccount(reading), "codex:codex-target");
-	const polled = { ...reading, source: "poll" as const, targetId: "codex" };
+	const polled = { ...reading, source: "poll" as const, connectionId: "codex" };
 	assert.equal(quotaAccount(polled), "codex");
 	assert.notEqual(
 		quotaReadingFingerprint(polled),

@@ -78,7 +78,7 @@ async function peer() {
 				getAgentSpec: getSpec,
 				roleFacts: agentRoleFactsResolver(getSpec),
 				resolveRoute: () => ({
-					targetId: "target",
+					connectionId: "target",
 					wireModelId: state.model,
 					nodeId: "local",
 					endpoint: { key: "same-endpoint", label: "Local", limit: 1 },
@@ -181,7 +181,7 @@ test("fleet approval changes when the resolved model changes on the same endpoin
 				getAgentSpec: (id) => agents.getSpec(id),
 				roleFacts: agentRoleFactsResolver((id) => agents.getSpec(id)),
 				resolveRoute: () => ({
-					targetId: "target",
+					connectionId: "target",
 					wireModelId: model,
 					nodeId: "local",
 					endpoint: { key: "same-endpoint", label: "Local", limit: 1 },

@@ -336,7 +336,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 					task: req.task,
 					agentAudience: lifecycle.agentAudience,
 					requestOrigin: lifecycle.requestOrigin,
-					targetId: lifecycle.target.target.id,
+					connectionId: lifecycle.target.target.id,
 					wireModelId: lifecycle.target.wireModelId,
 					runtimeId: lifecycle.target.runtime.id,
 					runtimeKind: lifecycle.runtimeKind,

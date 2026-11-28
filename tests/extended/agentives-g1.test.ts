@@ -1085,7 +1085,7 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 								finalPromise: Promise.resolve({
 									runId,
 									agentId: "scout",
-									targetId: req.target ?? "openai-codex",
+									connectionId: req.target ?? "openai-codex",
 									wireModelId: req.model ?? "gpt-6-luna",
 									outcome,
 									exitCode: outcome === "succeeded" ? 0 : 1,

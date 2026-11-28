@@ -95,11 +95,11 @@ function estimateInputTokens(request: ExtensionCompletionRequest): number {
 /** The route a target and model resolve to now, and the endpoint that names where calls go. */
 function resolveModelRoute(
 	providers: ProvidersContract,
-	targetId: string,
+	connectionId: string,
 	wireModelId: string,
 ): { route: ResolvedRuntimeConnection; endpoint: string } {
 	const resolved = resolveRuntimeConnection(providers, {
-		targetId,
+		connectionId,
 		wireModelId,
 		requestedThinkingLevel: "off",
 		requireTools: false,
@@ -109,12 +109,12 @@ function resolveModelRoute(
 	if (!resolved.ok)
 		throw new Error(
 			resolved.diagnostics.find((entry) => entry.severity === "error")?.message ??
-				`connection ${targetId} does not resolve model ${wireModelId}`,
+				`connection ${connectionId} does not resolve model ${wireModelId}`,
 		);
 	const route = resolved.target;
 	return {
 		route,
-		endpoint: modelEndpointKey(route.target, route.wireModelId) ?? `${route.runtimeId}:${route.targetId}`,
+		endpoint: modelEndpointKey(route.target, route.wireModelId) ?? `${route.runtimeId}:${route.connectionId}`,
 	};
 }
 
@@ -192,7 +192,7 @@ function journalObserver(
 				: beginCall(
 						{
 							connection: {
-								connectionId: route.targetId,
+								connectionId: route.connectionId,
 								runtimeId: route.runtimeId,
 								api: route.runtime.apiFamily,
 								requestedModel: route.wireModelId,

@@ -21,7 +21,7 @@ import { type SessionNotice, subscribeSessionNotices } from "../session-control/
 interface AcpRuntimeNotice {
 	level: RuntimeNoticePayload["level"];
 	text: string;
-	/** The terminal's notice key: `runtime-notice:<kind>:<targetId>`. */
+	/** The terminal's notice key: `runtime-notice:<kind>:<connectionId>`. */
 	key: string;
 }
 
@@ -37,11 +37,11 @@ function readRuntimeNotice(payload: unknown): AcpRuntimeNotice | null {
 		return null;
 	}
 	const level = typeof notice.level === "string" && LEVELS.has(notice.level) ? notice.level : "info";
-	const targetId = typeof notice.targetId === "string" ? notice.targetId : "";
+	const connectionId = typeof notice.connectionId === "string" ? notice.connectionId : "";
 	return {
 		level: level as AcpRuntimeNotice["level"],
 		text: notice.message,
-		key: `runtime-notice:${notice.kind}:${targetId}`,
+		key: `runtime-notice:${notice.kind}:${connectionId}`,
 	};
 }
 

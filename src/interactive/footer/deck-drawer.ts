@@ -237,7 +237,7 @@ function renderRouteIsland(
 	const theme = onRaisedTheme(baseTheme);
 	const contentWidth = Math.max(1, islandWidth - 4);
 	const rawModel = clean(state.session.modelId ?? state.session.target ?? "not configured");
-	const target = state.session.targetId ? clean(state.session.targetId) : null;
+	const target = state.session.connectionId ? clean(state.session.connectionId) : null;
 	const targetSuffixWidth = target && state.session.modelId ? visibleWidth(target) + 3 : 0;
 	const fittedModel = elideModelId(
 		rawModel,

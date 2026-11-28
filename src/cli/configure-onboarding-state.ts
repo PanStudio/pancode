@@ -49,7 +49,7 @@ export interface Answers {
 	contextWindow?: number | undefined;
 	category?: ConfigureCategory | undefined;
 	runtime?: RuntimeDescriptor | undefined;
-	targetId?: string | undefined;
+	connectionId?: string | undefined;
 	url?: string | undefined;
 	/** Native runtime the URL turned out to be serving, when it is not the chosen one. */
 	detected?: { runtimeId: string; displayName: string } | undefined;
@@ -191,11 +191,11 @@ export function draftDescriptor(
 	}
 	const apiKeyRef =
 		answers.credential === "stored"
-			? connectionApiKeyRef(answers.targetId ?? runtime.id, readSettings().connections)
+			? connectionApiKeyRef(answers.connectionId ?? runtime.id, readSettings().connections)
 			: answers.credential === "keep" && runtime.auth === "api-key"
 				? (answers.existing?.auth?.apiKeyRef ?? runtime.id)
 				: undefined;
-	const configured = buildDescriptor(runtime, answers.targetId ?? runtime.id, {
+	const configured = buildDescriptor(runtime, answers.connectionId ?? runtime.id, {
 		...(answers.url !== undefined ? { url: answers.url } : {}),
 		...(withModel && answers.model !== undefined ? { model: answers.model } : {}),
 		...(answers.apiKeyEnv !== undefined ? { apiKeyEnv: answers.apiKeyEnv } : {}),
@@ -246,7 +246,7 @@ export function clearConnection(answers: Answers): void {
 	answers.detectedChatRoute = undefined;
 	answers.category = undefined;
 	answers.runtime = undefined;
-	answers.targetId = undefined;
+	answers.connectionId = undefined;
 	answers.url = undefined;
 	answers.detected = undefined;
 	answers.credential = undefined;

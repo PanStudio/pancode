@@ -27,16 +27,16 @@ const PRE_INVOCATION_STAGE_LABEL: Readonly<Record<PreInvocationStage, string>> =
  * timeout; only an invoked stream belongs on the transient retry ladder (#424).
  */
 export function stallAbortReason(
-	targetId: string,
+	connectionId: string,
 	idleMs: number,
 	stage: PreInvocationStage | null,
 	awaitingFirstToken: boolean,
 ): string {
 	const seconds = Math.round(idleMs / 1000);
 	if (stage !== null) {
-		return `request stalled: ${PRE_INVOCATION_STAGE_LABEL[stage]} made no progress for ${seconds}s and nothing was sent to ${targetId}, aborting (pre-invocation timeout)`;
+		return `request stalled: ${PRE_INVOCATION_STAGE_LABEL[stage]} made no progress for ${seconds}s and nothing was sent to ${connectionId}, aborting (pre-invocation timeout)`;
 	}
-	return `stream stalled: no ${awaitingFirstToken ? "first token" : "output"} from ${targetId} for ${seconds}s, aborting (stream timeout)`;
+	return `stream stalled: no ${awaitingFirstToken ? "first token" : "output"} from ${connectionId} for ${seconds}s, aborting (stream timeout)`;
 }
 
 /**
@@ -94,19 +94,19 @@ export function modelRequestSlots(
 
 export function coldModelNotice(
 	status: ConnectionStatus | null | undefined,
-	targetId: string,
+	connectionId: string,
 	wireModelId: string,
 ): { key: string; message: string } | null {
 	const residency = modelResidencyForStatus(status, wireModelId);
 	if (residency === "loading") {
 		return {
-			key: `${targetId}|${wireModelId}|loading`,
-			message: `[PanCode] ${wireModelId} is still loading on ${targetId}; the first reply waits for it.`,
+			key: `${connectionId}|${wireModelId}|loading`,
+			message: `[PanCode] ${wireModelId} is still loading on ${connectionId}; the first reply waits for it.`,
 		};
 	}
 	if (residency !== "absent") return null;
 	return {
-		key: `${targetId}|${wireModelId}|unloaded`,
-		message: `[PanCode] ${wireModelId} is not resident on ${targetId}; the first request loads it, which can take a minute.`,
+		key: `${connectionId}|${wireModelId}|unloaded`,
+		message: `[PanCode] ${wireModelId} is not resident on ${connectionId}; the first request loads it, which can take a minute.`,
 	};
 }

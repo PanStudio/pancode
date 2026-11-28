@@ -518,7 +518,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 						key={wizardMode}
 						client={client}
 						mode={wizardMode}
-						targetId={search.get("target") ?? undefined}
+						connectionId={search.get("target") ?? undefined}
 						onExit={leaveWizard}
 					/>
 				</Suspense>

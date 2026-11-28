@@ -226,7 +226,7 @@ test("a poll seat votes under the bounded voter prompt and no ballot example car
 		dispatch: {
 			preview: (request: DispatchRequest) => ({
 				agentId: request.agentId,
-				targetId: request.target,
+				connectionId: request.target,
 				wireModelId: "m",
 				runtimeId: "openai-compat",
 				node: { id: "local", kind: "local" },
@@ -380,7 +380,7 @@ test("a seat whose target is down sits as a failed seat while the live seats del
 				if (request.target === "deadend") throw new Error(downMessage);
 				return {
 					agentId: request.agentId,
-					targetId: request.target,
+					connectionId: request.target,
 					wireModelId: "m",
 					runtimeId: "openai-compat",
 					node: { id: "local", kind: "local" },

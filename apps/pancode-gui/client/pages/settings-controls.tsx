@@ -539,14 +539,14 @@ export function SettingsControlsView({
 		...connectionsQuery(client, workspaceId),
 		enabled: modelsVisible,
 	});
-	const [check, setCheck] = useState<{ operationId: string; targetId: string } | null>(null);
+	const [check, setCheck] = useState<{ operationId: string; connectionId: string } | null>(null);
 	const checkOperation = useOperation(client, check?.operationId ?? null);
 	const startCheck = useMutation({
-		mutationFn: (targetId: string) =>
+		mutationFn: (connectionId: string) =>
 			workspaceId === null
-				? client.call(routes.userTargetsProbe, { ...emptyInput, params: { connectionId: targetId } })
-				: client.call(routes.targetsProbe, { ...emptyInput, params: { id: workspaceId, connectionId: targetId } }),
-		onSuccess: (value, targetId) => setCheck({ operationId: value.operationId, targetId }),
+				? client.call(routes.userTargetsProbe, { ...emptyInput, params: { connectionId: connectionId } })
+				: client.call(routes.targetsProbe, { ...emptyInput, params: { id: workspaceId, connectionId: connectionId } }),
+		onSuccess: (value, connectionId) => setCheck({ operationId: value.operationId, connectionId }),
 	});
 	useEffect(() => {
 		const updated = connectionsOperationResult(checkOperation.data);
@@ -556,16 +556,17 @@ export function SettingsControlsView({
 		const targetPath = MODEL_CONNECTION_PATHS[control.path];
 		if (!targetPath || control.access !== "writable") return undefined;
 		const targetControl = report.data?.controls.find((candidate) => candidate.path === targetPath);
-		const targetId = drafts[targetPath] ?? targetControl?.value ?? "";
+		const connectionId = drafts[targetPath] ?? targetControl?.value ?? "";
 		const view = modelCatalogView({
-			targetId,
+			connectionId,
 			targetLabel: targetControl?.label ?? targetPath,
 			inventory: {
 				pending: inventory.isPending,
 				targets: inventory.data?.connections ?? null,
 				error: inventory.error?.message ?? null,
 			},
-			check: check?.targetId === targetId ? { starting: startCheck.isPending, operation: checkOperation.data } : null,
+			check:
+				check?.connectionId === connectionId ? { starting: startCheck.isPending, operation: checkOperation.data } : null,
 		});
 		const recheck = view.check;
 		return {
@@ -578,9 +579,9 @@ export function SettingsControlsView({
 						type="button"
 						className="setting-control__check"
 						disabled={recheck.checking || startCheck.isPending}
-						onClick={() => startCheck.mutate(recheck.targetId)}
+						onClick={() => startCheck.mutate(recheck.connectionId)}
 					>
-						Check {recheck.targetId} again
+						Check {recheck.connectionId} again
 					</button>
 				</>
 			) : (

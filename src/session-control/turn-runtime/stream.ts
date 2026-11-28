@@ -80,7 +80,7 @@ export function createTranscriptStream(
 			currentContext,
 			options,
 			attemptToolRounds(state.synthesisToolLock, middlewareChoice),
-			scope.localRuntime.targetId,
+			scope.localRuntime.connectionId,
 		);
 		delete scope.localRuntime.lastProviderStatus;
 		const tracking = trackCallFetch(controlled.options?.fetch);
@@ -89,7 +89,7 @@ export function createTranscriptStream(
 		let invokedAttempt = false;
 		const pinnedPrefix = enginePinnedPrefix(scope.localRuntime.agent);
 		// The payload layer's own decision, read before it acts on it: a compliance-first round is held until done.
-		scope.outputHeld = firstToolRoundAttempt(currentModel, controlled, scope.localRuntime.targetId) !== controlled;
+		scope.outputHeld = firstToolRoundAttempt(currentModel, controlled, scope.localRuntime.connectionId) !== controlled;
 		if (scope.outputHeld && scope.stallTimer !== null) {
 			const stallMs = deps.retrySettings().streamStallMs;
 			clearStallTimer();
@@ -127,7 +127,7 @@ export function createTranscriptStream(
 				};
 				if (
 					scope.rt.coldAtProbe?.modelId === currentModel.id &&
-					scope.rt.coldAtProbe.targetId === scope.localRuntime.targetId
+					scope.rt.coldAtProbe.connectionId === scope.localRuntime.connectionId
 				) {
 					facts.probedResidency = scope.rt.coldAtProbe.state;
 				}
@@ -222,7 +222,7 @@ export function createTranscriptStream(
 				);
 				return stream;
 			},
-			scope.localRuntime.targetId,
+			scope.localRuntime.connectionId,
 			(message) => {
 				if (!scope.modelCall) return;
 				const terminal = terminalFailureFromAssistantMessage(message);

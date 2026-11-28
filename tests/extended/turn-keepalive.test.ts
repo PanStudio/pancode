@@ -214,7 +214,7 @@ test("a journaled refresh carries its call identity so legacy accounting skips i
 					release: async () => {},
 				}),
 				role: "prewarm",
-				targetId: "fixture-target",
+				connectionId: "fixture-target",
 				runtimeId: "fixture-runtime",
 				pricedBy: "catalog",
 			}),

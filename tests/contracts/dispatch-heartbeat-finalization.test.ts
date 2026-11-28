@@ -384,7 +384,7 @@ it("preserves session, verification and flow restrictions on post-settle live ev
 			runId: row.id,
 			req: { agentId: "scout", executionRole: "explorer", task: "check", ownerSessionId: "sess-42" },
 			requestOrigin: "internal",
-			targetId: "t1",
+			connectionId: "t1",
 			wireModelId: "m1",
 			runtimeId: "r1",
 			runtimeKind: "http",

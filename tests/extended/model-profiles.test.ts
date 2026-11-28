@@ -71,7 +71,7 @@ it("the packaged profiles and their substring fallback tier agree on upstream lo
 		settings.fleet.profiles.worker = { connection: "cloud", model: "gpt-6-luna", thinkingLevel: "low" };
 		const comparison = compareConfiguredModelProfiles(settings, profiles, legacy);
 		deepStrictEqual(
-			comparison.map((row) => [row.targetId, row.profileId, row.differentFields]),
+			comparison.map((row) => [row.connectionId, row.profileId, row.differentFields]),
 			[
 				["blade", "qwen3.8-27b", []],
 				["blade", "nemotron-3.5-lightning-30b-a3b", []],
@@ -185,7 +185,7 @@ it("a profile's recommended output tokens fill an unset budget and yield to expl
 
 it("resolves a model from its profile only where the server is silent, and never promotes a model maximum", () => {
 	const silent = resolveRuntimeConnection(nemotronProviders(), {
-		targetId: "blade",
+		connectionId: "blade",
 		wireModelId: NEMOTRON,
 		requestedThinkingLevel: "low",
 	});
@@ -208,7 +208,7 @@ it("resolves a model from its profile only where the server is silent, and never
 			},
 			probeModelId: NEMOTRON,
 		}),
-		{ targetId: "blade", wireModelId: NEMOTRON, requestedThinkingLevel: "medium" },
+		{ connectionId: "blade", wireModelId: NEMOTRON, requestedThinkingLevel: "medium" },
 	);
 	strictEqual(reported.ok, true);
 	if (!reported.ok) return;
@@ -219,7 +219,7 @@ it("resolves a model from its profile only where the server is silent, and never
 
 	const noReasoning = resolveRuntimeConnection(
 		nemotronProviders({ probeModelCapabilities: { [NEMOTRON]: { reasoning: false } }, probeModelId: NEMOTRON }),
-		{ targetId: "blade", wireModelId: NEMOTRON, requestedThinkingLevel: "low" },
+		{ connectionId: "blade", wireModelId: NEMOTRON, requestedThinkingLevel: "low" },
 	);
 	strictEqual(noReasoning.ok, true);
 	if (!noReasoning.ok) return;
@@ -366,7 +366,7 @@ it("an unprofiled route keeps tools on until a report or a profile says otherwis
 	const model = "acme/unprofiled-9b";
 	const tools = (live?: Partial<ConnectionStatus>) => {
 		const resolved = resolveRuntimeConnection(nemotronProviders({ discoveredModels: [model], ...live }), {
-			targetId: "blade",
+			connectionId: "blade",
 			wireModelId: model,
 			requestedThinkingLevel: "off",
 		});

@@ -205,9 +205,9 @@ function findCurrentStatus(
 	statuses: ReadonlyArray<ConnectionStatus>,
 	settings: Readonly<PancodeSettings> | undefined,
 ): ConnectionStatus | null {
-	const targetId = settings?.chat?.connection ?? null;
-	if (!targetId) return null;
-	return statuses.find((status) => status.target.id === targetId) ?? null;
+	const connectionId = settings?.chat?.connection ?? null;
+	if (!connectionId) return null;
+	return statuses.find((status) => status.target.id === connectionId) ?? null;
 }
 
 /**

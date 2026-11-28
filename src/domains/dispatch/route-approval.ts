@@ -27,7 +27,7 @@ function routeCandidate(value: unknown): boolean {
 	return [
 		"agentId",
 		"specFingerprint",
-		"targetId",
+		"connectionId",
 		"modelId",
 		"runtimeId",
 		"nodeId",
@@ -143,7 +143,7 @@ export function approvedRouteCandidates(value: ApprovedAssignmentRoute): Dispatc
 	assertApprovedAssignmentRoute(value);
 	return [value.decision.selected, ...value.decision.approvedFallbacks].map((candidate) => ({
 		agentId: candidate.agentId,
-		target: candidate.targetId,
+		target: candidate.connectionId,
 		model: candidate.modelId,
 		node: candidate.nodeId,
 	}));
@@ -158,7 +158,7 @@ export function assertApprovedRecoveryCapability(
 	const approved = [approval.decision.selected, ...approval.decision.approvedFallbacks].find(
 		(candidate) =>
 			candidate.agentId === actual.agentId &&
-			candidate.targetId === actual.targetId &&
+			candidate.connectionId === actual.connectionId &&
 			candidate.modelId === actual.modelId &&
 			candidate.runtimeId === actual.runtimeId &&
 			candidate.nodeId === actual.nodeId,

@@ -186,7 +186,7 @@ export function createTurnContextAutoCompact(
 		const cfg = settings.context.compaction;
 		const autoEnabled = cfg?.auto !== false;
 		const routeKey = JSON.stringify([
-			agentRuntime.targetId,
+			agentRuntime.connectionId,
 			agentRuntime.runtimeId,
 			agentRuntime.wireModelId,
 			cfg?.model ?? null,

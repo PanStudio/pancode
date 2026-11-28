@@ -842,7 +842,7 @@ test("an aborted worker writes one settled row, from its terminal event", () => 
 	const identity = {
 		agentId: "scout",
 		requestOrigin: "agent" as const,
-		targetId: "blade",
+		connectionId: "blade",
 		wireModelId: "dynamo/qwopus",
 		runtimeId: "blade",
 		runtimeKind: "http" as const,
@@ -900,7 +900,7 @@ test("an operator /run resumes with its command above its card, the spend its li
 	const identity = {
 		agentId: "documenter",
 		requestOrigin: "user" as const,
-		targetId: "blade",
+		connectionId: "blade",
 		wireModelId: "dynamo/qwopus",
 		runtimeId: "blade",
 		runtimeKind: "http" as const,

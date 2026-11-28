@@ -116,21 +116,24 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 		const target = resolved.target;
 		const runtime = resolved.runtime;
 		const authConnection = resolved.authConnection;
-		const targetId = target.id;
+		const connectionId = target.id;
 		const runtimeId = runtime.id;
 		await new Promise<void>((resolveAuthFlow) => {
-			const dialog = openAuthDialogFactory(deps.tui, `Connect ${targetId}`, () => finish(true));
+			const dialog = openAuthDialogFactory(deps.tui, `Connect ${connectionId}`, () => finish(true));
 			authReturn = returnTo;
 			authCloseResolve = resolveAuthFlow;
 			deps.setOverlayState("auth");
 			deps.setOverlayHandle(dialog.handle);
 
 			const probeConnection = async (): Promise<ConnectionStatus | null> => {
-				dialog.controller.setLines([`Connection: ${targetId}`, `Runtime: ${runtimeId}`, "Checking connection..."]);
-				const status = await deps.providers.probeConnection(targetId);
+				dialog.controller.setLines([`Connection: ${connectionId}`, `Runtime: ${runtimeId}`, "Checking connection..."]);
+				const status = await deps.providers.probeConnection(connectionId);
 				if (!status) {
-					dialog.controller.setLines([`Connection: ${targetId}`, "Connection check failed: connection is not configured."]);
-					deps.notify("error", `connect: ${targetId} is not configured`, `connect:${targetId}`);
+					dialog.controller.setLines([
+						`Connection: ${connectionId}`,
+						"Connection check failed: connection is not configured.",
+					]);
+					deps.notify("error", `connect: ${connectionId} is not configured`, `connect:${connectionId}`);
 					return null;
 				}
 				const health = status.health.status;
@@ -144,7 +147,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				// A refused key is a credential to replace, not an address to fix, so the way on names Connect.
 				const refused = !answers && status.health.credentialRefused === true;
 				dialog.controller.setLines([
-					`Connection: ${targetId}`,
+					`Connection: ${connectionId}`,
 					`Runtime: ${runtimeId}`,
 					answers
 						? `Connection ready (${health})`
@@ -156,11 +159,11 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				deps.notify(
 					answers ? "info" : "warning",
 					answers
-						? `connected ${targetId} (${health})`
+						? `connected ${connectionId} (${health})`
 						: refused
-							? `${targetId} refused the API key (${detail}); Connect asks for a new one.`
-							: `${targetId} does not answer (${health}): ${detail}. Its settings are unchanged; Edit URL fixes an address.`,
-					`connect:${targetId}`,
+							? `${connectionId} refused the API key (${detail}); Connect asks for a new one.`
+							: `${connectionId} does not answer (${health}): ${detail}. Its settings are unchanged; Edit URL fixes an address.`,
+					`connect:${connectionId}`,
 				);
 				deps.refreshFooter();
 				deps.requestRender();
@@ -170,7 +173,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 			/** Ask for a key, store it, then probe with it. `intro` says why the key is being asked for. */
 			const enterApiKey = async (intro: string): Promise<void> => {
 				authDialogDismiss = dialog.controller.dismiss;
-				dialog.controller.setLines([`Connection: ${targetId}`, `Runtime: ${runtime.id}`, intro]);
+				dialog.controller.setLines([`Connection: ${connectionId}`, `Runtime: ${runtime.id}`, intro]);
 				deps.requestRender();
 				const apiKey = (await dialog.controller.prompt("API key")).trim();
 				if (apiKey.length === 0) throw new Error("empty API key");
@@ -187,7 +190,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
 						if (message !== "dismissed" && message !== "cancelled") {
-							deps.notify("error", `connect ${targetId}: ${message}`, `connect:${targetId}`);
+							deps.notify("error", `connect ${connectionId}: ${message}`, `connect:${connectionId}`);
 						}
 					} finally {
 						authDialogDismiss = null;
@@ -234,7 +237,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 			const refusedKeyIntro = (reason: string | null): string =>
 				`The stored API key was refused${reason ? ` (${reason})` : ""}. Enter a replacement key; Esc keeps the stored one.`;
 			if (storedKey) {
-				const lastHealth = deps.providers.list?.().find((entry) => entry.target.id === targetId)?.health;
+				const lastHealth = deps.providers.list?.().find((entry) => entry.target.id === connectionId)?.health;
 				if (options?.replaceKey || lastHealth?.credentialRefused === true) {
 					runKeyFlow(() =>
 						enterApiKey(
@@ -258,7 +261,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 						await probeConnection();
 					} catch (error) {
 						dialog.controller.setLines([
-							`Connection: ${targetId}`,
+							`Connection: ${connectionId}`,
 							`Connection check failed: ${error instanceof Error ? error.message : String(error)}`,
 						]);
 						deps.requestRender();
@@ -274,7 +277,11 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				return;
 			}
 			authDialogDismiss = dialog.controller.dismiss;
-			dialog.controller.setLines([`Connection: ${targetId}`, `Runtime: ${runtime.id}`, "Starting authorization flow..."]);
+			dialog.controller.setLines([
+				`Connection: ${connectionId}`,
+				`Runtime: ${runtime.id}`,
+				"Starting authorization flow...",
+			]);
 			void (async () => {
 				let manualCodeTimer: NodeJS.Timeout | null = null;
 				try {
@@ -298,7 +305,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 							maybeOpenExternalUrl(verificationUri);
 						},
 						onPrompt: async (prompt) => (await dialog.controller.prompt(prompt.message)).trim(),
-						onSelect: (prompt) => selectOAuthOption(prompt, [`Connection: ${targetId}`, `Runtime: ${runtime.id}`]),
+						onSelect: (prompt) => selectOAuthOption(prompt, [`Connection: ${connectionId}`, `Runtime: ${runtime.id}`]),
 						onManualCodeInput: async () =>
 							await new Promise<string>((resolve, reject) => {
 								manualCodeTimer = setTimeout(() => {
@@ -320,7 +327,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					if (message !== "dismissed" && message !== "cancelled") {
-						deps.notify("error", `connect ${targetId}: ${message}`, `connect:${targetId}`);
+						deps.notify("error", `connect ${connectionId}: ${message}`, `connect:${connectionId}`);
 					}
 				} finally {
 					if (manualCodeTimer) {

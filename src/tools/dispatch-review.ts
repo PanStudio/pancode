@@ -239,7 +239,7 @@ export async function runReviewGated(
 					agent: builder.receipt.agentId,
 					role: "builder",
 					node: builder.receipt.node?.id ?? "local",
-					target: builder.receipt.targetId ?? "default",
+					target: builder.receipt.connectionId ?? "default",
 					model: builder.receipt.wireModelId ?? "default",
 				});
 				board.endBuilder(cycleAttempt, {

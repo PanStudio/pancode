@@ -18,13 +18,13 @@ export interface RouteAvailability {
 /** Hard route-boundary rejections shared by shadow and active resolution. */
 export function routeBoundaryRejections(
 	request: DispatchRequest,
-	tuple: { agentId: string; targetId: string; modelId: string; nodeId: string },
+	tuple: { agentId: string; connectionId: string; modelId: string; nodeId: string },
 	exact: boolean,
 ): Record<string, string> {
 	const rejections: Record<string, string> = {};
 	if (
 		exact &&
-		((request.target !== undefined && request.target !== tuple.targetId) ||
+		((request.target !== undefined && request.target !== tuple.connectionId) ||
 			(request.model !== undefined && request.model !== tuple.modelId) ||
 			(request.node !== undefined && request.node !== tuple.nodeId))
 	) {
@@ -36,7 +36,7 @@ export function routeBoundaryRejections(
 		!(request.allowedCandidates ?? []).some(
 			(candidate) =>
 				candidate.agentId === tuple.agentId &&
-				candidate.target === tuple.targetId &&
+				candidate.target === tuple.connectionId &&
 				candidate.model === tuple.modelId &&
 				candidate.node === tuple.nodeId,
 		)

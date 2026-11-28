@@ -123,9 +123,9 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
  * fall through (returns false) so the normal boot path surfaces that error
  * instead of a misleading "target not found".
  */
-export function explicitConnectionMissing(targetId: string): boolean {
+export function explicitConnectionMissing(connectionId: string): boolean {
 	try {
-		return !readStrictLayeredSettings(process.cwd()).settings.connections.some((target) => target.id === targetId);
+		return !readStrictLayeredSettings(process.cwd()).settings.connections.some((target) => target.id === connectionId);
 	} catch {
 		return false;
 	}
@@ -137,7 +137,7 @@ export function explicitConnectionMissing(targetId: string): boolean {
  * run to its established path; a number is the exit code for a choice the operator has to make.
  */
 export async function borrowHeadlessRoute(
-	targetId: string | undefined,
+	connectionId: string | undefined,
 	model: string | undefined,
 ): Promise<{ settings: PancodeSettings; notice: string } | number | null> {
 	let settings: PancodeSettings;
@@ -154,9 +154,9 @@ export async function borrowHeadlessRoute(
 	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
 	if (projectTargets) return null;
 	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
-	if (targetId !== undefined && settings.connections.some((target) => target.id === targetId)) return null;
+	if (connectionId !== undefined && settings.connections.some((target) => target.id === connectionId)) return null;
 	const { headlessChatRoute } = await import("./detect-chat-routes.js");
-	const found = await headlessChatRoute(settings, targetId, {
+	const found = await headlessChatRoute(settings, connectionId, {
 		...(model !== undefined ? { model } : {}),
 		projectTargets,
 	});
@@ -962,26 +962,28 @@ async function runDispatch(
 			return await stopDomains(1);
 		}
 		const settings = effectiveSettings;
-		const profileTargetId = parsed.agentProfile ? settings.fleet?.profiles?.[parsed.agentProfile]?.connection : undefined;
+		const profileConnectionId = parsed.agentProfile
+			? settings.fleet?.profiles?.[parsed.agentProfile]?.connection
+			: undefined;
 		const runtimeByTarget = new Map(settings.connections.map((target) => [target.id, target.runtime] as const));
-		const runtimeTargetId = parsed.agentRuntime
+		const runtimeConnectionId = parsed.agentRuntime
 			? [settings.fleet?.default, ...Object.values(settings.fleet?.profiles ?? {})].find(
 					(profile) => profile?.connection && runtimeByTarget.get(profile.connection) === parsed.agentRuntime,
 				)?.connection
 			: undefined;
-		const targetId =
+		const connectionId =
 			parsed.target ??
-			profileTargetId ??
-			runtimeTargetId ??
+			profileConnectionId ??
+			runtimeConnectionId ??
 			settings.fleet?.default?.connection ??
 			settings.chat?.connection;
-		if (!targetId) {
+		if (!connectionId) {
 			writeRunDiagnostic("pancode run: --api-key supplied but no connection resolved; pass --connection <id>\n");
 			return await stopDomains(2);
 		}
-		const target = providers.getConnection(targetId);
+		const target = providers.getConnection(connectionId);
 		if (!target) {
-			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${targetId}' not found\n`);
+			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${connectionId}' not found\n`);
 			return await stopDomains(2);
 		}
 		// Dispatch refuses this target the same way, with exit 1, when no key is supplied.
@@ -1083,13 +1085,13 @@ async function runDispatch(
 		try {
 			const preview = dispatch.preview?.(dispatchReq);
 			// The one previewed route; admission rechecks the route it resolves.
-			const target = preview !== undefined ? runProviders.getConnection(preview.targetId) : null;
+			const target = preview !== undefined ? runProviders.getConnection(preview.connectionId) : null;
 			const runtime = target ? runProviders.getRuntime(target.runtime) : null;
 			const refusal =
 				preview !== undefined && target && runtime
 					? requirePricedRefusal(
 							resolveEffectivePricing(target, runtime, preview.wireModelId).pricedBy,
-							`${preview.targetId}/${preview.wireModelId}`,
+							`${preview.connectionId}/${preview.wireModelId}`,
 						)
 					: undefined;
 			if (refusal !== undefined) {
@@ -1279,7 +1281,7 @@ async function runDispatch(
 			]);
 			const usage = settledRunUsage([receipt.runId], pancodeStateDir()).get(receipt.runId);
 			noteMainRunV2({
-				route: { connection: receipt.targetId, model: receipt.wireModelId },
+				route: { connection: receipt.connectionId, model: receipt.wireModelId },
 				...(usage !== undefined ? { usage: { main: usage } } : {}),
 			});
 		}

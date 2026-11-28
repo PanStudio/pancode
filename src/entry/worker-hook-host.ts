@@ -51,7 +51,7 @@ export function startWorkerHookHost(options: WorkerHookHostOptions): WorkerHookH
 		bus: options.bus,
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
 		sessionId: () => null,
-		targetId: () => "",
+		connectionId: () => "",
 		// Workers never prune: another process's main session host owns the state of sessions it did not see (C-35).
 		pruneOrphanedSessionState: false,
 		notify: options.notify,

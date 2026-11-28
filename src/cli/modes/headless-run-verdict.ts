@@ -193,7 +193,7 @@ export function prefixHeadlessFailure(
 	if (!snapshot) return message;
 	const route = [snapshot.runtimeId, snapshot.targetUrl].filter(Boolean).join(" ");
 	return redactUrlCredentials(
-		`connection '${snapshot.targetId}' (${route}): ${headlessRouteFailureText(message) ?? message}`,
+		`connection '${snapshot.connectionId}' (${route}): ${headlessRouteFailureText(message) ?? message}`,
 	);
 }
 

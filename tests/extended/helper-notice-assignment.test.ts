@@ -12,7 +12,7 @@ const identity = {
 	agentId: "scout",
 	agentAudience: "shadow" as const,
 	requestOrigin: "harness" as const,
-	targetId: "inception",
+	connectionId: "inception",
 	wireModelId: "mercury-2.5",
 	runtimeId: "inception",
 	runtimeKind: "http" as const,

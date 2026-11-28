@@ -734,9 +734,11 @@ it("names every side producer by purpose: one row per purpose under its role, un
 		const signal = new AbortController().signal;
 		const parent = { callId: newCallId(), attemptId: newAttemptId() };
 		// The screen's System One ask names its surface through the host's wrapper.
-		(await withSidePurpose("judge.screen", () => admit("system-one")({ targetId: "judge-target", model: "m", signal })))(
-			null,
-		);
+		(
+			await withSidePurpose("judge.screen", () =>
+				admit("system-one")({ connectionId: "judge-target", model: "m", signal }),
+			)
+		)(null);
 		// The real judge host: its review captures the judge call the completion opens, and its decision row names it.
 		const judged: Array<ReturnType<typeof safetyJudgedPayload>> = [];
 		const ledger: SessionEntry[] = [
@@ -756,7 +758,7 @@ it("names every side producer by purpose: one row per purpose under its role, un
 					chat: { ...DEFAULT_SETTINGS.chat, connection: "judge-target", model: "m" },
 				}) as PancodeSettings,
 			complete: async (request) => {
-				(await admit("safety-judge")({ targetId: request.targetId, model: request.model ?? "m", signal }))(null);
+				(await admit("safety-judge")({ connectionId: request.connectionId, model: request.model ?? "m", signal }))(null);
 				return { text: JSON.stringify({ verdict: "allow", rule: "operator-named", reason: "Asked for." }) };
 			},
 			session: () =>
@@ -843,7 +845,7 @@ it("names every side producer by purpose: one row per purpose under its role, un
 						release: async () => {},
 					}),
 					role: "compaction",
-					targetId: "fixture",
+					connectionId: "fixture",
 					runtimeId: "fixture",
 					pricedBy: "catalog",
 				} as unknown as CallJournalOptions,

@@ -26,9 +26,9 @@ import { bootAuthStatus } from "../domains/providers/auth/boot-status.js";
 export type DefaultConnectionVerdict =
 	| { kind: "usable" }
 	| { kind: "no-connection" }
-	| { kind: "no-model"; targetId: string }
-	| { kind: "ineligible-runtime"; targetId: string; runtime: string }
-	| { kind: "missing-credential"; targetId: string; store: string };
+	| { kind: "no-model"; connectionId: string }
+	| { kind: "ineligible-runtime"; connectionId: string; runtime: string }
+	| { kind: "missing-credential"; connectionId: string; store: string };
 
 /**
  * Whether a user has made a route choice in this home before the current launch.
@@ -52,10 +52,10 @@ export function homeIsReturning(): boolean {
  * credential presence, never a probe. Only an unusable answer loads route discovery.
  */
 function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
-	const targetId = settings.chat.connection;
+	const connectionId = settings.chat.connection;
 	// A chat target naming an id that is not in `connections` cannot arrive here: the schema normalizes dangling
 	// routing references to null, so deleting a target reaches `setupStatus` as an unchosen route.
-	const target = targetId ? settings.connections.find((entry) => entry.id === targetId) : undefined;
+	const target = connectionId ? settings.connections.find((entry) => entry.id === connectionId) : undefined;
 	if (!target) return { chat: settings.chat };
 	const runtime = findBuiltinRuntimeBootMetadata(target.runtime);
 	const facts: SetupConnectionFacts = {
@@ -92,13 +92,13 @@ export function classifyDefaultConnection(
 	const first = status.missing[0];
 	switch (first?.kind) {
 		case "runtime":
-			return { kind: "ineligible-runtime", targetId: first.target, runtime: first.runtime };
+			return { kind: "ineligible-runtime", connectionId: first.target, runtime: first.runtime };
 		case "model":
-			return { kind: "no-model", targetId: first.target };
+			return { kind: "no-model", connectionId: first.target };
 		default:
 			return {
 				kind: "missing-credential",
-				targetId: status.route.target,
+				connectionId: status.route.target,
 				store: facts.target?.credential?.provider ?? status.route.target,
 			};
 	}
@@ -111,8 +111,8 @@ export function firstMissing(settings: Readonly<PancodeSettings>): Missing | nul
 }
 
 /** The key or sign-in a saved target still needs from this shell, or null when it has what it needs. */
-export function credentialMissing(settings: Readonly<PancodeSettings>, targetId: string): Missing | null {
-	const status = setupStatus(setupFactsFor({ ...settings, chat: { ...settings.chat, connection: targetId } }));
+export function credentialMissing(settings: Readonly<PancodeSettings>, connectionId: string): Missing | null {
+	const status = setupStatus(setupFactsFor({ ...settings, chat: { ...settings.chat, connection: connectionId } }));
 	if (status.stage !== "needs") return null;
 	return status.missing.find((missing) => missing.kind === "credential" || missing.kind === "env") ?? null;
 }
@@ -123,9 +123,9 @@ export function describeVerdict(verdict: DefaultConnectionVerdict): string {
 		case "no-connection":
 			return "No model connection is configured.";
 		case "ineligible-runtime":
-			return describeMissing({ kind: "runtime", target: verdict.targetId, runtime: verdict.runtime }).sentence;
+			return describeMissing({ kind: "runtime", target: verdict.connectionId, runtime: verdict.runtime }).sentence;
 		case "no-model":
-			return describeMissing({ kind: "model", target: verdict.targetId }).sentence;
+			return describeMissing({ kind: "model", target: verdict.connectionId }).sentence;
 		default:
 			return "No usable default connection is configured.";
 	}
@@ -143,8 +143,12 @@ export function describeKeptChatRoute(
 	settings: Readonly<PancodeSettings>,
 	verdict: Extract<DefaultConnectionVerdict, { kind: "missing-credential" }>,
 ): string {
-	const target = settings.connections.find((entry) => entry.id === verdict.targetId);
+	const target = settings.connections.find((entry) => entry.id === verdict.connectionId);
 	const model = settings.chat.model ?? target?.defaultModel;
-	const missing = firstMissing(settings) ?? { kind: "credential", target: verdict.targetId, provider: verdict.store };
-	return `Chat: ${verdict.targetId}${model ? ` / ${model}` : ""} is unavailable. ${describeMissing(missing).sentence} Your saved chat route is kept.`;
+	const missing = firstMissing(settings) ?? {
+		kind: "credential",
+		target: verdict.connectionId,
+		provider: verdict.store,
+	};
+	return `Chat: ${verdict.connectionId}${model ? ` / ${model}` : ""} is unavailable. ${describeMissing(missing).sentence} Your saved chat route is kept.`;
 }

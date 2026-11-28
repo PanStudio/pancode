@@ -685,7 +685,7 @@ describe("worker rendering invariants", () => {
 			attempt: 0,
 			requestOrigin: "user",
 			agentId: "scout",
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "worker-model",
 			runtimeId: "openai",
 			runtimeKind: "http",
@@ -2617,7 +2617,7 @@ it("renders aligned helper rows with Standard activity and keeps their identity 
 		task: "Explore the source architecture",
 		runtimeKind: "http",
 		runtimeId: "openai-compat",
-		targetId: "blade",
+		connectionId: "blade",
 		wireModelId: "model",
 		pid: null,
 	});

@@ -116,7 +116,7 @@ export function createWorkerRound(scope: WorkerRunScope) {
 			safety.policy?.informationFlow?.() ?? EMPTY_INFORMATION_FLOW_POLICY,
 			scope.runFlow,
 			resolveModelDestination({
-				targetId: input.target.id,
+				connectionId: input.target.id,
 				runtimeId: input.runtime.id,
 				url: input.target.url ?? null,
 				model: input.wireModelId,

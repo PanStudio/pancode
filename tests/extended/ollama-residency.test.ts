@@ -182,7 +182,7 @@ it("reports a model the worker's request loaded, once, and never one that was al
 	} finally {
 		setModelLoadReportSink(null);
 	}
-	deepStrictEqual(reports, [{ runtimeId: "ollama", targetId: "ollama", modelId: "cold:latest", aliasIds: [] }]);
+	deepStrictEqual(reports, [{ runtimeId: "ollama", connectionId: "ollama", modelId: "cold:latest", aliasIds: [] }]);
 });
 
 function workerRoute(url: string, node: RunNodeIdentity = { id: "local", kind: "local" }): WorkerModelLoadRoute {
@@ -198,7 +198,9 @@ it("releases at exit a model a worker reported, and only that one", async () => 
 	const target = await fixture();
 	target.resident.add("operator:latest");
 	target.resident.add("worker:latest");
-	ok(adoptWorkerModelLoad({ targetId: "ollama-t", modelId: "worker:latest", aliasIds: [] }, workerRoute(target.url)));
+	ok(
+		adoptWorkerModelLoad({ connectionId: "ollama-t", modelId: "worker:latest", aliasIds: [] }, workerRoute(target.url)),
+	);
 	await releasePancodeLoadedModelsOnExit();
 	deepStrictEqual(target.unloads, ["worker:latest"]);
 	strictEqual(target.resident.has("operator:latest"), true);
@@ -207,8 +209,8 @@ it("releases at exit a model a worker reported, and only that one", async () => 
 it("refuses a worker report for another target, another model, or a remote node's loopback server", async () => {
 	const target = await fixture();
 	target.resident.add("worker:latest");
-	const load = { targetId: "ollama-t", modelId: "worker:latest", aliasIds: [] };
-	strictEqual(adoptWorkerModelLoad({ ...load, targetId: "other" }, workerRoute(target.url)), false);
+	const load = { connectionId: "ollama-t", modelId: "worker:latest", aliasIds: [] };
+	strictEqual(adoptWorkerModelLoad({ ...load, connectionId: "other" }, workerRoute(target.url)), false);
 	strictEqual(adoptWorkerModelLoad({ ...load, modelId: "operator:latest" }, workerRoute(target.url)), false);
 	strictEqual(adoptWorkerModelLoad(load, workerRoute(target.url, { id: "dragon", kind: "ssh" })), false);
 	await releasePancodeLoadedModelsOnExit();
@@ -218,7 +220,9 @@ it("refuses a worker report for another target, another model, or a remote node'
 it("never evicts a worker-reported model as a PanCode straggler mid-session", async () => {
 	const target = await fixture();
 	target.resident.add("worker:latest");
-	ok(adoptWorkerModelLoad({ targetId: "ollama-t", modelId: "worker:latest", aliasIds: [] }, workerRoute(target.url)));
+	ok(
+		adoptWorkerModelLoad({ connectionId: "ollama-t", modelId: "worker:latest", aliasIds: [] }, workerRoute(target.url)),
+	);
 	strictEqual(await chat(target.url, "chat:latest"), "stop");
 	strictEqual(await chat(target.url, "chat2:latest"), "stop");
 	deepStrictEqual(target.unloads, ["chat:latest"]);

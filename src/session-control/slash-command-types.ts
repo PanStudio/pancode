@@ -303,7 +303,7 @@ export interface HandleRunDeps {
 	 */
 	onAdmission?: (admission: DispatchAdmission) => void;
 	/** Resolve a named target before the external workspace warning is shown. */
-	runtimeForTarget?: (targetId: string) => string | null;
+	runtimeForTarget?: (connectionId: string) => string | null;
 	/** Live session board, snapshotted before operator run admission. */
 	getDecisionBoard?: () => ReadonlyArray<DecisionLedgerEntry>;
 	/** Strict recipe facts the run's execution role is derived from. */

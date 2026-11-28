@@ -137,21 +137,24 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		onStreamError: (error) => reportDispatchDiagnostic("assignment event stream", error),
 	});
 
-	function cooldownKey(targetId: string, runtimeId: string, wireModelId: string): string {
-		return `${targetId}\0${runtimeId}\0${wireModelId}`;
+	function cooldownKey(connectionId: string, runtimeId: string, wireModelId: string): string {
+		return `${connectionId}\0${runtimeId}\0${wireModelId}`;
 	}
 
-	function describeConnectionBlock(targetId: string, block: ConnectionBreakerBlock | null): string | null {
+	function describeConnectionBlock(connectionId: string, block: ConnectionBreakerBlock | null): string | null {
 		if (block === null) return null;
 		if (block.kind === "probing") {
-			return `connection '${targetId}' is cooling down while one probe run tests it after ${block.reason}`;
+			return `connection '${connectionId}' is cooling down while one probe run tests it after ${block.reason}`;
 		}
-		return `connection '${targetId}' is cooling down for ${Math.ceil(block.remainingMs / 1000)}s after ${block.reason}`;
+		return `connection '${connectionId}' is cooling down for ${Math.ceil(block.remainingMs / 1000)}s after ${block.reason}`;
 	}
 
 	/** Read-only cooldown view for route planning; it never claims a half-open probe. */
-	function connectionCooldownReason(targetId: string, runtimeId: string, wireModelId: string): string | null {
-		return describeConnectionBlock(targetId, connectionBreaker.blocked(cooldownKey(targetId, runtimeId, wireModelId)));
+	function connectionCooldownReason(connectionId: string, runtimeId: string, wireModelId: string): string | null {
+		return describeConnectionBlock(
+			connectionId,
+			connectionBreaker.blocked(cooldownKey(connectionId, runtimeId, wireModelId)),
+		);
 	}
 
 	/**
@@ -161,23 +164,23 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 	 */
 	function assertConnectionNotCoolingDown(
 		req: DispatchRequest,
-		targetId: string,
+		connectionId: string,
 		runtimeId: string,
 		wireModelId: string,
 		probeClaims: ProbeClaim[],
 	): void {
 		if (req.lineage !== undefined) return;
-		const key = cooldownKey(targetId, runtimeId, wireModelId);
+		const key = cooldownKey(connectionId, runtimeId, wireModelId);
 		const owner = req.runIdHint;
 		const block = owner === undefined ? connectionBreaker.blocked(key) : connectionBreaker.admit(key, owner);
-		const reason = describeConnectionBlock(targetId, block);
+		const reason = describeConnectionBlock(connectionId, block);
 		if (reason !== null) throw new Error(`dispatch: ${reason}`);
 		if (owner !== undefined) probeClaims.push({ key, owner });
 	}
 
 	function recordConnectionOutcome(
 		runId: string,
-		targetId: string,
+		connectionId: string,
 		runtimeId: string,
 		wireModelId: string,
 		status: RunStatus,
@@ -190,7 +193,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 				: affectsConnectionBreaker(failureClass)
 					? "failure"
 					: "neutral";
-		connectionBreaker.record(cooldownKey(targetId, runtimeId, wireModelId), runId, outcome, failureClass);
+		connectionBreaker.record(cooldownKey(connectionId, runtimeId, wireModelId), runId, outcome, failureClass);
 	}
 
 	const recordingJournal = createRecordingJournal();

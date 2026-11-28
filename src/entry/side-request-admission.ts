@@ -55,11 +55,11 @@ export function createSideRequestAdmission(deps: {
 	role?: Extract<AgentRole, "system-one" | "safety-judge">;
 }): LlmRequestAdmission {
 	const role = deps.role ?? "system-one";
-	return async ({ engine, targetId, model, signal }) => {
+	return async ({ engine, connectionId, model, signal }) => {
 		const session = deps.currentSession();
 		const repoIdentity = deps.repoIdentity();
-		const target = deps.providers.getConnection(targetId);
-		if (target === null) throw new LlmAdmissionRefused(`connection '${targetId}' is no longer configured`);
+		const target = deps.providers.getConnection(connectionId);
+		if (target === null) throw new LlmAdmissionRefused(`connection '${connectionId}' is no longer configured`);
 		const pricing = resolveEffectivePricing(
 			target,
 			deps.providers.getRuntime?.(target.runtime) ?? { id: target.runtime },
@@ -85,7 +85,7 @@ export function createSideRequestAdmission(deps: {
 			? beginCall(
 					{
 						connection: {
-							connectionId: targetId,
+							connectionId: connectionId,
 							runtimeId: target.runtime,
 							api: deps.providers.getRuntime?.(target.runtime)?.apiFamily ?? "unknown",
 							requestedModel: model,

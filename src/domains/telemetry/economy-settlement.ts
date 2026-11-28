@@ -700,9 +700,9 @@ function remember(callId: string, attemptId: string, settled: Settled): void {
 type ConnectionFunding = { target: ConnectionDescriptor | undefined; funding: FundingResolution };
 
 /** The target and the pool it draws on, as the user's settings bind them now. */
-function connectionFundingOf(targetId: string, runtimeId: string): ConnectionFunding {
+function connectionFundingOf(connectionId: string, runtimeId: string): ConnectionFunding {
 	const settings = currentSettings();
-	const target = settings?.connections.find((candidate) => candidate.id === targetId);
+	const target = settings?.connections.find((candidate) => candidate.id === connectionId);
 	const definitions = settings?.funding ?? {};
 	const binding = target?.funding;
 	const observation =
@@ -743,13 +743,13 @@ export function noteCallStarted(started: CallStarted): void {
 }
 
 function inputsFor(
-	route: { targetId: string; runtimeId: string; api: string | undefined },
+	route: { connectionId: string; runtimeId: string; api: string | undefined },
 	model: string | null,
 	resolved: ConnectionFunding,
 	busy: BusyInterval | undefined,
 ): CallEconomyInputs {
 	const { target, funding } = resolved;
-	const poolKey = funding.status === "unknown" ? `target:${route.targetId}` : `pool:${funding.poolId}`;
+	const poolKey = funding.status === "unknown" ? `target:${route.connectionId}` : `pool:${funding.poolId}`;
 	return {
 		funding,
 		runtime: { id: route.runtimeId, tier: getRuntimeRegistry().get(route.runtimeId)?.tier },
@@ -765,7 +765,7 @@ function hostInputs(settled: CallSettled, wallMs: number): CallEconomyInputs {
 	const resolved = fundingAtStart.get(settled.attemptId) ?? connectionFundingOf(connectionId, runtimeId);
 	fundingAtStart.delete(settled.attemptId);
 	return inputsFor(
-		{ targetId: connectionId, runtimeId, api },
+		{ connectionId: connectionId, runtimeId, api },
 		pricedModel(settled.connection)?.model ?? null,
 		resolved,
 		busyIntervalOf(settled, wallMs),
@@ -849,7 +849,7 @@ function settleRest(
 		const at = Number.isFinite(ended) ? new Date(ended) : new Date();
 		const model = wireModelId.length === 0 || wireModelId === "auto" ? null : wireModelId;
 		const inputs = inputsFor(
-			{ targetId: connectionId, runtimeId, api: undefined },
+			{ connectionId: connectionId, runtimeId, api: undefined },
 			model,
 			connectionFundingOf(connectionId, runtimeId),
 			undefined,

@@ -106,7 +106,7 @@ export interface RunOwnerRecord {
 	started: DispatchStartedPayload;
 }
 
-type PersistedDispatchStartedPayload = Omit<DispatchStartedPayload, "targetId" | "routeMove"> & {
+type PersistedDispatchStartedPayload = Omit<DispatchStartedPayload, "connectionId" | "routeMove"> & {
 	connectionId: string;
 	routeMove?: { fromConnectionId: string; fromModelId: string; reason: string } | undefined;
 };
@@ -119,14 +119,14 @@ export function writeRunOwnerRecord(
 	owner: OwnerIdentity = ownerIdentity(),
 ): boolean {
 	if (!isSafeId(started.runId)) return false;
-	const { targetId, routeMove, ...rest } = started;
+	const { connectionId, routeMove, ...rest } = started;
 	const persistedStarted: PersistedDispatchStartedPayload = {
 		...rest,
-		connectionId: targetId,
+		connectionId: connectionId,
 		...(routeMove !== undefined
 			? {
 					routeMove: {
-						fromConnectionId: routeMove.fromTargetId,
+						fromConnectionId: routeMove.fromConnectionId,
 						fromModelId: routeMove.fromModelId,
 						reason: routeMove.reason,
 					},
@@ -161,11 +161,11 @@ export function readRunOwnerRecord(stateDir: string, runId: string): RunOwnerRec
 	const { connectionId, routeMove, ...rest } = startedRaw as PersistedDispatchStartedPayload;
 	const started: DispatchStartedPayload = {
 		...rest,
-		targetId: connectionId,
+		connectionId: connectionId,
 		...(routeMove !== undefined
 			? {
 					routeMove: {
-						fromTargetId: routeMove.fromConnectionId,
+						fromConnectionId: routeMove.fromConnectionId,
 						fromModelId: routeMove.fromModelId,
 						reason: routeMove.reason,
 					},

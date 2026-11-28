@@ -65,7 +65,7 @@ const ownedEndpointsByConnection = new Map<string, { baseUrl: string; headers: R
 
 interface PancodeRuntimeMetadata {
 	pancode?: {
-		targetId: string;
+		connectionId: string;
 		runtimeId: string;
 		/** Present only when settings set the target lifecycle explicitly. */
 		lifecycle?: "user-managed" | "pancode-managed";
@@ -81,7 +81,7 @@ function pancodeQuirks(model: Model<"ollama-native">): LocalModelQuirks | undefi
 }
 
 function ollamaConnectionId(model: Model<"ollama-native">): string {
-	return (model as Model<"ollama-native"> & PancodeRuntimeMetadata).pancode?.targetId ?? model.provider;
+	return (model as Model<"ollama-native"> & PancodeRuntimeMetadata).pancode?.connectionId ?? model.provider;
 }
 
 /**
@@ -106,7 +106,7 @@ async function reconcileOllamaResidency(
 	let resident: ResidentModelInfo[] = [];
 	const adapter: ResidencyAdapter = {
 		targetKey: residencyConnectionKey("ollama", baseUrl),
-		targetId: ollamaConnectionId(model),
+		connectionId: ollamaConnectionId(model),
 		runtimeId: "ollama",
 		keepModelId: model.id,
 		managed: true,
@@ -467,7 +467,7 @@ function runStream(
 	// Events go straight into the watched stream, so this function's own catch
 	// still decides how a failed turn ends.
 	const stream = createDegradedInferenceStream({
-		targetId: ollamaConnectionId(model),
+		connectionId: ollamaConnectionId(model),
 		runtimeId: "ollama",
 		model: model.id,
 		...(signal ? { signal } : {}),
@@ -606,7 +606,7 @@ function runStream(
 						reportPancodeModelLoad(
 							{
 								runtimeId: "ollama",
-								targetId: ollamaConnectionId(model),
+								connectionId: ollamaConnectionId(model),
 								modelId: model.id,
 								aliasIds: loadedId === model.id ? [] : [loadedId],
 							},

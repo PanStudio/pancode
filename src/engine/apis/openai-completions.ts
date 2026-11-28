@@ -99,7 +99,7 @@ const piOpenAICompletions = openAICompletionsApi();
 
 interface PancodeRuntimeMetadata {
 	pancode?: {
-		targetId: string;
+		connectionId: string;
 		runtimeId: string;
 		/** Present only when settings set the target lifecycle explicitly. */
 		lifecycle?: "user-managed" | "pancode-managed";
@@ -487,7 +487,7 @@ function withLiteLLMRouteFailureAdvice(
 				if (event.type === "error" && event.reason !== "aborted" && event.error.stopReason !== "aborted") {
 					event.error.errorMessage = liteLLMRouteFailureMessage(
 						event.error.errorMessage,
-						metadata.targetId,
+						metadata.connectionId,
 						model.id,
 						hasPartialResponse || event.error.content.length > 0,
 					);
@@ -502,7 +502,7 @@ function withLiteLLMRouteFailureAdvice(
 				model,
 				err instanceof Error && err.name === "AbortError"
 					? err
-					: new Error(liteLLMRouteFailureMessage(message, metadata.targetId, model.id, hasPartialResponse)),
+					: new Error(liteLLMRouteFailureMessage(message, metadata.connectionId, model.id, hasPartialResponse)),
 			);
 		}
 	})();
@@ -904,7 +904,7 @@ function malformedToolArgsMessage(
 	argumentsError: string | undefined,
 ): string {
 	const metadata = runtimeMetadata(model);
-	const target = metadata?.targetId ?? model.provider;
+	const target = metadata?.connectionId ?? model.provider;
 	const runtime = metadata?.runtimeId ?? model.provider;
 	// Pi 1.3 empties the arguments of a call whose JSON did not parse and names the fault (upstream #10897). The
 	// call still fails closed here, but as malformed JSON rather than as the empty-arguments template fault.
@@ -1153,7 +1153,7 @@ async function ensureResidencyForModel(
 	if (typeof model.baseUrl !== "string" || model.baseUrl.length === 0) return;
 	await ensureLlamaCppResidency({
 		baseUrl: model.baseUrl,
-		targetId: metadata.targetId ?? model.provider,
+		connectionId: metadata.connectionId ?? model.provider,
 		runtimeId: metadata.runtimeId,
 		keepModelId: model.id,
 		managed: residencyManagedFor(metadata.lifecycle),
@@ -1214,7 +1214,7 @@ function degradedWatchOptions(
 						...(options.signal ? { signal: options.signal } : {}),
 					});
 	return {
-		targetId: metadata?.targetId ?? model.provider,
+		connectionId: metadata?.connectionId ?? model.provider,
 		runtimeId: metadata?.runtimeId ?? model.provider,
 		model: model.id,
 		...(options.signal !== undefined ? { signal: options.signal } : {}),
@@ -1249,7 +1249,7 @@ export function withLocalResidency(
 			for await (const event of sourceFactory(residency.model)) {
 				if (event.type === "error" && isLmStudioModel(model)) {
 					invalidateLmStudioCatalog({
-						id: runtimeMetadata(model)?.targetId ?? model.provider,
+						id: runtimeMetadata(model)?.connectionId ?? model.provider,
 						runtime: "lmstudio",
 						url: model.baseUrl,
 					});

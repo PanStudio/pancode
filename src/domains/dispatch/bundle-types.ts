@@ -94,7 +94,7 @@ export interface ActiveRun {
 	permit?: WorkerPermit;
 	startedAt: string;
 	timing: RunPhaseMarks;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	runtimeKind: RunKind;

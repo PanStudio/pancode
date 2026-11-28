@@ -59,7 +59,7 @@ export interface BootMemoryCells {
 
 /** What wireBootMemory reads from the names bootOrchestrator built before it. */
 export interface BootMemoryInput {
-	admitModelFlow: (destination: { targetId: string; runtimeId: string; wireModelId: string }) => string | null;
+	admitModelFlow: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	bus: TelemetryHub;
 	config: ConfigContract | undefined;
 	flowLedger: ReturnType<typeof createFlowLedger>;

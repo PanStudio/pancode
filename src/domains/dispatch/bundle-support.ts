@@ -128,11 +128,11 @@ export function rootOriginFields(req: DispatchRequest): { rootRequestOrigin?: Di
 /** The move a start event names: only one that actually left the route it came from. */
 export function routeMoveFields(
 	req: DispatchRequest,
-	targetId: string,
+	connectionId: string,
 	wireModelId: string,
 ): { routeMove?: NonNullable<DispatchRequest["routeMove"]> } {
 	const move = req.routeMove;
-	if (move === undefined || (move.fromTargetId === targetId && move.fromModelId === wireModelId)) return {};
+	if (move === undefined || (move.fromConnectionId === connectionId && move.fromModelId === wireModelId)) return {};
 	return { routeMove: move };
 }
 
@@ -180,11 +180,11 @@ export async function awaitEventDrain(drained: Promise<void>, graceMs = DISPATCH
 export class RetryRoutesRefusedError extends Error {}
 
 /** One refused alternate in words: a down target says so, anything else keeps admission's reason. */
-export function routeRefusalWords(targetId: string, error: unknown): string {
+export function routeRefusalWords(connectionId: string, error: unknown): string {
 	const message = error instanceof Error ? error.message : String(error);
 	const reason = message
 		.replace(/^dispatch: /u, "")
 		.replace(/^admission denied: /u, "")
 		.replace(/^connection '[^']*' unavailable: /u, "");
-	return /^health down\b/u.test(reason) ? `${targetId} is down` : `${targetId} could not take it (${reason})`;
+	return /^health down\b/u.test(reason) ? `${connectionId} is down` : `${connectionId} could not take it (${reason})`;
 }

@@ -42,11 +42,11 @@ function projectCouncils(raw: ReturnType<typeof runHistoryCouncils>) {
 		...raw,
 		councils: raw.councils.map((council) => ({
 			...council,
-			members: council.members.map(({ targetId, ...rest }) => ({ ...rest, connectionId: targetId })),
+			members: council.members.map(({ connectionId, ...rest }) => ({ ...rest, connectionId: connectionId })),
 			synthesis: {
 				...council.synthesis,
 				judge: council.synthesis.judge
-					? (({ targetId, ...rest }) => ({ ...rest, connectionId: targetId }))(council.synthesis.judge)
+					? (({ connectionId, ...rest }) => ({ ...rest, connectionId: connectionId }))(council.synthesis.judge)
 					: null,
 			},
 		})),

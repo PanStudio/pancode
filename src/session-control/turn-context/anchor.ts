@@ -72,7 +72,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 			runtime: agentRuntime,
 			model: agentRuntime.agent.state.model,
 			modelKey: anchorModelKey(agentRuntime),
-			targetId: agentRuntime.targetId,
+			connectionId: agentRuntime.connectionId,
 			runtimeId: agentRuntime.runtimeId,
 			wireModelId: agentRuntime.wireModelId,
 			systemPromptTokens: record.anchor.sys,
@@ -102,7 +102,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 			runtime: agentRuntime,
 			model: agentRuntime.agent.state.model,
 			modelKey: anchorModelKey(agentRuntime),
-			targetId: agentRuntime.targetId,
+			connectionId: agentRuntime.connectionId,
 			runtimeId: agentRuntime.runtimeId,
 			wireModelId: agentRuntime.wireModelId,
 			systemPromptTokens: breakdown.systemPromptTokens,
@@ -139,7 +139,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 			anchor.runtime !== agentRuntime ||
 			anchor.model !== agentRuntime.agent.state.model ||
 			anchor.modelKey !== anchorModelKey(agentRuntime) ||
-			anchor.targetId !== agentRuntime.targetId ||
+			anchor.connectionId !== agentRuntime.connectionId ||
 			anchor.runtimeId !== agentRuntime.runtimeId ||
 			anchor.wireModelId !== agentRuntime.wireModelId ||
 			anchor.anchoredMessages.length > messages.length ||
@@ -210,7 +210,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 	 */
 	const routeTokenRatio = (agentRuntime: AgentRuntime, observed?: MessageListDigests): number => {
 		const key = JSON.stringify([
-			agentRuntime.targetId,
+			agentRuntime.connectionId,
 			agentRuntime.runtimeId,
 			agentRuntime.wireModelId,
 			anchorModelKey(agentRuntime),
@@ -238,7 +238,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 			sys: anchor.systemPromptTokens,
 			tools: anchor.toolSchemaTokens,
 			route: {
-				connectionId: agentRuntime.targetId,
+				connectionId: agentRuntime.connectionId,
 				runtimeId: agentRuntime.runtimeId,
 				wireModelId: agentRuntime.wireModelId,
 				modelKey: anchorModelKey(agentRuntime),
@@ -295,7 +295,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 					runtime,
 					model: runtime.agent.state.model,
 					modelKey: anchorModelKey(runtime),
-					targetId: runtime.targetId,
+					connectionId: runtime.connectionId,
 					runtimeId: runtime.runtimeId,
 					wireModelId: runtime.wireModelId,
 					systemPromptTokens: breakdown.systemPromptTokens,

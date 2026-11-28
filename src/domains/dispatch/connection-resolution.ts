@@ -96,7 +96,7 @@ type ConnectionResolutionAttempt = ConnectionResolutionSuccess | ConnectionResol
 
 interface RouteSelection {
 	label: string;
-	targetId: string | null;
+	connectionId: string | null;
 	selectedWorkerTarget: WorkerConnectionConfig | null;
 	problem: string | null;
 }
@@ -108,8 +108,8 @@ interface BestAvailableWorker {
 	healthRank: number;
 }
 
-function capabilityInfoForConnection(providers: ProvidersContract, targetId: string): CapabilityFlags | null {
-	return providers.list().find((entry) => entry.target.id === targetId)?.capabilities ?? null;
+function capabilityInfoForConnection(providers: ProvidersContract, connectionId: string): CapabilityFlags | null {
+	return providers.list().find((entry) => entry.target.id === connectionId)?.capabilities ?? null;
 }
 
 function capabilityInfoForStatusModel(
@@ -124,16 +124,16 @@ function capabilityInfoForStatusModel(
 
 export function capabilityInfoForModel(
 	providers: ProvidersContract,
-	targetId: string,
+	connectionId: string,
 	wireModelId: string | null | undefined,
 ): CapabilityFlags | null {
-	const status = providers.list().find((entry) => entry.target.id === targetId);
+	const status = providers.list().find((entry) => entry.target.id === connectionId);
 	if (!status) return null;
 	return capabilityInfoForStatusModel(providers, status, wireModelId);
 }
 
-function runtimeIdForConnection(providers: ProvidersContract, targetId: string): string | null {
-	return providers.getConnection(targetId)?.runtime ?? null;
+function runtimeIdForConnection(providers: ProvidersContract, connectionId: string): string | null {
+	return providers.getConnection(connectionId)?.runtime ?? null;
 }
 
 function supportsRequiredCapabilities(
@@ -291,17 +291,17 @@ function healthRankForBestAvailable(status: ConnectionStatus): number {
 }
 
 export function requiredCapabilityFailureDetail(
-	targetId: string,
+	connectionId: string,
 	capabilities: CapabilityFlags | null,
 	required: ReadonlyArray<string> | undefined,
 ): string | null {
 	if (!required || required.length === 0) return null;
-	if (!capabilities) return `capability info unavailable for connection '${targetId}'`;
+	if (!capabilities) return `capability info unavailable for connection '${connectionId}'`;
 	const caps = capabilities as unknown as Record<string, unknown>;
 	for (const name of required) {
 		const value = caps[name];
 		if (value === undefined || value === false || value === 0 || value === "") {
-			return `capability '${name}' not supported by connection '${targetId}'`;
+			return `capability '${name}' not supported by connection '${connectionId}'`;
 		}
 	}
 	return null;
@@ -354,15 +354,15 @@ function resolveSelectedDispatchConnection(
 	workerDefault: WorkerConnectionConfig | null,
 	selectedWorkerTarget: WorkerConnectionConfig | null,
 	providers: ProvidersContract,
-	targetId: string,
+	connectionId: string,
 	routeWarning?: string,
 ): ConnectionResolutionAttempt {
-	const target = providers.getConnection(targetId);
+	const target = providers.getConnection(connectionId);
 	if (!target) {
 		return {
 			ok: false,
-			reason: `connection '${targetId}' not found`,
-			message: `dispatch: connection '${targetId}' not found`,
+			reason: `connection '${connectionId}' not found`,
+			message: `dispatch: connection '${connectionId}' not found`,
 		};
 	}
 	const runtime = providers.getRuntime(target.runtime);
@@ -377,7 +377,7 @@ function resolveSelectedDispatchConnection(
 		return {
 			ok: false,
 			reason: `runtime '${runtime.id}' is not a fleet-dispatch connection`,
-			message: `dispatch: connection '${targetId}' uses runtime '${runtime.id}' (${runtime.kind}); this runtime is not a fleet-dispatch connection`,
+			message: `dispatch: connection '${connectionId}' uses runtime '${runtime.id}' (${runtime.kind}); this runtime is not a fleet-dispatch connection`,
 		};
 	}
 	const status = providers.list().find((entry) => entry.target.id === target.id);
@@ -386,23 +386,23 @@ function resolveSelectedDispatchConnection(
 		return {
 			ok: false,
 			reason: statusProblem,
-			message: `dispatch: connection '${targetId}' unavailable: ${statusProblem}`,
+			message: `dispatch: connection '${connectionId}' unavailable: ${statusProblem}`,
 		};
 	}
-	const matchingDefault = workerDefault?.target === targetId ? workerDefault : null;
+	const matchingDefault = workerDefault?.target === connectionId ? workerDefault : null;
 	const fallbackWorkerTarget = selectedWorkerTarget ?? matchingDefault;
 	const requestedWireModelId = req.model ?? fallbackWorkerTarget?.model ?? target.defaultModel;
 	if (!requestedWireModelId) {
 		return {
 			ok: false,
-			reason: `no model for connection '${targetId}'`,
-			message: `dispatch: no model for connection '${targetId}' (set a fleet profile model or connection.defaultModel)`,
+			reason: `no model for connection '${connectionId}'`,
+			message: `dispatch: no model for connection '${connectionId}' (set a fleet profile model or connection.defaultModel)`,
 		};
 	}
 	const wireModelId = status ? canonicalizeWireModelId(status, requestedWireModelId) : requestedWireModelId;
 	const thinkingLevel = (req.thinkingLevel ?? fallbackWorkerTarget?.thinkingLevel ?? "off") as ThinkingLevel;
 	const resolved = resolveRuntimeConnection(providers, {
-		targetId,
+		connectionId,
 		wireModelId,
 		requestedThinkingLevel: thinkingLevel,
 		use: "dispatch",
@@ -418,7 +418,7 @@ function resolveSelectedDispatchConnection(
 		};
 	}
 	const modelCapabilities = resolved.target.capabilities;
-	const capabilityFailure = requiredCapabilityFailureDetail(targetId, modelCapabilities, req.requiredCapabilities);
+	const capabilityFailure = requiredCapabilityFailureDetail(connectionId, modelCapabilities, req.requiredCapabilities);
 	if (capabilityFailure !== null) {
 		return {
 			ok: false,
@@ -448,7 +448,7 @@ function profileRouteSelection(agentId: string, profileName: string, workerProfi
 	if (!profile) {
 		return {
 			label: `agent ${agentId} profile ${profileName}`,
-			targetId: null,
+			connectionId: null,
 			selectedWorkerTarget: null,
 			problem: `fleet profile '${profileName}' not configured`,
 		};
@@ -456,14 +456,14 @@ function profileRouteSelection(agentId: string, profileName: string, workerProfi
 	if (!profile.target) {
 		return {
 			label: `agent ${agentId} profile ${profileName}`,
-			targetId: null,
+			connectionId: null,
 			selectedWorkerTarget: profile,
 			problem: `fleet profile '${profileName}' has no connection`,
 		};
 	}
 	return {
 		label: `agent ${agentId} profile ${profileName}`,
-		targetId: profile.target,
+		connectionId: profile.target,
 		selectedWorkerTarget: profile,
 		problem: null,
 	};
@@ -516,7 +516,7 @@ export function resolveDispatchConnection(
 	}
 	// A profile that is missing or has no target is a configuration error, not an unavailable route: falling back to
 	// the best-available target would run the worker somewhere the operator never chose.
-	if (selection !== null && selection.targetId === null) {
+	if (selection !== null && selection.connectionId === null) {
 		const defined = Object.keys(workerProfiles);
 		throw new Error(
 			`dispatch: route admission refused: ${selection.label}: ${selection.problem}; ${defined.length > 0 ? `define it in fleet.profiles or name one of ${defined.map((name) => `'${name}'`).join(", ")}` : "fleet.profiles defines none"}`,
@@ -534,7 +534,7 @@ export function resolveDispatchConnection(
 		if (capabilityMatchedWorker?.target) {
 			selection = {
 				label: `capability/runtime matched connection ${capabilityMatchedWorker.target}`,
-				targetId: capabilityMatchedWorker.target,
+				connectionId: capabilityMatchedWorker.target,
 				selectedWorkerTarget: capabilityMatchedWorker,
 				problem: null,
 			};
@@ -545,31 +545,31 @@ export function resolveDispatchConnection(
 	if (!selection) {
 		selection = {
 			label: "fleet default",
-			targetId: workerDefault?.target ?? null,
+			connectionId: workerDefault?.target ?? null,
 			selectedWorkerTarget: workerDefault,
 			problem: workerDefault?.target ? null : "not configured",
 		};
 	}
 
-	if (selection.label === "fleet default" && req.workerRuntime && selection.targetId) {
-		const defaultRuntime = runtimeIdForConnection(providers, selection.targetId);
+	if (selection.label === "fleet default" && req.workerRuntime && selection.connectionId) {
+		const defaultRuntime = runtimeIdForConnection(providers, selection.connectionId);
 		if (defaultRuntime !== null && defaultRuntime !== req.workerRuntime) {
 			selection = {
 				...selection,
-				targetId: null,
-				problem: `fleet default connection '${selection.targetId}' does not use requested runtime '${req.workerRuntime}'`,
+				connectionId: null,
+				problem: `fleet default connection '${selection.connectionId}' does not use requested runtime '${req.workerRuntime}'`,
 			};
 		}
 	}
 
-	if (selection.targetId) {
+	if (selection.connectionId) {
 		const attempt = resolveSelectedDispatchConnection(
 			req,
 			recipe,
 			workerDefault,
 			selection.selectedWorkerTarget,
 			providers,
-			selection.targetId,
+			selection.connectionId,
 		);
 		if (attempt.ok) return { ...attempt.target, routeSource: source };
 		selection = { ...selection, problem: attempt.reason };
@@ -611,19 +611,19 @@ export function resolveDispatchConnection(
 }
 
 export function enforceCapabilityGate(
-	targetId: string,
+	connectionId: string,
 	capabilities: CapabilityFlags | null,
 	required: ReadonlyArray<string> | undefined,
 ): void {
 	if (!required || required.length === 0) return;
 	if (!capabilities) {
-		throw new Error(`dispatch: admission denied: capability info unavailable for connection '${targetId}'`);
+		throw new Error(`dispatch: admission denied: capability info unavailable for connection '${connectionId}'`);
 	}
 	const caps = capabilities as unknown as Record<string, unknown>;
 	for (const name of required) {
 		const value = caps[name];
 		if (value === undefined || value === false || value === 0 || value === "") {
-			throw new Error(`dispatch: admission denied: capability '${name}' not supported by connection '${targetId}'`);
+			throw new Error(`dispatch: admission denied: capability '${name}' not supported by connection '${connectionId}'`);
 		}
 	}
 }

@@ -19,7 +19,7 @@ import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
 function mainRuntime(): AgentRuntime {
 	return {
-		targetId: "local",
+		connectionId: "local",
 		runtimeId: "llama.cpp",
 		wireModelId: "role-model",
 		runtimeResolution: {

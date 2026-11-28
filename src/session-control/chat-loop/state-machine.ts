@@ -134,7 +134,7 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 		runtime:
 			| AgentRuntime
 			| {
-					targetId: string;
+					connectionId: string;
 					runtimeId: string;
 					pricedBy: AgentRuntime["runtimeResolution"]["pricedBy"];
 					freeRule?: AgentRuntime["runtimeResolution"]["freeRule"];
@@ -159,7 +159,7 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 						origin,
 						acquire,
 						role,
-						targetId: runtime.targetId,
+						connectionId: runtime.connectionId,
 						runtimeId: runtime.runtimeId,
 						...pricingBasisFields("runtimeResolution" in runtime ? runtime.runtimeResolution : runtime),
 						...(rates !== undefined ? { rates } : {}),
@@ -258,7 +258,7 @@ function createKeepaliveRecord(
 				data: {
 					trigger: "keepalive",
 					phase: refresh.phase,
-					connection: runtime.targetId,
+					connection: runtime.connectionId,
 					model: runtime.wireModelId,
 					promptTokens: refresh.promptTokens,
 					economics: refresh.economics,

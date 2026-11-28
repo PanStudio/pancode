@@ -94,10 +94,10 @@ const NEVER_PREFIXES = ["HERDR_"];
 
 function targetNames(
 	policy: RunEnvPolicy,
-	targetId: string,
+	connectionId: string,
 	source: Readonly<Record<string, string>>,
 ): { names: string[]; prefixes: string[] } {
-	const target = policy.targets.find((entry) => entry.id === targetId);
+	const target = policy.targets.find((entry) => entry.id === connectionId);
 	if (target === undefined) return { names: [], prefixes: [] };
 	const runtime = findBuiltinRuntimeBootMetadata(target.runtime);
 	const runtimeId = runtime?.id ?? target.runtime;
@@ -145,14 +145,14 @@ function nearestTsconfig(entry: string): string | undefined {
 
 /**
  * The variables of `source` one contender is given; the safe-exec allowlist is added when it starts. Reads only the
- * runtime's own configuration. `targetId` null is a check's `verifiers dry-run`, which needs no credentials.
+ * runtime's own configuration. `connectionId` null is a check's `verifiers dry-run`, which needs no credentials.
  */
 export function runEnv(
 	source: Readonly<Record<string, string>>,
 	policy: RunEnvPolicy,
-	targetId: string | null,
+	connectionId: string | null,
 ): Record<string, string> {
-	const scoped = targetId === null ? { names: [], prefixes: [] } : targetNames(policy, targetId, source);
+	const scoped = connectionId === null ? { names: [], prefixes: [] } : targetNames(policy, connectionId, source);
 	const names = new Set([...BASE_NAMES, ...policy.passEnv, ...scoped.names]);
 	const prefixes = [...BASE_PREFIXES, ...scoped.prefixes];
 	const env: Record<string, string> = {};

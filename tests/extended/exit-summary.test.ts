@@ -303,7 +303,7 @@ test("the activity row names its visit scope and a worker whose writes went unre
 		getModel: () => null,
 	});
 	for (const runId of ["run-a", "run-b"]) {
-		bus.emit("run.started", { runId, agentId: "coder", targetId: "local", wireModelId: "m" } as never);
+		bus.emit("run.started", { runId, agentId: "coder", connectionId: "local", wireModelId: "m" } as never);
 		bus.emit("run.completed", { runId, agentId: "coder", outcome: "completed" } as never);
 	}
 	match(
@@ -331,7 +331,7 @@ test("each step of a plan counts as its own worker, and only a retry after a fai
 		getModel: () => null,
 	});
 	const run = (runId: string, agentId: string, assignmentId: string, attempt: number, outcome: string) => {
-		bus.emit("run.started", { runId, agentId, targetId: "local", wireModelId: "m", assignmentId, attempt } as never);
+		bus.emit("run.started", { runId, agentId, connectionId: "local", wireModelId: "m", assignmentId, attempt } as never);
 		bus.emit(outcome === "succeeded" ? "run.completed" : "run.failed", { runId, agentId, outcome } as never);
 	};
 	// A build and its review start under the plan's root at attempt 0; the repair the review asked for enters at 1.
@@ -362,7 +362,7 @@ test("a worker that edited a file and then ran bash outside git counts the file 
 		getToolCounts: () => new Map(),
 		getModel: () => null,
 	});
-	bus.emit("run.started", { runId: "run-a", agentId: "coder", targetId: "local", wireModelId: "m" } as never);
+	bus.emit("run.started", { runId: "run-a", agentId: "coder", connectionId: "local", wireModelId: "m" } as never);
 	bus.emit("run.completed", { runId: "run-a", agentId: "coder", outcome: "completed" } as never);
 	match(
 		renderExitSummary(collector.snapshot(), "on", 160, false, "standard").join("\n"),
@@ -390,7 +390,7 @@ test("the exit card reads a settled worker's receipt that no card handed over, a
 	});
 	// A /fork while the runs worked replaced their cards, so no card hands their receipts over when they settle.
 	for (const runId of ["run-a", "run-b"]) {
-		bus.emit("run.started", { runId, agentId: "coder", targetId: "local", wireModelId: "m" } as never);
+		bus.emit("run.started", { runId, agentId: "coder", connectionId: "local", wireModelId: "m" } as never);
 		bus.emit("run.completed", { runId, agentId: "coder", outcome: "completed" } as never);
 	}
 	receipts["run-b"] = { changedPaths: [] };
@@ -419,7 +419,7 @@ test("a /resume mid-visit keeps the visit's turns, files and workers on the exit
 	});
 	turns = 3;
 	footerTools.set("bash", 2);
-	bus.emit("run.started", { runId: "run-a", agentId: "coder", targetId: "local", wireModelId: "m" } as never);
+	bus.emit("run.started", { runId: "run-a", agentId: "coder", connectionId: "local", wireModelId: "m" } as never);
 	bus.emit("run.completed", { runId: "run-a", agentId: "coder", outcome: "completed" } as never);
 	collector.observeRunResult("run-a", {
 		changedPaths: ["a.txt", "b.txt"],
@@ -1001,7 +1001,7 @@ test("the exit card counts a never-sent call as the footer does, a queued steer 
 	});
 	turns = 2;
 	for (const runId of ["run-a", "run-b"]) {
-		bus.emit("run.started", { runId, agentId: "coder", targetId: "local", wireModelId: "m" } as never);
+		bus.emit("run.started", { runId, agentId: "coder", connectionId: "local", wireModelId: "m" } as never);
 		bus.emit("run.completed", { runId, agentId: "coder", outcome: "cancelled" } as never);
 	}
 	const snapshot = collector.snapshot();

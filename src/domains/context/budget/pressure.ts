@@ -65,7 +65,7 @@ export type ReductionAvailability = "available" | "no-useful-cut" | "unknown";
  * previous behavior.
  */
 export interface AdvisoryContextIdentity {
-	targetId?: string | null;
+	connectionId?: string | null;
 	modelId?: string | null;
 	promptFingerprint?: string | null;
 	toolSignature?: string | null;
@@ -253,7 +253,7 @@ function advisoryIdentity(facts: PressureFacts, policy: ResolvedPressurePolicy):
 		policy.reduce,
 		policy.target,
 		identity.epoch ?? null,
-		identity.targetId ?? null,
+		identity.connectionId ?? null,
 		identity.modelId ?? null,
 		identity.promptFingerprint ?? null,
 		identity.toolSignature ?? null,

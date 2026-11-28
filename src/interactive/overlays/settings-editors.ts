@@ -152,8 +152,8 @@ export function selectModelSubmenu(
 	getActiveTarget: () => string | undefined,
 ): SettingSubmenuBuilder {
 	return (currentValue: string, done: (val?: string) => void) => {
-		const targetId = getActiveTarget();
-		const status = providers.list().find((s) => s.target.id === targetId);
+		const connectionId = getActiveTarget();
+		const status = providers.list().find((s) => s.target.id === connectionId);
 		const models = status ? modelsForConnection(status) : [];
 		if (models.length === 0) {
 			return textInputSubmenu(
@@ -165,7 +165,7 @@ export function selectModelSubmenu(
 			{ value: "(unset)", label: "Use connection default" },
 			...models.map((model) => ({ value: model, label: model })),
 		];
-		return selectListSubmenu(`Select model for ${targetId}`, items)(currentValue, done);
+		return selectListSubmenu(`Select model for ${connectionId}`, items)(currentValue, done);
 	};
 }
 
@@ -552,15 +552,15 @@ export function profileNameChoices(live: () => Readonly<PancodeSettings>): Array
  * then the rows refresh; only use/remove commit.
  */
 export function connectionActionsSubmenu(
-	targetId: string,
+	connectionId: string,
 	options: BuildSettingItemsOptions | undefined,
 ): SettingSubmenuBuilder {
 	const providers = options?.providers;
 	const requestRefresh = options?.requestRefresh;
 	const connectTarget = options?.connectTarget;
 	return (currentValue: string, done: (val?: string) => void) => {
-		const status = providers?.list().find((entry) => entry.target.id === targetId);
-		const target = status?.target ?? options?.getSettings?.().connections.find((entry) => entry.id === targetId);
+		const status = providers?.list().find((entry) => entry.target.id === connectionId);
+		const target = status?.target ?? options?.getSettings?.().connections.find((entry) => entry.id === connectionId);
 		const runtime = status?.runtime ?? null;
 		const chatEligible = !providers || (runtime !== null && isOrchestratorEligibleRuntime(runtime));
 		// A key PanCode stored can always be replaced from this menu. Once the target refused it, Connect itself asks for the new one.
@@ -627,28 +627,28 @@ export function connectionActionsSubmenu(
 		})()}`;
 		const note = chatEligible ? details : `Not chat-eligible: its runtime is not HTTP/native. ${GLYPH.sep} ${details}`;
 		return selectListSubmenu(
-			`Connection ${targetId}`,
+			`Connection ${connectionId}`,
 			items,
 			note,
 		)(currentValue, (value) => {
 			const refresh = (): void => requestRefresh?.();
 			if (value === "edit") {
 				done();
-				options?.editTarget?.(targetId);
+				options?.editTarget?.(connectionId);
 				return;
 			}
 			if ((value === "connect" || value === "replace-key") && connectTarget) {
 				done();
 				const operationToken = {};
-				options?.onTargetOperationChange?.(targetId, "connect", operationToken);
+				options?.onTargetOperationChange?.(connectionId, "connect", operationToken);
 				refresh();
 				const settle = (): void => {
-					options?.onTargetOperationChange?.(targetId, null, operationToken);
+					options?.onTargetOperationChange?.(connectionId, null, operationToken);
 					refresh();
 				};
 				try {
 					const connecting =
-						value === "replace-key" ? connectTarget(targetId, { replaceKey: true }) : connectTarget(targetId);
+						value === "replace-key" ? connectTarget(connectionId, { replaceKey: true }) : connectTarget(connectionId);
 					void Promise.resolve(connecting).then(settle, settle);
 				} catch {
 					settle();
@@ -658,14 +658,14 @@ export function connectionActionsSubmenu(
 			if (value !== "probe" || !providers) return done(value);
 			done();
 			const operationToken = {};
-			options?.onTargetOperationChange?.(targetId, "probe", operationToken);
+			options?.onTargetOperationChange?.(connectionId, "probe", operationToken);
 			refresh();
 			const settle = (): void => {
-				options?.onTargetOperationChange?.(targetId, null, operationToken);
+				options?.onTargetOperationChange?.(connectionId, null, operationToken);
 				refresh();
 			};
 			try {
-				void Promise.resolve(providers.probeConnection(targetId)).then(settle, settle);
+				void Promise.resolve(providers.probeConnection(connectionId)).then(settle, settle);
 			} catch {
 				settle();
 			}

@@ -54,7 +54,7 @@ import { evaluateRouteReadiness, type RouteReadinessReport } from "./route-readi
 function routeCorrelationFacts(candidate: RouteCandidate): RouteCorrelationFacts {
 	return {
 		agentId: candidate.agentId,
-		targetId: candidate.targetId,
+		connectionId: candidate.connectionId,
 		wireModelId: candidate.modelId,
 		runtimeId: candidate.runtimeId,
 		nodeId: candidate.nodeId,
@@ -71,7 +71,7 @@ export interface RouteCandidate {
 	agentId: string;
 	specFingerprint: string;
 	executionRole: ExecutionRole;
-	targetId: string;
+	connectionId: string;
 	modelId: string;
 	runtimeId: string;
 	nodeId: string;
@@ -134,7 +134,7 @@ function decisionRouteCandidate(value: unknown): value is RouteCandidate {
 		"agentId",
 		"specFingerprint",
 		"executionRole",
-		"targetId",
+		"connectionId",
 		"modelId",
 		"runtimeId",
 		"nodeId",
@@ -418,7 +418,7 @@ export function routeCapabilityKey(candidate: RouteCandidate): string {
 		candidate.agentId,
 		candidate.specFingerprint,
 		candidate.executionRole,
-		candidate.targetId,
+		candidate.connectionId,
 		candidate.modelId,
 		candidate.runtimeId,
 		candidate.nodeId,
@@ -482,7 +482,7 @@ export function routeCandidateKey(candidate: RouteCandidate): string {
 		candidate.agentId,
 		candidate.specFingerprint,
 		candidate.executionRole,
-		candidate.targetId,
+		candidate.connectionId,
 		candidate.modelId,
 		candidate.runtimeId,
 		candidate.nodeId,
@@ -502,7 +502,7 @@ export function sameRouteIdentity(left: RouteCandidate, right: RouteCandidate): 
 export interface RouteIdentityInput {
 	agentId: string;
 	specFingerprint: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	nodeId: string;
@@ -549,7 +549,7 @@ export function toRouteCandidate(identity: RouteIdentityInput, role: RouteRoleIn
 		agentId: identity.agentId,
 		specFingerprint: identity.specFingerprint,
 		executionRole: role.executionRole,
-		targetId: identity.targetId,
+		connectionId: identity.connectionId,
 		modelId: identity.wireModelId,
 		runtimeId: identity.runtimeId,
 		nodeId: identity.nodeId,
@@ -645,7 +645,7 @@ function routeDecisionHash(input: RouteDecisionInput): string {
 			? null
 			: [
 					input.independenceSubject.agentId,
-					input.independenceSubject.targetId,
+					input.independenceSubject.connectionId,
 					input.independenceSubject.wireModelId,
 					input.independenceSubject.runtimeId,
 					input.independenceSubject.nodeId,

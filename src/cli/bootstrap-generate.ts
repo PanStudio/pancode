@@ -216,7 +216,7 @@ function bootstrapTelemetry(
 	};
 	if (!receipt) return telemetry;
 	telemetry.runId = receipt.runId;
-	telemetry.targetId = receipt.targetId;
+	telemetry.connectionId = receipt.connectionId;
 	telemetry.wireModelId = receipt.wireModelId;
 	telemetry.runtimeId = receipt.runtimeId;
 	telemetry.runtimeKind = receipt.runtimeKind;

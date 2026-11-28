@@ -64,7 +64,7 @@ const CREDENTIAL_CHECK_MS = 5_000;
 
 /** Whether an optional ask would wait behind work already on this endpoint. It counts as background memory counts. */
 function slotsFullOn(providers: SystemOneDeps["providers"], destination: EngineDestination): boolean {
-	const target = providers.getConnection(destination.targetId);
+	const target = providers.getConnection(destination.connectionId);
 	if (target === null) return false;
 	const endpointKey = modelEndpointKey(target, destination.wireModelId);
 	if (endpointKey === null) return false;

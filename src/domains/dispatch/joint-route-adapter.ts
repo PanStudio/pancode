@@ -62,7 +62,7 @@ export function adaptJointRouteInput(input: {
 				hardFilters,
 				routeBoundaryRejections(
 					input.request,
-					{ agentId: agent.agentId, targetId: target.targetId, modelId: target.modelId, nodeId: node.nodeId },
+					{ agentId: agent.agentId, connectionId: target.connectionId, modelId: target.modelId, nodeId: node.nodeId },
 					input.exact,
 				),
 			);
@@ -75,7 +75,7 @@ export function adaptJointRouteInput(input: {
 				agentId: agent.agentId,
 				specFingerprint: agent.specFingerprint,
 				executionRole: agent.executionRole,
-				targetId: target.targetId,
+				connectionId: target.connectionId,
 				modelId: target.modelId,
 				runtimeId: target.runtimeId,
 				nodeId: node.nodeId,

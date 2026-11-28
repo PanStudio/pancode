@@ -1135,13 +1135,13 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const bindingProfileName = workers?.agentProfiles?.[WIKI_AGENT_ID];
 		const profileName = route.workerProfile ?? bindingProfileName;
 		const profile = profileName ? workers?.profiles?.[profileName] : undefined;
-		const targetId =
+		const connectionId =
 			route.target ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
-		if (!targetId) return UNRESOLVED_DOCUMENTER_MODEL;
-		const target = providers.getConnection(targetId);
+		if (!connectionId) return UNRESOLVED_DOCUMENTER_MODEL;
+		const target = providers.getConnection(connectionId);
 		const requestedModel = route.model ?? profile?.model ?? workers?.default?.model ?? target?.defaultModel ?? null;
 		if (!requestedModel) return UNRESOLVED_DOCUMENTER_MODEL;
-		const status = providers.list().find((entry) => entry.target.id === targetId);
+		const status = providers.list().find((entry) => entry.target.id === connectionId);
 		return status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;
 	} catch {
 		return UNRESOLVED_DOCUMENTER_MODEL;

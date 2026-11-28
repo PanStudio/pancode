@@ -1711,7 +1711,7 @@ Playbooks support schema versions 1 through 5:
 
 #### Playbook v5: plan, gate, and per-step target
 
-A version 5 agent step, including an agent loop check or repair, may declare either `target: <targetId>` or `profile: <fleet.profiles key>`. It may never declare both. Playbook preflight resolves these values through the same worker routing used by `/run --target` and `/run --agent-profile`. An unknown value refuses before approval and names the target or profile. Versions 1 through 4 continue to refuse both fields.
+A version 5 agent step, including an agent loop check or repair, may declare either `target: <connectionId>` or `profile: <fleet.profiles key>`. It may never declare both. Playbook preflight resolves these values through the same worker routing used by `/run --target` and `/run --agent-profile`. An unknown value refuses before approval and names the target or profile. Versions 1 through 4 continue to refuse both fields.
 
 A `kind: gate` step asks its validator agent to write exactly one repository-relative `path`. The playbook derives the step's write boundary from that path, so a separate `writes` property is refused. Its `run` property names a command whose argv contains one whole-token `{{path}}` placeholder. After the agent writes the executable acceptance check, the coordinator runs it without a shell against the otherwise untouched tree. A red result admits the gate. A green result refuses the run as `gate_not_discriminating`. The fleet ledger records `gatePathHash`, the SHA-256 of the gate file's content. A loop may use `check: {kind: gate, gate: <stepId>}`. Only the bounded output lines beginning with `FAIL` cross that failed check edge into the repair agent.
 
@@ -2110,7 +2110,7 @@ a run under `--turn-mode answer` or `proposal` asked for none
 
 A finished run's record is its own telemetry scope at `<stateDir>/telemetry/runs/<runId>/`. Settlement appends `run.settled` (version 1), which names the redacted `run-result` object holding the run's output, failure text, worktree and host check commands. The evidence assessment follows as `evidence.assessed`, and `run.sealed` closes the scope over the journal's hash chain head, so the seal covers the settled facts, the assessment and every object. A sealed run directory verifies with only its own files ([seals and bundles](../architecture/telemetry.md#seals-and-bundles)). The run's identity is the SHA-256 of its `run.settled` payload, and gate subjects, Scout sources and plan sources cite that digest. In memory, dispatch hands its caller the run's `RunResult`; readers use the read model's run DTO ([read model](../architecture/telemetry.md#read-model)). The fleet provenance facts `run.settled` carries include:
 
-- `node`: the fleet node the worker ran on (`id`, `kind`). The `node.id` explicitly identifies the worker process host executing the task, not the model host (which is represented by the `route.targetId`).
+- `node`: the fleet node the worker ran on (`id`, `kind`). The `node.id` explicitly identifies the worker process host executing the task, not the model host (which is represented by the `route.connectionId`).
 - `budget`: the admitted budget envelope (recipe policy, request, effective phase and clamp reasons).
 - `context`: the briefing byte count and the worker and project context sizes. Their SHA-256 hashes are in `hashes`; briefing prose is not retained and is distinct from bounded project context.
 - `verification`: the evidence state and basis observed from worker
@@ -2245,7 +2245,7 @@ hard block.
 - User-origin and agent-origin runs stream into the chat transcript as an
   attributed worker block. The typed command is echoed dim above the block.
   Header units display `<agentId>` (a council member shows its roster label)
-  then `<targetId>/<wireModelId>` then `run <runId>`, plus `attempt <n>` after a
+  then `<connectionId>/<wireModelId>` then `run <runId>`, plus `attempt <n>` after a
   failover, for fleet workers (such as `◇ coder · node-a/example-coder-model · run 2mkas6s`),
   or `<id> (acp) · run <runId>` with no route for ACP delegation peers. The header
   ends with the execution outcome (`✓ execution ok`, `✗` with the outcome code,

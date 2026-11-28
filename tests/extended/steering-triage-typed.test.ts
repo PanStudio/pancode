@@ -69,7 +69,7 @@ function engine(
 		kind: "systemone",
 		profile: "jev",
 		capabilities,
-		destination: { targetId: "typed", runtimeId: "systemone", wireModelId: "x" },
+		destination: { connectionId: "typed", runtimeId: "systemone", wireModelId: "x" },
 		asked,
 		async decide(request): Promise<EngineReply> {
 			asked.push(request);

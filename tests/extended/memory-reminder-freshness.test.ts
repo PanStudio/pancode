@@ -295,7 +295,7 @@ test("card D delivery: a changed quote withholds its lessons, an operator approv
 				turnId: `turn-${session ?? "unbound"}`,
 				sessionAuthority: session ?? "unbound",
 				cwd,
-				targetId: "t",
+				connectionId: "t",
 				runtimeId: "r",
 				modelId: "m",
 				taskText: "",
@@ -494,7 +494,7 @@ test("card D delivery: a changed quote withholds its lessons, an operator approv
 				delivery: runtime.delivery,
 				onSelection: (selection) => runtime.recordPromptSelection(selection),
 			});
-			const request = { sessionAuthority: "r1", cwd: root, targetId: "t", runtimeId: "r", modelId: "m", taskText: "" };
+			const request = { sessionAuthority: "r1", cwd: root, connectionId: "t", runtimeId: "r", modelId: "m", taskText: "" };
 			strictEqual(runtimeReader({ ...request, turnId: "r1-1", activePaths: [] }), "");
 			const peer = lesson(
 				9,

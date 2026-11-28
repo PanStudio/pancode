@@ -246,7 +246,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 				: undefined);
 		const quota = (message as { codexQuota?: CodexQuotaObservation }).codexQuota;
 		if (quota && state.runtime?.runtimeId === "openai-codex") {
-			noteCodexStreamQuota(state.runtime.targetId, quota);
+			noteCodexStreamQuota(state.runtime.connectionId, quota);
 			payload.codexQuota = quota;
 		}
 		const anthropicResponse = (message as { anthropicResponse?: AnthropicResponseObservation }).anthropicResponse;
@@ -254,7 +254,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 		if (anthropicResponse && state.runtime?.runtimeId === "anthropic-max") {
 			const auth = state.runtime.lastAuthResolution;
 			noteAnthropicStreamQuota(
-				state.runtime.targetId,
+				state.runtime.connectionId,
 				anthropicResponse,
 				auth?.source === "stored-oauth" ? auth.providerId : null,
 			);
@@ -494,7 +494,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (!deps.session.current()) {
 				deps.session.create({
 					cwd: process.cwd(),
-					target: agentRuntime.targetId,
+					target: agentRuntime.connectionId,
 					model: agentRuntime.wireModelId,
 				});
 			}

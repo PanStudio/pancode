@@ -15,7 +15,7 @@ function route(overrides: Partial<RouteCandidate> = {}): RouteCandidate {
 		agentId: "scout",
 		specFingerprint: sha256Hex("spec"),
 		executionRole: "explorer",
-		targetId: "mini",
+		connectionId: "mini",
 		modelId: "kat-coder",
 		runtimeId: "llamacpp",
 		nodeId: "mini",
@@ -53,7 +53,7 @@ describe("contracts/route identity keying", () => {
 	it("a model or target change starts a fresh bucket", () => {
 		strictEqual(counts(route(), route()), true);
 		strictEqual(counts(route(), route({ modelId: "other-model" })), false);
-		strictEqual(counts(route(), route({ targetId: "dynamo" })), false);
+		strictEqual(counts(route(), route({ connectionId: "dynamo" })), false);
 		strictEqual(counts(route(), route({ nodeId: "blade" })), false);
 		strictEqual(counts(route(), route({ runtimeId: "lmstudio" })), false);
 		strictEqual(counts(route(), route({ specFingerprint: sha256Hex("spec-next") })), false);

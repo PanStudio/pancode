@@ -317,7 +317,7 @@ export interface DispatchPlanTaskResolution {
 	agentId: string;
 	/** Stable identity of the recipe surface this route would execute. */
 	specFingerprint: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	/** Canonical inference scheduler identity and its independent request-slot bound. */
@@ -437,7 +437,7 @@ export interface DetachedBatchesContract {
  * One route's in-process circuit breaker. `remainingMs` is read from a monotonic clock for rendering; never persist it.
  */
 export interface RouteBreakerView {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
 	state: BreakerState;

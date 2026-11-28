@@ -1037,7 +1037,7 @@ for (const width of [40, 44, 60, 92, 120]) {
 			for (const placement of ["very-long-placement", "dynamo-long-placement"]) {
 				for (const family of ["qwopus3.8", "llamus3.8", "qwen3", "llama3"]) {
 					model = `${placement}/${family}-27b-q6`;
-					deepStrictEqual(built.harnessFacts.modelIdentity(), { targetId: "blade-gateway", modelId: model });
+					deepStrictEqual(built.harnessFacts.modelIdentity(), { connectionId: "blade-gateway", modelId: model });
 					const composer = built.editor.render(width);
 					for (const row of composer) ok(visibleWidth(row) <= width);
 					const rail = stripTerminalSequences(composer[0] ?? "");
@@ -1056,7 +1056,7 @@ for (const width of [40, 44, 60, 92, 120]) {
 			strictEqual(new Set(identities).size, 8, "all families and placements stay distinct");
 			// The callback carries raw fields; visible identity surfaces sanitize them.
 			model = `very-long-placement/\x1b]0;FAKE_MODEL_NAME\x07qwopus3.8-27b-q6`;
-			deepStrictEqual(built.harnessFacts.modelIdentity(), { targetId: "blade-gateway", modelId: model });
+			deepStrictEqual(built.harnessFacts.modelIdentity(), { connectionId: "blade-gateway", modelId: model });
 			const raw = `${built.editor.render(width).join("\n")}\n${footerRows(120).join("\n")}`;
 			ok(!raw.includes("FAKE_MODEL_NAME") && !raw.includes("\x1b]"), raw);
 			ok(stripTerminalSequences(raw).includes("very-long-placement/qwopus3.8-27b-q6"), raw);

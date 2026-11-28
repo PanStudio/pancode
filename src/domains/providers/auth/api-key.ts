@@ -22,7 +22,7 @@ export function normalizeStoredApiKeyRef(key: string): string | undefined {
 
 function resolveProviderDynamicSecret(
 	value: string,
-	context: { providerId: string; targetId?: string; field?: string },
+	context: { providerId: string; connectionId?: string; field?: string },
 	options?: ResolveConfigValueOptions,
 ): string | undefined {
 	void context;

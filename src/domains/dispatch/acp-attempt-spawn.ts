@@ -36,7 +36,7 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 		req,
 		runJournal,
 		runtimeId,
-		targetId,
+		connectionId,
 		telemetryContext,
 		timing,
 		wireModelId,
@@ -57,7 +57,7 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 						telemetry: {
 							context: telemetryContext,
 							target: {
-								connectionId: targetId,
+								connectionId: connectionId,
 								runtimeId,
 								api: "acp",
 								requestedModel: req.model ?? wireModelId,

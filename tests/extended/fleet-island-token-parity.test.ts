@@ -52,7 +52,7 @@ test("the island's input counts cache reads, so ↑ plus ↓ is the card's proce
 		bus.emit("run.started", {
 			runId: "run-1",
 			agentId: "coder",
-			targetId: "mini",
+			connectionId: "mini",
 			wireModelId: "ornith",
 			runtimeId: "llamacpp",
 			runtimeKind: "http",

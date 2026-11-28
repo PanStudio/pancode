@@ -26,7 +26,7 @@ import { sha256Json, type TurnContextScope } from "./scope.js";
  */
 type LiveBudgetAccounting = Pick<
 	LiveBudgetInput,
-	| "targetId"
+	| "connectionId"
 	| "runtimeId"
 	| "modelId"
 	| "modelApi"
@@ -112,7 +112,7 @@ export function createTurnContextBudget(
 		const details = agentRuntime.runtimeResolution.contextWindowDetails;
 		return sha256Json([
 			"live/1",
-			agentRuntime.targetId,
+			agentRuntime.connectionId,
 			agentRuntime.runtimeId,
 			agentRuntime.wireModelId,
 			agentRuntime.agent.state.model?.api ?? null,
@@ -151,7 +151,7 @@ export function createTurnContextBudget(
 			? shared.overflowFitTokens(agentRuntime, pendingUserText, estimate.tokens)
 			: estimate.tokens;
 		return {
-			targetId: agentRuntime.targetId,
+			connectionId: agentRuntime.connectionId,
 			runtimeId: agentRuntime.runtimeId,
 			modelId: agentRuntime.wireModelId,
 			modelApi: agentRuntime.agent.state.model?.api ?? null,
@@ -187,7 +187,7 @@ export function createTurnContextBudget(
 				: shared.windowWithoutRuntime();
 		const pendingTokens = shared.pendingUserInputTokens();
 		return {
-			targetId: snapshot?.providerId ?? settings.chat?.connection ?? null,
+			connectionId: snapshot?.providerId ?? settings.chat?.connection ?? null,
 			runtimeId: snapshot?.runtimeId ?? null,
 			modelId: snapshot?.modelId ?? settings.chat?.model ?? null,
 			modelApi: null,
@@ -254,7 +254,9 @@ export function createTurnContextBudget(
 			settings.context.compaction.maxTokens,
 			agentRuntime?.agent.state.model ??
 				getCatalogModelForRuntime(
-					accounting.runtimeId ?? settings.connections.find((target) => target.id === accounting.targetId)?.runtime ?? "",
+					accounting.runtimeId ??
+						settings.connections.find((target) => target.id === accounting.connectionId)?.runtime ??
+						"",
 					accounting.modelId ?? "",
 				),
 		);

@@ -57,7 +57,7 @@ function providersFor(runtimeId: "lmstudio" | "llamacpp"): ProvidersContract {
 describe("contracts/chat-template kwargs the runtime cannot carry", () => {
 	it("warns once on LM Studio, naming the keys and the family's own marker", () => {
 		const resolved = resolveRuntimeConnection(providersFor("lmstudio"), {
-			targetId: "fleet",
+			connectionId: "fleet",
 			wireModelId: "nvidia-nemotron-3.5-lightning-30b-a3b",
 			requestedThinkingLevel: "off",
 			use: "orchestrator",
@@ -80,7 +80,7 @@ describe("contracts/chat-template kwargs the runtime cannot carry", () => {
 
 	it("says nothing on llama.cpp, which carries the kwargs", () => {
 		const resolved = resolveRuntimeConnection(providersFor("llamacpp"), {
-			targetId: "fleet",
+			connectionId: "fleet",
 			wireModelId: "nvidia-nemotron-3.5-lightning-30b-a3b",
 			requestedThinkingLevel: "off",
 			use: "orchestrator",

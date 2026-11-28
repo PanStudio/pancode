@@ -369,7 +369,7 @@ describe("runtime resolution with a tool probe result", () => {
 			error: "response was not streamed (1 frame before done)",
 		});
 
-		const resolved = resolveRuntimeConnection(providers, { targetId: "local", wireModelId: MODEL });
+		const resolved = resolveRuntimeConnection(providers, { connectionId: "local", wireModelId: MODEL });
 
 		ok(resolved.ok);
 		strictEqual(resolved.target.toolsVerification?.status, "failed");
@@ -382,7 +382,7 @@ describe("runtime resolution with a tool probe result", () => {
 	it("ignores a probe of another model", () => {
 		const providers = providersWithProbe({ ...base, status: "verified", modelId: "other-model" });
 
-		const resolved = resolveRuntimeConnection(providers, { targetId: "local", wireModelId: MODEL });
+		const resolved = resolveRuntimeConnection(providers, { connectionId: "local", wireModelId: MODEL });
 
 		ok(resolved.ok);
 		strictEqual(resolved.target.toolsVerification, undefined);

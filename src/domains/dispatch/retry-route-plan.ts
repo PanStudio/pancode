@@ -34,8 +34,8 @@ export interface RetryRouteScope {
 	connectionBreaker: ConnectionBreaker;
 	getEffectiveSettings: () => EffectiveSettings;
 	failoverModeFor: (req: DispatchRequest) => DispatchFailoverMode;
-	cooldownKey: (targetId: string, runtimeId: string, wireModelId: string) => string;
-	connectionCooldownReason: (targetId: string, runtimeId: string, wireModelId: string) => string | null;
+	cooldownKey: (connectionId: string, runtimeId: string, wireModelId: string) => string;
+	connectionCooldownReason: (connectionId: string, runtimeId: string, wireModelId: string) => string | null;
 	routeCandidates: (req: DispatchRequest) => ReadonlyArray<DispatchFailoverCandidate>;
 	approvedRetryCandidates: (run: ActiveRun, decision: RetryDecision) => DispatchFailoverCandidate[];
 	memberRetryAttempt: (run: ActiveRun) => number;
@@ -47,7 +47,7 @@ function resolveConnectionIdentity(
 	{ agents, providers }: Pick<RetryRouteScope, "agents" | "providers">,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
-): { targetId: string; runtimeId: string; wireModelId: string } {
+): { connectionId: string; runtimeId: string; wireModelId: string } {
 	const recipe = agents.get(req.agentId);
 	if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
 	const targets = readWorkerConnections(settings);
@@ -60,7 +60,7 @@ function resolveConnectionIdentity(
 		targets.targetOrder,
 		providers,
 	);
-	return { targetId: target.target.id, runtimeId: target.runtime.id, wireModelId: target.wireModelId };
+	return { connectionId: target.target.id, runtimeId: target.runtime.id, wireModelId: target.wireModelId };
 }
 
 export function routeAroundCoolingConnection(
@@ -89,7 +89,9 @@ export function routeAroundCoolingConnection(
 	const mode = failoverModeFor(req);
 	if (mode === "none") return null;
 	const resolved = resolveConnectionIdentity({ agents, providers }, req, settings);
-	const cooling = connectionBreaker.blocked(cooldownKey(resolved.targetId, resolved.runtimeId, resolved.wireModelId));
+	const cooling = connectionBreaker.blocked(
+		cooldownKey(resolved.connectionId, resolved.runtimeId, resolved.wireModelId),
+	);
 	if (cooling === null) return null;
 	const candidates = (mode === "approved" ? (req.allowedCandidates ?? []) : routeCandidates(req)).filter(
 		(candidate) => candidate.agentId === req.agentId,
@@ -104,7 +106,7 @@ export function routeAroundCoolingConnection(
 			);
 			return {
 				candidate,
-				unavailable: connectionCooldownReason(identity.targetId, identity.runtimeId, identity.wireModelId),
+				unavailable: connectionCooldownReason(identity.connectionId, identity.runtimeId, identity.wireModelId),
 			};
 		} catch (error) {
 			return { candidate, unavailable: error instanceof Error ? error.message : String(error) };
@@ -120,12 +122,12 @@ export function routeAroundCoolingConnection(
 		failover: mode,
 		...(mode === "approved" ? { node: next.node } : {}),
 		routeMove: {
-			fromTargetId: resolved.targetId,
+			fromConnectionId: resolved.connectionId,
 			fromModelId: resolved.wireModelId,
 			reason:
 				cooling.kind === "open"
-					? `${resolved.targetId} is cooling down for ${Math.ceil(cooling.remainingMs / 1000)}s after ${failureClassWords(cooling.reason)}`
-					: `one probe run is testing ${resolved.targetId} after ${failureClassWords(cooling.reason)}`,
+					? `${resolved.connectionId} is cooling down for ${Math.ceil(cooling.remainingMs / 1000)}s after ${failureClassWords(cooling.reason)}`
+					: `one probe run is testing ${resolved.connectionId} after ${failureClassWords(cooling.reason)}`,
 		},
 	};
 	if (rerouted.plannedNode !== undefined && rerouted.plannedNode.id !== next.node) delete rerouted.plannedNode;
@@ -156,7 +158,7 @@ export function eligibleAlternateRoute(
 ): (DispatchFailoverCandidate & { contextWindow: number }) | null {
 	const settings = getEffectiveSettings();
 	const failed = {
-		targetId: run.targetId,
+		connectionId: run.connectionId,
 		modelId: run.wireModelId,
 		runtimeId: run.runtimeId,
 		endpointIdentityHash: "",
@@ -165,25 +167,30 @@ export function eligibleAlternateRoute(
 		otherModel
 			? route.modelId !== run.wireModelId
 			: minContextWindow === undefined
-				? route.targetId !== run.targetId
-				: route.targetId !== run.targetId || route.modelId !== run.wireModelId,
+				? route.connectionId !== run.connectionId
+				: route.connectionId !== run.connectionId || route.modelId !== run.wireModelId,
 	);
 	const windows = new Map<string, number>();
 	const probes: RouteAvailability[] = routes.map((route) => {
-		const candidate = { agentId: req.agentId, target: route.targetId, model: route.modelId, node: req.node ?? "local" };
+		const candidate = {
+			agentId: req.agentId,
+			target: route.connectionId,
+			model: route.modelId,
+			node: req.node ?? "local",
+		};
 		if (allowed !== undefined && !allowed(candidate)) {
 			return { candidate, unavailable: "route is outside the approved failover envelope" };
 		}
 		try {
 			const identity = resolveConnectionIdentity(
 				{ agents, providers },
-				{ ...req, target: route.targetId, model: route.modelId },
+				{ ...req, target: route.connectionId, model: route.modelId },
 				settings,
 			);
-			if (identity.targetId !== route.targetId) {
-				return { candidate, unavailable: `route resolved to connection '${identity.targetId}'` };
+			if (identity.connectionId !== route.connectionId) {
+				return { candidate, unavailable: `route resolved to connection '${identity.connectionId}'` };
 			}
-			if (identity.targetId === run.targetId && identity.wireModelId === run.wireModelId) {
+			if (identity.connectionId === run.connectionId && identity.wireModelId === run.wireModelId) {
 				return { candidate, unavailable: "route resolved to the failed route" };
 			}
 			if (otherModel && identity.wireModelId === run.wireModelId) {
@@ -192,12 +199,12 @@ export function eligibleAlternateRoute(
 			// Admission refuses a target that is down or unusable, so choosing one spent the retry on a refusal
 			// while a healthy alternate sat later in the configured order.
 			const usability = connectionUsabilityProblem(
-				providers.list().find((entry) => entry.target.id === identity.targetId),
+				providers.list().find((entry) => entry.target.id === identity.connectionId),
 			);
 			if (usability !== null) return { candidate, unavailable: usability };
-			const capabilities = capabilityInfoForModel(providers, identity.targetId, identity.wireModelId);
+			const capabilities = capabilityInfoForModel(providers, identity.connectionId, identity.wireModelId);
 			const contextWindow = capabilities?.contextWindow ?? 0;
-			windows.set(`${route.targetId}\0${route.modelId}`, contextWindow);
+			windows.set(`${route.connectionId}\0${route.modelId}`, contextWindow);
 			const tooSmall =
 				minContextWindow !== undefined && contextWindow <= minContextWindow
 					? contextWindow > 0
@@ -208,8 +215,8 @@ export function eligibleAlternateRoute(
 				candidate,
 				unavailable:
 					tooSmall ??
-					requiredCapabilityFailureDetail(identity.targetId, capabilities, req.requiredCapabilities) ??
-					connectionCooldownReason(identity.targetId, identity.runtimeId, identity.wireModelId),
+					requiredCapabilityFailureDetail(identity.connectionId, capabilities, req.requiredCapabilities) ??
+					connectionCooldownReason(identity.connectionId, identity.runtimeId, identity.wireModelId),
 			};
 		} catch (error) {
 			return { candidate, unavailable: error instanceof Error ? error.message : String(error) };
@@ -255,7 +262,7 @@ export function planObligationRetry(
 	const unmet = (because: string) => ({
 		settlementDetail: `obligation ${obligation} unmet, not retried because ${because}`,
 	});
-	const failedRoute = `${run.targetId}/${run.wireModelId}`;
+	const failedRoute = `${run.connectionId}/${run.wireModelId}`;
 	const mode = failoverModeFor(run.req);
 	const callerPin = mode === "automatic" && run.req.routeMove === undefined && run.req.model !== undefined;
 	if ((mode === "none" && run.req.routeFree !== true) || callerPin) {
@@ -326,8 +333,8 @@ export function planOverflowRetry(
 	if (maxRetries <= 0 || memberRetryAttempt(run) >= maxRetries) {
 		return { settlementDetail: "context overflow not retried because the retry budget is spent" };
 	}
-	const failedWindow = capabilityInfoForModel(providers, run.targetId, run.wireModelId)?.contextWindow ?? 0;
-	const failedRoute = `${run.targetId}/${run.wireModelId}`;
+	const failedWindow = capabilityInfoForModel(providers, run.connectionId, run.wireModelId)?.contextWindow ?? 0;
+	const failedRoute = `${run.connectionId}/${run.wireModelId}`;
 	if (failedWindow <= 0) {
 		return {
 			settlementDetail: `context overflow not retried because the context window of ${failedRoute} is unknown`,

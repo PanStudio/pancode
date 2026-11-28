@@ -21,7 +21,7 @@ function baseFailedPayload(overrides: Partial<DispatchFailedPayload> = {}): Disp
 	return {
 		runId: "run-1",
 		agentId: "coder",
-		targetId: "mini",
+		connectionId: "mini",
 		wireModelId: "test-model",
 		runtimeId: "rt-1",
 		runtimeKind: "subprocess",

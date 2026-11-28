@@ -497,7 +497,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 			state: { systemPrompt: "You are PanCode.", thinkingLevel: "medium", messages: [], tools: [], model: codex },
 		};
 		const agentRuntime = {
-			targetId: "openai-codex",
+			connectionId: "openai-codex",
 			runtimeId: "openai-codex",
 			wireModelId: codex.id,
 			runtimeResolution: {
@@ -595,7 +595,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 			emitNotice: () => {},
 		});
 		const agentRuntime = {
-			targetId: "openai-codex",
+			connectionId: "openai-codex",
 			runtimeId: "openai-codex",
 			wireModelId: "gpt-6-luna",
 			runtimeResolution: {
