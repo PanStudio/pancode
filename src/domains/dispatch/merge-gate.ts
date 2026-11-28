@@ -80,6 +80,8 @@ export interface MergeGateInput {
 	failedChecks?: ReadonlyArray<string>;
 	/** Checks whose latest verify receipt sealed could-not-run; the worker's own failure on one is not counted (L10). */
 	notRunChecks?: ReadonlySet<string>;
+	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
+	expectedRed?: boolean;
 }
 
 /**
@@ -256,7 +258,7 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 			appliesWhen: "if removing those tests was intended",
 		};
 	}
-	if (input.assurance === "compromised") {
+	if (input.assurance === "compromised" && input.expectedRed !== true) {
 		const { reason, appliesWhen } = compromisedVerdict(
 			input.contract,
 			input.output,
@@ -265,7 +267,13 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 		);
 		return { reason, appliesWhen };
 	}
-	if (input.assurance === "grounded" || input.assurance === "reviewed" || input.contract === null) return null;
+	if (
+		input.assurance === "grounded" ||
+		input.assurance === "reviewed" ||
+		input.expectedRed === true ||
+		input.contract === null
+	)
+		return null;
 	const first = mutationReportChecks(input.contract, input.output).declaredChecks[0];
 	if (first === undefined) return null;
 	return {
