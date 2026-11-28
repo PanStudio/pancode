@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { CatalogRow } from "../../core/catalog-row.js";
 import type { FreeRule, PricedBy } from "../../core/telemetry/schemas.js";
 import { createEngineAi, getEngineSupportedThinkingLevels } from "../../engine/ai.js";
 import type { Api, KnownProvider, Model, Usage } from "../../engine/types.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
+import { connectionCatalogRow } from "./connection-catalog-rows.js";
 import { acceptsImageInput } from "./image-input.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -189,14 +192,29 @@ export function resolveEffectivePricing(
 	// because those targets declare no price. Proxies such as LiteLLM are protocol
 	// tier and can front paid cloud models, so they stay unknown until priced.
 	if (runtime.tier === "local-native") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "local-native" };
-	const catalogModel = getCatalogModelForRuntime(runtime.id, wireModelId);
-	if (!catalogModel) return { rates: null, pricedBy: "none" };
+	// The connection's own listing (OpenRouter `/models/user` for its key) outranks both catalogs.
+	const ownRow = connectionCatalogRow(connection, wireModelId);
+	const catalogModel = ownRow ? undefined : getCatalogModelForRuntime(runtime.id, wireModelId);
+	const cost = ownRow?.cost ?? catalogModel?.cost;
+	if (!cost) return { rates: null, pricedBy: "none" };
 	// An all-zero catalog row is an unpriced placeholder, not a published $0 price (bt-32),
 	// except an OpenRouter `:free` id, whose zero is the published price.
-	if (!hasNonZeroRate(catalogModel.cost) && !catalogModel.id.endsWith(":free")) return { rates: null, pricedBy: "none" };
+	if (!hasNonZeroRate(cost) && !(catalogModel?.id ?? wireModelId).endsWith(":free"))
+		return { rates: null, pricedBy: "none" };
 	return {
-		rates: structuredClone(catalogModel.cost),
+		rates: structuredClone(cost),
 		pricedBy: "catalog",
+	};
+}
+
+/** The catalog row with the connection's own price and limits laid over it, so a synthesized model agrees with pricing. */
+function withConnectionRow(model: Model<Api> | undefined, row: CatalogRow | undefined): Model<Api> | undefined {
+	if (!model || !row) return model;
+	return {
+		...model,
+		cost: structuredClone(row.cost),
+		contextWindow: row.contextWindow ?? model.contextWindow,
+		maxTokens: row.maxTokens ?? model.maxTokens,
 	};
 }
 
@@ -268,9 +286,14 @@ export interface CatalogBackedSynthesisInput {
 }
 
 export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput): Model<Api> {
-	const builtin = getCatalogModelForRuntime(input.runtimeId, input.wireModelId);
+	const ownRow = connectionCatalogRow(input.connection, input.wireModelId);
+	const builtin = withConnectionRow(getCatalogModelForRuntime(input.runtimeId, input.wireModelId), ownRow);
+	const catalogCaps = { ...capabilitiesFromCatalogModel(input.defaultCapabilities, builtin, input.runtimeId) };
+	// A model the key may use that the bundled catalog does not know yet still takes the key's limits.
+	if (!builtin && ownRow?.contextWindow !== undefined) catalogCaps.contextWindow = ownRow.contextWindow;
+	if (!builtin && ownRow?.maxTokens !== undefined) catalogCaps.maxTokens = ownRow.maxTokens;
 	const caps = mergeCapabilities(
-		capabilitiesFromCatalogModel(input.defaultCapabilities, builtin, input.runtimeId),
+		catalogCaps,
 		hintCapabilities(input.kb?.entry),
 		null,
 		input.connection.capabilities ?? null,
@@ -315,7 +338,7 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 					cacheRead: pricing.cacheRead ?? pricing.input,
 					cacheWrite: pricing.cacheWrite ?? 0,
 				}
-			: structuredClone(builtin?.cost ?? FREE_RATES),
+			: structuredClone(builtin?.cost ?? ownRow?.cost ?? FREE_RATES),
 		contextWindow: caps.contextWindow,
 		maxTokens: caps.maxTokens,
 		...(input.connection.cache === undefined && input.mainThreadCacheRetention === undefined

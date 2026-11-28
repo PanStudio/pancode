@@ -6,18 +6,22 @@ import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
+import { sessionSettingsQuery } from "../api/route-queries.js";
 import { Icon } from "../design/icons.js";
 import { announce } from "../interaction/announcer.js";
 import { useDetailsDismiss } from "../interaction/use-details-dismiss.js";
 import { useMenuShortcut } from "../interaction/use-shortcut.js";
-import { type AutonomyLevel, autonomyMenu, currentAutonomy, UNRECOGNIZED_MODE_NOTE } from "./autonomy-model.js";
+import {
+	AUTONOMY_LEVEL_META,
+	type AutonomyLevel,
+	autonomyConfirmState,
+	autonomyFace,
+	autonomyMenu,
+	currentAutonomy,
+	UNRECOGNIZED_MODE_NOTE,
+} from "./autonomy-model.js";
 import { fitAbove } from "./fit-above.js";
 import { useSessionTelemetry } from "./session-telemetry.js";
-
-const LEVELS: Readonly<Record<AutonomyLevel, { label: string; short: string; icon: "shield" | "bolt" }>> = {
-	default: { label: "Default", short: "Default", icon: "shield" },
-	yolo: { label: "YOLO", short: "YOLO", icon: "bolt" },
-};
 
 /**
  * How much PanCode may do without stopping for you in this session, which settings can save as the default
@@ -77,8 +81,7 @@ export function AutonomyPill({
 		},
 	});
 	const settings = useQuery({
-		queryKey: ["session-settings", sessionId],
-		queryFn: () => client.call(routes.sessionSettings, { params: { id: sessionId }, query: {}, body: {} }),
+		...sessionSettingsQuery(client, sessionId),
 		enabled: supported && canSaveDefault && open,
 		retry: false,
 	});
@@ -86,17 +89,21 @@ export function AutonomyPill({
 		meta: { errorSurface: "inline" },
 		retry: false,
 		mutationFn: (level: AutonomyLevel) =>
-			client.call(routes.patchSessionSettings, {
-				params: { id: sessionId },
-				query: {},
-				body: { "safety.autonomy": level },
-			}),
+			client.call(
+				routes.patchSessionSettings,
+				{
+					params: { id: sessionId },
+					query: {},
+					body: { "safety.autonomy": level },
+				},
+				crypto.randomUUID(),
+			),
 		onSuccess: (saved) => {
-			queries.setQueryData(["session-settings", sessionId], saved);
+			queries.setQueryData(sessionSettingsQuery(client, sessionId).queryKey, saved);
 			void queries.invalidateQueries({ queryKey: ["settings-report"] });
 			setConfirmingDefault(false);
 			close();
-			announce(`New sessions now start in ${LEVELS[saved.settings.safety.autonomy].label}.`);
+			announce(`New sessions now start in ${AUTONOMY_LEVEL_META[saved.settings.safety.autonomy].label}.`);
 		},
 	});
 	useMenuShortcut("autonomyMenu", panel, open, setOpen, { enabled: chord && supported && !!current.data });
@@ -104,20 +111,8 @@ export function AutonomyPill({
 	const autonomy = currentAutonomy(current.data, pushed);
 	const level = autonomy.level;
 	const menu = autonomyMenu(autonomy, canSaveDefault ? settings.data?.settings.safety.autonomy : undefined);
-	const offered = menu.saveDefault;
-	const selected = menu.rows.find((row) => row.current);
-	const meta =
-		menu.unrecognized !== undefined
-			? {
-					title: `Mode: ${menu.unrecognized}. ${UNRECOGNIZED_MODE_NOTE}`,
-					short: `Mode: ${menu.unrecognized}`,
-					icon: "shield" as const,
-				}
-			: {
-					title: `${LEVELS[level].label}. ${selected?.description ?? ""}`,
-					short: LEVELS[level].short,
-					icon: LEVELS[level].icon,
-				};
+	const meta = autonomyFace(level, menu);
+	const confirm = autonomyConfirmState(level, menu, confirming, confirmingDefault);
 	const offerDefault = (next: AutonomyLevel) => {
 		if (next === "yolo" && !confirmingDefault) setConfirmingDefault(true);
 		else saveDefault.mutate(next);
@@ -157,21 +152,21 @@ export function AutonomyPill({
 						disabled={locked || set.isPending || row.disabled}
 						onClick={() => choose(row.level)}
 					>
-						<Icon name={row.current ? "check" : LEVELS[row.level].icon} />
+						<Icon name={row.current ? "check" : AUTONOMY_LEVEL_META[row.level].icon} />
 						<span>
-							<strong>{LEVELS[row.level].label}</strong>
+							<strong>{AUTONOMY_LEVEL_META[row.level].label}</strong>
 							{/* Engine text renders as plain text, never as markup. */}
 							<small>{row.description}</small>
 						</span>
 					</button>
 				))}
 				{menu.unrecognized !== undefined ? <p className="autonomy__note">{UNRECOGNIZED_MODE_NOTE}</p> : null}
-				{confirming && menu.unrecognized === undefined ? (
+				{confirm.switchYolo ? (
 					<YoloConfirm
 						question={menu.confirmation}
 						action="Switch to YOLO"
 						pending={set.isPending ? "Switching…" : undefined}
-						disabled={set.isPending}
+						disabled={locked || set.isPending}
 						onConfirm={() => set.mutate("yolo")}
 						onKeep={() => {
 							setConfirming(false);
@@ -179,17 +174,17 @@ export function AutonomyPill({
 						}}
 					/>
 				) : null}
-				{offered !== undefined && !confirming && !confirmingDefault ? (
+				{confirm.saveDefaultOffer !== undefined ? (
 					<button
 						type="button"
 						className="autonomy__default"
 						disabled={locked || saveDefault.isPending}
-						onClick={() => offerDefault(offered)}
+						onClick={() => offerDefault(confirm.saveDefaultOffer as AutonomyLevel)}
 					>
 						{saveDefault.isPending ? "Saving default…" : "Save as default"}
 					</button>
 				) : null}
-				{confirmingDefault && offered === "yolo" ? (
+				{confirm.confirmDefaultYolo ? (
 					<YoloConfirm
 						question={menu.defaultConfirmation}
 						action="Save YOLO as default"

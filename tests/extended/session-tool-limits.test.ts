@@ -124,6 +124,11 @@ test("a * glob in a tool limit names every tool it matches when the tool is chec
 	assert.equal(turnAllowsTool(limits, "gateway"), true, "an MCP glob admits the gateway that carries it");
 	assert.equal(turnAllowsTool(limits, "bash"), false);
 	assert.equal(turnDelegatesTool(limits, "mcp_radius__search"), false);
+	assert.deepEqual(
+		snapshotTurnConstraints(limits)?.deniedTools,
+		["mcp_radius__*"],
+		"a turn started under a glob limit keeps it",
+	);
 	// A scoped turn narrows a glob to the part both sides admit, and never widens it.
 	const turn = narrowTurnConstraints(limits, { allowedTools: ["read", "mcp_docs__*", "bash"] });
 	assert.deepEqual(turn?.allowedTools, ["read", "mcp_docs__*"]);

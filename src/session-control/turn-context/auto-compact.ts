@@ -15,7 +15,7 @@ import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
 import { withinRearmBand } from "../../domains/context/working-set/checkpoint.js";
 import { foldWorkingSet } from "../../domains/context/working-set/fold.js";
 import { resolveWorkingSetPolicy } from "../../domains/context/working-set/policies/index.js";
-import type { CompactInput, CompactResult } from "../../domains/memory/compaction/compact.js";
+import type { CompactInput, CompactResult } from "../../domains/memory/compaction/types.js";
 import { DEFAULT_KEEP_RECENT_TOKENS } from "../../domains/session/compaction/defaults.js";
 import { estimateTokens } from "../../domains/session/compaction/tokens.js";
 import type { SessionContract } from "../../domains/session/contract.js";
@@ -703,8 +703,10 @@ export function createAutoCompactSummary(
 			};
 			decision.measure(compaction.compactionTokens.after);
 		};
+		// A failed overflow summary counts too, so later automatic folds stop paying a broken summarizer; overflow
+		// recovery and /compact still run while paused. Only an operator's /compact stays out of the count.
 		const countAutomaticFailure = (): void => {
-			if (!force && ++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
+			if ((!force || trigger === "overflow") && ++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
 				deps.emitNotice(
 					`automatic compaction paused after ${AUTO_COMPACT_FAILURE_LIMIT} consecutive failures; run /compact to retry`,
 				);

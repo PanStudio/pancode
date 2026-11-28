@@ -27,7 +27,8 @@ export type {
 export { foldDecisions } from "./fact-folds.js";
 export { publishGateDecision } from "./gate-publication.js";
 export { readTaskMemorySpendSummary } from "./memory-spend.js";
-export { explain, READ_MODEL_FOLD } from "./read-model.js";
+export { READ_MODEL_FOLD } from "./read-model/primitives.js";
+export { explain } from "./read-model.js";
 export { cacheReport } from "./read-model-cache.js";
 export { costReport, runCostReport } from "./read-model-cost.js";
 export { callsReport, sessionTelemetry } from "./read-model-reports.js";

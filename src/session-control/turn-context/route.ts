@@ -18,7 +18,7 @@ import {
 	shouldCompact,
 } from "../../domains/session/compaction/auto.js";
 import { summaryOutputReserve } from "../../domains/session/compaction/summary-output.js";
-import { resolveSummaryOutputCap, resolveTurnOutputReserve } from "../output-reserve.js";
+import { resolveFitOutputReserve, resolveSummaryOutputCap, resolveTurnOutputReserve } from "../output-reserve.js";
 import type { CompactionRouteView } from "../turn-context.js";
 import type { TurnContextScope } from "./scope.js";
 
@@ -129,6 +129,10 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 				window: agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow,
 				summaryReserve,
 				turnReserve: () => resolveTurnOutputReserve(agentRuntime, tokens),
+				fit: {
+					triggerWindow: economic.triggerWindow,
+					fitReserve: () => resolveFitOutputReserve(agentRuntime, tokens),
+				},
 			});
 		/** The fraction of the trigger window at which the automatic trigger fires, counting the reserve for `tokens`. */
 		const triggerFraction = (tokens: number): number =>

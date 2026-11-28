@@ -142,7 +142,7 @@ const SHELL_COVERED_TOOLS: ReadonlySet<string> = new Set([ToolNames.Find, ToolNa
  * gateway for a run (schema attachment, the attested signature, the worker
  * prompt, gateway admission and find) asks this one function, so they agree.
  */
-function surfaceToolPlacement(name: string, surface: ReadonlySet<string> | null): ToolPlacement {
+function surfaceToolPlacement(name: string, surface: Pick<ReadonlySet<string>, "has"> | null): ToolPlacement {
 	if (surface !== null && SHELL_COVERED_TOOLS.has(name) && surface.has(ToolNames.Bash)) return "gateway";
 	return toolPlacement(name);
 }
@@ -150,7 +150,7 @@ function surfaceToolPlacement(name: string, surface: ReadonlySet<string> | null)
 /** A registered spec on one surface: its explicit declaration wins, then the surface rule. */
 export function surfaceSpecPlacement(
 	spec: { name: string; placement?: ToolPlacement },
-	surface: ReadonlySet<string> | null,
+	surface: Pick<ReadonlySet<string>, "has"> | null,
 ): ToolPlacement {
 	return spec.placement ?? surfaceToolPlacement(spec.name, surface);
 }

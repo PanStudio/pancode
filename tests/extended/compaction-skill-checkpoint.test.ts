@@ -6,12 +6,9 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { withModelSkillActivation } from "../../src/core/skill-activation.js";
 import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
 import { resolveRecall } from "../../src/domains/context/working-set/recall.js";
-import {
-	type CompactInput,
-	type CompactResult,
-	captureSkillContext,
-	compact,
-} from "../../src/domains/memory/compaction/compact.js";
+import { compact } from "../../src/domains/memory/compaction/compact.js";
+import { captureSkillContext } from "../../src/domains/memory/compaction/skill-context.js";
+import type { CompactInput, CompactResult } from "../../src/domains/memory/compaction/types.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { findCutPoint } from "../../src/domains/session/compaction/cut-point.js";
@@ -507,10 +504,11 @@ describe("mandatory request-fit compaction", () => {
 		const before = f.context.liveContextEstimate(f.runtime, pending);
 		ok(before.tokens + 8192 > 32768);
 		strictEqual(await f.context.runAutoCompact(f.runtime, true, undefined, "overflow", pending), true);
-		// The wire clamp would still send this request; admission keeps a usable eighth plus the wire's margin, and
-		// the suffix keeps 30% of the history space below that so the checkpoint lands under the trigger (bt-18).
+		// The wire clamp would still send this request; admission keeps a usable eighth plus the wire's margin, the
+		// automatic trigger sits a tenth of the window under that fit line, and the suffix keeps 30% of the
+		// history space below the trigger so the checkpoint lands under it (bt-18).
 		const expectedKeep = Math.floor(
-			(Math.min(32768 * f.settings.context.compaction.threshold, 32768 - (32768 / 8 + 4096)) -
+			(Math.min(32768 * f.settings.context.compaction.threshold, 32768 - (32768 / 8 + 4096) - Math.ceil(32768 / 10)) -
 				before.breakdown.systemPromptTokens -
 				before.breakdown.pendingUserTokens) *
 				0.3,

@@ -18,7 +18,7 @@ export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhig
 /** The host parses YAML text up to this size. */
 const ROSTER_MAX_BYTES = 64 * 1024;
 const ENTRY_KEYS = new Set(["connection", "model", "thinking", "label"]);
-const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@/:+-]{0,79}$/u;
+export const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@/:+-]{0,79}$/u;
 
 export class RosterError extends Error {}
 

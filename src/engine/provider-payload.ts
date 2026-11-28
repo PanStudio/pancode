@@ -39,8 +39,8 @@ type CodexChoice = Choice<OpenAICodexResponsesOptions> | Extract<Choice<OpenAIRe
  * Studio, llama.cpp) answer HTTP 400 to the object form ("Invalid tool_choice
  * type: 'object'. Supported string values: none, auto, required"), so
  * completions use "required" over a one-tool surface, which is equivalent.
- * A terminal handoff on completions asks with {@link completionsNamedChoice}
- * first and keeps this spelling as its fallback.
+ * A pinned completions round asks with {@link completionsNamedChoice} first
+ * and keeps this spelling as its fallback.
  */
 const NAMED_CHOICE = {
 	"anthropic-messages": (name: string, rejected: boolean): Choice<AnthropicOptions> =>
@@ -72,7 +72,7 @@ const completionsNamedChoice = (name: string): Choice<OpenAICompletionsOptions> 
 	function: { name },
 });
 
-/** Why a completions route lost the named handoff choice when the reply, not the server, refused it. */
+/** Why a completions route lost the named tool choice when the reply, not the server, refused it. */
 const NAMED_CHOICE_IGNORED = "named tool_choice not honoured on this route";
 
 function isOpenAIResponsesApi(api: string): boolean {
@@ -297,7 +297,8 @@ function toolsRemovedRound(
  * terminal handoff, to retain the cached schema prefix (#423): their named
  * choice picks the tool out of the full list, and a narrowed list would change
  * the tool declarations Pi places at the head of the prompt, so every pinned
- * round would miss the prefix cache. Other APIs narrow to the required tool,
+ * round would miss the prefix cache. OpenAI completions does the same with its
+ * object form, falling back as below. Other APIs narrow to the required tool,
  * so a spelling that cannot name one ("any", "required") still picks exactly
  * it. Returns undefined when the API has no spelling for it or the tool is not
  * declared.
@@ -309,14 +310,15 @@ function toolsRemovedRound(
  * cache (#423). The host retains a middleware requirement until its tool starts;
  * terminal handoffs additionally reject work calls and validate the result.
  *
- * A worker's terminal handoff on completions keeps the full list too and names
- * the tool in the object form, so a local engine reuses the work phase's
- * prefill instead of rendering a new tool block (dynamo measured about 0.9 s
- * against 0.15 s warm). The narrowed "required" request rides along as the
+ * A pinned round on completions, a terminal handoff or a middleware
+ * requirement, keeps the full list too and names the tool in the object form,
+ * so a local engine reuses the earlier rounds' prefill instead of rendering a
+ * new tool block (dynamo measured about 0.9 s against 0.15 s warm). The
+ * narrowed "required" request rides along as the
  * fallback for a server that rejects the object form (llama.cpp, LM Studio);
  * that rejection, or a reply that ignores the choice, is remembered per target,
- * endpoint and model in the state root, and later handoffs there, in this
- * process or a later one, narrow from the start.
+ * endpoint and model in the state root, and later pinned rounds there, in
+ * this process or a later one, narrow from the start.
  */
 function requiredRound(
 	model: EngineModel,
@@ -348,7 +350,7 @@ function requiredRound(
 	}
 	if (round.handoff === true) next = withPayloadEdit(next, (payload) => singleCall(api, payload));
 	const request: ControlledRequest = { context: narrowed, options: next };
-	if (api === "openai-completions" && round.handoff === true && !automatic && namedRejection === undefined) {
+	if (api === "openai-completions" && !automatic && namedRejection === undefined) {
 		const named = completionsNamedChoice(name) as NonNullable<SimpleStreamOptions["toolChoice"]>;
 		return { context, options: { ...next, toolChoice: named }, fallback: request };
 	}
@@ -382,7 +384,7 @@ function choiceKey(model: EngineModel, connectionId: string, kind: "forced" | "n
 }
 
 /**
- * Completions endpoints that refused or ignored the named handoff choice, kept in the state root so a later process
+ * Completions endpoints that refused or ignored the named tool choice, kept in the state root so a later process
  * on the same target, endpoint and model sends the narrowed request at once instead of paying the refused round
  * again (dynamo: LM Studio behind LiteLLM). Pi declares no tool_choice capability for completions, so the first
  * refusal is the only source. Best effort: an unreadable or unwritable file costs that one round again. A mark
@@ -445,7 +447,7 @@ export function applyToolRounds(
 		if (round === undefined) continue;
 		const rejection = rejectedChoices.get(choiceKey(model, connectionId, round.kind === "required" ? "forced" : "none"));
 		const namedRejection =
-			round.kind === "required" && round.handoff === true && model.api === "openai-completions"
+			round.kind === "required" && model.api === "openai-completions"
 				? namedChoiceRejection(model, connectionId)
 				: undefined;
 		let controlled = applyToolRound(model, context, options, round, rejection, namedRejection);
@@ -517,7 +519,8 @@ export function firstToolRoundAttempt(
 }
 
 /**
- * Retry only a rejected routing parameter before output, with one auto attempt (#426). On a route where "none" is
+ * Retry only a rejected routing parameter before output, with one auto attempt (#426); a rejected named completions
+ * choice first retries with its narrowed fallback, which takes that auto attempt if refused too. On a route where "none" is
  * known to re-render, a text-only round first asks with "auto" beside the lockout directive, which keeps the cached
  * prefix; a reply that calls a tool anyway is discarded and the round is sent again with "none".
  */
@@ -536,7 +539,7 @@ export function streamToolRound(
 		void stream.result().then(
 			(message) => {
 				noteCacheRead(routeKey, message, choice);
-				// A server that accepts the named choice but does not constrain to it narrows later handoffs instead.
+				// A server that accepts the named choice but does not constrain to it narrows later pinned rounds instead.
 				const named = initial?.toolName;
 				if (
 					request.fallback !== undefined &&
@@ -562,6 +565,42 @@ export function streamToolRound(
 		if (event.type === "error") Object.assign(event.error, { toolRounds: records });
 		return event;
 	};
+	/**
+	 * The request to send after a refusal of this request's routing parameter before any output, or undefined when the
+	 * event is not such a refusal or the request already asked with auto. A refused named choice moves to its narrowed
+	 * fallback and is remembered for the route; any other refused choice is remembered and retried with auto.
+	 */
+	const refusedRetry = (event: AssistantMessageEvent, request: ControlledRequest): ControlledRequest | undefined => {
+		if (event.type !== "error") return undefined;
+		const message = event.error.errorMessage ?? "";
+		const choice = request.options?.toolChoice;
+		// Pi serializes some HTTP 400s as bare parameter errors. Match that
+		// spelling as well, but never retry auth/rate/server failures (#426).
+		const status = /\b[45]\d\d\b/u.exec(message)?.[0];
+		const rejected =
+			/tool[_ ]choice/iu.test(message) &&
+			(status === "400" ||
+				(status === undefined &&
+					/unsupported parameter|not supported|invalid.*tool_choice|must be specified with.*tools|not found in.*tools.*parameter/iu.test(
+						message,
+					)));
+		if (!rejected || choice === undefined || choice === "auto") return undefined;
+		try {
+			observeRetry?.(event.error);
+		} catch {
+			/* Telemetry cannot change provider retry behavior (#434). */
+		}
+		const reason = (message.split("\n\n")[0] ?? message).slice(0, 512);
+		const fallback = request.fallback;
+		if (fallback !== undefined) rememberNamedChoiceRejection(model, connectionId, reason);
+		else rejectedChoices.set(choiceKey(model, connectionId, choice === "none" ? "none" : "forced"), reason);
+		const retry: ControlledRequest =
+			fallback !== undefined
+				? { ...fallback, ...(request.toolRounds ? { toolRounds: request.toolRounds } : {}) }
+				: { ...request, options: { ...request.options, toolChoice: "auto" } };
+		records.push({ ...initial, choice: retry.options?.toolChoice ?? null, attempt: 1, downgradeReason: reason });
+		return retry;
+	};
 	void (async () => {
 		let source: AssistantMessageEventStream | undefined;
 		try {
@@ -583,52 +622,31 @@ export function streamToolRound(
 				}
 				records.push({ ...initial, attempt: 1 });
 			}
+			let request = controlled;
 			source = observed(controlled);
-			let held: AssistantMessageEvent[] | null = [];
-			for await (const event of source) {
-				if (held !== null && event.type === "start") {
-					held.push(annotate(event));
-					continue;
-				}
-				const message = event.type === "error" ? (event.error.errorMessage ?? "") : "";
-				const choice = controlled.options?.toolChoice;
-				// Pi serializes some HTTP 400s as bare parameter errors. Match that
-				// spelling as well, but never retry auth/rate/server failures (#426).
-				const status = /\b[45]\d\d\b/u.exec(message)?.[0];
-				const rejected =
-					/tool[_ ]choice/iu.test(message) &&
-					(status === "400" ||
-						(status === undefined &&
-							/unsupported parameter|not supported|invalid.*tool_choice|must be specified with.*tools|not found in.*tools.*parameter/iu.test(
-								message,
-							)));
-				if (held !== null && rejected && choice !== undefined && choice !== "auto") {
-					try {
-						if (event.type === "error") observeRetry?.(event.error);
-					} catch {
-						/* Telemetry cannot change provider retry behavior (#434). */
+			// A refused named choice retries with its narrowed fallback, which may be refused in turn and retry with auto.
+			for (;;) {
+				let retry: ControlledRequest | undefined;
+				let held: AssistantMessageEvent[] | null = [];
+				for await (const event of source) {
+					if (held !== null && event.type === "start") {
+						held.push(annotate(event));
+						continue;
 					}
-					const reason = (message.split("\n\n")[0] ?? message).slice(0, 512);
-					const fallback = controlled.fallback;
-					if (fallback !== undefined) rememberNamedChoiceRejection(model, connectionId, reason);
-					else rejectedChoices.set(choiceKey(model, connectionId, choice === "none" ? "none" : "forced"), reason);
-					const retry: ControlledRequest =
-						fallback !== undefined
-							? { ...fallback, ...(controlled.toolRounds ? { toolRounds: controlled.toolRounds } : {}) }
-							: { ...controlled, options: { ...controlled.options, toolChoice: "auto" } };
-					const retryChoice = retry.options?.toolChoice ?? null;
-					records.push({ ...initial, choice: retryChoice, attempt: 1, downgradeReason: reason });
-					source = invoke(retry);
-					for await (const retryEvent of source) output.push(annotate(retryEvent));
+					retry = held === null ? undefined : refusedRetry(event, request);
+					if (retry !== undefined) break;
+					if (held !== null) for (const pending of held) output.push(pending);
+					held = null;
+					output.push(annotate(event));
+				}
+				if (retry === undefined) {
+					if (held !== null) for (const pending of held) output.push(pending);
 					output.end(Object.assign(await source.result(), { toolRounds: records }));
 					return;
 				}
-				if (held !== null) for (const pending of held) output.push(pending);
-				held = null;
-				output.push(annotate(event));
+				request = retry;
+				source = invoke(retry);
 			}
-			if (held !== null) for (const pending of held) output.push(pending);
-			output.end(Object.assign(await source.result(), { toolRounds: records }));
 		} catch (error) {
 			// A thrown delegate must settle the stream too, including the retry;
 			// preserve the provider fault instead of leaving the agent waiting (#426).

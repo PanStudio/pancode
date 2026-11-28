@@ -133,7 +133,7 @@ export interface FleetPreflightRecord {
 }
 
 interface FleetPreflightStoreFile {
-	version: 4;
+	version: 5;
 	records: FleetPreflightRecord[];
 }
 
@@ -141,13 +141,28 @@ function storePath(): string {
 	return join(resolvePancodeDirs().state, "fleet-preflight.json");
 }
 
+function hasValidTargetFacts(record: unknown): record is FleetPreflightRecord {
+	if (typeof record !== "object" || record === null) return false;
+	const targets = (record as { targets?: unknown }).targets;
+	return (
+		Array.isArray(targets) &&
+		targets.every(
+			(entry) =>
+				typeof entry === "object" &&
+				entry !== null &&
+				typeof (entry as { connectionId?: unknown }).connectionId === "string",
+		)
+	);
+}
+
 export function readFleetPreflightRecords(): FleetPreflightRecord[] {
 	const path = storePath();
 	if (!existsSync(path)) return [];
 	try {
 		const parsed = JSON.parse(readFileSync(path, "utf8")) as FleetPreflightStoreFile;
-		// One current version; a store at any other version is discarded and re-probed.
-		if (parsed?.version !== 4 || !Array.isArray(parsed.records)) return [];
+		// One current version; a store at any other version or shape is discarded and re-probed.
+		if (parsed?.version !== 5 || !Array.isArray(parsed.records)) return [];
+		if (!parsed.records.every(hasValidTargetFacts)) return [];
 		return parsed.records;
 	} catch {
 		return [];
@@ -165,7 +180,7 @@ export function recordFleetPreflight(records: ReadonlyArray<FleetPreflightRecord
 		for (const record of [...readFleetPreflightRecords(), ...records]) {
 			merged.set(`${record.nodeId}\0${record.projectRoot}`, record);
 		}
-		const file: FleetPreflightStoreFile = { version: 4, records: [...merged.values()] };
+		const file: FleetPreflightStoreFile = { version: 5, records: [...merged.values()] };
 		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
 	});
 }
@@ -269,13 +284,13 @@ export function routeFactVerdict(
 	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
 	options?: RouteFactEvaluationOptions,
 ): RouteFactVerdict {
-	const targets: NodeConnectionFact[] = [];
+	const connections: NodeConnectionFact[] = [];
 	const resources: NodeResourceFact[] = [];
 	for (const record of records) {
-		targets.push(...record.targets);
+		connections.push(...record.targets);
 		if (record.resources !== null) resources.push(record.resources);
 	}
-	return evaluateRouteFacts(targets, resources, requirement, options);
+	return evaluateRouteFacts(connections, resources, requirement, options);
 }
 
 /** The sandbox the placed node recorded for this project, or null when it has no record. */

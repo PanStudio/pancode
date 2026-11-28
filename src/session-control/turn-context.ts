@@ -39,7 +39,7 @@ import {
 import type { planEviction } from "../domains/context/working-set/engine.js";
 import type { ClassifyCall } from "../domains/context/working-set/superseded.js";
 import { type PinnedContextBlock, pinnedContextDelta } from "../domains/extensions/pinned-context.js";
-import type { CompactInput, CompactResult } from "../domains/memory/compaction/compact.js";
+import type { CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
 import type { MemoryPromptRequest } from "../domains/memory/prompt-cache.js";
 import type { MemoryRecordStanding } from "../domains/memory/prompt-section.js";
 import type { CompiledSessionPrompt } from "../domains/prompts/compiler.js";

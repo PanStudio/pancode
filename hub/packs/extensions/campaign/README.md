@@ -24,9 +24,10 @@ The manifest is the consent. Installing the pack approves this envelope, and an 
 | Capability | Why |
 | --- | --- |
 | `cli: campaign` | The `pancode campaign` verb. It runs the `campaign` command headlessly and prints what the command answers. |
-| `cli.paths` | `--fixture`, `--roster` and `--answers` are opened read-only and `--out` read-write, only for the invocation that names them. |
+| `cli.paths` | `--fixture`, `--roster`, `--answers` and `--grader` are opened read-only and `--out` read-write, only for the invocation that names them. |
 | `commands: campaign` (`long: true`, up to 24 hours) | The campaign itself. |
 | `services.runs` | Each entry is one headless `pancode run` in its fixture copy, one at a time, each up to 86400 seconds, at default or contained yolo autonomy, with its own PanCode home under `--out`. `commands: true` lets `--probe` run another installed extension's command in the copy. |
+| `services.verify` | `--grader` judges each copy after its run by the checks its catalog declares, under the host verification sandbox. |
 
 It has no file, program or network permission of its own. The paths you name on the command line are the only files it
 can reach, and PanCode refuses a path that is `/`, your home directory itself, or overlaps PanCode's own directories,
@@ -87,6 +88,17 @@ refused with exit 2 before anything starts. `--probe <extension>:<command>` then
 <extension> <command> --json` in the copy, against the entry's home, for at most 120 seconds, and records its result as
 the desk's final status.
 
+`--grader <dir>` names a directory of hidden files (tests the agent must not see) and a `.pancode/verifiers.yaml`
+catalog declaring the checks that judge the task. After an entry's run and its probe, the grader is copied over the
+entry's project, replacing any file of the same name, so the agent never saw it and cannot have edited it; every check
+the catalog declares then runs in the copy through the verify service, one after another. The grader must hold the
+catalog, and `--out` must not lie inside it.
+
+`--arm <label>` names the configuration the whole campaign runs under, such as one arm of an ablation. Entries take
+their settings from the config directory the campaign was started with, so compare arms by running one campaign per
+arm, each from a PanCode home whose settings carry that arm. The label (the same characters as a roster label) is
+recorded as `arm` in the campaign document and every `entry.json`, and the report ends with an `arm` line.
+
 Entries are runs an extension started, so each counts toward the nesting limit for extension runs: a campaign started
 from inside a run an extension started is refused when that run is already at the limit.
 
@@ -98,6 +110,17 @@ input tokens with their fresh and cached parts, output tokens, wall time, the ru
 host's assessment and the facts that lowered it), its verification (outcome and cause codes) and the probe's first line.
 Gates and refusals come from the entry's session ledger and journal, tokens from the provider-measured totals that
 `pancode telemetry tokens` reads, and completion and verification from the run's `run_end` frame.
+
+With `--grader`, GRADE shows the checks that passed over those declared, and `entry.json` keeps each check's
+`execution`, `validation`, exit code and duration under `grade`; a check that did not pass gets a note.
+
+CONTEXT shows the peak estimated context against the route's effective window, and a note lists what the context
+engine did. Both come from every session journal under the entry's home (its main session and any worker's), kept in
+`entry.json` under `context`: the peak estimated context and window, the largest prompt a provider measured (its total
+less its output), folds per checkpoint and the tokens they removed, prunes per stage and trigger (`auto` against
+`overflow` shows whether automatic folding ran before the forced path), compaction outcomes, and cache verdicts with
+their expected cold reasons, cache-read tokens and re-prefilled tokens. Only provider- or locally-measured counts are
+summed; an unknown one adds nothing.
 
 The status is `completed` (exit 0), `unscripted` (exit 5, a question the answers file does not script), `timed-out`,
 `failed` (any other exit), `canceled`, or `error` when the entry could not be set up or launched. A failing entry is

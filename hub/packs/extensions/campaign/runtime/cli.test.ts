@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { type CampaignHost, CampaignUsageError, HELP, runCampaignCli } from "./cli.ts";
+import { emptyContextFacts } from "./context-facts.ts";
 import { type CampaignInput, type CampaignResult, emptyDigest } from "./types.ts";
 
 interface Setup {
@@ -63,11 +64,14 @@ function result(input: CampaignInput, statuses: Array<CampaignResult["entries"][
 		timeoutSeconds: input.timeoutSeconds,
 		repeat: 1,
 		autonomy: input.autonomy,
+		grader: input.grader,
+		arm: input.arm,
 		startedAt: "2026-01-01T00:00:00.000Z",
 		completedAt: "2026-01-01T00:01:00.000Z",
 		canceled: false,
 		entries: statuses.map((status, index) => ({
 			schemaVersion: 2,
+			arm: input.arm,
 			index,
 			repetition: 0,
 			label: `e${index}`,
@@ -82,6 +86,29 @@ function result(input: CampaignInput, statuses: Array<CampaignResult["entries"][
 			metrics: { ...emptyDigest(), gates: { reached: ["c1"], interviews: 1, answered: 1, unscripted: 0, unanswered: 0 } },
 			completion: { claimed: "done", assessed: "partly_done", facts: ["failed_check"] },
 			verification: null,
+			grade:
+				index === 0
+					? {
+							checks: [
+								{ id: "hidden", execution: "succeeded", validation: "passed", exitCode: 0, durationMs: 9 },
+								{ id: "edge", execution: "succeeded", validation: "failed", exitCode: 1, durationMs: 9 },
+							],
+							passed: 1,
+							total: 2,
+							error: null,
+						}
+					: null,
+			context:
+				index === 0
+					? {
+							...emptyContextFacts(),
+							sessions: 1,
+							window: 50_000,
+							peakContextTokens: 41_234,
+							pruned: { llm_summary: { count: 2, tokensRemoved: 30_000, triggers: { auto: 1, overflow: 1 } } },
+							compactions: { committed: 2 },
+						}
+					: null,
 			desk: null,
 			error: status === "completed" ? null : "boom\nbang",
 		})),
@@ -209,6 +236,41 @@ describe("campaign command line", () => {
 		assert.equal(yolo.stderr, usage("no sandbox"));
 	});
 
+	it("passes a grader holding a catalog and no --out, and refuses any other", async () => {
+		const { args, host, root, runs } = setup();
+		const withGrader = (grader: string): string[] => [...args, "--grader", grader];
+		const pathOf = (list: string[]) => (flag: string) => list[list.indexOf(flag) + 1] as string;
+		mkdirSync(join(root, "grader"));
+		const empty = withGrader(join(root, "grader"));
+		assert.equal(
+			(await runCampaignCli(empty, host({ path: pathOf(empty) }))).stderr,
+			usage(`--grader ${join(root, "grader")} holds no .pancode/verifiers.yaml to judge with`),
+		);
+		mkdirSync(join(root, "grader", ".pancode"));
+		writeFileSync(join(root, "grader", ".pancode", "verifiers.yaml"), "version: 2\nchecks: []\n");
+		const holdsOut = withGrader(join(root, "grader")).map((arg) =>
+			arg === join(root, "out") ? join(root, "grader", "out") : arg,
+		);
+		assert.equal(
+			(await runCampaignCli(holdsOut, host({ path: pathOf(holdsOut) }))).stderr,
+			usage(`--out ${join(root, "grader", "out")} is inside the grader; the grader is copied whole`),
+		);
+		const answer = await runCampaignCli(empty, host({ path: pathOf(empty) }));
+		assert.equal(answer.exitCode, 0, answer.stderr);
+		assert.equal(runs[0]?.grader, join(root, "grader"));
+	});
+
+	it("records --arm on the input and the summary, and refuses a label it cannot be", async () => {
+		const { args, host, runs } = setup();
+		const answer = await runCampaignCli([...args, "--arm", "fold-off"], host());
+		assert.equal(runs[0]?.arm, "fold-off");
+		assert.ok(answer.stdout.includes("\narm fold-off\nentries and logs under "));
+		assert.equal(
+			(await runCampaignCli([...args, "--arm", "-x y"], host())).stderr,
+			usage("--arm takes at most 80 letters, digits and . _ @ / : + -, starting with a letter or digit"),
+		);
+	});
+
 	it("runs with the answers text and the longest timeout by default", async () => {
 		const { args, host, runs } = setup();
 		const answer = await runCampaignCli([...args, "--json"], host());
@@ -227,9 +289,14 @@ describe("campaign command line", () => {
 		const lines = answer.stdout.split("\n");
 		assert.match(
 			lines[0] ?? "",
-			/^ENTRY {2}STATUS +EXIT {2}DONE +GATES {2}REFUSALS h\/t {2}LOOP {2}INPUT {2}FRESH {2}CACHED {2}OUTPUT {2}WALL {2}DESK$/,
+			/^ENTRY {2}STATUS +EXIT {2}DONE +GRADE {2}GATES {2}REFUSALS h\/t {2}LOOP {2}INPUT {2}FRESH {2}CACHED {2}OUTPUT {2}CONTEXT +WALL {2}DESK$/,
 		);
-		assert.match(lines[1] ?? "", /^e0 +completed +0 +done>partly_done +1 +0\/0 +0 +- +- +- +- +1\.5s +-$/);
+		assert.match(
+			lines[1] ?? "",
+			/^e0 +completed +0 +done>partly_done +1\/2 +1 +0\/0 +0 +- +- +- +- +41\.2K\/50\.0K +1\.5s +-$/,
+		);
+		assert.ok(answer.stdout.includes("e0: context llm_summary 2 (auto 1, overflow 1) -30.0K; compactions committed 2"));
+		assert.ok(answer.stdout.includes("e0: grade missed edge (failed)"));
 		assert.ok(answer.stdout.includes("e1: boom / bang"));
 		assert.ok(answer.stdout.includes("e0: completion facts failed_check"));
 		assert.ok(answer.stdout.endsWith(`\nentries and logs under ${join(root, "out")}\n`));

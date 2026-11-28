@@ -466,8 +466,8 @@ async function followCollectivesView(
 	scope: CollectivesViewScope,
 	collectiveId?: string,
 ): Promise<number> {
-	const { ProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
-	const terminal = new ProcessTerminal();
+	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
+	const terminal = new PassiveProcessTerminal();
 	const tui = new TuiAltScreen(terminal, undefined, undefined, {
 		copySelection: (text) =>
 			import("../engine/clipboard.js")

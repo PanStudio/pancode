@@ -310,7 +310,6 @@ async function runDetachedCollective(
 			runs,
 			sessionId,
 			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
-			...(collectiveRef !== null && requests.length > 1 ? { board: collectiveRef } : {}),
 			...(collectiveRef !== null ? { collective: collectiveRef } : {}),
 		});
 	} catch (err) {
@@ -409,7 +408,6 @@ export async function runDetached(
 			runs,
 			sessionId,
 			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
-			...(peers !== null ? { board: { ledger: peers.ledger, collective: peers.collective } } : {}),
 			...(collective !== null ? { collective: { ledger: collective.ledger, collective: collective.collective } } : {}),
 		});
 	} catch (err) {
@@ -551,7 +549,6 @@ export async function backgroundedDispatchResult(
 			runs: converted.live,
 			sessionId,
 			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
-			...(converted.board !== null ? { board: converted.board } : {}),
 			...(converted.collective !== null ? { collective: converted.collective } : {}),
 		});
 	} catch (err) {

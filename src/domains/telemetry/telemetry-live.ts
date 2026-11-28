@@ -15,7 +15,8 @@ import {
 	subscribePersistedTelemetry,
 } from "./call-journal.js";
 import type { TelemetryReadModel, TelemetryView } from "./contract.js";
-import { attemptsTotal, continueSource, explain, prepareSource, quantityOf, turnsSum } from "./read-model.js";
+import { continueSource, prepareSource } from "./read-model/analysis.js";
+import { attemptsTotal, explain, quantityOf, turnsSum } from "./read-model.js";
 import { cacheReport } from "./read-model-cache.js";
 import { costReport, economyReport, processQuantity } from "./read-model-cost.js";
 import { callRecords, callsReport, sessionRevision, sessionTelemetry } from "./read-model-reports.js";

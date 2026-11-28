@@ -13,9 +13,11 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { type CatalogRow, parseCatalogRow } from "../../core/catalog-row.js";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
+import { setConnectionCatalogRows } from "./connection-catalog-rows.js";
 import { type CapabilityFlags, THINKING_LEVELS, type ThinkingLevel } from "./types/capability-flags.js";
 import {
 	type ConnectionDescriptor,
@@ -47,6 +49,8 @@ export interface ConnectionModelSnapshot {
 	 * target's context tier. `modelCapabilities` holds the writing target's tier; this lets any tier resolve.
 	 */
 	modelContextWindows?: Record<string, CachedContextWindows>;
+	/** The connection's own price and limits per model (OpenRouter `/models/user`), over the public catalog row. */
+	modelRates?: Record<string, CatalogRow>;
 	observedAt: string;
 }
 
@@ -68,6 +72,7 @@ interface ConnectionModelCacheOptions {
 	modelCreatedAt?: Readonly<Record<string, string>>;
 	modelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>>;
 	modelContextWindows?: Readonly<Record<string, CachedContextWindows>>;
+	modelRates?: Readonly<Record<string, CatalogRow>>;
 }
 
 function connectionCacheKey(connectionId: string): string {
@@ -145,6 +150,17 @@ function normalizedCapabilities(
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function normalizedRates(models: ReadonlyArray<string>, rates: unknown): Record<string, CatalogRow> | undefined {
+	if (typeof rates !== "object" || rates === null || Array.isArray(rates)) return undefined;
+	const source = rates as Record<string, unknown>;
+	const out: Record<string, CatalogRow> = {};
+	for (const id of models) {
+		const row = parseCatalogRow(source[id]);
+		if (row !== null) out[id] = row;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Kept only when every model has an entry, possibly empty: a partial record cannot vouch for any tier. */
 function normalizedContextWindows(
 	models: ReadonlyArray<string>,
@@ -192,6 +208,8 @@ function parseSnapshot(value: unknown): ConnectionModelSnapshot | null {
 	if (modelCapabilities !== undefined) snapshot.modelCapabilities = modelCapabilities;
 	const modelContextWindows = normalizedContextWindows(models, row.modelContextWindows);
 	if (modelContextWindows !== undefined) snapshot.modelContextWindows = modelContextWindows;
+	const modelRates = normalizedRates(models, row.modelRates);
+	if (modelRates !== undefined) snapshot.modelRates = modelRates;
 	return snapshot;
 }
 
@@ -219,10 +237,22 @@ function projectToReaderTier(
 	return { ...snapshot, modelCapabilities: projected };
 }
 
-/** Read a fresh snapshot only when it still describes this target identity. */
+/**
+ * Read a fresh snapshot only when it still describes this target identity. Every read also sets the connection's
+ * catalog rows to what the snapshot says, so an expired, missing or re-pointed snapshot stops pricing its models.
+ */
 export function readConnectionModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	options: ConnectionModelCacheOptions = {},
+): ConnectionModelSnapshot | null {
+	const snapshot = readSnapshotFile(connection, options);
+	setConnectionCatalogRows(connection, snapshot?.modelRates);
+	return snapshot;
+}
+
+function readSnapshotFile(
+	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
+	options: ConnectionModelCacheOptions,
 ): ConnectionModelSnapshot | null {
 	const path = connectionModelSnapshotPath(connection.id, options.cacheDir);
 	if (!existsSync(path)) return null;
@@ -247,7 +277,7 @@ export function recordConnectionModelSnapshot(
 	models: ReadonlyArray<string>,
 	options: Pick<
 		ConnectionModelCacheOptions,
-		"cacheDir" | "nowMs" | "modelLabels" | "modelCreatedAt" | "modelCapabilities" | "modelContextWindows"
+		"cacheDir" | "nowMs" | "modelLabels" | "modelCreatedAt" | "modelCapabilities" | "modelContextWindows" | "modelRates"
 	> = {},
 ): boolean {
 	if (connection.id.length === 0 || connection.runtime.length === 0) return false;
@@ -267,10 +297,14 @@ export function recordConnectionModelSnapshot(
 	if (modelCapabilities !== undefined) snapshot.modelCapabilities = modelCapabilities;
 	const modelContextWindows = normalizedContextWindows(snapshot.models, options.modelContextWindows);
 	if (modelContextWindows !== undefined) snapshot.modelContextWindows = modelContextWindows;
+	const modelRates = normalizedRates(snapshot.models, options.modelRates);
+	if (modelRates !== undefined) snapshot.modelRates = modelRates;
+	// This process prices from what was just listed, whether or not the file write below succeeds.
+	setConnectionCatalogRows(connection, snapshot.modelRates);
 	try {
 		// Every successful probe confirms the same list. Rewriting it costs a synchronous fsync on the probe path,
 		// so a snapshot that already says the same and is not yet half way to expiry stands as written.
-		const existing = readConnectionModelSnapshot(connection, {
+		const existing = readSnapshotFile(connection, {
 			...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
 			...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
 			ttlMs: CONNECTION_MODEL_CACHE_TTL_MS / 2,
@@ -302,6 +336,7 @@ export function recordProbedModelSnapshot(
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
 		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),
 		...(probe.modelContextWindows ? { modelContextWindows: probe.modelContextWindows } : {}),
+		...(probe.modelRates ? { modelRates: probe.modelRates } : {}),
 	});
 }
 

@@ -15,14 +15,17 @@ import type {
 	ExtensionRunCommandResult,
 	ExtensionRunEnd,
 	ExtensionRuns,
+	ExtensionVerify,
 } from "pancode/sdk/extension";
 import { type CampaignHost, CampaignUsageError } from "./cli.ts";
+import { readContextFacts } from "./context-facts.ts";
 import {
 	CAMPAIGN_SCHEMA_VERSION,
 	type CampaignEntryCompletion,
 	type CampaignEntryResult,
 	type CampaignEntryStatus,
 	type CampaignEntryVerification,
+	type CampaignGrade,
 	type CampaignInput,
 	type CampaignProbe,
 	type CampaignProbeResult,
@@ -149,6 +152,40 @@ export function copyFixture(fixture: string, project: string): void {
 	for (const destination of masked) writeFileSync(destination, "");
 }
 
+/**
+ * Judge the entry by its hidden checks: copy the grader over the project after the run, so the agent never saw its
+ * tests or its catalog, then run every check the catalog declares through the verify service in that copy.
+ */
+export async function gradeEntry(
+	verify: ExtensionVerify | undefined,
+	grader: string,
+	project: string,
+	signal: AbortSignal,
+): Promise<CampaignGrade> {
+	const grade: CampaignGrade = { checks: [], passed: 0, total: 0, error: null };
+	if (verify === undefined) return { ...grade, error: "this host did not provide the verify service" };
+	try {
+		copyFixture(grader, project);
+		const declared = await verify.list({ path: project });
+		grade.total = declared.length;
+		for (const check of declared) {
+			if (signal.aborted) break;
+			const result = await verify.check(check.id, { path: project });
+			grade.checks.push({
+				id: check.id,
+				execution: result.execution,
+				validation: result.validation,
+				exitCode: result.exitCode,
+				durationMs: result.durationMs,
+			});
+			if (result.validation === "passed") grade.passed++;
+		}
+	} catch (error) {
+		grade.error = errorText(error);
+	}
+	return grade;
+}
+
 /** Write `entry.json` whole, so a reader never sees half of it. */
 function saveEntry(result: CampaignEntryResult): void {
 	const path = join(result.dir, "entry.json");
@@ -179,6 +216,7 @@ async function followRun(runs: ExtensionRuns, id: string, path: string, signal: 
 
 async function runEntry(
 	runs: ExtensionRuns,
+	verify: ExtensionVerify | undefined,
 	signal: AbortSignal,
 	input: CampaignInput,
 	entry: RosterEntry,
@@ -190,6 +228,7 @@ async function runEntry(
 	const home = join(dir, "home");
 	const result: CampaignEntryResult = {
 		schemaVersion: CAMPAIGN_SCHEMA_VERSION,
+		arm: input.arm,
 		index,
 		repetition,
 		label: entry.label,
@@ -204,6 +243,8 @@ async function runEntry(
 		metrics: emptyDigest(),
 		completion: null,
 		verification: null,
+		grade: null,
+		context: null,
 		desk: null,
 		error: null,
 	};
@@ -255,6 +296,9 @@ async function runEntry(
 				result.desk = { ...input.probe, exitCode: null, text: null, data: null, error: errorText(error) };
 			}
 		}
+		result.context = readContextFacts(home);
+		if (input.grader !== null && result.status !== "canceled")
+			result.grade = await gradeEntry(verify, input.grader, project, signal);
 	} catch (error) {
 		result.status = "error";
 		result.error = errorText(error);
@@ -275,6 +319,7 @@ export async function runCampaign(
 	signal: AbortSignal,
 	input: CampaignInput,
 	onProgress: (line: string) => void,
+	verify?: ExtensionVerify,
 ): Promise<CampaignResult> {
 	mkdirSync(input.out, { recursive: true });
 	const startedAt = new Date().toISOString();
@@ -284,7 +329,7 @@ export async function runCampaign(
 		for (const [index, entry] of input.roster.entries()) {
 			const lead = `${pass}entry ${index + 1}/${input.roster.length} ${entry.label}`;
 			onProgress(`${lead}: running`);
-			const result = await runEntry(runs, signal, input, entry, index, repetition);
+			const result = await runEntry(runs, verify, signal, input, entry, index, repetition);
 			const seconds = result.wallMs === null ? "" : ` in ${(result.wallMs / 1000).toFixed(1)}s`;
 			onProgress(`${lead}: ${result.status}${seconds}`);
 			entries.push(result);
@@ -299,6 +344,8 @@ export async function runCampaign(
 		timeoutSeconds: input.timeoutSeconds,
 		repeat: input.repeat,
 		autonomy: input.autonomy,
+		grader: input.grader,
+		arm: input.arm,
 		startedAt,
 		completedAt: new Date().toISOString(),
 		canceled: signal.aborted,
@@ -333,9 +380,15 @@ export function campaignHost(ctx: ExtensionContextV2): CampaignHost {
 		answersRefusal: (text) => runsOf(ctx).refusal({ answers: text }),
 		yoloRefusal: () => runsOf(ctx).refusal({ autonomy: "yolo" }),
 		run: (input) =>
-			runCampaign(runsOf(ctx), ctx.signal, input, (line) => {
-				ctx.progress?.(line);
-			}),
+			runCampaign(
+				runsOf(ctx),
+				ctx.signal,
+				input,
+				(line) => {
+					ctx.progress?.(line);
+				},
+				ctx.verify,
+			),
 		interrupted: () => ctx.signal.aborted,
 	};
 }
