@@ -11,7 +11,7 @@ import {
 	SAFE_EXEC_PIPE_DRAIN_BOUND_MS,
 } from "../core/safe-exec.js";
 import { clampTimerDelayMs } from "../core/timers.js";
-import { win32TaskkillSpec } from "../core/win32-taskkill.js";
+import { signalWin32ProcessTree } from "../core/win32-taskkill.js";
 
 type BoundedLine = { kind: "line"; line: string } | { kind: "oversized" };
 
@@ -161,14 +161,18 @@ export function createProcessTreeTerminator(
 				return (error as NodeJS.ErrnoException).code !== "ESRCH";
 			}
 		}
-		if (platform === "win32" && child.pid !== undefined && Number.isSafeInteger(child.pid) && child.pid > 0) {
-			const { command, args, options } = win32TaskkillSpec(child.pid, name === "SIGKILL");
-			const killer = spawnKiller(command, args, options);
-			killer.once("error", () => {
-				if (!finished && child.exitCode === null) child.kill(name);
-			});
+		if (
+			platform === "win32" &&
+			signalWin32ProcessTree(
+				child.pid,
+				name,
+				() => {
+					if (!finished && child.exitCode === null) child.kill(name);
+				},
+				spawnKiller,
+			)
+		)
 			return true;
-		}
 		return child.exitCode === null && child.kill(name);
 	};
 	const group =
