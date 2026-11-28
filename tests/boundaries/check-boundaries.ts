@@ -794,8 +794,6 @@ const FUNCTION_LINE_CEILING = 500;
  */
 const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/cli/modes/print.ts#runHeadlessMainAgent", 851],
-	["src/domains/dispatch/admission.ts#createCapacityAdmissionController", 547],
-	["src/domains/dispatch/execution-scheduler.ts#executePlan", 662],
 	["src/domains/dispatch/fleet-run.ts#runFleetHoldingWorkspace", 1023],
 	["src/domains/dispatch/worker-spawn.ts#attachWorkerChannel", 738],
 	["src/domains/mcp/http-transport.ts#createMcpHttpTransport", 642],
@@ -821,8 +819,6 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/interactive/overlays/settings-items.ts#buildSettingItems", 519],
 	["src/interactive/panes-runtime.ts#createPanesRuntime", 582],
 	["src/tools/dispatch-admission.ts#createDispatchAdmissionController", 868],
-	["src/tools/dispatch-compete.ts#runCompete", 543],
-	["src/tools/dispatch-runner.ts#runDispatchTool", 515],
 	["src/tools/gateway/index.ts#createGatewayTool", 857],
 	["src/tools/gateway/mcp-capabilities.ts#createMcpCapabilitySource", 1673],
 ]);
