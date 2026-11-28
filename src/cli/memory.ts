@@ -337,8 +337,8 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 				return 2;
 			}
 			// The ledger row words and scopes the lesson; the run's sealed evidence carries its claims (#434).
-			const { openLedger } = await import("../domains/dispatch/state.js");
-			const row = openLedger().get(evidenceId);
+			const { openRunRegistry } = await import("../domains/dispatch/state.js");
+			const row = openRunRegistry().get(evidenceId);
 			const selection = scopeSelection(parsed);
 			const flowRefusal = await evidenceFlowRefusal(
 				evidenceId,

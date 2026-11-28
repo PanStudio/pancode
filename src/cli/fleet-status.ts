@@ -218,18 +218,23 @@ function rowHeartbeat(row: RunEnvelope): RunningRow["heartbeat"] {
  * domain's loader would load the telemetry domain module and the dispatch extension behind it.
  */
 async function ledgerSnapshot(all: boolean, nowMs: number): Promise<StatusSnapshot> {
-	const [{ fleetInspectionScope }, { openLedger }, { readRunCallsJournalSource }, { runTelemetry }, { fleetTotals }] =
-		await Promise.all([
-			import("./fleet-project-scope.js"),
-			import("../domains/dispatch/state.js"),
-			import("../domains/telemetry/run-journal-read.js"),
-			import("../domains/telemetry/read-model-runs.js"),
-			import("../domains/telemetry/read-model-usage.js"),
-		]);
+	const [
+		{ fleetInspectionScope },
+		{ openRunRegistry },
+		{ readRunCallsJournalSource },
+		{ runTelemetry },
+		{ fleetTotals },
+	] = await Promise.all([
+		import("./fleet-project-scope.js"),
+		import("../domains/dispatch/state.js"),
+		import("../domains/telemetry/run-journal-read.js"),
+		import("../domains/telemetry/read-model-runs.js"),
+		import("../domains/telemetry/read-model-usage.js"),
+	]);
 	const scope = fleetInspectionScope(all);
 	const stateDir = pancodeStateDir();
 	const now = new Date(nowMs);
-	const records = openLedger()
+	const records = openRunRegistry()
 		.list()
 		.filter(scope.seesRun)
 		.map((row) => ({ row, telemetry: runTelemetry(row.id, readRunCallsJournalSource(stateDir, row.id), { now }) }));

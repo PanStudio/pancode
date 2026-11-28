@@ -95,39 +95,15 @@ function validatePackServers(root: string, manifest: PluginManifest): HubValidat
 		}));
 }
 
-export function validateHubPack(packageRoot: string, options: HubValidationOptions = {}): HubPackValidationResult {
-	const resolved = path.resolve(packageRoot);
-	const candidate = readHubManifest(resolved);
+type DeclaredPackResources = NonNullable<PluginManifest["pancode"]["resources"]>;
+type DeclaredPackComponents = NonNullable<PluginManifest["pancode"]["components"]>;
 
-	if (!candidate.valid || !candidate.manifest) {
-		const manifestErrors: HubValidationDiagnostic[] = candidate.diagnostics.map((diag) => ({
-			severity: diag.type === "error" ? "error" : "warning",
-			code: "ERR_MANIFEST",
-			message: diag.message,
-			path: diag.path,
-		}));
-		return {
-			...candidate,
-			manifestValid: false,
-			valid: false,
-			validation: {
-				contentValid: false,
-				resources: [],
-				diagnostics: manifestErrors,
-				prerequisites: [],
-			},
-		};
-	}
-
-	const manifest = candidate.manifest;
-	const packageKind = manifest.pancode.kind ?? "plugin";
-	const declaredResources = manifest.pancode.resources ?? {};
-	const declaredComponents = manifest.pancode.components ?? [];
-
-	const contentDiagnostics: HubValidationDiagnostic[] = [];
-	const resources: HubComponentValidationRecord[] = [];
-	const prerequisites: HubValidationPrerequisite[] = [];
-
+function validatePackExtension(
+	resolved: string,
+	packageKind: string,
+	contentDiagnostics: HubValidationDiagnostic[],
+	resources: HubComponentValidationRecord[],
+): void {
 	if (packageKind === "extension" || existsSync(path.join(resolved, "pancode-extension.yaml"))) {
 		const facet = loadManifestFromRoot(resolved);
 		for (const diagnostic of facet.diagnostics)
@@ -148,12 +124,16 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 				diagnostics: [],
 			});
 	}
+}
 
-	contentDiagnostics.push(...validatePackServers(resolved, manifest));
-
-	// ---------------------------------------------------------------------------
-	// 1. Skills
-	// ---------------------------------------------------------------------------
+function validatePackSkills(
+	resolved: string,
+	packageKind: string,
+	declaredResources: DeclaredPackResources,
+	options: HubValidationOptions,
+	contentDiagnostics: HubValidationDiagnostic[],
+	resources: HubComponentValidationRecord[],
+): { loadedSkills: Map<string, Skill>; skillRootDir: string | undefined } {
 	const loadedSkills = new Map<string, Skill>();
 	let skillRootDir: string | undefined;
 	if (declaredResources.skills !== undefined || existsSync(path.join(resolved, "skills"))) {
@@ -235,10 +215,15 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 			});
 		}
 	}
+	return { loadedSkills, skillRootDir };
+}
 
-	// ---------------------------------------------------------------------------
-	// 2. Prompts
-	// ---------------------------------------------------------------------------
+function validatePackPrompts(
+	resolved: string,
+	declaredResources: DeclaredPackResources,
+	contentDiagnostics: HubValidationDiagnostic[],
+	resources: HubComponentValidationRecord[],
+): void {
 	if (declaredResources.prompts !== undefined) {
 		try {
 			const promptsDir = pluginResourcePath(resolved, declaredResources.prompts);
@@ -301,10 +286,16 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 			});
 		}
 	}
+}
 
-	// ---------------------------------------------------------------------------
-	// 3. Agents
-	// ---------------------------------------------------------------------------
+function validatePackAgents(
+	resolved: string,
+	declaredResources: DeclaredPackResources,
+	loadedSkills: ReadonlyMap<string, Skill>,
+	skillRootDir: string | undefined,
+	contentDiagnostics: HubValidationDiagnostic[],
+	resources: HubComponentValidationRecord[],
+): void {
 	if (declaredResources.agents !== undefined) {
 		try {
 			const agentsDir = pluginResourcePath(resolved, declaredResources.agents);
@@ -408,10 +399,15 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 			});
 		}
 	}
+}
 
-	// ---------------------------------------------------------------------------
-	// 4. Playbooks
-	// ---------------------------------------------------------------------------
+function validatePackPlaybooks(
+	resolved: string,
+	declaredResources: DeclaredPackResources,
+	contentDiagnostics: HubValidationDiagnostic[],
+	resources: HubComponentValidationRecord[],
+	prerequisites: HubValidationPrerequisite[],
+): void {
 	if (declaredResources.playbooks !== undefined) {
 		try {
 			const playbooksDir = pluginResourcePath(resolved, declaredResources.playbooks);
@@ -555,10 +551,15 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 			});
 		}
 	}
+}
 
-	// ---------------------------------------------------------------------------
-	// 5. Component verification and omission detection
-	// ---------------------------------------------------------------------------
+function validateDeclaredComponents(
+	resolved: string,
+	declaredResources: DeclaredPackResources,
+	declaredComponents: DeclaredPackComponents,
+	contentDiagnostics: HubValidationDiagnostic[],
+	resources: HubComponentValidationRecord[],
+): void {
 	for (const comp of declaredComponents) {
 		const componentRef = `${comp.kind}:${comp.id}`;
 		let fullCompPath: string;
@@ -643,6 +644,55 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 			});
 		}
 	}
+}
+
+export function validateHubPack(packageRoot: string, options: HubValidationOptions = {}): HubPackValidationResult {
+	const resolved = path.resolve(packageRoot);
+	const candidate = readHubManifest(resolved);
+
+	if (!candidate.valid || !candidate.manifest) {
+		const manifestErrors: HubValidationDiagnostic[] = candidate.diagnostics.map((diag) => ({
+			severity: diag.type === "error" ? "error" : "warning",
+			code: "ERR_MANIFEST",
+			message: diag.message,
+			path: diag.path,
+		}));
+		return {
+			...candidate,
+			manifestValid: false,
+			valid: false,
+			validation: {
+				contentValid: false,
+				resources: [],
+				diagnostics: manifestErrors,
+				prerequisites: [],
+			},
+		};
+	}
+
+	const manifest = candidate.manifest;
+	const packageKind = manifest.pancode.kind ?? "plugin";
+	const declaredResources = manifest.pancode.resources ?? {};
+	const declaredComponents = manifest.pancode.components ?? [];
+
+	const contentDiagnostics: HubValidationDiagnostic[] = [];
+	const resources: HubComponentValidationRecord[] = [];
+	const prerequisites: HubValidationPrerequisite[] = [];
+
+	validatePackExtension(resolved, packageKind, contentDiagnostics, resources);
+	contentDiagnostics.push(...validatePackServers(resolved, manifest));
+	const { loadedSkills, skillRootDir } = validatePackSkills(
+		resolved,
+		packageKind,
+		declaredResources,
+		options,
+		contentDiagnostics,
+		resources,
+	);
+	validatePackPrompts(resolved, declaredResources, contentDiagnostics, resources);
+	validatePackAgents(resolved, declaredResources, loadedSkills, skillRootDir, contentDiagnostics, resources);
+	validatePackPlaybooks(resolved, declaredResources, contentDiagnostics, resources, prerequisites);
+	validateDeclaredComponents(resolved, declaredResources, declaredComponents, contentDiagnostics, resources);
 
 	const contentValid = !contentDiagnostics.some((d) => d.severity === "error");
 	const valid = true && contentValid;

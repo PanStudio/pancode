@@ -14,7 +14,7 @@
 
 import { assignmentProcessOwnerAlive, getStoredAssignment } from "../domains/dispatch/assignment-store.js";
 import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
-import { type FleetRunRecord, listFleetRuns, openLedger } from "../domains/dispatch/state.js";
+import { type FleetRunRecord, listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
 import { formatColumns } from "./argv.js";
 import { fleetInspectionScope } from "./fleet-project-scope.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
@@ -96,7 +96,7 @@ export function runFleetList(args: ReadonlyArray<string>): number {
 		}
 	}
 	const scope = fleetInspectionScope(parsed.flags["all-projects"] === true);
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	const records = listFleetRuns(MAX_LIMIT);
 	const roots = records
 		.filter((record) => scope.seesRoot(record, (id) => ledger.get(id)))

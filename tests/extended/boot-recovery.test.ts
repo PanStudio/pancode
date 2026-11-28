@@ -12,7 +12,7 @@ import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import { getStoredAssignment, recordAssignmentAttempt } from "../../src/domains/dispatch/assignment-store.js";
 import { createWorktreeBootRecovery, type WorktreeBootRecovery } from "../../src/domains/dispatch/boot-recovery.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
-import { openLedger } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
 import {
 	claimCompeteGroup,
@@ -176,7 +176,7 @@ describe("dispatch admission during boot recovery", () => {
 	}
 
 	it("starts recovery on the first dispatch and admits it only once recovery settles", async () => {
-		const abandoned = openLedger({ maxRuns: 10 });
+		const abandoned = openRunRegistry({ maxRuns: 10 });
 		const row = abandoned.create({
 			agentId: "coder",
 			executionRole: "builder",
@@ -196,7 +196,7 @@ describe("dispatch admission during boot recovery", () => {
 		try {
 			await bundle.extension.start();
 			strictEqual(recovery.starts, 0);
-			strictEqual(openLedger({ maxRuns: 10 }).get(row.id)?.status, "running");
+			strictEqual(openRunRegistry({ maxRuns: 10 }).get(row.id)?.status, "running");
 
 			const admitted = bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir });
 			await new Promise((resolve) => setImmediate(resolve));
@@ -207,14 +207,14 @@ describe("dispatch admission during boot recovery", () => {
 			const handle = await admitted;
 			await handle.finalPromise;
 			strictEqual(spawned(), 1);
-			strictEqual(openLedger({ maxRuns: 10 }).get(row.id)?.status, "dead");
+			strictEqual(openRunRegistry({ maxRuns: 10 }).get(row.id)?.status, "dead");
 		} finally {
 			await bundle.extension.stop?.();
 		}
 	});
 
 	function abandonedRow(cwd: string) {
-		const ledger = openLedger({ maxRuns: 10 });
+		const ledger = openRunRegistry({ maxRuns: 10 });
 		const row = ledger.create({
 			agentId: "coder",
 			executionRole: "builder",
@@ -237,7 +237,7 @@ describe("dispatch admission during boot recovery", () => {
 		const { bundle } = fleet(recovery);
 		try {
 			await bundle.extension.start();
-			const sibling = openLedger({ maxRuns: 10 });
+			const sibling = openRunRegistry({ maxRuns: 10 });
 			sibling.update(row.id, { status: "completed", endedAt: new Date().toISOString(), exitCode: 0 });
 			await sibling.persist();
 
@@ -245,7 +245,7 @@ describe("dispatch admission during boot recovery", () => {
 			strictEqual(recovery.starts, 1);
 			recovery.release();
 			await gate;
-			strictEqual(openLedger({ maxRuns: 10 }).get(row.id)?.status, "completed");
+			strictEqual(openRunRegistry({ maxRuns: 10 }).get(row.id)?.status, "completed");
 		} finally {
 			await bundle.extension.stop?.();
 		}
