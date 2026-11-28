@@ -258,7 +258,7 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 			const slotTag = attempt.slot !== undefined ? ` slot=${attempt.slot}` : "";
 			const endTag =
 				attempt.end !== undefined
-					? ` -> ${attempt.end.outcome}${attempt.end.noRun !== undefined ? ` (${attempt.end.noRun})` : ""}${attempt.end.settlement !== undefined ? ` settlement=${attempt.end.settlement.slice(0, 12)}` : ""}${attempt.end.evidence !== undefined ? ` ${sanitizeBounded(attempt.end.evidence, DETAIL_MAX_WIDTH)}` : ""}`
+					? ` -> ${attempt.end.outcome}${attempt.end.noRun !== undefined ? ` (${attempt.end.noRun})` : ""}${attempt.end.settlement !== undefined ? ` settlement=${attempt.end.settlement.slice(0, 12)}` : ""}${attempt.end.command !== undefined ? ` command=${sanitizeBounded(attempt.end.command.journal, 32)}:${attempt.end.command.digest.slice(0, 12)}` : ""}${attempt.end.evidence !== undefined ? ` ${sanitizeBounded(attempt.end.evidence, DETAIL_MAX_WIDTH)}` : ""}`
 					: attempt.joined
 						? " (running)"
 						: " (assigned)";
