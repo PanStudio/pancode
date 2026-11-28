@@ -157,6 +157,8 @@ export interface DispatchNodePlacement {
 
 export interface DispatchBundleOptions {
 	getCapabilityGate?: () => CapabilityGate;
+	/** `--no-mcp`: a worker of this run is offered no MCP capability or MCP skill, whatever its recipe names. */
+	noMcp?: boolean;
 	spawnWorker?: (spec: WorkerSpec, opts?: WorkerSpawnOptions) => SpawnedWorker;
 	/** Resolve the attested node and transport before capacity admission; absent means local. */
 	resolveNode?: (req: DispatchRequest) => DispatchNodePlacement | null;

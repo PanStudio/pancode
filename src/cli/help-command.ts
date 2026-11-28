@@ -410,6 +410,7 @@ const ROOT_FLAGS = [
 	},
 	{ name: "--skill", value: "string", placement: "both", persistence: "ephemeral", appliesTo: ["run", "acp"] },
 	{ name: "--no-skills", value: "boolean", placement: "both", persistence: "ephemeral", appliesTo: ["run", "acp"] },
+	{ name: "--no-mcp", value: "boolean", placement: "root", persistence: "ephemeral", appliesTo: ["run", "acp"] },
 ] as const;
 
 function runChildHelp(path: ReadonlyArray<string>, extra: ReadonlyArray<string>): number {

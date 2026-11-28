@@ -306,7 +306,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const { spec: agentSpec } = assertRecipeAdmissible(req, recipe, settings);
 		const placement = previewNode(req);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
-		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope);
+		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
 		const targets = readWorkerConnections(settings);
 		const target = resolveDispatchConnection(
 			req,

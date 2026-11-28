@@ -113,7 +113,13 @@ function resolveAcpCwd(value: string): string {
 
 export async function runAcpCommand(
 	args: ReadonlyArray<string>,
-	options: { apiKey?: string; noContextFiles?: boolean; noSkills?: boolean; skillPaths?: ReadonlyArray<string> } = {},
+	options: {
+		apiKey?: string;
+		noContextFiles?: boolean;
+		noSkills?: boolean;
+		noMcp?: boolean;
+		skillPaths?: ReadonlyArray<string>;
+	} = {},
 ): Promise<number> {
 	const terminalAuth = args.at(-2) === "auth" && args.at(-1) === "login";
 	if (args.includes("--help") || args.includes("-h")) {
@@ -203,6 +209,7 @@ export async function runAcpCommand(
 						...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
 						...(options.noContextFiles ? { noContextFiles: true } : {}),
 						...(options.noSkills ? { noSkills: true } : {}),
+						...(options.noMcp ? { noMcp: true } : {}),
 						...(options.skillPaths && options.skillPaths.length > 0 ? { skillPaths: options.skillPaths } : {}),
 						...(flags.toolLimits === undefined && !flags.readOnly
 							? {}
