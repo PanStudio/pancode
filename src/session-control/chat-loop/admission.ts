@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import type { ChatLoop } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /**
  * The submit admission: a tracked submit that records every run still going, behind a FIFO gate that admits one

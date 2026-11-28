@@ -11,11 +11,11 @@ import type { AnthropicMessagesCompat } from "../../engine/types.js";
 import type { TurnControlRecord } from "../../lib/turn-control/index.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import type { SubmitEvidence } from "../run-evidence.js";
 import { retireActiveUserContextForNextOperator } from "../session-replay-messages.js";
 import type { ChatLoopRunSnapshot, ChatLoopSubmitState } from "../turn-state.js";
 import { type AgentRuntime, clearActiveInterrupt } from "../turn-state.js";
+import type { ChatLoopScope } from "./scope.js";
 import type { SubmitTurn } from "./submit-turn.js";
 
 /** What `submit` hands its commit: the admitted request, fitted to the window, and the facts it compares against. */

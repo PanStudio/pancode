@@ -4,8 +4,8 @@ import type { RunAbortSource, TurnAbortSource } from "../../core/telemetry/live-
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { AgentMessage } from "../../engine/types.js";
+import { TOOL_MARKUP_REPROMPT_NOTICE_KEY } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent, RetryStatusPhase } from "../../session-control/chat-loop.js";
-import { TOOL_MARKUP_REPROMPT_NOTICE_KEY } from "../../session-control/chat-loop-messages.js";
 import {
 	type AgentStatus,
 	INITIAL_STATUS,

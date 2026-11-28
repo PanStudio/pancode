@@ -34,8 +34,8 @@ import { lastTurnSummaryFromLedger } from "../../src/interactive/session-last-tu
 import { buildSummary, emptyRunTally, foldMessageIntoRunTally } from "../../src/interactive/status/summary.js";
 import { resolveFooterVerb } from "../../src/interactive/status/verbs.js";
 import { GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
+import { estimatedUsageForInterruptedTurn } from "../../src/session-control/chat-loop/messages.js";
 import { type ChatLoopEvent, createChatLoop } from "../../src/session-control/chat-loop.js";
-import { estimatedUsageForInterruptedTurn } from "../../src/session-control/chat-loop-messages.js";
 import { buildModelReplayAgentMessagesFromTurns } from "../../src/session-control/model-session-replay.js";
 import { INITIAL_STATUS } from "../../src/session-control/status-types.js";
 import { createRegistry } from "../../src/tools/registry.js";

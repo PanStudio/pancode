@@ -12,7 +12,7 @@ import { applyHubAction, type HubRefreshHost, planHubAction } from "../../src/do
 import { readHubInventory } from "../../src/domains/resources/hub-inventory.js";
 import { loadSkills, parsePendingSkillRequests } from "../../src/domains/resources/skills/loader.js";
 import { reloadPluginResourcesAndNotify } from "../../src/entry/plugin-reload.js";
-import { createPendingSkillToolPolicy } from "../../src/session-control/chat-loop-messages.js";
+import { createPendingSkillToolPolicy } from "../../src/session-control/chat-loop/messages.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";

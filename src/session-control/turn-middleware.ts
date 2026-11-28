@@ -49,7 +49,7 @@ import type {
 import type { AgentMessage } from "../engine/types.js";
 import { sealCompletion } from "../tools/finish.js";
 import type { ToolBoundaryReminder, ToolRegistry } from "../tools/registry/contract.js";
-import { extractText, hasStructuredToolCall, toolNamesFromAgentState } from "./chat-loop-messages.js";
+import { extractText, hasStructuredToolCall, toolNamesFromAgentState } from "./chat-loop/messages.js";
 import type { HostInserts } from "./host-inserts.js";
 import type { NoticeSource } from "./notice-source.js";
 import type { AgentRuntime, TurnMiddlewareState } from "./turn-state.js";

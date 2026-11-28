@@ -22,10 +22,10 @@ import type { createRequestStructures } from "../../engine/request-structure.js"
 import type { AgentMessage, EngineModel } from "../../engine/types.js";
 import type { ToolFinishEvent } from "../../tools/agent-tools.js";
 import type { AttemptReceipt, RequestCursor } from "../attempt-receipt.js";
-import type { BackendCacheVerdict } from "../chat-loop-messages.js";
+import type { BackendCacheVerdict } from "../chat-loop/messages.js";
 import type { ExpectedColdReason } from "../turn-context.js";
-import type { RunningCallWait, TurnRuntime, TurnRuntimeDeps } from "../turn-runtime-types.js";
 import type { AgentRuntime, ChatLoopTarget, PreInvocationStage } from "../turn-state.js";
+import type { RunningCallWait, TurnRuntime, TurnRuntimeDeps } from "./types.js";
 
 /** The admission outcome the tool registry settled for one call, kept until the call's end event. */
 export type SettledToolOutcome = Pick<

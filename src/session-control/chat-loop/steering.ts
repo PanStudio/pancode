@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { ThinkingLevel } from "../core/defaults.js";
-import type { SideCallAuth } from "../core/oauth-retry.js";
-import { pricingBasisFields } from "../core/telemetry/pricing.js";
-import type { EffectivePricing } from "../domains/providers/catalog.js";
-import { resolveEffectivePricing } from "../domains/providers/catalog.js";
+import type { ThinkingLevel } from "../../core/defaults.js";
+import type { SideCallAuth } from "../../core/oauth-retry.js";
+import { pricingBasisFields } from "../../core/telemetry/pricing.js";
+import type { EffectivePricing } from "../../domains/providers/catalog.js";
+import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import {
 	modelEndpointKey,
 	refineRuntimeTargetWithModelHints,
 	resolveRuntimeTarget,
-} from "../domains/providers/index.js";
-import { resolveSideCallAuth } from "../domains/providers/side-call-auth.js";
-import type { AgentMessage, EngineModel } from "../engine/types.js";
-import type { ChatLoopScope } from "./chat-loop-scope.js";
-import { LOCAL_SIDE_QUESTION_API_KEY } from "./chat-loop-state-machine.js";
-import { runOutOfTurnRound, type SideQuestionResult } from "./side-question.js";
+} from "../../domains/providers/index.js";
+import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
+import type { AgentMessage, EngineModel } from "../../engine/types.js";
+import { runOutOfTurnRound, type SideQuestionResult } from "../side-question.js";
 import {
 	parseTriageAnswer,
 	runTriageRound,
@@ -30,9 +28,11 @@ import {
 	triageMayInterrupt,
 	triageSnapshotMatches,
 	triageUserText,
-} from "./steering-triage.js";
-import type { QueuedChatMessage } from "./turn-queues.js";
-import type { AgentRuntime, ChatLoopSteeringState } from "./turn-state.js";
+} from "../steering-triage.js";
+import type { QueuedChatMessage } from "../turn-queues.js";
+import type { AgentRuntime, ChatLoopSteeringState } from "../turn-state.js";
+import type { ChatLoopScope } from "./scope.js";
+import { LOCAL_SIDE_QUESTION_API_KEY } from "./state-machine.js";
 
 /** The latest assistant text in a transcript, or empty: what a mid-run steer is reacting to. */
 export function lastAssistantText(messages: ReadonlyArray<AgentMessage>): string {
