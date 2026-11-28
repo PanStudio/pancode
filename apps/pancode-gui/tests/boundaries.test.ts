@@ -94,7 +94,7 @@ const adapters = new Set([
 	"src/domains/extensions/state.ts",
 	"src/domains/dispatch/types.ts",
 	"src/core/settings-layers.ts",
-	"src/core/project-target-urls.ts",
+	"src/core/project-connection-urls.ts",
 	"src/core/settings-controls.ts",
 	"src/core/settings-areas.ts",
 	"src/core/config.ts",

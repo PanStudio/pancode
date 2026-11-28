@@ -54,8 +54,8 @@ export function usageCallsFromAttempts(
 		const { started, settled } = attempt;
 		if (settled?.disposition === "never_sent") return [];
 		const facts = foldCalls([attempt]);
-		const target = settled?.target ?? started.target;
-		const model = target.reportedModel;
+		const connection = settled?.connection ?? started.connection;
+		const model = connection.reportedModel;
 		const responseModelIdObservation: ResponseModelIdObservation =
 			model.kind === "measured"
 				? { state: "reported", reportedModelId: model.value }
@@ -76,9 +76,9 @@ export function usageCallsFromAttempts(
 					: {}),
 				facts,
 				usageFacts: facts.usage,
-				providerId: target.targetId,
-				requestedModelId: target.requestedModel,
-				attributedModelId: attributedModelId(responseModelIdObservation, target.requestedModel, null),
+				providerId: connection.connectionId,
+				requestedModelId: connection.requestedModel,
+				attributedModelId: attributedModelId(responseModelIdObservation, connection.requestedModel, null),
 				responseModelIdObservation,
 			},
 		];

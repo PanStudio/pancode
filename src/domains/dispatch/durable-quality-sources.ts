@@ -75,7 +75,7 @@ function durableRun(run: SettledRunFacts): DurableRunSource {
 		digest: run.digest,
 		agentId: settled.agentId,
 		route: {
-			targetId: settled.route.targetId,
+			targetId: settled.route.connectionId,
 			wireModelId: settled.route.wireModelId,
 			runtimeId: settled.route.runtimeId,
 		},

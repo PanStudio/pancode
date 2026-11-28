@@ -43,7 +43,7 @@ function routeFold(view: TelemetryView, role: "main" | "worker"): ReadonlyMap<st
 	for (const call of calls) {
 		const fact = call.timing.ttft.fact;
 		if (!("kind" in fact) || (fact.kind !== "measured" && fact.kind !== "estimated")) continue;
-		const key = `${call.target.targetId}\0${call.target.requestedModel}`;
+		const key = `${call.connection.connectionId}\0${call.connection.requestedModel}`;
 		const seen = fold.get(key);
 		fold.set(key, { calls: (seen?.calls ?? 0) + 1, slowestMs: Math.max(seen?.slowestMs ?? 0, fact.value) });
 	}

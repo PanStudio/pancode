@@ -4,7 +4,7 @@ import {
 	bindAgentProfileInSettings,
 	type PancodeSettings,
 	readSettings,
-	removeTargetFromSettings,
+	removeConnectionFromSettings,
 	settingsPath,
 	updateSettings,
 } from "../core/config.js";
@@ -929,7 +929,7 @@ export function runTargetRemove(id: string): number {
 		return 1;
 	}
 	updateSettings((settings) => {
-		removeTargetFromSettings(settings, id);
+		removeConnectionFromSettings(settings, id);
 	});
 	// Once the target is gone no command can name the key it owned, so it goes now.
 	ensureRegistryPopulated();

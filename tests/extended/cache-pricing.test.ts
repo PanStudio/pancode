@@ -198,7 +198,7 @@ test("a seat call and an API call share one list-price equivalent and differ onl
 				reasoning: measured(0),
 			},
 			pricing: { usd: { kind: "unknown", reason: "not-observed" }, pricedBy: "none" },
-			target: { requestedModel, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
+			connection: { requestedModel, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
 			...(economics ? { economics } : {}),
 		}) as unknown as CallSettled;
 	const seatPool: FundingPool = {

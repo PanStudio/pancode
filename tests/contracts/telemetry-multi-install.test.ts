@@ -139,7 +139,7 @@ test("a session reads the account quota only from this host's process journals w
 					provider: "codex",
 					displayName: "Codex",
 					status: "ok",
-					targetId: "fixture",
+					connectionId: "fixture",
 					source: "stream-event",
 					observedAt,
 					windows: [{ key: "primary", usedPct: { kind: "measured", value: 42, source: "provider" } }],

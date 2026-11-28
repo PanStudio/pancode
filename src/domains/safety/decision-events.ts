@@ -159,7 +159,7 @@ export function safetyJudgedPayload(input: SafetyJudgementInput): EventPayload<"
 		...(input.toolDescriptionChars !== undefined ? { toolDescriptionChars: input.toolDescriptionChars } : {}),
 		// The judge writes the rule name; a bounded slice keeps an overlong answer from voiding the record.
 		...(input.rule ? { rule: input.rule.slice(0, 128) } : {}),
-		...(input.target !== undefined ? { target: input.target } : {}),
+		...(input.target !== undefined ? { connection: input.target } : {}),
 		...(input.model !== undefined ? { model: input.model } : {}),
 		...(input.noVerdict !== undefined ? { noVerdict: input.noVerdict } : {}),
 		...(input.operatorMessages !== undefined ? { operatorMessages: input.operatorMessages } : {}),

@@ -122,9 +122,9 @@ export function telemetryCall(sessionId: string, options: TelemetryCallOptions =
 		...(options.turnId ? { turnId: options.turnId } : {}),
 	};
 	const model = options.model ?? "fixture-model";
-	const target = {
-		...started.data.target,
-		targetId: options.targetId ?? "fixture",
+	const connection = {
+		...started.data.connection,
+		connectionId: options.targetId ?? "fixture",
 		requestedModel: model,
 		reportedModel: { kind: "measured" as const, value: model, source: "provider" as const },
 	};
@@ -141,7 +141,7 @@ export function telemetryCall(sessionId: string, options: TelemetryCallOptions =
 				: { kind: "measured", value: options.usd ?? 0, source: "local-count" };
 	const usage = options.usage ?? {};
 	return [
-		{ ...started, id: newRecordId(), t: at, ctx, data: { ...started.data, callId, attemptId, target } },
+		{ ...started, id: newRecordId(), t: at, ctx, data: { ...started.data, callId, attemptId, connection } },
 		{
 			...settled,
 			id: newRecordId(),
@@ -151,7 +151,7 @@ export function telemetryCall(sessionId: string, options: TelemetryCallOptions =
 				...settled.data,
 				callId,
 				attemptId,
-				target,
+				connection,
 				disposition: options.disposition ?? "settled",
 				usage: {
 					...base,

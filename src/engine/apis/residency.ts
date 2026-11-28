@@ -41,8 +41,8 @@
 
 import { canonicalEndpointUrl } from "../../core/endpoint-key.js";
 import type { ModelAdmissionReporter } from "../../core/model-admission.js";
+import { residencyConnectionKey } from "../../core/residency-connection-key.js";
 import type { ProtectedModelRef, ResidencyRole } from "../../core/residency-protection.js";
-import { residencyTargetKey } from "../../core/residency-target-key.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import type {
@@ -290,7 +290,7 @@ export function adoptWorkerLoadedModel(
 	load: Pick<PancodeModelLoad, "modelId" | "aliasIds">,
 ): boolean {
 	const adopter = workerLoadAdopters.get(endpoint.runtimeId);
-	const targetKey = residencyTargetKey(endpoint.runtimeId, endpoint.baseUrl);
+	const targetKey = residencyConnectionKey(endpoint.runtimeId, endpoint.baseUrl);
 	if (!adopter || targetKey === null) return false;
 	const ids = [load.modelId, ...load.aliasIds];
 	let set = workerLoaded.get(targetKey);

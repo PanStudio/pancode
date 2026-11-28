@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isIP, type Server } from "node:net";
-import { isLoopbackUrl } from "../../core/project-target-urls.js";
+import { isLoopbackUrl } from "../../core/project-connection-urls.js";
 import type { ModelRouteBinding } from "../../core/sandbox/egress/model-route-client.js";
 import { isDeniedEgressAddress } from "../../core/sandbox/egress/policy.js";
 import { MODEL_ROUTE_PORT } from "../../core/sandbox/egress/setup.js";

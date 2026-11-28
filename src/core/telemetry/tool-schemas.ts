@@ -237,7 +237,7 @@ export const SafetyJudgedSchema = Type.Object(
 		askRule: Type.Optional(ExistingId),
 		toolDescriptionChars: Type.Optional(count),
 		rule: Type.Optional(ExistingId),
-		target: Type.Optional(ExistingId),
+		connection: Type.Optional(ExistingId),
 		model: Type.Optional(ExistingId),
 		noVerdict: Type.Optional(ExistingId),
 		operatorMessages: Type.Optional(count),

@@ -93,7 +93,7 @@ export function whyStopped(source: SessionSource, options: ReadOptions = {}): Wh
 	if (autonomy !== undefined) autonomy.kinds = [...decisionKinds].map(([kind, n]) => ({ kind, count: n }));
 	for (const record of source.accountQuota ?? []) {
 		if (record.k === "quota.read") {
-			const account = `${record.data.provider}\u0000${record.data.targetId}`;
+			const account = `${record.data.provider}\u0000${record.data.connectionId}`;
 			const entry = quotaEntry(record);
 			const prior = latestQuota.get(account);
 			if (!prior || entry.observedAt >= prior.observedAt) latestQuota.set(account, entry);
@@ -104,7 +104,7 @@ export function whyStopped(source: SessionSource, options: ReadOptions = {}): Wh
 		(a, b) =>
 			Number(quotaLimited(b)) - Number(quotaLimited(a)) ||
 			a.provider.localeCompare(b.provider) ||
-			a.targetId.localeCompare(b.targetId),
+			a.connectionId.localeCompare(b.connectionId),
 	);
 	const terminal = last?.record.data;
 	// The pipeline record follows its last turn's turn.settled; one older than the last turn belongs to an earlier turn.

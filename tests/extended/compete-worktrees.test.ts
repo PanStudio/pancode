@@ -290,7 +290,7 @@ for (const agent of ["scout", "coder"] as const) {
 				receipts.map((receipt) => receipt.row.runId).sort(),
 			);
 			for (const receipt of [...receipts, judgeReceipt]) {
-				strictEqual(receipt.settled.route.targetId, "only-route");
+				strictEqual(receipt.settled.route.connectionId, "only-route");
 				strictEqual(receipt.settled.route.wireModelId, "fixture-model");
 			}
 			strictEqual(result.details?.mode, "compete");

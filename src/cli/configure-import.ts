@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, updateSettings } from "../core/config.js";
-import { isLoopbackUrl } from "../core/project-target-urls.js";
+import { isLoopbackUrl } from "../core/project-connection-urls.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { describeMissing } from "../domains/install/setup-status.js";

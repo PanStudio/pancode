@@ -335,7 +335,7 @@ function projectRunEnqueued(payload: DispatchEnqueuedPayload): Static<typeof Run
 		runId: payload.runId,
 		agentId: payload.agentId,
 		requestOrigin: payload.requestOrigin ?? null,
-		targetId: payload.targetId,
+		connectionId: payload.targetId,
 		wireModelId: payload.wireModelId,
 		runtimeId: payload.runtimeId,
 		runtimeKind: payload.runtimeKind,

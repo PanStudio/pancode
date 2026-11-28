@@ -60,7 +60,7 @@ const POST_SETTLE_CAP_MS = 120_000;
 const POST_SETTLE_POLL_MS = 100;
 
 export interface AcpDelegationRunInput {
-	telemetry?: { context: WorkerTelemetryContext; target: RunUsage["target"] };
+	telemetry?: { context: WorkerTelemetryContext; target: RunUsage["connection"] };
 	agent: DelegationAgentConfig;
 	/** Resolved launch secrets are separate from the persisted agent recipe. */
 	environment?: Record<string, string>;
@@ -762,10 +762,11 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 		selectedModelId: string | null,
 	) => {
 		if (!telemetry) return;
-		const target = selectedModelId === null ? telemetry.target : { ...telemetry.target, requestedModel: selectedModelId };
+		const connection =
+			selectedModelId === null ? telemetry.target : { ...telemetry.target, requestedModel: selectedModelId };
 		forwarder?.enqueue({
 			kind: "run.usage_reported",
-			data: { ...acpUsageSums(raw, coverage), source: "acp", scope, revision: 0, target },
+			data: { ...acpUsageSums(raw, coverage), source: "acp", scope, revision: 0, connection },
 			ctx: telemetry.context,
 			wallMs: Date.now(),
 			mono: performance.now(),
@@ -1172,7 +1173,7 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 		abort,
 		kill,
 		...(agy !== null ? { steer } : {}),
-		capabilities: () => acpCapabilitiesForSteering(agy?.steersByPrompt() === true),
+		capabilities: () => acpCapabilitiesForSteering(agy !== null),
 		heartbeatAt,
 		toolCallLog: () => mediator.snapshot().toolCallLog,
 	};
