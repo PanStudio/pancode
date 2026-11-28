@@ -417,7 +417,7 @@ export function renderCampaign(result: CampaignResult): string {
 		if (unsplit) lines.push(`${name}: ${unsplit} call(s) without a cache split, in INPUT only`);
 		const context = contextNote(entry);
 		if (context !== null) lines.push(`${name}: context ${context}`);
-		const failedChecks = entry.grade?.checks.filter((check) => check.validation !== "passed") ?? [];
+		const failedChecks = entry.grade?.checks.filter((check) => !check.passed) ?? [];
 		if (failedChecks.length > 0)
 			lines.push(
 				`${name}: grade missed ${failedChecks.map((check) => `${check.id} (${check.validation ?? check.execution})`).join(", ")}`,

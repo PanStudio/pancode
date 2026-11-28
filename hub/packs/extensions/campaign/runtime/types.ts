@@ -61,10 +61,12 @@ export interface CampaignGradeCheck {
 	id: string;
 	/** `succeeded` when the check ran to a verdict; `failed`, `timed-out`, `unavailable` and the like when it did not. */
 	execution: string;
-	/** `passed` or `failed` for a check that ran; null when there is none. */
+	/** `passed` or `failed` for a check with its own verdict, `exit-code` when its exit code decides; null when none. */
 	validation: string | null;
 	exitCode: number | null;
 	durationMs: number;
+	/** The verdict: `validation` is `passed`, or it is `exit-code` and the check exited 0. */
+	passed: boolean;
 }
 
 /** The `--grader` verdict: every check its catalog declares, run after the agent finished, and how many passed. */
