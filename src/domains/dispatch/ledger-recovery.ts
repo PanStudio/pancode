@@ -117,10 +117,9 @@ export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string
 		} else if (existsSync(ledgerDir(ledgerId))) {
 			try {
 				const ledger = await hostLedger(ledgerId);
-				const views = ledger.source.entries.flatMap((entry) => {
-					const view = entry.body.kind === "collective.open" ? ledger.collective(entry.collective) : undefined;
-					return view?.policy.root === record.rootId && view.close === undefined ? [view] : [];
-				});
+				const views = ledger
+					.collectiveViews()
+					.filter((view) => view.policy.root === record.rootId && view.close === undefined);
 				let closed = false;
 				if (ledger.state !== "open" && views.length > 0) {
 					deferred = true;

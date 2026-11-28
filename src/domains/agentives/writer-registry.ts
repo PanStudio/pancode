@@ -175,7 +175,5 @@ export async function deleteLedger(id: string, root?: string): Promise<boolean> 
 }
 
 function holdsOpenCollective(ledger: AgentLedger): boolean {
-	return ledger.source.entries.some(
-		(entry) => entry.body.kind === "collective.open" && ledger.collective(entry.collective)?.close === undefined,
-	);
+	return ledger.collectiveViews().some((view) => view.close === undefined);
 }

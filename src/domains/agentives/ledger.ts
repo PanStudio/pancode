@@ -114,6 +114,11 @@ export class AgentLedger {
 		return view === undefined ? undefined : structuredClone(view);
 	}
 
+	/** The coordinator's view of every collective opened on this ledger, in open order. */
+	collectiveViews(): CollectiveView[] {
+		return this.fold.state().collectives;
+	}
+
 	snapshot(reader: LedgerReader): LedgerSnapshot {
 		return snapshot(this.store, reader);
 	}
