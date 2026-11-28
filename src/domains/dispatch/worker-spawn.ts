@@ -80,6 +80,7 @@ import {
 } from "../../lib/worker-wire/protocol.js";
 import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { HeartbeatStamp } from "./heartbeat.js";
+import { createBulkLane } from "./worker-channel/bulk-lane.js";
 import { createLineReader } from "./worker-channel/line-reader.js";
 import type { WorkerChannelScope } from "./worker-channel/scope.js";
 import { createStdinLane } from "./worker-channel/stdin-lane.js";
@@ -87,8 +88,6 @@ import {
 	approvedIdentityForSpec,
 	createBoundedEventQueue,
 	verifyWorkerAttestation,
-	WORKER_EVENT_QUEUE_HARD_BYTES,
-	WORKER_EVENT_QUEUE_HARD_FRAMES,
 	WORKER_QUARANTINE_MAX_BYTES,
 	WORKER_QUARANTINE_MAX_FRAMES,
 	type WorkerChannelFailure,
@@ -406,12 +405,19 @@ function attachWorkerChannel(
 		attestationGraceTimer: null,
 		channelFailure: null,
 		isAlive,
+		stampHeartbeat,
+		markEvidenceIncomplete,
+		forceOwnedKill,
+		get stdoutReader() {
+			return stdoutReader;
+		},
+		get abort() {
+			return abort;
+		},
 	};
 	const { send, failChannel, reportStdoutFailure } = createStdinLane(scope);
+	const { queue, events, push, end, overflowBulkLane } = createBulkLane(scope);
 
-	const queue = createBoundedEventQueue();
-	const waiters: Array<(r: IteratorResult<unknown>) => void> = [];
-	let finished = false;
 	let malformedStdoutLines = 0;
 	let stderrTail = Buffer.alloc(0);
 
@@ -435,91 +441,12 @@ function attachWorkerChannel(
 		};
 	}
 
-	let bulkReleaseScheduled = false;
 	let evidenceIncomplete: string | null = null;
 
 	function markEvidenceIncomplete(reason: string): void {
 		if (evidenceIncomplete !== null) return;
 		evidenceIncomplete = reason;
 		appendStderr(`[worker] bulk evidence incomplete: ${reason}\n`);
-	}
-
-	function holdBulkLane(): void {
-		if (scope.bulkHeld || scope.finishing || scope.bulkDiscarding) return;
-		scope.bulkHeld = true;
-		scope.bulkPauses += 1;
-		child.stdout?.pause();
-	}
-
-	function releaseBulkLane(): void {
-		if (!scope.bulkHeld) return;
-		scope.bulkHeld = false;
-		// Held bytes precede anything still in the pipe, so they are split
-		// first, and a backlog they rebuild keeps the pipe paused.
-		stdoutReader.resume();
-		if (!scope.bulkHeld) child.stdout?.resume();
-	}
-
-	/** Resume off the consumer's own `next()` call, so no frame handler runs inside it. */
-	function scheduleBulkRelease(): void {
-		if (!scope.bulkHeld || bulkReleaseScheduled || !queue.relieved) return;
-		bulkReleaseScheduled = true;
-		queueMicrotask(() => {
-			bulkReleaseScheduled = false;
-			if (queue.relieved) releaseBulkLane();
-		});
-	}
-
-	/**
-	 * Pressure could not hold the bulk lane inside its hard bound, so a frame
-	 * the receipt needs was refused. Nothing after that gap can seal as a
-	 * complete trail: the worker is stopped through its process owner and the
-	 * rest of the pipe drains unretained so its close still arrives.
-	 */
-	function overflowBulkLane(reason: string): void {
-		markEvidenceIncomplete(reason);
-		if (scope.bulkOverflowed) return;
-		scope.bulkOverflowed = true;
-		scope.bulkDiscarding = true;
-		forceOwnedKill();
-		releaseBulkLane();
-	}
-
-	/** The consumer stopped reading. Unread frames are released and the pipe drains unretained. */
-	function detachConsumer(live: boolean): void {
-		if (scope.bulkDiscarding) return;
-		scope.bulkDiscarding = true;
-		const unread = queue.size > 0;
-		queue.clear();
-		if ((unread || live) && !scope.settled)
-			markEvidenceIncomplete("the event consumer detached before the bulk lane ended");
-		releaseBulkLane();
-	}
-
-	function push(value: unknown, bytes = 0): void {
-		stampHeartbeat();
-		if (scope.bulkDiscarding) return;
-		const w = waiters.shift();
-		if (w) {
-			w({ value, done: false });
-			return;
-		}
-		if (queue.push(value, bytes) === "overflow") {
-			overflowBulkLane(
-				`the bulk lane reached its ${WORKER_EVENT_QUEUE_HARD_FRAMES} frame / ${WORKER_EVENT_QUEUE_HARD_BYTES} byte retention bound`,
-			);
-			return;
-		}
-		if (queue.pressured) holdBulkLane();
-	}
-
-	function end(): void {
-		if (finished) return;
-		finished = true;
-		while (waiters.length > 0) {
-			const w = waiters.shift();
-			if (w) w({ value: undefined, done: true });
-		}
 	}
 
 	let sawSpawnError = false;
@@ -767,32 +694,6 @@ function attachWorkerChannel(
 		};
 		child.stderr.once("end", flushStderr);
 	}
-
-	const events: AsyncIterableIterator<unknown> = {
-		next(): Promise<IteratorResult<unknown>> {
-			if (queue.size > 0) {
-				const value = queue.shift();
-				scheduleBulkRelease();
-				return Promise.resolve({ value, done: false });
-			}
-			if (finished) return Promise.resolve({ value: undefined, done: true });
-			return new Promise<IteratorResult<unknown>>((resolve) => {
-				waiters.push(resolve);
-			});
-		},
-		return(): Promise<IteratorResult<unknown>> {
-			// A consumer leaving a live stream would orphan the worker's provider
-			// and tool work, so the run stops through the process owner.
-			const live = !finished;
-			end();
-			detachConsumer(live);
-			if (live) abort();
-			return Promise.resolve({ value: undefined, done: true });
-		},
-		[Symbol.asyncIterator](): AsyncIterableIterator<unknown> {
-			return this;
-		},
-	};
 
 	const hostSignals: NodeJS.Signals[] = [];
 	let cleanupStatus: ProcessGroupCleanupStatus | null = null;

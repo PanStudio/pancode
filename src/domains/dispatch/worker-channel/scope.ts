@@ -16,6 +16,7 @@ import type { ChildProcess } from "node:child_process";
 import type { WorkerAttestation } from "../../../lib/worker-wire/protocol.js";
 import type { ApprovedWorkerIdentity, WorkerChannelFailure } from "../worker-protocol.js";
 import type { WorkerProcessOptions } from "../worker-spawn.js";
+import type { LineReader } from "./line-reader.js";
 
 export interface WorkerChannelScope {
 	readonly child: ChildProcess;
@@ -39,4 +40,9 @@ export interface WorkerChannelScope {
 	attestationGraceTimer: ReturnType<typeof setTimeout> | null;
 	channelFailure: WorkerChannelFailure | null;
 	isAlive(): boolean;
+	stampHeartbeat(): void;
+	markEvidenceIncomplete(reason: string): void;
+	forceOwnedKill(): void;
+	readonly stdoutReader: LineReader;
+	readonly abort: () => void;
 }
