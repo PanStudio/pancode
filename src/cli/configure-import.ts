@@ -23,7 +23,7 @@ const MAX_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
 
 const TOP_KEYS = ["connections", "chat", "fleet", "notes"];
-const TARGET_KEYS = ["id", "runtime", "url", "defaultModel", "wireModels", "capabilities", "pricing", "auth"];
+const CONNECTION_KEYS = ["id", "runtime", "url", "defaultModel", "wireModels", "capabilities", "pricing", "auth"];
 const AUTH_KEYS = ["apiKeyEnvVar", "oauthProfile"];
 const DEFAULT_KEYS = ["connection", "model"];
 
@@ -78,7 +78,7 @@ export function parseSetupFile(text: string): SetupFileParse {
 			errors.push(`connections[${index}] must be a map`);
 			continue;
 		}
-		refuseUnknown(errors, `connections[${index}].`, target, TARGET_KEYS);
+		refuseUnknown(errors, `connections[${index}].`, target, CONNECTION_KEYS);
 		if (target.auth !== undefined) {
 			if (isRecord(target.auth)) refuseUnknown(errors, `connections[${index}].auth.`, target.auth, AUTH_KEYS);
 			else errors.push(`connections[${index}].auth must be a map`);

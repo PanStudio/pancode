@@ -10,7 +10,7 @@
  * on it is admitted as the probe, and every other dispatch still sees the route
  * as cooling until the probe reports. A probe success closes the route and
  * resets both the count and the backoff. A probe failure reopens it with the
- * cooldown doubled, capped at the larger of MAX_TARGET_BREAKER_COOLDOWN_MS and
+ * cooldown doubled, capped at the larger of MAX_CONNECTION_BREAKER_COOLDOWN_MS and
  * the base cooldown.
  *
  * The state is process-local and in memory, so it is timed on the injected
@@ -18,7 +18,7 @@
  */
 
 /** Ceiling for the doubled probe-failure cooldown: five minutes. */
-export const MAX_TARGET_BREAKER_COOLDOWN_MS = 300_000;
+export const MAX_CONNECTION_BREAKER_COOLDOWN_MS = 300_000;
 
 export type ConnectionBreakerBlock =
 	| { kind: "open"; remainingMs: number; reason: string }
@@ -76,7 +76,7 @@ interface RouteState {
 
 export function createConnectionBreaker(options: ConnectionBreakerOptions): ConnectionBreaker {
 	const routes = new Map<string, RouteState>();
-	const maxCooldownMs = MAX_TARGET_BREAKER_COOLDOWN_MS;
+	const maxCooldownMs = MAX_CONNECTION_BREAKER_COOLDOWN_MS;
 
 	function blockOf(state: RouteState | undefined, owner: string | null): ConnectionBreakerBlock | null {
 		const open = state?.open;

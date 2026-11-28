@@ -56,7 +56,7 @@ import {
 	ACP_EGGS_META_KEY,
 	ACP_EVENT_NOTIFICATION,
 	ACP_MAX_CHUNK_BYTES,
-	ACP_MAX_TARGET_ID_BYTES,
+	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MEMORY_META_KEY,
 	ACP_NOTICE_META_KEY,
 } from "./types.js";
@@ -379,7 +379,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 				// response bodies, and credentials-adjacent detail, so it stays behind
 				// exactly as `run.failed`'s `outcomeDetail` does. What crosses is
 				// the taxonomy a retry-visibility row needs.
-				const connectionId = safeStoredIdentifier(payload.id, ACP_MAX_TARGET_ID_BYTES);
+				const connectionId = safeStoredIdentifier(payload.id, ACP_MAX_CONNECTION_ID_BYTES);
 				const status = payload.status?.health?.status;
 				if (
 					connectionId === null ||
