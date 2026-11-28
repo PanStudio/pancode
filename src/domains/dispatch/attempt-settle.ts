@@ -63,11 +63,8 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 		}
 	})().then(attempt.resolveFinal, attempt.rejectFinal);
 
-	rt.runs.active.set(envelope.id, activeRun);
-	rt.capacity.stopIfCapacityLost(envelope.id, launch.lease.leaseId);
-	rt.heartbeat.watchAssignmentDeadline(activeRun);
-	// Same as the ACP path: return the handle once the running row is durable (#428).
-	await runningRowPersisted;
+	// Return the handle once the running row is durable (#428).
+	await rt.runs.activateRun(activeRun, launch.lease.leaseId, runningRowPersisted);
 
 	return attachRouteObservation({
 		runId: envelope.id,

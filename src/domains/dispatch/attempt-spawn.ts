@@ -180,9 +180,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				},
 				() => {
 					if (
-						rt.control.canceledControlRoots.has(
-							rt.control.controlRootsByAttempt.get(req.runIdHint ?? "") ?? launch.lease.assignmentId,
-						) ||
+						rt.control.canceledControlRoots.has(rt.control.controlRootOf(req.runIdHint ?? "", launch.lease.assignmentId)) ||
 						preparation?.signal?.aborted === true
 					)
 						return null;
