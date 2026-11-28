@@ -6,34 +6,38 @@ import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import { openAuthStorage } from "../domains/providers/auth/index.js";
-import { isOrchestratorEligibleRuntime, offeredAsChatModel, resolveAuthTarget } from "../domains/providers/index.js";
+import {
+	isOrchestratorEligibleRuntime,
+	offeredAsChatModel,
+	resolveAuthConnection,
+} from "../domains/providers/index.js";
 import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint.js";
 import { probeJson } from "../domains/providers/probe/http.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { targetRootUrl } from "../domains/providers/runtimes/common/local-synth.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import {
 	describeHostCapacity,
 	observeHostCapacityFacts,
 	resolveLocalConcurrency,
 } from "../domains/scheduling/local-capacity.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
-import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
 import {
-	applyTarget,
-	deriveTargetId,
+	applyConnection,
+	connectionApiKeyRef,
+	deriveConnectionId,
 	setOrchestratorPointer,
 	setWorkerDefaultPointer,
-	targetApiKeyRef,
-} from "./configure-target.js";
+} from "./configure-connection.js";
+import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { credentialFileProtection, credentialWriteFailed } from "./shared.js";
 
 interface Connection {
 	runtime: RuntimeDescriptor;
-	target: TargetDescriptor;
-	existing: TargetDescriptor | undefined;
+	target: ConnectionDescriptor;
+	existing: ConnectionDescriptor | undefined;
 	probe: ProbeResult;
 	models: string[];
 }
@@ -64,7 +68,7 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 	let runtime = existing ? registry.get(existing.runtime) : null;
 	let token = key;
 	if (existing && runtime && token === undefined) {
-		const auth = await openAuthStorage().resolveForTarget(resolveAuthTarget(existing, runtime), {
+		const auth = await openAuthStorage().resolveForConnection(resolveAuthConnection(existing, runtime), {
 			includeFallback: false,
 		});
 		token = auth.apiKey;
@@ -87,10 +91,10 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 		runtime = registry.get(id);
 	}
 	if (!runtime) throw new Error("No compatible runtime is available. Open Settings → Connections.");
-	const target: TargetDescriptor = existing
+	const target: ConnectionDescriptor = existing
 		? structuredClone(existing)
 		: {
-				id: deriveTargetId(runtime.id, settings.connections),
+				id: deriveConnectionId(runtime.id, settings.connections),
 				runtime: runtime.id,
 				url,
 			};
@@ -108,7 +112,7 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 			if (catalog.length > 0) {
 				runtime = anthropic;
 				target.runtime = anthropic.id;
-				target.id = deriveTargetId(anthropic.id, settings.connections);
+				target.id = deriveConnectionId(anthropic.id, settings.connections);
 				models = catalog;
 				probe = { ok: true, models };
 			}
@@ -269,14 +273,14 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 			const descriptor = structuredClone(connection.target);
 			if (!connection.existing) descriptor.defaultModel = model;
 			if (key) {
-				descriptor.auth = { ...descriptor.auth, apiKeyRef: targetApiKeyRef(descriptor.id, readSettings().connections) };
+				descriptor.auth = { ...descriptor.auth, apiKeyRef: connectionApiKeyRef(descriptor.id, readSettings().connections) };
 				delete descriptor.auth.apiKeyEnvVar;
 			}
 			const apply = (settings: ReturnType<typeof readSettings>) => {
 				const target = settings.connections.find((entry) => entry.id === descriptor.id);
 				if (JSON.stringify(target) !== JSON.stringify(connection?.existing))
 					throw new Error("This connection changed during setup. Reopen Quick Connect to keep those changes.");
-				applyTarget(settings, descriptor);
+				applyConnection(settings, descriptor);
 				setOrchestratorPointer(settings, descriptor, model);
 				if (first && !settings.fleet.default.connection) setWorkerDefaultPointer(settings, descriptor, model);
 			};

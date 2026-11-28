@@ -38,7 +38,7 @@ import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ToolProfileName } from "../../tools/profiles.js";
 import type { DeclaredCheckReport } from "../../tools/verify/scripts.js";
 import type { AgentAudience } from "../agents/spec.js";
-import type { RuntimeEnforcement, RuntimeTargetSnapshot } from "../providers/index.js";
+import type { RuntimeConnectionSnapshot, RuntimeEnforcement } from "../providers/index.js";
 import type { ExecutionRole, GateTopologyRole } from "./execution-role.js";
 import type { DispatchIntent } from "./intent.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
@@ -428,7 +428,8 @@ export interface RunLedgerLocator {
 /** Host display facts only: persisted with the run, excluded from receipt integrity and authority. */
 export interface RunLedgerProjection {
 	version: 1;
-	ledgerId: string | null;
+	/** The collective whose board the run shares; one session ledger holds every collective the session opened. */
+	board: { ledger: string; collective: string } | null;
 	readRoots: ReadonlyArray<string>;
 	writeRoots: ReadonlyArray<string>;
 	scopeSource: "intent" | "write-roots" | "none";
@@ -1175,7 +1176,7 @@ export interface RunResult {
 	costCap?: RunResultCostCap;
 	reproducibility?: RunResultReproducibility;
 	/** Effective target/runtime/model/thinking/capability decision for this run. */
-	runtimeResolution?: RuntimeTargetSnapshot;
+	runtimeResolution?: RuntimeConnectionSnapshot;
 	delegation?: RunResultDelegation;
 	/** Passing validation claims measured against executed commands; absent when none were claimed. */
 	validationGrounding?: RunValidationGrounding;

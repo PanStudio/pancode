@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import type { ProvidersContract, RuntimeDescriptor, TargetStatus } from "../../src/domains/providers/index.js";
+import type { ConnectionStatus, ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES, resolveModelReference } from "../../src/domains/providers/index.js";
 
 test("chat model resolution excludes worker runtimes and prefers the active eligible target (#416)", () => {
 	const model = "claude-opus-5-5";
-	function status(id: string, runtimeId: string, kind: RuntimeDescriptor["kind"]): TargetStatus {
+	function status(id: string, runtimeId: string, kind: RuntimeDescriptor["kind"]): ConnectionStatus {
 		return {
 			target: { id, runtime: runtimeId, wireModels: [model], defaultModel: model },
 			runtime: {
@@ -81,7 +81,7 @@ test("chat model resolution excludes worker runtimes and prefers the active elig
 });
 
 test("an id a Copilot target does not list resolves only when named on that target", () => {
-	function status(id: string, runtimeId: string, servesUnlistedModels: boolean): TargetStatus {
+	function status(id: string, runtimeId: string, servesUnlistedModels: boolean): ConnectionStatus {
 		return {
 			target: { id, runtime: runtimeId, defaultModel: "gpt-6-luna" },
 			runtime: {

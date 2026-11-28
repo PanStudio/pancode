@@ -9,9 +9,9 @@ import {
 } from "../../catalog.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 
 const defaultCapabilities: CapabilityFlags = {
 	chat: true,
@@ -36,7 +36,7 @@ interface AnthropicModelsPage {
 
 /** #416: discovery uses the same refreshed target token as inference, never API-key auth. */
 async function listAnthropicMaxModels(
-	_target: TargetDescriptor,
+	_target: ConnectionDescriptor,
 	ctx: ProbeContext,
 	fetch: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<ProbeResult> {
@@ -135,7 +135,7 @@ const anthropicMaxRuntime = {
 		"terms of service; enable at your own discretion.",
 	defaultCapabilities,
 	probe: listAnthropicMaxModels,
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
 			target,
 			wireModelId,

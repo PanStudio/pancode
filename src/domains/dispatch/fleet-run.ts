@@ -21,6 +21,7 @@ import { telemetryJournalPath, telemetryRunDirectory } from "../../core/telemetr
 import { sumPricing, sumRunSpend, sumRunTokens } from "../../core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { gitCheckoutRoot } from "../../tools/task-worktree.js";
+import { normalizeLedgerId } from "../agentives/index.js";
 import { activeDecisionRefs } from "../session/decision-board.js";
 import { claimAssignmentVerdict, recordAssignmentAttempt, settleStoredAssignment } from "./assignment-store.js";
 import { fleetAdmissionRefusal } from "./capacity-lease.js";
@@ -52,6 +53,7 @@ import type {
 } from "./fleet-run-types.js";
 import { fleetPlanWaveIndex, replayedStepRun, type StepRun } from "./fleet-step-run.js";
 import { keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
+import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
 import { type FleetRunRecord, writeFleetRun, writeFleetRunSync } from "./state.js";
 import type { RunResult } from "./types.js";
@@ -640,8 +642,9 @@ async function runFleetHoldingWorkspace(
 				return preflightAgentStep(input, workspaceRoot, fleetRootId, decisionRefs, step);
 			},
 			reserve: (reservedPlan, admissions) => reserveFleetMembers(fleet, reservedPlan, admissions),
-			run: (step, handoffs, reservation, ledger, signal) =>
-				runFleetAgentStep(fleet, step, handoffs, reservation, ledger, signal),
+			ledgerId: normalizeLedgerId(dispatchOwnerOf(dispatch).sessionId ?? fleetRootId),
+			run: (step, handoffs, reservation, place, signal) =>
+				runFleetAgentStep(fleet, step, handoffs, reservation, place, signal),
 			runCode: (step, handoffs, signal, priorResults) => runFleetCodeStep(fleet, step, handoffs, signal, priorResults),
 			decideLoop: (decision) => decideFleetLoop(fleet, decision),
 			beginWriteBoundary: (window, stepIds) => boundaryEnforcer.begin(window, stepIds),

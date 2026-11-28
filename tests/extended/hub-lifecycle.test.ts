@@ -30,6 +30,7 @@ import {
 	pluginContentDigest,
 	pluginStatePath,
 	readPluginInstallRecord,
+	readServedPlugins,
 	removePlugin,
 	withPluginScopeLock,
 } from "../../src/domains/plugins/index.js";
@@ -271,7 +272,10 @@ describe("The hub lifecycle plans", () => {
 		);
 		deepStrictEqual(result.json.skipped, [{ ref: "extension:skip-extension", scope: "user", reason: "extension" }]);
 		equal(copy("user", "b-updated")?.version, "2.0.0");
-		equal(listInstalledExtensions(root, { scope: "user" }).find((p) => p.id === manifest.id)?.version, "1.0.0");
+		equal(
+			listInstalledExtensions(readServedPlugins, root, { scope: "user" }).find((p) => p.id === manifest.id)?.version,
+			"1.0.0",
+		);
 	});
 
 	it("retains only the three newest edited recovery copies", () => {
@@ -728,11 +732,12 @@ describe("The hub lifecycle plans", () => {
 		const refused = applyHubAction(plan);
 		equal(refused.outcomes[0]?.status, "failed");
 		match(String(refused.outcomes[0]?.error?.message), /envelope differs from the one reviewed/);
-		equal(listInstalledExtensions(root, { scope: "user", all: true }).length, 0);
+		equal(listInstalledExtensions(readServedPlugins, root, { scope: "user", all: true }).length, 0);
 
 		install("extension:gamma");
 		const loadable = () =>
-			listInstalledExtensions(root, { scope: "user", all: true }).find((item) => item.id === "gamma")?.loadable;
+			listInstalledExtensions(readServedPlugins, root, { scope: "user", all: true }).find((item) => item.id === "gamma")
+				?.loadable;
 		equal(loadable(), true);
 		const stateFile = path.join(extensionBaseDir("user", root), "state.json");
 		const state = JSON.parse(readFileSync(stateFile, "utf8"));
@@ -791,7 +796,9 @@ describe("The hub lifecycle plans", () => {
 		equal(plan.steps[0]?.effectiveAfter?.loadable, false);
 		const updated = applyHubAction(plan);
 		equal(updated.outcomes[0]?.status, "committed");
-		const copyAfter = listInstalledExtensions(root, { scope: "user", all: true }).find((item) => item.id === "delta");
+		const copyAfter = listInstalledExtensions(readServedPlugins, root, { scope: "user", all: true }).find(
+			(item) => item.id === "delta",
+		);
 		equal(copyAfter?.version, "1.0.1");
 		equal(copyAfter?.enabled, false);
 		equal(copyAfter?.loadable, false);

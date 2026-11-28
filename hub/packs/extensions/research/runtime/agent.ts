@@ -26,7 +26,7 @@ export interface AgentRunRequest {
 	worktree: string;
 	prompt: string;
 	autonomy: ResearchAutonomy;
-	target?: string;
+	connection?: string;
 	model?: string;
 	timeoutSeconds: number;
 	maxCostUsd?: number;
@@ -126,8 +126,8 @@ export function createServiceAgentRunner(runs: ExtensionRuns): AgentRunner {
 	return async (request) => {
 		const { id } = await runs.start({
 			prompt: request.prompt,
-			...(request.target !== undefined && request.model !== undefined
-				? { target: request.target, model: request.model }
+			...(request.connection !== undefined && request.model !== undefined
+				? { connection: request.connection, model: request.model }
 				: {}),
 			cwd: { worktree: request.worktree },
 			autonomy: request.autonomy,

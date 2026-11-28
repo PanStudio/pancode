@@ -621,7 +621,7 @@ function presentation(
 	const view = { render: () => [], invalidate: noop };
 	const deps = {
 		bus: { on: () => noop, emit: noop },
-		providers: { list: () => [status()], getTarget: () => null },
+		providers: { list: () => [status()], getConnection: () => null },
 		dispatch: { snapshot: () => ({ running: [] }) },
 		telemetry: { snapshot: () => ({ session: {} }), subscribe: () => noop },
 		chat: {
@@ -1275,7 +1275,7 @@ test("an on/off route's thinking reads one word on the toast, the rail and the p
 		autocomplete,
 	} = presentation({
 		getSettings: () => settings,
-		providers: { list: () => [onOff], getTarget: () => null } as never,
+		providers: { list: () => [onOff], getConnection: () => null } as never,
 	});
 	// Shift+Tab on an on/off route stores `low`, the level that switches thinking on.
 	settings.chat.thinkingLevel = "low";

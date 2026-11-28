@@ -79,11 +79,11 @@ function unpricedLoop(
 		list: () => [
 			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
-			resolveForTarget: async () => ({
+			resolveForConnection: async () => ({
 				providerId: "fixture",
 				available: true,
 				credentialType: "oauth",
@@ -155,7 +155,7 @@ it("side questions, System One and the safety judge are checked against the cost
 	// No rates anywhere: the route projects nothing, but the session already spent its ceiling elsewhere.
 	const target = { id: "unpriced", runtime: "fixture", url: "https://unpriced.invalid/v1", defaultModel: "chat" };
 	const judge = createSideRequestAdmission({
-		providers: { getTarget: () => target },
+		providers: { getConnection: () => target },
 		scheduling,
 		getCeilingUsd: () => 5,
 		currentSession: () => null,
@@ -337,7 +337,7 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 	visionSettings.connections.push(visionTarget);
 	visionSettings.fleet.profiles.vision = { connection: visionTarget.id, model: "minicpm", thinkingLevel: "off" };
 	const visionProviders = {
-		getTarget: (id: string) => (id === visionTarget.id ? visionTarget : null),
+		getConnection: (id: string) => (id === visionTarget.id ? visionTarget : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),
 		getDetectedReasoning: () => null,
 		knowledgeBase: null,

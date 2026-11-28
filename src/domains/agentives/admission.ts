@@ -83,6 +83,12 @@ export function checkProposedBody(
 	refs: readonly LedgerEntry[],
 	author: LedgerAuthor,
 ): string | null {
+	if (author.principal === "member" && author.member !== undefined) {
+		const seat = view.members.find((candidate) => candidate.id === author.member);
+		if (seat?.join !== undefined && seat.join.capabilities.propose !== true) {
+			return `${author.member}'s runtime cannot post to the ledger`;
+		}
+	}
 	switch (body.kind) {
 		case "release": {
 			const [claim] = refs;

@@ -203,6 +203,12 @@ export const ACP_JOBS_LIST_METHOD = "_pancode/jobs/list";
 export const ACP_FLEET_META_KEY = "pancode/fleet";
 export const ACP_FLEET_PREVIEW_METHOD = "_pancode/fleet/preview";
 export const ACP_FLEET_RUN_METHOD = "_pancode/fleet/run";
+/** `_pancode/collectives/*`: read-only audience-scoped collectives views and wake notice (spec 8, 13 V3). */
+export const ACP_COLLECTIVES_META_KEY = "pancode/collectives";
+export const ACP_COLLECTIVES_SNAPSHOT_METHOD = "_pancode/collectives/snapshot";
+export const ACP_COLLECTIVES_DELTAS_METHOD = "_pancode/collectives/deltas";
+export const ACP_COLLECTIVES_FOLLOW_METHOD = "_pancode/collectives/follow";
+export const ACP_COLLECTIVES_UPDATE_NOTIFICATION = "_pancode/collectives/updated";
 export const ACP_CONTEXT_META_KEY = "pancode/context";
 export const ACP_CONTEXT_LEDGER_METHOD = "_pancode/context/ledger";
 export const ACP_ARTIFACTS_META_KEY = "pancode/artifacts";
@@ -464,9 +470,9 @@ export const noControls = "^[^\\u0000-\\u001f\\u007f]+$";
  */
 export const ACP_ADMISSION_REASONS = [
 	"orchestrator-not-configured",
-	"target-unknown",
-	"target-not-configured",
-	"target-not-found",
+	"connection-unknown",
+	"connection-not-configured",
+	"connection-not-found",
 	"runtime-not-registered",
 	"model-not-configured",
 	"chat-unsupported",

@@ -20,9 +20,10 @@ import {
 } from "../../src/domains/hub/prompts/loader.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
-import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection, runtimeConnectionSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { buildExtensionRuntimeHooks, evaluateWorkerHookRequest } from "../../src/entry/extension-runtime-hooks.js";
@@ -33,7 +34,7 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const SMALL: ModelRunInfo = {
 	id: "qwen3-8b",
-	target: "local",
+	connection: "local",
 	contextWindow: 32_768,
 	thinkingLevel: "off",
 	promptCaching: true,
@@ -79,17 +80,17 @@ describe("model tier", () => {
 			modelTierOverride: (id) => real.modelTierOverride?.(id) ?? null,
 		};
 
-		const heuristic = resolveRuntimeTarget(providers, { targetId: "tier-heuristic" });
+		const heuristic = resolveRuntimeConnection(providers, { targetId: "tier-heuristic" });
 		ok(heuristic.ok);
 		strictEqual(heuristic.target.modelTier, "small");
-		const override = resolveRuntimeTarget(providers, { targetId: "tier-override" });
+		const override = resolveRuntimeConnection(providers, { targetId: "tier-override" });
 		ok(override.ok);
 		strictEqual(override.target.modelTier, "frontier");
-		const snapshot = runtimeTargetSnapshot(override.target);
+		const snapshot = runtimeConnectionSnapshot(override.target);
 		strictEqual(snapshot.modelTier, "frontier");
 		deepStrictEqual(snapshotModelInfo(snapshot), runtimeModelInfo(override.target));
 		strictEqual(runtimeModelInfo(override.target).id, "llama-3.1-8b");
-		strictEqual(runtimeModelInfo(override.target).target, "tier-override");
+		strictEqual(runtimeModelInfo(override.target).connection, "tier-override");
 	});
 });
 
@@ -126,10 +127,14 @@ describe("hook inputs carry the model", () => {
 			},
 			notify: () => {},
 		});
-		const hooks = buildExtensionRuntimeHooks(listInstalledExtensions(workspace, { all: true }), bridge, {
-			generation: 1,
-			recordReceipt: () => {},
-		});
+		const hooks = buildExtensionRuntimeHooks(
+			listInstalledExtensions(readServedPlugins, workspace, { all: true }),
+			bridge,
+			{
+				generation: 1,
+				recordReceipt: () => {},
+			},
+		);
 		const inputs: MiddlewareHookInput[] = [];
 		const middleware = createMiddlewareBundle({
 			registrations: [
@@ -160,7 +165,7 @@ describe("hook inputs carry the model", () => {
 		deepStrictEqual(events[0]?.model, SMALL);
 
 		// A worker's call names the worker's own model, not the session's.
-		const workerModel: ModelRunInfo = { ...SMALL, id: "gpt-6-luna", target: "openai-codex", tier: "frontier" };
+		const workerModel: ModelRunInfo = { ...SMALL, id: "gpt-6-luna", connection: "openai-codex", tier: "frontier" };
 		const request = parseWorkerHookRequest({
 			requestId: "r1",
 			hookId: "extension:tiers:before_tool:0",

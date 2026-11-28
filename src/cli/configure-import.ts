@@ -10,14 +10,14 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, updateSettings } from "../core/config.js";
-import { isLoopbackUrl } from "../core/project-target-urls.js";
+import { isLoopbackUrl } from "../core/project-connection-urls.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { describeMissing } from "../domains/install/setup-status.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
-import { applyTarget, setOrchestratorPointer, setWorkerDefaultPointer } from "./configure-target.js";
-import { firstMissing } from "./default-target.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
+import { applyConnection, setOrchestratorPointer, setWorkerDefaultPointer } from "./configure-connection.js";
+import { firstMissing } from "./default-connection.js";
 
 const MAX_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -33,7 +33,7 @@ interface RoleDefault {
 }
 
 export interface SetupFile {
-	targets: TargetDescriptor[];
+	targets: ConnectionDescriptor[];
 	chat?: RoleDefault;
 	fleet?: RoleDefault;
 	notes?: string;
@@ -124,17 +124,17 @@ function isPrivateHost(url: string): boolean {
 }
 
 /** A plain-http address that leaves this machine and its private network sends prompts in the clear. */
-function plainHttpWarning(target: TargetDescriptor): string | null {
+function plainHttpWarning(target: ConnectionDescriptor): string | null {
 	if (target.url === undefined || !target.url.startsWith("http://") || isPrivateHost(target.url)) return null;
 	return `warning: ${target.id} uses plain http to a public address; prompts and keys cross the network unencrypted`;
 }
 
 export interface ImportPlan {
-	added: TargetDescriptor[];
-	replaced: TargetDescriptor[];
+	added: ConnectionDescriptor[];
+	replaced: ConnectionDescriptor[];
 	/** Targets whose id is taken by a different saved target, refused without `--replace`. */
 	collisions: string[];
-	unchanged: TargetDescriptor[];
+	unchanged: ConnectionDescriptor[];
 	setsChat: boolean;
 	setsFleet: boolean;
 }
@@ -171,8 +171,8 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 
 /** Apply a planned import in place: the file's targets and its two defaults, nothing else. */
 function applySetupFile(settings: PancodeSettings, file: SetupFile): void {
-	for (const target of file.targets) applyTarget(settings, target);
-	const byId = (id: string) => file.targets.find((target) => target.id === id) as TargetDescriptor;
+	for (const target of file.targets) applyConnection(settings, target);
+	const byId = (id: string) => file.targets.find((target) => target.id === id) as ConnectionDescriptor;
 	if (file.chat) setOrchestratorPointer(settings, byId(file.chat.target), roleModel(file, file.chat));
 	if (file.fleet) setWorkerDefaultPointer(settings, byId(file.fleet.target), roleModel(file, file.fleet));
 }
@@ -210,7 +210,7 @@ async function readSetupSource(source: string): Promise<string> {
 	return text;
 }
 
-function keySource(target: TargetDescriptor): string {
+function keySource(target: ConnectionDescriptor): string {
 	if (target.auth?.apiKeyEnvVar) return `key from $${target.auth.apiKeyEnvVar}`;
 	if (target.auth?.oauthProfile) return `sign-in profile ${target.auth.oauthProfile}`;
 	return "no key named; PanCode uses a stored login if there is one";
@@ -219,7 +219,7 @@ function keySource(target: TargetDescriptor): string {
 function describePlan(file: SetupFile, plan: ImportPlan): string[] {
 	const lines: string[] = [];
 	if (file.notes) lines.push(file.notes, "");
-	const verb = (target: TargetDescriptor) => (plan.replaced.includes(target) ? "replace" : "add");
+	const verb = (target: ConnectionDescriptor) => (plan.replaced.includes(target) ? "replace" : "add");
 	for (const target of [...plan.added, ...plan.replaced]) {
 		lines.push(`  ${verb(target)} connection ${target.id} (${target.runtime})`);
 		lines.push(`    prompts go to ${target.url ?? "the provider's default address"}`);

@@ -19,6 +19,7 @@ import {
 	listInstalledExtensionRecords,
 	listInstalledExtensions,
 } from "../../src/domains/extensions/state.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 
 const roots: string[] = [];
@@ -46,7 +47,10 @@ function installFixture(project: string, id = "snapshot-fixture"): string {
 	writePackage(source, id);
 	installExtension(source, { cwd: project, scope: "project" });
 	trustProjectPackages(project, "extensions");
-	ok(listInstalledExtensions(project, { scope: "project", all: true }).find((entry) => entry.id === id)?.loadable);
+	ok(
+		listInstalledExtensions(readServedPlugins, project, { scope: "project", all: true }).find((entry) => entry.id === id)
+			?.loadable,
+	);
 	return path.join(project, ".pancode", "extensions", id);
 }
 
@@ -68,7 +72,11 @@ describe("extension snapshot contract", () => {
 	it("deep-freezes the complete committed projection", () => {
 		const project = scratch();
 		installFixture(project);
-		const snapshot = buildExtensionSnapshot({ cwd: project, generation: 1 });
+		const snapshot = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 1,
+		});
 		walkFrozen(snapshot);
 		throws(() => (snapshot.packages as unknown[]).push({}), TypeError);
 		throws(() => (snapshot.hookSources as unknown[]).push({}), TypeError);
@@ -80,8 +88,18 @@ describe("extension snapshot contract", () => {
 	it("keeps content identity stable across generations and reports drift", () => {
 		const project = scratch();
 		const installedRoot = installFixture(project);
-		const first = buildExtensionSnapshot({ cwd: project, generation: 1, now: () => new Date(1) });
-		const unchanged = buildExtensionSnapshot({ cwd: project, generation: 2, now: () => new Date(2) });
+		const first = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 1,
+			now: () => new Date(1),
+		});
+		const unchanged = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 2,
+			now: () => new Date(2),
+		});
 		strictEqual(unchanged.digest, first.digest);
 		deepStrictEqual(diffExtensionSnapshots(first, unchanged), {
 			changed: false,
@@ -91,7 +109,11 @@ describe("extension snapshot contract", () => {
 		});
 
 		writeFileSync(path.join(installedRoot, "hooks.yaml"), "[]\n");
-		const drifted = buildExtensionSnapshot({ cwd: project, generation: 3 });
+		const drifted = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 3,
+		});
 		notStrictEqual(drifted.digest, first.digest);
 		deepStrictEqual(diffExtensionSnapshots(first, drifted), {
 			changed: true,
@@ -106,7 +128,11 @@ describe("extension snapshot contract", () => {
 	it("retains captured declarations after disk changes", () => {
 		const project = scratch();
 		const installedRoot = installFixture(project, "captured-hook");
-		const snapshot = buildExtensionSnapshot({ cwd: project, generation: 1 });
+		const snapshot = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 1,
+		});
 		writeFileSync(
 			path.join(installedRoot, "hooks.yaml"),
 			"- id: replacement\n  on: turn_start\n  kind: prompt\n  message: replacement\n",
@@ -126,13 +152,21 @@ describe("extension snapshot contract", () => {
 		installFixture(project);
 		const store = createExtensionSnapshotStore();
 		strictEqual(store.current(), null);
-		const one = buildExtensionSnapshot({ cwd: project, generation: store.nextGeneration() });
+		const one = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: store.nextGeneration(),
+		});
 		strictEqual(one.generation, 1);
 		strictEqual(store.publish(one), undefined, "publish returns nothing and cannot refuse");
 		strictEqual(store.current(), one);
 		strictEqual(store.nextGeneration(), 2);
 		strictEqual(store.nextGeneration(), 3, "a discarded reservation burns generation 2");
-		const three = buildExtensionSnapshot({ cwd: project, generation: 3 });
+		const three = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 3,
+		});
 		store.publish(three);
 		strictEqual(store.current(), three);
 	});
@@ -143,7 +177,11 @@ describe("extension snapshot contract", () => {
 		installFixture(firstProject, "bound-one");
 		installFixture(secondProject, "ephemeral-two");
 		const store = createExtensionSnapshotStore();
-		const committed = buildExtensionSnapshot({ cwd: firstProject, generation: 7 });
+		const committed = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: firstProject,
+			generation: 7,
+		});
 		store.publish(committed);
 		bindExtensionSnapshotStore(store);
 		const bound = extensionSnapshotFor(firstProject);
@@ -163,7 +201,7 @@ describe("extension snapshot contract", () => {
 	it("bounds diagnostics per package, globally, and by message length", () => {
 		const project = scratch();
 		installFixture(project, "noisy-package");
-		const [base] = listInstalledExtensionRecords(project, { scope: "project", all: true });
+		const [base] = listInstalledExtensionRecords(readServedPlugins, project, { scope: "project", all: true });
 		ok(base);
 		const noisy: InstalledExtensionRecord = {
 			...base,
@@ -207,13 +245,14 @@ describe("extension reload generations", () => {
 		installFixture(project);
 		let failNextBuild = false;
 		const bundle = createExtensionsBundle(domainContext, {
+			servedPlugins: readServedPlugins,
 			cwd: () => project,
 			listRecords: (cwd, options) => {
 				if (failNextBuild) {
 					failNextBuild = false;
 					throw new Error("simulated listing failure");
 				}
-				return listInstalledExtensionRecords(cwd, options);
+				return listInstalledExtensionRecords(readServedPlugins, cwd, options);
 			},
 		});
 		bundle.extension.start();
@@ -250,7 +289,7 @@ describe("extension reload generations", () => {
 	it("refuses reentrant prepares and reports stale candidates as not current without touching the committed generation", () => {
 		const project = scratch();
 		installFixture(project);
-		const bundle = createExtensionsBundle(domainContext, { cwd: () => project });
+		const bundle = createExtensionsBundle(domainContext, { servedPlugins: readServedPlugins, cwd: () => project });
 		bundle.extension.start();
 		const boot = publish(bundle);
 		const first = bundle.contract.prepareReload();
@@ -290,7 +329,7 @@ describe("extension reload generations", () => {
 		const other = scratch();
 		installFixture(project, "alpha");
 		installFixture(other, "elsewhere");
-		const bundle = createExtensionsBundle(domainContext, { cwd: () => project });
+		const bundle = createExtensionsBundle(domainContext, { servedPlugins: readServedPlugins, cwd: () => project });
 		bundle.extension.start();
 		const boot = publish(bundle);
 		const readerBefore = extensionSnapshotFor(project);

@@ -5,6 +5,13 @@ import { parseJsonObjectPayload } from "../core/json-payload.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
 import {
+	type ContestIsolation,
+	type CouncilBoard,
+	contestIsolationOf,
+	ledgerOutcomeOf,
+	openCouncilBoard,
+} from "../domains/agentives/index.js";
+import {
 	COUNCIL_SEAT_NOT_RUN_ID,
 	COUNCIL_SEAT_NOT_RUN_WORDS,
 	type CouncilReport,
@@ -130,6 +137,56 @@ function boundedCouncilBriefing(parts: ReadonlyArray<BriefingPart>): BuiltBriefi
 const COUNCIL_MEMBER_FRAMING =
 	"[council] You are advising a council read-only: read and search the code, then answer the question. Do not edit files, run builds or commit; no write tool is available in this seat.";
 
+function recordCouncilRoundOnBoard(
+	board: CouncilBoard | null,
+	round: number,
+	settled: ReadonlyArray<readonly [string, CompletedRun | null]>,
+	down: ReadonlyMap<string, string>,
+	timedOut: ReadonlySet<string>,
+): void {
+	if (board === null) return;
+	const present: string[] = [];
+	const missing: Array<{ member: string; reason: string }> = [];
+	for (let index = 0; index < settled.length; index += 1) {
+		const entry = settled[index];
+		if (entry === undefined) continue;
+		const [label, run] = entry;
+		const seat = board.seatForIndex(index);
+		const attempt = board.assignSeat(round, index);
+		if (attempt === null) continue;
+		if (run === null) {
+			const reason = down.get(label) ?? "seat not run";
+			board.endSeat(round, index, attempt, {
+				outcome: "canceled",
+				noRun: "cancelled-before-spawn",
+				evidence: reason,
+			});
+			missing.push({ member: seat, reason });
+			continue;
+		}
+		board.joinSeat(round, index, attempt, {
+			run: run.receipt.runId,
+			agent: run.receipt.agentId,
+			role: "council",
+			node: run.receipt.node?.id ?? "local",
+			target: run.receipt.targetId ?? "default",
+			model: run.receipt.wireModelId ?? "default",
+		});
+		board.endSeat(round, index, attempt, {
+			run: run.receipt.runId,
+			outcome: ledgerOutcomeOf(run.receipt.outcome),
+			...(run.receipt.outcomeDetail ? { evidence: run.receipt.outcomeDetail } : {}),
+		});
+		if (isPipelineStepFailure(run.receipt)) {
+			const reason = timedOut.has(label) ? "timed_out" : pipelineFailureReason(run.receipt);
+			missing.push({ member: seat, reason });
+		} else {
+			present.push(seat);
+		}
+	}
+	board.recordBarrier(round, present, missing);
+}
+
 export async function runCouncil(
 	deps: RegisteredDispatchToolDeps,
 	base: DispatchRequest,
@@ -137,9 +194,29 @@ export async function runCouncil(
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
 	clipTelemetry: TelemetryContext | undefined,
-): Promise<{ report: CouncilReport; runs: CompletedRun[]; group: string }> {
+	sessionId?: string | null,
+): Promise<{
+	report: CouncilReport;
+	runs: CompletedRun[];
+	group: string;
+	isolation: ContestIsolation;
+	board: string | null;
+}> {
 	const group = newGateGroupId("council");
+	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
+	const board = await openCouncilBoard({
+		ledgerId: sessionId ?? base.ownerSessionId ?? group,
+		origin: `council:${group}`,
+		rounds: council.rounds,
+		synthesis: council.synthesis,
+		isolation: configuredIsolation,
+		rosterSize: council.members.length,
+		title: base.task,
+		brief: base.task,
+	});
+	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
 	const runs: CompletedRun[] = [];
+	const memberRuns: CompletedRun[] = [];
 	// Every seat of every round in roster order; a seat whose target is down has no run (FL-4).
 	const seats: Array<{ label: string; round: number; run: CompletedRun | null }> = [];
 	const down = new Map<string, string>((council.downSeats ?? []).map((seat) => [seat.label, seat.reason]));
@@ -200,267 +277,293 @@ export async function runCouncil(
 		}
 	};
 
-	for (let round = 1; round <= council.rounds; round += 1) {
-		const settled = await Promise.all(
-			council.members.map(async (member, index) => {
-				if (down.has(member.label)) return [member.label, null] as const;
-				// A seated coder or architect argues from its perspective; it must not try to edit and fail.
-				// The original briefing counts against the seat's cap; each peer keeps its label or failure status.
-				const peerParts: BriefingPart[] = [{ kind: "framing", lead: COUNCIL_MEMBER_FRAMING }];
-				// Round 1 has no peers to tell the original briefing from, so its text stays what it always was.
-				if (base.briefing !== undefined)
-					peerParts.push({ kind: "task", lead: round > 1 ? "[original briefing] " : "", body: base.briefing });
-				if (round > 1) {
-					for (const peer of council.members) {
-						if (peer.label === member.label) continue;
-						const previous = prior.get(peer.label);
-						const downReason = down.get(peer.label);
-						if (previous === undefined && downReason !== undefined) {
-							peerParts.push({
-								kind: "evidence",
-								lead: `[${peer.label}] failed in prior round; no answer contributed. Reason: `,
-								body: downReason,
-							});
-						} else if (previous === undefined) {
-							peerParts.push({ kind: "evidence", lead: `[${peer.label}] failed in prior round; no answer contributed.` });
-						} else if (isPipelineStepFailure(previous.receipt)) {
-							peerParts.push({
-								kind: "evidence",
-								lead: `[${peer.label}] failed in prior round; no answer contributed. Reason: `,
-								body: councilFailureCause(previous.receipt),
-							});
-						} else {
-							peerParts.push({
-								kind: "evidence",
-								lead: `[${peer.label}] `,
-								body: normalizedAssistantText(previous.summary),
-								notice: councilExcerptNotice(previous.receipt),
-							});
+	try {
+		for (let round = 1; round <= council.rounds; round += 1) {
+			const settled = await Promise.all(
+				council.members.map(async (member, index) => {
+					if (down.has(member.label)) return [member.label, null] as const;
+					// A seated coder or architect argues from its perspective; it must not try to edit and fail.
+					// The original briefing counts against the seat's cap; each peer keeps its label or failure status.
+					const peerParts: BriefingPart[] = [{ kind: "framing", lead: COUNCIL_MEMBER_FRAMING }];
+					// Round 1 has no peers to tell the original briefing from, so its text stays what it always was.
+					if (base.briefing !== undefined)
+						peerParts.push({ kind: "task", lead: round > 1 ? "[original briefing] " : "", body: base.briefing });
+					if (round > 1) {
+						for (const peer of council.members) {
+							if (peer.label === member.label) continue;
+							const previous = prior.get(peer.label);
+							const downReason = down.get(peer.label);
+							if (previous === undefined && downReason !== undefined) {
+								peerParts.push({
+									kind: "evidence",
+									lead: `[${peer.label}] failed in prior round; no answer contributed. Reason: `,
+									body: downReason,
+								});
+							} else if (previous === undefined) {
+								peerParts.push({ kind: "evidence", lead: `[${peer.label}] failed in prior round; no answer contributed.` });
+							} else if (isPipelineStepFailure(previous.receipt)) {
+								peerParts.push({
+									kind: "evidence",
+									lead: `[${peer.label}] failed in prior round; no answer contributed. Reason: `,
+									body: councilFailureCause(previous.receipt),
+								});
+							} else {
+								peerParts.push({
+									kind: "evidence",
+									lead: `[${peer.label}] `,
+									body: normalizedAssistantText(previous.summary),
+									notice: councilExcerptNotice(previous.receipt),
+								});
+							}
 						}
 					}
-				}
-				// Round 1 is bounded by the same builder and cap as later rounds; it simply has no peers yet.
-				const peerBriefing = boundedCouncilBriefing(peerParts);
-				const position = (round - 1) * council.members.length + index + 1;
-				const pinned = council.resolvedTasks?.find((task) => task.role === "member" && task.position === position);
-				let voteTask = base.task;
-				if (council.synthesis === "vote") {
-					if (pinned !== undefined) voteTask = pinned.task;
-					else if (council.resolvedTasks !== undefined)
-						throw new Error(`dispatch: resolved council plan has no member task at position ${position}`);
-					else voteTask = renderCouncilVoteMemberTask(base.task);
-				}
-				const request: DispatchRequest = {
-					...base,
-					...(member.agent !== undefined ? { agentId: member.agent } : {}),
-					executionRole: "seat",
-					readOnly: true,
-					toolProfile: "council-read-only",
-					// Admission already demoted the caller's declared write roots to
-					// read roots for every planned member, and the resolved-plan pin
-					// below carries that narrowed intent in. Repeat it here so the
-					// no-plan fallback path lands on the same request: a member spread
-					// from `base` would otherwise inherit a write scope its read-only
-					// autonomy cannot grant, and the two paths would disagree. A later
-					// round declares its scope even for an undeclared call, so the host
-					// text in its briefing is never inferred as scope (bt-47 CF-b).
-					...(round > 1 || base.intent !== undefined ? { intent: councilIntent() } : {}),
-					// A vote is a majority over the members' verdict fields, so a vote
-					// council asks each member for one and seals the ballot it asked
-					// for. The seated recipe is untouched: the ask is a task suffix and
-					// the postcondition is an override, so the member is still the
-					// agent the operator seated, and any recipe can be voted with.
-					// Admission already composed the suffix into each resolved member
-					// task, so reuse its exact bytes. The fallback supports dispatch
-					// contracts that have no resolved admission artifact.
-					...(council.synthesis === "vote"
-						? {
-								task: voteTask,
-								resultContractOverride: councilBallotContract(base.task),
-								...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
-							}
-						: {}),
-					target: member.target,
-					...(member.model ? { model: member.model } : {}),
-					...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
-					gate: {
-						role: "member",
-						group,
-						cycle: round,
-						...(round > 1
+					// Round 1 is bounded by the same builder and cap as later rounds; it simply has no peers yet.
+					const peerBriefing = boundedCouncilBriefing(peerParts);
+					const position = (round - 1) * council.members.length + index + 1;
+					const pinned = council.resolvedTasks?.find((task) => task.role === "member" && task.position === position);
+					let voteTask = base.task;
+					if (council.synthesis === "vote") {
+						if (pinned !== undefined) voteTask = pinned.task;
+						else if (council.resolvedTasks !== undefined)
+							throw new Error(`dispatch: resolved council plan has no member task at position ${position}`);
+						else voteTask = renderCouncilVoteMemberTask(base.task);
+					}
+					const request: DispatchRequest = {
+						...base,
+						...(member.agent !== undefined ? { agentId: member.agent } : {}),
+						executionRole: "seat",
+						readOnly: true,
+						toolProfile: "council-read-only",
+						// Admission already demoted the caller's declared write roots to
+						// read roots for every planned member, and the resolved-plan pin
+						// below carries that narrowed intent in. Repeat it here so the
+						// no-plan fallback path lands on the same request: a member spread
+						// from `base` would otherwise inherit a write scope its read-only
+						// autonomy cannot grant, and the two paths would disagree. A later
+						// round declares its scope even for an undeclared call, so the host
+						// text in its briefing is never inferred as scope (bt-47 CF-b).
+						...(round > 1 || base.intent !== undefined ? { intent: councilIntent() } : {}),
+						// A vote is a majority over the members' verdict fields, so a vote
+						// council asks each member for one and seals the ballot it asked
+						// for. The seated recipe is untouched: the ask is a task suffix and
+						// the postcondition is an override, so the member is still the
+						// agent the operator seated, and any recipe can be voted with.
+						// Admission already composed the suffix into each resolved member
+						// task, so reuse its exact bytes. The fallback supports dispatch
+						// contracts that have no resolved admission artifact.
+						...(council.synthesis === "vote"
 							? {
-									subjects: [...prior.entries()]
-										.filter(([label]) => label !== member.label)
-										.map(([, run]) => subjectRef(run.receipt)),
+									task: voteTask,
+									resultContractOverride: councilBallotContract(base.task),
+									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 								}
 							: {}),
-					},
-					council: { group, label: member.label, ...(member.color ? { color: member.color } : {}), round },
-					briefing: peerBriefing.text,
+						target: member.target,
+						...(member.model ? { model: member.model } : {}),
+						...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
+						gate: {
+							role: "member",
+							group,
+							cycle: round,
+							...(round > 1
+								? {
+										subjects: [...prior.entries()]
+											.filter(([label]) => label !== member.label)
+											.map(([, run]) => subjectRef(run.receipt)),
+									}
+								: {}),
+						},
+						council: { group, label: member.label, ...(member.color ? { color: member.color } : {}), round },
+						briefing: peerBriefing.text,
+					};
+					try {
+						return [
+							member.label,
+							await runMember(withResolvedPlanTaskPin(request, pinned, { pinTask: false, pinBriefing: false }), peerBriefing),
+						] as const;
+					} catch (error) {
+						// Admission refused this seat's target as down: it sits as a failed seat, not a refused council.
+						const reason = councilSeatDownReason(error);
+						if (reason === null) throw error;
+						down.set(member.label, reason);
+						return [member.label, null] as const;
+					}
+				}),
+			);
+			if (round === 1 && council.members.length - down.size < COUNCIL_MIN_MEMBERS) {
+				throw new Error(
+					councilTooFewLiveSeats(
+						council.members.length,
+						[...down].map(([label, reason]) => ({ label, reason })),
+					),
+				);
+			}
+			const live = settled.flatMap(([label, run]) => (run === null ? [] : [[label, run] as const]));
+			recordCouncilRoundOnBoard(board, round, settled, down, timedOut);
+			seats.push(...settled.map(([label, run]) => ({ label, round, run })));
+			prior = new Map(live);
+			const liveRuns = live.map(([, run]) => run);
+			memberRuns.push(...liveRuns);
+			runs.push(...liveRuns);
+		}
+
+		const members: CouncilReportMember[] = seats.map(({ label, round, run }) => {
+			if (run === null)
+				return {
+					label,
+					runId: COUNCIL_SEAT_NOT_RUN_ID,
+					round,
+					answer: "",
+					failed: { reason: down.get(label) ?? "seat not run" },
 				};
-				try {
-					return [
-						member.label,
-						await runMember(withResolvedPlanTaskPin(request, pinned, { pinTask: false, pinBriefing: false }), peerBriefing),
-					] as const;
-				} catch (error) {
-					// Admission refused this seat's target as down: it sits as a failed seat, not a refused council.
-					const reason = councilSeatDownReason(error);
-					if (reason === null) throw error;
-					down.set(member.label, reason);
-					return [member.label, null] as const;
-				}
-			}),
-		);
-		if (round === 1 && council.members.length - down.size < COUNCIL_MIN_MEMBERS) {
-			throw new Error(
-				councilTooFewLiveSeats(
-					council.members.length,
-					[...down].map(([label, reason]) => ({ label, reason })),
-				),
+			const text = normalizedAssistantText(run.summary);
+			const failed = isPipelineStepFailure(run.receipt);
+			const verdict = councilVerdict(text);
+			return {
+				label: run.receipt.council?.label ?? "member",
+				runId: run.receipt.runId,
+				round: run.receipt.council?.round ?? 1,
+				// A ballot's prose lives in its `text` field, so the report carries the
+				// member's answer rather than its wire envelope, the same way the judge
+				// line already does. A member answering any other shape has no `text`
+				// key and keeps its whole answer.
+				answer: councilJudgeText(text),
+				...(verdict !== undefined ? { verdict } : {}),
+				...(failed ? { failed: { reason: pipelineFailureReason(run.receipt) } } : {}),
+			};
+		});
+		const finalMembers = members.filter((member) => member.round === council.rounds && member.failed === undefined);
+		const finalReports = members.filter((member) => member.round === council.rounds);
+		let synthesis: CouncilReport["synthesis"] = { kind: council.synthesis };
+		if (council.synthesis === "vote") {
+			const tally: Record<string, number> = {};
+			for (const member of finalMembers)
+				if (member.verdict !== undefined) tally[member.verdict] = (tally[member.verdict] ?? 0) + 1;
+			const ranked = Object.entries(tally).sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
+			const winner = ranked[0];
+			const verdict =
+				winner === undefined ? "no_verdict_field" : winner[1] > finalMembers.length / 2 ? winner[0] : "no_majority";
+			synthesis = { kind: "vote", verdict, tally };
+		} else if (council.synthesis === "judge") {
+			const finalRuns = [...prior.values()];
+			// The task travels in the judge's own task field, so only the seats' answers count against the cap.
+			const judgeBriefing = boundedCouncilBriefing(
+				finalReports.map((member): BriefingPart => {
+					const receipt = runs.find((run) => run.receipt.runId === member.runId)?.receipt;
+					return member.failed === undefined
+						? {
+								kind: "evidence",
+								lead: `[${member.label}] `,
+								body: member.answer,
+								...(receipt === undefined ? {} : { notice: councilExcerptNotice(receipt) }),
+							}
+						: {
+								kind: "evidence",
+								lead: `[${member.label}] failed; no final answer contributed. Reason: `,
+								body: receipt === undefined ? member.failed.reason : councilFailureCause(receipt),
+							};
+				}),
+			);
+			const judgeRequest: DispatchRequest = {
+				agentId: councilJudgeAgentId(council.judge?.agent, base.agentId),
+				...(base.budget === undefined ? {} : { budget: base.budget }),
+				...(base.record === undefined ? {} : { record: base.record }),
+				executionRole: "judge",
+				task: `Synthesize the council answers for this task:\n\n${base.task}`,
+				briefing: judgeBriefing.text,
+				// The seats' answers and failure causes are evidence, not scope (bt-47 CF-a).
+				intent: councilIntent(),
+				systemPrompt: COUNCIL_JUDGE_PROMPT,
+				readOnly: true,
+				toolProfile: "council-read-only",
+				// The judge reads in the seats' tree: they carry base.cwd through the spread, the judge has no spread.
+				...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
+				gate: {
+					role: "synthesis",
+					group,
+					cycle: council.rounds,
+					subjects: finalRuns.map((run) => subjectRef(run.receipt)),
+				},
+				council: { group, label: "synthesis", round: council.rounds },
+				...(council.judge?.target ? { target: council.judge.target } : {}),
+				...(council.judge?.model ? { model: council.judge.model } : {}),
+				...(council.judge?.node ? { node: council.judge.node } : {}),
+				...(base.plan ? { plan: base.plan } : {}),
+				...(base.parentToolCallId ? { parentToolCallId: base.parentToolCallId } : {}),
+				...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),
+				...(base.decisionRefs !== undefined ? { decisionRefs: base.decisionRefs } : {}),
+			};
+			const pinned = council.resolvedTasks?.find((task) => task.role === "synthesis");
+			const judgeRun = await runMember(
+				withResolvedPlanTaskPin(judgeRequest, pinned, { pinTask: false, pinBriefing: false }),
+				judgeBriefing,
+			);
+			runs.push(judgeRun);
+			const rawText = normalizedAssistantText(judgeRun.summary);
+			const text = councilJudgeText(rawText);
+			const verdict = councilVerdict(rawText);
+			synthesis = {
+				kind: "judge",
+				text,
+				...(verdict !== undefined ? { verdict } : {}),
+				judgeRunId: judgeRun.receipt.runId,
+			};
+		}
+		if (prior.size > 0 && deps.dispatch.sealCouncilSynthesis !== undefined) {
+			const finalRuns = [...prior.values()];
+			const template = finalRuns[0];
+			if (template === undefined) throw new Error("council synthesis has no final member run result");
+			// The sealed text is the whole council-report, not the synthesis alone:
+			// /share <synthesis runId> reads this receipt to bring every final
+			// member's labelled answer and the synthesis line into the main context.
+			// A judge council seals it on the same terms: the judge run's own
+			// receipt holds only its {"verdict","text"} payload, which carries no
+			// member answers and no roster labels for the main agent to act on.
+			const text = JSON.stringify({
+				members,
+				synthesis,
+				...(timedOut.size > 0 ? { partial: { timedOut: [...timedOut].sort() } } : {}),
+			} satisfies CouncilReport);
+			const receipt = await deps.dispatch.sealCouncilSynthesis({
+				group,
+				round: council.rounds,
+				kind: council.synthesis,
+				text,
+				subjects: finalRuns.map((run) => subjectRef(run.receipt)),
+				template: template.receipt,
+				...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),
+			});
+			runs.push(
+				completeRun(deps, receipt, {
+					count: 0,
+					types: [],
+					lastAssistantText: text,
+					terminalAttemptRunId: receipt.runId,
+				}),
 			);
 		}
-		const live = settled.flatMap(([label, run]) => (run === null ? [] : [[label, run] as const]));
-		seats.push(...settled.map(([label, run]) => ({ label, round, run })));
-		prior = new Map(live);
-		runs.push(...live.map(([, run]) => run));
-	}
-
-	const members: CouncilReportMember[] = seats.map(({ label, round, run }) => {
-		if (run === null)
-			return {
-				label,
-				runId: COUNCIL_SEAT_NOT_RUN_ID,
-				round,
-				answer: "",
-				failed: { reason: down.get(label) ?? "seat not run" },
-			};
-		const text = normalizedAssistantText(run.summary);
-		const failed = isPipelineStepFailure(run.receipt);
-		const verdict = councilVerdict(text);
+		const observedIsolation = contestIsolationOf(memberRuns.map((run) => ({ sandbox: run.receipt.safety?.sandbox })));
+		const effectiveIsolation: ContestIsolation = deps.getSandboxIsolation
+			? configuredIsolation === "enforced" && observedIsolation === "enforced"
+				? "enforced"
+				: "unenforced"
+			: observedIsolation;
+		boardCloseOutcome =
+			finalMembers.length === 0
+				? "failed"
+				: timedOut.size > 0 || down.size > 0 || members.some((member) => member.failed !== undefined)
+					? "partial"
+					: "succeeded";
 		return {
-			label: run.receipt.council?.label ?? "member",
-			runId: run.receipt.runId,
-			round: run.receipt.council?.round ?? 1,
-			// A ballot's prose lives in its `text` field, so the report carries the
-			// member's answer rather than its wire envelope, the same way the judge
-			// line already does. A member answering any other shape has no `text`
-			// key and keeps its whole answer.
-			answer: councilJudgeText(text),
-			...(verdict !== undefined ? { verdict } : {}),
-			...(failed ? { failed: { reason: pipelineFailureReason(run.receipt) } } : {}),
-		};
-	});
-	const finalMembers = members.filter((member) => member.round === council.rounds && member.failed === undefined);
-	const finalReports = members.filter((member) => member.round === council.rounds);
-	let synthesis: CouncilReport["synthesis"] = { kind: council.synthesis };
-	if (council.synthesis === "vote") {
-		const tally: Record<string, number> = {};
-		for (const member of finalMembers)
-			if (member.verdict !== undefined) tally[member.verdict] = (tally[member.verdict] ?? 0) + 1;
-		const ranked = Object.entries(tally).sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
-		const winner = ranked[0];
-		const verdict =
-			winner === undefined ? "no_verdict_field" : winner[1] > finalMembers.length / 2 ? winner[0] : "no_majority";
-		synthesis = { kind: "vote", verdict, tally };
-	} else if (council.synthesis === "judge") {
-		const finalRuns = [...prior.values()];
-		// The task travels in the judge's own task field, so only the seats' answers count against the cap.
-		const judgeBriefing = boundedCouncilBriefing(
-			finalReports.map((member): BriefingPart => {
-				const receipt = runs.find((run) => run.receipt.runId === member.runId)?.receipt;
-				return member.failed === undefined
-					? {
-							kind: "evidence",
-							lead: `[${member.label}] `,
-							body: member.answer,
-							...(receipt === undefined ? {} : { notice: councilExcerptNotice(receipt) }),
-						}
-					: {
-							kind: "evidence",
-							lead: `[${member.label}] failed; no final answer contributed. Reason: `,
-							body: receipt === undefined ? member.failed.reason : councilFailureCause(receipt),
-						};
-			}),
-		);
-		const judgeRequest: DispatchRequest = {
-			agentId: councilJudgeAgentId(council.judge?.agent, base.agentId),
-			...(base.budget === undefined ? {} : { budget: base.budget }),
-			...(base.record === undefined ? {} : { record: base.record }),
-			executionRole: "judge",
-			task: `Synthesize the council answers for this task:\n\n${base.task}`,
-			briefing: judgeBriefing.text,
-			// The seats' answers and failure causes are evidence, not scope (bt-47 CF-a).
-			intent: councilIntent(),
-			systemPrompt: COUNCIL_JUDGE_PROMPT,
-			readOnly: true,
-			toolProfile: "council-read-only",
-			// The judge reads in the seats' tree: they carry base.cwd through the spread, the judge has no spread.
-			...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-			gate: { role: "synthesis", group, cycle: council.rounds, subjects: finalRuns.map((run) => subjectRef(run.receipt)) },
-			council: { group, label: "synthesis", round: council.rounds },
-			...(council.judge?.target ? { target: council.judge.target } : {}),
-			...(council.judge?.model ? { model: council.judge.model } : {}),
-			...(council.judge?.node ? { node: council.judge.node } : {}),
-			...(base.plan ? { plan: base.plan } : {}),
-			...(base.parentToolCallId ? { parentToolCallId: base.parentToolCallId } : {}),
-			...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),
-			...(base.decisionRefs !== undefined ? { decisionRefs: base.decisionRefs } : {}),
-		};
-		const pinned = council.resolvedTasks?.find((task) => task.role === "synthesis");
-		const judgeRun = await runMember(
-			withResolvedPlanTaskPin(judgeRequest, pinned, { pinTask: false, pinBriefing: false }),
-			judgeBriefing,
-		);
-		runs.push(judgeRun);
-		const rawText = normalizedAssistantText(judgeRun.summary);
-		const text = councilJudgeText(rawText);
-		const verdict = councilVerdict(rawText);
-		synthesis = {
-			kind: "judge",
-			text,
-			...(verdict !== undefined ? { verdict } : {}),
-			judgeRunId: judgeRun.receipt.runId,
-		};
-	}
-	if (prior.size > 0 && deps.dispatch.sealCouncilSynthesis !== undefined) {
-		const finalRuns = [...prior.values()];
-		const template = finalRuns[0];
-		if (template === undefined) throw new Error("council synthesis has no final member run result");
-		// The sealed text is the whole council-report, not the synthesis alone:
-		// /share <synthesis runId> reads this receipt to bring every final
-		// member's labelled answer and the synthesis line into the main context.
-		// A judge council seals it on the same terms: the judge run's own
-		// receipt holds only its {"verdict","text"} payload, which carries no
-		// member answers and no roster labels for the main agent to act on.
-		const text = JSON.stringify({
-			members,
-			synthesis,
-			...(timedOut.size > 0 ? { partial: { timedOut: [...timedOut].sort() } } : {}),
-		} satisfies CouncilReport);
-		const receipt = await deps.dispatch.sealCouncilSynthesis({
+			report: { members, synthesis, ...(timedOut.size > 0 ? { partial: { timedOut: [...timedOut].sort() } } : {}) },
+			runs,
 			group,
-			round: council.rounds,
-			kind: council.synthesis,
-			text,
-			subjects: finalRuns.map((run) => subjectRef(run.receipt)),
-			template: template.receipt,
-			...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),
-		});
-		runs.push(
-			completeRun(deps, receipt, {
-				count: 0,
-				types: [],
-				lastAssistantText: text,
-				terminalAttemptRunId: receipt.runId,
-			}),
-		);
+			isolation: effectiveIsolation,
+			board: board?.renderBoard(effectiveIsolation) ?? null,
+		};
+	} finally {
+		await board?.close(boardCloseOutcome, group);
 	}
-	return {
-		report: { members, synthesis, ...(timedOut.size > 0 ? { partial: { timedOut: [...timedOut].sort() } } : {}) },
-		runs,
-		group,
-	};
 }
 
 export function councilResult(deps: DispatchToolDeps, outcome: Awaited<ReturnType<typeof runCouncil>>): ToolResult {
@@ -477,9 +580,17 @@ export function councilResult(deps: DispatchToolDeps, outcome: Awaited<ReturnTyp
 	sections.push(
 		`[synthesis] ${outcome.report.synthesis.kind}\n${outcome.report.synthesis.text ?? outcome.report.synthesis.verdict ?? "none"}`,
 	);
+	if (outcome.isolation === "unenforced") {
+		sections.push("isolation: unenforced (sandbox off or unavailable)");
+	}
 	const details: ToolResultDetails = {
 		...dispatchDetails(deps, "council", outcome.runs),
-		council: { group: outcome.group, ...outcome.report },
+		council: {
+			group: outcome.group,
+			isolation: outcome.isolation,
+			...(outcome.board ? { board: outcome.board } : {}),
+			...outcome.report,
+		},
 	};
 	const finalRound = Math.max(...outcome.report.members.map((member) => member.round));
 	const timedOut = new Set(outcome.report.partial?.timedOut ?? []);

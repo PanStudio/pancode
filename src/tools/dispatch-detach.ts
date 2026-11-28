@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { openAgentLedger } from "../domains/dispatch/agent-ledger-store.js";
+import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type { DetachedBatchRun } from "../domains/dispatch/batch-store.js";
 import type { DispatchContract, DispatchRequest, WorkerGrantView } from "../domains/dispatch/contract.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
-import { fallbackProgressBus, newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
+import { fallbackProgressBus, type RegisteredDispatchToolDeps, sessionLedgerId } from "./dispatch-call.js";
+import {
+	closeWhenSettled,
+	openPeerLedger,
+	openSerializedLedger,
+	seatRequests,
+	seatSerialized,
+} from "./dispatch-ledger.js";
 import type { CompletedRun } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
 import { grantRequestLines } from "./grant-request-text.js";
@@ -74,17 +81,6 @@ export function watchGrantYield(dispatch: DispatchContract, runIds: () => Readon
 }
 
 /**
- * Ledger seam: detached runs are concurrent peers too, so two or more get a board; a lone run gets none (null).
- * Collection closes it, which can happen in a later process, so the batch record carries the id.
- */
-async function openDetachedLedger(requests: ReadonlyArray<DispatchRequest>): Promise<string | null> {
-	if (requests.length < 2) return null;
-	const ledgerId = newGateGroupId("ledger");
-	await openAgentLedger(ledgerId);
-	return ledgerId;
-}
-
-/**
  * Fan out without waiting: admit and spawn every task, persist the durable
  * batch record, then hand the merged event stream to a background drain so
  * token metering, run tails (monitor peek), and bus progress keep flowing
@@ -101,8 +97,11 @@ export async function runDetached(
 	if (!detached) {
 		return { kind: "error", message: "dispatch: detach is not supported in this context" };
 	}
-	const ledgerId = await openDetachedLedger(requests);
-	const ledgered = ledgerId === null ? requests : requests.map((request) => ({ ...request, ledger: { id: ledgerId } }));
+	// Detached runs are concurrent peers, so two or more share a board; a lone run takes a coord-only seat.
+	const ledger = sessionLedgerId(deps.dispatch, sessionId);
+	const peers = requests.length > 1 ? await openPeerLedger(ledger, requests, "dispatch detached batch") : null;
+	const lone = peers === null ? await openSerializedLedger(ledger, requests, "dispatch detached", false) : null;
+	const ledgered = peers === null ? seatSerialized(lone, requests) : seatRequests(peers, requests);
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
 		handle,
@@ -116,6 +115,8 @@ export async function runDetached(
 		agentId: requests[index]?.agentId ?? "unknown",
 	}));
 	registered.completion.catch(() => {});
+	const collective = peers ?? lone;
+	if (collective !== null) closeWhenSettled(collective, registered.completion);
 	// The runs are live; make their assignment records durable before returning
 	// so an immediate collect resolves the logical assignment (and any queued
 	// retry) instead of falling back to a bare, possibly-failed first attempt.
@@ -126,7 +127,7 @@ export async function runDetached(
 			runs,
 			sessionId,
 			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
-			...(ledgerId !== null ? { ledgerId } : {}),
+			...(peers !== null ? { board: { ledger: peers.ledger, collective: peers.collective } } : {}),
 		});
 	} catch (err) {
 		// The runs are already live; report the durability gap instead of
@@ -219,11 +220,11 @@ export class DispatchBackgroundedError extends Error {
 		readonly settled: ReadonlyArray<CompletedRun>,
 		readonly undispatched: ReadonlyArray<string>,
 		/**
-		 * The agent ledger the live runs still share. It stays open across the
-		 * conversion and rides on the detached record so collect closes it, the
+		 * The board the live runs still share. It stays open until they settle
+		 * and rides on the detached record so a later collect renders it, the
 		 * same as a batch that was detached from the start.
 		 */
-		readonly ledgerId: string | null = null,
+		readonly board: LedgerBoardRef | null = null,
 		/** Set when the call yielded to the main agent for a worker's permission request (Phase D). */
 		readonly yielded: ReadonlyArray<WorkerGrantView> = [],
 	) {
@@ -265,7 +266,7 @@ export async function backgroundedDispatchResult(
 			runs: converted.live,
 			sessionId,
 			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
-			...(converted.ledgerId !== null ? { ledgerId: converted.ledgerId } : {}),
+			...(converted.board !== null ? { board: converted.board } : {}),
 		});
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);

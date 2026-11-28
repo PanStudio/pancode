@@ -3,7 +3,7 @@
 import { relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
-import { isProjectKeyVariableName } from "../core/project-target-urls.js";
+import { isProjectKeyVariableName } from "../core/project-connection-urls.js";
 import {
 	captureProjectSurface,
 	type ProjectSurfaceSnapshot,
@@ -16,7 +16,7 @@ import { describeMissing } from "../domains/install/setup-status.js";
 import { loadUserHooks, type UserHookDeclarationBatch } from "../domains/middleware/hooks.js";
 import { loadProjectSafetyPolicy } from "../domains/safety/project-policy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { credentialMissing } from "./default-target.js";
+import { credentialMissing } from "./default-connection.js";
 import { canSelect, promptSelect, type SelectResult } from "./select.js";
 
 const CARD_SURFACES: ReadonlyArray<ProjectTrustSurface> = ["settings", "safety", "hooks", "extensions", "plugins"];

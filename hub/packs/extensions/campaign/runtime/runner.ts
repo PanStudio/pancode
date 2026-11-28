@@ -193,7 +193,7 @@ async function runEntry(
 		index,
 		repetition,
 		label: entry.label,
-		target: entry.target,
+		connection: entry.connection,
 		model: entry.model,
 		thinking: entry.thinking,
 		status: "canceled",
@@ -220,7 +220,7 @@ async function runEntry(
 		const started = Date.now();
 		const { id } = await runs.start({
 			prompt: input.prompt,
-			target: entry.target,
+			connection: entry.connection,
 			model: entry.model,
 			...(entry.thinking !== null ? { thinking: entry.thinking } : {}),
 			cwd: { path: project },

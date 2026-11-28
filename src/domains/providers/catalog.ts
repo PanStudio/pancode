@@ -6,9 +6,9 @@ import type { Api, KnownProvider, Model, Usage } from "../../engine/types.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { acceptsImageInput } from "./image-input.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "./types/knowledge-base.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 const engineAi = createEngineAi();
 
@@ -168,7 +168,7 @@ function hasNonZeroRate(cost: Model<Api>["cost"]): boolean {
 
 /** Resolve rates and who priced them together so callers cannot price from a different source. */
 export function resolveEffectivePricing(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: PricingRuntime,
 	wireModelId: string,
 ): EffectivePricing {
@@ -181,7 +181,7 @@ export function resolveEffectivePricing(
 		};
 		return Object.values(rates).every((rate) => rate === 0)
 			? { rates, pricedBy: "free", freeRule: "zero-rates" }
-			: { rates, pricedBy: "target-rates" };
+			: { rates, pricedBy: "connection-rates" };
 	}
 	if (target.pricing === "free") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "declared" };
 	// A runtime that is local by kind (LM Studio, llama.cpp, Ollama, vLLM, SGLang,
@@ -237,7 +237,7 @@ export function catalogThinkingLevelsForRuntime(
 }
 
 export interface CatalogBackedSynthesisInput {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -288,7 +288,7 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 	const pricing = input.target.pricing === "free" ? FREE_RATES : input.target.pricing;
 	const targetHeaders = input.target.auth?.headers;
 	const model: Model<Api> & {
-		pancode?: { cache?: NonNullable<TargetDescriptor["cache"]>; mainThreadCacheRetention?: "long" };
+		pancode?: { cache?: NonNullable<ConnectionDescriptor["cache"]>; mainThreadCacheRetention?: "long" };
 	} = {
 		...catalogFields,
 		id: input.wireModelId,

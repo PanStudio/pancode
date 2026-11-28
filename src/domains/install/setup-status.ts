@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { unsetKeyVariableSentence } from "../../core/project-target-urls.js";
+import { unsetKeyVariableSentence } from "../../core/project-connection-urls.js";
 
 /**
  * One answer to "can this home chat, and if not, what is the one missing thing?".
@@ -54,7 +54,7 @@ export type Missing =
 
 /** A route PanCode found that the user has not chosen yet. `target` is the draft entry choosing it would save. */
 export interface Candidate<TargetDraft = unknown> {
-	source: "env-key" | "stored-login" | "configured-target" | "local-server" | "project";
+	source: "env-key" | "stored-login" | "configured-connection" | "local-server" | "project";
 	label: string;
 	target: TargetDraft;
 	model?: string;

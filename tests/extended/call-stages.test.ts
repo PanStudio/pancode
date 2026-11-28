@@ -74,11 +74,11 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 		list: () => [
 			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
-			resolveForTarget: async () => ({
+			resolveForConnection: async () => ({
 				providerId: "fixture",
 				available: true,
 				credentialType: "oauth",
@@ -216,7 +216,7 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 		const notApplicable = { kind: "absent", reason: "not-applicable" };
 		deepStrictEqual(sent.cache.firstDivergentSection, notApplicable);
 		deepStrictEqual(sent.cache.rePrefilledTokens, counted(0));
-		deepStrictEqual(sent.cache.bill, { usd: counted(0), pricedBy: "target-rates" });
+		deepStrictEqual(sent.cache.bill, { usd: counted(0), pricedBy: "connection-rates" });
 		const value = (fact: { kind: string; value?: unknown } | undefined) =>
 			fact?.kind === "measured" ? Number(fact.value) : NaN;
 		const previousPrompt = value(sent.usage?.input) + value(sent.usage?.cacheRead) + value(sent.usage?.cacheWrite);
@@ -232,7 +232,7 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 			bill?.usd.kind === "measured" && Math.abs(bill.usd.value - (rePrefilled * 0.9) / 1e6) < 1e-15,
 			JSON.stringify(bill),
 		);
-		strictEqual(bill.pricedBy, "target-rates");
+		strictEqual(bill.pricedBy, "connection-rates");
 		ok(recompiled.cache.expectedColdReasons.includes("prompt_recompiled"), JSON.stringify(recompiled.cache));
 		strictEqual(recompiled.cache.verdict, "hot");
 		deepStrictEqual(refused.cache.rePrefilledTokens, notApplicable);
@@ -305,7 +305,7 @@ it("a side call times its admission gate as its admission stage and names the ce
 				role: "btw",
 				targetId: "side-target",
 				runtimeId: "fixture",
-				pricedBy: "target-rates",
+				pricedBy: "connection-rates",
 			},
 			model,
 			messages: [],
@@ -356,7 +356,7 @@ it("a side call cut off by shutdown settles with the shutdown cause a main call 
 	};
 	// The safety judge and System One settle through their request admission, not a call scope.
 	const admit = createSideRequestAdmission({
-		providers: { getTarget: () => ({ id: "t", runtime: "fixture" }) },
+		providers: { getConnection: () => ({ id: "t", runtime: "fixture" }) },
 		telemetry: {
 			acquireTelemetrySession: journals.acquire,
 			settledSessionSpend: async () => ({ usd: 0 }),
@@ -440,7 +440,7 @@ it("a side call whose session writer cannot open settles no call id, so its spen
 				role: "btw",
 				targetId: "side-target",
 				runtimeId: "fixture",
-				pricedBy: "target-rates",
+				pricedBy: "connection-rates",
 			},
 			model,
 			messages: [],
@@ -518,11 +518,11 @@ it("a main call journals the model change and the Codex transport resets the hos
 				discoveredModelsSource: "probe",
 			},
 		],
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
-			resolveForTarget: async () => ({
+			resolveForConnection: async () => ({
 				providerId: "fixture",
 				available: true,
 				credentialType: "api-key",
@@ -651,11 +651,11 @@ it("a turn after a tool call holds no request until its own goes out, so nothing
 		list: () => [
 			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
-			resolveForTarget: async () => ({
+			resolveForConnection: async () => ({
 				providerId: "fixture",
 				available: true,
 				credentialType: "api-key",
@@ -783,11 +783,11 @@ it("admission sizes each main request on one history walk, as one publication do
 		list: () => [
 			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
-			resolveForTarget: async () => ({
+			resolveForConnection: async () => ({
 				providerId: "fixture",
 				available: true,
 				credentialType: "api-key",

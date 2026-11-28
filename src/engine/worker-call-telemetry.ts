@@ -21,10 +21,10 @@ type Request = Pick<CallStarted, "roundKind" | "toolChoice"> &
 /** Capture each wire attempt before retry wrappers suppress its terminal event (#434). */
 export function createWorkerCallTelemetry(
 	context: WorkerTelemetryContext,
-	target: CallStarted["target"],
-	// A target-rates route always hands its rates over, so settlement never prices a runtime's placeholder total (#434).
+	connection: CallStarted["connection"],
+	// A connection-rates route always hands its rates over, so settlement never prices a runtime's placeholder total (#434).
 	pricing:
-		| Exclude<EffectivePricing["pricedBy"], "target-rates">
+		| Exclude<EffectivePricing["pricedBy"], "connection-rates">
 		| Pick<EffectivePricing, "pricedBy" | "freeRule" | "rates">,
 	emit: (frame: WorkerTelemetryFrame) => void,
 ) {
@@ -50,12 +50,12 @@ export function createWorkerCallTelemetry(
 	};
 	return {
 		begin(request: Request): void {
-			call = beginCall({ ...request, target }, context);
+			call = beginCall({ ...request, connection }, context);
 			// Pi converts the conversation before it resolves the key; getApiKey closes this stage (#434).
 			call.stage("transform", "start");
 		},
 		attempt(request: Request): void {
-			call = call ? (call.nextAttempt(request) ?? call) : beginCall({ ...request, target }, context);
+			call = call ? (call.nextAttempt(request) ?? call) : beginCall({ ...request, connection }, context);
 			call.stage("send", "start");
 		},
 		/** Stage facts for the live attempt; a settled attempt ignores them (#434). */

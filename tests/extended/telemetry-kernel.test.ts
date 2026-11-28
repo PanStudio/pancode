@@ -122,8 +122,8 @@ test("an abandoned attempt settles once, as never sent before its send stage and
 	const release = registerTelemetrySink("abandon-session", { enqueue: (record) => Boolean(records.push(record)) });
 	try {
 		const started = {
-			target: {
-				targetId: "target",
+			connection: {
+				connectionId: "target",
 				runtimeId: "runtime",
 				api: "api",
 				requestedModel: "model",
@@ -166,14 +166,14 @@ test("a call journals the thinking level it asked for and the effort its payload
 	const release = registerTelemetrySink("effort-session", { enqueue: (record) => Boolean(records.push(record)) });
 	try {
 		const ctx = { sessionId: "effort-session", agent: { role: "main" as const, id: "effort-session" } };
-		const target = {
-			targetId: "target",
+		const connection = {
+			connectionId: "target",
 			runtimeId: "runtime",
 			api: "openai-responses",
 			requestedModel: "model",
 			reportedModel: { kind: "unknown", reason: "not-observed" } as const,
 		};
-		const call = beginCall({ target, roundKind: "normal", toolChoice: "auto", thinkingLevel: "off" }, ctx);
+		const call = beginCall({ connection, roundKind: "normal", toolChoice: "auto", thinkingLevel: "off" }, ctx);
 		const sent = async (payloads: unknown[]): Promise<Record<string, unknown>> => {
 			const message = { role: "assistant", content: [], stopReason: "stop", usage: { input: 5, output: 1 } };
 			const stream = observePayloadBytes(MODEL, {} as StreamOptions, (options) => {
@@ -245,8 +245,8 @@ test("an aborted message cannot claim a send its attempt's stages never reached 
 	const release = registerTelemetrySink("unsent-session", { enqueue: (record) => Boolean(records.push(record)) });
 	try {
 		const started = {
-			target: {
-				targetId: "target",
+			connection: {
+				connectionId: "target",
 				runtimeId: "runtime",
 				api: "api",
 				requestedModel: "model",
@@ -256,7 +256,10 @@ test("an aborted message cannot claim a send its attempt's stages never reached 
 			toolChoice: "auto" as const,
 		};
 		const ctx = { sessionId: "unsent-session", agent: { role: "memory" as const, id: "unsent-session" } };
-		const aborted = callSettlementFromMessage({ stopReason: "aborted", usage: { input: 0, output: 0 } }, "target-rates");
+		const aborted = callSettlementFromMessage(
+			{ stopReason: "aborted", usage: { input: 0, output: 0 } },
+			"connection-rates",
+		);
 		strictEqual(aborted.disposition, "sent_unsettled");
 		const atAuth = beginCall(started, ctx);
 		atAuth.stage("auth", "start");
@@ -269,7 +272,10 @@ test("an aborted message cannot claim a send its attempt's stages never reached 
 		strictEqual(sent.settle(aborted)?.disposition, "sent_unsettled");
 		// A path that marks no stage at all cannot tell, so the message's word stands.
 		strictEqual(beginCall(started, ctx).settle(aborted)?.disposition, "sent_unsettled");
-		const counted = callSettlementFromMessage({ stopReason: "aborted", usage: { input: 40, output: 0 } }, "target-rates");
+		const counted = callSettlementFromMessage(
+			{ stopReason: "aborted", usage: { input: 40, output: 0 } },
+			"connection-rates",
+		);
 		const reported = beginCall(started, ctx);
 		reported.stage("auth", "start");
 		strictEqual(reported.settle(counted)?.disposition, "sent_unsettled", "a provider's count is evidence of a send");
@@ -333,7 +339,7 @@ test("call schemas distinguish measured zero, unknown, absent, and never sent", 
 		callId: newCallId(),
 		attemptId: newAttemptId(),
 		attempt: 0,
-		target: { targetId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
+		connection: { connectionId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
 		roundKind: "normal",
 		toolChoice: "auto",
 		disposition: "settled",
@@ -543,7 +549,7 @@ test("economics: a record without them reads as not captured, and validators ref
 			...e,
 			additive: {
 				...e.additive,
-				providerCharge: { currency: "USD", amount: { kind: "estimated", value: 1, method: "target-rates" } },
+				providerCharge: { currency: "USD", amount: { kind: "estimated", value: 1, method: "connection-rates" } },
 			},
 		}),
 		(e: CallEconomics) => ({
@@ -571,7 +577,7 @@ test("economics: a record without them reads as not captured, and validators ref
 
 	const quota = {
 		provider: "openai-codex",
-		targetId: "codex",
+		connectionId: "codex",
 		source: "poll",
 		observedAt: "2026-05-01T00:00:00.000Z",
 		windows: [
@@ -650,11 +656,11 @@ test("declared target rates price the counts of a runtime that computed no cost,
 				usage: { ...usage, reportedFields },
 				copilotBilling: { premiumRequests: null, nanoAiu: null, modelCalls: 2, servedModels },
 			},
-			{ pricedBy: "target-rates", rates },
+			{ pricedBy: "connection-rates", rates },
 		).pricing;
 	deepStrictEqual(copilot(["input", "output", "cacheRead", "cacheWrite"]), {
 		usd: { kind: "measured", value: (3 * 2 + 27 * 8 + 9905 * 2) / 1_000_000, source: "local-count" },
-		pricedBy: "target-rates",
+		pricedBy: "connection-rates",
 	});
 	// A step two models served is priced by neither one's rates (S4c).
 	deepStrictEqual(copilot(["input", "output", "cacheRead", "cacheWrite"], ["gpt-6-luna", "claude-haiku-4.5"]), {
@@ -668,7 +674,7 @@ test("declared target rates price the counts of a runtime that computed no cost,
 	strictEqual(
 		callSettlementFromMessage(
 			{ stopReason: "stop", usage: { ...usage, reportedFields: ["input", "output"] } },
-			"target-rates",
+			"connection-rates",
 		).pricing.usd.kind,
 		"unknown",
 	);
@@ -676,11 +682,11 @@ test("declared target rates price the counts of a runtime that computed no cost,
 	const pi = (extra: Record<string, unknown>, priced = { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 0 }) =>
 		callSettlementFromMessage(
 			{ stopReason: "stop", usage: { input: 1000, output: 50, cacheRead: 0, cacheWrite: 0, ...extra } },
-			{ pricedBy: "target-rates", rates: priced },
+			{ pricedBy: "connection-rates", rates: priced },
 		).pricing;
 	deepStrictEqual(pi({ cacheReadField: "omitted", cost: { total: 0.0024 } }), {
 		usd: { kind: "measured", value: 0.0024, source: "local-count" },
-		pricedBy: "target-rates",
+		pricedBy: "connection-rates",
 	});
 	// With no total at all, an undeclared cacheWrite rate is the documented $0 for 1h writes; a declared one bills 2x input.
 	const longWrites = { cacheWrite: 100, cacheWrite1h: 100 };
@@ -722,7 +728,8 @@ test("declared target rates price the counts of a runtime that computed no cost,
 	try {
 		const admit = createSideRequestAdmission({
 			providers: {
-				getTarget: () => ({ id: "side", runtime: "copilot-sdk", pricing: { input: 2, output: 8, cacheWrite: 3 } }) as never,
+				getConnection: () =>
+					({ id: "side", runtime: "copilot-sdk", pricing: { input: 2, output: 8, cacheWrite: 3 } }) as never,
 			},
 			scheduling: { admitPaidRequest: async () => {} } as unknown as SchedulingContract,
 			getCeilingUsd: () => 0,
@@ -773,7 +780,7 @@ test("message facts preserve unknown placeholders, explicit zero, terminal error
 			stopReason: "stop",
 			usage: { ...usage, pancodeExternal: { tokenUsage: "provider-reported", cost: "provider-reported" } },
 		},
-		"target-rates",
+		"connection-rates",
 	);
 	strictEqual(zero.disposition, "settled");
 	deepStrictEqual(zero.usage?.input, { kind: "measured", value: 0, source: "provider" });
@@ -795,7 +802,7 @@ test("message facts preserve unknown placeholders, explicit zero, terminal error
 	strictEqual(error.usage?.output.kind, "unknown");
 	const dropped = callSettlementFromMessage(
 		{ stopReason: "aborted", responseId: "response", usage: { input: 5 } },
-		"target-rates",
+		"connection-rates",
 	);
 	strictEqual(dropped.disposition, "sent_unsettled");
 	// What the provider reported before the stream ended is a measured lower bound; its zeros stay unknown.
@@ -806,9 +813,9 @@ test("message facts preserve unknown placeholders, explicit zero, terminal error
 	// A refused connection has no HTTP status and streamed nothing, so a cost cap charges it no prompt estimate.
 	const refused = { stopReason: "error", failure: { stage: "transport", invoked: true }, usage };
 	const estimate = { input: 4000, output: 0, usd: 0.4 };
-	strictEqual(callSettlementFromMessage(refused, "target-rates", undefined, estimate).pricing.usd.kind, "unknown");
+	strictEqual(callSettlementFromMessage(refused, "connection-rates", undefined, estimate).pricing.usd.kind, "unknown");
 	strictEqual(
-		callSettlementFromMessage(refused, "target-rates", undefined, { ...estimate, output: 12 }).pricing.usd.kind,
+		callSettlementFromMessage(refused, "connection-rates", undefined, { ...estimate, output: 12 }).pricing.usd.kind,
 		"estimated",
 	);
 	const counted = <T>(value: T) => ({ kind: "measured", value, source: "local-count" });

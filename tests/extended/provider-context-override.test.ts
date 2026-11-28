@@ -5,10 +5,10 @@ import { it } from "node:test";
 import { withRunOverrides } from "../../src/core/run-overrides.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import {
-	refineRuntimeTargetWithModelHints,
+	refineRuntimeConnectionWithModelHints,
 	resolveContextWindowDetails,
-	resolveRuntimeTarget,
-	runtimeTargetSnapshot,
+	resolveRuntimeConnection,
+	runtimeConnectionSnapshot,
 } from "../../src/domains/providers/runtime-resolution.js";
 import litellmRuntime from "../../src/domains/providers/runtimes/protocol/litellm.js";
 
@@ -24,7 +24,7 @@ it("uses an operator context limit instead of gateway training metadata", () => 
 		{ totalContextSize: 1_048_576, slots: 4 },
 	);
 	strictEqual(details.effectiveContextWindow, 32_768);
-	strictEqual(details.contextWindowSource, "target-override");
+	strictEqual(details.contextWindowSource, "connection-override");
 	strictEqual(details.declaredContextWindow, 262_144);
 	strictEqual(details.probedContextWindow, 262_144);
 	strictEqual(details.contextWindowSlots, null);
@@ -32,7 +32,7 @@ it("uses an operator context limit instead of gateway training metadata", () => 
 
 it("caps a known loaded window without allowing configured capacity to inflate it", () => {
 	for (const [configured, loaded, effective, source] of [
-		[32_768, 131_072, 32_768, "target-override"],
+		[32_768, 131_072, 32_768, "connection-override"],
 		[131_072, 32_768, 32_768, "loaded"],
 		[32_768, 32_768, 32_768, "loaded"],
 	] as const) {
@@ -69,7 +69,7 @@ it("retains probe slot provenance without configuration and supports an explicit
 	await withRunOverrides({ maxContextTokens: 16_384 }, async () => {
 		const overridden = resolve();
 		strictEqual(overridden.effectiveContextWindow, 16_384);
-		strictEqual(overridden.contextWindowSource, "target-override");
+		strictEqual(overridden.contextWindowSource, "connection-override");
 		strictEqual(overridden.contextWindowSlots, null);
 	});
 });
@@ -95,13 +95,13 @@ it("keeps a model maximum separate from an unknown serving window", () => {
 it("does not promote descriptor defaults into resolved serving limits", () => {
 	const target = { id: "local", runtime: "litellm", defaultModel: "local-model" };
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => litellmRuntime,
 		getDetectedReasoning: () => null,
 		list: () => [],
 		knowledgeBase: null,
 	} as unknown as ProvidersContract;
-	const result = resolveRuntimeTarget(providers, { targetId: target.id, wireModelId: target.defaultModel });
+	const result = resolveRuntimeConnection(providers, { targetId: target.id, wireModelId: target.defaultModel });
 	strictEqual(result.ok, true);
 	if (!result.ok) return;
 	strictEqual(result.target.contextWindowDetails.servingLimit.value, null);
@@ -141,7 +141,7 @@ it("resolves a hosted route with no window endpoint to the labeled catalog estim
 		262_144,
 	);
 	strictEqual(lowered.effectiveContextWindow, 65_536);
-	strictEqual(lowered.contextWindowSource, "target-override");
+	strictEqual(lowered.contextWindowSource, "connection-override");
 	// A hosted provider that has a window read stays unknown until it answers, and a local route never takes a maximum.
 	const windowRead = { ...cloud, probeServingWindows: async () => ({ ok: false, latencyMs: 0 }) };
 	strictEqual(
@@ -154,22 +154,22 @@ it("resolves a hosted route with no window endpoint to the labeled catalog estim
 it("labels Pi cloud model limits as a catalog estimate beside the model maximum", () => {
 	const target = { id: "cloud", runtime: "litellm", defaultModel: "cloud-model" };
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => ({ ...litellmRuntime, tier: "cloud" }),
 		getDetectedReasoning: () => null,
 		list: () => [],
 		knowledgeBase: null,
 	} as unknown as ProvidersContract;
-	const resolved = resolveRuntimeTarget(providers, { targetId: target.id, wireModelId: target.defaultModel });
+	const resolved = resolveRuntimeConnection(providers, { targetId: target.id, wireModelId: target.defaultModel });
 	strictEqual(resolved.ok, true);
 	if (!resolved.ok) return;
-	const refined = refineRuntimeTargetWithModelHints(resolved.target, { contextWindow: 262_144, maxTokens: 8192 });
+	const refined = refineRuntimeConnectionWithModelHints(resolved.target, { contextWindow: 262_144, maxTokens: 8192 });
 	strictEqual(
 		resolved.target.contextWindowDetails.effectiveContextWindow,
 		0,
 		"without a catalog row the route is unknown",
 	);
-	const snapshot = runtimeTargetSnapshot(refined);
+	const snapshot = runtimeConnectionSnapshot(refined);
 	strictEqual(snapshot.contextWindowField.value, 262_144);
 	strictEqual(snapshot.contextWindowField.source, "catalog");
 	strictEqual(snapshot.contextWindowField.kind, "default");

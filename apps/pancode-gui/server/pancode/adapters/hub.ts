@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { listInstalledExtensions } from "../../../../../src/domains/extensions/state.js";
 import { readHubInventory } from "../../../../../src/domains/hub/hub-inventory.js";
+import { readServedPlugins } from "../../../../../src/domains/plugins/index.js";
 
 /**
  * The home to pin for compatibility roots, or none so the loaders resolve it as they do for the CLI and TUI.
@@ -22,7 +23,7 @@ export function readHub(input: { cwd: string; kind: "inventory" | "extensions" }
 	const home = workerHome();
 	if (input.kind === "inventory") return readHubInventory({ cwd: input.cwd, ...(home ? { home } : {}) });
 	return {
-		extensions: listInstalledExtensions(input.cwd, { all: true }).map((row) => ({
+		extensions: listInstalledExtensions(readServedPlugins, input.cwd, { all: true }).map((row) => ({
 			id: row.id,
 			name: row.name,
 			version: row.version,

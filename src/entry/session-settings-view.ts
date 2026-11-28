@@ -47,7 +47,7 @@ import type { ProvidersContract, ThinkingLevel } from "../domains/providers/inde
 import {
 	isOrchestratorEligibleRuntime,
 	resolveModelRuntimeCapabilitiesForProviders,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 	THINKING_LEVELS,
 } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -205,7 +205,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		const level = chat.thinkingLevel ?? "off";
 		const resolved =
 			chat.connection && chat.model
-				? resolveRuntimeTarget(providers, {
+				? resolveRuntimeConnection(providers, {
 						targetId: chat.connection,
 						wireModelId: chat.model,
 						requestedThinkingLevel: level,
@@ -513,7 +513,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			const effectiveAvailable = thinking?.supportedLevels ?? (["off"] as ThinkingLevel[]);
 			return advanceThinkingLevel(thinking?.effectiveLevel ?? current.chat.thinkingLevel ?? "off", effectiveAvailable);
 		},
-		nextScopedTarget: (direction) => advanceScopedTarget(getCurrentSettings(), direction),
+		nextScopedConnection: (direction) => advanceScopedTarget(getCurrentSettings(), direction),
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),
 	});
 	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null =>

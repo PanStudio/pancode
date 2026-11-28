@@ -37,9 +37,9 @@ import { BOOLEAN_CAPABILITY_KEYS } from "../../../../core/runtime-vocabulary.js"
 import type { Api, Model } from "../../../../engine/types.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { stripTrailingSlash, synthLocalModel, withV1 } from "../common/local-synth.js";
 
 const LITELLM_PROVIDER = "litellm";
@@ -66,13 +66,13 @@ const defaultCapabilities: CapabilityFlags = {
 };
 
 /** The server root. This runtime's own paths carry `/v1` where they need it. */
-function rootUrl(target: TargetDescriptor): string | null {
+function rootUrl(target: ConnectionDescriptor): string | null {
 	if (!target.url) return null;
 	const trimmed = stripTrailingSlash(target.url);
 	return trimmed.endsWith("/v1") ? trimmed.slice(0, -"/v1".length) : trimmed;
 }
 
-function bearerHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<string, string> {
+function bearerHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
 	const headers: Record<string, string> = { ...(target.auth?.headers ?? {}) };
 	const envName = target.auth?.apiKeyEnvVar;
 	const fromEnv = envName && ctx.credentialsPresent.has(envName) ? process.env[envName]?.trim() : undefined;
@@ -285,7 +285,7 @@ const litellmRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	defaultCapabilities,
 
-	async probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		const base = rootUrl(target);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const headers = bearerHeaders(target, ctx);
@@ -357,7 +357,7 @@ const litellmRuntime: RuntimeDescriptor = {
 		return result;
 	},
 
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const base = rootUrl(target);
 		if (!base) return [];
 		const catalog = await fetchCatalog(base, ctx, bearerHeaders(target, ctx));
@@ -365,7 +365,7 @@ const litellmRuntime: RuntimeDescriptor = {
 		return catalog.listed ? catalog.models : [];
 	},
 
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
 			// A LiteLLM target is a model router whether or not settings said so. The
 			// residency layer reads this to stay observe-only: the models behind an

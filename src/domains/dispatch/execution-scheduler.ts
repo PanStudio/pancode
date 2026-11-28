@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeAgentLedger, openAgentLedger } from "./agent-ledger-store.js";
+import {
+	closeCollective,
+	type LedgerSeatRef,
+	openCollective,
+	openPeerCollective,
+	type PeerCollective,
+} from "../agentives/index.js";
+import { endAttemptSeat, failAttemptSeat, seatAttempt } from "./attempt-ledger.js";
 import type { DelegationPlan } from "./delegation-plan.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { ExecutionHandoff } from "./execution-handoff.js";
 import {
 	type ExecutionPlan,
@@ -112,9 +120,17 @@ export interface ExecutionLoopDecisionInput {
 	priorResults: ReadonlyMap<string, ExecutionStepResult>;
 }
 
+/** Where a step's request sits on the plan's collective: a peer seat with a board, or a host-recorded seat. */
+export interface PlanSeat {
+	ledger?: LedgerSeatRef;
+	seat?: LedgerSeatRef;
+}
+
 export interface ExecutionSchedulerAdapter {
 	/** Successful prefix results that retain their original receipt references. */
 	replayed?: ReadonlyMap<string, ExecutionStepResult>;
+	/** The ledger the plan's collective sits on (spec D1): its session's, or the fleet root's when it has none. */
+	ledgerId?: string;
 	preflight(step: ExecutionPlanAgentStep): ExecutionPlanAdmission;
 	reserve(plan: ExecutionPlan, admissions: ReadonlyArray<ExecutionPlanAdmission>): { ownerId: string };
 	run(
@@ -122,11 +138,11 @@ export interface ExecutionSchedulerAdapter {
 		handoffs: ReadonlyArray<ExecutionHandoff>,
 		reservation: { ownerId: string; memberId: string },
 		/**
-		 * The agent ledger this plan's steps coordinate on, present only when the
-		 * plan has two or more agent steps. The adapter threads it onto the
-		 * request it builds; the scheduler owns the ledger's lifetime.
+		 * The step's seat on the plan's collective, empty when it has none. The
+		 * adapter spreads it onto the request it builds; the scheduler owns the
+		 * collective's lifetime.
 		 */
-		ledger?: { id: string },
+		place: PlanSeat,
 		/** Aborted when the plan stops, including while nested work is launching. */
 		signal?: AbortSignal,
 	): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }>;
@@ -247,18 +263,78 @@ function schedulableAgentSteps(
 }
 
 /**
- * Open the agent ledger a plan's steps coordinate on. A board serves agent steps that can run at the same time. A
- * build and its loop repairs are ordered, so on build-test the board only made every worker spend a round posting a
- * claim nobody would read; such a plan gets none.
+ * Open the collective a plan's steps sit on, code steps included. Agent steps that can run at the same time share a
+ * board as peers. A build and its loop repairs are ordered, so on build-test a board only made every worker spend a
+ * round posting a claim nobody would read; such a plan is serialized and its seats are host-recorded. A ledger that
+ * cannot be opened leaves the steps unseated rather than failing the plan.
  */
 async function openPlanLedger(
 	plan: ExecutionPlan,
 	agentSteps: ReadonlyArray<ExecutionPlanAgentStep>,
-): Promise<{ id: string } | undefined> {
-	if (!hasConcurrentAgentSteps(plan, agentSteps)) return undefined;
-	const id = `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`;
-	await openAgentLedger(id);
-	return { id };
+	replayed: ReadonlyMap<string, ExecutionStepResult>,
+	ledgerId: string | undefined,
+): Promise<PlanLedger | undefined> {
+	const steps = plan.steps.filter((step) =>
+		step.kind === "agent" ? agentSteps.includes(step) : !replayed.has(step.id),
+	);
+	if (steps.length === 0) return undefined;
+	const board = hasConcurrentAgentSteps(plan, agentSteps);
+	const index = new Map(steps.map((step, at) => [step.id, at]));
+	const input = {
+		ledger: ledgerId ?? `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`,
+		origin: `plan ${plan.hash.slice(0, 12)}`,
+		tasks: steps.map((step) => ({
+			title: `${step.id}: ${step.kind === "code" ? step.commandId : step.agentId}`,
+			brief: step.kind === "code" ? [step.commandId, ...(step.args ?? [])].join(" ") : step.task,
+			dependsOn: step.dependencies.flatMap((id) => {
+				const at = index.get(id);
+				return at === undefined ? [] : [at];
+			}),
+		})),
+	};
+	try {
+		const opened = board
+			? await openPeerCollective(input)
+			: await openCollective({
+					...input,
+					policy: {
+						form: "serialized",
+						audience: "all",
+						carry: "output",
+						failure: plan.onFailure,
+						settle: { kind: "all" },
+						workers: plan.maxWorkers,
+					},
+				});
+		return {
+			...opened,
+			board,
+			taskByStep: new Map(steps.map((step, at) => [step.id, opened.tasks[at] as string])),
+		};
+	} catch (error) {
+		reportDispatchDiagnostic(`open the plan ${plan.hash.slice(0, 12)} collective`, error);
+		return undefined;
+	}
+}
+
+interface PlanLedger extends PeerCollective {
+	/** Its agent steps run as peers and share the board. */
+	board: boolean;
+	taskByStep: ReadonlyMap<string, string>;
+}
+
+/** The step's task on the collective; a step added after the collective opened has none. */
+function planTask(ledger: PlanLedger | undefined, stepId: string): LedgerSeatRef | undefined {
+	const task = ledger?.taskByStep.get(stepId);
+	return ledger === undefined || task === undefined
+		? undefined
+		: { id: ledger.ledger, collective: ledger.collective, task };
+}
+
+function planSeat(ledger: PlanLedger | undefined, stepId: string): PlanSeat {
+	const ref = planTask(ledger, stepId);
+	if (ref === undefined) return {};
+	return ledger?.board === true ? { ledger: ref } : { seat: ref };
 }
 
 export async function executePlan(
@@ -329,10 +405,38 @@ export async function executePlan(
 	): Promise<ExecutionStepResult> => {
 		const runCode = adapter.runCode;
 		if (runCode === undefined) throw new Error(`execution plan: no runner for code step '${step.id}'`);
-		const result = await runCode(step, handoffs, codeAbort.signal, results);
-		if (!codeAbort.signal.aborted) return result;
-		canceledSteps.add(step.id);
-		return { ...result, succeeded: false, failureReason: result.failureReason ?? "execution plan cancelled this step" };
+		const ref = planTask(ledger, step.id);
+		const seat = ref === undefined ? null : await seatAttempt(ref, false);
+		let result: ExecutionStepResult;
+		try {
+			result = await runCode(step, handoffs, codeAbort.signal, results);
+		} catch (error) {
+			failAttemptSeat(seat, error, codeAbort.signal.aborted);
+			throw error;
+		}
+		const canceled = codeAbort.signal.aborted;
+		if (canceled) {
+			canceledSteps.add(step.id);
+			result = {
+				...result,
+				succeeded: false,
+				failureReason: result.failureReason ?? "execution plan cancelled this step",
+			};
+		}
+		if (seat !== null) {
+			if (result.terminalRunId.length > 0) seat.run = result.terminalRunId;
+			const succeeded = result.succeeded && result.integrityValid;
+			endAttemptSeat(
+				seat,
+				{
+					outcome: canceled ? "canceled" : succeeded ? "succeeded" : "failed",
+					outcomeDetail: result.failureReason ?? `code step ${step.id} passed`,
+					digest: result.runDigest,
+				},
+				false,
+			);
+		}
+		return result;
 	};
 
 	/**
@@ -395,12 +499,12 @@ export async function executePlan(
 		return halt;
 	};
 
-	let ledger: { id: string } | undefined;
+	let ledger: PlanLedger | undefined;
 	let outcome: ExecutionPlanResult | undefined;
 	let primaryError: unknown;
 	let failed = false;
 	try {
-		ledger = await openPlanLedger(run.plan, agentSteps);
+		ledger = await openPlanLedger(run.plan, agentSteps, replayed, adapter.ledgerId);
 		await replayPrefix(run);
 		let waveIndex = 0;
 		while (waveIndex < run.plan.waves.length) {
@@ -468,7 +572,7 @@ export async function executePlan(
 								step,
 								handoffs,
 								{ ownerId: reservationByStep.get(step.id) ?? reservation.ownerId, memberId: step.id },
-								ledger,
+								planSeat(ledger, step.id),
 								codeAbort.signal,
 							);
 							owned.assignmentId = handle.assignmentId;
@@ -654,7 +758,7 @@ export async function executePlan(
 		}
 		if (ledger !== undefined) {
 			try {
-				await closeAgentLedger(ledger.id);
+				await closeCollective(ledger.ledger, ledger.collective, signal?.aborted === true);
 			} catch (error) {
 				cleanupErrors.push(error);
 			}

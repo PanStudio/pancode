@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import {
@@ -54,7 +55,7 @@ import {
 	type ExtensionRunServiceDeps,
 } from "../../src/domains/extensions/services/runs.js";
 import { createExtensionRequestScope } from "../../src/domains/extensions/services/scope.js";
-import { disableExtension, installExtension } from "../../src/domains/extensions/state.js";
+import { disableExtension, installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import {
 	CLAUDE_AGENT_SDK_VERSION,
 	ClaudeAgentSdkUnavailableError,
@@ -65,6 +66,7 @@ import {
 	CopilotSdkUnavailableError,
 	resolveCopilotSdkEntry,
 } from "../../src/domains/install/copilot-sdk-install.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { foldRunDigest } from "../../src/domains/session/run-digest.js";
 import { findPinnedProgram, resolveVendoredBinary } from "../../src/lib/programs/index.js";
@@ -147,7 +149,7 @@ function harness(
 	return { service, calls, tempRoot, cleanup: () => rmSync(tempRoot, { recursive: true, force: true }) };
 }
 
-const base = { prompt: "do it", target: "openai-codex", model: "gpt-6-luna", timeoutSeconds: 60 };
+const base = { prompt: "do it", connection: "openai-codex", model: "gpt-6-luna", timeoutSeconds: 60 };
 
 describe("extension run service", () => {
 	it("launches a headless stream-json run and pages its frames to run_end", async () => {
@@ -182,7 +184,7 @@ describe("extension run service", () => {
 			return error.code === "refused";
 		});
 		await assert.rejects(h.service.start({ ...base, timeoutSeconds: 601 }), /timeoutSeconds/u);
-		await assert.rejects(h.service.start({ ...base, target: "--evil" }), /target/u);
+		await assert.rejects(h.service.start({ ...base, connection: "--evil" }), /connection/u);
 		const { id } = await h.service.start({ ...base, prompt: "hang", maxCostUsd: 50 });
 		const call = h.calls[0] as Call;
 		assert.equal(call.args[call.args.indexOf("--max-cost-usd") + 1], "2");
@@ -591,7 +593,7 @@ describe("paths a verb's command line grants", () => {
 const driverSource = `export default (api) => {
 	api.handle("drive", async (args, ctx) => {
 		ctx.progress("starting " + args);
-		const { id } = await ctx.runs.start({ prompt: args, target: "fixture", model: "chat", timeoutSeconds: 60 });
+		const { id } = await ctx.runs.start({ prompt: args, connection: "fixture", model: "chat", timeoutSeconds: 60 });
 		const end = await ctx.runs.wait(id);
 		ctx.progress("waited");
 		ctx.progress("finished");
@@ -704,6 +706,7 @@ export default function (api) {
 		process.chdir(repo);
 
 		const writer = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "s1", mode: "interactive" }),
 			isIdle: () => true,
 		});
@@ -721,6 +724,7 @@ export default function (api) {
 
 		// In a read-only session from a subdirectory, pack-alpha reads its own projectDir but cannot write to it.
 		const reader = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: sub, sessionId: "s2", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "pack-alpha",
@@ -741,6 +745,7 @@ export default function (api) {
 		rmSync(join(repo, ".pancode", "data", "pack-alpha"), { recursive: true });
 		symlinkSync(tmpdir(), join(repo, ".pancode", "data", "pack-alpha"));
 		const badReader = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "s3", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "pack-alpha",
@@ -816,6 +821,7 @@ describe("an installed extension's work services", () => {
 	it("a long command reports progress and waits on a run it started; others get no progress", async (t) => {
 		const { cleanup, launch } = await installDriver(t);
 		const operator = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: process.cwd(), sessionId: "attended", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "driver",
@@ -984,6 +990,7 @@ describe("an installed extension's work services", () => {
 		assert.ok(installExtension(root, { cwd: repo, scope: "user" }).extension?.loadable);
 		process.chdir(repo);
 		const operator = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "attended", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "wt-scope",
@@ -1058,7 +1065,7 @@ describe("extension run service: routes a run may leave to the operator", () => 
 	it("keeps dispatch unless delegate is false, and a named route gets only its own credentials", async () => {
 		const h = routed("chat");
 		try {
-			const { id } = await h.service.start({ prompt: "go", target: "other", model: "m", timeoutSeconds: 60 });
+			const { id } = await h.service.start({ prompt: "go", connection: "other", model: "m", timeoutSeconds: 60 });
 			await h.service.wait(id);
 			const call = h.calls[0] as Call;
 			assert.equal(call.args.includes("--no-delegate"), false);
@@ -1074,8 +1081,8 @@ describe("extension run service: routes a run may leave to the operator", () => 
 		const h = routed(null);
 		try {
 			await assert.rejects(
-				h.service.start({ prompt: "go", target: "chat", timeoutSeconds: 60 }),
-				(error: ExtensionRunError) => error.code === "invalid" && /target and model go together/u.test(error.message),
+				h.service.start({ prompt: "go", connection: "chat", timeoutSeconds: 60 }),
+				(error: ExtensionRunError) => error.code === "invalid" && /connection and model go together/u.test(error.message),
 			);
 			await assert.rejects(
 				h.service.start({ prompt: "go", model: "m", timeoutSeconds: 60 }),
@@ -1174,6 +1181,7 @@ describe("a runtime that declares worktrees", () => {
 		assert.ok(installExtension(noservice, { cwd: repo, scope: "user" }).extension?.loadable);
 		process.chdir(repo);
 		const operator = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "attended", mode: "interactive" }),
 			isIdle: () => true,
 		});
@@ -1209,6 +1217,7 @@ describe("a runtime that declares worktrees", () => {
 		assert.ok(parent !== undefined);
 		assert.throws(() => assertPlainWorktreeParent(parent), /not a plain directory/u);
 		const badReader = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "ro", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "wt-read",

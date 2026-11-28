@@ -88,7 +88,7 @@ export type FreeRule = Static<typeof FreeRuleSchema>;
 export const PricingSchema = Type.Object(
 	{
 		usd: factSchema(duration),
-		pricedBy: vocabulary(["provider", "target-rates", "catalog", "free", "none"]),
+		pricedBy: vocabulary(["provider", "connection-rates", "catalog", "free", "none"]),
 		freeRule: Type.Optional(FreeRuleSchema),
 		rateRef: Type.Optional(ObjectRefSchema),
 	},
@@ -130,9 +130,9 @@ export const RunSpendSumsSchema = Type.Object(
 	closed,
 );
 export type RunSpendSums = Static<typeof RunSpendSumsSchema>;
-export const target = Type.Object(
+export const connection = Type.Object(
 	{
-		targetId: ExistingId,
+		connectionId: ExistingId,
 		runtimeId: ExistingId,
 		api: ExistingId,
 		requestedModel: ExistingId,
@@ -154,7 +154,7 @@ const call = {
 	callId: CallIdSchema,
 	attemptId: AttemptIdSchema,
 	attempt: count,
-	target,
+	connection,
 	roundKind: RoundKind,
 	/** The side surface that made the call (`SIDE_SURFACES`); absent on a main, worker or coordinator call. */
 	purpose: Type.Optional(vocabulary(SURFACE_IDS)),
@@ -457,7 +457,7 @@ export const nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Ty
 export const QuotaReadSchema = Type.Object(
 	{
 		provider: ExistingId,
-		targetId: ExistingId,
+		connectionId: ExistingId,
 		source: quotaSource,
 		/** When the provider took the reading, which can precede the record by a stream's length. */
 		observedAt: utc,

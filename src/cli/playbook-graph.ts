@@ -30,7 +30,7 @@ export type PlaybookGraphRouteResolver = (
 	step: Parameters<NonNullable<FleetRunPreviewInput["resolveRoute"]>>[0],
 ) => FleetRunPreviewRoute | null;
 
-type GraphRoute = { targetId: string; model: string; nodeId: string } | { unresolved: string };
+type GraphRoute = { connectionId: string; model: string; nodeId: string } | { unresolved: string };
 
 function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteResolver | undefined): GraphRoute | null {
 	if (resolveRoute === undefined || step.kind !== "agent") return null;
@@ -44,7 +44,7 @@ function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteRes
 			...(step.profile !== undefined ? { profile: step.profile } : {}),
 		});
 		if (route === null) return { unresolved: "no dispatch route preview in this process" };
-		return { targetId: route.targetId, model: route.wireModelId, nodeId: route.nodeId };
+		return { connectionId: route.targetId, model: route.wireModelId, nodeId: route.nodeId };
 	} catch (error) {
 		return { unresolved: error instanceof Error ? error.message : String(error) };
 	}
@@ -55,7 +55,7 @@ function routeText(route: unknown): string {
 	const shown = route as GraphRoute;
 	return "unresolved" in shown
 		? ` route=unresolved reason=${JSON.stringify(shown.unresolved)}`
-		: ` route=${shown.targetId} model=${shown.model}`;
+		: ` route=${shown.connectionId} model=${shown.model}`;
 }
 
 function projectedStep(
@@ -93,8 +93,9 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		{ loadDomains },
 		{ ensurePancodeState },
 		{ ConfigDomainModule },
-		{ ExtensionsDomainModule },
+		{ createExtensionsDomainModule },
 		{ PluginsDomainModule },
+		{ readServedPlugins },
 		{ InteropDomainModule },
 		{ HubDomainModule },
 		{ createContextDomainModule },
@@ -117,6 +118,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		import("../domains/config/module.js"),
 		import("../domains/extensions/module.js"),
 		import("../domains/plugins/module.js"),
+		import("../domains/plugins/index.js"),
 		import("../domains/interop/module.js"),
 		import("../domains/hub/module.js"),
 		import("../domains/context/module.js"),
@@ -139,7 +141,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 	const workerHooks = createCliWorkerHooks("playbook graph");
 	const loaded = await loadDomains([
 		ConfigDomainModule,
-		ExtensionsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,

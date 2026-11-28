@@ -108,17 +108,17 @@ function readModelAssignment(value: unknown): ExtensionModelAssignment | undefin
 	if (value.model === undefined) return undefined;
 	const raw = value.model;
 	if (!isRecord(raw)) throw new Error("services.model must be an object");
-	const target = trimString(raw.target);
+	const connection = trimString(raw.connection);
 	const model = trimString(raw.model);
 	const endpoint = trimString(raw.endpoint);
 	const assignedAt = trimString(raw.assignedAt);
-	if (!target || !model || !endpoint || !assignedAt)
-		throw new Error("services.model needs target, model, endpoint and assignedAt");
+	if (!connection || !model || !endpoint || !assignedAt)
+		throw new Error("services.model needs connection, model, endpoint and assignedAt");
 	const sessionTokens = raw.sessionTokens;
 	if (sessionTokens !== undefined && !(Number.isInteger(sessionTokens) && (sessionTokens as number) > 0))
 		throw new Error("services.model.sessionTokens must be a positive whole number");
 	return {
-		target,
+		connection,
 		model,
 		endpoint,
 		...(sessionTokens !== undefined ? { sessionTokens: sessionTokens as number } : {}),

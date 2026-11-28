@@ -106,7 +106,7 @@ export function createTaskMemoryTelemetrySink(): TaskMemoryTelemetrySink {
 					outputTokens: step.outputTokens,
 					latencyMs: { kind: "measured", value: step.latencyMs, source: "local-clock" },
 					...(step.calls === undefined ? {} : { calls: step.calls.map(({ callId, attemptId }) => ({ callId, attemptId })) }),
-					...(step.route === undefined ? {} : { route: step.route }),
+					...(step.route === undefined ? {} : { route: { connectionId: step.route.targetId, modelId: step.route.modelId } }),
 					...(step.resumeAt === undefined ? {} : { resumeAt: step.resumeAt }),
 				},
 				context,

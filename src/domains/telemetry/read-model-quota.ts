@@ -8,7 +8,7 @@ import { renderFact } from "../../core/telemetry/render.js";
 type QuotaReading = Extract<TelemetryRecord, { k: "quota.read" }>["data"];
 /** Match observed account keys: streamed Codex readings are per target, polls read the credential adapter (#434). */
 export const quotaAccount = (reading: QuotaReading): string =>
-	reading.provider === "codex" && reading.source !== "poll" ? `codex:${reading.targetId}` : reading.provider;
+	reading.provider === "codex" && reading.source !== "poll" ? `codex:${reading.connectionId}` : reading.provider;
 
 /** Account identity and outcomes survive projection, including failed reads with no windows (#434). */
 export function quotaAccountDetails(reading: QuotaReading) {

@@ -36,6 +36,7 @@ export {
 	pluginSnapshotFor,
 	reloadPluginResources,
 } from "./resources.js";
+export { readServedPlugins } from "./served-plugins.js";
 export {
 	auditPluginInstallRecords,
 	disablePlugin,

@@ -16,10 +16,13 @@ import type {
 	ExtensionReloadRejection,
 	ExtensionReloadRejectionReason,
 	ExtensionSnapshotDiagnostics,
+	ServedPluginReader,
 } from "./types.js";
 
-/** Test seams only; the domain loader constructs the bundle with defaults. */
 export interface ExtensionsBundleOptions {
+	/** Resolves `plugin:` links in every listing and snapshot; the plugins domain's reader. */
+	servedPlugins: ServedPluginReader;
+	/** Test seams. */
 	cwd?: () => string;
 	now?: BuildExtensionSnapshotInput["now"];
 	listRecords?: BuildExtensionSnapshotInput["listRecords"];
@@ -35,10 +38,11 @@ function failureDiagnostics(error: unknown): ExtensionSnapshotDiagnostics {
 
 export function createExtensionsBundle(
 	_context: DomainContext,
-	options: ExtensionsBundleOptions = {},
+	options: ExtensionsBundleOptions,
 ): DomainBundle<ExtensionsContract> {
 	const store = createExtensionSnapshotStore();
 	const cwd = options.cwd ?? (() => process.cwd());
+	const { servedPlugins } = options;
 	let overlay: ExtensionSessionOverlay | undefined;
 	const build = (generation: number) =>
 		buildExtensionSnapshot({
@@ -46,7 +50,8 @@ export function createExtensionsBundle(
 			generation,
 			...(options.now !== undefined ? { now: options.now } : {}),
 			listRecords:
-				options.listRecords ?? ((root, listOptions) => listInstalledExtensionRecords(root, listOptions, overlay)),
+				options.listRecords ??
+				((root, listOptions) => listInstalledExtensionRecords(servedPlugins, root, listOptions, overlay)),
 		});
 	/**
 	 * The single prepared-but-unpublished candidate. Holding it here is what
@@ -80,7 +85,7 @@ export function createExtensionsBundle(
 	};
 	const contract: ExtensionsContract = {
 		list(cwd, options = {}) {
-			return listInstalledExtensions(cwd, options, overlay);
+			return listInstalledExtensions(servedPlugins, cwd, options, overlay);
 		},
 		setSessionOverlay(next) {
 			overlay = next ?? undefined;

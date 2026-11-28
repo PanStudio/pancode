@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hostname } from "node:os";
 import { Value } from "typebox/value";
+import { CollectivesDeltas, type CollectivesDeltasRequest, CollectivesSnapshot } from "../../contracts/collectives.js";
 import { type LiveElsewhere, SessionSummary, StoredTranscript, type TakeOverResult } from "../../contracts/sessions.js";
 import { ACP_SESSION_LIST_METHOD, ACP_SESSION_META_KEY, AcpSessionList } from "../../contracts/wire.js";
 import type { Supervisor } from "../acp/supervisor.js";
 import type { WorkerHost } from "../worker/host.js";
 import type { CliRunner } from "./cli-runner.js";
-import { AppProblem } from "./problem.js";
+import { AppProblem, projected } from "./problem.js";
 import type { WorkspaceService } from "./workspaces.js";
 
 const unreadable = () => new AppProblem("unavailable", "The saved session list could not be read.");
@@ -184,5 +185,20 @@ export class SessionService {
 		if (action === "delete" && row.endedAt === null)
 			throw new AppProblem("conflict", "Close the session before deleting it.");
 		return this.supervisor.ledgerCommand(workspace, id, action, label);
+	}
+	async collectivesSnapshot(id: string) {
+		if (this.supervisor.hasActiveCollectives(id)) return this.supervisor.collectivesSnapshot(id);
+		const raw = await this.reads.call("collectives.read", { kind: "session", sessionId: id });
+		return projected(CollectivesSnapshot, raw, "unavailable", "Collectives view returned an invalid projection.");
+	}
+	async collectivesDeltas(id: string, body: CollectivesDeltasRequest) {
+		if (this.supervisor.hasActiveCollectives(id)) return this.supervisor.collectivesDeltas(id, body);
+		const raw = await this.reads.call("collectives.read", {
+			kind: "deltas",
+			sessionId: id,
+			cursor: body.cursor,
+			...(body.maxBytes !== undefined ? { maxBytes: body.maxBytes } : {}),
+		});
+		return projected(CollectivesDeltas, raw, "unavailable", "Collectives deltas returned an invalid projection.");
 	}
 }

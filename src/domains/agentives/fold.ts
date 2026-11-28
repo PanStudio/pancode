@@ -284,11 +284,20 @@ function attemptOf(acc: CollectiveAcc, id: string, member: string): AttemptView 
 	return attempt;
 }
 
+function verdictSettles(acc: CollectiveAcc): boolean {
+	const kind = acc.view.policy.settle.kind;
+	return kind === "winner" || kind === "gate";
+}
+
 function assignTask(acc: CollectiveAcc, entry: LedgerEntry & { body: BodyOf<"task.assign"> }): void {
 	const attempt = attemptOf(acc, entry.body.attempt, entry.body.member);
 	if (entry.task !== undefined) {
 		attempt.task = entry.task;
-		acc.tasks.get(entry.task)?.view.attempts.push(attempt.id);
+		const task = acc.tasks.get(entry.task);
+		if (task !== undefined) {
+			task.view.attempts.push(attempt.id);
+			if (acc.view.policy.settle.kind === "gate") task.settled = null;
+		}
 	}
 	if (entry.rev !== undefined) attempt.rev = entry.rev;
 	if (entry.body.slot !== undefined) attempt.slot = entry.body.slot;
@@ -304,13 +313,14 @@ function joinMember(acc: CollectiveAcc, { body }: { body: BodyOf<"member.join"> 
 
 /**
  * One terminal fact per attempt: a second end for the same attempt is the same fact and changes nothing. A task's
- * revision passes once any attempt on it succeeds; a later verdict on the task overrides that.
+ * revision passes once any attempt on it succeeds, except under winner/gate policies where only a verdict settles it.
  */
 function endAttempt(acc: CollectiveAcc, entry: LedgerEntry & { body: BodyOf<"attempt.end"> }): void {
 	const { kind: _, member, attempt: attemptId, ...end } = entry.body;
 	const attempt = attemptOf(acc, attemptId, member);
 	if (attempt.end !== undefined) return;
 	attempt.end = { ...end, entry: entry.id };
+	if (verdictSettles(acc)) return;
 	const task = attempt.task === undefined ? undefined : acc.tasks.get(attempt.task);
 	if (task === undefined || attempt.rev === undefined) return;
 	const passedBefore = task.settled?.rev === attempt.rev && task.settled.passed;
@@ -443,6 +453,13 @@ function deriveTaskState(acc: CollectiveAcc, task: TaskAcc, memo: Map<string, Ta
 	if (current.length > 0) return "assigned";
 	if (task.settled !== null && task.settled.rev === task.view.rev) return task.settled.passed ? "done" : "failed";
 	if (open.length > 0) return "superseded";
+	if (verdictSettles(acc)) {
+		const hasEndedOnRev = task.view.attempts.some((id) => {
+			const attempt = acc.attempts.get(id);
+			return attempt !== undefined && attempt.rev === task.view.rev && attempt.end !== undefined;
+		});
+		if (hasEndedOnRev) return "pending";
+	}
 	const ready = task.view.def.dependsOn.every((dep) => {
 		const upstream = acc.tasks.get(dep);
 		return upstream !== undefined && taskState(acc, upstream, memo) === "done";
@@ -455,6 +472,10 @@ function collectiveStatus(acc: CollectiveAcc): CollectiveStatus {
 	if (view.told) return "told";
 	if (view.collectedBy !== undefined) return "collected";
 	if (view.close !== undefined) return "closed";
-	const settled = view.tasks.length > 0 && view.tasks.every((task) => TERMINAL.has(task.state));
+	const awaitingConfirm =
+		view.policy.settle.kind === "winner" &&
+		view.policy.settle.confirm === "operator" &&
+		view.verdicts.some((verdict) => verdict.outcome === "winner" && verdict.decisions.length === 0);
+	const settled = view.tasks.length > 0 && view.tasks.every((task) => TERMINAL.has(task.state)) && !awaitingConfirm;
 	return acc.stopped || settled ? "settling" : "open";
 }

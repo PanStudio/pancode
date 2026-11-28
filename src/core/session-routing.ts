@@ -19,20 +19,20 @@
  */
 
 import type { PancodeSettings } from "./config.js";
-import { keepTargetOrigins } from "./project-target-urls.js";
+import { keepConnectionOrigins } from "./project-connection-urls.js";
 
 type SessionThinkingLevel = PancodeSettings["chat"]["thinkingLevel"];
 
-interface SessionRoutingTarget {
+interface SessionRoutingConnection {
 	target: string | null;
 	model: string | null;
 	thinkingLevel: SessionThinkingLevel;
 }
 
 export interface SessionRoutingState {
-	orchestrator: SessionRoutingTarget;
-	background: Pick<SessionRoutingTarget, "target" | "model">;
-	workersDefault: SessionRoutingTarget;
+	orchestrator: SessionRoutingConnection;
+	background: Pick<SessionRoutingConnection, "target" | "model">;
+	workersDefault: SessionRoutingConnection;
 	scope: string[];
 }
 
@@ -57,17 +57,17 @@ export function resolveMemoryRoute(settings: Readonly<PancodeSettings>): Effecti
  * never clobbers a default model another session saved a minute earlier.
  */
 export interface RoutingPatch {
-	orchestrator?: Partial<SessionRoutingTarget>;
-	background?: Partial<Pick<SessionRoutingTarget, "target" | "model">>;
-	workersDefault?: Partial<SessionRoutingTarget>;
+	orchestrator?: Partial<SessionRoutingConnection>;
+	background?: Partial<Pick<SessionRoutingConnection, "target" | "model">>;
+	workersDefault?: Partial<SessionRoutingConnection>;
 	scope?: string[];
 }
 
-function targetFrom(source: {
+function connectionFrom(source: {
 	connection: string | null;
 	model: string | null;
 	thinkingLevel: SessionThinkingLevel;
-}): SessionRoutingTarget {
+}): SessionRoutingConnection {
 	return {
 		target: source.connection ?? null,
 		model: source.model ?? null,
@@ -77,9 +77,9 @@ function targetFrom(source: {
 
 export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRoutingState {
 	return {
-		orchestrator: targetFrom(saved.chat),
+		orchestrator: connectionFrom(saved.chat),
 		background: { target: saved.context.memory.connection, model: saved.context.memory.model },
-		workersDefault: targetFrom(saved.fleet.default),
+		workersDefault: connectionFrom(saved.fleet.default),
 		scope: [...saved.chat.modelPicker.cycleSet],
 	};
 }
@@ -91,7 +91,7 @@ export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRou
  */
 export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: SessionRoutingState): PancodeSettings {
 	const view = structuredClone(saved) as PancodeSettings;
-	keepTargetOrigins(saved.connections, view.connections);
+	keepConnectionOrigins(saved.connections, view.connections);
 	view.chat.connection = routing.orchestrator.target;
 	view.chat.model = routing.orchestrator.model;
 	view.chat.thinkingLevel = routing.orchestrator.thinkingLevel;
@@ -141,7 +141,7 @@ interface RoutingGestureDeps {
 	/** The level Shift+Tab steps to from the active route's current one. */
 	nextThinkingLevel(): SessionThinkingLevel;
 	/** The next entry of the scoped model cycle, or null when the cycle is empty. */
-	nextScopedTarget(direction: "forward" | "backward"): { target: string; model: string | null } | null;
+	nextScopedConnection(direction: "forward" | "backward"): { target: string; model: string | null } | null;
 	apply(patch: RoutingPatch, scope: "session" | "global"): void;
 }
 
@@ -164,7 +164,7 @@ export function createRoutingGestures(deps: RoutingGestureDeps): RoutingGestures
 			deps.apply({ orchestrator: { thinkingLevel: deps.nextThinkingLevel() } }, "session");
 		},
 		cycleScopedModel(direction): boolean {
-			const next = deps.nextScopedTarget(direction);
+			const next = deps.nextScopedConnection(direction);
 			if (!next) return false;
 			deps.apply({ orchestrator: { target: next.target, model: next.model } }, "session");
 			return true;
@@ -204,7 +204,7 @@ export function planResumedRouting(
 	pinned: { route?: boolean; thinking?: boolean } = {},
 	defaultThinkingLevel: SessionThinkingLevel = settings.chat.thinkingLevel ?? "off",
 ): ResumedRoutingPlan {
-	const orchestrator: Partial<SessionRoutingTarget> = {};
+	const orchestrator: Partial<SessionRoutingConnection> = {};
 	let notice: string | null = null;
 	if (pinned.route !== true && route.target !== null && route.model !== null) {
 		const current = { target: settings.chat.connection ?? null, model: settings.chat.model ?? null };
@@ -295,7 +295,7 @@ export function setAtPath(target: PancodeSettings, path: string, value: unknown)
 export function applyOverrides(base: Readonly<PancodeSettings>, overrides: SessionOverrides): PancodeSettings {
 	if (overrides.size === 0) return base as PancodeSettings;
 	const view = structuredClone(base) as PancodeSettings;
-	keepTargetOrigins(base.connections, view.connections);
+	keepConnectionOrigins(base.connections, view.connections);
 	for (const [path, value] of overrides) setAtPath(view, path, value);
 	return view;
 }
@@ -345,11 +345,11 @@ export function routingPatchForId(path: string, settings: Readonly<PancodeSettin
 	}
 }
 
-function diffTarget(
+function diffConnection(
 	prev: { connection: string | null; model: string | null; thinkingLevel: SessionThinkingLevel },
 	next: { connection: string | null; model: string | null; thinkingLevel: SessionThinkingLevel },
-): Partial<SessionRoutingTarget> | null {
-	const out: Partial<SessionRoutingTarget> = {};
+): Partial<SessionRoutingConnection> | null {
+	const out: Partial<SessionRoutingConnection> = {};
 	if ((prev.connection ?? null) !== (next.connection ?? null)) out.target = next.connection ?? null;
 	if ((prev.model ?? null) !== (next.model ?? null)) out.model = next.model ?? null;
 	if ((prev.thinkingLevel ?? "off") !== (next.thinkingLevel ?? "off")) out.thinkingLevel = next.thinkingLevel ?? "off";
@@ -368,14 +368,14 @@ function scopeEquals(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolea
  */
 export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<PancodeSettings>): RoutingPatch | null {
 	const patch: RoutingPatch = {};
-	const orchestrator = diffTarget(prev.chat, next.chat);
+	const orchestrator = diffConnection(prev.chat, next.chat);
 	if (orchestrator) patch.orchestrator = orchestrator;
-	const background = diffTarget(
+	const background = diffConnection(
 		{ ...prev.context.memory, thinkingLevel: "off" },
 		{ ...next.context.memory, thinkingLevel: "off" },
 	);
 	if (background) patch.background = background;
-	const workersDefault = diffTarget(prev.fleet.default, next.fleet.default);
+	const workersDefault = diffConnection(prev.fleet.default, next.fleet.default);
 	if (workersDefault) patch.workersDefault = workersDefault;
 	if (!scopeEquals(prev.chat.modelPicker.cycleSet, next.chat.modelPicker.cycleSet))
 		patch.scope = [...next.chat.modelPicker.cycleSet];
@@ -447,7 +447,7 @@ function externalRoutingDivergence(
 }
 
 interface RoutingChangeNotice {
-	kind: "external-divergence" | "active-target-removed";
+	kind: "external-divergence" | "active-connection-removed";
 	level: "info" | "warning";
 	text: string;
 }
@@ -480,7 +480,7 @@ export function routingChangeNotices(
 	if (activeTarget && targetsTouched && !saved.connections.some((entry) => entry.id === activeTarget)) {
 		const hint = options?.commandHints ? " (/model)" : "";
 		notices.push({
-			kind: "active-target-removed",
+			kind: "active-connection-removed",
 			level: "warning",
 			text: `active connection '${activeTarget}' was removed from settings.yaml; chat turns will fail until you pick a new connection${hint}.`,
 		});

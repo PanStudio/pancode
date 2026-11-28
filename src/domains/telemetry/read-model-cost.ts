@@ -47,13 +47,13 @@ function groupKeys(runs: readonly Run[], attempts: readonly Attempt[], by: Group
 			by === "role"
 				? attempt.agent.role
 				: by === "model"
-					? modelKey(attempt.settled?.target ?? attempt.started.target)
-					: by === "target"
-						? (attempt.settled?.target ?? attempt.started.target).targetId
+					? modelKey(attempt.settled?.connection ?? attempt.started.connection)
+					: by === "connection"
+						? (attempt.settled?.connection ?? attempt.started.connection).connectionId
 						: (attempt.ctx?.turnId ?? "-"),
 		);
 	for (const run of runs) {
-		if ((by === "model" || by === "target") && run.fold.source === "calls") {
+		if ((by === "model" || by === "connection") && run.fold.source === "calls") {
 			for (const key of groupKeys([], run.attempts, by)) keys.add(key);
 		} else {
 			keys.add(
@@ -61,7 +61,7 @@ function groupKeys(runs: readonly Run[], attempts: readonly Attempt[], by: Group
 					? "worker"
 					: by === "model"
 						? runModelKey(run)
-						: by === "target"
+						: by === "connection"
 							? runTargetKey(run)
 							: (run.turnId ?? "-"),
 			);
@@ -188,14 +188,14 @@ const runContribution = (run: Run, economics: EconomyContribution["economics"]):
 });
 
 function attemptContribution(attempt: Attempt): EconomyContribution {
-	const target = attempt.settled?.target ?? attempt.started.target;
+	const connection = attempt.settled?.connection ?? attempt.started.connection;
 	return {
 		ref: { kind: "attempt", attemptId: attempt.started.attemptId, callId: attempt.started.callId },
 		at: attempt.settledAt ?? attempt.startedAt,
 		settled: attempt.settled !== null,
 		economics: callEconomicsOf(attempt.settled),
 		...(attempt.settled?.billing ? { reportedNanoAiu: attempt.settled.billing.nanoAiu } : {}),
-		cut: { role: attempt.agent.role, model: modelKey(target), target: target.targetId },
+		cut: { role: attempt.agent.role, model: modelKey(connection), target: connection.connectionId },
 	};
 }
 
@@ -350,7 +350,7 @@ export function repoTokenQuantities(repo: RepoSource): SessionTelemetryV1["own"]
  */
 export function runAggregateModel(runId: string, source: JournalSource): string | null {
 	const run = analyzeRun(runId, source);
-	return reportsAggregateOnly(run) ? (run.fold.aggregate?.target.requestedModel ?? null) : null;
+	return reportsAggregateOnly(run) ? (run.fold.aggregate?.connection.requestedModel ?? null) : null;
 }
 
 export function runCostReport(
@@ -368,8 +368,10 @@ export function runCostReport(
 			groupBy === "role"
 				? attempt.agent.role
 				: groupBy === "model"
-					? modelKey(attempt.settled?.target ?? attempt.started.target)
-					: (attempt.ctx?.turnId ?? "-"),
+					? modelKey(attempt.settled?.connection ?? attempt.started.connection)
+					: groupBy === "connection"
+						? (attempt.settled?.connection ?? attempt.started.connection).connectionId
+						: (attempt.ctx?.turnId ?? "-"),
 		);
 	return {
 		...header(options),

@@ -41,13 +41,13 @@ import {
 	userStoreProjectIdIssue,
 } from "./config.js";
 import { DEFAULT_SETTINGS } from "./defaults.js";
-import { pancodeProjectRoot } from "./project-root.js";
 import {
 	isProjectKeyVariableName,
-	markProjectTarget,
-	markUserTargets,
-	noteProjectTargets,
-} from "./project-target-urls.js";
+	markProjectConnection,
+	markUserConnections,
+	noteProjectConnections,
+} from "./project-connection-urls.js";
+import { pancodeProjectRoot } from "./project-root.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
@@ -216,7 +216,7 @@ function stripCredentials(value: unknown, origin: SettingsOrigin, path: string, 
 	const out: Record<string, unknown> = {};
 	for (const [key, child] of Object.entries(value)) {
 		if (key === "auth" && /^connections\[\d+\]$/u.test(path) && isRecord(child)) {
-			const kept = projectTargetKeyName(child, origin, `${path}.auth`, issues);
+			const kept = projectConnectionKeyName(child, origin, `${path}.auth`, issues);
 			if (kept !== undefined) out[key] = kept;
 			continue;
 		}
@@ -238,7 +238,7 @@ function stripCredentials(value: unknown, origin: SettingsOrigin, path: string, 
  * the trust card shows ("sends $NAME to <url>"), and auth resolution sends that variable alone to the project's
  * URL. Every other auth key, and a value that is not a variable name, is dropped.
  */
-function projectTargetKeyName(
+function projectConnectionKeyName(
 	auth: Record<string, unknown>,
 	origin: SettingsOrigin,
 	path: string,
@@ -1175,7 +1175,9 @@ export const PROJECT_TARGETS_REPLACE_USER_TARGETS =
 	"replaces the connections list in your user settings; this checkout uses only the connections this file declares, and no stored credential attaches to them";
 
 /** What each of the user's own targets names for its credential, by validated id. */
-function userTargetCredentials(userBlob: Record<string, unknown> | undefined): Map<string, "stored" | "key-variable"> {
+function userConnectionCredentials(
+	userBlob: Record<string, unknown> | undefined,
+): Map<string, "stored" | "key-variable"> {
 	const credentials = new Map<string, "stored" | "key-variable">();
 	if (!Array.isArray(userBlob?.connections)) return credentials;
 	for (const target of validateSettings({ connections: userBlob.connections }).settings.connections) {
@@ -1195,7 +1197,7 @@ function userTargetCredentials(userBlob: Record<string, unknown> | undefined): M
  * credential route it did not declare. A reference to a target the user layer
  * never declared stays the user's own validation error.
  */
-function downgradeProjectRemovedTargets(
+function downgradeProjectRemovedConnections(
 	merged: Record<string, unknown>,
 	userBlob: Record<string, unknown> | undefined,
 	validation: { settings: PancodeSettings; issues: ReadonlyArray<SettingsIssue> },
@@ -1261,18 +1263,18 @@ function validateLayerStack(
 	// Arrays replace wholesale, so a project layer that sets `connections` supplied every entry.
 	if (sources.connections === "project" || sources.connections === "project.local") {
 		const file = sources.connections === "project" ? prepared.projectFile : prepared.localFile;
-		const userCredentials = userTargetCredentials(user.blob);
-		noteProjectTargets(validation.settings.connections);
+		const userCredentials = userConnectionCredentials(user.blob);
+		noteProjectConnections(validation.settings.connections);
 		for (const target of validation.settings.connections) {
 			const userCredential = userCredentials.get(target.id);
-			markProjectTarget(target, { file, ...(userCredential !== undefined ? { userCredential } : {}) });
+			markProjectConnection(target, { file, ...(userCredential !== undefined ? { userCredential } : {}) });
 		}
 		if (Array.isArray(user.blob?.connections) && user.blob.connections.length > 0)
 			issues.push({ origin: sources.connections, path: "connections", message: PROJECT_TARGETS_REPLACE_USER_TARGETS });
-		const removed = downgradeProjectRemovedTargets(merged, user.blob, validation, sources.connections);
+		const removed = downgradeProjectRemovedConnections(merged, user.blob, validation, sources.connections);
 		downgraded = removed.paths;
 		issues.push(...removed.issues);
-	} else markUserTargets(validation.settings.connections);
+	} else markUserConnections(validation.settings.connections);
 	for (const issue of validation.issues) {
 		if (downgraded.has(issue.path)) continue;
 		issues.push({ origin: settingsSourceFor(sources, issue.path), path: issue.path, message: issue.message });

@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "7b628c7dd6309f38b83db41422b0d42c8e20771ea6f6be27603ca5a2c27b7aa5",
+		"sha256": "ff1776d7313b70d7d35b09fb03bd375b690a2d8965f55e19b5c5294b9d2ff5a4",
 		"rows": 48,
 		"revoked": 0
 	},
@@ -11,14 +11,14 @@
 			"name": "arena",
 			"publisher": "pancode",
 			"version": "0.1.0",
-			"description": "Run one prompt on 2 to 4 target/models side by side, compare their work blind, vote, and keep standings.",
+			"description": "Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.",
 			"category": null,
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/extensions/arena"
 			},
-			"sha256": "41079852225ff939ac0fb5ca6cf9f8175e1425b282ba472e08f571d8c43ec548",
+			"sha256": "ea626328afb24ba3476d757244e0146c4ead56413596c8e1a82999c1af9a6d27",
 			"install": "pancode hub install extension:arena"
 		},
 		{
@@ -33,7 +33,7 @@
 			"source": {
 				"path": "hub/packs/extensions/campaign"
 			},
-			"sha256": "d9e5d2b7eaa11a269e069eb967f30bed0a1e5c098e080325df7c6799a51eadef",
+			"sha256": "a942850ac6b3809d7bc08661ee36ebbfea18f01f5cabe1187616b3473b46a1f5",
 			"install": "pancode hub install extension:campaign"
 		},
 		{
@@ -78,7 +78,7 @@
 			"source": {
 				"path": "hub/packs/extensions/research"
 			},
-			"sha256": "87275c4d3e61be3655be7d09428b652646116eef5050d6728e6a5040e34de345",
+			"sha256": "098fa987d9d16163dd359afba12bf4209ae9a2a87bfa661601f7f0a507b862a6",
 			"install": "pancode hub install extension:research"
 		},
 		{
@@ -403,7 +403,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/extension-authoring"
 			},
-			"sha256": "cea3391c2b6e438b9dde66e272783513c208114df09abc7aad76700d8fb69d7d",
+			"sha256": "4a8ae7203d8e0d3165a4a4113137fd1a68f0784b8ad2e274a9efa6005526c653",
 			"install": "pancode hub install skill:extension-authoring"
 		},
 		{

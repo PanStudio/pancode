@@ -236,7 +236,7 @@ export function entryLabel(entry: RunTimelineEntry): { kind: string; title: stri
 		case "route":
 			return {
 				kind: "Route decision",
-				title: `Route ${entry.mode}: ${entry.executed.agentId} on ${entry.executed.targetId}/${entry.executed.modelId}${entry.differs ? " (policy differs)" : ""}`,
+				title: `Route ${entry.mode}: ${entry.executed.agentId} on ${entry.executed.connectionId}/${entry.executed.modelId}${entry.differs ? " (policy differs)" : ""}`,
 				tone: entry.executedAdmissible ? "neutral" : "fail",
 			};
 	}

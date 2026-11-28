@@ -113,7 +113,10 @@ test("the journal names the first divergence in request order and leaves an unre
 		cacheWrite1h: measured(0),
 		reasoning: measured(0),
 	});
-	const pricing = { rates: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 }, pricedBy: "target-rates" } as const;
+	const pricing = {
+		rates: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 },
+		pricedBy: "connection-rates",
+	} as const;
 	const previous = { structure, promptTokens: 10_000 };
 	const broke = cachePhysics({
 		settlement: { disposition: "settled", usage: usage(measured(7_000)) },

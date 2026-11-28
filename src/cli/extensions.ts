@@ -33,6 +33,7 @@ import {
 } from "../domains/extensions/path-grants.js";
 import type { ExtensionWorkOptions } from "../domains/extensions/services/work.js";
 import { bundledPluginCatalog } from "../domains/plugins/catalog.js";
+import { readServedPlugins } from "../domains/plugins/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { assignExtensionServiceModel, createExtensionHostServices } from "../tools/extension-host-services.js";
 import { formatColumns, printError, printOk } from "./argv.js";
@@ -226,7 +227,7 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 		case "services":
 			return servicesCommand(parsed);
 		case "list": {
-			const items = listInstalledExtensions(process.cwd(), { ...scopeOptions, all: parsed.all });
+			const items = listInstalledExtensions(readServedPlugins, process.cwd(), { ...scopeOptions, all: parsed.all });
 			if (parsed.json) process.stdout.write(`${JSON.stringify({ extensions: items }, null, 2)}\n`);
 			else {
 				printList(items);
@@ -360,7 +361,7 @@ async function runOperatorCommand(parsed: Parsed): Promise<number> {
 		process.stderr.write("usage: pancode extensions run <id> <command> [--json] -- [arguments]\n");
 		return 2;
 	}
-	const selected = listInstalledExtensions(process.cwd(), { all: true }).find(
+	const selected = listInstalledExtensions(readServedPlugins, process.cwd(), { all: true }).find(
 		(entry) => entry.id === id && entry.loadable,
 	);
 	if (!selected?.runtimeV2?.commands.some((entry) => entry.name === command)) {
@@ -382,7 +383,7 @@ interface PackVerb {
 /** The verbs installed, loadable extensions declare; a verb two extensions both claim is left out of both. */
 function installedPackVerbs(workspace: string): { verbs: PackVerb[]; contested: Map<string, string[]> } {
 	const claimed = new Map<string, PackVerb[]>();
-	for (const entry of listInstalledExtensions(workspace, { all: true })) {
+	for (const entry of listInstalledExtensions(readServedPlugins, workspace, { all: true })) {
 		if (!entry.loadable || !entry.runtimeV2?.cli) continue;
 		for (const verb of entry.runtimeV2.cli) {
 			const list = claimed.get(verb.verb) ?? [];
@@ -501,7 +502,7 @@ interface AbsentPackVerb {
  * hub index lists it and it is not installed. Null when no extension PanCode knows declares the verb.
  */
 function absentPackVerb(verb: string, workspace: string): AbsentPackVerb | null {
-	const installed = listInstalledExtensions(workspace, { all: true }).find((entry) =>
+	const installed = listInstalledExtensions(readServedPlugins, workspace, { all: true }).find((entry) =>
 		entry.runtimeV2?.cli?.some((declared) => declared.verb === verb),
 	);
 	if (installed !== undefined)
@@ -543,6 +544,7 @@ async function runHeadlessCommand(
 	const { workspace, verb, grants } = options;
 	const services = cliServiceDomains();
 	const runtime = new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		...(grants !== undefined && grants.length > 0 ? { grants, work: { homes: await runHomes() } } : {}),
 		services: createExtensionHostServices({ providers: services.providers }),
 		// The layered read keeps a broken user file from failing the command; the key is user-layer only.
@@ -680,7 +682,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 		return 2;
 	}
 	const cwd = process.cwd();
-	const extension = listInstalledExtensions(cwd, { all: true }).find(
+	const extension = listInstalledExtensions(readServedPlugins, cwd, { all: true }).find(
 		(entry) => entry.id === id && (parsed.scope ? entry.scope === parsed.scope : entry.effective),
 	);
 	if (!extension || extension.scope === "dev") {
@@ -705,7 +707,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 				await domains.providers(),
 				{
 					id,
-					target: parsed.model.slice(0, slash),
+					connection: parsed.model.slice(0, slash),
 					model: parsed.model.slice(slash + 1),
 					declared: declared.sessionTokens,
 					...(parsed.sessionTokens !== undefined ? { sessionTokens: parsed.sessionTokens } : {}),
@@ -750,7 +752,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 			`embedding: ${extension.runtimeV2?.services?.embedding ? "declared" : "not declared"}`,
 			declared
 				? assigned
-					? `model: ${assigned.target}/${assigned.model} at ${assigned.endpoint}, up to ${Math.min(declared.sessionTokens, assigned.sessionTokens ?? declared.sessionTokens)} tokens a session, ${declared.maxOutputTokens} a reply (assigned ${assigned.assignedAt})`
+					? `model: ${assigned.connection}/${assigned.model} at ${assigned.endpoint}, up to ${Math.min(declared.sessionTokens, assigned.sessionTokens ?? declared.sessionTokens)} tokens a session, ${declared.maxOutputTokens} a reply (assigned ${assigned.assignedAt})`
 					: `model: none assigned, so its completions are refused; assign one with pancode extensions services ${id} --model <connection>/<model>`
 				: "model: not declared",
 			store

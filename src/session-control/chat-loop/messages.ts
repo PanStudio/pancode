@@ -46,7 +46,7 @@ import { type TurnConstraints, turnAllowsTool } from "../../core/turn-constraint
 import { asRecord } from "../../core/type-guards.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
 import { toContextOverflowError } from "../../domains/providers/errors.js";
-import type { ResolvedRuntimeTarget } from "../../domains/providers/index.js";
+import type { ResolvedRuntimeConnection } from "../../domains/providers/index.js";
 import { ceilChars } from "../../domains/session/context-accounting.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { AskUserToolPolicy, ToolRegistry } from "../../tools/registry/contract.js";
@@ -59,7 +59,7 @@ export interface AgentStateView {
 
 /** Minimal structural view of the chat-loop runtime used by tool-surface helpers. */
 interface RuntimeResolutionView {
-	runtimeResolution: ResolvedRuntimeTarget;
+	runtimeResolution: ResolvedRuntimeConnection;
 }
 
 /**
@@ -800,7 +800,7 @@ export function messageCallSpends(
 }
 
 function observationOf(call: CallSettled): ResponseModelIdObservation {
-	const model = call.target.reportedModel;
+	const model = call.connection.reportedModel;
 	return model.kind === "measured"
 		? { state: "reported", reportedModelId: model.value }
 		: model.kind === "unknown" && model.reason === "provider-omitted"
@@ -854,7 +854,7 @@ export function sumRunUsage(messages: ReadonlyArray<AgentMessage>): RunUsageSumm
 				summary.lastResponseModelIdObservation = observation;
 				addResponseModelIdObservationCount(summary.responseModelIdObservationCounts, observation);
 				summary.lastDifferingResponseModelId =
-					observation.state === "reported" && observation.reportedModelId !== call.target.requestedModel
+					observation.state === "reported" && observation.reportedModelId !== call.connection.requestedModel
 						? observation.reportedModelId
 						: null;
 			}

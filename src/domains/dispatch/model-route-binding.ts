@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isIP, type Server } from "node:net";
-import { isLoopbackUrl } from "../../core/project-target-urls.js";
+import { isLoopbackUrl } from "../../core/project-connection-urls.js";
 import type { ModelRouteBinding } from "../../core/sandbox/egress/model-route-client.js";
 import { isDeniedEgressAddress } from "../../core/sandbox/egress/policy.js";
 import { MODEL_ROUTE_PORT } from "../../core/sandbox/egress/setup.js";
 import type { WorkerIsolationMode } from "../../core/sandbox/types.js";
 import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { ProvidersContract } from "../providers/index.js";
-import { targetRequiresAuth } from "../providers/index.js";
-import type { TargetDescriptor } from "../providers/types/target-descriptor.js";
-import type { ResolvedTarget } from "./target-resolution.js";
+import { connectionRequiresAuth } from "../providers/index.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
+import type { ResolvedConnection } from "./connection-resolution.js";
 import type { WorkerIsolationOptions } from "./worker-spawn.js";
 
 /**
@@ -34,7 +34,7 @@ function unsupported(reason: string): string {
 }
 
 interface IsolationFacts {
-	target: Pick<ResolvedTarget, "target" | "runtime" | "wireModelId">;
+	target: Pick<ResolvedConnection, "target" | "runtime" | "wireModelId">;
 	/** Null or a local node. */
 	localPlacement: boolean;
 	/** The backend the run's sandbox placement resolved, and why its seccomp baseline or network namespace is missing, if either is. */
@@ -73,7 +73,7 @@ export function workerIsolationRefusal(facts: IsolationFacts): string | null {
 		return unsupported(`${SETTING} needs a network namespace (${facts.sandbox.networkIsolation})`);
 	if (runtime.tier === "local-native")
 		return unsupported(`${runtime.id} is a local model server whose residency control needs host loopback`);
-	if (!targetRequiresAuth(target, runtime))
+	if (!connectionRequiresAuth(target, runtime))
 		return unsupported(`connection ${target.id} needs no credential, so there is nothing to keep on the host`);
 	const route = workerModelOrigin(facts.target);
 	if (route === null) return unsupported(`connection ${target.id} has no model URL to route`);
@@ -106,7 +106,7 @@ export interface OpenWorkerModelRoute {
 	close(): void;
 }
 
-function noCredential(target: TargetDescriptor, detail: string | null): Error {
+function noCredential(target: ConnectionDescriptor, detail: string | null): Error {
 	return new Error(
 		`dispatch: worker isolation could not resolve a credential for connection ${target.id}${detail ? `: ${detail}` : ""}`,
 	);
@@ -124,7 +124,7 @@ export async function openWorkerModelRoute(
 	const upstream = workerModelOrigin(target);
 	if (upstream === null) throw new Error(`dispatch: connection ${target.target.id} has no model URL to route`);
 	const resolve = async (rejectedApiKey?: string) => {
-		const auth = await providers.auth.resolveForTarget(target.target, target.runtime, {
+		const auth = await providers.auth.resolveForConnection(target.target, target.runtime, {
 			...(signal !== undefined ? { signal } : {}),
 			...(rejectedApiKey !== undefined ? { rejectedApiKey } : {}),
 		});

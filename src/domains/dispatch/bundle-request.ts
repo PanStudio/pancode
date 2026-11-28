@@ -19,6 +19,7 @@ import { withStoreGrantBoundaries } from "./admission-scope.js";
 import { registerAssignment } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
+import { readWorkerConnections, resolveDispatchConnection } from "./connection-resolution.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { placedInWorktree } from "./envelope.js";
@@ -30,13 +31,12 @@ import { resolveDispatchPathScope } from "./path-scope.js";
 import { releaseDispatchReservationMemberAsync, rollbackDispatchReservation } from "./reservation-store.js";
 import { resolveRunWall, runWallCapMs } from "./run-limits.js";
 import { newRunId } from "./state.js";
-import { readWorkerTargets, resolveDispatchTarget } from "./target-resolution.js";
 import type { RunResult } from "./types.js";
 import { canonicalWriteRoots, joinWriterSet, type WriterSetLease } from "./writer-set.js";
 
 export function createDispatchRequests(rt: DispatchRuntime) {
 	const { options } = rt;
-	const { agents, assignments, getEffectiveSettings, now, previewNode, providers, targetBreaker } = rt.core;
+	const { agents, assignments, getEffectiveSettings, now, previewNode, providers, connectionBreaker } = rt.core;
 
 	/**
 	 * Ruling 3 (M7): a builder whose write roots its placement cannot confine runs in its own task worktree, keeps
@@ -51,8 +51,8 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => previewNode(req).node);
 			if (pathScope.writeBoundaries.length === 0) return false;
 			const settings = getEffectiveSettings();
-			const targets = readWorkerTargets(settings);
-			const target = resolveDispatchTarget(
+			const targets = readWorkerConnections(settings);
+			const target = resolveDispatchConnection(
 				req,
 				recipe,
 				targets.workerDefault,
@@ -92,7 +92,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			// A half-open route admitted this dispatch as its probe, but the run never
 			// started. Without the release the route would wait on a probe outcome
 			// that cannot arrive.
-			for (const claim of probeClaims) targetBreaker.release(claim.key, claim.owner);
+			for (const claim of probeClaims) connectionBreaker.release(claim.key, claim.owner);
 			throw error;
 		}
 	}

@@ -5,9 +5,9 @@ import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const OPENROUTER_HEADERS = {
@@ -39,15 +39,15 @@ function trimTrailingSlash(value: string): string {
 	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
-function targetBaseUrl(target: TargetDescriptor): string {
+function targetBaseUrl(target: ConnectionDescriptor): string {
 	return trimTrailingSlash(target.url ?? OPENROUTER_BASE_URL);
 }
 
-function modelsUrl(target: TargetDescriptor): string {
+function modelsUrl(target: ConnectionDescriptor): string {
 	return `${targetBaseUrl(target)}/models`;
 }
 
-function probeHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<string, string> {
+function probeHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
 	const headers: Record<string, string> = { ...OPENROUTER_HEADERS, ...(target.auth?.headers ?? {}) };
 	const envName = target.auth?.apiKeyEnvVar ?? "OPENROUTER_API_KEY";
 	const key = ctx.authToken ?? (ctx.credentialsPresent.has(envName) ? process.env[envName]?.trim() : undefined);
@@ -59,7 +59,7 @@ function probeHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<strin
  * `/models` is public, so it says nothing about the key. `/key` describes the
  * calling key and refuses one that is invalid or expired.
  */
-async function checkKey(target: TargetDescriptor, ctx: ProbeContext, headers: Record<string, string>) {
+async function checkKey(target: ConnectionDescriptor, ctx: ProbeContext, headers: Record<string, string>) {
 	const opts = { url: `${targetBaseUrl(target)}/key`, timeoutMs: ctx.httpTimeoutMs, headers } as const;
 	const result = await (ctx.signal ? probeJson({ ...opts, signal: ctx.signal }) : probeJson(opts));
 	if (result.ok || (result.status !== 401 && result.status !== 403)) return null;
@@ -73,7 +73,7 @@ async function checkKey(target: TargetDescriptor, ctx: ProbeContext, headers: Re
 	return out;
 }
 
-async function fetchModels(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+async function fetchModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 	const headers = probeHeaders(target, ctx);
 	if (headers.authorization) {
 		const refused = await checkKey(target, ctx, headers);
@@ -112,14 +112,14 @@ const openrouterRuntime: RuntimeDescriptor = {
 	credentialsEnvVar: "OPENROUTER_API_KEY",
 	reportsCallCost: true,
 	defaultCapabilities,
-	probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		return fetchModels(target, ctx);
 	},
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const result = await fetchModels(target, ctx);
 		return result.ok && result.models ? [...result.models] : [];
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
 			target,
 			wireModelId,

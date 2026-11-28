@@ -105,7 +105,7 @@ export function runEvidence(
 						startedAt: settled.startedAt,
 						endedAt: settled.endedAt,
 						agentId: settled.agentId,
-						targetId: settled.route.targetId,
+						targetId: settled.route.connectionId,
 						runtimeId: settled.route.runtimeId,
 						wireModelId: settled.route.wireModelId,
 						outcome: settled.outcome,

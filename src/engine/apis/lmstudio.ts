@@ -3,7 +3,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 
 import type { ModelAdmissionReporter } from "../../core/model-admission.js";
-import { residencyTargetKey } from "../../core/residency-target-key.js";
+import { residencyConnectionKey } from "../../core/residency-connection-key.js";
 import {
 	invalidateLmStudioCatalog,
 	type LmStudioLoadedInstance,
@@ -13,7 +13,7 @@ import {
 	requestLmStudioJson,
 	resolveLmStudioInstance,
 } from "../../domains/providers/runtimes/common/lmstudio-http.js";
-import type { TargetDescriptor } from "../../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../domains/providers/types/connection-descriptor.js";
 import { forgetPancodeLoad, leasePancodeModel, pancodeOwnership, recordPancodeLoad } from "./lmstudio-ownership.js";
 import { coResidentContextCeiling, fitLoadContextLength } from "./lmstudio-residency.js";
 import {
@@ -31,7 +31,7 @@ interface LmStudioModelMetadata {
 		targetId: string;
 		runtimeId: string;
 		lifecycle?: "user-managed" | "pancode-managed";
-		lmstudio?: TargetDescriptor["lmstudio"];
+		lmstudio?: ConnectionDescriptor["lmstudio"];
 		lmstudioDefaultModel?: string;
 	};
 }
@@ -57,7 +57,7 @@ function metadata(model: Model<Api>): NonNullable<LmStudioModelMetadata["pancode
 	return (model as Model<Api> & LmStudioModelMetadata).pancode;
 }
 
-function targetForModel(model: Model<"openai-completions">): TargetDescriptor | null {
+function targetForModel(model: Model<"openai-completions">): ConnectionDescriptor | null {
 	const info = metadata(model);
 	if (info?.runtimeId !== "lmstudio" || !model.baseUrl) return null;
 	const load = effectiveLmStudioLoad(info.lmstudio, model.id);
@@ -73,7 +73,7 @@ function targetForModel(model: Model<"openai-completions">): TargetDescriptor | 
 	};
 }
 
-type LmStudioLoad = NonNullable<NonNullable<TargetDescriptor["lmstudio"]>["load"]>;
+type LmStudioLoad = NonNullable<NonNullable<ConnectionDescriptor["lmstudio"]>["load"]>;
 
 /** Each load profile field and the key LM Studio's load body and instance config use for it. */
 const LOAD_WIRE_KEYS = [
@@ -88,7 +88,7 @@ const LOAD_WIRE_KEYS = [
 
 /** The target's load profile with the selected model's override on top. */
 export function effectiveLmStudioLoad(
-	settings: TargetDescriptor["lmstudio"] | undefined,
+	settings: ConnectionDescriptor["lmstudio"] | undefined,
 	modelId: string,
 ): LmStudioLoad | undefined {
 	const merged = { ...(settings?.load ?? {}), ...(settings?.models?.[modelId]?.load ?? {}) };
@@ -96,7 +96,7 @@ export function effectiveLmStudioLoad(
 }
 
 /** Whether the operator pinned this model's context in `lmstudio.models[id].load`, rather than inheriting it. */
-function hasExplicitLmStudioContext(settings: TargetDescriptor["lmstudio"] | undefined, modelId: string): boolean {
+function hasExplicitLmStudioContext(settings: ConnectionDescriptor["lmstudio"] | undefined, modelId: string): boolean {
 	return settings?.models?.[modelId]?.load?.contextLength !== undefined;
 }
 
@@ -125,7 +125,7 @@ export function lmStudioLoadDrift(body: Record<string, unknown>, config: Readonl
 }
 
 async function post(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	path: string,
 	body: Record<string, unknown>,
 	apiKey: string | undefined,
@@ -148,7 +148,7 @@ async function post(
 
 /** Unload one instance whoever loaded it. Only a load-profile mismatch on a managed target reaches this. */
 async function unloadInstance(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	targetKey: string,
 	instanceId: string,
 	apiKey: string | undefined,
@@ -160,7 +160,7 @@ async function unloadInstance(
 }
 
 async function unloadOwnedInstance(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	targetKey: string,
 	instanceId: string,
 	apiKey: string | undefined,
@@ -183,7 +183,7 @@ function echoedLoadConfig(data: unknown): Readonly<Record<string, unknown>> {
 }
 
 async function loadOwnedInstance(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	targetKey: string,
 	body: Record<string, unknown>,
 	apiKey: string | undefined,
@@ -226,7 +226,7 @@ interface ReplacedInstance {
  * is not left empty. A replacement that landed anyway (a load that outlived its timeout) is kept as is.
  */
 async function restoreReplacedInstance(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	targetKey: string,
 	replaced: ReplacedInstance,
 	apiKey: string | undefined,
@@ -329,7 +329,7 @@ export async function ensureLmStudioResidency(
 	) {
 		// Read the catalog after taking the lock so concurrent loads reuse the new instance.
 		return withResidencyLock(
-			residencyTargetKey("lmstudio", lmStudioRootUrl(model.baseUrl)),
+			residencyConnectionKey("lmstudio", lmStudioRootUrl(model.baseUrl)),
 			() => ensureLmStudioResidencyUnlocked(model, options),
 			options.signal,
 			{ wants: model.id, report: options.onAdmission },
@@ -406,7 +406,7 @@ async function ensureLmStudioResidencyUnlocked(
 	let instances = catalog.models.flatMap((entry) =>
 		entry.loadedInstances.map((instance) => ({ modelKey: entry.key, identifier: instance.id, instance })),
 	);
-	const targetKey = residencyTargetKey("lmstudio", target.url ?? model.baseUrl);
+	const targetKey = residencyConnectionKey("lmstudio", target.url ?? model.baseUrl);
 	const contextLength = load.contextLength;
 	const explicitContext = hasExplicitLmStudioContext(info.lmstudio, model.id);
 	const ownership = await pancodeOwnership(targetKey);

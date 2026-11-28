@@ -7,9 +7,9 @@ import { asRecord } from "../../../../core/type-guards.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 
 /**
  * Antigravity CLI (`agy`) external delegation runtime.
@@ -242,7 +242,7 @@ const antigravityCodeRuntime: RuntimeDescriptor = {
 		generatingRetry: "forbidden",
 		modelCatalog: "live-authoritative",
 	},
-	async probe(_target: TargetDescriptor, ctx: ProbeContext) {
+	async probe(_target: ConnectionDescriptor, ctx: ProbeContext) {
 		try {
 			return await probeAntigravityModelCatalog(ctx);
 		} catch (cause) {
@@ -251,7 +251,7 @@ const antigravityCodeRuntime: RuntimeDescriptor = {
 			return { ok: false, failureKind: kind, error: antigravityProbeMessage(kind, detail) };
 		}
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
 			target,
 			wireModelId,

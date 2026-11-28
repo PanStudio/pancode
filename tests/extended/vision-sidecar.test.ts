@@ -72,7 +72,7 @@ it("binds fleet.profiles.vision to a separate llama.cpp target and fails closed 
 	settings.connections.push(target);
 	settings.fleet.profiles.vision = { connection: target.id, model: target.defaultModel, thinkingLevel: "off" };
 	const providers = {
-		getTarget: (id: string) => (id === target.id ? target : null),
+		getConnection: (id: string) => (id === target.id ? target : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),
 		getDetectedReasoning: () => null,
 		knowledgeBase: null,
@@ -130,12 +130,12 @@ it("probes an unprobed vision target once before resolving it, so a fresh headle
 	let probes = 0;
 	let probedVision = true;
 	const providers = {
-		getTarget: (id: string) => (id === target.id ? target : null),
+		getConnection: (id: string) => (id === target.id ? target : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),
 		getDetectedReasoning: () => null,
 		knowledgeBase: null,
 		list: () => [status],
-		probeTarget: async (id: string) => {
+		probeConnection: async (id: string) => {
 			probes += 1;
 			strictEqual(id, target.id);
 			status.health = { status: "healthy", lastCheckAt: "2026-09-24T00:00:00.000Z", lastError: null, latencyMs: 1 };

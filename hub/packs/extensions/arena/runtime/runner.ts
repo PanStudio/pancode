@@ -252,7 +252,7 @@ async function runContender(
 	try {
 		const { id } = await runs.start({
 			prompt: request.prompt,
-			target: contender.target,
+			connection: contender.connection,
 			model: contender.model,
 			...(place.worktree !== null ? { cwd: { worktree: place.worktree } } : {}),
 			autonomy: request.autonomy,

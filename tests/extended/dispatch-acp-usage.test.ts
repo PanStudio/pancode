@@ -39,9 +39,9 @@ const zero = [0, 0, 0, 0, 0];
 const meta = (usage: unknown) => ({ _meta: { "pancode/usage": usage } });
 const measured = (value: number) => ({ kind: "measured", value, source: "provider" });
 const quantity = (metric: string, fact: unknown) => ({ fact, display: "-", ref: `session:peer#${metric}` });
-const pricers = (counts: Partial<Record<"provider" | "target-rates" | "catalog" | "free" | "none", number>>) => ({
+const pricers = (counts: Partial<Record<"provider" | "connection-rates" | "catalog" | "free" | "none", number>>) => ({
 	provider: 0,
-	"target-rates": 0,
+	"connection-rates": 0,
 	catalog: 0,
 	free: 0,
 	none: 0,
@@ -68,7 +68,7 @@ const peerSession = (input: number, output: number, usd: number, pricedBy: Retur
 for (const scenario of [
 	{
 		name: "a PanCode peer's session facts",
-		response: peerSession(140, 10, 0.02, pricers({ "target-rates": 3 })),
+		response: peerSession(140, 10, 0.02, pricers({ "connection-rates": 3 })),
 		total: 150,
 		split: [140, 10, 0, 0, 0],
 		cost: 0.02,

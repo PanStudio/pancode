@@ -25,9 +25,9 @@ export type FailureClass =
 	| "deterministic-task"
 	| "model-quality"
 	| "provider-refusal"
-	| "target-auth"
-	| "target-rate-limit"
-	| "target-transient"
+	| "connection-auth"
+	| "connection-rate-limit"
+	| "connection-transient"
 	| "capacity"
 	| "node-channel"
 	| "node-version"
@@ -38,9 +38,9 @@ export type FailureClass =
 const FAILURE_CLASS_WORDS: Partial<Record<FailureClass, string>> = {
 	"model-quality": "the model gave no usable result",
 	"provider-refusal": "the provider refused the request",
-	"target-auth": "the provider rejected its credentials",
-	"target-rate-limit": "the provider rate-limited it",
-	"target-transient": "the provider was unavailable",
+	"connection-auth": "the provider rejected its credentials",
+	"connection-rate-limit": "the provider rate-limited it",
+	"connection-transient": "the provider was unavailable",
 	capacity: "the route ran out of capacity",
 	"node-channel": "its node stopped answering",
 	"node-version": "its node runs an incompatible version",
@@ -53,7 +53,7 @@ export function failureClassWords(failureClass: string): string {
 	return FAILURE_CLASS_WORDS[failureClass as FailureClass] ?? failureClass;
 }
 
-export type RoutePart = "agent" | "target" | "model" | "node" | "runtime";
+export type RoutePart = "agent" | "connection" | "model" | "node" | "runtime";
 
 export interface RetryDecision {
 	retry: boolean;
@@ -210,7 +210,7 @@ export function classifyFailure(
 	if (evidence.obligationUnmet !== undefined) return "model-quality";
 	if (isDeterministicOutcomeCode(code)) return "deterministic-task";
 	// The peer refused this seat's sign-in, as a 401/403 does: another target may serve, this one will not (C-16).
-	if (code === "acp_auth_required") return "target-auth";
+	if (code === "acp_auth_required") return "connection-auth";
 	// #425: an unrepaired result can be retried, but its shape says nothing about endpoint health.
 	if (code === "result_contract_invalid") return "model-quality";
 	if (evidence.qualityGateFailure === true) return "model-quality";
@@ -281,7 +281,7 @@ export function classifyFailure(
 	// An ACP peer never writes the worker's typed status marker, so its 408
 	// needs the same transient verdict here that the typed 408 gets below.
 	// Without it a 408 whose body lacks timeout wording fell to worker-runtime.
-	if (/^acp peer reported http 408:/.test(diagnostic)) return "target-transient";
+	if (/^acp peer reported http 408:/.test(diagnostic)) return "connection-transient";
 	// A provider that reports the prompt no longer fits the model's context
 	// window has judged the request, not the target. The identical input earns
 	// the identical overflow on every retry, and charging it to the target
@@ -302,21 +302,21 @@ export function classifyFailure(
 	// marker line matches TRANSIENT_TARGET_TEXT; 408 has no such wording, so it
 	// fell to worker-runtime and retried on another runtime against the same
 	// slow target.
-	if (httpStatus === 408) return "target-transient";
+	if (httpStatus === 408) return "connection-transient";
 	// The typed status decides before any text: it is what the provider answered.
-	if (httpStatus === 401 || httpStatus === 403) return "target-auth";
-	if (httpStatus === 429) return "target-rate-limit";
-	if (httpStatus !== null && httpStatus >= 500 && httpStatus < 600) return "target-transient";
+	if (httpStatus === 401 || httpStatus === 403) return "connection-auth";
+	if (httpStatus === 429) return "connection-rate-limit";
+	if (httpStatus !== null && httpStatus >= 500 && httpStatus < 600) return "connection-transient";
 	const message = providerMessageText(result, providerError);
-	if (/\b(?:401|403)\b|unauthorized|forbidden|invalid api key|authentication/.test(message)) return "target-auth";
+	if (/\b(?:401|403)\b|unauthorized|forbidden|invalid api key|authentication/.test(message)) return "connection-auth";
 	if (/\b429\b|rate[ -]?limit|too many requests|^antigravity quota exhausted\b/m.test(message))
-		return "target-rate-limit";
+		return "connection-rate-limit";
 	if (/\bvram\b|\bgpu\b|\bcuda\b|\boom\b|out of memory/.test(message)) return "node-resource";
 	// Anthropic's overloaded_error is the provider's own load, not this node's capacity.
-	if (/overloaded_error/.test(message)) return "target-transient";
+	if (/overloaded_error/.test(message)) return "connection-transient";
 	if (/capacity|overloaded|queue full/.test(message)) return "capacity";
 	if (evidence.timedOut || outcome === "timed_out" || TRANSIENT_TARGET_TEXT.test(message)) {
-		return "target-transient";
+		return "connection-transient";
 	}
 	if (outcome === "failed") return "worker-runtime";
 	return "internal";
@@ -360,14 +360,14 @@ export function decideRetry(failureClass: FailureClass, attempt: number, maxRetr
 			return base(["node"], "retry-node-version");
 		case "node-resource":
 			return base(["node"], "retry-node-resource");
-		case "target-auth":
-			return base(["target"], "retry-target-auth");
-		case "target-rate-limit": {
-			const decision = base(["target"], "retry-target-rate-limit");
+		case "connection-auth":
+			return base(["connection"], "retry-connection-auth");
+		case "connection-rate-limit": {
+			const decision = base(["connection"], "retry-connection-rate-limit");
 			return decision.retry ? { ...decision, retryAfterMs: 1_000 } : decision;
 		}
-		case "target-transient":
-			return base(["target"], "retry-target-transient");
+		case "connection-transient":
+			return base(["connection"], "retry-connection-transient");
 		case "capacity":
 			return base(["node"], "retry-capacity");
 		case "worker-runtime":
@@ -377,11 +377,11 @@ export function decideRetry(failureClass: FailureClass, attempt: number, maxRetr
 	}
 }
 
-export function affectsTargetBreaker(failureClass: FailureClass): boolean {
+export function affectsConnectionBreaker(failureClass: FailureClass): boolean {
 	return (
-		failureClass === "target-auth" ||
-		failureClass === "target-rate-limit" ||
-		failureClass === "target-transient" ||
+		failureClass === "connection-auth" ||
+		failureClass === "connection-rate-limit" ||
+		failureClass === "connection-transient" ||
 		failureClass === "worker-runtime"
 	);
 }
@@ -392,7 +392,7 @@ function affectsNodeBreaker(failureClass: FailureClass): boolean {
 
 export function isInfrastructureFailure(failureClass: FailureClass): boolean {
 	return (
-		affectsTargetBreaker(failureClass) ||
+		affectsConnectionBreaker(failureClass) ||
 		affectsNodeBreaker(failureClass) ||
 		failureClass === "node-version" ||
 		failureClass === "internal"

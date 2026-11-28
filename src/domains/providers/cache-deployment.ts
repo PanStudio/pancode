@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lookup } from "node:dns/promises";
 import { canonicalEndpointUrl } from "../../core/endpoint-key.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
 /** Fresh observations, not a persisted cache handle or permission to administer a server. */
 export interface CacheDeploymentObservation {
@@ -41,7 +41,7 @@ function record(value: unknown): Record<string, unknown> {
  * sends none. An authenticated/unknown control plane remains passive.
  */
 export async function observeCacheDeployment(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	wireModelId: string,
 	options: { signal?: AbortSignal; routerApiKey?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<CacheDeploymentObservation> {
@@ -186,7 +186,7 @@ export async function observeCacheDeployment(
 		if (!Array.isArray(slots) || slots.length === 0 || slots.some((slot) => record(slot).is_processing !== false)) {
 			return { ...observation, reason: "endpoint-busy-or-unknown" };
 		}
-		if (router) return { ...observation, reason: "gateway-cache-transport-unverified" };
+		if (modelRouter) return { ...observation, reason: "gateway-cache-transport-unverified" };
 		return { ...observation, requestControls: ["cache_prompt"], warm: "bounded", reason: "loaded-idle-deployment" };
 	} catch {
 		return { ...observation, reason: options.signal?.aborted ? "superseded" : "deployment-unavailable" };

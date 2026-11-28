@@ -6,15 +6,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
-	projectChosenTargetUrl,
-	projectTargetKeyVariable,
-	redeclaredTargetSentence,
-	redeclaredUserTarget,
-} from "../../../core/project-target-urls.js";
+	projectChosenConnectionUrl,
+	projectConnectionKeyVariable,
+	redeclaredConnectionSentence,
+	redeclaredUserConnection,
+} from "../../../core/project-connection-urls.js";
 import { asRecord } from "../../../core/type-guards.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import { findEngineEnvKeys, getEngineEnvApiKey } from "../../../engine/env-api-keys.js";
-import type { TargetDescriptor } from "../types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { RuntimeAuthMetadata } from "./storage.js";
 
 function storedCredentialPresent(providerId: string): boolean {
@@ -51,7 +51,7 @@ export interface BootAuthStatus {
 	redeclared?: string;
 }
 
-export function bootAuthStatus(target: TargetDescriptor, runtime: RuntimeAuthMetadata): BootAuthStatus {
+export function bootAuthStatus(target: ConnectionDescriptor, runtime: RuntimeAuthMetadata): BootAuthStatus {
 	const required =
 		runtime.auth === "oauth" ||
 		(runtime.auth === "api-key" &&
@@ -60,17 +60,17 @@ export function bootAuthStatus(target: TargetDescriptor, runtime: RuntimeAuthMet
 				Boolean(runtime.credentialsEnvVar)));
 	const providerId =
 		target.auth?.oauthProfile?.trim() || target.auth?.apiKeyRef?.trim() || runtime.oauthProviderId || runtime.id;
-	const redeclared = redeclaredUserTarget(target, runtime.auth);
+	const redeclared = redeclaredUserConnection(target, runtime.auth);
 	if (redeclared !== null)
 		return {
 			providerId,
 			required: true,
 			available: false,
-			redeclared: redeclaredTargetSentence(target.id, redeclared.file, redeclared.signIn),
+			redeclared: redeclaredConnectionSentence(target.id, redeclared.file, redeclared.signIn),
 		};
 	if (!required) return { providerId, required: false, available: true };
-	const projectKey = runtime.auth === "oauth" ? null : projectTargetKeyVariable(target);
-	if (projectChosenTargetUrl(target, true)) {
+	const projectKey = runtime.auth === "oauth" ? null : projectConnectionKeyVariable(target);
+	if (projectChosenConnectionUrl(target, true)) {
 		// A trusted project's URL gets the variable it named on the trust card, and nothing else.
 		return { providerId, required: true, available: projectKey !== null && Boolean(process.env[projectKey]?.trim()) };
 	}

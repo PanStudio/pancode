@@ -8,15 +8,15 @@
  */
 
 import { proxyForUrl } from "../core/proxy-env.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 
 const CHAT_TEST_TIMEOUT_MS = 15_000;
 
 export interface ChatTestRequest {
 	runtime: RuntimeDescriptor;
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	model: string;
 	/** A key the person typed or named this session; absent reads the stored credential. */
 	apiKey?: string;
@@ -34,21 +34,23 @@ export const sendChatTest: SendChatTest = async (request) => {
 	let failure: { httpStatus: number | null; errorClass: string; stage: string } | undefined;
 	try {
 		const { runOutOfTurnRound } = await import("../session-control/side-question.js");
-		const { openAuthStorage, resolveAuthTarget, targetRequiresAuth } = await import("../domains/providers/auth/index.js");
+		const { openAuthStorage, resolveAuthConnection, connectionRequiresAuth } = await import(
+			"../domains/providers/auth/index.js"
+		);
 		const { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } = await import("../domains/providers/side-call-auth.js");
 		const { runtime, target } = request;
 		const auth =
 			request.apiKey !== undefined
 				? { apiKey: request.apiKey }
-				: !targetRequiresAuth(target, runtime)
+				: !connectionRequiresAuth(target, runtime)
 					? { apiKey: LOCAL_API_KEY_FALLBACK }
 					: await resolveSideCallAuth(
 							{
-								resolveForTarget: (
-									t: TargetDescriptor,
+								resolveForConnection: (
+									t: ConnectionDescriptor,
 									r: RuntimeDescriptor,
 									options?: { signal?: AbortSignal; rejectedApiKey?: string },
-								) => openAuthStorage().resolveForTarget(resolveAuthTarget(t, r), options ?? {}),
+								) => openAuthStorage().resolveForConnection(resolveAuthConnection(t, r), options ?? {}),
 							} as never,
 							target,
 							runtime,

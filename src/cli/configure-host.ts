@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { PassThrough, Writable } from "node:stream";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { SendChatTest } from "./chat-test.js";
 import { runOnboardingWizard } from "./configure-onboarding.js";
 import type { SelectOptions, SelectResult, TextPromptOptions, TextResult } from "./select.js";
@@ -16,7 +16,7 @@ export interface ConfigureWizardHost {
 	readonly signal: AbortSignal;
 	dismissPrompt(): void;
 	/** Called only after the shared wizard commits the target settings. */
-	onTargetSaved?(): void;
+	onConnectionSaved?(): void;
 	/** What the wizard is waiting on with no prompt up, in words; null drops back to the host's own wait row. */
 	waiting?(label: string | null): void;
 	/** Open a sign-in link in the operator's browser, best effort; the link is reported as well. */
@@ -33,16 +33,19 @@ export interface ConfigureWizardHost {
 
 const UNWRAPPED_COLUMNS = 100_000;
 
-export type HostedTargetOptions =
+export type HostedConnectionOptions =
 	| {
 			mode: "first" | "add";
 			/** The test request before saving: on unless false; a function replaces it in tests. */
 			verify?: boolean | SendChatTest;
 	  }
-	| { mode: "edit"; target: TargetDescriptor };
+	| { mode: "edit"; target: ConnectionDescriptor };
 
 /** Loaded on target setup so the instant shell never evaluates wizard code. */
-export async function runHostedTargetWizard(host: ConfigureWizardHost, options: HostedTargetOptions): Promise<number> {
+export async function runHostedConnectionWizard(
+	host: ConfigureWizardHost,
+	options: HostedConnectionOptions,
+): Promise<number> {
 	let pending = "";
 	const output = new Writable({
 		write(chunk, _encoding, done) {

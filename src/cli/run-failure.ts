@@ -254,7 +254,7 @@ interface MainRunNoteV2 {
 	/** The main agent's own tool calls, refused calls and written paths once its turn settled. */
 	tools?: { calls: number; refused: number; writes: number };
 	/** A `run --agent` run's route from its receipt; a main run's comes from its session frame. */
-	route?: { target: string; model: string };
+	route?: { connection: string; model: string };
 }
 
 /** SPEC 6.6/6.8: what `--output-schema` settled; absent for a run without the flag. */
@@ -436,7 +436,7 @@ export function noteMainRunV2(note: {
 	sessionCeilingUsd?: number;
 	answer?: () => string;
 	tools?: { calls: number; refused: number; writes: number };
-	route?: { target: string; model: string };
+	route?: { connection: string; model: string };
 }): void {
 	if (v2Started === null) return;
 	if (note.route !== undefined) mainRunNote.route = { ...note.route };
@@ -529,10 +529,10 @@ function projectV1Frame(frame: RunJsonFrame, seen: SeenFrames, format: RunResult
 		if (sinceStart !== undefined) seen.firstTokenMs = sinceStart;
 	switch (frame.type) {
 		case "session": {
-			const header = frame as { id?: string | null; target?: string | null; model?: string | null; runId?: string };
+			const header = frame as { id?: string | null; connection?: string | null; model?: string | null; runId?: string };
 			seen.session = {
 				...(typeof header.id === "string" ? { id: header.id } : {}),
-				...(typeof header.target === "string" ? { target: header.target } : {}),
+				...(typeof header.connection === "string" ? { target: header.connection } : {}),
 				...(typeof header.model === "string" ? { model: header.model } : {}),
 				...(header.runId !== undefined ? { runId: header.runId } : {}),
 			};
@@ -805,7 +805,7 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			...(session?.target !== undefined || session?.model !== undefined
 				? {
 						route: {
-							...(session.target !== undefined ? { target: session.target } : {}),
+							...(session.target !== undefined ? { connection: session.target } : {}),
 							...(session.model !== undefined ? { model: session.model } : {}),
 						},
 					}

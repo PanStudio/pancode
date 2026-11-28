@@ -22,11 +22,11 @@ import type { EstimateMethod, Fact } from "../../core/telemetry/fact.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
 import type { CallSettled, CallStarted, RunUsageFacts } from "../../core/telemetry/schemas.js";
 import { estimateLocalEnergy } from "../providers/energy-accounting.js";
-import { targetFundingEvidence } from "../providers/funding-evidence.js";
+import { connectionFundingEvidence } from "../providers/funding-evidence.js";
 import { quoteReferenceTariff } from "../providers/reference-tariff.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
-import type { TargetDescriptor } from "../providers/types/target-descriptor.js";
-import { copilotContextTierOf } from "../providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
+import { copilotContextTierOf } from "../providers/types/connection-descriptor.js";
 
 /**
  * Settles the economics of a sent attempt and of a run beside the route price (token economy S8): the API equivalent at
@@ -111,11 +111,13 @@ function usageCounts(
 
 /** The served model when the provider reported one, else a pinned requested model; `auto` has no equivalent. */
 function pricedModel(
-	target: CallSettled["target"],
+	connection: CallSettled["connection"],
 ): { model: string; basis: "served-model" | "requested-model" } | null {
-	if (target.reportedModel.kind === "measured") return { model: target.reportedModel.value, basis: "served-model" };
-	if (target.requestedModel.length === 0 || target.requestedModel === "auto") return null;
-	return { model: target.requestedModel, basis: "requested-model" };
+	if (connection.reportedModel.kind === "measured") {
+		return { model: connection.reportedModel.value, basis: "served-model" };
+	}
+	if (connection.requestedModel.length === 0 || connection.requestedModel === "auto") return null;
+	return { model: connection.requestedModel, basis: "requested-model" };
 }
 
 /** What one sent attempt, or the part of a run's spend no attempt explains, settles from. */
@@ -285,7 +287,7 @@ function marginalChargeOf(
 	if (kind !== "pay-per-token") return { amount: notObserved };
 	const usd = spend.usd;
 	if (usd.kind !== "measured" && usd.kind !== "estimated") return { amount: notObserved };
-	if (spend.pricedBy === "target-rates")
+	if (spend.pricedBy === "connection-rates")
 		return { currency: "USD", amount: { kind: "estimated", value: usd.value, method: "declared-tariff" } };
 	if (spend.pricedBy === "catalog")
 		return { currency: "USD", amount: { kind: "estimated", value: usd.value, method: "catalog" } };
@@ -328,7 +330,7 @@ function spendOfCall(settled: CallSettled, runtimeId: string): Spend {
 	return {
 		disposition: settled.disposition,
 		counts: usageCounts(settled.usage, runtimeId),
-		model: pricedModel(settled.target),
+		model: pricedModel(settled.connection),
 		usd: settled.pricing.usd,
 		pricedBy: settled.pricing.pricedBy,
 		providerCharge: settled.economics?.additive.providerCharge,
@@ -618,7 +620,7 @@ function warmSeatListing(runtimeId: string): void {
 		});
 }
 
-function seatTariffOf(model: string | null, target: TargetDescriptor | undefined): SeatTariff | undefined {
+function seatTariffOf(model: string | null, target: ConnectionDescriptor | undefined): SeatTariff | undefined {
 	const row = model === null ? undefined : seatListing.get(model);
 	const prices = row?.billing.tokenPrices;
 	if (row === undefined || prices === undefined) return undefined;
@@ -695,7 +697,7 @@ function remember(callId: string, attemptId: string, settled: Settled): void {
 	}
 }
 
-type TargetFunding = { target: TargetDescriptor | undefined; funding: FundingResolution };
+type TargetFunding = { target: ConnectionDescriptor | undefined; funding: FundingResolution };
 
 /** The target and the pool it draws on, as the user's settings bind them now. */
 function targetFundingOf(targetId: string, runtimeId: string): TargetFunding {
@@ -705,7 +707,7 @@ function targetFundingOf(targetId: string, runtimeId: string): TargetFunding {
 	const binding = target?.funding;
 	const observation =
 		target !== undefined && binding !== undefined && definitions[binding.pool]?.scheme === "detected"
-			? targetFundingEvidence(target, getRuntimeRegistry().get(runtimeId)).observation
+			? connectionFundingEvidence(target, getRuntimeRegistry().get(runtimeId)).observation
 			: undefined;
 	return {
 		target,
@@ -725,8 +727,8 @@ const START_MEMORY = 1024;
  */
 export function noteCallStarted(started: CallStarted): void {
 	try {
-		warmSeatListing(started.target.runtimeId);
-		fundingAtStart.set(started.attemptId, targetFundingOf(started.target.targetId, started.target.runtimeId));
+		warmSeatListing(started.connection.runtimeId);
+		fundingAtStart.set(started.attemptId, targetFundingOf(started.connection.connectionId, started.connection.runtimeId));
 		while (fundingAtStart.size > START_MEMORY) {
 			const oldest = fundingAtStart.keys().next().value;
 			if (oldest === undefined) break;
@@ -756,12 +758,12 @@ function inputsFor(
 }
 
 function hostInputs(settled: CallSettled, wallMs: number): CallEconomyInputs {
-	const { targetId, runtimeId } = settled.target;
-	const resolved = fundingAtStart.get(settled.attemptId) ?? targetFundingOf(targetId, runtimeId);
+	const { connectionId, runtimeId, api } = settled.connection;
+	const resolved = fundingAtStart.get(settled.attemptId) ?? targetFundingOf(connectionId, runtimeId);
 	fundingAtStart.delete(settled.attemptId);
 	return inputsFor(
-		settled.target,
-		pricedModel(settled.target)?.model ?? null,
+		{ targetId: connectionId, runtimeId, api },
+		pricedModel(settled.connection)?.model ?? null,
 		resolved,
 		busyIntervalOf(settled, wallMs),
 	);
@@ -839,14 +841,14 @@ function settleRest(
 ): CallEconomics {
 	if (rest === "unknown") return missingEconomics(notObserved);
 	try {
-		const { targetId, runtimeId, wireModelId } = run.route;
+		const { connectionId, runtimeId, wireModelId } = run.route;
 		const ended = Date.parse(run.endedAt);
 		const at = Number.isFinite(ended) ? new Date(ended) : new Date();
 		const model = wireModelId.length === 0 || wireModelId === "auto" ? null : wireModelId;
 		const inputs = inputsFor(
-			{ targetId, runtimeId, api: undefined },
+			{ targetId: connectionId, runtimeId, api: undefined },
 			model,
-			targetFundingOf(targetId, runtimeId),
+			targetFundingOf(connectionId, runtimeId),
 			undefined,
 		);
 		const economics = settleSpend(

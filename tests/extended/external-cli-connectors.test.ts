@@ -16,7 +16,7 @@ import { runUsageFromCallRecords } from "../../src/domains/dispatch/run-call-usa
 import { peerModeCapabilities } from "../../src/domains/interop/peer-modes.js";
 import type { InteropAgentRecord } from "../../src/domains/interop/types.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
-import { resolveRuntimeTarget } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import codexCliRuntime from "../../src/domains/providers/runtimes/codex/codex-cli.js";
 import { opencodeCliRuntime, piCliRuntime } from "../../src/domains/providers/runtimes/external-cli-peers.js";
 import { buildCodexExecArgs, startCodexCliWorkerRun } from "../../src/engine/codex/subprocess-runtime.js";
@@ -185,15 +185,15 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		for (const runtime of [codexCliRuntime, opencodeCliRuntime, piCliRuntime]) {
 			const target = { id: runtime.id, runtime: runtime.id, defaultModel: runtime.knownModels?.[0] };
 			const providers = {
-				getTarget: (id: string) => (id === target.id ? target : null),
+				getConnection: (id: string) => (id === target.id ? target : null),
 				getRuntime: (id: string) => (id === runtime.id ? runtime : null),
 				getDetectedReasoning: () => null,
 				list: () => [],
 				knowledgeBase: { lookup: () => null, entries: () => [] },
 			} as unknown as ProvidersContract;
-			const dispatch = resolveRuntimeTarget(providers, { targetId: target.id, use: "dispatch" });
+			const dispatch = resolveRuntimeConnection(providers, { targetId: target.id, use: "dispatch" });
 			ok(dispatch.ok, `${runtime.id}: ${dispatch.diagnostics.map((item) => item.message).join("; ")}`);
-			const main = resolveRuntimeTarget(providers, { targetId: target.id, use: "orchestrator" });
+			const main = resolveRuntimeConnection(providers, { targetId: target.id, use: "orchestrator" });
 			equal(main.ok, false);
 		}
 	});
@@ -230,7 +230,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		const projected = runUsageFromCallRecords(frames.map(({ record }) => record));
 		equal(factKnownValue(projected.sums.totalTokens), 13);
 		equal(projected.facts.apiCalls.kind, "unknown", "a CLI turn can contain multiple provider calls");
-		equal(projected.facts.pricing.pricedBy, "target-rates", "declared target rates price it");
+		equal(projected.facts.pricing.pricedBy, "connection-rates", "declared target rates price it");
 		ok(Math.abs(factKnownValue(projected.sums.usd) - 27 / 1_000_000) < 1e-12);
 		equal(projected.usageFacts.reasoning.unknownCount, 1);
 		equal(result.exitCode, 0);

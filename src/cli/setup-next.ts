@@ -9,11 +9,11 @@ import { readSettings } from "../core/config.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { describeMissing } from "../domains/install/setup-status.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 
 const INDENT = "       ";
 
-function foundName(candidate: Candidate<TargetDescriptor>): string {
+function foundName(candidate: Candidate<ConnectionDescriptor>): string {
 	switch (candidate.source) {
 		case "env-key":
 			return candidate.label;
@@ -38,8 +38,8 @@ export async function nextStepLines(
 		lines.push(`${INDENT}Your settings need a repair first. Run: pancode doctor`);
 		return lines;
 	}
-	const { classifyDefaultTarget, firstMissing } = await import("./default-target.js");
-	if (classifyDefaultTarget(settings).kind === "usable") {
+	const { classifyDefaultConnection, firstMissing } = await import("./default-connection.js");
+	if (classifyDefaultConnection(settings).kind === "usable") {
 		lines.push(
 			`${INDENT}Chat uses ${settings.chat.connection}${settings.chat.model ? ` / ${settings.chat.model}` : ""}.`,
 		);

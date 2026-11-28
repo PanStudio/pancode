@@ -46,7 +46,7 @@ export function capturedJudgeCallId(): string | undefined {
 }
 
 export function createSideRequestAdmission(deps: {
-	providers: Pick<ProvidersContract, "getTarget"> & Partial<Pick<ProvidersContract, "getRuntime">>;
+	providers: Pick<ProvidersContract, "getConnection"> & Partial<Pick<ProvidersContract, "getRuntime">>;
 	scheduling?: SchedulingContract;
 	telemetry?: TelemetryContract;
 	getCeilingUsd: () => number;
@@ -58,7 +58,7 @@ export function createSideRequestAdmission(deps: {
 	return async ({ engine, targetId, model, signal }) => {
 		const session = deps.currentSession();
 		const repoIdentity = deps.repoIdentity();
-		const target = deps.providers.getTarget(targetId);
+		const target = deps.providers.getConnection(targetId);
 		if (target === null) throw new LlmAdmissionRefused(`connection '${targetId}' is no longer configured`);
 		const pricing = resolveEffectivePricing(
 			target,
@@ -84,8 +84,8 @@ export function createSideRequestAdmission(deps: {
 		const call = owner
 			? beginCall(
 					{
-						target: {
-							targetId,
+						connection: {
+							connectionId: targetId,
 							runtimeId: target.runtime,
 							api: deps.providers.getRuntime?.(target.runtime)?.apiFamily ?? "unknown",
 							requestedModel: model,

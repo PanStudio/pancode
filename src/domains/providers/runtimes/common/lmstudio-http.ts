@@ -4,8 +4,8 @@ import { performance } from "node:perf_hooks";
 import { THINKING_LEVELS } from "../../../../core/defaults.js";
 import { isRecord } from "../../../../core/type-guards.js";
 import type { ThinkingLevel } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { ProbeContext } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { targetRootUrl } from "./local-synth.js";
 
 export interface LmStudioLoadedInstance {
@@ -90,7 +90,7 @@ function lmStudioRequestHeaders(
 	return Object.fromEntries(headers);
 }
 
-function lmStudioProbeHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<string, string> {
+function lmStudioProbeHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
 	let token = ctx.authToken?.trim();
 	const envName = target.auth?.apiKeyEnvVar;
 	if (!token && envName && ctx.credentialsPresent.has(envName)) token = process.env[envName]?.trim();
@@ -232,11 +232,11 @@ export function foldLmStudioModels(models: ReadonlyArray<LmStudioModelInfo>): Lm
 	return [...byKey.values()];
 }
 
-export function invalidateLmStudioCatalog(target: TargetDescriptor): void {
+export function invalidateLmStudioCatalog(target: ConnectionDescriptor): void {
 	catalogsByHost.delete(lmStudioRootUrl(target.url ?? ""));
 }
 
-function peerTargetsFor(target: TargetDescriptor, instanceId: string): string[] {
+function peerTargetsFor(target: ConnectionDescriptor, instanceId: string): string[] {
 	const rootUrl = lmStudioRootUrl(target.url ?? "");
 	const peers: string[] = [];
 	for (const catalog of catalogsByHost.values()) {
@@ -249,7 +249,7 @@ function peerTargetsFor(target: TargetDescriptor, instanceId: string): string[] 
 }
 
 export function resolveLmStudioInstance(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	models: ReadonlyArray<LmStudioModelInfo>,
 	requestedId: string,
 	configuredDefault?: string,
@@ -390,7 +390,7 @@ function authFailure(result: LmStudioJsonResponse): LmStudioCatalog | null {
 }
 
 export async function listLmStudioModels(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	ctx: ProbeContext,
 	maxAgeMs = 0,
 ): Promise<LmStudioCatalog> {
@@ -440,7 +440,7 @@ export async function listLmStudioModels(
 }
 
 export async function greetLmStudio(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	ctx: ProbeContext,
 ): Promise<{ ok: boolean; latencyMs?: number; error?: string }> {
 	if (!target.url) return { ok: false, error: "connection has no url" };

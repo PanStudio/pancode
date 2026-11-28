@@ -3,12 +3,12 @@
 
 import { endpointCapacityHolders } from "../../domains/dispatch/index.js";
 import {
+	type ConnectionStatus,
 	canonicalEndpointKey,
 	endpointCapacityFor,
 	endpointCapacityForStatus,
 	modelResidencyForStatus,
 	type ProvidersContract,
-	type TargetStatus,
 } from "../../domains/providers/index.js";
 import type { ModelRequestSlots } from "../status-types.js";
 import type { ChatLoopTarget, PreInvocationStage } from "../turn-state.js";
@@ -93,7 +93,7 @@ export function modelRequestSlots(
 }
 
 export function coldModelNotice(
-	status: TargetStatus | null | undefined,
+	status: ConnectionStatus | null | undefined,
 	targetId: string,
 	wireModelId: string,
 ): { key: string; message: string } | null {

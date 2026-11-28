@@ -8,7 +8,7 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { startAcpDelegationRun } from "../../src/acp/adapter.js";
+import { acpDelegationCapabilities, startAcpDelegationRun } from "../../src/acp/adapter.js";
 import { prepareAntigravityLaunch } from "../../src/acp/antigravity-launch.js";
 import { AcpEventMapper } from "../../src/acp/event-mapper.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -989,9 +989,48 @@ test("ACP dispatch seals peer errors as failed and forwards a requested model", 
 			policyDenied: null,
 			stopReason: "error",
 		};
-		strictEqual(classifyFailure(evidence, null, "failed", "acp_auth_required"), "target-auth");
+		strictEqual(classifyFailure(evidence, null, "failed", "acp_auth_required"), "connection-auth");
 	} finally {
 		await bundle.extension.stop?.();
 		restoreDispatchState();
+	}
+});
+
+test("ACP handle.capabilities() matches acpDelegationCapabilities immediately at spawn time (before initialize)", async () => {
+	const home = makeScratchHome("acp-caps-sync-");
+	const aborted = new AbortController();
+	aborted.abort();
+	const agyAgent = {
+		id: "antigravity",
+		command: join(home.dir, "agy"),
+		args: ["acp"],
+	};
+	const genericAgent = {
+		id: "generic-acp",
+		command: process.execPath,
+		args: [fileURLToPath(new URL("../fixtures/acp-error-peer.mjs", import.meta.url))],
+	};
+	try {
+		const agyRun = startAcpDelegationRun({
+			agent: agyAgent,
+			task: "probe caps",
+			cwd: home.dir,
+			safety: createWorkerSafety({ cwd: home.dir }),
+			signal: aborted.signal,
+		});
+		const genericRun = startAcpDelegationRun({
+			agent: genericAgent,
+			task: "probe caps",
+			cwd: home.dir,
+			safety: createWorkerSafety({ cwd: home.dir }),
+			signal: aborted.signal,
+		});
+		deepStrictEqual(agyRun.capabilities?.(), acpDelegationCapabilities(agyAgent));
+		strictEqual(agyRun.capabilities?.().directive, true);
+		deepStrictEqual(genericRun.capabilities?.(), acpDelegationCapabilities(genericAgent));
+		strictEqual(genericRun.capabilities?.().directive, false);
+		await Promise.all([agyRun.promise, genericRun.promise]);
+	} finally {
+		home.cleanup();
 	}
 });

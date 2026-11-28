@@ -9,7 +9,7 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { keepTargetOrigins } from "../core/project-target-urls.js";
+import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
 import { readStrictLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
@@ -20,7 +20,6 @@ import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
 import type { isUserOriginAudienceRefusal } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
-import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { forcedAcpAgentId } from "../domains/interop/peer-modes.js";
@@ -32,7 +31,7 @@ import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { FileReferenceError, readFileArgsAsync } from "../tools/file-references.js";
 import { isToolProfileName } from "../tools/profiles.js";
 import { dispatchOnlyFlagConflict, type RunCliArgs, requestedRunLimits, sandboxRequiredRefusal } from "./args.js";
-import { classifyDefaultTarget } from "./default-target.js";
+import { classifyDefaultConnection } from "./default-connection.js";
 import { buildInitialMessage, readPipedStdin } from "./initial-message.js";
 import { writeFrame } from "./modes/jsonl.js";
 import type { RunJsonAdmissionRefusedFrame, RunJsonAgentFrame } from "./modes/run-json-schema.js";
@@ -119,12 +118,12 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
 /**
  * True when an explicit --connection override names a target that is not in
  * effective settings.connections. Include project overlays just as the runtime
- * resolver does (providers.getTarget), so this mirrors its `target-not-found`
+ * resolver does (providers.getConnection), so this mirrors its `target-not-found`
  * verdict without booting the providers domain. Unreadable/invalid settings
  * fall through (returns false) so the normal boot path surfaces that error
  * instead of a misleading "target not found".
  */
-export function explicitTargetMissing(targetId: string): boolean {
+export function explicitConnectionMissing(targetId: string): boolean {
 	try {
 		return !readStrictLayeredSettings(process.cwd()).settings.connections.some((target) => target.id === targetId);
 	} catch {
@@ -154,7 +153,7 @@ export async function borrowHeadlessRoute(
 	}
 	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
 	if (projectTargets) return null;
-	if (classifyDefaultTarget(settings).kind !== "no-target") return null;
+	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
 	if (targetId !== undefined && settings.connections.some((target) => target.id === targetId)) return null;
 	const { headlessChatRoute } = await import("./detect-chat-routes.js");
 	const found = await headlessChatRoute(settings, targetId, {
@@ -645,7 +644,8 @@ async function executeRunCommand(
 					if (borrowed === null && parsed.target === undefined) {
 						let unconfigured = false;
 						try {
-							unconfigured = classifyDefaultTarget(readStrictLayeredSettings(process.cwd()).settings).kind === "no-target";
+							unconfigured =
+								classifyDefaultConnection(readStrictLayeredSettings(process.cwd()).settings).kind === "no-connection";
 						} catch {
 							// Unreadable settings keep the boot path's own diagnostic.
 						}
@@ -657,7 +657,7 @@ async function executeRunCommand(
 							return 2;
 						}
 					}
-					if (borrowed === null && parsed.target !== undefined && explicitTargetMissing(parsed.target)) {
+					if (borrowed === null && parsed.target !== undefined && explicitConnectionMissing(parsed.target)) {
 						writeRunDiagnostic(`pancode run: connection '${parsed.target}' not found in settings.connections\n`);
 						return 2;
 					}
@@ -865,11 +865,13 @@ async function runDispatch(
 	const { createContextDomainModule } = await import("../domains/context/module.js");
 	const { agentRoleFactsResolver, withRunRole } = await import("../domains/dispatch/execution-role.js");
 	const { createDispatchDomainModule } = await import("../domains/dispatch/module.js");
+	const { renderFleetInventory } = await import("../domains/dispatch/fleet-inventory.js");
 	const { configureRunEventJournal } = await import("../domains/dispatch/run-event-journal.js");
 	const { WORKER_PROCESS_CLEANUP_BOUND_MS } = await import("../domains/dispatch/worker-spawn.js");
-	const { ExtensionsDomainModule } = await import("../domains/extensions/module.js");
+	const { createExtensionsDomainModule } = await import("../domains/extensions/module.js");
 	const { InteropDomainModule } = await import("../domains/interop/module.js");
 	const { PluginsDomainModule } = await import("../domains/plugins/module.js");
+	const { readServedPlugins } = await import("../domains/plugins/index.js");
 	const { ensurePancodeState } = await import("../domains/install/index.js");
 	const { buildDispatchMemorySection, memoryRecordCount } = await import("../domains/memory/index.js");
 	const { createPromptsDomainModule } = await import("../domains/prompts/module.js");
@@ -893,7 +895,7 @@ async function runDispatch(
 	const workerHooks = createCliWorkerHooks("run");
 	const loaded = await loadDomains([
 		ConfigDomainModule,
-		ExtensionsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,
@@ -942,7 +944,7 @@ async function runDispatch(
 	// throw site.
 	configureRunEventJournal(baseSettings.fleet.history.journal);
 	effectiveSettings = structuredClone(baseSettings);
-	keepTargetOrigins(baseSettings.connections, effectiveSettings.connections);
+	keepConnectionOrigins(baseSettings.connections, effectiveSettings.connections);
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
 	// the clone to default so a settings-file yolo cannot reach it either.
@@ -977,7 +979,7 @@ async function runDispatch(
 			writeRunDiagnostic("pancode run: --api-key supplied but no connection resolved; pass --connection <id>\n");
 			return await stopDomains(2);
 		}
-		const target = providers.getTarget(targetId);
+		const target = providers.getConnection(targetId);
 		if (!target) {
 			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${targetId}' not found\n`);
 			return await stopDomains(2);
@@ -988,7 +990,7 @@ async function runDispatch(
 			writeRunDiagnostic(`pancode run: cannot use connection '${target.id}': ${runtimeNotRegistered(target.runtime)}\n`);
 			return await stopDomains(1);
 		}
-		providers.auth.setRuntimeOverrideForTarget(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
 	}
 
 	const noSkills = options.noSkills === true || parsed.noSkills === true;
@@ -1081,7 +1083,7 @@ async function runDispatch(
 		try {
 			const preview = dispatch.preview?.(dispatchReq);
 			// The one previewed route; admission rechecks the route it resolves.
-			const target = preview !== undefined ? runProviders.getTarget(preview.targetId) : null;
+			const target = preview !== undefined ? runProviders.getConnection(preview.targetId) : null;
 			const runtime = target ? runProviders.getRuntime(target.runtime) : null;
 			const refusal =
 				preview !== undefined && target && runtime
@@ -1277,7 +1279,7 @@ async function runDispatch(
 			]);
 			const usage = settledRunUsage([receipt.runId], pancodeStateDir()).get(receipt.runId);
 			noteMainRunV2({
-				route: { target: receipt.targetId, model: receipt.wireModelId },
+				route: { connection: receipt.targetId, model: receipt.wireModelId },
 				...(usage !== undefined ? { usage: { main: usage } } : {}),
 			});
 		}

@@ -5,9 +5,9 @@ import type { OAuthLoginCallbacks } from "../../engine/oauth.js";
 import type { AuthOperationOptions } from "../../engine/types.js";
 import type { AuthCredential, AuthResolution, AuthStatus } from "./auth/index.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type { ProbeModelStatus, ProbeSurfaceMap, RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 /**
  * The layer that answered a target's context window, most authoritative first.
@@ -17,10 +17,10 @@ import type { TargetDescriptor } from "./types/target-descriptor.js";
 export type ContextWindowProvenance = "configured" | "discovered" | "catalog" | "runtime-default";
 
 const TARGET_HEALTH_STATUSES = ["healthy", "degraded", "unknown", "down"] as const;
-export type TargetHealthStatus = (typeof TARGET_HEALTH_STATUSES)[number];
+export type ConnectionHealthStatus = (typeof TARGET_HEALTH_STATUSES)[number];
 
-export interface TargetHealth {
-	status: TargetHealthStatus;
+export interface ConnectionHealth {
+	status: ConnectionHealthStatus;
 	lastCheckAt: string | null;
 	lastError: string | null;
 	latencyMs: number | null;
@@ -32,8 +32,8 @@ export interface TargetHealth {
 	credentialRefused?: boolean;
 }
 
-export interface TargetStatus {
-	target: TargetDescriptor;
+export interface ConnectionStatus {
+	target: ConnectionDescriptor;
 	/**
 	 * Null when `target.runtime` does not resolve to a registered descriptor.
 	 * Callers treat null as "unknown runtime"; the target is still listed so
@@ -42,7 +42,7 @@ export interface TargetStatus {
 	runtime: RuntimeDescriptor | null;
 	available: boolean;
 	reason: string;
-	health: TargetHealth;
+	health: ConnectionHealth;
 	/** Merged: defaults + knowledge base + probe + user override. */
 	capabilities: CapabilityFlags;
 	/**
@@ -123,10 +123,10 @@ export interface LiveProbeOptions {
 export const PROVIDER_PROBE_TIMEOUT_MS = 5_000;
 
 export interface ProvidersContract {
-	list(): ReadonlyArray<TargetStatus>;
+	list(): ReadonlyArray<ConnectionStatus>;
 
 	/** Null when the id is not in settings.connections. */
-	getTarget(id: string): TargetDescriptor | null;
+	getConnection(id: string): ConnectionDescriptor | null;
 
 	/**
 	 * Runtime descriptor by id. Null when the runtime is not registered (neither
@@ -144,7 +144,7 @@ export interface ProvidersContract {
 	 * adds the streamed tool-call probe against the chat or default model.
 	 * Cancellation covers auth and metadata; a cancelled probe does not publish health.
 	 */
-	probeTarget(id: string, options?: LiveProbeOptions): Promise<TargetStatus | null>;
+	probeConnection(id: string, options?: LiveProbeOptions): Promise<ConnectionStatus | null>;
 
 	/**
 	 * Cached reasoning detection result for a given (target, wire model id).
@@ -171,9 +171,9 @@ export interface ProvidersContract {
 	 * `auth.apiKeyRef` / `auth.oauthProfile`.
 	 */
 	auth: {
-		statusForTarget(target: TargetDescriptor, runtime: RuntimeDescriptor): AuthStatus;
-		resolveForTarget(
-			target: TargetDescriptor,
+		statusForConnection(target: ConnectionDescriptor, runtime: RuntimeDescriptor): AuthStatus;
+		resolveForConnection(
+			target: ConnectionDescriptor,
 			runtime: RuntimeDescriptor,
 			options?: AuthOperationOptions & { rejectedApiKey?: string },
 		): Promise<AuthResolution>;
@@ -200,8 +200,8 @@ export interface ProvidersContract {
 		 * `target`. Used by the top-level `--api-key <key>` startup flag so a
 		 * one-shot run can authenticate without persisting credentials.
 		 */
-		setRuntimeOverrideForTarget(target: TargetDescriptor, runtime: RuntimeDescriptor, key: string): void;
-		clearRuntimeOverrideForTarget(target: TargetDescriptor, runtime: RuntimeDescriptor): void;
+		setRuntimeOverrideForConnection(target: ConnectionDescriptor, runtime: RuntimeDescriptor, key: string): void;
+		clearRuntimeOverrideForConnection(target: ConnectionDescriptor, runtime: RuntimeDescriptor): void;
 	};
 
 	/**

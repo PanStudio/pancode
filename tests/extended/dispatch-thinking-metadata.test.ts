@@ -29,14 +29,14 @@ async function setup(beforeMetadata?: () => Promise<void>) {
 	const context = dispatchStubContext({ settings });
 	const providers = createProvidersBundle(context);
 	for (const target of settings.connections)
-		providers.contract.auth.setRuntimeOverrideForTarget(target, litellm, "fixture");
+		providers.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
 	await providers.extension.start();
 	const specs: WorkerSpec[] = [];
-	const probes: Array<ReturnType<typeof providers.contract.probeTarget>> = [];
+	const probes: Array<ReturnType<typeof providers.contract.probeConnection>> = [];
 	const workerProviders = {
 		...providers.contract,
-		probeTarget: (...args: Parameters<typeof providers.contract.probeTarget>) => {
-			const probe = providers.contract.probeTarget(...args);
+		probeConnection: (...args: Parameters<typeof providers.contract.probeConnection>) => {
+			const probe = providers.contract.probeConnection(...args);
 			probes.push(probe);
 			return probe;
 		},

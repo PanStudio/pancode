@@ -28,6 +28,7 @@ import {
 } from "./run-vocabulary.js";
 import {
 	closed,
+	connection,
 	count,
 	duration,
 	FreeRuleSchema,
@@ -36,7 +37,6 @@ import {
 	PricingSchema,
 	RunSpendSumsSchema,
 	sha256Hex,
-	target,
 	text,
 	UsageSchema,
 	UtcSchema as utc,
@@ -55,7 +55,7 @@ export const RunUsageSchema = Type.Object(
 		partId: Type.Optional(text),
 		revision: count,
 		coverage: vocabulary(["complete", "partial", "unknown"]),
-		target,
+		connection,
 		usage: RunSpendSumsSchema.properties.usage,
 		totalTokens: FactSumSchema,
 		apiCalls: FactSumSchema,
@@ -63,7 +63,7 @@ export const RunUsageSchema = Type.Object(
 		pricing: Type.Object(
 			{
 				usd: FactSumSchema,
-				pricedBy: vocabulary(["provider", "target-rates", "catalog", "free", "none"]),
+				pricedBy: vocabulary(["provider", "connection-rates", "catalog", "free", "none"]),
 				freeRule: Type.Optional(FreeRuleSchema),
 			},
 			closed,
@@ -185,7 +185,7 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 			),
 			route: Type.Object(
 				{
-					targetId: ExistingId,
+					connectionId: ExistingId,
 					wireModelId: ExistingId,
 					runtimeId: ExistingId,
 					runtimeKind: vocabulary(["http", "sdk", "subprocess", "acp-delegation"]),
@@ -210,7 +210,7 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 								agentId: ExistingId,
 								specFingerprint: digest,
 								executionRole: vocabulary(roles),
-								targetId: ExistingId,
+								connectionId: ExistingId,
 								modelId: ExistingId,
 								runtimeId: ExistingId,
 								nodeId: ExistingId,
@@ -837,7 +837,7 @@ function routeTuple<const R extends readonly string[]>(roles: R) {
 		{
 			agentId: ExistingId,
 			executionRole: vocabulary(roles),
-			targetId: ExistingId,
+			connectionId: ExistingId,
 			modelId: ExistingId,
 			runtimeId: ExistingId,
 			nodeId: ExistingId,
@@ -948,7 +948,7 @@ export const RunEnqueuedSchema = Type.Object(
 		runId: ExistingId,
 		agentId: ExistingId,
 		requestOrigin: Type.Union([vocabulary(DISPATCH_REQUEST_ORIGINS), Type.Null()]),
-		targetId: ExistingId,
+		connectionId: ExistingId,
 		wireModelId: ExistingId,
 		runtimeId: ExistingId,
 		runtimeKind,

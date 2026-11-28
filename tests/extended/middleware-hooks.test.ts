@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,11 @@ import { newCallId } from "../../src/core/telemetry/ids.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { buildExtensionSnapshot } from "../../src/domains/extensions/snapshot.js";
-import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import {
+	installExtension,
+	listInstalledExtensionRecords,
+	listInstalledExtensions,
+} from "../../src/domains/extensions/state.js";
 import { createHookBudgetTracker } from "../../src/domains/middleware/budget.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import {
@@ -34,6 +39,7 @@ import {
 import { createMiddlewareHostFromSnapshot, createMiddlewareSnapshot } from "../../src/domains/middleware/snapshot.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareRule } from "../../src/domains/middleware/types.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
@@ -754,7 +760,11 @@ describe("middleware hook boundary", () => {
 			"- id: must-not-load\n  on: turn_start\n  kind: prompt\n  message: unsafe\n",
 		);
 
-		const snapshot = buildExtensionSnapshot({ cwd: project, generation: 0 });
+		const snapshot = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 0,
+		});
 		strictEqual(snapshot.packages[0]?.loadable, false);
 		deepStrictEqual(snapshot.hookSources, []);
 		deepStrictEqual(readHookSources({ cwd: project, capturedSources: capturedHookSourcesFor(snapshot) }).batches, []);
@@ -779,9 +789,13 @@ describe("middleware hook boundary", () => {
 		);
 		installExtension(source, { cwd: project, scope: "project" });
 		trustProjectPackages(project, "extensions");
-		const installed = listInstalledExtensions(project).find((entry) => entry.id === "receipt-hooks");
+		const installed = listInstalledExtensions(readServedPlugins, project).find((entry) => entry.id === "receipt-hooks");
 		strictEqual(installed?.loadable, true);
-		const second = buildExtensionSnapshot({ cwd: project, generation: 2 });
+		const second = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 2,
+		});
 		const [captured] = second.hookSources;
 		ok(captured);
 		// The bytes admitted are the ones the digest covered; a rewrite after the
@@ -820,7 +834,11 @@ describe("middleware hook boundary", () => {
 		// The rewritten tree no longer verifies, so the next generation admits no
 		// extension hooks at all, while a registration built under generation 2
 		// keeps writing generation 2 into its receipts.
-		const third = buildExtensionSnapshot({ cwd: project, generation: 3 });
+		const third = buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation: 3,
+		});
 		deepStrictEqual(third.hookSources, []);
 		const middleware = middlewareOwner(createMiddlewareBundle());
 		strictEqual(middleware.replaceRegistrations("user-hooks", 2, built.registrations).applied, true);

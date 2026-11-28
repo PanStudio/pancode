@@ -13,7 +13,6 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { type InstalledPlugin, listInstalledPlugins, pluginPromptNames } from "../plugins/index.js";
 import { isExtensionId, loadManifestFromRoot } from "./discovery.js";
 import {
 	assertUnchangedInstallState,
@@ -33,6 +32,7 @@ import {
 	extensionBaseDir,
 	type InstalledExtensionRecord,
 	lexists,
+	listExtensionEntries,
 	listExtensionRecords,
 	managedBaseError,
 	readState,
@@ -49,6 +49,7 @@ import type {
 	ExtensionScope,
 	ExtensionState,
 	InstalledExtension,
+	ServedPluginReader,
 } from "./types.js";
 
 function writeState(
@@ -89,6 +90,7 @@ export function readExtensionInstallRecord(
 }
 
 export function listInstalledExtensionRecords(
+	servedPlugins: ServedPluginReader,
 	cwd = process.cwd(),
 	options: ExtensionListOptions = {},
 	overlay?: ExtensionSessionOverlay,
@@ -97,16 +99,18 @@ export function listInstalledExtensionRecords(
 	annotateServedPlugins(
 		records.map((record) => record.entry),
 		cwd,
+		servedPlugins,
 	);
 	return records;
 }
 
 export function listInstalledExtensions(
+	servedPlugins: ServedPluginReader,
 	cwd = process.cwd(),
 	options: ExtensionListOptions = {},
 	overlay?: ExtensionSessionOverlay,
 ): InstalledExtension[] {
-	return listInstalledExtensionRecords(cwd, options, overlay).map((record) => record.entry);
+	return listInstalledExtensionRecords(servedPlugins, cwd, options, overlay).map((record) => record.entry);
 }
 
 /**
@@ -116,7 +120,7 @@ export function listInstalledExtensions(
  * than refuse it or hand it to the model before any runtime starts (WTF-P F04).
  */
 export function installedExtensionClaims(token: string, cwd = process.cwd()): boolean {
-	return listInstalledExtensions(cwd).some(
+	return listExtensionEntries(cwd).some(
 		(entry) =>
 			entry.loadable &&
 			entry.runtimeV2?.commands.some(
@@ -135,19 +139,19 @@ export function installedExtensionClaims(token: string, cwd = process.cwd()): bo
  * Resolve each `plugin:` link against the plugins in effect in this workspace.
  * Plugins are read once per listing, and only when some extension declares a link.
  */
-function annotateServedPlugins(entries: InstalledExtension[], cwd: string): void {
+function annotateServedPlugins(entries: InstalledExtension[], cwd: string, servedPlugins: ServedPluginReader): void {
 	if (!entries.some((entry) => entry.plugin)) return;
-	let plugins: InstalledPlugin[] = [];
+	let served: ReturnType<ServedPluginReader> = () => null;
 	try {
-		plugins = listInstalledPlugins(cwd);
+		served = servedPlugins(cwd);
 	} catch {
 		// Unreadable plugin state serves no prompts: every takeover stays off and the plain prompts keep working.
 	}
 	for (const entry of entries) {
 		if (!entry.plugin) continue;
-		const served = plugins.find((plugin) => plugin.id === entry.plugin && plugin.loadable);
-		entry.pluginPrompts = served?.manifest ? pluginPromptNames(served.rootPath, served.manifest) : [];
-		if (served?.manifest) entry.pluginSource = `plugin:${served.scope}:${served.id}`;
+		const plugin = served(entry.plugin);
+		entry.pluginPrompts = plugin?.prompts ?? [];
+		if (plugin) entry.pluginSource = plugin.source;
 		else delete entry.pluginSource;
 	}
 }
@@ -156,7 +160,7 @@ type InstalledInScope = InstalledExtension & { scope: ExtensionScope };
 
 /** Install state never holds a dev package; this module's listing has no session overlay. */
 function findInstalled(id: string, cwd: string, scope?: ExtensionScope): InstalledInScope | null {
-	const entries = listInstalledExtensions(cwd, { ...(scope ? { scope } : {}), all: true }).filter(
+	const entries = listExtensionEntries(cwd, { ...(scope ? { scope } : {}), all: true }).filter(
 		(entry): entry is InstalledInScope => entry.id === id && entry.scope !== "dev",
 	);
 	if (entries.length === 0) return null;

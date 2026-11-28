@@ -13,7 +13,7 @@ import { missingRuntimeComponent } from "../domains/install/components.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { modelIdsForStatus } from "../domains/providers/model-discovery.js";
-import { resolveRuntimeTarget } from "../domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import { DEFAULT_AUTONOMY_LEVEL, isAutonomyLevel, type YoloConfinement } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
@@ -212,11 +212,15 @@ export function safeProbeReason(
 	providers: ProvidersContract,
 	status: ReturnType<ProvidersContract["list"]>[number],
 ): "not-configured" | "unreachable" | "unsupported" | "component-missing" | null {
-	if (status.runtime === null || typeof status.runtime.probe !== "function") return "unsupported";
+	if (
+		status.runtime === null ||
+		(typeof status.runtime.probe !== "function" && typeof status.runtime.probeServingWindows !== "function")
+	)
+		return "unsupported";
 	// A runtime whose separately installed component is missing never asked the provider, so it is no reachability verdict.
 	if (!status.available && probeMissingComponent(status) !== null) return "component-missing";
 	try {
-		if (status.runtime.auth !== "none" && !providers.auth.statusForTarget(status.target, status.runtime).available) {
+		if (status.runtime.auth !== "none" && !providers.auth.statusForConnection(status.target, status.runtime).available) {
 			return "not-configured";
 		}
 	} catch {
@@ -254,7 +258,7 @@ export const sessionThinking = (
 	level = session.thinkingLevel,
 ) => {
 	if (!options.providers || !session.target || !model) return null;
-	const resolved = resolveRuntimeTarget(options.providers, {
+	const resolved = resolveRuntimeConnection(options.providers, {
 		targetId: session.target,
 		wireModelId: model,
 		requestedThinkingLevel: level,

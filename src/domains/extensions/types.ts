@@ -37,6 +37,20 @@ export interface ExtensionProvenance {
 	contentDigest: string;
 }
 
+/** What an extension's `plugin:` link resolves to while the served plugin is installed and in effect. */
+export interface ServedPlugin {
+	/** The plugin's prompt names, the only names a `replaces: prompt` command may take over. */
+	prompts: readonly string[];
+	/** The `plugin:<scope>:<id>` source label its prompts carry. */
+	source: string;
+}
+
+/**
+ * Reads the plugins in effect in a workspace once and answers per plugin id.
+ * The plugins domain supplies it; extension listings that resolve `plugin:` links require it.
+ */
+export type ServedPluginReader = (cwd: string) => (pluginId: string) => ServedPlugin | null;
+
 export interface InstalledExtension {
 	/** The plugin this extension serves; a separate package with its own install and lifecycle. */
 	plugin?: string;
@@ -246,7 +260,7 @@ export interface ExtensionState {
  * resolved to when they did. A call whose route resolves anywhere else is refused until they assign again.
  */
 export interface ExtensionModelAssignment {
-	target: string;
+	connection: string;
 	model: string;
 	endpoint: string;
 	/** A budget the operator lowered below the declared one. */

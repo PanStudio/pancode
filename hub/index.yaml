@@ -32,11 +32,11 @@ entries:
   - kind: extension
     publisher: pancode
     name: arena
-    description: Run one prompt on 2 to 4 target/models side by side, compare their
-      work blind, vote, and keep standings.
+    description: Run one prompt on 2 to 4 connection/models side by side, compare
+      their work blind, vote, and keep standings.
     version: 0.1.0
     sourceUrl: packs/extensions/arena
-    sha256: 41079852225ff939ac0fb5ca6cf9f8175e1425b282ba472e08f571d8c43ec548
+    sha256: ea626328afb24ba3476d757244e0146c4ead56413596c8e1a82999c1af9a6d27
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04
@@ -45,8 +45,8 @@ entries:
     provides:
       - kind: extension
         name: arena
-        description: Run one prompt on 2 to 4 target/models side by side, compare their
-          work blind, vote, and keep standings.
+        description: Run one prompt on 2 to 4 connection/models side by side, compare
+          their work blind, vote, and keep standings.
     default: true
   - kind: skill
     publisher: pancode
@@ -177,7 +177,7 @@ entries:
       each run ended, its gates, refusals and tokens.
     version: 0.1.0
     sourceUrl: packs/extensions/campaign
-    sha256: d9e5d2b7eaa11a269e069eb967f30bed0a1e5c098e080325df7c6799a51eadef
+    sha256: a942850ac6b3809d7bc08661ee36ebbfea18f01f5cabe1187616b3473b46a1f5
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 46b05299328b2586ae874d54ca78a861cbde20a7508d0094beba52b1fee590b5
@@ -384,7 +384,7 @@ entries:
       - debug extension reload
     version: 0.1.10
     sourceUrl: packs/skills/meta/extension-authoring
-    sha256: cea3391c2b6e438b9dde66e272783513c208114df09abc7aad76700d8fb69d7d
+    sha256: 4a8ae7203d8e0d3165a4a4113137fd1a68f0784b8ad2e274a9efa6005526c653
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -791,7 +791,7 @@ entries:
       and kept only on a clear improvement.
     version: 0.1.0
     sourceUrl: packs/extensions/research
-    sha256: 87275c4d3e61be3655be7d09428b652646116eef5050d6728e6a5040e34de345
+    sha256: 098fa987d9d16163dd359afba12bf4209ae9a2a87bfa661601f7f0a507b862a6
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f

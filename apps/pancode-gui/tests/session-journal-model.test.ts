@@ -17,7 +17,7 @@ const q = (value: number, display: string, ref = "session:s1#calls") => ({
 	ref,
 });
 
-const emptyPricedBy = { provider: 1, "target-rates": 0, catalog: 0, free: 0, none: 0 };
+const emptyPricedBy = { provider: 1, "connection-rates": 0, catalog: 0, free: 0, none: 0 };
 
 describe("session-journal-model", () => {
 	it("projects why-stopped with failure causes, waits, cache impact, and autonomy halt", () => {
@@ -136,8 +136,8 @@ describe("session-journal-model", () => {
 				owner: { sessionId: "s1" },
 				startedAt,
 				settledAt: startedAt,
-				target: {
-					targetId: "anthropic",
+				connection: {
+					connectionId: "anthropic",
 					runtimeId: "rt",
 					api: "messages",
 					requestedModel: "claude-sonnet",

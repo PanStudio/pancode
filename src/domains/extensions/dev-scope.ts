@@ -14,7 +14,7 @@ import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { findExtensionManifestPath, loadManifestFromRoot } from "./discovery.js";
 import { extensionContentDigestWithCapture } from "./integrity.js";
 import type { ExtensionSessionOverlay, InstalledExtensionRecord } from "./listing.js";
-import { listInstalledExtensions } from "./state.js";
+import { listExtensionEntries } from "./listing.js";
 import type { InstalledExtension } from "./types.js";
 
 /** Where PanCode looks for packages under development, relative to the workspace. */
@@ -431,7 +431,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 		try {
 			const entry =
 				[...this.copies.values()].find((copy) => copy.record.entry.id === id)?.record.entry ??
-				listInstalledExtensions(this.cwd(), { all: true }).find((entry) => entry.id === id);
+				listExtensionEntries(this.cwd(), { all: true }).find((entry) => entry.id === id);
 			if (entry) recordPackActivity({ kind, owner: extensionIdentity(entry), outcome: "operator" });
 		} catch {
 			// Activity cannot change the operator's session-only consent or mute decision.

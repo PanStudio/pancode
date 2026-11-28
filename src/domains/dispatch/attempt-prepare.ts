@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
+import type { LedgerProposal } from "../../lib/worker-wire/agentives.js";
 import type {
-	AgentLedgerBody,
-	LedgerRefusal,
 	WorkerGrantRequestFrame,
 	WorkerHookEffect,
 	WorkerHookRequest,
 	WorkerModelLoad,
 } from "../../lib/worker-wire/protocol.js";
 import { restoreTaskWorktreeOverlay } from "../../tools/task-worktree-overlay.js";
-import { recordAgentLedgerDispute } from "../claims/index.js";
+import { createDirectiveRecorder } from "../agentives/index.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
-import { type FlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
-import { publishAgentLedgerEntry } from "./agent-ledger-hub.js";
-import { type AgentLedgerAttribution, appendAgentLedgerEntry, readAgentLedger } from "./agent-ledger-store.js";
+import { mergeFlowRestrictions } from "../safety/information-flow.js";
+import { type LedgerProposalAnswer, proposeFromSeat, seatRequest } from "./attempt-ledger.js";
 import type { AdmittedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { GRANT_DEADLINE_MARGIN_MS, operatorContainedYolo } from "./bundle-support.js";
@@ -94,11 +93,18 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			modelRoute = await openWorkerModelRoute(rt.core.providers, lifecycle.target, preparation?.signal);
 		}
 		const routeBinding = modelRoute?.binding;
+		attempt.ledgerSeat = await seatRequest(req);
+		const ledgerMember = attempt.ledgerSeat?.member;
+		if (attempt.ledgerSeat !== null) {
+			const { ledger, ref, member } = attempt.ledgerSeat;
+			attempt.directives = createDirectiveRecorder({ ledger, collective: ref.collective, member });
+		}
 		buildSpec = () =>
 			buildDispatchWorkerSpec(
 				{
 					req,
 					...(sharedStoreGrant !== null ? { sharedStoreGrant } : {}),
+					...(ledgerMember !== undefined ? { ledgerMember } : {}),
 					role: lifecycle.runRole,
 					pathScope: lifecycle.pathScope,
 					target: lifecycle.target,
@@ -140,59 +146,37 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		await launch.fail(error);
 		throw error;
 	}
-	// The agent ledger is orchestrator-owned. The worker sends a body and
-	// nothing else; every attribution field below is stamped from this
-	// process's own admission record, so no worker-supplied value can reach
-	// one. Attribution exists only once the run has an envelope, and the
-	// worker is already live before that, so a proposal that lands in the gap
-	// is held in order and appended the moment attribution exists; its ack
-	// waits with it. The control lane bounds proposals per attempt, which
-	// bounds the hold.
-	const agentLedgerId = attempt.spec.ledger?.id ?? null;
-	attempt.agentLedgerAttribution = null;
+	// The agent ledger is orchestrator-owned. The worker sends a proposal and
+	// nothing else; its author is the seat this process assigned and joined,
+	// so no worker-supplied value can name one. The run joins once it has an
+	// envelope, and the worker is already live before that, so a proposal
+	// that lands in the gap is held in order and admitted the moment the seat
+	// joins; its ack waits with it. The control lane bounds proposals per
+	// attempt, which bounds the hold.
+	const agentLedgerId = attempt.ledgerSeat?.board === true ? attempt.ledgerSeat.ref.id : null;
 	attempt.unsubscribeAgentLedger = null;
-	type LedgerAnswer = { id: string } | { refusal: LedgerRefusal };
 	const heldLedgerPosts: Array<{
-		body: AgentLedgerBody;
-		flowRestrictions?: FlowRestrictionSet;
-		answer: (outcome: LedgerAnswer) => void;
+		proposal: LedgerProposal;
+		flow?: FlowRestrictionSet;
+		answer: (outcome: LedgerProposalAnswer) => void;
 	}> = [];
-	const appendLedgerPost = async (
-		attribution: AgentLedgerAttribution,
-		body: AgentLedgerBody,
-		flowRestrictions?: FlowRestrictionSet,
-	): Promise<LedgerAnswer> => {
-		if (agentLedgerId === null) return { refusal: "ledger-closed" };
-		const carried = mergeFlowRestrictions(attempt.spec.flowRestrictions, flowRestrictions);
+	const admitLedgerPost = (proposal: LedgerProposal, flow?: FlowRestrictionSet): LedgerProposalAnswer => {
+		const seat = attempt.ledgerSeat;
+		if (seat === null) return { refusal: "unavailable", reason: "this run has no agent ledger seat" };
+		const carried = mergeFlowRestrictions(attempt.spec.flowRestrictions, flow);
 		attempt.trustedFlow = mergeFlowRestrictions(attempt.trustedFlow, carried);
 		try {
-			const result = await appendAgentLedgerEntry(
-				agentLedgerId,
-				{ ...attribution, ...(carried ? { flowRestrictions: carried } : {}) },
-				body,
-			);
-			if (!result.ok) return { refusal: result.refusal === "per-run-cap" ? "post-budget" : result.refusal };
-			publishAgentLedgerEntry(agentLedgerId, result.entry);
-			// A failing review outlives this dispatch as a dispute in the project's claims log (#406); the ledger
-			// itself is a ring of recent dispatches no later session reads.
-			if (result.entry.body.kind === "review" && !result.entry.body.passed)
-				await recordAgentLedgerDispute({
-					ledgerId: agentLedgerId,
-					review: result.entry,
-					entries: readAgentLedger(agentLedgerId)?.entries ?? [],
-					projectCwd: lifecycle.cwd,
-				}).catch((error) => reportDispatchDiagnostic(`record agent ledger dispute for ${attribution.runId}`, error));
-			return { id: result.entry.id };
+			return proposeFromSeat(seat, proposal, carried ?? undefined, lifecycle.cwd);
 		} catch (error) {
-			reportDispatchDiagnostic(`append agent ledger entry for ${attribution.runId}`, error);
-			return { refusal: "append-failed" };
+			reportDispatchDiagnostic(`admit agent ledger proposal for ${seat.run ?? seat.attempt}`, error);
+			return { refusal: "unavailable", reason: "the proposal could not be recorded" };
 		}
 	};
-	const onLedgerPropose = (body: AgentLedgerBody, flowRestrictions?: FlowRestrictionSet): Promise<LedgerAnswer> => {
-		const attribution = attempt.agentLedgerAttribution;
-		if (attribution !== null) return appendLedgerPost(attribution, body, flowRestrictions);
-		return new Promise<LedgerAnswer>((answer) => {
-			heldLedgerPosts.push({ body, ...(flowRestrictions ? { flowRestrictions } : {}), answer });
+	const onLedgerPropose = (proposal: LedgerProposal, flow?: FlowRestrictionSet): Promise<LedgerProposalAnswer> => {
+		if (attempt.ledgerSeat !== null && attempt.ledgerSeat.ingress !== null)
+			return Promise.resolve(admitLedgerPost(proposal, flow));
+		return new Promise<LedgerProposalAnswer>((answer) => {
+			heldLedgerPosts.push({ proposal, ...(flow ? { flow } : {}), answer });
 		});
 	};
 	// A model this worker loaded is this process's to release at exit, and
@@ -356,7 +340,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		modelRoute,
 		agentLedgerId,
 		heldLedgerPosts,
-		appendLedgerPost,
+		admitLedgerPost,
 		onLedgerPropose,
 		onModelLoaded,
 		onGrantRequest,

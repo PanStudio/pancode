@@ -10,9 +10,10 @@ import { readStrictLayeredSettings } from "../../src/core/settings-layers.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { createAgentsDomainModule } from "../../src/domains/agents/module.js";
 import { ConfigDomainModule, createConfigDomainModule } from "../../src/domains/config/module.js";
-import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
+import { createExtensionsDomainModule } from "../../src/domains/extensions/module.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { PluginsDomainModule } from "../../src/domains/plugins/module.js";
 import { SafetyDomainModule } from "../../src/domains/safety/module.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -28,7 +29,7 @@ test("config validates the actual mutation result before publishing or writing i
 		const loaded = await loadDomains([
 			ConfigDomainModule,
 			SafetyDomainModule,
-			ExtensionsDomainModule,
+			createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 			PluginsDomainModule,
 			createAgentsDomainModule({ loadSkills }),
 		]);
@@ -107,7 +108,7 @@ test("a boot-time hold keeps a watched settings write until the agents namespace
 			[
 				createConfigDomainModule(startup, { holdReloads: true }),
 				SafetyDomainModule,
-				ExtensionsDomainModule,
+				createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 				PluginsDomainModule,
 				createAgentsDomainModule({ loadSkills }),
 			],

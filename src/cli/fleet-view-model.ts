@@ -5,7 +5,7 @@ import { readSettings } from "../core/config.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { renderAgentLedgerBoard } from "../domains/dispatch/agent-ledger-store.js";
+import { type LedgerBoardRef, renderAgentLedgerSection } from "../domains/dispatch/agent-ledger.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
 import { type RunFeedLine, readRunFeed, runFeedPath } from "../domains/dispatch/run-feed.js";
 import { callReportedModelLabel, responseModelIdWords } from "../domains/dispatch/run-upstream.js";
@@ -357,8 +357,8 @@ function journalUnavailableReason(): string {
 }
 
 /** The shared ledger's board, only when a peer posted to it; an empty ledger says nothing about this run. */
-function agentLedgerBoardOf(ledgerId: string | null | undefined): { agentLedgerBoard?: string } {
-	const board = ledgerId === undefined || ledgerId === null ? null : renderAgentLedgerBoard(ledgerId);
+function agentLedgerBoardOf(shared: LedgerBoardRef | null | undefined): { agentLedgerBoard?: string } {
+	const board = shared === undefined || shared === null ? null : renderAgentLedgerSection(shared);
 	return board === null ? {} : { agentLedgerBoard: board };
 }
 
@@ -381,7 +381,7 @@ export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}
 					runCallsReport(runId, source)
 						.calls.filter((call) => call.disposition !== "never_sent" && call.disposition !== "incomplete")
 						.map((call) =>
-							call.target.reportedModel.fact.kind === "measured" ? String(call.target.reportedModel.fact.value) : null,
+							call.connection.reportedModel.fact.kind === "measured" ? String(call.connection.reportedModel.fact.value) : null,
 						),
 				)
 			: null;
@@ -407,7 +407,7 @@ export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}
 		evidence: evidence.text,
 		...(evidence.record === undefined ? {} : { record: evidence.record }),
 		...gateOf(evidence.record),
-		...agentLedgerBoardOf(run.projection?.ledgerId),
+		...agentLedgerBoardOf(run.projection?.board),
 		outcome: journal.terminal?.outcome ?? run.outcome ?? null,
 		outcomeDetail: journal.terminal?.detail ?? run.outcomeDetail ?? null,
 		terminal: journal.terminal !== null || run.endedAt !== null,

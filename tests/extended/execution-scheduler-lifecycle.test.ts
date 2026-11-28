@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { runPlaybookGraph } from "../../src/cli/playbook-graph.js";
 import { setPresentationTier } from "../../src/core/presentation-tier.js";
+import { foldLedger, readLedgerSource } from "../../src/domains/agentives/index.js";
 import { parsePlaybook, renderPlaybookPrompt } from "../../src/domains/agents/playbook.js";
-import { readAgentLedger } from "../../src/domains/dispatch/agent-ledger-store.js";
 import type { ExecutionPlanAgentStep } from "../../src/domains/dispatch/execution-plan.js";
 import { compileExecutionPlan, spliceExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import type { ExecutionSchedulerAdapter, ExecutionStepResult } from "../../src/domains/dispatch/execution-scheduler.js";
@@ -62,8 +62,8 @@ function fixture() {
 	const adapter: ExecutionSchedulerAdapter = {
 		preflight: (step) => ({ step, costUpperBoundUsd: 1, nodeId: "local" }),
 		reserve: () => ({ ownerId: "owner" }),
-		run: (step, _handoffs, _reservation, ledger) => {
-			ledgerId = ledger?.id;
+		run: (step, _handoffs, _reservation, place) => {
+			ledgerId = (place.ledger ?? place.seat)?.id;
 			log.push(`launch:${step.id}`);
 			const launch = deferred<Awaited<ReturnType<ExecutionSchedulerAdapter["run"]>>>();
 			launches.set(step.id, launch);
@@ -87,7 +87,9 @@ function fixture() {
 		entered,
 		canceled,
 		log,
-		ledger: () => (ledgerId === undefined ? null : readAgentLedger(ledgerId)),
+		/** The close entry of the plan's collective; undefined while it is open. */
+		ledgerClose: () =>
+			ledgerId === undefined ? undefined : foldLedger(readLedgerSource(ledgerId).entries).collectives.at(-1)?.close,
 	};
 }
 
@@ -112,7 +114,7 @@ describe("execution scheduler lifecycle", () => {
 			await f.canceled.get("a")?.promise;
 			strictEqual(f.log.includes("release"), false);
 			strictEqual(f.log.includes("release-unconsumed"), false);
-			strictEqual(f.ledger()?.closedAt, null);
+			strictEqual(f.ledgerClose(), undefined);
 			terminal.resolve(result("a"));
 			await rejection;
 			deepStrictEqual(
@@ -120,7 +122,7 @@ describe("execution scheduler lifecycle", () => {
 				["cancel:a"],
 			);
 			strictEqual(f.log.includes("launch:dependent"), false);
-			ok(f.ledger()?.closedAt);
+			ok(f.ledgerClose());
 		});
 	}
 
@@ -172,7 +174,7 @@ describe("execution scheduler lifecycle", () => {
 		strictEqual(f.log.includes("release"), false);
 		sibling.resolve(result("b", false));
 		await rejection;
-		ok(f.ledger()?.closedAt);
+		ok(f.ledgerClose());
 	});
 
 	it("preserves primary startup and cleanup errors and attempts all releases", async () => {
@@ -208,7 +210,7 @@ describe("execution scheduler lifecycle", () => {
 		strictEqual(f.log.includes("release"), false);
 		terminal.resolve(result("a"));
 		await rejection;
-		ok(f.ledger()?.closedAt);
+		ok(f.ledgerClose());
 	});
 
 	it("preserves parallel successes, receipt handoffs, boundaries and downstream work", async () => {
@@ -1008,12 +1010,16 @@ describe("execution scheduler lifecycle", () => {
 		ok(outcome.skipped.includes("story"), JSON.stringify(outcome.skipped));
 	});
 
-	it("opens a ledger only for agent steps that can run together", async () => {
-		const ledgers = async (maxWorkers: number, steps: ExecutionPlanAgentStep[]) => {
-			const seen: Array<string | undefined> = [];
+	it("gives a board only to agent steps that can run together and seats ordered ones host-side", async () => {
+		const places = async (maxWorkers: number, steps: ExecutionPlanAgentStep[]) => {
+			const seen: Array<{ board?: string; seat?: string }> = [];
 			const f = fixture();
-			f.adapter.run = async (s, _handoffs, _reservation, ledger) => {
-				seen.push(ledger?.id);
+			f.adapter.ledgerId = `session-${maxWorkers}-${steps.length}-${steps[1]?.dependencies.length ?? 0}`;
+			f.adapter.run = async (s, _handoffs, _reservation, place) => {
+				seen.push({
+					...(place.ledger === undefined ? {} : { board: place.ledger.id }),
+					...(place.seat === undefined ? {} : { seat: place.seat.id }),
+				});
 				return { assignmentId: s.id, result: Promise.resolve(result(s.id)) };
 			};
 			await executePlan(
@@ -1022,11 +1028,37 @@ describe("execution scheduler lifecycle", () => {
 			);
 			return seen;
 		};
-		const ordered = await ledgers(2, [step("a"), step("b", ["a"])]);
-		deepStrictEqual(ordered, [undefined, undefined]);
-		const serial = await ledgers(1, [step("a"), step("b")]);
-		deepStrictEqual(serial, [undefined, undefined]);
-		const parallel = await ledgers(2, [step("a"), step("b")]);
-		ok(parallel.every((id) => id !== undefined && id === parallel[0]));
+		deepStrictEqual(await places(2, [step("a"), step("b", ["a"])]), [
+			{ seat: "session-2-2-1" },
+			{ seat: "session-2-2-1" },
+		]);
+		deepStrictEqual(await places(1, [step("a"), step("b")]), [{ seat: "session-1-2-0" }, { seat: "session-1-2-0" }]);
+		deepStrictEqual(await places(2, [step("a"), step("b")]), [{ board: "session-2-2-0" }, { board: "session-2-2-0" }]);
+	});
+
+	it("seats a code step on the plan's collective and ends it with its code run", async () => {
+		const f = fixture();
+		f.adapter.ledgerId = "session-code";
+		f.adapter.run = async (s) => ({ assignmentId: s.id, result: Promise.resolve(result(s.id)) });
+		const digest = "a".repeat(64);
+		f.adapter.runCode = async (s) => ({ ...result(s.id, false), runDigest: digest, failureReason: "exit 1" });
+		await executePlan(
+			compileExecutionPlan({
+				topology: "parallel",
+				rootTask: "code seat",
+				maxWorkers: 1,
+				onFailure: "continue",
+				steps: [step("a"), { kind: "code", id: "check", commandId: "test", scope: "readonly", dependencies: ["a"] }],
+			}),
+			f.adapter,
+		);
+		const collective = foldLedger(readLedgerSource("session-code").entries).collectives.at(-1);
+		const check = collective?.tasks.find((task) => task.def.title.startsWith("check:"));
+		ok(check);
+		const attempt = collective?.attempts.find((candidate) => candidate.task === check.id);
+		strictEqual(attempt?.end?.run, "run-check");
+		strictEqual(attempt?.end?.outcome, "failed");
+		strictEqual(attempt?.end?.settlement, digest);
+		ok(collective?.close);
 	});
 });

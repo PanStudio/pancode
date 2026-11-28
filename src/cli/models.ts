@@ -5,18 +5,18 @@ import { loadDomains } from "../core/domain-loader.js";
 import { formatCount } from "../core/format-time.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
-import type { ProvidersContract, TargetStatus } from "../domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import {
 	modelCandidatesForStatus,
 	modelListNoteForStatus,
 	resolveModelCapabilities,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { printError } from "./argv.js";
 
 export interface ModelRow {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	modelId: string | null;
 	label?: string;
@@ -113,7 +113,7 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 	}
 	const entries = providers.list();
 	if (parsed.target !== undefined && !entries.some((e) => e.target.id === parsed.target)) {
-		printError(`no connection with id ${parsed.target}. ${targetCount(entries.length)} configured.`);
+		printError(`no connection with id ${parsed.target}. ${connectionCount(entries.length)} configured.`);
 		await loaded.stop();
 		return 2;
 	}
@@ -131,7 +131,7 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 	return 0;
 }
 
-function collectRows(entries: ReadonlyArray<TargetStatus>, providers: ProvidersContract): ModelRow[] {
+function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: ProvidersContract): ModelRow[] {
 	const rows: ModelRow[] = [];
 	for (const status of entries) {
 		const runtimeId = status.runtime?.id ?? status.target.runtime;
@@ -140,7 +140,7 @@ function collectRows(entries: ReadonlyArray<TargetStatus>, providers: ProvidersC
 		if (candidates.length === 0) {
 			const caps = resolveRowCapabilities(status, status.target.defaultModel ?? null, providers);
 			rows.push({
-				targetId: status.target.id,
+				connectionId: status.target.id,
 				runtimeId,
 				modelId: null,
 				source: status.discoveredModelsSource ?? "none",
@@ -154,7 +154,7 @@ function collectRows(entries: ReadonlyArray<TargetStatus>, providers: ProvidersC
 			const caps = resolveRowCapabilities(status, modelId, providers);
 			const thinkingLevels = routeThinkingLevels(status, modelId, providers);
 			rows.push({
-				targetId: status.target.id,
+				connectionId: status.target.id,
 				runtimeId,
 				modelId,
 				...(candidate.label ? { label: candidate.label } : {}),
@@ -170,7 +170,7 @@ function collectRows(entries: ReadonlyArray<TargetStatus>, providers: ProvidersC
 	return rows;
 }
 
-function resolveRowCapabilities(status: TargetStatus, modelId: string | null, providers: ProvidersContract) {
+function resolveRowCapabilities(status: ConnectionStatus, modelId: string | null, providers: ProvidersContract) {
 	return resolveModelCapabilities(status, modelId, providers.knowledgeBase, {
 		detectedReasoning: modelId ? providers.getDetectedReasoning(status.target.id, modelId) : null,
 	});
@@ -181,12 +181,12 @@ function resolveRowCapabilities(status: TargetStatus, modelId: string | null, pr
  * dispatch can drive resolves for dispatch.
  */
 function routeThinkingLevels(
-	status: TargetStatus,
+	status: ConnectionStatus,
 	modelId: string,
 	providers: ProvidersContract,
 ): string[] | undefined {
 	for (const use of ["orchestrator", "dispatch"] as const) {
-		const resolved = resolveRuntimeTarget(providers, { targetId: status.target.id, wireModelId: modelId, use });
+		const resolved = resolveRuntimeConnection(providers, { targetId: status.target.id, wireModelId: modelId, use });
 		if (resolved.ok) return [...resolved.target.modelRuntime.thinking.supportedLevels];
 	}
 	return undefined;
@@ -229,15 +229,15 @@ function emptyModelsMessage(
 		return "no connections configured; run `pancode configure` to add one.";
 	}
 	if (args.target !== undefined && matchedTargets === 0) {
-		return `no connection with id ${args.target}. ${targetCount(configuredTargets)} configured.`;
+		return `no connection with id ${args.target}. ${connectionCount(configuredTargets)} configured.`;
 	}
 	if (args.search !== undefined) {
-		return `no models matched "${args.search}" across ${targetCount(matchedTargets)}.`;
+		return `no models matched "${args.search}" across ${connectionCount(matchedTargets)}.`;
 	}
-	return `no models found across ${targetCount(matchedTargets)}.`;
+	return `no models found across ${connectionCount(matchedTargets)}.`;
 }
 
-function targetCount(n: number): string {
+function connectionCount(n: number): string {
 	return `${n} connection${n === 1 ? "" : "s"}`;
 }
 
@@ -267,7 +267,7 @@ function modelTableLines(rows: ReadonlyArray<ModelRow>): string[] {
 			]
 		: ["connection", "runtime", "model", ...(includeLabel ? ["label"] : []), "source", "caps", "ctx", "max", "thinking"];
 	const cells = rows.map((row) => {
-		const base = [row.targetId, row.runtimeId, truncateModelId(row.modelId ?? "(no models)")];
+		const base = [row.connectionId, row.runtimeId, truncateModelId(row.modelId ?? "(no models)")];
 		if (includeLabel) base.push(row.label ?? "-");
 		base.push(row.source);
 		if (includeState) base.push(row.state ?? "-");
@@ -286,8 +286,8 @@ function modelTableLines(rows: ReadonlyArray<ModelRow>): string[] {
 			.join(COLUMN_GAP)
 			.trimEnd();
 	const notes = new Map<string, string>();
-	for (const row of rows) if (row.note && !notes.has(row.targetId)) notes.set(row.targetId, row.note);
-	const noteLines = [...notes].map(([targetId, note]) => `${targetId}: ${note}`);
+	for (const row of rows) if (row.note && !notes.has(row.connectionId)) notes.set(row.connectionId, row.note);
+	const noteLines = [...notes].map(([connectionId, note]) => `${connectionId}: ${note}`);
 	return [formatLine(headers), ...cells.map(formatLine), ...(noteLines.length > 0 ? ["", ...noteLines] : [])];
 }
 
@@ -303,7 +303,7 @@ function matchesSearch(row: ModelRow, search: string | undefined): boolean {
 	if (!search) return true;
 	const needle = search.toLowerCase();
 	return (
-		row.targetId.toLowerCase().includes(needle) ||
+		row.connectionId.toLowerCase().includes(needle) ||
 		row.runtimeId.toLowerCase().includes(needle) ||
 		(row.modelId ?? "").toLowerCase().includes(needle) ||
 		(row.state ?? "").toLowerCase().includes(needle)

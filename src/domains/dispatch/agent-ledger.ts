@@ -1,32 +1,47 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Agent ledger reducers: conflict detection, corroboration, disputes, and the
- * bounded plain-text render.
+ * What dispatch adds to the agent ledger's board: the run records' side of it. Assignments and sealed findings come
+ * from runs, never from posts, and render above the posts the kernel board shows (`renderLedgerBoard`).
  *
- * Pure functions, no I/O. The agent ledger is the coordination surface
- * concurrent dispatch workers share; this module decides what the board means,
- * and src/domains/dispatch/agent-ledger-store.ts decides what it stores.
- *
- * The render never emits a count, a score, or a consensus line. A single-author
- * finding is the one a merged summary drops, and it is exactly the one a
- * hidden-profile task turns on, so an uncorroborated finding is labeled and
- * left standing on its own rather than folded into a majority view.
+ * The render never emits a count, a score, or a consensus line. A single-author finding is the one a merged summary
+ * drops, and it is exactly the one a hidden-profile task turns on, so an uncorroborated finding is labeled and left
+ * standing on its own rather than folded into a majority view.
  */
 
-import { isAbsolute, relative } from "node:path";
-import { relativePathEscapes } from "../../core/path-containment.js";
-import type { AgentLedgerBody, AgentLedgerEntry } from "../../lib/worker-wire/protocol.js";
+import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
+import type { BoardEntry, BoardOptions, LedgerReader, LedgerSeatRef } from "../agentives/index.js";
+import {
+	answeredKey,
+	boardContributions,
+	LEDGER_BOARD_MAX_CHARS,
+	readLedgerSource,
+	renderLedgerBoard,
+	visibleEntries,
+} from "../agentives/index.js";
 import type { SettledRunRecord } from "../telemetry/index.js";
 import type { RunEnvelope, RunLedgerProjection, RunOutcome, RunStatus } from "./types.js";
 
 /**
- * Ceiling on a rendered board wherever one is handed to a model: a worker's
- * spawn-time prompt and the board the main model reads back off a settled
- * dispatch. Oldest entries drop whole, so a worker that never calls the tool
- * still starts knowing what its peers staked.
+ * Main reads every entry of a dispatch's collective, restricted ones included; the caller carries their sets into
+ * main's flow state (`agentLedgerFlows`).
  */
-export const AGENT_LEDGER_PROMPT_MAX_CHARS = 4000;
+const MAIN_READER: LedgerReader = { role: "coord", flowAdmits: () => true };
+
+export type LedgerBoardRef = NonNullable<RunLedgerProjection["board"]>;
+
+/** Whether the run sat on this collective's board. */
+export function runOnBoard(run: RunEnvelope, board: LedgerBoardRef): boolean {
+	return run.projection?.board?.ledger === board.ledger && run.projection.board.collective === board.collective;
+}
+
+function boardEntries(board: LedgerBoardRef) {
+	const source = readLedgerSource(board.ledger);
+	return {
+		source,
+		entries: visibleEntries(source, MAIN_READER).filter((entry) => entry.collective === board.collective),
+	};
+}
 
 export interface LedgerAssignment {
 	runId: string;
@@ -111,121 +126,7 @@ export function projectReceiptFindings(
 	});
 }
 
-/** Corroboration vocabulary, matching src/domains/agents/builtins/scout.md. */
-export type CorroborationState = "corroborated" | "uncorroborated" | "ungrounded lead";
-
-function normalizeScopePrefix(value: string): string {
-	return value.trim().replace(/\/+$/u, "");
-}
-
-/** True when two path prefixes overlap in either direction. */
-function prefixesOverlap(left: string, right: string): boolean {
-	const a = normalizeScopePrefix(left);
-	const b = normalizeScopePrefix(right);
-	if (a.length === 0 || b.length === 0) return false;
-	if (a === b) return true;
-	return a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
-}
-
-/**
- * Entry ids of live peer claims whose scope overlaps this claim's. Advisory and
- * visible; it blocks nothing. The scheduler's per-wave write-boundary refusal
- * is what actually stops two writers from touching one path.
- *
- * Claims from the same run never conflict: one run staking two overlapping
- * scopes is refining its own work, not colliding with a peer.
- */
-export function claimConflicts(
-	body: AgentLedgerBody,
-	live: ReadonlyArray<AgentLedgerEntry>,
-	runId?: string,
-): ReadonlyArray<string> {
-	if (body.kind !== "claim") return [];
-	const conflicts: string[] = [];
-	for (const entry of live) {
-		if (entry.body.kind !== "claim") continue;
-		if (runId !== undefined && entry.runId === runId) continue;
-		const overlaps = entry.body.scope.some((peerScope) =>
-			body.scope.some((newScope) => prefixesOverlap(newScope, peerScope)),
-		);
-		if (overlaps) conflicts.push(entry.id);
-	}
-	return conflicts;
-}
-
-export interface CorroborationReport {
-	/** Corroboration state per entry id, for findings only. */
-	byEntryId: ReadonlyMap<string, CorroborationState>;
-	/** Distinct run ids that cited each corroborated path, in first-seen order. */
-	byPath: ReadonlyMap<string, ReadonlyArray<string>>;
-}
-
-/**
- * Workspace-relative form of a cited path, so two runs naming one file agree.
- * `./src/a.ts`, `src//a.ts`, and the absolute path under the orchestrator's
- * workspace all key as `src/a.ts`. A path outside the workspace keeps the form
- * its author cited, which is the only form anything else can resolve.
- *
- * The orchestrator cwd is the workspace root; it is read here and nowhere else
- * in this module.
- */
-function citedPathKey(path: string): string {
-	const trimmed = path.trim();
-	if (trimmed.length === 0) return trimmed;
-	const absolute = isAbsolute(trimmed);
-	const candidate = absolute ? relative(process.cwd(), trimmed) : trimmed;
-	if (absolute && (candidate.length === 0 || relativePathEscapes(candidate))) return trimmed;
-	const normalized = candidate
-		.split("/")
-		.filter((segment) => segment.length > 0 && segment !== ".")
-		.join("/");
-	return normalized.length === 0 ? trimmed : normalized;
-}
-
-/**
- * Group findings by cited path. A path cited by two or more distinct runs is
- * corroborated; a path cited by one is uncorroborated; a finding that carries
- * no citation is an ungrounded lead.
- */
-function corroboration(entries: ReadonlyArray<AgentLedgerEntry>): CorroborationReport {
-	const runsByPath = new Map<string, string[]>();
-	for (const entry of entries) {
-		if (entry.body.kind !== "finding") continue;
-		const path = entry.body.path === undefined ? undefined : citedPathKey(entry.body.path);
-		if (path === undefined) continue;
-		const runs = runsByPath.get(path) ?? [];
-		if (!runs.includes(entry.runId)) runs.push(entry.runId);
-		runsByPath.set(path, runs);
-	}
-	const byEntryId = new Map<string, CorroborationState>();
-	for (const entry of entries) {
-		if (entry.body.kind !== "finding") continue;
-		const path = entry.body.path;
-		if (path === undefined) {
-			byEntryId.set(entry.id, "ungrounded lead");
-			continue;
-		}
-		const runs = runsByPath.get(citedPathKey(path)) ?? [];
-		byEntryId.set(entry.id, runs.length >= 2 ? "corroborated" : "uncorroborated");
-	}
-	return { byEntryId, byPath: runsByPath };
-}
-
-/** Entry ids targeted by a review that did not pass. */
-function disputes(entries: ReadonlyArray<AgentLedgerEntry>): ReadonlySet<string> {
-	const disputed = new Set<string>();
-	for (const entry of entries) {
-		if (entry.body.kind === "review" && !entry.body.passed) disputed.add(entry.body.target);
-	}
-	return disputed;
-}
-
-export interface RenderAgentLedgerOptions {
-	/**
-	 * Character ceiling for the rendered board. Oldest entries are dropped whole
-	 * so no entry is ever shown with a truncated body.
-	 */
-	maxChars?: number;
+export interface LedgerBoardProjection {
 	assignments?: ReadonlyArray<LedgerAssignment>;
 	receiptFindings?: ReadonlyArray<LedgerReceiptFindings>;
 	/**
@@ -235,61 +136,17 @@ export interface RenderAgentLedgerOptions {
 	answered?: ReadonlyArray<LedgerReceiptFindings>;
 }
 
-function authorKey(entry: AgentLedgerEntry): string {
-	return `${entry.agentId}\0${entry.runId}`;
+function assignmentLine(item: LedgerAssignment): string {
+	const scope =
+		item.scopeSource === "none"
+			? "scope undeclared"
+			: `reads ${item.readRoots.map(oneLine).join(", ") || "workspace"}; writes ${item.writeRoots.map(oneLine).join(", ") || "none"}`;
+	const task = Array.from(oneLine(item.task)).slice(0, 160).join("");
+	return `${oneLine(item.agentId)} (run ${oneLine(item.runId)}) ${item.outcome ?? item.status}: "${task}"; ${scope}; tool calls ${item.toolCalls ?? "?"}; grounding ${item.grounding ?? "n/a"}`;
 }
 
-function renderBody(entry: AgentLedgerEntry, state: CorroborationState | undefined, disputed: boolean): string {
-	const marks: string[] = [];
-	if (state !== undefined) marks.push(state);
-	if (disputed) marks.push("disputed");
-	const suffix = marks.length > 0 ? ` [${marks.join(", ")}]` : "";
-	const body = entry.body;
-	if (body.kind === "message")
-		return `${entry.id} ${entry.source === "receipt" ? "final report" : "message"} to ${oneLine(body.to)}${body.replyTo ? ` reply to ${body.replyTo}` : ""}: ${oneLine(body.text)}`;
-	if (body.kind === "claim") {
-		const conflicts =
-			entry.conflictsWith !== undefined && entry.conflictsWith.length > 0
-				? ` (overlaps ${entry.conflictsWith.join(", ")})`
-				: "";
-		return `${entry.id} claim ${body.scope.join(" ")}${conflicts}: ${body.intent}${suffix}`;
-	}
-	if (body.kind === "finding") {
-		const citation = body.path === undefined ? "" : ` ${body.path}${body.line === undefined ? "" : `:${body.line}`}`;
-		return `${entry.id} finding${citation}: ${body.claim}${suffix}`;
-	}
-	return `${entry.id} review ${body.target} ${body.passed ? "passed" : "failed"}: ${body.evidence}${suffix}`;
-}
-
-/**
- * Bounded plain text, grouped by author. Every entry shows its id so a peer can
- * target it with a review, every finding shows its corroboration state, and a
- * disputed entry is marked where it stands.
- */
-export function renderAgentLedger(
-	entries: ReadonlyArray<AgentLedgerEntry>,
-	opts: RenderAgentLedgerOptions = {},
-): string {
-	const maxChars = opts.maxChars;
-	const answeredKey = (runId: string, claim: string) => `${runId}\0${oneLine(claim)}`;
-	const answered = new Set(
-		(opts.answered ?? []).flatMap((item) => [
-			...item.findings.map((finding) => answeredKey(item.runId, finding.claim)),
-			...item.ungrounded.map((claim) => answeredKey(item.runId, claim)),
-		]),
-	);
-	let visible = [...entries]
-		.filter((entry) => entry.body.kind !== "finding" || !answered.has(answeredKey(entry.runId, entry.body.claim)))
-		.sort((left, right) => left.sequence - right.sequence);
-	const assignments = (opts.assignments ?? []).map((item) => {
-		const scope =
-			item.scopeSource === "none"
-				? "scope undeclared"
-				: `reads ${item.readRoots.map(oneLine).join(", ") || "workspace"}; writes ${item.writeRoots.map(oneLine).join(", ") || "none"}`;
-		const task = Array.from(oneLine(item.task)).slice(0, 160).join("");
-		return `${oneLine(item.agentId)} (run ${oneLine(item.runId)}) ${item.outcome ?? item.status}: "${task}"; ${scope}; tool calls ${item.toolCalls ?? "?"}; grounding ${item.grounding ?? "n/a"}`;
-	});
-	const findings = (opts.receiptFindings ?? []).flatMap((item) => [
+function findingLines(item: LedgerReceiptFindings): string[] {
+	return [
 		...item.findings.map(
 			(finding) =>
 				`${oneLine(item.agentId)} run ${oneLine(item.runId)}: ${oneLine(finding.claim)}${finding.path ? ` (${oneLine(finding.path)}${finding.line === undefined ? "" : `:${finding.line}`})` : " [ungrounded lead]"}`,
@@ -297,42 +154,61 @@ export function renderAgentLedger(
 		...item.ungrounded.map(
 			(claim) => `${oneLine(item.agentId)} run ${oneLine(item.runId)}: ${oneLine(claim)} [ungrounded lead]`,
 		),
-	]);
-	for (;;) {
-		const text = [
-			...(assignments.length > 0 ? ["Assignments:", ...assignments] : []),
-			...(findings.length > 0 ? ["Findings (from run record):", ...findings] : []),
-			...(visible.length > 0
-				? [renderAll(visible)]
-				: assignments.length === 0 && findings.length === 0
-					? ["No peer contributions yet."]
-					: []),
-		].join("\n");
-		if (maxChars === undefined || text.length <= maxChars) return text;
-		if (visible.length > 0) visible = visible.slice(1);
-		else if (findings.length > 0) findings.pop();
-		else return text; // S8: known assignments survive even when they alone exceed the budget.
-	}
+	];
 }
 
-function renderAll(entries: ReadonlyArray<AgentLedgerEntry>): string {
-	const states = corroboration(entries).byEntryId;
-	const disputed = disputes(entries);
-	const groups = new Map<string, AgentLedgerEntry[]>();
-	for (const entry of entries) {
-		const key = authorKey(entry);
-		const group = groups.get(key) ?? [];
-		group.push(entry);
-		groups.set(key, group);
-	}
-	const lines: string[] = [];
-	for (const group of groups.values()) {
-		const head = group[0];
-		if (head === undefined) continue;
-		lines.push(`${head.agentId} (run ${head.runId}, node ${head.nodeId}):`);
-		for (const entry of group) {
-			lines.push(`  ${renderBody(entry, states.get(entry.id), disputed.has(entry.id))}`);
-		}
-	}
-	return lines.join("\n");
+function boardOptions(projection: LedgerBoardProjection, maxChars = LEDGER_BOARD_MAX_CHARS): BoardOptions {
+	const answered = new Set(
+		(projection.answered ?? []).flatMap((item) => [
+			...item.findings.map((finding) => answeredKey(item.runId, finding.claim)),
+			...item.ungrounded.map((claim) => answeredKey(item.runId, claim)),
+		]),
+	);
+	return {
+		maxChars,
+		assignments: (projection.assignments ?? []).map(assignmentLine),
+		runFindings: (projection.receiptFindings ?? []).flatMap(findingLines),
+		answered,
+	};
+}
+
+/** The board text for entries a caller already read, with dispatch's own projections folded in. */
+export function renderAgentLedger(
+	entries: ReadonlyArray<BoardEntry>,
+	projection: LedgerBoardProjection & { maxChars?: number } = {},
+): string {
+	return renderLedgerBoard(entries, boardOptions(projection, projection.maxChars));
+}
+
+/**
+ * The board as one bounded section for a result the main model reads, headed by its size and watermark. Null when
+ * there is nothing on it, so a result with nothing to add is byte-identical to one that never had a ledger. A closed
+ * collective keeps its entries, so a late read still renders.
+ */
+export function renderAgentLedgerSection(board: LedgerBoardRef, projection: LedgerBoardProjection = {}): string | null {
+	const { source, entries } = boardEntries(board);
+	const count = boardContributions(entries);
+	if (count === 0 && (projection.assignments?.length ?? 0) === 0 && (projection.receiptFindings?.length ?? 0) === 0)
+		return null;
+	const head = `agent ledger (${count} ${count === 1 ? "entry" : "entries"}, sequence ${source.entries.at(-1)?.seq ?? 0})`;
+	return `${head}\n${renderLedgerBoard(entries, boardOptions(projection))}`;
+}
+
+/** The flow sets the entries main reads cite, for the caller to carry into main's own flow state. */
+export function agentLedgerFlows(board: LedgerBoardRef): FlowRestrictionSet[] {
+	const { source, entries } = boardEntries(board);
+	return entries.flatMap((entry) => {
+		const set = entry.flow === undefined ? undefined : source.flows.get(entry.flow);
+		return set === undefined ? [] : [set];
+	});
+}
+
+/**
+ * The board a worker starts from, before its seat exists: what any member of the collective sees, restricted entries
+ * left out (the prompt carries no flow state). `m0` is never a seat, so slot-addressed entries stay hidden.
+ */
+export function renderPeerBoard(ref: LedgerSeatRef, assignments: ReadonlyArray<LedgerAssignment>): string {
+	const newcomer: LedgerReader = { role: "member", collective: ref.collective, member: "m0" };
+	const entries = visibleEntries(readLedgerSource(ref.id), newcomer);
+	return renderLedgerBoard(entries, boardOptions({ assignments }));
 }

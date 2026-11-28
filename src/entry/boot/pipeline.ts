@@ -824,7 +824,7 @@ async function runBootRuntime(
 			await termination.shutdown(2);
 			return { kind: "exit", result: { exitCode: 2, bootTimeMs: timer.snapshot().totalMs } };
 		}
-		providers.auth.setRuntimeOverrideForTarget(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
 	}
 
 	const turnHooks = registerBootTurnHooks({

@@ -12,7 +12,7 @@ import type {
 	RunOutcomeCode,
 	ToolActivitySummary,
 } from "../../domains/dispatch/types.js";
-import type { TargetStatus } from "../../domains/providers/contract.js";
+import type { ConnectionStatus } from "../../domains/providers/contract.js";
 import type { PancodeSettings } from "../config.js";
 import type { ContextOperation } from "../context-operation.js";
 import type { TurnContinuationCause } from "../job-types.js";
@@ -102,7 +102,7 @@ export type DeclaredRuntimeNotice = RuntimeNoticePayload & { readonly [declaredR
  */
 export interface MemoryStepCompletedPayload {
 	endpointKey: string;
-	targetId: string;
+	connectionId: string;
 }
 
 /**
@@ -482,6 +482,16 @@ export interface DomainFailedPayload {
 	error: unknown;
 }
 
+/**
+ * Wake-only signal emitted by the host agent-ledger writer whenever an entry is appended (agentives spec §8).
+ * Carries no entry body, directive text, grant arguments, or restriction details; readers pull their own
+ * scoped snapshot or deltas through `src/session-control/collectives-view.ts`.
+ */
+export interface LedgerAppendedPayload {
+	ledger: string;
+	seq: number;
+}
+
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
@@ -630,7 +640,7 @@ export interface PermissionResolvedPayload {
 /** Published on `provider.health_changed` after every target probe/disconnect. */
 export interface ProviderHealthPayload {
 	id: string;
-	status: TargetStatus;
+	status: ConnectionStatus;
 }
 
 // ---------------------------------------------------------------------------

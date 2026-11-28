@@ -276,7 +276,7 @@ test("an OAuth rejection refreshes the sent token once, then retries or ends wit
 			} as unknown as AgentRuntime;
 			const recovery = createTurnRecovery({
 				auth: {
-					resolveForTarget: async (_target: unknown, _runtime: unknown, options?: { rejectedApiKey?: string }) => {
+					resolveForConnection: async (_target: unknown, _runtime: unknown, options?: { rejectedApiKey?: string }) => {
 						rejectedKeys.push(options?.rejectedApiKey);
 						return refreshed
 							? { providerId: "openai-codex", available: true, source: "stored-oauth", apiKey: "fresh" }

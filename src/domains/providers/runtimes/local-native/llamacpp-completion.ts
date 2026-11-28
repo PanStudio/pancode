@@ -5,10 +5,10 @@ import type { Api, Model } from "../../../../engine/types.js";
 
 import { probeHttp } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { CompleteOptions, CompletionChunk, InfillOptions } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { synthLocalModel, targetRootUrl, withV1 } from "../common/local-synth.js";
 import {
 	detectModelMismatch,
@@ -31,7 +31,7 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: 4096,
 };
 
-function targetUrl(target: TargetDescriptor): string | null {
+function targetUrl(target: ConnectionDescriptor): string | null {
 	return targetRootUrl(target);
 }
 
@@ -154,7 +154,7 @@ const llamacppCompletionRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	defaultCapabilities,
 	hidden: true,
-	async probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		const base = targetUrl(target);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
@@ -178,12 +178,12 @@ const llamacppCompletionRuntime: RuntimeDescriptor = {
 		if (status.cacheAdvisories && status.cacheAdvisories.length > 0) enriched.cacheAdvisories = status.cacheAdvisories;
 		return enriched;
 	},
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const base = targetUrl(target);
 		if (!base) return [];
 		return probeOpenAIModels(base, ctx);
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
 			target,
 			wireModelId,
@@ -194,13 +194,13 @@ const llamacppCompletionRuntime: RuntimeDescriptor = {
 			baseUrlForTarget: withV1,
 		});
 	},
-	async *complete(target: TargetDescriptor, opts: CompleteOptions): AsyncIterable<CompletionChunk> {
+	async *complete(target: ConnectionDescriptor, opts: CompleteOptions): AsyncIterable<CompletionChunk> {
 		const base = targetUrl(target);
 		if (!base) throw new Error("connection has no url");
 		const body = await postStream(`${base}/completion`, buildCompleteBody(opts), opts.signal);
 		for await (const chunk of streamSse(body)) yield chunk;
 	},
-	async *infill(target: TargetDescriptor, opts: InfillOptions): AsyncIterable<CompletionChunk> {
+	async *infill(target: ConnectionDescriptor, opts: InfillOptions): AsyncIterable<CompletionChunk> {
 		const base = targetUrl(target);
 		if (!base) throw new Error("connection has no url");
 		const body = await postStream(`${base}/infill`, buildInfillBody(opts), opts.signal);

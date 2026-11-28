@@ -22,8 +22,8 @@ import {
 	modelStreamUsage,
 } from "../providers/endpoint-capacity.js";
 import type { LlmRequestAdmission, OneShotPort } from "../providers/one-shot.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../providers/types/target-descriptor.js";
 import { ENGINE_KINDS } from "./engine-kinds.js";
 import type { EngineHost } from "./engines/shared.js";
 import type { DecisionFlowCheck, RunnerRoute } from "./runner.js";
@@ -41,7 +41,7 @@ import type {
 
 export interface SystemOneDeps {
 	settings: () => Readonly<PancodeSettings>;
-	providers: Pick<ProvidersContract, "getTarget" | "getRuntime"> & Partial<Pick<ProvidersContract, "auth">>;
+	providers: Pick<ProvidersContract, "getConnection" | "getRuntime"> & Partial<Pick<ProvidersContract, "auth">>;
 	credentialsPresent: () => ReadonlySet<string>;
 	oneShot?: OneShotPort;
 	admitLlmRequest?: LlmRequestAdmission;
@@ -56,7 +56,7 @@ export type SystemOneInstance = SystemOne;
 interface Usable {
 	readonly name: string;
 	readonly cfg: PancodeSettings["systemOne"]["engines"][string];
-	readonly target: TargetDescriptor;
+	readonly target: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 }
 
@@ -64,7 +64,7 @@ const CREDENTIAL_CHECK_MS = 5_000;
 
 /** Whether an optional ask would wait behind work already on this endpoint. It counts as background memory counts. */
 function slotsFullOn(providers: SystemOneDeps["providers"], destination: EngineDestination): boolean {
-	const target = providers.getTarget(destination.targetId);
+	const target = providers.getConnection(destination.targetId);
 	if (target === null) return false;
 	const endpointKey = modelEndpointKey(target, destination.wireModelId);
 	if (endpointKey === null) return false;
@@ -116,7 +116,7 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 		const cfg = resolved.engine;
 		const effective = effectiveSystemOne(settings, [name]);
 		const target =
-			deps.providers.getTarget(cfg.connection) ?? effective.connections.find((entry) => entry.id === cfg.connection);
+			deps.providers.getConnection(cfg.connection) ?? effective.connections.find((entry) => entry.id === cfg.connection);
 		if (!target) return { problem: `connection '${cfg.connection}' is not configured`, cfg };
 		const runtime = deps.providers.getRuntime(target.runtime);
 		if (!runtime) return { problem: `runtime '${target.runtime}' is not registered`, cfg };

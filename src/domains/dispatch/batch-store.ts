@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { atomicWrite } from "../../engine/session.js";
-import { closeAgentLedger } from "./agent-ledger-store.js";
+import type { LedgerBoardRef } from "./agent-ledger.js";
 
 /** Bounded ring: newest first, oldest dropped past this count. */
 const MAX_BATCH_RECORDS = 200;
@@ -58,11 +58,11 @@ export interface DetachedBatchRecord {
 	 */
 	ownerToldAt?: string;
 	/**
-	 * The agent ledger these concurrent runs coordinated on, when the batch had
-	 * more than one. It is recorded here because collection can happen in a
-	 * later process, which has no other way to learn which ledger to close.
+	 * The collective these concurrent runs coordinated on, when the batch had
+	 * more than one. Collection can happen in a later process, which reads the
+	 * board from here; the collective itself closes when its runs settle.
 	 */
-	ledgerId?: string;
+	board?: LedgerBoardRef;
 }
 
 interface DetachedBatchStoreFile {
@@ -96,7 +96,7 @@ export interface RegisterDetachedBatchInput {
 	runs: ReadonlyArray<DetachedBatchRun>;
 	sessionId: string | null;
 	cwd?: string;
-	ledgerId?: string;
+	board?: LedgerBoardRef;
 }
 
 export async function registerDetachedBatch(input: RegisterDetachedBatchInput): Promise<DetachedBatchRecord> {
@@ -111,7 +111,7 @@ export async function registerDetachedBatch(input: RegisterDetachedBatchInput): 
 		...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
 		createdAt: new Date().toISOString(),
 		collectedAt: null,
-		...(input.ledgerId !== undefined ? { ledgerId: input.ledgerId } : {}),
+		...(input.board !== undefined ? { board: input.board } : {}),
 	};
 	await withStateFileLock(storePath(), () => {
 		const existing = readStore().filter((entry) => entry.id !== record.id);
@@ -140,11 +140,6 @@ export async function markDetachedBatchCollected(
 	collectorSessionId?: string | null,
 ): Promise<DetachedBatchRecord | null> {
 	let updated: DetachedBatchRecord | null = null;
-	// The agent ledger closes on the first collection, which is where a detached
-	// batch's peers stop being concurrent. Only the collection that actually
-	// moves collectedAt closes it, so a repeated collect neither restamps the
-	// close time nor closes a board some other batch owns.
-	let ledgerToClose: string | null = null;
 	await withStateFileLock(storePath(), () => {
 		const batches = readStore();
 		const index = batches.findIndex((batch) => batch.id === batchId);
@@ -170,11 +165,9 @@ export async function markDetachedBatchCollected(
 		} else {
 			updated = current;
 		}
-		if (firstCollection && current.ledgerId !== undefined) ledgerToClose = current.ledgerId;
 		batches[index] = updated;
 		writeStore(batches);
 	});
-	if (ledgerToClose !== null) await closeAgentLedger(ledgerToClose);
 	return updated;
 }
 

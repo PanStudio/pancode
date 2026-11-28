@@ -9,7 +9,7 @@ import {
 	EMPTY_CAPABILITIES,
 	type ProvidersContract,
 	type RuntimeDescriptor,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 	runtimeResolutionWarnings,
 } from "../../src/domains/providers/index.js";
 import lmstudio from "../../src/domains/providers/runtimes/local-native/lmstudio.js";
@@ -56,7 +56,7 @@ function providersFor(runtimeId: "lmstudio" | "llamacpp"): ProvidersContract {
 
 describe("contracts/chat-template kwargs the runtime cannot carry", () => {
 	it("warns once on LM Studio, naming the keys and the family's own marker", () => {
-		const resolved = resolveRuntimeTarget(providersFor("lmstudio"), {
+		const resolved = resolveRuntimeConnection(providersFor("lmstudio"), {
 			targetId: "fleet",
 			wireModelId: "nvidia-nemotron-3.5-lightning-30b-a3b",
 			requestedThinkingLevel: "off",
@@ -79,7 +79,7 @@ describe("contracts/chat-template kwargs the runtime cannot carry", () => {
 	});
 
 	it("says nothing on llama.cpp, which carries the kwargs", () => {
-		const resolved = resolveRuntimeTarget(providersFor("llamacpp"), {
+		const resolved = resolveRuntimeConnection(providersFor("llamacpp"), {
 			targetId: "fleet",
 			wireModelId: "nvidia-nemotron-3.5-lightning-30b-a3b",
 			requestedThinkingLevel: "off",
@@ -104,7 +104,7 @@ describe("template-option advisory presentation", () => {
 			getRuntime: () => lmstudio,
 			list: () => base.list().map((status) => ({ ...status, runtime: lmstudio })),
 		};
-		const target = providers.getTarget("fleet");
+		const target = providers.getConnection("fleet");
 		ok(target);
 		target.url = fixture.url;
 		const settings = structuredClone(DEFAULT_SETTINGS);

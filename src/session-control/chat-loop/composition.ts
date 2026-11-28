@@ -3,7 +3,7 @@
 import { stripPlanCloseOptions } from "../../core/plan-request.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
-import { acceptsImageInput, runtimeTargetSnapshot } from "../../domains/providers/index.js";
+import { acceptsImageInput, runtimeConnectionSnapshot } from "../../domains/providers/index.js";
 import { countImageBlocks } from "../../engine/image-context.js";
 import type { AgentEvent, AgentMessage, EngineModel } from "../../engine/types.js";
 import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
@@ -272,7 +272,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				staticCompositionHash: promptHash,
 				promptSignature: promptHash,
 				toolSignature: toolSignatureFromState(runtime.agent.state.tools),
-				runtimeResolution: runtimeTargetSnapshot(runtime.runtimeResolution),
+				runtimeResolution: runtimeConnectionSnapshot(runtime.runtimeResolution),
 			});
 		}
 		return { from, to: movedRoute(runtime) };

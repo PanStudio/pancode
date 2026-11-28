@@ -5,7 +5,7 @@ import { resolve as resolvePath } from "node:path";
 import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderFactField, renderPricingSum } from "../core/telemetry/render.js";
-import { readAgentLedger } from "../domains/dispatch/agent-ledger-store.js";
+import { agentLedgerFlows } from "../domains/dispatch/agent-ledger.js";
 import { assignmentNotRetried } from "../domains/dispatch/assignment.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { WithheldCapability } from "../domains/dispatch/envelope.js";
@@ -601,8 +601,8 @@ export function dispatchDetails(
 		...(board === null
 			? []
 			: runs.flatMap((run) => {
-					const id = deps.dispatch.getRun(run.receipt.runId)?.projection?.ledgerId;
-					return id ? (readAgentLedger(id)?.entries ?? []).map((entry) => entry.flowRestrictions) : [];
+					const shared = deps.dispatch.getRun(run.receipt.runId)?.projection?.board;
+					return shared ? agentLedgerFlows(shared) : [];
 				})),
 	);
 	let transition: ReturnType<typeof scoutTransitionDetail> = null;

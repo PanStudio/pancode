@@ -13,7 +13,7 @@ import { writeSettledRun } from "../harness/settled-run.js";
 function run(
 	id: string,
 	costUsd: number,
-	pricedBy: "target-rates" | "catalog" | "none",
+	pricedBy: "connection-rates" | "catalog" | "none",
 	calls: number,
 	external = false,
 ) {
@@ -55,7 +55,7 @@ test("the coordinator receives the landing fact for automatic and operator merge
 			frameType: null,
 			usage: undefined,
 		}).result;
-		const output = formatDispatchOutput("parallel", [{ ...run("run-merged", 0, "target-rates", 1), receipt }], 16384);
+		const output = formatDispatchOutput("parallel", [{ ...run("run-merged", 0, "connection-rates", 1), receipt }], 16384);
 		match(output, /merged abc1234 onto main/);
 	}
 });
@@ -78,7 +78,7 @@ test("a worker merge raises one info transcript notice only when a commit landed
 });
 
 test("dispatch batch shows sealed tool calls and provenance-aware cost without inventing external tool counts", () => {
-	const first = run("run-a", 0.1, "target-rates", 3);
+	const first = run("run-a", 0.1, "connection-rates", 3);
 	const second = run("run-b", 0.2, "catalog", 4);
 	const opaque = run("run-c", 0, "none", 0, true);
 	const runs = [first, second, opaque];
@@ -129,7 +129,8 @@ test("parallel dispatch returns scheduler assignments on a board with no worker 
 							...(index === 1 ? { lineage } : {}),
 							projection: {
 								version: 1 as const,
-								ledgerId: request.ledger?.id ?? null,
+								board:
+									request.ledger === undefined ? null : { ledger: request.ledger.id, collective: request.ledger.collective },
 								readRoots: [],
 								writeRoots: [],
 								scopeSource: "none" as const,
@@ -218,7 +219,11 @@ test("a worker route warning reaches the dispatching model once, ahead of the ru
 		frameType: null,
 		usage: undefined,
 	}).result;
-	const output = formatDispatchOutput("parallel", [{ ...run("run-thinking", 0, "target-rates", 1), receipt }], 16384);
+	const output = formatDispatchOutput(
+		"parallel",
+		[{ ...run("run-thinking", 0, "connection-rates", 1), receipt }],
+		16384,
+	);
 	const lines = output.split("\n");
 	deepStrictEqual(
 		lines.filter((line) => line.includes("route_warning")),
@@ -247,9 +252,11 @@ test("a worker call denied for want of an operator tells the dispatching model i
 		frameType: null,
 		usage: undefined,
 	}).result;
-	const lines = formatDispatchOutput("parallel", [{ ...run("run-denied", 0, "target-rates", 1), receipt }], 16384).split(
-		"\n",
-	);
+	const lines = formatDispatchOutput(
+		"parallel",
+		[{ ...run("run-denied", 0, "connection-rates", 1), receipt }],
+		16384,
+	).split("\n");
 	const limited = lines.filter((line) => line.startsWith("verification_limited"));
 	deepStrictEqual(limited.length, 1);
 	match(limited[0] ?? "", /^verification_limited run-denied: 2 worker calls \(bash\) needed operator approval/u);
@@ -268,7 +275,7 @@ test("a run with errored or refused calls carries the host feed's counts (bt-23 
 			frameType: null,
 			usage: undefined,
 		}).result;
-		return formatDispatchOutput("single", [{ ...run("run-claims", 0, "target-rates", 1), receipt }], 16384)
+		return formatDispatchOutput("single", [{ ...run("run-claims", 0, "connection-rates", 1), receipt }], 16384)
 			.split("\n")
 			.filter((line) => line.startsWith("attempts "));
 	};

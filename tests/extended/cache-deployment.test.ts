@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { observeCacheDeployment } from "../../src/domains/providers/cache-deployment.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 
 test("deployment discovery stays read-only, separates credentials, and invalidates route/build/residency evidence", async () => {
 	let root = "";
@@ -47,7 +47,7 @@ test("deployment discovery stays read-only, separates credentials, and invalidat
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	root = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-	const target: TargetDescriptor = {
+	const target: ConnectionDescriptor = {
 		id: "native",
 		runtime: "llamacpp",
 		url: `${root}/native/v1`,
@@ -78,7 +78,7 @@ test("deployment discovery stays read-only, separates credentials, and invalidat
 		build = "replaced-build";
 		strictEqual((await observeCacheDeployment(target, "model")).reason, "deployment-build-mismatch");
 		build = "b1-c841aee";
-		const gateway: TargetDescriptor = {
+		const gateway: ConnectionDescriptor = {
 			...target,
 			runtime: "litellm",
 			url: `${root}/gateway`,
@@ -103,7 +103,7 @@ test("deployment discovery stays read-only, separates credentials, and invalidat
 		requests.length = 0;
 		strictEqual((await observeCacheDeployment(gateway, "route/model")).reason, "gateway-route-mismatch");
 		strictEqual(requests.length, 1, "route failover prevents native discovery");
-		const vllm: TargetDescriptor = {
+		const vllm: ConnectionDescriptor = {
 			...target,
 			runtime: "vllm",
 			cache: { deployment: { ...binding, backend: "vllm", build: "0.10.0" } },

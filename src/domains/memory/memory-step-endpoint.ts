@@ -97,7 +97,7 @@ export function announceMemoryStepEndpoint<Request extends { signal: AbortSignal
 			// must not turn a resolved step into a failed one.
 			if (bus !== null) {
 				try {
-					bus.emit("memory.step_completed", { endpointKey, targetId });
+					bus.emit("memory.step_completed", { endpointKey, connectionId: targetId });
 				} catch {
 					// The safe bus already contains listener errors; this covers the rest.
 				}
