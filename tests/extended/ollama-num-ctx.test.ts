@@ -8,7 +8,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { resolveContextWindowDetails } from "../../src/domains/providers/runtime-resolution.js";
 import ollamaRuntime from "../../src/domains/providers/runtimes/local-native/ollama.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { ollamaNativeApiProvider } from "../../src/engine/apis/ollama-native.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -41,7 +41,7 @@ async function ollama(): Promise<{ url: string; chats: Array<{ options?: Record<
 	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, chats };
 }
 
-async function chat(target: TargetDescriptor): Promise<void> {
+async function chat(target: ConnectionDescriptor): Promise<void> {
 	const model = ollamaRuntime.synthesizeModel?.(target, MODEL, null) as Model<"ollama-native">;
 	const result = await ollamaNativeApiProvider
 		.stream(model, { messages: [{ role: "user", content: "hello", timestamp: 0 }] })
@@ -66,12 +66,12 @@ it("sends no num_ctx when none is configured, so a shared server is not made to 
 	strictEqual("num_ctx" in (server.chats[0]?.options ?? {}), false);
 });
 
-function plan(target: TargetDescriptor, maximum: number | null, loaded: number | null) {
+function plan(target: ConnectionDescriptor, maximum: number | null, loaded: number | null) {
 	return resolveContextWindowDetails(target, ollamaRuntime, MODEL, null, maximum, loaded);
 }
 
 it("plans against numCtx over the loaded window the next request will replace", () => {
-	const target: TargetDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
+	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
 
 	const details = plan(target, 262_144, 32_768);
 
@@ -80,7 +80,7 @@ it("plans against numCtx over the loaded window the next request will replace", 
 });
 
 it("caps numCtx at the model maximum and at a smaller explicit window", () => {
-	const target: TargetDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 524_288 } };
+	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 524_288 } };
 	const capped = plan(target, 262_144, null);
 	strictEqual(capped.effectiveContextWindow, 262_144);
 	strictEqual(capped.contextWindowSource, "probe");
@@ -130,7 +130,7 @@ it("plans a loaded model at its loaded window, not the cold cap", () => {
 });
 
 it("plans a cold model at a configured numCtx", () => {
-	const target: TargetDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
+	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
 
 	strictEqual(plan(target, 262_144, null).effectiveContextWindow, 65_536);
 });

@@ -11,31 +11,31 @@ import {
 import { initializePancodeHome } from "../core/init.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
 import {
-	applyTargetCredentialPlan,
+	applyConnectionCredentialPlan,
+	connectionRequiresAuth,
 	openAuthStorage,
-	planTargetCredentialRemoval,
-	targetRequiresAuth,
+	planConnectionCredentialRemoval,
 } from "../domains/providers/auth/index.js";
 import { prepareCopilotSdk } from "../domains/providers/copilot-setup.js";
 import {
 	buildProviderSupportEntry,
-	configuredTargetsForRuntime,
+	configuredConnectionsForRuntime,
 	describeRuntimeModels,
 	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
 	type ProviderSupportEntry,
+	recordConnectionCheck,
 	recordProbedModelSnapshot,
-	recordTargetCheck,
-	resolveAuthTarget,
-	resolveRuntimeAuthTarget,
+	resolveAuthConnection,
+	resolveRuntimeAuthConnection,
 	supportGroupLabel,
 } from "../domains/providers/index.js";
 import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
 import { greetLmStudio } from "../domains/providers/runtimes/common/lmstudio-http.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import { registerPancodeOAuthProviders } from "../engine/oauth.js";
 import { printError, printOk } from "./argv.js";
 import { ask, askYesNo } from "./ask.js";
@@ -90,7 +90,7 @@ export function ensureRegistryPopulated(): void {
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 }
 
-function printSummary(settings: PancodeSettings, descriptor: TargetDescriptor, probe: ProbeResult | null): void {
+function printSummary(settings: PancodeSettings, descriptor: ConnectionDescriptor, probe: ProbeResult | null): void {
 	process.stdout.write(`\nsaved connection ${descriptor.id} (runtime=${descriptor.runtime})\n`);
 	if (descriptor.url) process.stdout.write(`  url        ${descriptor.url}\n`);
 	if (descriptor.defaultModel) process.stdout.write(`  model      ${descriptor.defaultModel}\n`);
@@ -231,8 +231,8 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			);
 		}
 	}
-	const authStatus = auth.statusForTarget(
-		existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime),
+	const authStatus = auth.statusForConnection(
+		existing ? resolveAuthConnection(existing, runtime) : resolveRuntimeAuthConnection(runtime),
 		{ includeFallback: false },
 	);
 	const apiKeyEnv = args.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar;
@@ -244,7 +244,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			: undefined;
 	const oauthProfile =
 		runtime.auth === "oauth" ? (existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id) : undefined;
-	const seed: TargetDescriptor = {
+	const seed: ConnectionDescriptor = {
 		...existing,
 		...buildDescriptor(runtime, args.id, {
 			...(url !== undefined ? { url } : {}),
@@ -287,7 +287,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	}
 	if (!validateResolvedModel(runtime, seed, model, args.force, inventory)) return 2;
 	if (!validateContextWindowOverride(runtime, model, args.contextWindow, args.force)) return 2;
-	const descriptor: TargetDescriptor = {
+	const descriptor: ConnectionDescriptor = {
 		...existing,
 		...buildDescriptor(runtime, args.id, {
 			...(url !== undefined ? { url } : {}),
@@ -349,7 +349,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			);
 			return 1;
 		}
-		recordTargetCheck(descriptor, descriptor.defaultModel, outcome.latencyMs);
+		recordConnectionCheck(descriptor, descriptor.defaultModel, outcome.latencyMs);
 		process.stdout.write(
 			`Testing ${args.id} / ${descriptor.defaultModel} ... answered in ${(outcome.latencyMs / 1000).toFixed(1)} s.\n`,
 		);
@@ -393,9 +393,12 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	printSummary(settings, descriptor, probe);
 	if (
 		runtime.auth === "oauth" &&
-		!auth.statusForTarget(existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime), {
-			includeFallback: false,
-		}).available
+		!auth.statusForConnection(
+			existing ? resolveAuthConnection(existing, runtime) : resolveRuntimeAuthConnection(runtime),
+			{
+				includeFallback: false,
+			},
+		).available
 	) {
 		process.stdout.write(
 			`note: authenticate ${runtime.id} with \`pancode auth login ${runtime.id}\` before using this connection\n`,
@@ -564,7 +567,7 @@ export async function runTargetSetupInteractive(
 	const settings = readSettings();
 	let support = buildProviderSupportEntry(runtime);
 	const initialRuntimeId = runtime.id;
-	const existingForRuntime = configuredTargetsForRuntime(settings, initialRuntimeId);
+	const existingForRuntime = configuredConnectionsForRuntime(settings, initialRuntimeId);
 	const existing = defaults.id
 		? (settings.connections.find((entry) => entry.id === defaults.id && entry.runtime === initialRuntimeId) ?? null)
 		: null;
@@ -642,8 +645,8 @@ export async function runTargetSetupInteractive(
 	let apiKeyRef: string | undefined = existing?.auth?.apiKeyRef;
 	let oauthProfile: string | undefined =
 		runtime.auth === "oauth" ? (existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id) : undefined;
-	const authStatus = auth.statusForTarget(
-		existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime),
+	const authStatus = auth.statusForConnection(
+		existing ? resolveAuthConnection(existing, runtime) : resolveRuntimeAuthConnection(runtime),
 		{ includeFallback: false },
 	);
 	if (runtime.auth === "api-key") {
@@ -651,7 +654,7 @@ export async function runTargetSetupInteractive(
 		// needs no key at all defaults to skip instead: a local llama.cpp server
 		// wants no credential, and offering `env` sent the user to an unexplained
 		// `Env var name:` with nothing correct to type into it.
-		const needsCredential = targetRequiresAuth({ id: targetId, runtime: runtime.id }, runtime);
+		const needsCredential = connectionRequiresAuth({ id: targetId, runtime: runtime.id }, runtime);
 		const defaultSource =
 			existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key"
 				? "keep"
@@ -815,7 +818,7 @@ export async function runTargetSetupInteractive(
 		...(existing?.litellm ? { litellm: existing.litellm } : {}),
 		...(existing?.ollama ? { ollama: existing.ollama } : {}),
 	});
-	const descriptor: TargetDescriptor = {
+	const descriptor: ConnectionDescriptor = {
 		...existing,
 		...configured,
 		capabilities: { ...existing?.capabilities, ...configured.capabilities },
@@ -931,8 +934,8 @@ export function runTargetRemove(id: string): number {
 	// Once the target is gone no command can name the key it owned, so it goes now.
 	ensureRegistryPopulated();
 	const auth = openAuthStorage();
-	const credential = applyTargetCredentialPlan(
-		planTargetCredentialRemoval(removed, readSettings().connections, getRuntimeRegistry().list()),
+	const credential = applyConnectionCredentialPlan(
+		planConnectionCredentialRemoval(removed, readSettings().connections, getRuntimeRegistry().list()),
 		{
 			isStored: (key) => auth.get(key) !== undefined,
 			remove: (key) => auth.remove(key),

@@ -3,18 +3,18 @@
 import { listCopilotSdkModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
-import { applyModelCapabilityPatch } from "../../model-capabilities.js";
 import {
 	type CachedContextWindows,
-	readTargetModelSnapshot,
-	recordTargetModelSnapshot,
-	type TargetModelSnapshot,
-} from "../../target-model-cache.js";
+	type ConnectionModelSnapshot,
+	readConnectionModelSnapshot,
+	recordConnectionModelSnapshot,
+} from "../../connection-model-cache.js";
+import { applyModelCapabilityPatch } from "../../model-capabilities.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
+import { copilotContextTierOf } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
-import { copilotContextTierOf } from "../../types/target-descriptor.js";
 
 const COPILOT_SDK_RUNTIME_ID = "copilot-sdk";
 
@@ -72,7 +72,7 @@ function rowCapabilities(row: ListedRow, contextWindow = row.contextWindow): Par
  */
 export function copilotTierCapabilities(
 	row: ListedRow,
-	target: Pick<TargetDescriptor, "runtime" | "contextTier">,
+	target: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
 ): Partial<CapabilityFlags> {
 	return copilotContextTierOf(target) === "long_context" && row.longContext
 		? rowCapabilities(row, row.longContext.contextWindow)
@@ -84,7 +84,7 @@ export function copilotTierCapabilities(
  * tier's window comes from the snapshot's per-tier record; a snapshot without that record does not
  * say which tier its one window belongs to, so every target lists afresh instead.
  */
-function adoptCachedCapabilities(snapshot: TargetModelSnapshot | null): boolean {
+function adoptCachedCapabilities(snapshot: ConnectionModelSnapshot | null): boolean {
 	const cached = snapshot?.modelCapabilities;
 	if (!snapshot || !cached || !snapshot.models.every((id) => cached[id] !== undefined)) return false;
 	const windows = snapshot.modelContextWindows;
@@ -103,10 +103,10 @@ function adoptCachedCapabilities(snapshot: TargetModelSnapshot | null): boolean 
 
 const adoptedTargets = new Set<string>();
 
-function listedFor(id: string, target: TargetDescriptor): Partial<CapabilityFlags> | undefined {
+function listedFor(id: string, target: ConnectionDescriptor): Partial<CapabilityFlags> | undefined {
 	if (!listed.has(id) && !adoptedTargets.has(target.id)) {
 		adoptedTargets.add(target.id);
-		adoptCachedCapabilities(readTargetModelSnapshot(target));
+		adoptCachedCapabilities(readConnectionModelSnapshot(target));
 	}
 	const entry = listed.get(id);
 	if (!entry) return undefined;
@@ -114,12 +114,12 @@ function listedFor(id: string, target: TargetDescriptor): Partial<CapabilityFlag
 }
 
 async function probeCopilotSdk(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	ctx: ProbeContext,
 	listModels = listCopilotSdkModels,
 ): Promise<ProbeResult> {
 	ctx.signal?.throwIfAborted();
-	const snapshot = readTargetModelSnapshot(target);
+	const snapshot = readConnectionModelSnapshot(target);
 	// The cached listing is used only with the capabilities that go with it: this process's, else the cache's own.
 	// A fresh probe asks the SDK whatever the cache holds, because a refusal rests on its answer (row 384).
 	if (
@@ -167,7 +167,7 @@ async function probeCopilotSdk(
 				longContext: row.longContext ? rowCapabilities(row, row.longContext.contextWindow) : undefined,
 			});
 		}
-		recordTargetModelSnapshot(target, models, { modelLabels, modelCapabilities, modelContextWindows });
+		recordConnectionModelSnapshot(target, models, { modelLabels, modelCapabilities, modelContextWindows });
 		const capabilityModelId = target.defaultModel && listed.has(target.defaultModel) ? target.defaultModel : models[0];
 		const discoveredCapabilities = capabilityModelId ? modelCapabilities[capabilityModelId] : undefined;
 		return {
@@ -213,7 +213,7 @@ const copilotSdkRuntime = {
 	listsModelCapabilities: true,
 	defaultModel: COPILOT_SDK_DEFAULT_MODEL,
 	probe: probeCopilotSdk,
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const discovered = listedFor(wireModelId, target);
 		const model = synthesizeCatalogBackedModel({
 			target,

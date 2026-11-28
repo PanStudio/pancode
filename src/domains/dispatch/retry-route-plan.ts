@@ -10,32 +10,32 @@ import { endpointIdentityHash } from "../../lib/worker-wire/protocol.js";
 import type { AgentsContract } from "../agents/contract.js";
 import type { ProvidersContract } from "../providers/index.js";
 import type { ActiveRun } from "./bundle-types.js";
+import type { ConnectionBreaker } from "./connection-breaker.js";
+import {
+	capabilityInfoForModel,
+	connectionUsabilityProblem,
+	readWorkerConnections,
+	requiredCapabilityFailureDetail,
+	resolveDispatchConnection,
+} from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { failureClassWords, type RetryDecision } from "./failure-classification.js";
-import { configuredJointTargets } from "./joint-route-resolver.js";
+import { configuredJointConnections } from "./joint-route-resolver.js";
 import type { Obligation } from "./obligation.js";
 import * as recovery from "./recovery-candidates.js";
 import { firstAvailableRouteCandidate, type RouteAvailability } from "./route-candidates.js";
-import type { TargetBreaker } from "./target-breaker.js";
-import {
-	capabilityInfoForModel,
-	readWorkerTargets,
-	requiredCapabilityFailureDetail,
-	resolveDispatchTarget,
-	targetUsabilityProblem,
-} from "./target-resolution.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
 
 /** What retry and failover route planning reads from the dispatch bundle; createDispatchBundle passes its own. */
 export interface RetryRouteScope {
 	agents: AgentsContract;
 	providers: ProvidersContract;
-	targetBreaker: TargetBreaker;
+	connectionBreaker: ConnectionBreaker;
 	getEffectiveSettings: () => EffectiveSettings;
 	failoverModeFor: (req: DispatchRequest) => DispatchFailoverMode;
 	cooldownKey: (targetId: string, runtimeId: string, wireModelId: string) => string;
-	targetCooldownReason: (targetId: string, runtimeId: string, wireModelId: string) => string | null;
+	connectionCooldownReason: (targetId: string, runtimeId: string, wireModelId: string) => string | null;
 	routeCandidates: (req: DispatchRequest) => ReadonlyArray<DispatchFailoverCandidate>;
 	approvedRetryCandidates: (run: ActiveRun, decision: RetryDecision) => DispatchFailoverCandidate[];
 	memberRetryAttempt: (run: ActiveRun) => number;
@@ -43,15 +43,15 @@ export interface RetryRouteScope {
 }
 
 /** The target identity a request resolves to, without composing a worker. */
-function resolveTargetIdentity(
+function resolveConnectionIdentity(
 	{ agents, providers }: Pick<RetryRouteScope, "agents" | "providers">,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
 ): { targetId: string; runtimeId: string; wireModelId: string } {
 	const recipe = agents.get(req.agentId);
 	if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
-	const targets = readWorkerTargets(settings);
-	const target = resolveDispatchTarget(
+	const targets = readWorkerConnections(settings);
+	const target = resolveDispatchConnection(
 		req,
 		recipe,
 		targets.workerDefault,
@@ -63,15 +63,15 @@ function resolveTargetIdentity(
 	return { targetId: target.target.id, runtimeId: target.runtime.id, wireModelId: target.wireModelId };
 }
 
-export function routeAroundCoolingTarget(
+export function routeAroundCoolingConnection(
 	{
 		agents,
 		cooldownKey,
 		failoverModeFor,
 		providers,
 		routeCandidates,
-		targetBreaker,
-		targetCooldownReason,
+		connectionBreaker,
+		connectionCooldownReason,
 	}: Pick<
 		RetryRouteScope,
 		| "agents"
@@ -79,8 +79,8 @@ export function routeAroundCoolingTarget(
 		| "failoverModeFor"
 		| "providers"
 		| "routeCandidates"
-		| "targetBreaker"
-		| "targetCooldownReason"
+		| "connectionBreaker"
+		| "connectionCooldownReason"
 	>,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
@@ -88,8 +88,8 @@ export function routeAroundCoolingTarget(
 	if (req.lineage !== undefined || req.delegationAgentId !== undefined) return null;
 	const mode = failoverModeFor(req);
 	if (mode === "none") return null;
-	const resolved = resolveTargetIdentity({ agents, providers }, req, settings);
-	const cooling = targetBreaker.blocked(cooldownKey(resolved.targetId, resolved.runtimeId, resolved.wireModelId));
+	const resolved = resolveConnectionIdentity({ agents, providers }, req, settings);
+	const cooling = connectionBreaker.blocked(cooldownKey(resolved.targetId, resolved.runtimeId, resolved.wireModelId));
 	if (cooling === null) return null;
 	const candidates = (mode === "approved" ? (req.allowedCandidates ?? []) : routeCandidates(req)).filter(
 		(candidate) => candidate.agentId === req.agentId,
@@ -97,14 +97,14 @@ export function routeAroundCoolingTarget(
 	if (candidates.length < 2) return null;
 	const probes: RouteAvailability[] = candidates.map((candidate) => {
 		try {
-			const identity = resolveTargetIdentity(
+			const identity = resolveConnectionIdentity(
 				{ agents, providers },
 				{ ...req, target: candidate.target, model: candidate.model },
 				settings,
 			);
 			return {
 				candidate,
-				unavailable: targetCooldownReason(identity.targetId, identity.runtimeId, identity.wireModelId),
+				unavailable: connectionCooldownReason(identity.targetId, identity.runtimeId, identity.wireModelId),
 			};
 		} catch (error) {
 			return { candidate, unavailable: error instanceof Error ? error.message : String(error) };
@@ -146,8 +146,8 @@ export function eligibleAlternateRoute(
 		agents,
 		getEffectiveSettings,
 		providers,
-		targetCooldownReason,
-	}: Pick<RetryRouteScope, "agents" | "getEffectiveSettings" | "providers" | "targetCooldownReason">,
+		connectionCooldownReason,
+	}: Pick<RetryRouteScope, "agents" | "getEffectiveSettings" | "providers" | "connectionCooldownReason">,
 	run: ActiveRun,
 	req: DispatchRequest,
 	minContextWindow?: number,
@@ -161,7 +161,7 @@ export function eligibleAlternateRoute(
 		runtimeId: run.runtimeId,
 		endpointIdentityHash: "",
 	};
-	const routes = configuredJointTargets(settings?.connections ?? [], failed, endpointIdentityHash).filter((route) =>
+	const routes = configuredJointConnections(settings?.connections ?? [], failed, endpointIdentityHash).filter((route) =>
 		otherModel
 			? route.modelId !== run.wireModelId
 			: minContextWindow === undefined
@@ -175,7 +175,7 @@ export function eligibleAlternateRoute(
 			return { candidate, unavailable: "route is outside the approved failover envelope" };
 		}
 		try {
-			const identity = resolveTargetIdentity(
+			const identity = resolveConnectionIdentity(
 				{ agents, providers },
 				{ ...req, target: route.targetId, model: route.modelId },
 				settings,
@@ -191,7 +191,9 @@ export function eligibleAlternateRoute(
 			}
 			// Admission refuses a target that is down or unusable, so choosing one spent the retry on a refusal
 			// while a healthy alternate sat later in the configured order.
-			const usability = targetUsabilityProblem(providers.list().find((entry) => entry.target.id === identity.targetId));
+			const usability = connectionUsabilityProblem(
+				providers.list().find((entry) => entry.target.id === identity.targetId),
+			);
 			if (usability !== null) return { candidate, unavailable: usability };
 			const capabilities = capabilityInfoForModel(providers, identity.targetId, identity.wireModelId);
 			const contextWindow = capabilities?.contextWindow ?? 0;
@@ -207,7 +209,7 @@ export function eligibleAlternateRoute(
 				unavailable:
 					tooSmall ??
 					requiredCapabilityFailureDetail(identity.targetId, capabilities, req.requiredCapabilities) ??
-					targetCooldownReason(identity.targetId, identity.runtimeId, identity.wireModelId),
+					connectionCooldownReason(identity.targetId, identity.runtimeId, identity.wireModelId),
 			};
 		} catch (error) {
 			return { candidate, unavailable: error instanceof Error ? error.message : String(error) };
@@ -236,7 +238,7 @@ export function planObligationRetry(
 		failoverModeFor,
 		getEffectiveSettings,
 		providers,
-		targetCooldownReason,
+		connectionCooldownReason,
 	}: Pick<
 		RetryRouteScope,
 		| "agents"
@@ -244,7 +246,7 @@ export function planObligationRetry(
 		| "failoverModeFor"
 		| "getEffectiveSettings"
 		| "providers"
-		| "targetCooldownReason"
+		| "connectionCooldownReason"
 	>,
 	run: ActiveRun,
 	obligation: Obligation,
@@ -273,7 +275,7 @@ export function planObligationRetry(
 			: unmet(`the approved failover envelope has no model other than ${run.wireModelId}, which left it unmet`);
 	}
 	const route = eligibleAlternateRoute(
-		{ agents, getEffectiveSettings, providers, targetCooldownReason },
+		{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 		run,
 		run.req,
 		undefined,
@@ -299,7 +301,7 @@ export function planOverflowRetry(
 		getEffectiveSettings,
 		memberRetryAttempt,
 		providers,
-		targetCooldownReason,
+		connectionCooldownReason,
 	}: Pick<
 		RetryRouteScope,
 		| "CONTEXT_OVERFLOW_RETRY"
@@ -308,7 +310,7 @@ export function planOverflowRetry(
 		| "getEffectiveSettings"
 		| "memberRetryAttempt"
 		| "providers"
-		| "targetCooldownReason"
+		| "connectionCooldownReason"
 	>,
 	run: ActiveRun,
 	currentRetryReason: string | null,
@@ -334,7 +336,7 @@ export function planOverflowRetry(
 	const node = run.node?.id ?? "local";
 	const envelope = run.req.allowedCandidates ?? [];
 	const route = eligibleAlternateRoute(
-		{ agents, getEffectiveSettings, providers, targetCooldownReason },
+		{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 		run,
 		run.req,
 		failedWindow,

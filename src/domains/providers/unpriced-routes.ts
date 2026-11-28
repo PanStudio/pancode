@@ -4,14 +4,14 @@ import type { PancodeSettings } from "../../core/config.js";
 import { resolveEffectivePricing } from "./catalog.js";
 import type { ProvidersContract } from "./contract.js";
 import { resolveModelReference } from "./resolver.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
 export function resolveTarget(
 	providers: ProvidersContract,
 	targetId: string | null | undefined,
-): TargetDescriptor | null {
+): ConnectionDescriptor | null {
 	if (!targetId) return null;
-	return providers.getTarget(targetId);
+	return providers.getConnection(targetId);
 }
 
 /**

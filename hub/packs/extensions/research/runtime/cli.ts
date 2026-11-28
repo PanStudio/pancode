@@ -61,7 +61,7 @@ start options:
   --max-cost-usd <X>        hard stop on spend summed from each run's cost, passed down as run --max-cost-usd
   --allow-unpriced          keep going when a run's spend is unknown (the cost cap then cannot bind)
   --allow-noisy             run even when the A/A check calls a change
-  --target <id> --model <id>  target and model for the agent runs
+  --connection <id> --model <id>  connection and model for the agent runs
   --keep                    keep every worktree after grading
   --json                    print the final status as JSON
 
@@ -110,7 +110,7 @@ export interface ResearchOpenRequest {
 	budget: ResearchBudget;
 	allowNoisy: boolean;
 	keep: boolean;
-	agent: { target?: string; model?: string; goal?: string; autonomy: ResearchAutonomy };
+	agent: { connection?: string; model?: string; goal?: string; autonomy: ResearchAutonomy };
 }
 
 /** The host side of the command: where campaigns live and how one opens and runs. */
@@ -175,7 +175,7 @@ interface StartFlags {
 	maxCostUsd?: number;
 	allowUnpriced: boolean;
 	allowNoisy: boolean;
-	target?: string;
+	connection?: string;
 	model?: string;
 	keep: boolean;
 }
@@ -187,7 +187,7 @@ const START_VALUE_FLAGS = new Set([
 	"--goal",
 	"--scope",
 	"--gate",
-	"--target",
+	"--connection",
 	"--model",
 	"--autonomy",
 	"--max-iterations",
@@ -244,8 +244,8 @@ export function parseStart(args: ReadonlyArray<string>): StartFlags | string {
 				case "--gate":
 					flags.gates.push(value);
 					break;
-				case "--target":
-					flags.target = value;
+				case "--connection":
+					flags.connection = value;
 					break;
 				case "--model":
 					flags.model = value;
@@ -280,8 +280,8 @@ export function parseStart(args: ReadonlyArray<string>): StartFlags | string {
 	if (flags.trials < 2) return "--trials needs at least 2 pairs for an interval";
 	if (flags.minImprovement >= 1 && flags.direction === "min")
 		return "--min-improvement is a fraction; a min objective cannot fall by 100% or more";
-	if ((flags.target === undefined) !== (flags.model === undefined))
-		return "--target and --model go together; name both or neither";
+	if ((flags.connection === undefined) !== (flags.model === undefined))
+		return "--connection and --model go together; name both or neither";
 	return flags;
 }
 
@@ -359,7 +359,7 @@ async function start(args: ReadonlyArray<string>, json: boolean, host: ResearchH
 			allowNoisy: flags.allowNoisy,
 			keep: flags.keep,
 			agent: {
-				...(flags.target !== undefined ? { target: flags.target } : {}),
+				...(flags.connection !== undefined ? { connection: flags.connection } : {}),
 				...(flags.model !== undefined ? { model: flags.model } : {}),
 				...(flags.goal !== undefined ? { goal: flags.goal } : {}),
 				autonomy: flags.autonomy,

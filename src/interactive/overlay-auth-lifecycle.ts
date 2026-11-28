@@ -3,11 +3,11 @@
 import type { PancodeSettings } from "../core/config.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import {
+	type ConnectionStatus,
+	connectionRequiresAuth,
 	getRuntimeRegistry,
 	type ProvidersContract,
 	resolveProviderReference,
-	type TargetStatus,
-	targetRequiresAuth,
 } from "../domains/providers/index.js";
 import type { OAuthSelectPrompt } from "../engine/oauth.js";
 import type { OverlayHandle, TUI } from "../engine/tui.js";
@@ -15,9 +15,9 @@ import { maybeOpenExternalUrl } from "./open-external-url.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import { type AuthDialogHandle, openAuthDialog } from "./overlays/auth-dialog.js";
 
-type AuthProviders = Pick<ProvidersContract, "getRuntime" | "probeTarget"> &
+type AuthProviders = Pick<ProvidersContract, "getRuntime" | "probeConnection"> &
 	Partial<Pick<ProvidersContract, "list">> & {
-		auth: Pick<ProvidersContract["auth"], "statusForTarget" | "setApiKey" | "login" | "damageReason">;
+		auth: Pick<ProvidersContract["auth"], "statusForConnection" | "setApiKey" | "login" | "damageReason">;
 	};
 
 export interface OverlayAuthLifecycleDeps {
@@ -54,7 +54,7 @@ export interface OverlayAuthLifecycle {
  * and keeps serving the credential from memory, so the probe that follows
  * succeeds and the dialog reports a connection that will be gone at the next
  * start. Throwing puts this on the flow's own error path, which is what stops
- * `probeTarget()` from running and notifies with the reason. `pancode auth login`
+ * `probeConnection()` from running and notifies with the reason. `pancode auth login`
  * refuses the same way; see cli/shared.ts credentialWriteFailed().
  */
 function assertCredentialStored(auth: AuthProviders["auth"], providerId: string): void {
@@ -115,7 +115,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 		}
 		const target = resolved.target;
 		const runtime = resolved.runtime;
-		const authTarget = resolved.authTarget;
+		const authConnection = resolved.authConnection;
 		const targetId = target.id;
 		const runtimeId = runtime.id;
 		await new Promise<void>((resolveAuthFlow) => {
@@ -125,9 +125,9 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 			deps.setOverlayState("auth");
 			deps.setOverlayHandle(dialog.handle);
 
-			const probeTarget = async (): Promise<TargetStatus | null> => {
+			const probeConnection = async (): Promise<ConnectionStatus | null> => {
 				dialog.controller.setLines([`Connection: ${targetId}`, `Runtime: ${runtimeId}`, "Checking connection..."]);
-				const status = await deps.providers.probeTarget(targetId);
+				const status = await deps.providers.probeConnection(targetId);
 				if (!status) {
 					dialog.controller.setLines([`Connection: ${targetId}`, "Connection check failed: connection is not configured."]);
 					deps.notify("error", `connect: ${targetId} is not configured`, `connect:${targetId}`);
@@ -174,10 +174,10 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				deps.requestRender();
 				const apiKey = (await dialog.controller.prompt("API key")).trim();
 				if (apiKey.length === 0) throw new Error("empty API key");
-				deps.providers.auth.setApiKey(authTarget.providerId, apiKey);
-				assertCredentialStored(deps.providers.auth, authTarget.providerId);
+				deps.providers.auth.setApiKey(authConnection.providerId, apiKey);
+				assertCredentialStored(deps.providers.auth, authConnection.providerId);
 				authDialogDismiss = null;
-				await probeTarget();
+				await probeConnection();
 			};
 
 			const runKeyFlow = (first: () => Promise<void>): void => {
@@ -227,8 +227,8 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				}
 			};
 
-			const requiresManagedAuth = targetRequiresAuth(target, runtime);
-			const authStatus = deps.providers.auth.statusForTarget(target, runtime);
+			const requiresManagedAuth = connectionRequiresAuth(target, runtime);
+			const authStatus = deps.providers.auth.statusForConnection(target, runtime);
 			// Only a key PanCode stored can be replaced from here; an environment or per-target key lives elsewhere.
 			const storedKey = requiresManagedAuth && runtime.auth === "api-key" && authStatus.source === "stored-api-key";
 			const refusedKeyIntro = (reason: string | null): string =>
@@ -247,7 +247,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				}
 				// A stored key nobody has refused yet is tried first; a refusal turns the same dialog into key input.
 				runKeyFlow(async () => {
-					const status = await probeTarget();
+					const status = await probeConnection();
 					if (status?.health.credentialRefused === true) await enterApiKey(refusedKeyIntro(status.health.lastError));
 				});
 				return;
@@ -255,7 +255,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 			if (!requiresManagedAuth || authStatus.available) {
 				void (async () => {
 					try {
-						await probeTarget();
+						await probeConnection();
 					} catch (error) {
 						dialog.controller.setLines([
 							`Connection: ${targetId}`,
@@ -278,7 +278,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 			void (async () => {
 				let manualCodeTimer: NodeJS.Timeout | null = null;
 				try {
-					await deps.providers.auth.login(authTarget.providerId, {
+					await deps.providers.auth.login(authConnection.providerId, {
 						onAuth: ({ url, instructions }) => {
 							dialog.controller.setLines(
 								[
@@ -314,9 +314,9 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 							dialog.controller.appendLine(message);
 						},
 					});
-					assertCredentialStored(deps.providers.auth, authTarget.providerId);
+					assertCredentialStored(deps.providers.auth, authConnection.providerId);
 					authDialogDismiss = null;
-					await probeTarget();
+					await probeConnection();
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					if (message !== "dismissed" && message !== "cancelled") {

@@ -6,12 +6,12 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { InteropProposal } from "../../domains/interop/index.js";
 import {
 	type CapabilityFlags,
+	type ConnectionStatus,
+	connectionRequiresAuth,
+	isConnectionEligibleRuntime,
 	isOrchestratorEligibleRuntime,
-	isTargetEligibleRuntime,
 	type ProvidersContract,
 	resolveModelRuntimeCapabilitiesForProviders,
-	type TargetStatus,
-	targetRequiresAuth,
 } from "../../domains/providers/index.js";
 import type { Component } from "../../engine/tui.js";
 import { getKeybindings, Input, matchesKey, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -303,7 +303,7 @@ function scopedModelCapabilityDetail(caps: CapabilityFlags, thinking?: string): 
 	return `Capabilities: ${enabled.length > 0 ? enabled.join(", ") : "none reported"} ${GLYPH.sep} context ${compactCapabilityCount(caps.contextWindow)} ${GLYPH.sep} max output ${compactCapabilityCount(caps.maxTokens)}${thinking ? ` ${GLYPH.sep} thinking ${thinking}` : ""}`;
 }
 
-function scopedModelEntryDetail(providers: ProvidersContract, status: TargetStatus, model: string | null): string {
+function scopedModelEntryDetail(providers: ProvidersContract, status: ConnectionStatus, model: string | null): string {
 	if (!model) {
 		return `${scopedModelCapabilityDetail(status.capabilities)} ${GLYPH.sep} connection-level scope uses this connection's default model when switching connections`;
 	}
@@ -535,7 +535,7 @@ export function profileTargetChoices(
 		}));
 	return providers
 		.list()
-		.filter((status) => status.runtime !== null && isTargetEligibleRuntime(status.runtime))
+		.filter((status) => status.runtime !== null && isConnectionEligibleRuntime(status.runtime))
 		.map((status) => ({
 			value: status.target.id,
 			label: `${status.target.id} (${status.target.url ?? "no url"})`,
@@ -568,8 +568,8 @@ export function targetActionsSubmenu(
 			target !== undefined &&
 			runtime !== null &&
 			runtime.auth === "api-key" &&
-			targetRequiresAuth(target, runtime) &&
-			providers?.auth?.statusForTarget?.(target, runtime).source === "stored-api-key";
+			connectionRequiresAuth(target, runtime) &&
+			providers?.auth?.statusForConnection?.(target, runtime).source === "stored-api-key";
 		const keyRefused = storedKey && status?.health.credentialRefused === true;
 		const items = [
 			...(chatEligible
@@ -665,7 +665,7 @@ export function targetActionsSubmenu(
 				refresh();
 			};
 			try {
-				void Promise.resolve(providers.probeTarget(targetId)).then(settle, settle);
+				void Promise.resolve(providers.probeConnection(targetId)).then(settle, settle);
 			} catch {
 				settle();
 			}

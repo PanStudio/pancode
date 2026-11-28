@@ -35,16 +35,16 @@ import type { createRunTable } from "./bundle-runs.js";
 import { DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_RESILIENCE_COOLDOWN_MS } from "./bundle-support.js";
 import type { DispatchBundleOptions, ProbeClaim } from "./bundle-types.js";
 import { mainCacheLaneStore } from "./capacity-lease.js";
+import { type ConnectionBreakerBlock, createConnectionBreaker } from "./connection-breaker.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
-import { affectsTargetBreaker, type FailureClass } from "./failure-classification.js";
+import { affectsConnectionBreaker, type FailureClass } from "./failure-classification.js";
 import { DEFAULT_HEARTBEAT_SPEC } from "./heartbeat.js";
 import { createFleetPlacementPreviewResolver, createFleetPlacementResolver } from "./placement.js";
 import { createRecordingJournal } from "./recording.js";
 import { collectReproducibilityMetadata } from "./reproducibility.js";
 import { createRouteObserver, type RouteObserver } from "./route-observer.js";
-import { createTargetBreaker, type TargetBreakerBlock } from "./target-breaker.js";
 import type { RunStatus } from "./types.js";
 import { spawnNativeWorker } from "./worker-spawn.js";
 import { frozenProtectedArtifactState } from "./worker-spec.js";
@@ -125,7 +125,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 	};
 	const now = options?.now ?? (() => Date.now());
 	const monotonicNow = options?.monotonicNow ?? (() => performance.now());
-	const targetBreaker = createTargetBreaker({
+	const connectionBreaker = createConnectionBreaker({
 		monotonicNow,
 		cooldownMs: getResilienceCooldownMs,
 		threshold: () => getEffectiveSettings()?.fleet?.retry.breakerThreshold ?? 1,
@@ -141,7 +141,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		return `${targetId}\0${runtimeId}\0${wireModelId}`;
 	}
 
-	function describeTargetBlock(targetId: string, block: TargetBreakerBlock | null): string | null {
+	function describeConnectionBlock(targetId: string, block: ConnectionBreakerBlock | null): string | null {
 		if (block === null) return null;
 		if (block.kind === "probing") {
 			return `connection '${targetId}' is cooling down while one probe run tests it after ${block.reason}`;
@@ -150,8 +150,8 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 	}
 
 	/** Read-only cooldown view for route planning; it never claims a half-open probe. */
-	function targetCooldownReason(targetId: string, runtimeId: string, wireModelId: string): string | null {
-		return describeTargetBlock(targetId, targetBreaker.blocked(cooldownKey(targetId, runtimeId, wireModelId)));
+	function connectionCooldownReason(targetId: string, runtimeId: string, wireModelId: string): string | null {
+		return describeConnectionBlock(targetId, connectionBreaker.blocked(cooldownKey(targetId, runtimeId, wireModelId)));
 	}
 
 	/**
@@ -159,7 +159,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 	 * its probe; the claim goes into probeClaims so a dispatch that fails before
 	 * its run starts can hand the probe back.
 	 */
-	function assertTargetNotCoolingDown(
+	function assertConnectionNotCoolingDown(
 		req: DispatchRequest,
 		targetId: string,
 		runtimeId: string,
@@ -169,13 +169,13 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		if (req.lineage !== undefined) return;
 		const key = cooldownKey(targetId, runtimeId, wireModelId);
 		const owner = req.runIdHint;
-		const block = owner === undefined ? targetBreaker.blocked(key) : targetBreaker.admit(key, owner);
-		const reason = describeTargetBlock(targetId, block);
+		const block = owner === undefined ? connectionBreaker.blocked(key) : connectionBreaker.admit(key, owner);
+		const reason = describeConnectionBlock(targetId, block);
 		if (reason !== null) throw new Error(`dispatch: ${reason}`);
 		if (owner !== undefined) probeClaims.push({ key, owner });
 	}
 
-	function recordTargetOutcome(
+	function recordConnectionOutcome(
 		runId: string,
 		targetId: string,
 		runtimeId: string,
@@ -185,15 +185,19 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		failureClass: FailureClass,
 	): void {
 		const outcome =
-			status === "completed" && exitCode === 0 ? "success" : affectsTargetBreaker(failureClass) ? "failure" : "neutral";
-		targetBreaker.record(cooldownKey(targetId, runtimeId, wireModelId), runId, outcome, failureClass);
+			status === "completed" && exitCode === 0
+				? "success"
+				: affectsConnectionBreaker(failureClass)
+					? "failure"
+					: "neutral";
+		connectionBreaker.record(cooldownKey(targetId, runtimeId, wireModelId), runId, outcome, failureClass);
 	}
 
 	const recordingJournal = createRecordingJournal();
 
 	return {
 		agents,
-		assertTargetNotCoolingDown,
+		assertConnectionNotCoolingDown,
 		assignments,
 		collectReproducibility,
 		config,
@@ -212,7 +216,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		projectContext,
 		prompts,
 		providers,
-		recordTargetOutcome,
+		recordConnectionOutcome,
 		recordingJournal,
 		resolveNode,
 		routeObserver,
@@ -220,8 +224,8 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		scheduling,
 		spawnWorker,
 		startAcpRun,
-		targetBreaker,
-		targetCooldownReason,
+		connectionBreaker,
+		connectionCooldownReason,
 		withLiveAutonomy,
 	};
 }

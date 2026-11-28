@@ -4,9 +4,9 @@
 import { isRecord } from "../../../../core/type-guards.js";
 import { probeHttp, probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import { type ContextWindowSlots, formatContextWindowSlots } from "../../types/context-window-slots.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 
 export interface OpenAIModelsResponse {
 	data?: Array<Record<string, unknown> & { id?: unknown; status?: unknown }>;
@@ -555,7 +555,7 @@ function parseLlamaCppServerFlags(args: ReadonlyArray<string>): LlamaCppServerFl
 
 function selectedModelEntry(
 	entries: ReadonlyArray<{ id: string; status?: unknown }>,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 ): { id: string; status?: unknown } | null {
 	const expected = target.defaultModel?.trim();
 	if (expected) return entries.find((entry) => entry.id === expected) ?? null;
@@ -573,7 +573,7 @@ function statusNotes(id: string, status: unknown): string[] {
 
 export async function probeLlamaCppModelStatus(
 	base: string,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	ctx: ProbeContext,
 ): Promise<LlamaCppStatusEnrichment> {
 	const entries = await probeOpenAIModelEntries(base, ctx);
@@ -621,7 +621,7 @@ export async function probeLlamaCppModelStatus(
  */
 export async function detectModelMismatch(
 	base: string,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	ctx: ProbeContext,
 ): Promise<string | null> {
 	const expected = target.defaultModel?.trim();

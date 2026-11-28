@@ -13,13 +13,13 @@ import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
-const TARGET_CHECK_TTL_MS = 24 * 60 * 60 * 1_000;
+const CONNECTION_CHECK_TTL_MS = 24 * 60 * 60 * 1_000;
 
-export interface TargetCheckRecord {
+export interface ConnectionCheckRecord {
 	version: 1;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	url: string | null;
 	model: string;
@@ -27,22 +27,22 @@ export interface TargetCheckRecord {
 	latencyMs: number;
 }
 
-type Identity = Pick<TargetDescriptor, "id" | "runtime" | "url">;
+type Identity = Pick<ConnectionDescriptor, "id" | "runtime" | "url">;
 
 function checkPath(targetId: string, cacheDir: string): string {
-	return join(cacheDir, "provider-target-checks", `${sha256Hex(targetId).slice(0, 24)}.json`);
+	return join(cacheDir, "provider-connection-checks", `${sha256Hex(targetId).slice(0, 24)}.json`);
 }
 
 /** Best effort: a failed write leaves the target unchecked, which is what it was. */
-export function recordTargetCheck(
+export function recordConnectionCheck(
 	target: Identity,
 	model: string,
 	latencyMs: number,
 	options: { cacheDir?: string; nowMs?: number } = {},
 ): boolean {
-	const record: TargetCheckRecord = {
+	const record: ConnectionCheckRecord = {
 		version: 1,
-		targetId: target.id,
+		connectionId: target.id,
 		runtimeId: target.runtime,
 		url: target.url ?? null,
 		model,
@@ -64,23 +64,23 @@ export function recordTargetCheck(
 }
 
 /** A fresh record for exactly this target identity, or null. */
-export function readTargetCheck(
+export function readConnectionCheck(
 	target: Identity,
 	options: { cacheDir?: string; nowMs?: number } = {},
-): TargetCheckRecord | null {
+): ConnectionCheckRecord | null {
 	const path = checkPath(target.id, options.cacheDir ?? pancodeCachePath());
 	if (!existsSync(path)) return null;
 	try {
-		const value = JSON.parse(readFileSync(path, "utf8")) as Partial<TargetCheckRecord>;
-		if (value.version !== 1 || value.targetId !== target.id || value.runtimeId !== target.runtime) return null;
+		const value = JSON.parse(readFileSync(path, "utf8")) as Partial<ConnectionCheckRecord>;
+		if (value.version !== 1 || value.connectionId !== target.id || value.runtimeId !== target.runtime) return null;
 		if ((value.url ?? null) !== (target.url ?? null)) return null;
 		if (typeof value.model !== "string" || typeof value.answeredAt !== "string") return null;
 		const at = Date.parse(value.answeredAt);
 		const now = options.nowMs ?? Date.now();
-		if (!Number.isFinite(at) || at > now || now - at >= TARGET_CHECK_TTL_MS) return null;
+		if (!Number.isFinite(at) || at > now || now - at >= CONNECTION_CHECK_TTL_MS) return null;
 		return {
 			version: 1,
-			targetId: value.targetId,
+			connectionId: value.connectionId,
 			runtimeId: value.runtimeId,
 			url: value.url ?? null,
 			model: value.model,

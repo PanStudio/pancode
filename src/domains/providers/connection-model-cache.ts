@@ -17,17 +17,21 @@ import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
 import { type CapabilityFlags, THINKING_LEVELS, type ThinkingLevel } from "./types/capability-flags.js";
+import {
+	type ConnectionDescriptor,
+	type CopilotContextTier,
+	copilotContextTierOf,
+} from "./types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import { type CopilotContextTier, copilotContextTierOf, type TargetDescriptor } from "./types/target-descriptor.js";
 
-export const TARGET_MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
-const TARGET_MODEL_CACHE_VERSION = 1;
-const TARGET_MODEL_CACHE_MAX_MODELS = 4_096;
-const TARGET_MODEL_CACHE_MAX_MODEL_ID_CHARS = 1_024;
+export const CONNECTION_MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
+const CONNECTION_MODEL_CACHE_VERSION = 1;
+const CONNECTION_MODEL_CACHE_MAX_MODELS = 4_096;
+const CONNECTION_MODEL_CACHE_MAX_MODEL_ID_CHARS = 1_024;
 
-export interface TargetModelSnapshot {
+export interface ConnectionModelSnapshot {
 	version: 1;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	url: string | null;
 	models: string[];
@@ -56,7 +60,7 @@ export type CachedModelCapabilities = Partial<
 	>
 >;
 
-interface TargetModelCacheOptions {
+interface ConnectionModelCacheOptions {
 	cacheDir?: string;
 	nowMs?: number;
 	ttlMs?: number;
@@ -66,12 +70,12 @@ interface TargetModelCacheOptions {
 	modelContextWindows?: Readonly<Record<string, CachedContextWindows>>;
 }
 
-function targetCacheKey(targetId: string): string {
+function connectionCacheKey(targetId: string): string {
 	return sha256Hex(targetId).slice(0, 24);
 }
 
-export function targetModelSnapshotPath(targetId: string, cacheDir = pancodeCachePath()): string {
-	return join(cacheDir, "provider-target-models", `${targetCacheKey(targetId)}.json`);
+export function connectionModelSnapshotPath(targetId: string, cacheDir = pancodeCachePath()): string {
+	return join(cacheDir, "provider-connection-models", `${connectionCacheKey(targetId)}.json`);
 }
 
 function normalizedModels(models: ReadonlyArray<string>): string[] {
@@ -79,10 +83,10 @@ function normalizedModels(models: ReadonlyArray<string>): string[] {
 	const out: string[] = [];
 	for (const raw of models) {
 		const model = raw.trim();
-		if (model.length === 0 || model.length > TARGET_MODEL_CACHE_MAX_MODEL_ID_CHARS || seen.has(model)) continue;
+		if (model.length === 0 || model.length > CONNECTION_MODEL_CACHE_MAX_MODEL_ID_CHARS || seen.has(model)) continue;
 		seen.add(model);
 		out.push(model);
-		if (out.length >= TARGET_MODEL_CACHE_MAX_MODELS) break;
+		if (out.length >= CONNECTION_MODEL_CACHE_MAX_MODELS) break;
 	}
 	return out;
 }
@@ -95,7 +99,7 @@ function normalizedLabels(models: ReadonlyArray<string>, labels: unknown): Recor
 		const label = source[id];
 		if (typeof label !== "string") continue;
 		const trimmed = label.trim();
-		if (trimmed.length === 0 || trimmed.length > TARGET_MODEL_CACHE_MAX_MODEL_ID_CHARS || /[\r\n\0]/u.test(trimmed)) {
+		if (trimmed.length === 0 || trimmed.length > CONNECTION_MODEL_CACHE_MAX_MODEL_ID_CHARS || /[\r\n\0]/u.test(trimmed)) {
 			continue;
 		}
 		out[id] = trimmed;
@@ -161,20 +165,20 @@ function normalizedContextWindows(
 	return out;
 }
 
-function parseSnapshot(value: unknown): TargetModelSnapshot | null {
+function parseSnapshot(value: unknown): ConnectionModelSnapshot | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-	const row = value as Partial<TargetModelSnapshot>;
-	if (row.version !== TARGET_MODEL_CACHE_VERSION) return null;
-	if (typeof row.targetId !== "string" || row.targetId.length === 0) return null;
+	const row = value as Partial<ConnectionModelSnapshot>;
+	if (row.version !== CONNECTION_MODEL_CACHE_VERSION) return null;
+	if (typeof row.connectionId !== "string" || row.connectionId.length === 0) return null;
 	if (typeof row.runtimeId !== "string" || row.runtimeId.length === 0) return null;
 	if (row.url !== null && typeof row.url !== "string") return null;
 	if (!Array.isArray(row.models) || row.models.some((model) => typeof model !== "string")) return null;
 	if (typeof row.observedAt !== "string" || !Number.isFinite(Date.parse(row.observedAt))) return null;
 	const models = normalizedModels(row.models);
 	if (models.length !== row.models.length) return null;
-	const snapshot: TargetModelSnapshot = {
-		version: TARGET_MODEL_CACHE_VERSION,
-		targetId: row.targetId,
+	const snapshot: ConnectionModelSnapshot = {
+		version: CONNECTION_MODEL_CACHE_VERSION,
+		connectionId: row.connectionId,
 		runtimeId: row.runtimeId,
 		url: row.url,
 		models,
@@ -198,9 +202,9 @@ function parseSnapshot(value: unknown): TargetModelSnapshot | null {
  * are dropped rather than trusted.
  */
 function projectToReaderTier(
-	snapshot: TargetModelSnapshot,
-	target: Pick<TargetDescriptor, "runtime" | "contextTier">,
-): TargetModelSnapshot {
+	snapshot: ConnectionModelSnapshot,
+	target: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
+): ConnectionModelSnapshot {
 	const capabilities = snapshot.modelCapabilities;
 	const windows = snapshot.modelContextWindows;
 	if (!capabilities || (!windows && snapshot.runtimeId !== "copilot-sdk")) return snapshot;
@@ -216,20 +220,20 @@ function projectToReaderTier(
 }
 
 /** Read a fresh snapshot only when it still describes this target identity. */
-export function readTargetModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
-	options: TargetModelCacheOptions = {},
-): TargetModelSnapshot | null {
-	const path = targetModelSnapshotPath(target.id, options.cacheDir);
+export function readConnectionModelSnapshot(
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
+	options: ConnectionModelCacheOptions = {},
+): ConnectionModelSnapshot | null {
+	const path = connectionModelSnapshotPath(target.id, options.cacheDir);
 	if (!existsSync(path)) return null;
 	try {
 		const snapshot = parseSnapshot(JSON.parse(readFileSync(path, "utf8")) as unknown);
 		if (snapshot === null) return null;
-		if (snapshot.targetId !== target.id || snapshot.runtimeId !== target.runtime) return null;
+		if (snapshot.connectionId !== target.id || snapshot.runtimeId !== target.runtime) return null;
 		if (snapshot.url !== (target.url ?? null)) return null;
 		const observedMs = Date.parse(snapshot.observedAt);
 		const nowMs = options.nowMs ?? Date.now();
-		const ttlMs = options.ttlMs ?? TARGET_MODEL_CACHE_TTL_MS;
+		const ttlMs = options.ttlMs ?? CONNECTION_MODEL_CACHE_TTL_MS;
 		if (observedMs > nowMs || nowMs - observedMs >= ttlMs) return null;
 		return projectToReaderTier(snapshot, target);
 	} catch {
@@ -238,18 +242,18 @@ export function readTargetModelSnapshot(
 }
 
 /** Best-effort atomic replacement of one target's disposable probe snapshot. */
-export function recordTargetModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
+export function recordConnectionModelSnapshot(
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	models: ReadonlyArray<string>,
 	options: Pick<
-		TargetModelCacheOptions,
+		ConnectionModelCacheOptions,
 		"cacheDir" | "nowMs" | "modelLabels" | "modelCreatedAt" | "modelCapabilities" | "modelContextWindows"
 	> = {},
 ): boolean {
 	if (target.id.length === 0 || target.runtime.length === 0) return false;
-	const snapshot: TargetModelSnapshot = {
-		version: TARGET_MODEL_CACHE_VERSION,
-		targetId: target.id,
+	const snapshot: ConnectionModelSnapshot = {
+		version: CONNECTION_MODEL_CACHE_VERSION,
+		connectionId: target.id,
 		runtimeId: target.runtime,
 		url: target.url ?? null,
 		models: normalizedModels(models),
@@ -266,15 +270,15 @@ export function recordTargetModelSnapshot(
 	try {
 		// Every successful probe confirms the same list. Rewriting it costs a synchronous fsync on the probe path,
 		// so a snapshot that already says the same and is not yet half way to expiry stands as written.
-		const existing = readTargetModelSnapshot(target, {
+		const existing = readConnectionModelSnapshot(target, {
 			...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
 			...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
-			ttlMs: TARGET_MODEL_CACHE_TTL_MS / 2,
+			ttlMs: CONNECTION_MODEL_CACHE_TTL_MS / 2,
 		});
 		if (existing !== null && sameSnapshotContent(existing, snapshot)) return true;
 		// The writer's root check; reads resolve the root without creating it.
 		const cacheDir = options.cacheDir ?? pancodeCacheDir();
-		safeResourceWrite(targetModelSnapshotPath(target.id, cacheDir), `${JSON.stringify(snapshot, null, 2)}\n`, {
+		safeResourceWrite(connectionModelSnapshotPath(target.id, cacheDir), `${JSON.stringify(snapshot, null, 2)}\n`, {
 			encoding: "utf8",
 		});
 		return true;
@@ -288,12 +292,12 @@ export function recordTargetModelSnapshot(
  * records nothing, and a partial rewrite would drop the capabilities a later process needs to answer from it.
  */
 export function recordProbedModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
 	probe: ProbeResult,
 ): void {
 	if (!probe.ok || probe.modelsSource === "cache" || probe.models === undefined || probe.models.length === 0) return;
-	recordTargetModelSnapshot(target, probe.models, {
+	recordConnectionModelSnapshot(target, probe.models, {
 		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
 		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),
@@ -301,7 +305,7 @@ export function recordProbedModelSnapshot(
 	});
 }
 
-function sameSnapshotContent(left: TargetModelSnapshot, right: TargetModelSnapshot): boolean {
+function sameSnapshotContent(left: ConnectionModelSnapshot, right: ConnectionModelSnapshot): boolean {
 	const { observedAt: _left, ...leftContent } = left;
 	const { observedAt: _right, ...rightContent } = right;
 	return JSON.stringify(leftContent) === JSON.stringify(rightContent);

@@ -48,4 +48,5 @@ export function fleetRoutes(app: Hono, hub: EventHub, fleet: FleetService, artif
 	);
 	register(app, hub, routes.fleetCouncils, () => fleet.read({ kind: "councils" }, routes.fleetCouncils.response));
 	register(app, hub, routes.fleetGates, () => fleet.read({ kind: "gates" }, routes.fleetGates.response));
+	register(app, hub, routes.fleetCollectives, () => fleet.collectives());
 }

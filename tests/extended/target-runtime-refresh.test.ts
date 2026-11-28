@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { MiddlewareContract } from "../../src/domains/middleware/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
 import { createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
@@ -22,7 +22,7 @@ test("editing a selected target refreshes the next request and retains portable 
 	settings.chat.prewarm = false;
 	settings.chat.retry.baseDelayMs = 1;
 	settings.chat.retry.maxDelayMs = 1;
-	const target: TargetDescriptor = {
+	const target: ConnectionDescriptor = {
 		id: "gateway",
 		runtime: "litellm",
 		url: first.url,
@@ -31,7 +31,7 @@ test("editing a selected target refreshes the next request and retains portable 
 	};
 	const authTargets: string[] = [];
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => litellm,
 		getDetectedReasoning: () => false,
 		list: () => [
@@ -46,7 +46,7 @@ test("editing a selected target refreshes the next request and retains portable 
 			},
 		],
 		auth: {
-			resolveForTarget: async (current: TargetDescriptor) => {
+			resolveForConnection: async (current: ConnectionDescriptor) => {
 				authTargets.push(current.auth?.apiKeyRef ?? "");
 				return { apiKey: current.auth?.apiKeyRef };
 			},

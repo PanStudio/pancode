@@ -72,6 +72,15 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			requestOrigin: lifecycle.requestOrigin,
 			...rootOriginFields(req),
 			task: req.task,
+			...(attempt.ledgerSeat === null
+				? {}
+				: {
+						ledgerLocator: {
+							ledger: attempt.ledgerSeat.ref.id,
+							collective: attempt.ledgerSeat.ref.collective,
+							member: attempt.ledgerSeat.member,
+						},
+					}),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			budget: lifecycle.budgetEnvelope,
 			targetId: lifecycle.target.target.id,

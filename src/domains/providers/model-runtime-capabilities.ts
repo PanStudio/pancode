@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Api, Model } from "../../engine/types.js";
 import { getCatalogModelForRuntime } from "./catalog.js";
-import type { ProvidersContract, TargetStatus } from "./contract.js";
+import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
 import { inferLocalModelFamily, isHarmonyModelId } from "./model-family.js";
 import {
@@ -18,6 +18,7 @@ import {
 	THINKING_LEVELS,
 	type ThinkingLevel,
 } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBase, KnowledgeBaseHit } from "./types/knowledge-base.js";
 import {
 	extractLocalModelQuirks,
@@ -27,7 +28,6 @@ import {
 	type ThinkingQuirks,
 } from "./types/local-model-quirks.js";
 import type { RuntimeApiFamily, RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 export type AppliedThinkingNoticeKind = "applied" | "ignored-on-off" | "always-on" | "unsupported";
 export type ThinkingBudgetEnforcement = "enforced" | "informational" | "none";
@@ -729,7 +729,7 @@ export function resolveModelRuntimeCapabilities(
 }
 
 function resolveModelRuntimeCapabilitiesForStatus(
-	status: Pick<TargetStatus, "target" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelId">,
+	status: Pick<ConnectionStatus, "target" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelId">,
 	wireModelId: string | null | undefined,
 	knowledgeBase: KnowledgeBase | null,
 	options?: { detectedReasoning?: boolean | null; configuredThinkingLevel?: ThinkingLevel },
@@ -889,8 +889,8 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 	});
 }
 
-export function resolveTargetRuntimeCapabilities(
-	target: TargetDescriptor,
+export function resolveConnectionRuntimeCapabilities(
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	wireModelId: string,
 	capabilities: CapabilityFlags,

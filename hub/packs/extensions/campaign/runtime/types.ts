@@ -3,9 +3,9 @@ import type { ExtensionRunDigest } from "pancode/sdk/extension";
 /** 2: entries repeat (`repetition`), and each carries the run's `completion` and `verification` from its run_end. */
 export const CAMPAIGN_SCHEMA_VERSION = 2;
 
-/** One roster entry: the target, model and thinking level one run uses, and the label naming its row and directory. */
+/** One roster entry: the connection, model and thinking level one run uses, and the label naming its row and directory. */
 export interface RosterEntry {
-	target: string;
+	connection: string;
 	model: string;
 	thinking: string | null;
 	label: string;
@@ -59,7 +59,7 @@ export interface CampaignEntryResult {
 	/** Which pass over the roster this run is, from 0. */
 	repetition: number;
 	label: string;
-	target: string;
+	connection: string;
 	model: string;
 	thinking: string | null;
 	status: CampaignEntryStatus;

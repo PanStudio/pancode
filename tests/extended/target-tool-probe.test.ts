@@ -10,12 +10,16 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { ProvidersContract, TargetStatus, ToolCallVerification } from "../../src/domains/providers/contract.js";
+import type {
+	ConnectionStatus,
+	ProvidersContract,
+	ToolCallVerification,
+} from "../../src/domains/providers/contract.js";
 import { probeToolCall, TOOL_PROBE_TOOL_NAME } from "../../src/domains/providers/probe/tool-call.js";
-import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection, runtimeConnectionSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import ollamaRuntime from "../../src/domains/providers/runtimes/local-native/ollama.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { ensurePiAiRegistered } from "../../src/engine/ai.js";
 import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
 import type { EngineModel } from "../../src/engine/types.js";
@@ -36,12 +40,12 @@ ensurePiAiRegistered();
 registerPancodeApiProviders();
 
 function openAICompatModel(url: string): EngineModel {
-	const target: TargetDescriptor = { id: "compat", runtime: "openai-compat", url, defaultModel: MODEL };
+	const target: ConnectionDescriptor = { id: "compat", runtime: "openai-compat", url, defaultModel: MODEL };
 	return openAICompatRuntime.synthesizeModel(target, MODEL, null) as EngineModel;
 }
 
 function ollamaModel(url: string): EngineModel {
-	const target: TargetDescriptor = { id: "ollama", runtime: "ollama", url, defaultModel: MODEL };
+	const target: ConnectionDescriptor = { id: "ollama", runtime: "ollama", url, defaultModel: MODEL };
 	return ollamaRuntime.synthesizeModel(target, MODEL, null) as EngineModel;
 }
 
@@ -198,10 +202,10 @@ describe("targets --probe --tools", () => {
 		const server = await fixture();
 
 		const out = JSON.parse(await runTargets(server.url, ["--probe", "--json"])) as {
-			targets: Array<Record<string, unknown>>;
+			connections: Array<Record<string, unknown>>;
 		};
 
-		strictEqual(out.targets[0]?.toolProbe, undefined);
+		strictEqual(out.connections[0]?.toolProbe, undefined);
 		strictEqual(
 			server.requests.some((request) => Array.isArray(request.tools)),
 			false,
@@ -213,14 +217,14 @@ describe("targets --probe --tools", () => {
 		const server = await fixture();
 
 		const out = JSON.parse(await runTargets(server.url, ["--probe", "--tools", "--json"])) as {
-			targets: Array<{ toolProbe?: Record<string, unknown>; capabilities: { tools: boolean } }>;
+			connections: Array<{ toolProbe?: Record<string, unknown>; capabilities: { tools: boolean } }>;
 		};
 
-		const probe = out.targets[0]?.toolProbe;
+		const probe = out.connections[0]?.toolProbe;
 		strictEqual(probe?.status, "verified");
 		strictEqual(probe?.modelId, MODEL);
 		strictEqual(probe?.streamed, true);
-		strictEqual(out.targets[0]?.capabilities.tools, true);
+		strictEqual(out.connections[0]?.capabilities.tools, true);
 		strictEqual(server.requests.filter((request) => Array.isArray(request.tools)).length, 1);
 
 		const table = await runTargets(server.url, ["--probe", "--tools"]);
@@ -299,7 +303,7 @@ describe("targets --probe --tools", () => {
 		return { url, target, resident, releases };
 	}
 
-	type ToolProbeJson = { targets: Array<{ toolProbe?: ToolCallVerification }> };
+	type ToolProbeJson = { connections: Array<{ toolProbe?: ToolCallVerification }> };
 
 	it("releases a cold Ollama model the probe loaded before the command returns (#379)", async () => {
 		const ollama = await ollamaServer();
@@ -308,7 +312,7 @@ describe("targets --probe --tools", () => {
 			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.target),
 		) as ToolProbeJson;
 
-		strictEqual(out.targets[0]?.toolProbe?.status, "verified");
+		strictEqual(out.connections[0]?.toolProbe?.status, "verified");
 		deepStrictEqual(ollama.releases, [{ model: OLLAMA_MODEL, keep_alive: 0 }]);
 		strictEqual(ollama.resident.size, 0);
 	});
@@ -320,7 +324,7 @@ describe("targets --probe --tools", () => {
 			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.target),
 		) as ToolProbeJson;
 
-		strictEqual(out.targets[0]?.toolProbe?.status, "verified");
+		strictEqual(out.connections[0]?.toolProbe?.status, "verified");
 		deepStrictEqual(ollama.releases, []);
 		ok(ollama.resident.has(OLLAMA_MODEL));
 	});
@@ -333,7 +337,7 @@ describe("targets --probe --tools", () => {
 		const [passed, timedOut] = await Promise.all([
 			runTargets(slow.url, ["--probe", "--tools", "--json"], slow.target),
 			runTargets(bounded.url, ["--probe", "--tools", "--tools-timeout", "1", "--json"], bounded.target),
-		]).then((outputs) => outputs.map((output) => (JSON.parse(output) as ToolProbeJson).targets[0]?.toolProbe));
+		]).then((outputs) => outputs.map((output) => (JSON.parse(output) as ToolProbeJson).connections[0]?.toolProbe));
 
 		strictEqual(passed?.error, undefined);
 		strictEqual(passed?.status, "verified");
@@ -350,7 +354,7 @@ describe("runtime resolution with a tool probe result", () => {
 		const stub = dispatchStubContext({ settings, runtime: openAICompatRuntime });
 		const providers = stub.getContract("providers");
 		if (!providers) throw new Error("stub has no providers contract");
-		const status = providers.list()[0] as TargetStatus;
+		const status = providers.list()[0] as ConnectionStatus;
 		status.toolProbe = toolProbe;
 		return providers;
 	}
@@ -365,20 +369,20 @@ describe("runtime resolution with a tool probe result", () => {
 			error: "response was not streamed (1 frame before done)",
 		});
 
-		const resolved = resolveRuntimeTarget(providers, { targetId: "local", wireModelId: MODEL });
+		const resolved = resolveRuntimeConnection(providers, { targetId: "local", wireModelId: MODEL });
 
 		ok(resolved.ok);
 		strictEqual(resolved.target.toolsVerification?.status, "failed");
 		strictEqual(resolved.target.toolsVerification?.source, "probe");
 		const warning = resolved.diagnostics.find((entry) => entry.code === "tools-probe-failed");
 		match(warning?.message ?? "", /not streamed/);
-		strictEqual(runtimeTargetSnapshot(resolved.target).toolsVerification?.status, "failed");
+		strictEqual(runtimeConnectionSnapshot(resolved.target).toolsVerification?.status, "failed");
 	});
 
 	it("ignores a probe of another model", () => {
 		const providers = providersWithProbe({ ...base, status: "verified", modelId: "other-model" });
 
-		const resolved = resolveRuntimeTarget(providers, { targetId: "local", wireModelId: MODEL });
+		const resolved = resolveRuntimeConnection(providers, { targetId: "local", wireModelId: MODEL });
 
 		ok(resolved.ok);
 		strictEqual(resolved.target.toolsVerification, undefined);

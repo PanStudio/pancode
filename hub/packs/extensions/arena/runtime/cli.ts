@@ -12,7 +12,7 @@ import {
 import { type ArenaMatchView, ArenaRevealRefused, arenaMatchView, fitArenaView } from "./view.ts";
 
 export const HELP = `Usage:
-  pancode arena run --contender <target>/<model> --contender <target>/<model> [...] [options] <prompt>
+  pancode arena run --contender <connection>/<model> --contender <connection>/<model> [...] [options] <prompt>
   pancode arena show <match-id> [--reveal] [--json]
   pancode arena vote <match-id> A|B|C|D|tie|both-bad [--note <text>] [--replace] [--json]
   pancode arena list [--suite <name>] [--json]
@@ -24,7 +24,7 @@ records results and never judges: no model grades a contender, and standings
 come from your votes.
 
 run options:
-  --contender <target>/<model>  a contender; split at the first "/", repeat 2 to ${ARENA_MAX_CONTENDERS} times
+  --contender <connection>/<model>  a contender; split at the first "/", repeat 2 to ${ARENA_MAX_CONTENDERS} times
   --cwd <dir>                   project to run in (default: current directory)
   --timeout <seconds>           each contender's run --timeout (default 600, at most 86400)
   --max-cost-usd <N>            each contender's run --max-cost-usd (default and at most 1000);
@@ -49,7 +49,7 @@ blocks. Unconfined yolo is refused here.
 show hides who each contender is, along with duration, tokens and cost, until
 the match has a vote; --reveal before voting is refused. vote records one
 choice per match, and --replace changes it; every vote stays in the journal.
-standings counts wins, losses, ties and both-bad per target/model, and shows an
+standings counts wins, losses, ties and both-bad per connection/model, and shows an
 Elo rating once an identity has 5 or more votes.
 
 Matches live under <project>/.pancode/data/arena/<match-id>/.`;
@@ -167,9 +167,9 @@ function single(parsed: Parsed, flag: string): string | undefined {
 function contenderSpec(value: string): ArenaContenderSpec {
 	const slash = value.indexOf("/");
 	if (slash <= 0 || slash === value.length - 1) {
-		throw new ArenaUsageError(`--contender takes <target>/<model>, got '${value}'`);
+		throw new ArenaUsageError(`--contender takes <connection>/<model>, got '${value}'`);
 	}
-	return { target: value.slice(0, slash), model: value.slice(slash + 1) };
+	return { connection: value.slice(0, slash), model: value.slice(slash + 1) };
 }
 
 function positiveInteger(flag: string, value: string | undefined, fallback: number): number {
@@ -217,7 +217,7 @@ export function renderView(view: ArenaMatchView): string {
 		if (entry.reveal) {
 			const seconds = entry.reveal.durationMs === null ? "?" : `${(entry.reveal.durationMs / 1000).toFixed(1)}s`;
 			out.push(
-				`   ${entry.label} = ${entry.reveal.target}/${entry.reveal.model}  ${seconds}  tokens ${entry.reveal.tokens}  cost ${entry.reveal.cost}${entry.reveal.sessionId ? `  session ${entry.reveal.sessionId}` : ""}`,
+				`   ${entry.label} = ${entry.reveal.connection}/${entry.reveal.model}  ${seconds}  tokens ${entry.reveal.tokens}  cost ${entry.reveal.cost}${entry.reveal.sessionId ? `  session ${entry.reveal.sessionId}` : ""}`,
 			);
 		}
 		if (entry.check) {
@@ -371,7 +371,7 @@ function listCommand(args: string[], host: ArenaHost, out: Out): number {
 		prompt: match.prompt,
 		contenders: match.contenders.length,
 		vote: vote?.choice ?? null,
-		identities: vote === null ? null : match.contenders.map((c) => `${c.target}/${c.model}`),
+		identities: vote === null ? null : match.contenders.map((c) => `${c.connection}/${c.model}`),
 	}));
 	if (parsed.flags.has("--json")) {
 		out.write(`${JSON.stringify({ matches: rows })}\n`);

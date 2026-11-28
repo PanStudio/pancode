@@ -6,9 +6,9 @@ import type { DispatchRequest } from "./contract.js";
 import {
 	emptyJointHardFilterVerdicts,
 	type JointAgentDimension,
+	type JointConnectionDimension,
 	type JointNodeDimension,
 	type JointRouteResolverInput,
-	type JointTargetDimension,
 } from "./joint-route-resolver.js";
 import { routeBoundaryRejections } from "./route-candidates.js";
 import type { RouteCandidate } from "./route-decision.js";
@@ -21,15 +21,15 @@ export function adaptJointRouteInput(input: {
 	executedRoute: RouteCandidate;
 	agents: JointRouteResolverInput["agents"];
 	agentSelection: JointRouteResolverInput["agentSelection"];
-	targets: ReadonlyArray<JointTargetDimension>;
+	targets: ReadonlyArray<JointConnectionDimension>;
 	nodes: ReadonlyArray<JointNodeDimension>;
 	intent: JointRouteResolverInput["intent"];
 	independenceSubject: JointRouteResolverInput["independenceSubject"];
 	settingsFingerprint: string;
 	readiness: RouteReadinessEvidenceWindow;
-	cooldown(target: JointTargetDimension): string | null;
+	cooldown(target: JointConnectionDimension): string | null;
 	facts(
-		target: JointTargetDimension,
+		target: JointConnectionDimension,
 		node: JointNodeDimension,
 	): {
 		ok: boolean;
@@ -38,7 +38,7 @@ export function adaptJointRouteInput(input: {
 	};
 	preview(
 		agent: JointAgentDimension,
-		target: JointTargetDimension,
+		target: JointConnectionDimension,
 		node: JointNodeDimension,
 	): {
 		candidate: RouteCandidate;

@@ -27,7 +27,7 @@ import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { endpointCapacityUsage } from "../dispatch/capacity-lease.js";
 import { prepareBackgroundModelMetadata } from "../providers/background-model-metadata.js";
 import { resolveEffectivePricing } from "../providers/catalog.js";
-import type { ProvidersContract, ResolvedRuntimeTarget, TargetDescriptor } from "../providers/index.js";
+import type { ConnectionDescriptor, ProvidersContract, ResolvedRuntimeConnection } from "../providers/index.js";
 import {
 	applyModelCapabilityPatch,
 	backgroundMemoryAdmissionLimit,
@@ -37,9 +37,9 @@ import {
 	firstRuntimeResolutionError,
 	modelStreamUsage,
 	recordEndpointThroughput,
-	refineRuntimeTargetWithModelHints,
+	refineRuntimeConnectionWithModelHints,
 	resolveEndpointCapacities,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 	THINKING_LEVELS,
 } from "../providers/index.js";
 import { hasLiveModelCatalog, modelResidencyForStatus } from "../providers/model-discovery.js";
@@ -337,7 +337,7 @@ export function prepareBackgroundMemoryModel(
 		const residency = modelResidencyForStatus(status, wireModelId);
 		if (residency === "absent" || residency === "loading") throw new Error(`model ${wireModelId} is ${residency}`);
 	}
-	const resolved = resolveRuntimeTarget(providers, {
+	const resolved = resolveRuntimeConnection(providers, {
 		targetId,
 		wireModelId,
 		// Memory reads a trajectory and writes a fixed envelope. Reasoning adds
@@ -355,7 +355,7 @@ export function prepareBackgroundMemoryModel(
 	}
 	const kbHit = providers.knowledgeBase?.lookup(resolved.target.wireModelId, resolved.target.runtime.id) ?? null;
 	const model = resolved.target.runtime.synthesizeModel(resolved.target.target, resolved.target.wireModelId, kbHit);
-	const refined = refineRuntimeTargetWithModelHints(resolved.target, model, providers.knowledgeBase);
+	const refined = refineRuntimeConnectionWithModelHints(resolved.target, model, providers.knowledgeBase);
 	applyModelCapabilityPatch(model, refined.capabilities);
 	return { model, refined };
 }
@@ -365,7 +365,7 @@ export function prepareBackgroundMemoryModel(
  * takes no level at all (none, or always on); else its lowest supported level, which the wire then names explicitly.
  * An off the model does not list otherwise leaves the effort out, and the server's default level runs (C-2).
  */
-function leastThinkingLevel(refined: ResolvedRuntimeTarget): ThinkingLevel {
+function leastThinkingLevel(refined: ResolvedRuntimeConnection): ThinkingLevel {
 	const { mechanism, supportedLevels } = refined.modelRuntime.thinking;
 	if (supportedLevels.includes("off") || mechanism === "none" || mechanism === "always-on") return "off";
 	return THINKING_LEVELS.find((level) => supportedLevels.includes(level)) ?? "off";
@@ -399,7 +399,7 @@ export function memoryObservationCapacity(providers: ProvidersContract, settings
 function memoryAdmissionLimitFor(
 	providers: ProvidersContract,
 	endpointKey: string,
-	targets: ReadonlyArray<TargetDescriptor>,
+	targets: ReadonlyArray<ConnectionDescriptor>,
 ): number {
 	const capacity = resolveEndpointCapacities({
 		statuses: providers.list(),
@@ -420,9 +420,9 @@ function memoryAdmissionLimitFor(
  */
 function backgroundMemoryEndpointKey(
 	providers: ProvidersContract,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	wireModelId: string,
-	targets: ReadonlyArray<TargetDescriptor>,
+	targets: ReadonlyArray<ConnectionDescriptor>,
 ): string | null {
 	return backgroundSlotKey(
 		target,
@@ -439,7 +439,7 @@ function backgroundMemoryEndpointKey(
 function backgroundMemoryEndpointBusy(
 	providers: ProvidersContract,
 	endpointKey: string | null,
-	targets: ReadonlyArray<TargetDescriptor>,
+	targets: ReadonlyArray<ConnectionDescriptor>,
 ): boolean {
 	if (endpointKey === null) return false;
 	const limit = memoryAdmissionLimitFor(providers, endpointKey, targets);
@@ -453,7 +453,7 @@ function prepareBackgroundMemoryRoute(
 	timeoutMs: number,
 	bus: Pick<TelemetryHub, "emit"> | null,
 	selection: BackgroundMemoryRoute["selection"],
-	targets: ReadonlyArray<TargetDescriptor>,
+	targets: ReadonlyArray<ConnectionDescriptor>,
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",
@@ -495,7 +495,7 @@ function prepareBackgroundMemoryRoute(
 					const throughput = endpointThroughput(endpointKey);
 					let routeQuota = routeFacts.quotaProviderId === null ? null : observedQuota(routeFacts.quotaProviderId, nowMs);
 					if (initial.refined.runtimeId === "openai-codex") {
-						const status = providers.auth.statusForTarget(initial.refined.target, initial.refined.runtime);
+						const status = providers.auth.statusForConnection(initial.refined.target, initial.refined.runtime);
 						const stored = providers.auth.getStored(status.providerId);
 						const scope =
 							status.source === "stored-oauth" && stored?.type === "oauth" ? codexAccountScope(stored.access) : null;
@@ -504,7 +504,7 @@ function prepareBackgroundMemoryRoute(
 						const streamed = observedCodexQuota(targetId, scope, nowMs);
 						if (streamed !== null && !streamed.stale) routeQuota = streamed;
 					} else if (initial.refined.runtimeId === "anthropic-max") {
-						const status = providers.auth.statusForTarget(initial.refined.target, initial.refined.runtime);
+						const status = providers.auth.statusForConnection(initial.refined.target, initial.refined.runtime);
 						const profile = status.source === "stored-oauth" ? status.providerId : null;
 						// #423: the provider-wide poll belongs only to PanCode's default OAuth profile.
 						if (profile !== "anthropic-max") routeQuota = null;
@@ -749,7 +749,7 @@ export function createBackgroundCallJournal(
 	const journal = (targetId: string, modelId: string, purpose: MemorySurfaceId): CallJournalOptions | undefined => {
 		const origin = currentOrigin();
 		const acquire = acquireTelemetrySession();
-		const target = providers.getTarget(targetId);
+		const target = providers.getConnection(targetId);
 		const runtime = target ? providers.getRuntime(target.runtime) : null;
 		if (!acquire || !target || !runtime) return undefined;
 		const pricing = resolveEffectivePricing(target, runtime, modelId);
@@ -873,7 +873,7 @@ export function createBackgroundMemoryRouting(
 				level: "info",
 				message,
 				targetId: route.targetId,
-				runtimeId: providers.getTarget(route.targetId)?.runtime ?? "unknown",
+				runtimeId: providers.getConnection(route.targetId)?.runtime ?? "unknown",
 				model: route.wireModelId,
 			},
 			bus,

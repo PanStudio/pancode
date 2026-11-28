@@ -32,6 +32,7 @@ export { foldLedger } from "./fold.js";
 export type {
 	AttemptEnd,
 	LedgerSeatRef,
+	OpenCollectiveInput,
 	OpenPeerCollectiveInput,
 	PeerCollective,
 	PeerTask,
@@ -46,10 +47,12 @@ export {
 	hostLedger,
 	joinSeat,
 	memberPageSource,
+	openCollective,
 	openCollectives,
 	openPeerCollective,
 	readLedgerSource,
 	releaseHostLedger,
+	skipTasks,
 } from "./host.js";
 export type { HostEntryDraft, LedgerAdmission, LedgerIngress } from "./ledger.js";
 export { AgentLedger, LEDGER_COLLECTIVE_MAX_BYTES, LEDGER_INBOX_MAX_BYTES } from "./ledger.js";

@@ -3,8 +3,8 @@
 import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
 import { canOpenBrowser } from "../core/open-browser.js";
-import { authStoragePath, openAuthStorage, targetRequiresAuth } from "../domains/providers/auth/index.js";
-import { resolveRuntimeAuthTarget } from "../domains/providers/index.js";
+import { authStoragePath, connectionRequiresAuth, openAuthStorage } from "../domains/providers/auth/index.js";
+import { resolveRuntimeAuthConnection } from "../domains/providers/index.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import { loginOAuthRuntime } from "./configure-oauth.js";
 import {
@@ -20,7 +20,9 @@ import { credentialFileProtection } from "./shared.js";
 
 /** The credential source the screen opens on, which is the one that is usually right. */
 function defaultCredentialSource(runtime: RuntimeDescriptor, targetId: string): CredentialSource {
-	const status = openAuthStorage().statusForTarget(resolveRuntimeAuthTarget(runtime), { includeFallback: false });
+	const status = openAuthStorage().statusForConnection(resolveRuntimeAuthConnection(runtime), {
+		includeFallback: false,
+	});
 	if (status.source === "stored-api-key") return "keep";
 	if (status.source === "environment") return "env";
 	if (runtime.id === "litellm") return "stored";
@@ -28,7 +30,7 @@ function defaultCredentialSource(runtime: RuntimeDescriptor, targetId: string): 
 	// shell environment variables. The screen states the storage properties and
 	// keeps the environment-variable option available for managed deployments.
 	// A local server that needs no key still opens on No key.
-	return targetRequiresAuth({ id: targetId, runtime: runtime.id }, runtime) ? "stored" : "skip";
+	return connectionRequiresAuth({ id: targetId, runtime: runtime.id }, runtime) ? "stored" : "skip";
 }
 
 /**

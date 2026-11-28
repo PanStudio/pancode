@@ -36,7 +36,7 @@ const request: ResearchStartRequest = {
 	maxWallMinutes: 10,
 	allowUnpriced: true,
 	goal: "make stats.py faster",
-	target: "mini",
+	connection: "mini",
 	model: "mini/qwen3.8-27b-iq4r-v4",
 };
 
@@ -71,7 +71,7 @@ test("research contracts accept real CLI output and admit only a fixed start arg
 		"--allow-unpriced",
 		"--goal",
 		"make stats.py faster",
-		"--target",
+		"--connection",
 		"mini",
 		"--model",
 		"mini/qwen3.8-27b-iq4r-v4",

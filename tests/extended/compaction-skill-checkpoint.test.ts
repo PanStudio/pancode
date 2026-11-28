@@ -357,7 +357,7 @@ describe("mandatory request-fit compaction", () => {
 					synthesizeModel: () => structuredClone(model),
 				};
 				const providers = {
-					getTarget: () => target,
+					getConnection: () => target,
 					getRuntime: () => runtime,
 					getDetectedReasoning: () => false,
 					list: () => [

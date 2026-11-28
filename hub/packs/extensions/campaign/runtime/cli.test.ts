@@ -16,7 +16,7 @@ interface Setup {
 function setup(): Setup {
 	const root = mkdtempSync(join(tmpdir(), "campaign-cli-"));
 	mkdirSync(join(root, "fixture"));
-	writeFileSync(join(root, "roster.yaml"), JSON.stringify({ roster: [{ target: "t", model: "m" }] }));
+	writeFileSync(join(root, "roster.yaml"), JSON.stringify({ roster: [{ connection: "t", model: "m" }] }));
 	writeFileSync(join(root, "answers.yaml"), "answers: []\n");
 	const args = [
 		"run",
@@ -71,7 +71,7 @@ function result(input: CampaignInput, statuses: Array<CampaignResult["entries"][
 			index,
 			repetition: 0,
 			label: `e${index}`,
-			target: "t",
+			connection: "t",
 			model: "m",
 			thinking: null,
 			status,
@@ -138,10 +138,12 @@ describe("campaign command line", () => {
 
 	it("prefixes the file to roster, answers and path refusals", async () => {
 		const { args, host, root } = setup();
-		writeFileSync(join(root, "bad.yaml"), JSON.stringify({ roster: [{ target: "t" }] }));
+		writeFileSync(join(root, "bad.yaml"), JSON.stringify({ roster: [{ connection: "t" }] }));
 		const roster = await runCampaignCli(
 			args,
-			host({ readText: (file) => (file.endsWith("roster.yaml") ? JSON.stringify({ roster: [{ target: "t" }] }) : "") }),
+			host({
+				readText: (file) => (file.endsWith("roster.yaml") ? JSON.stringify({ roster: [{ connection: "t" }] }) : ""),
+			}),
 		);
 		assert.equal(
 			roster.stderr,

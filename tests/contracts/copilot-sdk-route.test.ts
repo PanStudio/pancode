@@ -34,17 +34,20 @@ import { prepareWorkerModelListing } from "../../src/domains/dispatch/worker-mod
 import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { createBackgroundMemoryModelClient } from "../../src/domains/memory/background-route.js";
 import { prepareListedModelCapabilities } from "../../src/domains/providers/background-model-metadata.js";
+import {
+	readConnectionModelSnapshot,
+	recordConnectionModelSnapshot,
+} from "../../src/domains/providers/connection-model-cache.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { copilotAuthState, detectCopilotLogin, prepareCopilotSdk } from "../../src/domains/providers/copilot-setup.js";
 import { endpointCapacityFor, registerForegroundStream } from "../../src/domains/providers/endpoint-capacity.js";
 import { toContextOverflowError } from "../../src/domains/providers/errors.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
 import { resolveModelRuntimeCapabilitiesForModel } from "../../src/domains/providers/model-runtime-capabilities.js";
-import { resolveRuntimeTarget } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
-import { readTargetModelSnapshot, recordTargetModelSnapshot } from "../../src/domains/providers/target-model-cache.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { ProbeContext } from "../../src/domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
 import { quotaDenial } from "../../src/domains/quota/pool-reading.js";
 import { copilotStreamReading, type QuotaReading } from "../../src/domains/quota/reading.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
@@ -884,7 +887,7 @@ test("a later process reads each context tier's window from the cached listing, 
 			const id = `copilot-tier-${writer}`;
 			ok((await (await newProcess()).probe({ id, runtime: "copilot-sdk", contextTier: writer }, {} as ProbeContext)).ok);
 			const later = await newProcess();
-			const target = { id, runtime: "copilot-sdk", contextTier: reader } as TargetDescriptor;
+			const target = { id, runtime: "copilot-sdk", contextTier: reader } as ConnectionDescriptor;
 			const cached = await later.probe(target, {} as ProbeContext);
 			strictEqual(cached.modelsSource, "cache");
 			strictEqual(cached.modelCapabilities?.tiered?.contextWindow, windows[reader], `${writer} -> ${reader}`);
@@ -892,17 +895,17 @@ test("a later process reads each context tier's window from the cached listing, 
 		}
 		// The status fallback reads the snapshot itself, and sees the reader's tier, not the writer's.
 		const readBack = (tier: "default" | "long_context") =>
-			readTargetModelSnapshot({ id: "copilot-tier-long_context", runtime: "copilot-sdk", contextTier: tier })
+			readConnectionModelSnapshot({ id: "copilot-tier-long_context", runtime: "copilot-sdk", contextTier: tier })
 				?.modelCapabilities?.tiered?.contextWindow;
 		deepStrictEqual([readBack("default"), readBack("long_context")], [200_000, 1_000_000]);
 		// A snapshot written before per-tier windows were kept does not say which tier wrote its one window: here a
 		// long-context writer's. No tier trusts it: the first reader lists afresh and rewrites it with both tiers.
 		const id = "copilot-tier-legacy";
-		recordTargetModelSnapshot({ id, runtime: "copilot-sdk" }, ["tiered"], {
+		recordConnectionModelSnapshot({ id, runtime: "copilot-sdk" }, ["tiered"], {
 			modelCapabilities: { tiered: { contextWindow: 1_000_000 } },
 		});
 		strictEqual(
-			readTargetModelSnapshot({ id, runtime: "copilot-sdk" })?.modelCapabilities?.tiered?.contextWindow,
+			readConnectionModelSnapshot({ id, runtime: "copilot-sdk" })?.modelCapabilities?.tiered?.contextWindow,
 			undefined,
 		);
 		for (const [tier, source] of [
@@ -919,12 +922,12 @@ test("a later process reads each context tier's window from the cached listing, 
 });
 
 test("configure checks a Copilot model against a live listing when a cached one exists, and keeps its capabilities", async () => {
-	const target = { id: "copilot-configure", runtime: "copilot-sdk" } as TargetDescriptor;
+	const target = { id: "copilot-configure", runtime: "copilot-sdk" } as ConnectionDescriptor;
 	ok((await copilotSdkRuntime.probe(target, {} as ProbeContext)).ok);
 	strictEqual((await copilotSdkRuntime.probe(target, {} as ProbeContext)).modelsSource, "cache");
 	const inventory = await resolveSupportedWireModels(copilotSdkRuntime, target);
 	strictEqual(inventory.source, "probe");
-	ok(readTargetModelSnapshot(target)?.modelContextWindows?.["fake-model"]);
+	ok(readConnectionModelSnapshot(target)?.modelContextWindows?.["fake-model"]);
 	const written: string[] = [];
 	const stderr = mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
 		written.push(String(chunk));
@@ -954,7 +957,7 @@ test("Copilot's listed reasoning efforts are the model's thinking levels, and ea
 		},
 	);
 	try {
-		const target = { id: "copilot", runtime: "copilot-sdk" } as TargetDescriptor;
+		const target = { id: "copilot", runtime: "copilot-sdk" } as ConnectionDescriptor;
 		ok((await copilotSdkRuntime.probe(target, {} as ProbeContext)).ok);
 		const synth = (id: string) => copilotSdkRuntime.synthesizeModel(target, id, null);
 		const thinking = (id: string, level: "off" | "medium" | "max") =>
@@ -1027,12 +1030,12 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 		});
 		strictEqual(asked()?.config.reasoningEffort, "low", "the lowest listed effort, not the default");
 		// Another caller that streams with no level keeps the effort out, and an effort sent is always a listed one.
-		const model = copilotSdkRuntime.synthesizeModel(target as TargetDescriptor, "three-levels", null);
+		const model = copilotSdkRuntime.synthesizeModel(target as ConnectionDescriptor, "three-levels", null);
 		await engineStreamSimple(model, normalizeContext({ messages: [user("hello")] }), {
 			sessionId: "off-session",
 		}).result();
 		strictEqual(asked()?.config.reasoningEffort, undefined);
-		const minimal = copilotSdkRuntime.synthesizeModel(target as TargetDescriptor, "minimal-levels", null);
+		const minimal = copilotSdkRuntime.synthesizeModel(target as ConnectionDescriptor, "minimal-levels", null);
 		const sent = await engineStreamSimple(minimal, normalizeContext({ messages: [user("hello")] }), {
 			sessionId: "minimal-session",
 			reasoning: "minimal",
@@ -1119,7 +1122,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 	const set = (configId: string, value: string) =>
 		call("session/set_config_option", { sessionId: "acp-copilot", configId, value });
 	try {
-		strictEqual(readTargetModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(target), null);
 		await call("initialize", { protocolVersion: 1 });
 		const opened = await call("session/new", { cwd, mcpServers: [] });
 		const choices = option(opened, "model").options;
@@ -1132,7 +1135,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 			"medium",
 			"high",
 		]);
-		deepStrictEqual(readTargetModelSnapshot(target)?.modelCapabilities?.["three-levels"]?.reasoningLevels, [
+		deepStrictEqual(readConnectionModelSnapshot(target)?.modelCapabilities?.["three-levels"]?.reasoningLevels, [
 			"low",
 			"medium",
 			"high",
@@ -1184,7 +1187,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 		return bundle;
 	};
 	const resolve = (providers: ProvidersContract, use: "orchestrator" | "dispatch") => {
-		const resolved = resolveRuntimeTarget(providers, {
+		const resolved = resolveRuntimeConnection(providers, {
 			targetId: target.id,
 			wireModelId: "worker-levels",
 			requestedThinkingLevel: "medium",
@@ -1197,7 +1200,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 	};
 	const bundles: Array<Awaited<ReturnType<typeof freshProcess>>> = [];
 	try {
-		strictEqual(readTargetModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(target), null);
 		const cold = await freshProcess();
 		bundles.push(cold);
 		strictEqual(resolve(cold.contract, "dispatch").capabilities.reasoning, false, "nothing listed yet");
@@ -1211,7 +1214,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 
 		const main = await freshProcess();
 		bundles.push(main);
-		await main.contract.probeTarget(target.id);
+		await main.contract.probeConnection(target.id);
 		const mainAgent = resolve(main.contract, "orchestrator");
 
 		strictEqual(mainAgent.effectiveThinkingLevel, "medium");
@@ -1257,7 +1260,7 @@ test("a cold Copilot worker lists before its route is chosen, so an id the listi
 	);
 	await dispatch.extension.start();
 	try {
-		strictEqual(readTargetModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(target), null);
 		// Cold, the only candidate is the default, so `row357-b` stays as typed; the listing makes it `row357-b.5`.
 		await rejects(
 			dispatch.contract.dispatch({
@@ -1706,7 +1709,7 @@ test("a side call leaves one spare session, and the next side call of its config
 	const origin = { id: "judge-transport", cwdHash: "judgehash" };
 	const journals = createSessionJournals(pancodeStateDir(), () => {});
 	const admit = createSideRequestAdmission({
-		providers: { getTarget: () => ({ id: "copilot", runtime: "copilot-sdk" }) } as never,
+		providers: { getConnection: () => ({ id: "copilot", runtime: "copilot-sdk" }) } as never,
 		telemetry: {
 			acquireTelemetrySession: journals.acquire,
 			settledSessionSpend: async () => ({ usd: 0 }),
@@ -2587,7 +2590,7 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 	};
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
-	ok((await copilotSdkRuntime.probe(target as TargetDescriptor, {} as ProbeContext)).ok);
+	ok((await copilotSdkRuntime.probe(target as ConnectionDescriptor, {} as ProbeContext)).ok);
 	let release!: () => void;
 	const turnHeld = new Promise<void>((resolve) => {
 		release = resolve;

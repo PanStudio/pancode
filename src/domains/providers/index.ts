@@ -7,11 +7,11 @@ export type {
 	AuthStatus,
 } from "./auth/index.js";
 export {
-	applyTargetCredentialPlan,
-	planTargetCredentialRemoval,
-	resolveAuthTarget,
-	resolveRuntimeAuthTarget,
-	targetRequiresAuth,
+	applyConnectionCredentialPlan,
+	connectionRequiresAuth,
+	planConnectionCredentialRemoval,
+	resolveAuthConnection,
+	resolveRuntimeAuthConnection,
 } from "./auth/index.js";
 export { prepareBackgroundModelMetadata } from "./background-model-metadata.js";
 export {
@@ -22,8 +22,15 @@ export {
 } from "./cache-deployment.js";
 export { AGENT_ROLE_TOOLS_REQUIRED_REASON, mergeCapabilities, supportsAgentRoleTools } from "./capabilities.js";
 export { resolveEffectivePricing } from "./catalog.js";
-export type { ProvidersContract, TargetHealth, TargetHealthStatus, TargetStatus } from "./contract.js";
-export { isOrchestratorEligibleRuntime, isTargetEligibleRuntime } from "./eligibility.js";
+export { recordConnectionCheck } from "./connection-check-record.js";
+export {
+	connectionModelSnapshotPath,
+	readConnectionModelSnapshot,
+	recordConnectionModelSnapshot,
+	recordProbedModelSnapshot,
+} from "./connection-model-cache.js";
+export type { ConnectionHealth, ConnectionHealthStatus, ConnectionStatus, ProvidersContract } from "./contract.js";
+export { isConnectionEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
 export {
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,
@@ -82,22 +89,22 @@ export {
 	type ContextWindowDetails,
 	type ContextWindowSource,
 	firstRuntimeResolutionError,
-	type ResolvedRuntimeTarget,
+	type ResolvedRuntimeConnection,
 	type RuntimeCapabilityDecision,
+	type RuntimeConnectionSnapshot,
 	type RuntimeResolutionDiagnostic,
-	type RuntimeTargetSnapshot,
-	refineRuntimeTargetWithModelHints,
-	resolveRuntimeTarget,
+	refineRuntimeConnectionWithModelHints,
+	resolveRuntimeConnection,
+	runtimeConnectionSnapshot,
 	runtimeResolutionWarnings,
 	runtimeResolutionWarningsBesideThinkingNotice,
-	runtimeTargetSnapshot,
-	synthesizeTargetModel,
+	synthesizeConnectionModel,
 } from "./runtime-resolution.js";
 export { isCopilotTransientFailure } from "./runtimes/copilot/transient-failure.js";
 export { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "./side-call-auth.js";
 export {
 	buildProviderSupportEntry,
-	configuredTargetsForRuntime,
+	configuredConnectionsForRuntime,
 	describeRuntimeModels,
 	listKnownModelsForRuntime,
 	listProviderSupportEntries,
@@ -106,13 +113,6 @@ export {
 	resolveProviderReference,
 	supportGroupLabel,
 } from "./support.js";
-export { recordTargetCheck } from "./target-check-record.js";
-export {
-	readTargetModelSnapshot,
-	recordProbedModelSnapshot,
-	recordTargetModelSnapshot,
-	targetModelSnapshotPath,
-} from "./target-model-cache.js";
 export type {
 	CapabilityFlags,
 	ThinkingLevel,
@@ -121,6 +121,8 @@ export {
 	EMPTY_CAPABILITIES,
 	THINKING_LEVELS,
 } from "./types/capability-flags.js";
+export type { ConnectionDescriptor } from "./types/connection-descriptor.js";
+export { copilotContextTierLabel, copilotContextTierOf } from "./types/connection-descriptor.js";
 export { type ContextWindowSlots, formatContextWindowSlots } from "./types/context-window-slots.js";
 export type {
 	RuntimeApiFamily,
@@ -130,5 +132,3 @@ export type {
 	RuntimeKind,
 	RuntimeTier,
 } from "./types/runtime-descriptor.js";
-export type { TargetDescriptor } from "./types/target-descriptor.js";
-export { copilotContextTierLabel, copilotContextTierOf } from "./types/target-descriptor.js";

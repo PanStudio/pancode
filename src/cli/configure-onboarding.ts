@@ -28,11 +28,11 @@ import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
-import { openAuthStorage, resolveAuthTarget } from "../domains/providers/auth/index.js";
-import { isOrchestratorEligibleRuntime, recordTargetCheck } from "../domains/providers/index.js";
+import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
+import { isOrchestratorEligibleRuntime, recordConnectionCheck } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import type { SendChatTest } from "./chat-test.js";
 import { sendChatTest } from "./chat-test.js";
 import type { ConfigureWizardHost } from "./configure-host.js";
@@ -126,7 +126,7 @@ const STEPS: ReadonlyArray<Step> = [
 function applyAnswers(
 	settings: PancodeSettings,
 	answers: Answers,
-	descriptor: TargetDescriptor,
+	descriptor: ConnectionDescriptor,
 	chatEligible: boolean,
 ): void {
 	const current = settings.connections.find((target) => target.id === descriptor.id);
@@ -159,7 +159,7 @@ export async function runOnboardingWizard(
 				/** Send one short test request before Save; a function replaces the real request in tests. */
 				verify?: boolean | SendChatTest;
 		  }
-		| { mode: "edit"; target: TargetDescriptor } = {
+		| { mode: "edit"; target: ConnectionDescriptor } = {
 		mode: "first",
 	},
 	host?: ConfigureWizardHost,
@@ -434,7 +434,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		}
 
 		const appKey = answers.storeKeyForApp && answers.apiKeyEnv ? process.env[answers.apiKeyEnv] : undefined;
-		const appTarget = resolveAuthTarget(descriptor, runtime);
+		const appTarget = resolveAuthConnection(descriptor, runtime);
 		if (appKey && appTarget.targetEnvVar) {
 			const auth = openAuthStorage();
 			// The copy is the variable's own entry, never the runtime's slot that other targets and `auth login` share.
@@ -458,7 +458,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 
 		updateSettings((settings) => applyAnswers(settings, answers, descriptor, chatEligible));
 		if (typeof answers.tested === "object" && answers.model !== undefined)
-			recordTargetCheck(descriptor, answers.model, answers.tested.latencyMs);
+			recordConnectionCheck(descriptor, answers.model, answers.tested.latencyMs);
 		wizard.host?.onTargetSaved?.();
 	} catch (error) {
 		presenter.fail("settings were not written", error instanceof Error ? error.message : String(error));

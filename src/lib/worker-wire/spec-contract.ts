@@ -36,12 +36,12 @@ import type { RunLimits } from "../../domains/dispatch/run-limits.js";
 import type { MiddlewareEffectKind, MiddlewareSnapshot } from "../../domains/middleware/index.js";
 import type {
 	CapabilityFlags,
+	ConnectionDescriptor,
 	RuntimeApiFamily,
 	RuntimeAuth,
+	RuntimeConnectionSnapshot,
 	RuntimeDescriptor,
 	RuntimeKind,
-	RuntimeTargetSnapshot,
-	TargetDescriptor,
 	ThinkingLevel,
 } from "../../domains/providers/index.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../../domains/safety/information-flow.js";
@@ -174,7 +174,7 @@ interface WorkerSpecFields {
 	dynamicHash?: string;
 	agentId: string;
 	task: string;
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	runtime: SerializedWorkerRuntimeDescriptor;
 	/** Runtime id kept as a direct lookup key for older dispatch tests and receipts. */
 	runtimeId: string;
@@ -229,7 +229,7 @@ interface WorkerSpecFields {
 	 */
 	ledger?: { id: string; collective: string; member: string; task: string; view: WorkerLedgerView };
 	/** Orchestrator-resolved effective runtime/capability decision for receipts and debugging. */
-	runtimeResolution?: RuntimeTargetSnapshot;
+	runtimeResolution?: RuntimeConnectionSnapshot;
 	/**
 	 * The run's capability envelope, sealed over `permit` (fleet M7). Its tools are the admitted surface, its write
 	 * mode the one definition of read-only, its roots the write boundaries the safety seam enforces (exact files lack

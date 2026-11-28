@@ -18,6 +18,7 @@ import {
 	visibleEntries,
 } from "../agentives/index.js";
 import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
+import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { RunResult } from "./types.js";
 import type { WorkerLedgerLink } from "./worker-channel/ledger-pager.js";
@@ -32,6 +33,8 @@ export interface AttemptLedgerSeat {
 	readonly ref: LedgerSeatRef;
 	readonly member: string;
 	readonly attempt: string;
+	/** The member reads and posts to the board; false for a seat whose facts only the host records. */
+	readonly board: boolean;
 	ingress: LedgerIngress | null;
 	run: string | null;
 	/** The ledger head once the seat joined: addressed messages after it reach the worker as peer data. */
@@ -41,15 +44,21 @@ export interface AttemptLedgerSeat {
 export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
 
 /** Assign the attempt its seat. A ledger that cannot be opened leaves the run without one rather than failing it. */
-export async function seatAttempt(ref: LedgerSeatRef): Promise<AttemptLedgerSeat | null> {
+export async function seatAttempt(ref: LedgerSeatRef, board = true): Promise<AttemptLedgerSeat | null> {
 	try {
 		const ledger = await hostLedger(ref.id);
 		const { member, attempt } = assignSeat(ledger, ref);
-		return { ledger, ref, member, attempt, ingress: null, run: null, joinedAt: 0 };
+		return { ledger, ref, member, attempt, board, ingress: null, run: null, joinedAt: 0 };
 	} catch (error) {
 		reportDispatchDiagnostic(`seat run on agent ledger ${ref.id}`, error);
 		return null;
 	}
+}
+
+/** The request's seat: a peer seat with a board, or a host-recorded seat without one. */
+export function seatRequest(req: Pick<DispatchRequest, "ledger" | "seat">): Promise<AttemptLedgerSeat | null> {
+	if (req.ledger !== undefined) return seatAttempt(req.ledger);
+	return req.seat === undefined ? Promise.resolve(null) : seatAttempt(req.seat, false);
 }
 
 /** Record the seat's run; from here its proposals are admitted. */
@@ -75,6 +84,7 @@ export function proposeFromSeat(
 	flow: FlowRestrictionSet | undefined,
 	projectCwd: string,
 ): LedgerProposalAnswer {
+	if (!seat.board) return { refusal: "invalid", reason: "this run's collective has no shared board" };
 	if (seat.ingress === null) return { refusal: "invalid", reason: "the run has not joined its collective yet" };
 	const admitted = seat.ledger.propose(seat.ingress, proposal, flow);
 	if (!admitted.ok) return { refusal: admitted.code, reason: admitted.reason };
@@ -122,6 +132,7 @@ export function followSeat(
 	flowAdmits: (set: FlowRestrictionSet) => boolean,
 	peerData: boolean,
 ): () => void {
+	if (!seat.board) return () => {};
 	const delivery =
 		peerData && seat.ingress !== null
 			? createPeerDelivery({
@@ -145,12 +156,29 @@ const PREVIEW_MAX_CHARS = 1000;
 const PREVIEW_MARKER = "… [preview truncated]";
 
 /**
- * Record how the attempt ended. The preview is the final report's head; a run whose output carries flow restrictions
- * ends without one, so the end itself stays visible to every reader of the collective.
+ * End a seat whose attempt failed before it could settle (route, spec, spawn or run setup threw). The worker never
+ * reached a run that seals, so this is its one end; a run that did join ends naming it.
+ */
+export function failAttemptSeat(
+	seat: AttemptLedgerSeat | null | undefined,
+	error: unknown,
+	canceled: boolean | undefined,
+): void {
+	if (seat === null || seat === undefined) return;
+	const detail = error instanceof Error ? error.message : String(error);
+	endAttemptSeat(seat, { outcome: canceled === true ? "canceled" : "failed", outcomeDetail: detail }, true);
+}
+
+const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
+
+/**
+ * Record how the attempt ended, citing the settlement: the digest of the journaled run.settled record. The preview is
+ * the final report's head; a run whose output carries flow restrictions ends without one, so the end itself stays
+ * visible to every reader of the collective.
  */
 export function endAttemptSeat(
 	seat: AttemptLedgerSeat,
-	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output">,
+	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output"> & { digest?: string },
 	restricted: boolean,
 ): void {
 	try {
@@ -159,6 +187,7 @@ export function endAttemptSeat(
 			attempt: seat.attempt,
 			...(seat.run === null ? { noRun: "cancelled-before-spawn" as const } : { run: seat.run }),
 			outcome: receipt.outcome,
+			...(receipt.digest !== undefined && SETTLEMENT_DIGEST.test(receipt.digest) ? { settlement: receipt.digest } : {}),
 			...(restricted || seat.run === null ? {} : { preview: reportPreview(seat.run, receipt) }),
 		});
 	} catch (error) {

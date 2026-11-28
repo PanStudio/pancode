@@ -92,7 +92,7 @@ export interface OpenCampaignInput {
 	allowNoisy: boolean;
 	keep: boolean;
 	/** Absent is `default`; `yolo` runs every iteration's agent at contained yolo. */
-	agent: { target?: string; model?: string; goal?: string; autonomy?: ResearchAutonomy };
+	agent: { connection?: string; model?: string; goal?: string; autonomy?: ResearchAutonomy };
 	pancodeVersion: string;
 	seed?: number;
 	now?: Date;
@@ -395,7 +395,7 @@ export async function openResearchCampaign(
 		keep: input.keep,
 		agent: {
 			autonomy: input.agent.autonomy ?? "default",
-			...(input.agent.target !== undefined ? { target: input.agent.target } : {}),
+			...(input.agent.connection !== undefined ? { connection: input.agent.connection } : {}),
 			...(input.agent.model !== undefined ? { model: input.agent.model } : {}),
 			...(input.agent.goal !== undefined ? { goal: input.agent.goal } : {}),
 		},
@@ -676,7 +676,7 @@ async function runCampaignLoop(
 				prompt: iterationPrompt(campaign, iteration, readJournal(root, campaign.id).events),
 				// Campaigns written before yolo existed carry no other level.
 				autonomy: campaign.agent.autonomy === "yolo" ? "yolo" : "default",
-				...(campaign.agent.target !== undefined ? { target: campaign.agent.target } : {}),
+				...(campaign.agent.connection !== undefined ? { connection: campaign.agent.connection } : {}),
 				...(campaign.agent.model !== undefined ? { model: campaign.agent.model } : {}),
 				timeoutSeconds: agentTimeoutSeconds(limits.timeoutSeconds),
 				...(limits.maxCostUsd !== undefined ? { maxCostUsd: limits.maxCostUsd } : {}),

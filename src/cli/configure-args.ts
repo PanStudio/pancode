@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { CopilotContextTier, TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor, CopilotContextTier } from "../domains/providers/types/connection-descriptor.js";
 
 export const HELP = `pancode configure
 
@@ -24,7 +24,7 @@ Usage:
                                          names; shows each address and asks once
   pancode configure --list            list connection runtimes (user-facing only)
   pancode configure --list --all      list every registered runtime including aliases
-  pancode configure --id <targetId> [flags] --runtime <runtimeId>
+  pancode configure --id <connectionId> [flags] --runtime <runtimeId>
   pancode configure --help, -h        show this message
 
 In the interactive menus: arrow keys move, enter opens, escape goes back, q
@@ -32,7 +32,7 @@ quits. Where the terminal cannot support that, the same menus are numbered and
 answered by typing a number, b for back, or q to quit.
 
 Non-interactive flags:
-  --id <targetId>                  connection id to register (required when non-interactive)
+  --id <connectionId>              connection id to register (required when non-interactive)
   --runtime <runtimeId>            runtime to use when registering non-interactively
   --url <url>                      connection base URL (http(s):// or ws://)
   --model <wireModelId>            default model id for this connection
@@ -91,7 +91,7 @@ export interface ParsedArgs {
 	apiKey?: string;
 	force: boolean;
 	modelRouter: boolean;
-	lifecycle?: TargetDescriptor["lifecycle"];
+	lifecycle?: ConnectionDescriptor["lifecycle"];
 	setOrchestrator: boolean;
 	setBackground: boolean;
 	setWorkerDefault: boolean;

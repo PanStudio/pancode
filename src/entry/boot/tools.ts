@@ -8,6 +8,7 @@ import type { LoadResult } from "../../core/domain-loader.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import type { CatalogRanker } from "../../core/precomputed-rank.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
+import { sandboxAvailability, sandboxUsable } from "../../core/sandbox/availability.js";
 import { mainSandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
@@ -322,7 +323,7 @@ export function registerBootTools(input: BootToolsInput) {
 				// The prompt path reports the runtime it actually compiled for.
 				const settingsTarget = getCurrentSettings().chat.connection;
 				const runtimeId =
-					lastMemoryPromptRuntimeId ?? (settingsTarget ? providers.getTarget(settingsTarget)?.runtime : undefined);
+					lastMemoryPromptRuntimeId ?? (settingsTarget ? providers.getConnection(settingsTarget)?.runtime : undefined);
 				return {
 					// The session's workspace, which a GUI or resumed session need not share with the process.
 					activeRepository: canonicalMemoryRepositoryIdentity(memoryWorkspaceRoot()),
@@ -382,6 +383,10 @@ export function registerBootTools(input: BootToolsInput) {
 		// level admission runs at, so the main agent's grants to workers agree
 		// with the approval surface (contained yolo reads as default there).
 		getAutonomy: resolveEffectiveAutonomy,
+		getSandboxIsolation: () => {
+			const mode = config?.get().safety.sandbox ?? "auto";
+			return mode !== "off" && sandboxUsable(mode, sandboxAvailability()) ? "enforced" : "unenforced";
+		},
 		getAdmissionAutonomy: resolveAdmissionAutonomy,
 		...(interactive ? { dispatchBackground } : {}),
 		...(mux ? { competeMuxWorktrees: mux } : {}),

@@ -6,13 +6,17 @@ import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import { openAuthStorage } from "../domains/providers/auth/index.js";
-import { isOrchestratorEligibleRuntime, offeredAsChatModel, resolveAuthTarget } from "../domains/providers/index.js";
+import {
+	isOrchestratorEligibleRuntime,
+	offeredAsChatModel,
+	resolveAuthConnection,
+} from "../domains/providers/index.js";
 import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint.js";
 import { probeJson } from "../domains/providers/probe/http.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { targetRootUrl } from "../domains/providers/runtimes/common/local-synth.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import {
 	describeHostCapacity,
 	observeHostCapacityFacts,
@@ -32,8 +36,8 @@ import { credentialFileProtection, credentialWriteFailed } from "./shared.js";
 
 interface Connection {
 	runtime: RuntimeDescriptor;
-	target: TargetDescriptor;
-	existing: TargetDescriptor | undefined;
+	target: ConnectionDescriptor;
+	existing: ConnectionDescriptor | undefined;
 	probe: ProbeResult;
 	models: string[];
 }
@@ -64,7 +68,7 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 	let runtime = existing ? registry.get(existing.runtime) : null;
 	let token = key;
 	if (existing && runtime && token === undefined) {
-		const auth = await openAuthStorage().resolveForTarget(resolveAuthTarget(existing, runtime), {
+		const auth = await openAuthStorage().resolveForConnection(resolveAuthConnection(existing, runtime), {
 			includeFallback: false,
 		});
 		token = auth.apiKey;
@@ -87,7 +91,7 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 		runtime = registry.get(id);
 	}
 	if (!runtime) throw new Error("No compatible runtime is available. Open Settings → Connections.");
-	const target: TargetDescriptor = existing
+	const target: ConnectionDescriptor = existing
 		? structuredClone(existing)
 		: {
 				id: deriveTargetId(runtime.id, settings.connections),

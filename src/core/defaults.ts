@@ -9,7 +9,7 @@
  */
 
 import type { StoreTagClass } from "@pancode/store/backend";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProfileId } from "../domains/system-one/profiles.js";
 import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
 import type { TurnControlSettings } from "../lib/turn-control/index.js";
@@ -1010,7 +1010,7 @@ export const DEFAULT_SETTINGS = {
 	turnControl: {
 		hooks: ["detached-collection"],
 	} as TurnControlSettings,
-	connections: [] as TargetDescriptor[],
+	connections: [] as ConnectionDescriptor[],
 	funding: {} as FundingDefinitions,
 	chat: {
 		connection: null as string | null,

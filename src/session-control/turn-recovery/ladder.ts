@@ -138,7 +138,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 			pruneFailedAssistantFromContext(agentRuntime.agent);
 			let refusal: string | null = null;
 			try {
-				const refreshed = await deps.auth.resolveForTarget(target, runtime, {
+				const refreshed = await deps.auth.resolveForConnection(target, runtime, {
 					rejectedApiKey: rejected.apiKey,
 					...(signal ? { signal } : {}),
 				});

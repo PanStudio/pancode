@@ -232,12 +232,12 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		// that was never eligible costs no capability probe, no agent, and no
 		// notice from either.
 		const targetId = deps.getSettings().chat?.connection?.trim();
-		const runtimeId = targetId ? deps.providers.getTarget(targetId)?.runtime : undefined;
+		const runtimeId = targetId ? deps.providers.getConnection(targetId)?.runtime : undefined;
 		if (
 			runtimeId === undefined ||
 			(deps.providers.getRuntime(runtimeId)?.tier !== "local-native" &&
 				runtimeId !== "openai-codex" &&
-				!(runtimeId === "litellm" && targetId && deps.providers.getTarget(targetId)?.cache?.deployment))
+				!(runtimeId === "litellm" && targetId && deps.providers.getConnection(targetId)?.cache?.deployment))
 		)
 			return "tier";
 		return null;
@@ -247,7 +247,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const refusal = admissionRefusal();
 		if (refusal) return { ran: false, reason: refusal };
 		const targetId = deps.getSettings().chat.connection;
-		const target = targetId ? deps.providers.getTarget(targetId) : null;
+		const target = targetId ? deps.providers.getConnection(targetId) : null;
 		if (!target) return { ran: false, reason: "unresolved" };
 		const targetSettings = JSON.stringify(target);
 		const started = Date.now();
@@ -261,12 +261,12 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const observe = deps.observeDeployment ?? observeCacheDeployment;
 		const descriptor = deps.providers.getRuntime(target.runtime);
 		if (!descriptor) return { ran: false, reason: "unresolved" };
-		const auth = await deps.providers.auth.resolveForTarget(target, descriptor, { signal: controller.signal });
+		const auth = await deps.providers.auth.resolveForConnection(target, descriptor, { signal: controller.signal });
 		if (auth.refused) return { ran: false, reason: "unresolved", detail: "credential-refused" };
 		const observeOptions = { signal: controller.signal, ...(auth.apiKey ? { gatewayApiKey: auth.apiKey } : {}) };
 		const selectedModel = deps.getSettings().chat.model ?? target.defaultModel ?? "";
 		const stillSelected = () =>
-			JSON.stringify(deps.providers.getTarget(target.id)) === targetSettings &&
+			JSON.stringify(deps.providers.getConnection(target.id)) === targetSettings &&
 			deps.getSettings().chat.connection === target.id &&
 			(deps.getSettings().chat.model ?? target.defaultModel ?? "") === selectedModel;
 		const canSend = () =>

@@ -39,7 +39,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		now,
 		safety,
 		scheduling,
-		targetBreaker,
+		connectionBreaker,
 	} = rt.core;
 	const contract: DispatchContract = {
 		awaitStartupRecovery: rt.recovery.awaitStartupRecovery,
@@ -388,7 +388,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		},
 		snapshot: rt.runs.snapshot,
 		routeBreakers: () =>
-			targetBreaker.snapshot().map((route) => {
+			connectionBreaker.snapshot().map((route) => {
 				const [targetId = "", runtimeId = "", wireModelId = ""] = route.key.split("\0");
 				return {
 					targetId,
