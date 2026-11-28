@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { Context, SimpleStreamOptions, StreamOptions } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context, SimpleStreamOptions, StreamOptions } from "@earendil-works/pi-ai";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../src/core/context-operation.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
@@ -31,6 +31,7 @@ import { appendEntry, appendTurn, readCurrentEntries, startSession } from "../..
 import { createEngineAgent } from "../../src/engine/agent.js";
 import { streamSimple } from "../../src/engine/ai.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
+import { pinnedRequestEffort } from "../../src/engine/apis/cache-family.js";
 import { withCodexPromptItems } from "../../src/engine/apis/codex-prompt-items.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
@@ -511,6 +512,43 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 			const body = await codexBody(third, { reasoning: "high" });
 			strictEqual((body.reasoning as { effort: string }).effort, "medium");
 			deepStrictEqual(updates(body), [{ type: "configuration_update", reasoning: { effort: "high" } }]);
+		});
+
+		it("fingerprints the top-level effort Pi pins the body to", async () => {
+			const [first, second] = turns(codex) as [Context, Context, Context];
+			const lost = (stopReason: "aborted" | "stop", content: AssistantMessage["content"]): AssistantMessage => ({
+				...reply(codex, "", "low", 2),
+				stopReason,
+				content,
+			});
+			// An aborted reply and one with no replayable item (unsigned thinking only) record no effort in Pi.
+			const skipped: Context = {
+				...first,
+				messages: [
+					user("first task", 1),
+					lost("aborted", [{ type: "text", text: "partial" }]),
+					lost("stop", [{ type: "thinking", thinking: "unsigned" }]),
+					...(second.messages.slice(1) as Context["messages"]),
+				],
+			};
+			// gpt-6.2-sol takes no "off" effort, so an off request carries none; a level a model does not take clamps.
+			const sol = openaiCodex.synthesizeModel({ id: "openai-codex", runtime: "openai-codex" }, "gpt-6.2-sol", null);
+			const noMinimal = { ...codex, thinkingLevelMap: { ...codex.thinkingLevelMap, minimal: null } };
+			const cases: Array<[string, typeof codex, Context, string]> = [
+				["first turn", codex, first, "medium"],
+				["after an effort change", codex, second, "high"],
+				["after an aborted and an empty reply", codex, skipped, "high"],
+				["thinking off", codex, first, "off"],
+				["thinking off on a model without an off effort", sol, first, "off"],
+				["a level the model clamps", noMinimal, first, "minimal"],
+			];
+			for (const [label, model, context, level] of cases) {
+				// The agent sends no reasoning for "off" (src/engine/agent.ts), as the cache fingerprint is given it.
+				const reasoning = level === "off" ? {} : { reasoning: level as SimpleStreamOptions["reasoning"] };
+				const body = await codexBody(context, { model, ...reasoning });
+				const effort = (body.reasoning as { effort?: string } | undefined)?.effort;
+				strictEqual(pinnedRequestEffort(model, context.messages, level), effort, label);
+			}
 		});
 
 		it("changes the top-level effort on gpt-5.6-luna, which takes no configuration_update", async () => {

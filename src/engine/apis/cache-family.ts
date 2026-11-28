@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Api, Context, Model, SimpleStreamOptions, StreamOptions } from "@earendil-works/pi-ai";
-import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
+import type {
+	Api,
+	Context,
+	Model,
+	ModelThinkingLevel,
+	SimpleStreamOptions,
+	StreamOptions,
+} from "@earendil-works/pi-ai";
+import { clampThinkingLevel, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import { sha256Hex } from "../../core/hash.js";
 import { StateFileLockTimeoutError } from "../../core/state-file-lock.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
@@ -235,10 +242,25 @@ export function effortChangeKeepsCache(model: Model<Api>): boolean {
 	);
 }
 
+/** Whether Pi replays any input item for this reply; a reply that replays none records no effort (#423). */
+function repliesOutput(message: Record<string, unknown>): boolean {
+	return (
+		Array.isArray(message.content) &&
+		message.content.some(
+			(block: unknown) =>
+				isRecord(block) &&
+				(block.type === "text" ||
+					block.type === "toolCall" ||
+					(block.type === "thinking" && typeof block.thinkingSignature === "string" && block.thinkingSignature !== "")),
+		)
+	);
+}
+
 /**
  * The top-level effort Pi pins a Codex body to when the model takes effort changes as configuration_update items: the
- * level recorded on the first earlier reply of this model, else the request's own (#423). Undefined on any other
- * route, where the top-level effort is the request's level.
+ * level recorded on the first earlier reply of this model that Pi replays, else the request's own level, clamped to
+ * the model and mapped as Pi maps it (#423). Undefined on any other route, where the top-level effort is the
+ * request's level, and when the model takes no reasoning field for the level.
  */
 export function pinnedRequestEffort(
 	model: Model<Api>,
@@ -246,6 +268,12 @@ export function pinnedRequestEffort(
 	level: string | undefined,
 ): string | undefined {
 	if (model.api !== "openai-codex-responses" || !effortChangeKeepsCache(model)) return undefined;
+	// The agent sends no reasoning for "off"; Pi clamps any other level to the model's levels.
+	const clamped = level && level !== "off" ? clampThinkingLevel(model, level as ModelThinkingLevel) : "off";
+	if (clamped === "off" && !model.reasoning) return undefined;
+	const map = model.thinkingLevelMap as Record<string, string | null | undefined> | undefined;
+	const current = clamped === "off" ? (map?.off === undefined ? "none" : map.off) : (map?.[clamped] ?? clamped);
+	if (current === null) return undefined;
 	for (const message of messages) {
 		if (
 			isRecord(message) &&
@@ -255,12 +283,12 @@ export function pinnedRequestEffort(
 			message.provider === model.provider &&
 			message.api === model.api &&
 			message.model === model.id &&
-			typeof message.providerThinkingLevel === "string"
+			typeof message.providerThinkingLevel === "string" &&
+			repliesOutput(message)
 		)
 			return message.providerThinkingLevel;
 	}
-	const key = level === undefined || level === "off" ? "off" : level;
-	return (model.thinkingLevelMap as Record<string, string | null> | undefined)?.[key] ?? (key === "off" ? "none" : key);
+	return current;
 }
 
 /**
