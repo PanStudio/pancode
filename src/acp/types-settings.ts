@@ -10,10 +10,10 @@ import { Type } from "typebox";
 import { literalUnion } from "../core/telemetry/enums.js";
 import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import {
+	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_MAX_MODEL_ID_BYTES,
 	ACP_MAX_TARGET_ID_BYTES,
 	ACP_MAX_TARGETS,
-	ACP_TARGET_MODEL_LIMIT,
 	ACP_TRUNCATED_META_KEY,
 	AcpRuntimeComponent,
 	closed,
@@ -75,12 +75,12 @@ export const AcpSafeSettings = Type.Object(
 export type AcpSafeSettings = Static<typeof AcpSafeSettings>;
 
 /** One configured connection in `_pancode/connections/list`. */
-export const AcpTarget = Type.Object(
+export const AcpConnection = Type.Object(
 	{
 		id: Type.String({ maxLength: ACP_MAX_TARGET_ID_BYTES }),
 		runtime: Type.String({ maxLength: 64 }),
-		/** Default, declared and discovered model ids, deduplicated, at most {@link ACP_TARGET_MODEL_LIMIT}. */
-		models: Type.Array(Type.String({ maxLength: ACP_MAX_MODEL_ID_BYTES }), { maxItems: ACP_TARGET_MODEL_LIMIT }),
+		/** Default, declared and discovered model ids, deduplicated, at most {@link ACP_CONNECTION_MODEL_LIMIT}. */
+		models: Type.Array(Type.String({ maxLength: ACP_MAX_MODEL_ID_BYTES }), { maxItems: ACP_CONNECTION_MODEL_LIMIT }),
 		/** True when the target knows more model ids than `models` carries. */
 		modelsTruncated: Type.Optional(Type.Boolean()),
 		thinkingLevels: Type.Optional(
@@ -101,19 +101,19 @@ export const AcpTarget = Type.Object(
 	},
 	closed,
 );
-export type AcpTarget = Static<typeof AcpTarget>;
+export type AcpConnection = Static<typeof AcpConnection>;
 /** The result of `_pancode/connections/list`. `_meta["pancode/truncated"]` marks a list cut at the line budget. */
-export const AcpTargetList = Type.Object(
+export const AcpConnectionList = Type.Object(
 	{
-		connections: Type.Array(AcpTarget, { maxItems: ACP_MAX_TARGETS }),
+		connections: Type.Array(AcpConnection, { maxItems: ACP_MAX_TARGETS }),
 		_meta: Type.Optional(Type.Object({ [ACP_TRUNCATED_META_KEY]: Type.Optional(Type.Boolean()) }, closed)),
 	},
 	closed,
 );
-export type AcpTargetList = Static<typeof AcpTargetList>;
+export type AcpConnectionList = Static<typeof AcpConnectionList>;
 
 /** The result of `_pancode/connections/probe`. */
-export const AcpTargetProbe = Type.Object(
+export const AcpConnectionProbe = Type.Object(
 	{
 		connectionId: Type.String({ maxLength: ACP_MAX_TARGET_ID_BYTES }),
 		healthy: Type.Boolean(),
@@ -131,9 +131,9 @@ export const AcpTargetProbe = Type.Object(
 	},
 	closed,
 );
-export type AcpTargetProbe = Static<typeof AcpTargetProbe>;
+export type AcpConnectionProbe = Static<typeof AcpConnectionProbe>;
 
-export const MODEL_TARGET_PATHS: Readonly<Record<string, string>> = {
+export const MODEL_CONNECTION_PATHS: Readonly<Record<string, string>> = {
 	"chat.model": "chat.connection",
 	"fleet.default.model": "fleet.default.connection",
 	"context.memory.model": "context.memory.connection",

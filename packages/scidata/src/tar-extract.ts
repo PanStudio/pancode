@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { makeDirectorySync } from "./make-directory.js";
 
 /**
  * Extract a gzipped npm package tarball into `target`. The tarball has
@@ -50,7 +51,7 @@ function relativeEntry(name: string): string | null {
 export function extractPackageTarball(gzipped: Uint8Array, target: string): void {
 	const tar = gunzipSync(gzipped, { maxOutputLength: MAX_UNPACKED_BYTES });
 	const root = resolve(target);
-	mkdirSync(root, { recursive: true });
+	makeDirectorySync(root);
 	let offset = 0;
 	while (offset + BLOCK <= tar.length) {
 		const header = tar.subarray(offset, offset + BLOCK);
@@ -67,10 +68,10 @@ export function extractPackageTarball(gzipped: Uint8Array, target: string): void
 		if (destination !== root && !destination.startsWith(`${root}${sep}`)) {
 			throw new Error(`tar entry ${JSON.stringify(name)} escapes the target`);
 		}
-		if (type === "5") mkdirSync(destination, { recursive: true });
+		if (type === "5") makeDirectorySync(destination);
 		else if (type === "0" || type === "\0") {
 			if (relative === null) throw new Error("tar names package/ as a file");
-			mkdirSync(join(destination, ".."), { recursive: true });
+			makeDirectorySync(join(destination, ".."));
 			writeFileSync(destination, tar.subarray(body, body + size), { flag: "wx" });
 		} else {
 			throw new Error(

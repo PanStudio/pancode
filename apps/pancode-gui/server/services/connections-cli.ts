@@ -4,12 +4,12 @@ import { Value } from "typebox/value";
 import { CliConnections, type ConnectionOperationResult, Routing } from "../../contracts/connections-cli.js";
 import { SettingsOrigin } from "../../contracts/settings.js";
 import {
-	ACP_TARGET_MODEL_LIMIT,
-	ACP_TARGETS_LIST_METHOD,
-	ACP_TARGETS_PROBE_METHOD,
+	ACP_CONNECTION_MODEL_LIMIT,
+	ACP_CONNECTIONS_LIST_METHOD,
+	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_TRUNCATED_META_KEY,
-	AcpTargetList,
-	AcpTargetProbe,
+	AcpConnectionList,
+	AcpConnectionProbe,
 } from "../../contracts/wire.js";
 import type { AcpClient } from "../acp/client.js";
 import { missingComponentRemedy } from "../acp/error-model.js";
@@ -39,8 +39,8 @@ function items(value: unknown): unknown[] {
 async function readConnections(client: AcpClient): Promise<CliConnections> {
 	if (!client.capabilities.connections?.list)
 		throw new AppProblem("unsupported", "This PanCode build does not expose connection inventory.");
-	const raw = Value.Clean(AcpTargetList, await client.request(ACP_TARGETS_LIST_METHOD, {}));
-	if (!Value.Check(AcpTargetList, raw))
+	const raw = Value.Clean(AcpConnectionList, await client.request(ACP_CONNECTIONS_LIST_METHOD, {}));
+	if (!Value.Check(AcpConnectionList, raw))
 		throw new AppProblem("upstream_acp", "PanCode returned an invalid connection inventory.");
 	const result = {
 		connections: raw.connections.map((target) => ({
@@ -53,7 +53,7 @@ async function readConnections(client: AcpClient): Promise<CliConnections> {
 			health: target.health ?? "unknown",
 			tier: target.tier ?? "unknown",
 			models: target.models,
-			modelsTruncated: target.modelsTruncated ?? target.models.length >= ACP_TARGET_MODEL_LIMIT,
+			modelsTruncated: target.modelsTruncated ?? target.models.length >= ACP_CONNECTION_MODEL_LIMIT,
 			contextWindow: target.contextWindow ?? null,
 		})),
 		truncated: raw._meta?.[ACP_TRUNCATED_META_KEY] === true,
@@ -63,7 +63,7 @@ async function readConnections(client: AcpClient): Promise<CliConnections> {
 	return result;
 }
 /** What a probe that did not reach the target means, in the words the connection card uses. */
-const PROBE_FAILURE: Record<NonNullable<AcpTargetProbe["reason"]>, string> = {
+const PROBE_FAILURE: Record<NonNullable<AcpConnectionProbe["reason"]>, string> = {
 	"not-configured": "Connection is not reachable: PanCode has no usable credential for it.",
 	unreachable: "Connection is not reachable: it did not answer the check.",
 	unsupported: "This runtime offers no connection check, so reachability is unknown.",
@@ -71,7 +71,7 @@ const PROBE_FAILURE: Record<NonNullable<AcpTargetProbe["reason"]>, string> = {
 	"component-missing": "Connection cannot run yet: its runtime needs a component that is not installed.",
 };
 /** The probe's sentence for the connection card; a missing component names itself and its install command. */
-function probeFailure(probe: AcpTargetProbe | undefined): string {
+function probeFailure(probe: AcpConnectionProbe | undefined): string {
 	const remedy = probe?.reason === "component-missing" ? missingComponentRemedy(probe.component) : null;
 	return remedy !== null
 		? `Connection cannot run yet: ${remedy}, then check again.`
@@ -110,7 +110,7 @@ export class ConnectionsService {
 							? "PanCode is removing the stored credential."
 							: "PanCode is updating user connection settings.",
 				);
-				let probe: AcpTargetProbe | undefined;
+				let probe: AcpConnectionProbe | undefined;
 				let probedTargets: CliConnections | undefined;
 				try {
 					if (action === "probe") {
@@ -120,10 +120,10 @@ export class ConnectionsService {
 								if (!client.capabilities.connections?.probe)
 									throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
 								const probe = Value.Clean(
-									AcpTargetProbe,
-									await client.request(ACP_TARGETS_PROBE_METHOD, { connectionId: id }, 60_000),
+									AcpConnectionProbe,
+									await client.request(ACP_CONNECTIONS_PROBE_METHOD, { connectionId: id }, 60_000),
 								);
-								if (!Value.Check(AcpTargetProbe, probe) || probe.connectionId !== id)
+								if (!Value.Check(AcpConnectionProbe, probe) || probe.connectionId !== id)
 									throw new AppProblem("upstream_acp", "PanCode returned an invalid connection probe.");
 								return { probe, connections: await readConnections(client) };
 							},

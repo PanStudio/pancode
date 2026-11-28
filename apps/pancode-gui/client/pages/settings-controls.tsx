@@ -13,7 +13,7 @@ import { settingsDestination } from "../shell/shell-model.js";
 import { liveSearchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import { ConnectionSetup } from "./connection-onboarding.js";
 import { modelCatalogView } from "./model-catalog-model.js";
-import { MODEL_TARGET_PATHS } from "./model-picker-model.js";
+import { MODEL_CONNECTION_PATHS } from "./model-picker-model.js";
 import { ModelSelect } from "./model-select.js";
 import { StructuredSettingsEditor } from "./StructuredSettingsEditor.js";
 import {
@@ -534,7 +534,7 @@ export function SettingsControlsView({
 		selectedControl,
 	});
 	const sectionBar = useRevealCurrent<HTMLElement>(showDrafts ? "unsaved" : active);
-	const modelsVisible = editorControls.some((control) => MODEL_TARGET_PATHS[control.path]);
+	const modelsVisible = editorControls.some((control) => MODEL_CONNECTION_PATHS[control.path]);
 	const inventory = useQuery({
 		...connectionsQuery(client, workspaceId),
 		enabled: modelsVisible,
@@ -553,7 +553,7 @@ export function SettingsControlsView({
 		if (updated) queries.setQueryData(connectionsQuery(client, workspaceId).queryKey, updated);
 	}, [checkOperation.data, client, queries, workspaceId]);
 	const catalogFor = (control: SettingControl): ModelCatalog | undefined => {
-		const targetPath = MODEL_TARGET_PATHS[control.path];
+		const targetPath = MODEL_CONNECTION_PATHS[control.path];
 		if (!targetPath || control.access !== "writable") return undefined;
 		const targetControl = report.data?.controls.find((candidate) => candidate.path === targetPath);
 		const targetId = drafts[targetPath] ?? targetControl?.value ?? "";

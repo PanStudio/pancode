@@ -12,9 +12,5 @@
 	},
 	"engines": {
 		"node": ">=22.19.0"
-	},
-	"files": [
-		"README.md",
-		"LICENSE"
-	]
+	}
 }
