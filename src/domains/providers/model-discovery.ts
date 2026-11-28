@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { listedModelOffers, modelRouteGuarded } from "../../core/response-model-id.js";
+import { getCatalogModelForRuntime } from "./catalog.js";
 import type { ConnectionStatus } from "./contract.js";
 import { listKnownModelsForRuntime } from "./support.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
@@ -146,9 +147,12 @@ export function modelCandidatesForStatus(status: ConnectionStatus): ProviderMode
 		if (trimmed.length === 0 || seen.has(trimmed)) return;
 		seen.add(trimmed);
 		const state = hasLiveModelCatalog(status) ? status.discoveredModelStates?.[trimmed] : undefined;
+		const label =
+			status.discoveredModelLabels?.[trimmed] ??
+			(status.runtime ? getCatalogModelForRuntime(status.runtime.id, trimmed)?.name : undefined);
 		out.push({
 			id: trimmed,
-			...(status.discoveredModelLabels?.[trimmed] ? { label: status.discoveredModelLabels[trimmed] } : {}),
+			...(label ? { label } : {}),
 			...(status.discoveredModelCreatedAt?.[trimmed] ? { createdAt: status.discoveredModelCreatedAt[trimmed] } : {}),
 			source,
 			...(state ? { loadState: state.state } : {}),
