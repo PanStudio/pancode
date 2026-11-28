@@ -10,7 +10,7 @@ import { capacityLeaseUsage } from "../../src/domains/dispatch/capacity-lease.js
 import { runUsageFromCallRecords } from "../../src/domains/dispatch/run-call-usage.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
-import { verifyRunRecordReport } from "../../src/session-control/view-artifacts.js";
+import { verifyRunRecordReport } from "../../src/session-control/view-artifacts/run-verification.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
