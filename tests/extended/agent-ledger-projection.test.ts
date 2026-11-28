@@ -145,7 +145,7 @@ test("projection survives run-row resume and renders an empty board and worker s
 		await openAgentLedger("board");
 		assert.match(renderAgentLedgerBoard("board", p) ?? "", /Assignments:/u);
 		const messages = buildDynamicPromptMessages(
-			{ agentId: "scout", executionRole: "explorer", task: "Inspect", ledger: { id: "board", sequence: 0 } },
+			{ agentId: "scout", executionRole: "explorer", task: "Inspect", ledger: { id: "board" } },
 			{ ledgerToolAvailable: true, ledgerAssignments: p.assignments },
 		);
 		const text = messages.find((message) => message.id === "dispatch-agent-ledger")?.body ?? "";
@@ -258,7 +258,7 @@ test("the board roster rides after the shared prompt prefix, in each member's ow
 					agentId: "scout",
 					executionRole: "explorer",
 					task: "Inspect",
-					ledger: { id: "board", sequence: 0 },
+					ledger: { id: "board" },
 					briefing: "Shared batch briefing.",
 					memorySection: "Shared memory.",
 				},

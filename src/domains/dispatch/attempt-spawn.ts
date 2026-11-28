@@ -60,7 +60,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		narrowPermitToLiveLevel,
 		onGrantRequest,
 		onHookRequest,
-		onLedgerPost,
+		onLedgerPropose,
 		onModelLoaded,
 		placement,
 		preparation,
@@ -98,7 +98,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			monotonicNow,
 			onModelLoaded,
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),
-			...(agentLedgerId !== null ? { onLedgerPost } : {}),
+			...(agentLedgerId !== null ? { onLedgerPropose } : {}),
 			...(grantAttempt !== undefined ? { onGrantRequest } : {}),
 			...(attempt.spec.extensionHooks !== undefined ? { onHookRequest } : {}),
 			...(attempt.modelRoute !== null

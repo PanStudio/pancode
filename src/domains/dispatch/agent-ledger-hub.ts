@@ -3,55 +3,58 @@
 /**
  * Agent ledger fan-out inside one orchestrator process.
  *
- * Local commits push immediately; a background refresh observes other processes. A worker keeps a local mirror fed by
- * `ledger_delta` stdin frames and answers its own reads from it, so no tool
- * call ever blocks on a round trip and no worker has a reason to spin.
+ * Each live worker has a pager that pulls its view from the board under a
+ * credit window (protocol 3). The hub only tells pagers the board moved: local
+ * commits wake them immediately, and a background refresh observes other
+ * processes. It keeps the last board it read so a wake costs no file read per
+ * pager.
  *
  * This registry is in-memory and deliberately not persisted. The store holds
- * the durable board; the hub only knows which live subscribers to notify.
+ * the durable board; the hub only knows which live subscribers to wake.
  */
 
 import type { AgentLedgerEntry } from "../../lib/worker-wire/protocol.js";
 import { readAgentLedger } from "./agent-ledger-store.js";
 
-/** Returns false when the worker is unreachable, which retires the subscriber. */
-export type AgentLedgerDeliver = (entries: ReadonlyArray<AgentLedgerEntry>) => boolean;
+/** Returns false when the worker can take no more pages, which retires the subscriber. */
+export type AgentLedgerWake = () => boolean;
 
-interface Subscriber {
-	runId: string;
-	deliver: AgentLedgerDeliver;
-	watermark: number;
+const subscribers = new Map<string, Set<AgentLedgerWake>>();
+const boards = new Map<string, { head: number; entries: ReadonlyArray<AgentLedgerEntry> }>();
+
+/** The board as the hub last read it; read now when no subscriber keeps it. */
+export function agentLedgerBoard(ledgerId: string): { head: number; entries: ReadonlyArray<AgentLedgerEntry> } {
+	const cached = boards.get(ledgerId);
+	if (cached !== undefined) return cached;
+	const record = readAgentLedger(ledgerId);
+	return { head: record?.sequence ?? 0, entries: record?.entries ?? [] };
 }
 
-const subscribers = new Map<string, Set<Subscriber>>();
-
 /**
- * Subscribe one run and hand it the full current board immediately, so its
- * mirror is complete regardless of when it spawned. Returns the unsubscribe.
+ * Subscribe one run and wake it at once, so its pager starts on the current
+ * board regardless of when it spawned. Returns the unsubscribe.
  */
-export function subscribeAgentLedger(ledgerId: string, runId: string, deliver: AgentLedgerDeliver): () => void {
-	const subscriber: Subscriber = { runId, deliver, watermark: 0 };
-	const existing = subscribers.get(ledgerId) ?? new Set<Subscriber>();
-	existing.add(subscriber);
+export function subscribeAgentLedger(ledgerId: string, wake: AgentLedgerWake): () => void {
+	const existing = subscribers.get(ledgerId) ?? new Set<AgentLedgerWake>();
+	existing.add(wake);
 	subscribers.set(ledgerId, existing);
-
 	refreshLedger(ledgerId);
+	wakeOne(ledgerId, wake);
 	startRefresh();
 
 	return () => {
 		const set = subscribers.get(ledgerId);
 		if (set === undefined) return;
-		set.delete(subscriber);
-		if (set.size === 0) subscribers.delete(ledgerId);
+		set.delete(wake);
+		if (set.size === 0) {
+			subscribers.delete(ledgerId);
+			boards.delete(ledgerId);
+		}
 		stopRefreshIfIdle();
 	};
 }
 
-/**
- * Notify every subscriber of one newly admitted entry, including the author's
- * own run, so a worker's mirror carries its own attributed entries with the
- * ids and conflict stamps the orchestrator assigned.
- */
+/** Wake every subscriber after a local commit, the author's own run included. */
 export function publishAgentLedgerEntry(ledgerId: string, _entry: AgentLedgerEntry): void {
 	refreshLedger(ledgerId);
 }
@@ -73,27 +76,35 @@ function startRefresh(): void {
 	refreshTimer.unref();
 }
 
+function wakeOne(ledgerId: string, wake: AgentLedgerWake): void {
+	let alive = false;
+	try {
+		alive = wake();
+	} catch {
+		// Broken transports are retired; durable entries remain replayable.
+	}
+	if (alive) return;
+	const set = subscribers.get(ledgerId);
+	set?.delete(wake);
+	if (set !== undefined && set.size === 0) {
+		subscribers.delete(ledgerId);
+		boards.delete(ledgerId);
+	}
+	stopRefreshIfIdle();
+}
+
 function refreshLedger(ledgerId: string): void {
 	const set = subscribers.get(ledgerId);
 	if (set === undefined) return;
-	let entries: ReadonlyArray<AgentLedgerEntry>;
+	let record: ReturnType<typeof readAgentLedger>;
 	try {
-		entries = readAgentLedger(ledgerId)?.entries ?? [];
+		record = readAgentLedger(ledgerId);
 	} catch {
 		// A transient read failure retries on the next background refresh.
 		return;
 	}
-	for (const subscriber of [...set]) {
-		const delta = entries.filter((entry) => entry.sequence > subscriber.watermark);
-		if (delta.length === 0) continue;
-		try {
-			if (!subscriber.deliver(delta)) set.delete(subscriber);
-			else subscriber.watermark = delta[delta.length - 1]?.sequence ?? subscriber.watermark;
-		} catch {
-			// Broken transports are retired; durable entries remain replayable.
-			set.delete(subscriber);
-		}
-	}
-	if (set.size === 0) subscribers.delete(ledgerId);
-	stopRefreshIfIdle();
+	const head = record?.sequence ?? 0;
+	if (boards.get(ledgerId)?.head === head) return;
+	boards.set(ledgerId, { head, entries: record?.entries ?? [] });
+	for (const wake of [...set]) wakeOne(ledgerId, wake);
 }
