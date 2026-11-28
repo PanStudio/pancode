@@ -28,22 +28,18 @@ import { stripDeadToolCallMarkup } from "../core/tool-call-markup.js";
 import { isHarnessExtensionToolName, ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
 import type { AgentProduct } from "../domains/agents/spec.js";
-import { dispatchMutatedParentWorkspace } from "../domains/dispatch/workspace-mutation.js";
 import type { MiddlewareHookRegistration } from "../domains/middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../domains/middleware/types.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
-import { hashToolCall } from "../domains/safety/loop-detector.js";
 import { isGatewayChain } from "../tools/gateway-display.js";
 import { gitCallIdentity } from "../tools/git-inspect.js";
 import { resolveReadPath } from "../tools/path-utils.js";
 import { resolveVerifyCall } from "../tools/verify/resolve.js";
 import { createLoopGuardBudget } from "./loop-guard/budget.js";
+import { createLoopGuardEvidence } from "./loop-guard/evidence.js";
 import {
-	BASH_REPEAT_CREDIT_MS,
 	bumpBoundedCounter,
 	CONSECUTIVE_IDENTICAL_BLOCK_LIMIT,
-	CROSS_ARGUMENT_RESULT_MIN_BYTES,
-	collectBlockedLongEnough,
 	guardEventContext,
 	LOOP_GUARD_TURN_LIMIT,
 	LOOP_SYNTHESIS_BACKSTOP_DENIALS,
@@ -53,13 +49,7 @@ import {
 	SUCCEEDED_FINGERPRINT_LIMIT,
 	WIDE_BATCH_DENIAL_FLOOR,
 } from "./loop-guard/shared.js";
-import {
-	clipFailure,
-	crossArgumentResultMessage,
-	loopBlockBaseReason,
-	stagnationBlockReason,
-	synthesisBackstopReason,
-} from "./loop-guard-reasons.js";
+import { loopBlockBaseReason, stagnationBlockReason, synthesisBackstopReason } from "./loop-guard-reasons.js";
 import { callIdentity, shellCommandOnlyReads, stagnationFingerprint } from "./loop-guard-repeat.js";
 import { synthesisLockoutDirective } from "./loop-guard-synthesis.js";
 
@@ -269,34 +259,6 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 	 */
 	const admittedCalls = new Map<string, number>();
 	/**
-	 * Per-turn count of parent-workspace mutations, including sealed delegated
-	 * work. The identical-call key carries it, so a check rerun after a change
-	 * is fresh while a verbatim repeat with nothing changed still counts.
-	 */
-	const mutationEpochByTurn = new Map<string, number>();
-	/**
-	 * Per turn: successful calls that may have changed state, the workspace
-	 * writes above plus bash commands that are not plain reads, typed git add
-	 * and commit, and extension calls not declared read-only, and how many each
-	 * call identity made. A call's repeat key counts only the others', so a
-	 * mutating call repeated verbatim still loops while it resets every other
-	 * call's count (F-C13).
-	 */
-	const stateChangesByTurn = new Map<string, number>();
-	const stateChangesByIdentityByTurn = new Map<string, Map<string, number>>();
-	const repeatEpoch = (turnKey: string, identity: string): number =>
-		(stateChangesByTurn.get(turnKey) ?? 0) - (stateChangesByIdentityByTurn.get(turnKey)?.get(identity) ?? 0);
-	/** Successful collect snapshots only; a lower pending count advances this call's repeat epoch. */
-	const monitorCollectProgress = new Map<string, { pendingCount: number; epoch: number }>();
-	/**
-	 * Per turn and call identity: the repeat epoch a changed result (or, for
-	 * bash, a slow run) earned, the last result seen, and whether that result
-	 * matched the one before it. A stateful tool such as an extension's
-	 * next_step returns a new answer to the same arguments, which is progress,
-	 * so only identical results count toward a repeat (#445, F-C13).
-	 */
-	const repeatCredit = new Map<string, { epoch: number; lastResult: string | null; repeatedResult: boolean }>();
-	/**
 	 * Turns whose tool use is locked to synthesis after reaching the block
 	 * budget. Key present means locked; the value carries the block that tripped
 	 * the lockout (so the backstop's stop message names the looping tool) plus a
@@ -327,290 +289,16 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 	 * its original immediate-abort reason.
 	 */
 	let capLockout: { denials: number; correlationId?: string } | null = null;
-	/**
-	 * Per-fingerprint count of successful executions this run, for the evidence
-	 * anchor: when a looped call already returned a result, the block reason
-	 * points the model at that result instead of only asking for a new strategy.
-	 * Bounded LRU (larger than the turn maps because a turn can retrieve from
-	 * many distinct calls before it starts repeating one).
-	 */
-	const succeededFingerprints = new Map<string, number>();
-	// Last error text per call identity, so a blocked repeat can restate why it failed.
-	const failedResults = new Map<string, string>();
-	/**
-	 * Per-turn streak of consecutive same-shape calls (size args ignored) whose
-	 * outputs hashed identically. Only the latest streak per turn is tracked:
-	 * stagnation is a consecutive-call property, so any differently shaped or
-	 * differently answered call resets it.
-	 */
-	const stagnationByTurn = new Map<string, { reducedFingerprint: string; resultFingerprint: string; streak: number }>();
 	const eofByTurn = new Map<string, { identity: string; streak: number }>();
 	// Actual returned line coverage, not requested limits. File stamps retire old
 	// coverage after external changes; successful writes/edits clear it as well.
 	const readCoverage = new Map<string, { bytes: number; mtimeMs: number; ranges: Array<[number, number]> }>();
 	const redundantReadsByTurn = new Map<string, number>();
-	const crossArgumentResultsByTurn = new Map<
-		string,
-		{ tool: string; resultFingerprint: string; argumentFingerprints: Set<string>; warned: boolean }
-	>();
-	let count = 0;
-
-	const monitorCollectKey = (turnKey: string, args: MiddlewareHookInput["toolArgs"]): string =>
-		`${turnKey}|${hashToolCall(ToolNames.Monitor, args ?? {})}`;
-
-	const observedCollectPendingCount = (input: MiddlewareHookInput): number | null => {
-		if (input.toolName !== ToolNames.Monitor || input.toolArgs?.mode !== "collect" || input.metadata?.resultKind !== "ok")
-			return null;
-		const details = input.toolResultDetails;
-		const runCount = details?.runCount;
-		if (details?.mode !== "collect" || typeof runCount !== "number" || !Number.isSafeInteger(runCount) || runCount <= 0)
-			return null;
-		if (details.complete === true) return Array.isArray(details.runs) && details.runs.length === runCount ? 0 : null;
-		const pendingCount = details.pendingCount;
-		if (
-			details.complete !== false ||
-			typeof pendingCount !== "number" ||
-			!Number.isSafeInteger(pendingCount) ||
-			pendingCount <= 0 ||
-			pendingCount > runCount ||
-			!Array.isArray(details.pendingRunIds) ||
-			details.pendingRunIds.length !== pendingCount ||
-			!details.pendingRunIds.every((runId) => typeof runId === "string" && runId.length > 0)
-		)
-			return null;
-		return pendingCount;
-	};
-
-	const repeatCreditKey = (turnKey: string, tool: string, args: Readonly<Record<string, unknown>> | undefined): string =>
-		`${turnKey}\0${callIdentity(tool, args as Record<string, unknown> | undefined)}`;
-
-	/**
-	 * Grant the next repeat of this call a new epoch when its result changed, or
-	 * when a bash call ran long; true when the bash call ran long enough to clear
-	 * the stagnation streak too.
-	 */
-	const recordRepeatCredit = (input: MiddlewareHookInput): boolean => {
-		const tool = input.toolName;
-		if (typeof tool !== "string" || tool.length === 0) return false;
-		const key = repeatCreditKey(input.turnId ?? NO_TURN_BUCKET, tool, input.toolArgs);
-		const previous = repeatCredit.get(key);
-		const elapsedMs = input.toolResultDetails?.elapsedMs;
-		const ranLong = tool === ToolNames.Bash && typeof elapsedMs === "number" && elapsedMs >= BASH_REPEAT_CREDIT_MS;
-		const outcome = input.metadata?.outcomeFingerprint;
-		const lastResult = typeof outcome === "string" ? outcome : null;
-		const changed =
-			previous !== undefined && previous.lastResult !== null && lastResult !== null && previous.lastResult !== lastResult;
-		if (previous === undefined) {
-			while (repeatCredit.size >= SUCCEEDED_FINGERPRINT_LIMIT) {
-				const oldest = repeatCredit.keys().next().value;
-				if (typeof oldest !== "string") break;
-				repeatCredit.delete(oldest);
-			}
-		}
-		repeatCredit.set(key, {
-			epoch: (previous?.epoch ?? 0) + (ranLong || changed ? 1 : 0),
-			lastResult,
-			repeatedResult: previous !== undefined && lastResult !== null && previous.lastResult === lastResult,
-		});
-		return ranLong;
-	};
-
-	const recordMonitorCollectProgress = (input: MiddlewareHookInput): void => {
-		const pendingCount = observedCollectPendingCount(input);
-		if (pendingCount === null) return;
-		const key = monitorCollectKey(input.turnId ?? NO_TURN_BUCKET, input.toolArgs);
-		const previous = monitorCollectProgress.get(key);
-		// Ignore unchanged or older snapshots. Only a strict decrease can grant
-		// another repeat epoch, so one batch permits at most runCount advances.
-		// A collect that genuinely blocked for a while also advances: each such
-		// poll spends real time rather than tokens, and without it a coordinator
-		// waiting on one slow worker loses its tools on the third poll (D3).
-		if (previous !== undefined && pendingCount >= previous.pendingCount && !collectBlockedLongEnough(input)) return;
-		if (previous === undefined) {
-			while (monitorCollectProgress.size >= SUCCEEDED_FINGERPRINT_LIMIT) {
-				const oldest = monitorCollectProgress.keys().next().value;
-				if (typeof oldest !== "string") break;
-				monitorCollectProgress.delete(oldest);
-			}
-		}
-		monitorCollectProgress.set(key, { pendingCount, epoch: previous === undefined ? 0 : previous.epoch + 1 });
-	};
-
-	// after_tool touchpoint: the parent workspace changed. A failed dispatch can
-	// still carry a verified receipt for work already applied to that workspace.
-	// Also records the wider state changes the repeat key counts (F-C13).
-	const recordWorkspaceMutation = (input: MiddlewareHookInput): boolean => {
-		const ok = input.metadata?.resultKind === "ok";
-		const directWrite = ok && (input.toolName === ToolNames.Write || input.toolName === ToolNames.Edit);
-		const delegatedWrite =
-			input.toolName === ToolNames.Dispatch && dispatchMutatedParentWorkspace(input.toolResultDetails);
-		// A desk read, a desk record write, a desk read: the third read answers
-		// from the new record, so it is not a repeat of the first two (F-C13).
-		// Any extension tool that did not declare itself read-only may have
-		// written, and so may any bash command that is not a plain read, and a
-		// typed git add or commit, direct or through the gateway (Astra r2-4).
-		// These re-key repeats and forget read coverage; the workspace epoch the
-		// registry's denial memory keys on still moves for file writes alone.
-		const stateChange =
-			ok &&
-			input.toolName !== undefined &&
-			((input.toolName === ToolNames.Bash && !shellCommandOnlyReads(input.toolArgs?.command)) ||
-				(input.toolName === ToolNames.Git && gitCallIdentity(input.toolArgs ?? {}) === null) ||
-				(isHarnessExtensionToolName(input.toolName) && input.metadata?.toolReadOnly !== true));
-		// A write that republished identical bytes changed nothing. Counting it
-		// as a mutation re-keys every later repeat, so a worker that rewrites a
-		// committed file and re-runs `git commit` between each attempt never
-		// reaches a third identical call and burns the whole tool-call cap.
-		const workspaceWrite = delegatedWrite || (directWrite && input.toolResultDetails?.unchanged !== true);
-		if (!workspaceWrite && !stateChange) return false;
-		const turnKey = input.turnId ?? NO_TURN_BUCKET;
-		bumpBoundedCounter(stateChangesByTurn, turnKey);
-		if (input.toolName !== undefined) {
-			let byIdentity = stateChangesByIdentityByTurn.get(turnKey);
-			if (byIdentity === undefined) {
-				while (stateChangesByIdentityByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-					const oldest = stateChangesByIdentityByTurn.keys().next().value;
-					if (typeof oldest !== "string") break;
-					stateChangesByIdentityByTurn.delete(oldest);
-				}
-				byIdentity = new Map();
-				stateChangesByIdentityByTurn.set(turnKey, byIdentity);
-			}
-			// Evicting an identity only raises its epoch, which admits more, never less.
-			bumpBoundedCounter(byIdentity, callIdentity(input.toolName, input.toolArgs), SUCCEEDED_FINGERPRINT_LIMIT);
-		}
-		// Coverage keys on size and mtime, which a state change can keep
-		// (an equal-length sed -i in one mtime tick, cp -p, git checkout), and
-		// the guard cannot tell which paths a command touched, so forget it all.
+	const evidence = createLoopGuardEvidence(() => {
 		readCoverage.clear();
 		redundantReadsByTurn.clear();
-		if (!workspaceWrite) return false;
-		bumpBoundedCounter(mutationEpochByTurn, turnKey);
-		return true;
-	};
-
-	// A successful call records a success for its canonical fingerprint.
-	// Blocked calls never reach here, so only real results anchor.
-	const recordSuccessfulResult = (input: MiddlewareHookInput): void => {
-		const identityTool = input.toolName;
-		if (typeof identityTool === "string" && identityTool.length > 0) {
-			const identity = callIdentity(identityTool, input.toolArgs);
-			const failure =
-				input.metadata?.resultKind !== "ok" && typeof input.metadata?.errorMessage === "string"
-					? clipFailure(input.metadata.errorMessage)
-					: undefined;
-			failedResults.delete(identity);
-			if (failure !== undefined) {
-				if (failedResults.size >= SUCCEEDED_FINGERPRINT_LIMIT) {
-					const oldest = failedResults.keys().next().value;
-					if (oldest !== undefined) failedResults.delete(oldest);
-				}
-				failedResults.set(identity, failure);
-			}
-		}
-		if (input.metadata?.resultKind !== "ok") return;
-		if (!resultCarriesEvidence(input.toolResultDetails)) return;
-		const tool = input.toolName;
-		if (typeof tool !== "string" || tool.length === 0) return;
-		bumpBoundedCounter(succeededFingerprints, callIdentity(tool, input.toolArgs), SUCCEEDED_FINGERPRINT_LIMIT);
-	};
-
-	// after_tool touchpoint: extend or reset the per-turn stagnation streak. A
-	// result without a fingerprint (errors, non-string outputs) breaks the
-	// streak rather than extending it.
-	const recordResultForStagnation = (input: MiddlewareHookInput): void => {
-		const turnKey = input.turnId ?? NO_TURN_BUCKET;
-		const tool = input.toolName;
-		const resultFingerprint = input.metadata?.resultFingerprint;
-		if (
-			typeof tool !== "string" ||
-			tool.length === 0 ||
-			input.metadata?.resultKind !== "ok" ||
-			typeof resultFingerprint !== "string"
-		) {
-			stagnationByTurn.delete(turnKey);
-			return;
-		}
-		// A pending collect that blocked is waiting on workers, not re-reading an
-		// unchanged answer, so it never extends a stagnation streak (D3).
-		if (collectBlockedLongEnough(input)) {
-			stagnationByTurn.delete(turnKey);
-			return;
-		}
-		const reducedFingerprint = stagnationFingerprint(tool, input.toolArgs);
-		const previous = stagnationByTurn.get(turnKey);
-		if (
-			previous !== undefined &&
-			previous.reducedFingerprint === reducedFingerprint &&
-			previous.resultFingerprint === resultFingerprint
-		) {
-			previous.streak += 1;
-			return;
-		}
-		if (!stagnationByTurn.has(turnKey)) {
-			while (stagnationByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = stagnationByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				stagnationByTurn.delete(oldest);
-			}
-		}
-		stagnationByTurn.set(turnKey, { reducedFingerprint, resultFingerprint, streak: 1 });
-	};
-
-	// Diagnostic-only coverage for tools that accept a substantive argument but
-	// ignore it. Track one consecutive same-tool/result streak per turn and
-	// annotate the third distinct argument shape. Short generic outputs and
-	// zero-item cap stubs are deliberately excluded; this path never blocks.
-	const crossArgumentResultEffects = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
-		const turnKey = input.turnId ?? NO_TURN_BUCKET;
-		const tool = input.toolName;
-		const resultFingerprint = input.metadata?.resultFingerprint;
-		const resultBytes = input.metadata?.resultBytes;
-		if (
-			typeof tool !== "string" ||
-			tool.length === 0 ||
-			input.metadata?.actionClass !== "read" ||
-			input.metadata?.resultKind !== "ok" ||
-			typeof resultFingerprint !== "string" ||
-			typeof resultBytes !== "number" ||
-			resultBytes < CROSS_ARGUMENT_RESULT_MIN_BYTES ||
-			!resultCarriesEvidence(input.toolResultDetails)
-		) {
-			crossArgumentResultsByTurn.delete(turnKey);
-			return [];
-		}
-		const argumentFingerprint = stagnationFingerprint(tool, input.toolArgs);
-		const previous = crossArgumentResultsByTurn.get(turnKey);
-		if (previous?.tool === tool && previous.resultFingerprint === resultFingerprint) {
-			if (previous.warned) return [];
-			previous.argumentFingerprints.add(argumentFingerprint);
-			if (previous.argumentFingerprints.size >= RESULT_STAGNATION_THRESHOLD) {
-				previous.warned = true;
-				return [
-					{
-						kind: "annotate_tool_result",
-						message: crossArgumentResultMessage(tool, previous.argumentFingerprints.size),
-						severity: "warn",
-					},
-				];
-			}
-			return [];
-		}
-		if (!crossArgumentResultsByTurn.has(turnKey)) {
-			while (crossArgumentResultsByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = crossArgumentResultsByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				crossArgumentResultsByTurn.delete(oldest);
-			}
-		}
-		crossArgumentResultsByTurn.set(turnKey, {
-			tool,
-			resultFingerprint,
-			argumentFingerprints: new Set([argumentFingerprint]),
-			warned: false,
-		});
-		return [];
-	};
+	});
+	let count = 0;
 
 	const bumpTurnBlocks = (turnId: string): number => bumpBoundedCounter(blocksByTurn, turnId);
 
@@ -727,7 +415,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 			blocksThisTurn >= budget ||
 			streak >= CONSECUTIVE_IDENTICAL_BLOCK_LIMIT ||
 			(options.sameCallBlockLimit !== undefined && sameCallBlocks >= options.sameCallBlockLimit);
-		const priorFailure = failedResults.get(identity);
+		const priorFailure = evidence.priorFailure(identity);
 		const failed = priorFailure !== undefined ? { priorFailure } : {};
 		// Budget reached with the synthesis lockout wired: enter the lockout
 		// instead of stopping the turn. The block reason becomes the
@@ -933,7 +621,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 		evidence: "count:repeated-call@tool-args",
 		callCount: () => count,
 		turnMeter: turnBudget.turnMeter,
-		mutationEpoch: (turnId) => mutationEpochByTurn.get(turnId) ?? 0,
+		mutationEpoch: evidence.mutationEpoch,
 		evaluate(hookInput): ReadonlyArray<MiddlewareEffect> {
 			if (hookInput.hook === "on_compaction") {
 				// A fold removed results whose lines coverage counts as shown, so a
@@ -987,7 +675,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				// aggregate record them would overwrite the streak its steps built,
 				// which is how a wrapped grep escaped stagnation (#F4). The wrapper
 				// keeps only its success memory for a verbatim repeat of the whole plan.
-				recordSuccessfulResult(input);
+				evidence.recordSuccessfulResult(input);
 				return [];
 			}
 			if (input.hook === "after_tool") {
@@ -1020,8 +708,8 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				) {
 					identicalBlockStreakByTurn.delete(turnKey);
 				}
-				const workspaceMutated = recordWorkspaceMutation(input);
-				recordMonitorCollectProgress(input);
+				const workspaceMutated = evidence.recordWorkspaceMutation(input);
+				evidence.recordMonitorCollectProgress(input);
 				if (
 					blocked !== undefined &&
 					(workspaceMutated || (input.metadata?.resultKind === "ok" && resultCarriesEvidence(input.toolResultDetails))) &&
@@ -1035,10 +723,14 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 					blocksByTurn.delete(turnKey);
 					lastBlockedCallByTurn.delete(turnKey);
 				}
-				recordSuccessfulResult(input);
-				recordResultForStagnation(input);
-				if (recordRepeatCredit(input)) stagnationByTurn.delete(turnKey);
-				const effects = [...crossArgumentResultEffects(input), ...readCoverageEffects(input), ...readEofEffects(input)];
+				evidence.recordSuccessfulResult(input);
+				evidence.recordResultForStagnation(input);
+				if (evidence.recordRepeatCredit(input)) evidence.clearStagnation(turnKey);
+				const effects = [
+					...evidence.crossArgumentResultEffects(input),
+					...readCoverageEffects(input),
+					...readEofEffects(input),
+				];
 				if (!advisoryEmitted && count >= (options.toolCallSoftLimit ?? options.toolCallCap ?? Infinity)) {
 					advisoryEmitted = true;
 					effects.push({
@@ -1170,17 +862,15 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				// calls five times, every one admitted, because the detector kept
 				// only a 30 s window or the last four attempts and no batch ever
 				// showed a third repeat inside either.
-				const epoch = repeatEpoch(turnKey, callIdentity(input.toolName ?? "", input.toolArgs));
+				const epoch = evidence.repeatEpoch(turnKey, callIdentity(input.toolName ?? "", input.toolArgs));
 				// A successful collect that observed fewer pending runs restarts only
 				// this collect call; other tools retain their normal repeat keys.
 				const collectEpoch =
 					input.toolName === ToolNames.Monitor && input.toolArgs?.mode === "collect"
-						? (monitorCollectProgress.get(monitorCollectKey(turnKey, input.toolArgs))?.epoch ?? 0)
+						? evidence.collectEpoch(turnKey, input.toolArgs)
 						: null;
 				const credit =
-					input.toolName !== undefined
-						? repeatCredit.get(repeatCreditKey(turnKey, input.toolName, input.toolArgs))
-						: undefined;
+					input.toolName !== undefined ? evidence.getRepeatCredit(turnKey, input.toolName, input.toolArgs) : undefined;
 				const creditEpoch = credit?.epoch ?? 0;
 				const repeatKey =
 					collectEpoch === null
@@ -1199,7 +889,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				const verdict = repeatCandidate ? options.safety.observeLoop(repeatKey, now) : null;
 				if (verdict?.looping === true) {
 					const tool = input.toolName ?? "unknown";
-					const priorSuccesses = succeededFingerprints.get(fingerprint) ?? 0;
+					const priorSuccesses = evidence.priorSuccessCount(fingerprint);
 					return blockAsLoop(
 						input,
 						turnKey,
@@ -1209,7 +899,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 							tool,
 							verdict.count,
 							priorSuccesses,
-							failedResults.get(fingerprint),
+							evidence.priorFailure(fingerprint),
 							credit?.repeatedResult === true,
 						),
 						now,
@@ -1225,7 +915,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				// futile.
 				const toolName = input.toolName;
 				if (typeof toolName === "string" && toolName.length > 0) {
-					const entry = stagnationByTurn.get(turnKey);
+					const entry = evidence.stagnationEntry(turnKey);
 					if (
 						entry !== undefined &&
 						entry.streak >= RESULT_STAGNATION_THRESHOLD - 1 &&
