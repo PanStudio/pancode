@@ -84,6 +84,7 @@ import {
 import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { HeartbeatStamp } from "./heartbeat.js";
 import { createLineReader } from "./worker-channel/line-reader.js";
+import type { WorkerChannelScope } from "./worker-channel/scope.js";
 import {
 	approvedIdentityForSpec,
 	createBoundedEventQueue,
@@ -391,13 +392,31 @@ function attachWorkerChannel(
 		heartbeatAt.current = heartbeatWallAnchor + (stamp - heartbeatMonotonicAnchor);
 	};
 
+	const scope: WorkerChannelScope = {
+		child,
+		opts,
+		approved,
+		settled: false,
+		abortStarted: false,
+		closed: false,
+		leaderExit: null,
+		finishing: false,
+		bulkHeld: false,
+		bulkPauses: 0,
+		bulkDiscarding: false,
+		bulkOverflowed: false,
+		announceAccepted: false,
+		announceFailed: false,
+		attestation: null,
+		attestationGraceTimer: null,
+		channelFailure: null,
+	};
+
 	const queue = createBoundedEventQueue();
 	const waiters: Array<(r: IteratorResult<unknown>) => void> = [];
 	let finished = false;
 	let malformedStdoutLines = 0;
 	let stderrTail = Buffer.alloc(0);
-	let channelFailure: WorkerChannelFailure | null = null;
-	let attestation: WorkerAttestation | null = null;
 
 	function appendStderr(chunk: Buffer | string): void {
 		const next = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -408,26 +427,18 @@ function attachWorkerChannel(
 
 	function diagnostics(): Omit<SpawnedWorkerResult, "exitCode" | "signal"> {
 		// #425: control-pipe diagnostics must never displace the worker's own stderr.
-		const stderrText = stderrTail.toString("utf8").trim() || channelFailure?.message || "";
+		const stderrText = stderrTail.toString("utf8").trim() || scope.channelFailure?.message || "";
 		const dropped = queue.stats().droppedDisplayFrames + preAnnounce.stats().droppedDisplayFrames;
 		return {
 			...(stderrText.length > 0 ? { stderrTail: stderrText } : {}),
 			...(malformedStdoutLines > 0 ? { malformedStdoutLines } : {}),
 			...(dropped > 0 ? { droppedDisplayFrames: dropped } : {}),
 			...(evidenceIncomplete !== null ? { evidenceIncomplete } : {}),
-			...(channelFailure !== null ? { channelFailure: channelFailure.operation } : {}),
+			...(scope.channelFailure !== null ? { channelFailure: scope.channelFailure.operation } : {}),
 		};
 	}
 
-	// Bulk-lane pressure. `bulkHeld` pauses stdout and holds the line reader;
-	// `bulkDiscarding` drains the pipe without retaining anything once the
-	// trail can no longer be complete or nobody reads it.
-	let bulkHeld = false;
-	let bulkPauses = 0;
 	let bulkReleaseScheduled = false;
-	let bulkDiscarding = false;
-	let bulkOverflowed = false;
-	let finishing = false;
 	let evidenceIncomplete: string | null = null;
 
 	function markEvidenceIncomplete(reason: string): void {
@@ -437,24 +448,24 @@ function attachWorkerChannel(
 	}
 
 	function holdBulkLane(): void {
-		if (bulkHeld || finishing || bulkDiscarding) return;
-		bulkHeld = true;
-		bulkPauses += 1;
+		if (scope.bulkHeld || scope.finishing || scope.bulkDiscarding) return;
+		scope.bulkHeld = true;
+		scope.bulkPauses += 1;
 		child.stdout?.pause();
 	}
 
 	function releaseBulkLane(): void {
-		if (!bulkHeld) return;
-		bulkHeld = false;
+		if (!scope.bulkHeld) return;
+		scope.bulkHeld = false;
 		// Held bytes precede anything still in the pipe, so they are split
 		// first, and a backlog they rebuild keeps the pipe paused.
 		stdoutReader.resume();
-		if (!bulkHeld) child.stdout?.resume();
+		if (!scope.bulkHeld) child.stdout?.resume();
 	}
 
 	/** Resume off the consumer's own `next()` call, so no frame handler runs inside it. */
 	function scheduleBulkRelease(): void {
-		if (!bulkHeld || bulkReleaseScheduled || !queue.relieved) return;
+		if (!scope.bulkHeld || bulkReleaseScheduled || !queue.relieved) return;
 		bulkReleaseScheduled = true;
 		queueMicrotask(() => {
 			bulkReleaseScheduled = false;
@@ -470,26 +481,27 @@ function attachWorkerChannel(
 	 */
 	function overflowBulkLane(reason: string): void {
 		markEvidenceIncomplete(reason);
-		if (bulkOverflowed) return;
-		bulkOverflowed = true;
-		bulkDiscarding = true;
+		if (scope.bulkOverflowed) return;
+		scope.bulkOverflowed = true;
+		scope.bulkDiscarding = true;
 		forceOwnedKill();
 		releaseBulkLane();
 	}
 
 	/** The consumer stopped reading. Unread frames are released and the pipe drains unretained. */
 	function detachConsumer(live: boolean): void {
-		if (bulkDiscarding) return;
-		bulkDiscarding = true;
+		if (scope.bulkDiscarding) return;
+		scope.bulkDiscarding = true;
 		const unread = queue.size > 0;
 		queue.clear();
-		if ((unread || live) && !settled) markEvidenceIncomplete("the event consumer detached before the bulk lane ended");
+		if ((unread || live) && !scope.settled)
+			markEvidenceIncomplete("the event consumer detached before the bulk lane ended");
 		releaseBulkLane();
 	}
 
 	function push(value: unknown, bytes = 0): void {
 		stampHeartbeat();
-		if (bulkDiscarding) return;
+		if (scope.bulkDiscarding) return;
 		const w = waiters.shift();
 		if (w) {
 			w({ value, done: false });
@@ -514,8 +526,6 @@ function attachWorkerChannel(
 	}
 
 	let sawSpawnError = false;
-	let announceAccepted = false;
-	let announceFailed = false;
 	let announceDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function clearAnnounceDeadline(): void {
@@ -531,10 +541,10 @@ function attachWorkerChannel(
 	 * is adoption rather than spawn.
 	 */
 	function startAnnounceDeadline(): void {
-		if (announceDeadlineTimer !== null || announceAccepted || announceFailed) return;
+		if (announceDeadlineTimer !== null || scope.announceAccepted || scope.announceFailed) return;
 		announceDeadlineTimer = setTimeout(() => {
 			announceDeadlineTimer = null;
-			if (announceAccepted || announceFailed) return;
+			if (scope.announceAccepted || scope.announceFailed) return;
 			failAttestation(
 				`Missing worker attestation: the peer did not announce its route identity within ${announceDeadlineMs} ms of receiving its spec`,
 			);
@@ -543,8 +553,8 @@ function attachWorkerChannel(
 	}
 
 	function failAttestation(message: string): void {
-		if (announceFailed) return;
-		announceFailed = true;
+		if (scope.announceFailed) return;
+		scope.announceFailed = true;
 		clearAnnounceDeadline();
 		// Held unattested frames are never released, so nothing keeps them.
 		preAnnounce.clear();
@@ -594,12 +604,11 @@ function attachWorkerChannel(
 		hardFrames: WORKER_QUARANTINE_MAX_FRAMES,
 		hardBytes: WORKER_QUARANTINE_MAX_BYTES,
 	});
-	let attestationGraceTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function releaseHeldFrames(): void {
-		if (attestationGraceTimer !== null) {
-			clearTimeout(attestationGraceTimer);
-			attestationGraceTimer = null;
+		if (scope.attestationGraceTimer !== null) {
+			clearTimeout(scope.attestationGraceTimer);
+			scope.attestationGraceTimer = null;
 		}
 		for (let held = preAnnounce.take(); held !== undefined; held = preAnnounce.take()) push(held.value, held.bytes);
 	}
@@ -610,13 +619,13 @@ function attachWorkerChannel(
 	 * orchestrator waits for it before treating the peer as unattested.
 	 */
 	function startAttestationGrace(): void {
-		if (attestationGraceTimer !== null || announceAccepted || announceFailed) return;
-		attestationGraceTimer = setTimeout(() => {
-			attestationGraceTimer = null;
-			if (announceAccepted || announceFailed) return;
+		if (scope.attestationGraceTimer !== null || scope.announceAccepted || scope.announceFailed) return;
+		scope.attestationGraceTimer = setTimeout(() => {
+			scope.attestationGraceTimer = null;
+			if (scope.announceAccepted || scope.announceFailed) return;
 			failAttestation("Missing worker attestation: the peer produced output without announcing its route identity");
 		}, attestationGraceMs);
-		attestationGraceTimer.unref?.();
+		scope.attestationGraceTimer.unref?.();
 	}
 
 	function handleBulkLine(line: string, bytes: number): void {
@@ -629,22 +638,22 @@ function attachWorkerChannel(
 			markEvidenceIncomplete(`a bulk frame could not be parsed: ${frame.reason}`);
 			return;
 		}
-		if (announceFailed) return;
+		if (scope.announceFailed) return;
 		const bulk = frame.value as { type?: unknown; payload?: unknown } | null;
 		if (typeof bulk === "object" && bulk !== null && bulk.type === WORKER_HOOK_REQUEST_EVENT) {
-			const request = announceAccepted ? parseWorkerHookRequest(bulk.payload) : null;
+			const request = scope.announceAccepted ? parseWorkerHookRequest(bulk.payload) : null;
 			if (request === null) appendStderr("[worker] dropped a hook request from an unadmitted or malformed frame\n");
 			else opts?.onHookRequest?.(request);
 			return;
 		}
-		if (bulkDiscarding) {
+		if (scope.bulkDiscarding) {
 			// An overflow already failed the run; a detached consumer loses what it never read.
-			if (!bulkOverflowed && isReceiptBearingFrame(frame.value)) {
+			if (!scope.bulkOverflowed && isReceiptBearingFrame(frame.value)) {
 				markEvidenceIncomplete("the event consumer detached before the bulk lane ended");
 			}
 			return;
 		}
-		if (!announceAccepted) {
+		if (!scope.announceAccepted) {
 			if (preAnnounce.push(frame.value, bytes) === "overflow") {
 				failAttestation(
 					`Unattested worker output exceeded the ${WORKER_QUARANTINE_MAX_FRAMES} frame / ${WORKER_QUARANTINE_MAX_BYTES} byte quarantine before announcing its route identity`,
@@ -661,20 +670,20 @@ function attachWorkerChannel(
 		const frame = parseControlFrame(line);
 		if (!frame.ok) {
 			appendStderr(`[worker] rejected control frame: ${frame.reason}\n`);
-			if (!announceAccepted) failAttestation(`Invalid worker attestation: ${frame.reason}`);
+			if (!scope.announceAccepted) failAttestation(`Invalid worker attestation: ${frame.reason}`);
 			return;
 		}
 		stampHeartbeat();
 		if (frame.value.kind === "announce") {
-			if (announceAccepted || announceFailed) return;
+			if (scope.announceAccepted || scope.announceFailed) return;
 			const verdict = verifyWorkerAttestation(frame.value.attestation, approved);
 			if (!verdict.ok) {
 				failAttestation(`Worker attestation rejected: ${verdict.reason}`);
 				return;
 			}
-			announceAccepted = true;
+			scope.announceAccepted = true;
 			clearAnnounceDeadline();
-			attestation = frame.value.attestation;
+			scope.attestation = frame.value.attestation;
 			opts?.onAnnounce?.(frame.value.attestation);
 			// The worker holds its model run until this frame names the digest it
 			// attested. A worker the admit cannot reach would only wait out its own
@@ -687,7 +696,7 @@ function attachWorkerChannel(
 			return;
 		}
 		if (frame.value.kind === "ledger_post") {
-			if (!announceAccepted) {
+			if (!scope.announceAccepted) {
 				// Attribution requires an admitted identity, so a post that arrives
 				// before the announce is accepted is dropped rather than queued.
 				appendStderr("[worker] dropped a ledger post that arrived before attestation was accepted\n");
@@ -697,7 +706,7 @@ function attachWorkerChannel(
 			return;
 		}
 		if (frame.value.kind === "model_loaded") {
-			if (!announceAccepted) {
+			if (!scope.announceAccepted) {
 				appendStderr("[worker] dropped a model load report that arrived before attestation was accepted\n");
 				return;
 			}
@@ -705,7 +714,7 @@ function attachWorkerChannel(
 			return;
 		}
 		if (frame.value.kind === "grant_request") {
-			if (!announceAccepted) {
+			if (!scope.announceAccepted) {
 				appendStderr("[worker] dropped a grant request that arrived before attestation was accepted\n");
 				return;
 			}
@@ -722,7 +731,7 @@ function attachWorkerChannel(
 			malformedStdoutLines += 1;
 			markEvidenceIncomplete(`a bulk frame over the ${WORKER_BULK_FRAME_MAX_BYTES} byte lane limit was dropped`);
 		},
-		() => bulkHeld,
+		() => scope.bulkHeld,
 	);
 	if (child.stdout) {
 		child.stdout.on("data", (chunk: Buffer) => {
@@ -788,11 +797,7 @@ function attachWorkerChannel(
 		},
 	};
 
-	let settled = false;
-	let abortStarted = false;
 	const hostSignals: NodeJS.Signals[] = [];
-	let closed = false;
-	let leaderExit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
 	let cleanupStatus: ProcessGroupCleanupStatus | null = null;
 	let pipeDrainIncomplete = false;
 	let pipeDrainFinished = false;
@@ -826,8 +831,8 @@ function attachWorkerChannel(
 		} else {
 			delivered = isAlive() && child.kill(signal);
 		}
-		if (delivered && abortStarted && hostSignals.at(-1) !== signal) hostSignals.push(signal);
-		if (delivered && signal === "SIGKILL" && abortStarted) {
+		if (delivered && scope.abortStarted && hostSignals.at(-1) !== signal) hostSignals.push(signal);
+		if (delivered && signal === "SIGKILL" && scope.abortStarted) {
 			try {
 				opts?.onForcedKill?.();
 			} catch {
@@ -838,13 +843,13 @@ function attachWorkerChannel(
 	}
 
 	function finish(): void {
-		if (settled || cleanupStatus === null || (!closed && !pipeDrainFinished)) return;
-		finishing = true;
-		if (bulkHeld) {
+		if (scope.settled || cleanupStatus === null || (!scope.closed && !pipeDrainFinished)) return;
+		scope.finishing = true;
+		if (scope.bulkHeld) {
 			// Bytes already read are split into the queue under its hard bound
 			// before the pipes close. Node resumes a paused child stdout itself
 			// once the child exits, so the pause withholds nothing past that point.
-			bulkHeld = false;
+			scope.bulkHeld = false;
 			stdoutReader.resume();
 		}
 		if (stdoutReader.truncated()) {
@@ -852,10 +857,10 @@ function attachWorkerChannel(
 			markEvidenceIncomplete("the final bulk frame was truncated");
 		}
 		flushStderr();
-		settled = true;
+		scope.settled = true;
 		if (drainTimer !== null) clearTimeout(drainTimer);
-		if (attestationGraceTimer !== null) clearTimeout(attestationGraceTimer);
-		drainTimer = attestationGraceTimer = null;
+		if (scope.attestationGraceTimer !== null) clearTimeout(scope.attestationGraceTimer);
+		drainTimer = scope.attestationGraceTimer = null;
 		clearAnnounceDeadline();
 		try {
 			child.stdin?.end();
@@ -866,14 +871,14 @@ function attachWorkerChannel(
 		child.stderr?.destroy();
 		child.unref();
 		end();
-		if (!sawSpawnError && !announceAccepted && !announceFailed) {
-			announceFailed = true;
+		if (!sawSpawnError && !scope.announceAccepted && !scope.announceFailed) {
+			scope.announceFailed = true;
 			appendStderr("[worker] Missing worker attestation: peer exited before announcing its route identity\n");
 			const notice = missingChunkNotice(stderrTail.toString("utf8"), runningBuildId);
 			if (notice !== null) appendStderr(notice);
 		}
-		const code = leaderExit?.code ?? child.exitCode;
-		const signal = leaderExit?.signal ?? child.signalCode;
+		const code = scope.leaderExit?.code ?? child.exitCode;
+		const signal = scope.leaderExit?.signal ?? child.signalCode;
 		// A worker killed by a signal never ran its own drain, so even a trail
 		// that ends on a frame boundary cannot be known to be whole.
 		if (code === null && signal !== null && !sawSpawnError) {
@@ -882,8 +887,8 @@ function attachWorkerChannel(
 		// The signal itself stays in `signal`; receipts admit only exit codes 0-2,
 		// so a signal death reads as the generic failure code, never as 0.
 		let exitCode: number | null = code ?? (signal !== null ? 1 : 0);
-		if (sawSpawnError || (cleanupStatus.incomplete && leaderExit === null)) exitCode = null;
-		else if (announceFailed) exitCode = code !== null && code !== 0 ? code : 1;
+		if (sawSpawnError || (cleanupStatus.incomplete && scope.leaderExit === null)) exitCode = null;
+		else if (scope.announceFailed) exitCode = code !== null && code !== 0 ? code : 1;
 		else if (evidenceIncomplete !== null && exitCode === 0) exitCode = 1;
 		resolveResult({
 			exitCode,
@@ -895,7 +900,7 @@ function attachWorkerChannel(
 	}
 
 	function boundPipeDrain(): void {
-		if (closed || drainTimer !== null) return;
+		if (scope.closed || drainTimer !== null) return;
 		drainTimer = setTimeout(() => {
 			drainTimer = null;
 			pipeDrainFinished = true;
@@ -904,7 +909,7 @@ function attachWorkerChannel(
 			);
 			// #425: the worker drained before its clean exit, so frames still unread
 			// here are lost on this side and the trail cannot seal as whole.
-			if (leaderExit?.code === 0 && child.stdout && !child.stdout.readableEnded) {
+			if (scope.leaderExit?.code === 0 && child.stdout && !child.stdout.readableEnded) {
 				markEvidenceIncomplete(`${ORCHESTRATOR_STDOUT_UNREAD_REASON} ${SAFE_EXEC_PIPE_DRAIN_BOUND_MS} ms after exit`);
 			}
 			child.stdout?.destroy();
@@ -924,14 +929,14 @@ function attachWorkerChannel(
 		},
 	});
 	child.once("exit", (code, signal) => {
-		leaderExit = { code, signal };
+		scope.leaderExit = { code, signal };
 		boundPipeDrain();
 		processOwner.leaderExited();
 		finish();
 	});
 	child.once("close", (code, signal) => {
-		closed = true;
-		leaderExit ??= { code, signal };
+		scope.closed = true;
+		scope.leaderExit ??= { code, signal };
 		if (pid === null) {
 			processOwner.dispose();
 			cleanupStatus = { descendantsCleaned: false, incomplete: false };
@@ -993,13 +998,13 @@ function attachWorkerChannel(
 			lane: "stdin",
 			frameType: FRAME_TYPE.test(frameType) ? frameType : operation,
 			errno: typeof code === "string" && ERRNO.test(code) ? code : null,
-			afterExit: leaderExit !== null || closed,
+			afterExit: scope.leaderExit !== null || scope.closed,
 			failure: kind,
 		});
-		if (!isAlive() || settled || abortStarted) return false;
+		if (!isAlive() || scope.settled || scope.abortStarted) return false;
 		const failure = new WorkerChannelFailure(operation, detail);
 		// A lost hook answer never hides the failure of a frame the run depends on.
-		if (operation !== "hook_result" || channelFailure === null) channelFailure = failure;
+		if (operation !== "hook_result" || scope.channelFailure === null) scope.channelFailure = failure;
 		return false;
 	}
 
@@ -1018,7 +1023,7 @@ function attachWorkerChannel(
 								? "hook_result"
 								: "steer";
 		// #425: receipt finalization can outlive process exit; late board updates are harmless no-ops.
-		if (!isAlive() || settled || abortStarted || leaderExit !== null) return false;
+		if (!isAlive() || scope.settled || scope.abortStarted || scope.leaderExit !== null) return false;
 		const stdin = child.stdin;
 		const written = typeof frameType === "string" ? frameType : operation;
 		if (!stdin || stdin.destroyed || !stdin.writable)
@@ -1063,8 +1068,8 @@ function attachWorkerChannel(
 	};
 
 	const abort = (): void => {
-		if (settled || abortStarted || processOwner.done) return;
-		abortStarted = true;
+		if (scope.settled || scope.abortStarted || processOwner.done) return;
+		scope.abortStarted = true;
 		try {
 			child.stdin?.end();
 		} catch {
@@ -1081,8 +1086,8 @@ function attachWorkerChannel(
 		abort,
 		heartbeatAt,
 		send,
-		lastChannelFailure: () => channelFailure,
-		attestation: () => attestation,
+		lastChannelFailure: () => scope.channelFailure,
+		attestation: () => scope.attestation,
 		bulkLaneStats: () => {
 			const stats = queue.stats();
 			return {
@@ -1093,8 +1098,8 @@ function attachWorkerChannel(
 				heldBytes: stdoutReader.heldBytes(),
 				quarantinedFrames: preAnnounce.size,
 				quarantinedBytes: preAnnounce.bytes,
-				pauses: bulkPauses,
-				paused: bulkHeld,
+				pauses: scope.bulkPauses,
+				paused: scope.bulkHeld,
 			};
 		},
 	};
