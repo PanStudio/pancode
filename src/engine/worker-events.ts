@@ -142,6 +142,15 @@ interface PancodeSteerReceivedEvent {
 	};
 }
 
+/**
+ * The worker could not hand an operator steer to its runtime: the runtime takes no live guidance, or refused it. The
+ * host records the directive for that sequence as rejected with this reason.
+ */
+interface PancodeSteerRejectedEvent {
+	type: "pancode_steer_rejected";
+	payload: { sequence: number; reason: string };
+}
+
 /** Machine-readable terminal classification, emitted where the condition is known. */
 interface PancodeRunOutcomeEvent {
 	type: "pancode_run_outcome";
@@ -233,6 +242,7 @@ export type PancodeWorkerEvent =
 	| PancodePermissionEscalatedEvent
 	| PancodePermissionGrantExecutionEvent
 	| PancodeSteerReceivedEvent
+	| PancodeSteerRejectedEvent
 	| PancodeRunOutcomeEvent
 	| PancodeFlowRestrictionsEvent
 	| PancodeHelperResultEvent
