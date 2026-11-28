@@ -39,8 +39,8 @@ type CodexChoice = Choice<OpenAICodexResponsesOptions> | Extract<Choice<OpenAIRe
  * Studio, llama.cpp) answer HTTP 400 to the object form ("Invalid tool_choice
  * type: 'object'. Supported string values: none, auto, required"), so
  * completions use "required" over a one-tool surface, which is equivalent.
- * A terminal handoff on completions asks with {@link completionsNamedChoice}
- * first and keeps this spelling as its fallback.
+ * A pinned completions round asks with {@link completionsNamedChoice} first
+ * and keeps this spelling as its fallback.
  */
 const NAMED_CHOICE = {
 	"anthropic-messages": (name: string, rejected: boolean): Choice<AnthropicOptions> =>
@@ -72,7 +72,7 @@ const completionsNamedChoice = (name: string): Choice<OpenAICompletionsOptions> 
 	function: { name },
 });
 
-/** Why a completions route lost the named handoff choice when the reply, not the server, refused it. */
+/** Why a completions route lost the named tool choice when the reply, not the server, refused it. */
 const NAMED_CHOICE_IGNORED = "named tool_choice not honoured on this route";
 
 function isOpenAIResponsesApi(api: string): boolean {
@@ -297,7 +297,8 @@ function toolsRemovedRound(
  * terminal handoff, to retain the cached schema prefix (#423): their named
  * choice picks the tool out of the full list, and a narrowed list would change
  * the tool declarations Pi places at the head of the prompt, so every pinned
- * round would miss the prefix cache. Other APIs narrow to the required tool,
+ * round would miss the prefix cache. OpenAI completions does the same with its
+ * object form, falling back as below. Other APIs narrow to the required tool,
  * so a spelling that cannot name one ("any", "required") still picks exactly
  * it. Returns undefined when the API has no spelling for it or the tool is not
  * declared.
@@ -309,14 +310,15 @@ function toolsRemovedRound(
  * cache (#423). The host retains a middleware requirement until its tool starts;
  * terminal handoffs additionally reject work calls and validate the result.
  *
- * A worker's terminal handoff on completions keeps the full list too and names
- * the tool in the object form, so a local engine reuses the work phase's
- * prefill instead of rendering a new tool block (dynamo measured about 0.9 s
- * against 0.15 s warm). The narrowed "required" request rides along as the
+ * A pinned round on completions, a terminal handoff or a middleware
+ * requirement, keeps the full list too and names the tool in the object form,
+ * so a local engine reuses the earlier rounds' prefill instead of rendering a
+ * new tool block (dynamo measured about 0.9 s against 0.15 s warm; ctx F4). The
+ * narrowed "required" request rides along as the
  * fallback for a server that rejects the object form (llama.cpp, LM Studio);
  * that rejection, or a reply that ignores the choice, is remembered per target,
- * endpoint and model in the state root, and later handoffs there, in this
- * process or a later one, narrow from the start.
+ * endpoint and model in the state root, and later pinned rounds there, in
+ * this process or a later one, narrow from the start.
  */
 function requiredRound(
 	model: EngineModel,
@@ -348,7 +350,7 @@ function requiredRound(
 	}
 	if (round.handoff === true) next = withPayloadEdit(next, (payload) => singleCall(api, payload));
 	const request: ControlledRequest = { context: narrowed, options: next };
-	if (api === "openai-completions" && round.handoff === true && !automatic && namedRejection === undefined) {
+	if (api === "openai-completions" && !automatic && namedRejection === undefined) {
 		const named = completionsNamedChoice(name) as NonNullable<SimpleStreamOptions["toolChoice"]>;
 		return { context, options: { ...next, toolChoice: named }, fallback: request };
 	}
@@ -382,7 +384,7 @@ function choiceKey(model: EngineModel, targetId: string, kind: "forced" | "named
 }
 
 /**
- * Completions endpoints that refused or ignored the named handoff choice, kept in the state root so a later process
+ * Completions endpoints that refused or ignored the named tool choice, kept in the state root so a later process
  * on the same target, endpoint and model sends the narrowed request at once instead of paying the refused round
  * again (dynamo: LM Studio behind LiteLLM). Pi declares no tool_choice capability for completions, so the first
  * refusal is the only source. Best effort: an unreadable or unwritable file costs that one round again. A mark
@@ -445,9 +447,7 @@ export function applyToolRounds(
 		if (round === undefined) continue;
 		const rejection = rejectedChoices.get(choiceKey(model, targetId, round.kind === "required" ? "forced" : "none"));
 		const namedRejection =
-			round.kind === "required" && round.handoff === true && model.api === "openai-completions"
-				? namedChoiceRejection(model, targetId)
-				: undefined;
+			round.kind === "required" && model.api === "openai-completions" ? namedChoiceRejection(model, targetId) : undefined;
 		let controlled = applyToolRound(model, context, options, round, rejection, namedRejection);
 		if (controlled === undefined) continue;
 		if (rejection !== undefined && controlled.options?.toolChoice === "none") {
@@ -536,7 +536,7 @@ export function streamToolRound(
 		void stream.result().then(
 			(message) => {
 				noteCacheRead(routeKey, message, choice);
-				// A server that accepts the named choice but does not constrain to it narrows later handoffs instead.
+				// A server that accepts the named choice but does not constrain to it narrows later pinned rounds instead.
 				const named = initial?.toolName;
 				if (
 					request.fallback !== undefined &&
