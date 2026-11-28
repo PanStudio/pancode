@@ -15,7 +15,7 @@ import type { RunLimitsV2 } from "./modes/run-json-schema-v2.js";
 import { noteRunPlan, type RunRefusal, runLimitsV2 } from "./run-failure.js";
 
 export interface RunPlan {
-	route: { target: string | null; model: string | null; thinking: string };
+	route: { connection: string | null; model: string | null; thinking: string };
 	autonomy: string;
 	readOnly: boolean;
 	/**
@@ -55,7 +55,7 @@ export function buildRunPlan(
 	const answers = parsed.answersFile !== undefined;
 	return {
 		route: {
-			target: parsed.target ?? settings.chat.connection ?? null,
+			connection: parsed.target ?? settings.chat.connection ?? null,
 			model: parsed.model ?? (parsed.target === undefined ? (settings.chat.model ?? null) : null),
 			thinking: parsed.thinking ?? settings.chat.thinkingLevel,
 		},

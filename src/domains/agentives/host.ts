@@ -24,22 +24,31 @@ const GRAPH_EDIT_MAX_TASKS = 64;
 
 const opened = new Map<string, Promise<AgentLedger>>();
 const live = new Map<string, AgentLedger>();
+/** Writers still flushing their close; a reopen waits for them, since a second writer on the files fences the first. */
+const closing = new Map<string, Promise<void>>();
 
-/** This process's writer for a ledger, opened once. */
-export function hostLedger(id: string): Promise<AgentLedger> {
-	let pending = opened.get(id);
+function registryKey(id: string, root: string | undefined): string {
+	return root === undefined ? id : `${root}\n${id}`;
+}
+
+/** This process's writer for a ledger, opened once. `root` overrides `<state>/agentives` for tests. */
+export function hostLedger(id: string, root?: string): Promise<AgentLedger> {
+	const key = registryKey(id, root);
+	let pending = opened.get(key);
 	if (pending === undefined) {
-		pending = AgentLedger.open({ ledger: id, owned: () => true }).then(
-			(ledger) => {
-				live.set(id, ledger);
-				return ledger;
-			},
-			(error: unknown) => {
-				opened.delete(id);
-				throw error;
-			},
-		);
-		opened.set(id, pending);
+		pending = (closing.get(key) ?? Promise.resolve())
+			.then(() => AgentLedger.open({ ledger: id, owned: () => true, ...(root === undefined ? {} : { root }) }))
+			.then(
+				(ledger) => {
+					live.set(key, ledger);
+					return ledger;
+				},
+				(error: unknown) => {
+					opened.delete(key);
+					throw error;
+				},
+			);
+		opened.set(key, pending);
 	}
 	return pending;
 }
@@ -54,23 +63,21 @@ export function readLedgerSource(id: string): LedgerSource {
 	return live.get(id)?.source ?? readAgentLedgerFiles(id);
 }
 
-/** The collectives on this ledger that are still open, newest first. */
-export function openCollectives(ledger: AgentLedger): string[] {
-	const ids: string[] = [];
-	for (let n = Number(ledger.nextCollectiveId().slice(1)) - 1; n >= 1; n--) {
-		const view = ledger.collective(`c${n}`);
-		if (view !== undefined && view.close === undefined) ids.push(view.id);
-	}
-	return ids;
-}
-
 /** Flush and drop this process's writer once nothing it holds is still open. */
-export async function releaseHostLedger(id: string): Promise<void> {
-	const ledger = live.get(id);
+export async function releaseHostLedger(id: string, root?: string): Promise<void> {
+	const key = registryKey(id, root);
+	const ledger = live.get(key);
 	if (ledger === undefined) return;
-	live.delete(id);
-	opened.delete(id);
-	await ledger.close();
+	// A caller already resumed with this writer records its collective within the current tick; wait that out.
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	if (live.get(key) !== ledger || (ledger.state === "open" && holdsOpenCollective(ledger))) return;
+	live.delete(key);
+	opened.delete(key);
+	const done = ledger.close().finally(() => {
+		if (closing.get(key) === done) closing.delete(key);
+	});
+	closing.set(key, done);
+	await done;
 }
 
 export interface PeerTask {
@@ -300,23 +307,8 @@ export async function closeCollective(ledgerId: string, collective: string, canc
 		});
 	} finally {
 		await ledger.flush();
-		if (ledger.state !== "open" || !holdsOpenCollective(ledger)) await releaseHostLedger(ledgerId);
-	}
-}
-
-/** Close every collective still open on a ledger: a detached batch's, at its first collection, maybe in a later process. */
-export async function closeLedgerCollectives(ledgerId: string): Promise<void> {
-	const ledger = await hostLedger(ledgerId);
-	const open = ledger.source.entries.flatMap((entry) =>
-		entry.body.kind === "collective.open" && ledger.collective(entry.collective)?.close === undefined
-			? [entry.collective]
-			: [],
-	);
-	if (open.length === 0) {
 		await releaseHostLedger(ledgerId);
-		return;
 	}
-	for (const collective of open) await closeCollective(ledgerId, collective);
 }
 
 function holdsOpenCollective(ledger: AgentLedger): boolean {

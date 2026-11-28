@@ -34,21 +34,23 @@ export const sendChatTest: SendChatTest = async (request) => {
 	let failure: { httpStatus: number | null; errorClass: string; stage: string } | undefined;
 	try {
 		const { runOutOfTurnRound } = await import("../session-control/side-question.js");
-		const { openAuthStorage, resolveAuthTarget, targetRequiresAuth } = await import("../domains/providers/auth/index.js");
+		const { openAuthStorage, resolveAuthConnection, connectionRequiresAuth } = await import(
+			"../domains/providers/auth/index.js"
+		);
 		const { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } = await import("../domains/providers/side-call-auth.js");
 		const { runtime, target } = request;
 		const auth =
 			request.apiKey !== undefined
 				? { apiKey: request.apiKey }
-				: !targetRequiresAuth(target, runtime)
+				: !connectionRequiresAuth(target, runtime)
 					? { apiKey: LOCAL_API_KEY_FALLBACK }
 					: await resolveSideCallAuth(
 							{
-								resolveForTarget: (
+								resolveForConnection: (
 									t: ConnectionDescriptor,
 									r: RuntimeDescriptor,
 									options?: { signal?: AbortSignal; rejectedApiKey?: string },
-								) => openAuthStorage().resolveForTarget(resolveAuthTarget(t, r), options ?? {}),
+								) => openAuthStorage().resolveForConnection(resolveAuthConnection(t, r), options ?? {}),
 							} as never,
 							target,
 							runtime,

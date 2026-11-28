@@ -111,7 +111,7 @@ pancode research start --check bench --metric wall_ms --direction min \
   --goal "make stats.py faster without changing any answer"
 ```
 
-`--max-iterations` is required. Add `--max-cost-usd` for a spend cap and `--target` with `--model` to choose the agent's
+`--max-iterations` is required. Add `--max-cost-usd` for a spend cap and `--connection` with `--model` to choose the agent's
 model; name both or neither. The campaign prints one line per step and ends with a summary:
 
 ```text

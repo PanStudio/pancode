@@ -194,15 +194,15 @@ export function createAppStartup(scope: ApplicationScope) {
 			if (startupAbort.signal.aborted) return;
 			void Promise.all([
 				import("../../domains/providers/model-recency.js"),
-				import("../../domains/providers/target-model-cache.js"),
+				import("../../domains/providers/connection-model-cache.js"),
 			])
-				.then(([{ newerModelNotice }, { readTargetModelSnapshot }]) => {
+				.then(([{ newerModelNotice }, { readConnectionModelSnapshot }]) => {
 					if (startupAbort.signal.aborted) return;
 					const settings = deps.getSettings?.();
 					const model = settings?.chat.model;
 					const target = settings?.connections.find((entry) => entry.id === settings.chat.connection);
 					if (!model || !target) return;
-					const snapshot = readTargetModelSnapshot(target);
+					const snapshot = readConnectionModelSnapshot(target);
 					if (!snapshot) return;
 					const notice = newerModelNotice(target.id, model, snapshot.models, snapshot.modelCreatedAt);
 					if (notice !== null) appendNotice("info", notice, busNoticeSink);

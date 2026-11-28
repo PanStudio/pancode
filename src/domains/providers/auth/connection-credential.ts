@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
-import { envKeyCopyRef, type RuntimeAuthMetadata, targetCredentialKey, targetRequiresAuth } from "./storage.js";
+import { connectionCredentialKey, connectionRequiresAuth, envKeyCopyRef, type RuntimeAuthMetadata } from "./storage.js";
 
 /** What removing a target does to the credential it read. */
-export type TargetCredentialPlan =
+export type ConnectionCredentialPlan =
 	| { action: "remove"; key: string }
 	| { action: "keep"; key: string; owner: { runtime: string } | { targets: ReadonlyArray<string> } };
 
 function credentialKeyOf(target: ConnectionDescriptor, runtimes: ReadonlyArray<RuntimeAuthMetadata>): string | null {
 	const runtime = runtimes.find((entry) => entry.id === target.runtime);
-	if (runtime) return targetRequiresAuth(target, runtime) ? targetCredentialKey(target, runtime) : null;
+	if (runtime) return connectionRequiresAuth(target, runtime) ? connectionCredentialKey(target, runtime) : null;
 	return target.auth?.oauthProfile?.trim() || target.auth?.apiKeyRef?.trim() || null;
 }
 
@@ -18,7 +18,7 @@ function ownKeyPlan(
 	removed: ConnectionDescriptor,
 	remaining: ReadonlyArray<ConnectionDescriptor>,
 	runtimes: ReadonlyArray<RuntimeAuthMetadata>,
-): TargetCredentialPlan | null {
+): ConnectionCredentialPlan | null {
 	const key = credentialKeyOf(removed, runtimes);
 	if (key === null) return null;
 	const runtime = runtimes.find((entry) => (entry.oauthProviderId ?? entry.id) === key || entry.id === key);
@@ -38,7 +38,7 @@ function keyVariableOf(target: ConnectionDescriptor): string | null {
 function envCopyPlan(
 	removed: ConnectionDescriptor,
 	remaining: ReadonlyArray<ConnectionDescriptor>,
-): TargetCredentialPlan | null {
+): ConnectionCredentialPlan | null {
 	const variable = keyVariableOf(removed);
 	if (variable === null) return null;
 	const key = envKeyCopyRef(variable);
@@ -55,17 +55,17 @@ function envCopyPlan(
  * runtime's own entry, or one another target still reads, stays, so removing
  * one target never signs out the runtime or a sibling.
  */
-export function planTargetCredentialRemoval(
+export function planConnectionCredentialRemoval(
 	removed: ConnectionDescriptor,
 	remaining: ReadonlyArray<ConnectionDescriptor>,
 	runtimes: ReadonlyArray<RuntimeAuthMetadata>,
-): TargetCredentialPlan[] {
+): ConnectionCredentialPlan[] {
 	return [ownKeyPlan(removed, remaining, runtimes), envCopyPlan(removed, remaining)].filter(
-		(plan): plan is TargetCredentialPlan => plan !== null,
+		(plan): plan is ConnectionCredentialPlan => plan !== null,
 	);
 }
 
-export interface TargetCredentialStore {
+export interface ConnectionCredentialStore {
 	isStored(key: string): boolean;
 	remove(key: string): void;
 	/** Why the last write did not land, or null. */
@@ -76,15 +76,15 @@ export interface TargetCredentialStore {
  * Carry out the plans and say what happened to each stored credential, or null
  * when nothing was stored under any key, so the removal line names only real keys.
  */
-export function applyTargetCredentialPlan(
-	plans: ReadonlyArray<TargetCredentialPlan>,
-	store: TargetCredentialStore,
+export function applyConnectionCredentialPlan(
+	plans: ReadonlyArray<ConnectionCredentialPlan>,
+	store: ConnectionCredentialStore,
 ): string | null {
 	const lines = plans.map((plan) => applyOne(plan, store)).filter((line): line is string => line !== null);
 	return lines.length > 0 ? lines.join("; ") : null;
 }
 
-function applyOne(plan: TargetCredentialPlan, store: TargetCredentialStore): string | null {
+function applyOne(plan: ConnectionCredentialPlan, store: ConnectionCredentialStore): string | null {
 	if (!store.isStored(plan.key)) return null;
 	if (plan.action === "keep") {
 		const owner =

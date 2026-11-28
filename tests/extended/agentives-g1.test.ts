@@ -16,8 +16,11 @@ import {
 import {
 	AgentLedger,
 	AgentLedgerError,
+	assignSeat,
 	closeCollective,
+	foldLedger,
 	heldLedger,
+	hostLedger,
 	memberCapabilities,
 	openPeerCollective,
 	readLedgerSource,
@@ -35,6 +38,7 @@ import { competeResult } from "../../src/tools/dispatch-compete.js";
 import { councilResult, runCouncil } from "../../src/tools/dispatch-council.js";
 import { reviewGateResult } from "../../src/tools/dispatch-review.js";
 import type { DispatchToolDeps, RegisteredDispatchToolDeps } from "../../src/tools/dispatch-types.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const DIGEST_A = "a".repeat(64);
 const DIGEST_B = "b".repeat(64);
@@ -1150,6 +1154,45 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 		} finally {
 			if (prevState === undefined) delete process.env.PANCODE_STATE_DIR;
 			else process.env.PANCODE_STATE_DIR = prevState;
+		}
+	});
+});
+
+describe("G1 contests on the session ledger", () => {
+	it("shares the host writer with a dispatch collective, so neither fences the other", async () => {
+		const env = await isolatePancodeEnv("pancode-g1-shared-");
+		try {
+			const peers = await openPeerCollective({
+				ledger: "shared-session",
+				origin: "dispatch",
+				tasks: [{ title: "scout", brief: "Inspect" }],
+			});
+			const board = await openCouncilBoard({
+				ledgerId: "shared-session",
+				origin: "council:shared",
+				rounds: 1,
+				synthesis: "judge",
+				isolation: "unenforced",
+				rosterSize: 1,
+				title: "Shared",
+				brief: "Compare",
+			});
+			assert.ok(board);
+			const seat = board.assignSeat(1, 0);
+			assert.ok(seat);
+			board.endSeat(1, 0, seat, { outcome: "timed_out", noRun: "cancelled-before-spawn", evidence: "down" });
+			await board.close("failed", "council-shared");
+			assignSeat(await hostLedger("shared-session"), {
+				id: "shared-session",
+				collective: peers.collective,
+				task: peers.tasks[0] ?? "",
+			});
+			await closeCollective("shared-session", peers.collective);
+			const collectives = foldLedger(readLedgerSource("shared-session").entries).collectives;
+			assert.equal(collectives.length, 2);
+			assert.ok(collectives.every((collective) => collective.close !== undefined));
+		} finally {
+			env.restore();
 		}
 	});
 });

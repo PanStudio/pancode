@@ -34,7 +34,7 @@ const MCP_METADATA_CACHE_VERSION = 1;
 
 /**
  * How long a catalog is used before a live listing has to produce it again.
- * A day matches `TARGET_MODEL_CACHE_TTL_MS`, which solves the same problem for
+ * A day matches `CONNECTION_MODEL_CACHE_TTL_MS`, which solves the same problem for
  * provider model lists, and keeps a server that quietly gained or lost tools
  * from staying wrong across a week of sessions. A modern server's own `ttlMs`
  * only marks the catalog stale sooner (`mcpCatalogStale`); it never lengthens this.

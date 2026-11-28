@@ -67,7 +67,7 @@ for (const api of ["openai-completions", "ollama-native"]) {
 				synthesizeModel: () => structuredClone(model),
 			};
 			const providers = {
-				getTarget: () => target,
+				getConnection: () => target,
 				getRuntime: () => runtime,
 				getDetectedReasoning: () => false,
 				list: () => [

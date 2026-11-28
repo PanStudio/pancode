@@ -9,7 +9,7 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { keepTargetOrigins } from "../core/project-target-urls.js";
+import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
 import { readStrictLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
@@ -20,7 +20,6 @@ import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
 import type { isUserOriginAudienceRefusal } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
-import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { forcedAcpAgentId } from "../domains/interop/peer-modes.js";
@@ -119,7 +118,7 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
 /**
  * True when an explicit --connection override names a target that is not in
  * effective settings.connections. Include project overlays just as the runtime
- * resolver does (providers.getTarget), so this mirrors its `target-not-found`
+ * resolver does (providers.getConnection), so this mirrors its `target-not-found`
  * verdict without booting the providers domain. Unreadable/invalid settings
  * fall through (returns false) so the normal boot path surfaces that error
  * instead of a misleading "target not found".
@@ -865,6 +864,7 @@ async function runDispatch(
 	const { createContextDomainModule } = await import("../domains/context/module.js");
 	const { agentRoleFactsResolver, withRunRole } = await import("../domains/dispatch/execution-role.js");
 	const { createDispatchDomainModule } = await import("../domains/dispatch/module.js");
+	const { renderFleetInventory } = await import("../domains/dispatch/fleet-inventory.js");
 	const { configureRunEventJournal } = await import("../domains/dispatch/run-event-journal.js");
 	const { WORKER_PROCESS_CLEANUP_BOUND_MS } = await import("../domains/dispatch/worker-spawn.js");
 	const { createExtensionsDomainModule } = await import("../domains/extensions/module.js");
@@ -943,7 +943,7 @@ async function runDispatch(
 	// throw site.
 	configureRunEventJournal(baseSettings.fleet.history.journal);
 	effectiveSettings = structuredClone(baseSettings);
-	keepTargetOrigins(baseSettings.connections, effectiveSettings.connections);
+	keepConnectionOrigins(baseSettings.connections, effectiveSettings.connections);
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
 	// the clone to default so a settings-file yolo cannot reach it either.
@@ -978,7 +978,7 @@ async function runDispatch(
 			writeRunDiagnostic("pancode run: --api-key supplied but no connection resolved; pass --connection <id>\n");
 			return await stopDomains(2);
 		}
-		const target = providers.getTarget(targetId);
+		const target = providers.getConnection(targetId);
 		if (!target) {
 			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${targetId}' not found\n`);
 			return await stopDomains(2);
@@ -989,7 +989,7 @@ async function runDispatch(
 			writeRunDiagnostic(`pancode run: cannot use connection '${target.id}': ${runtimeNotRegistered(target.runtime)}\n`);
 			return await stopDomains(1);
 		}
-		providers.auth.setRuntimeOverrideForTarget(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
 	}
 
 	const noSkills = options.noSkills === true || parsed.noSkills === true;
@@ -1082,7 +1082,7 @@ async function runDispatch(
 		try {
 			const preview = dispatch.preview?.(dispatchReq);
 			// The one previewed route; admission rechecks the route it resolves.
-			const target = preview !== undefined ? runProviders.getTarget(preview.targetId) : null;
+			const target = preview !== undefined ? runProviders.getConnection(preview.targetId) : null;
 			const runtime = target ? runProviders.getRuntime(target.runtime) : null;
 			const refusal =
 				preview !== undefined && target && runtime
@@ -1278,7 +1278,7 @@ async function runDispatch(
 			]);
 			const usage = settledRunUsage([receipt.runId], pancodeStateDir()).get(receipt.runId);
 			noteMainRunV2({
-				route: { target: receipt.targetId, model: receipt.wireModelId },
+				route: { connection: receipt.targetId, model: receipt.wireModelId },
 				...(usage !== undefined ? { usage: { main: usage } } : {}),
 			});
 		}

@@ -30,7 +30,7 @@ import {
 } from "../../src/domains/memory/compaction/compact.js";
 import type { MemoryConsumptionReceipt } from "../../src/domains/memory/contract.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
-import type { ProvidersContract, TargetStatus } from "../../src/domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../../src/domains/providers/contract.js";
 import { canonicalEndpointKey, foregroundStreamUsage } from "../../src/domains/providers/index.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
 import { findCutPoint } from "../../src/domains/session/compaction/cut-point.js";
@@ -119,7 +119,7 @@ describe("production compaction controls", () => {
 				return { ...model, baseUrl: target.url };
 			},
 		};
-		const statuses: TargetStatus[] = ["chat", "summary"].map((id) => ({
+		const statuses: ConnectionStatus[] = ["chat", "summary"].map((id) => ({
 			target: {
 				id: `${id}-target`,
 				runtime: runtime.id,
@@ -157,11 +157,11 @@ describe("production compaction controls", () => {
 		};
 		const providers = {
 			list: () => statuses,
-			getTarget: (id: string) => statuses.find((s) => s.target.id === id)?.target ?? null,
+			getConnection: (id: string) => statuses.find((s) => s.target.id === id)?.target ?? null,
 			getRuntime: () => runtime,
 			getDetectedReasoning: () => null,
 			auth: {
-				resolveForTarget: async (target: { id: string }) => {
+				resolveForConnection: async (target: { id: string }) => {
 					authTargets.push(target.id);
 					return { available: auth.available, apiKey: `${target.id}-key` };
 				},

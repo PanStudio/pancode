@@ -62,11 +62,11 @@ export function boundedText(value: string, max: number = TEXT_MAX): string {
 }
 
 /** Spec 13: a council is the peers form with round audiences. */
-export function collectiveFormLabel(policy: Pick<Policy, "form" | "audience">): string {
+function collectiveFormLabel(policy: Pick<Policy, "form" | "audience">): string {
 	return policy.form === "peers" && policy.audience === "round" ? "council" : policy.form;
 }
 
-export function collectiveStatusTone(collective: Pick<ScopedCollectiveView, "status" | "close">): Tone {
+function collectiveStatusTone(collective: Pick<ScopedCollectiveView, "status" | "close">): Tone {
 	switch (collective.status) {
 		case "open":
 			return "action";
@@ -89,12 +89,12 @@ export function collectiveStatusTone(collective: Pick<ScopedCollectiveView, "sta
 	}
 }
 
-export function collectiveRightsBadge(rights: ScopedCollectiveView["rights"]): CollectiveRightsBadge {
+function collectiveRightsBadge(rights: ScopedCollectiveView["rights"]): CollectiveRightsBadge {
 	if (rights.control) return null;
 	return rights.collect ? "collect" : "read only";
 }
 
-export function collectiveRow(collective: ScopedCollectiveView): CollectiveRow {
+function collectiveRow(collective: ScopedCollectiveView): CollectiveRow {
 	const tasks = collective.tasks.filter((task) => task.state !== "superseded");
 	return {
 		id: collective.id,

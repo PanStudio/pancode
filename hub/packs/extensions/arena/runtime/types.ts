@@ -27,7 +27,7 @@ export interface ArenaAutonomyFact {
 }
 
 export interface ArenaContenderSpec {
-	target: string;
+	connection: string;
 	model: string;
 }
 

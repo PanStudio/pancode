@@ -3,15 +3,15 @@
 import chalk from "chalk";
 import {
 	bindAgentProfileInSettings,
+	type ConnectionSelectionRole,
 	type PancodeSettings,
 	readSettings,
 	removeFleetProfileFromSettings,
 	setFleetProfileInSettings,
-	type TargetSelectionRole,
-	type UseTargetOptions,
+	type UseConnectionOptions,
 	unusedSharedModelReason,
 	updateSettings,
-	useTargetInSettings,
+	useConnectionInSettings,
 } from "../core/config.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { loadDomains } from "../core/domain-loader.js";
@@ -19,12 +19,12 @@ import { parseDuration } from "../core/duration.js";
 import { readLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
-import type { ProvidersContract, TargetStatus } from "../domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import { missingVllmHarmonyFlags } from "../domains/providers/harmony-server.js";
 import {
 	endpointCapacityForStatus,
+	isConnectionEligibleRuntime,
 	isOrchestratorEligibleRuntime,
-	isTargetEligibleRuntime,
 	runtimeListsModelsLive,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
@@ -222,7 +222,7 @@ export async function runTargetsCommand(args: ReadonlyArray<string>): Promise<nu
 				tools: parsed.tools,
 				...(parsed.toolsTimeoutMs !== undefined ? { toolsTimeoutMs: parsed.toolsTimeoutMs } : {}),
 			};
-			if (parsed.target !== undefined) await providers.probeTarget(parsed.target, probeOptions);
+			if (parsed.target !== undefined) await providers.probeConnection(parsed.target, probeOptions);
 			else await providers.probeAllLive(probeOptions);
 		} catch (err) {
 			process.stderr.write(`connections: live probe failed: ${err instanceof Error ? err.message : String(err)}\n`);
@@ -240,7 +240,7 @@ export async function runTargetsCommand(args: ReadonlyArray<string>): Promise<nu
 
 	if (parsed.json) {
 		const settings = readSettings();
-		const candidateFor = (status: TargetStatus): string | null => {
+		const candidateFor = (status: ConnectionStatus): string | null => {
 			const orchestratorModel = settings.chat?.connection === status.target.id ? (settings.chat?.model ?? null) : null;
 			return orchestratorModel ?? status.target.defaultModel ?? null;
 		};
@@ -249,7 +249,7 @@ export async function runTargetsCommand(args: ReadonlyArray<string>): Promise<nu
 			const detectedReasoning = candidate ? providers.getDetectedReasoning(status.target.id, candidate) : null;
 			return serializeStatus(status, { detectedReasoning, candidateModelId: candidate });
 		});
-		process.stdout.write(`${JSON.stringify({ targets: rows }, null, 2)}\n`);
+		process.stdout.write(`${JSON.stringify({ connections: rows }, null, 2)}\n`);
 	} else if (filtered.length === 0) {
 		process.stdout.write("no connections configured; run `pancode configure` to add one.\n");
 	} else {
@@ -310,7 +310,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		printError(`usage: ${USE_USAGE}`);
 		return 2;
 	}
-	const options: UseTargetOptions = {
+	const options: UseConnectionOptions = {
 		...(parsed.model !== undefined ? { model: parsed.model } : {}),
 		...(parsed.orchestratorModel !== undefined ? { orchestratorModel: parsed.orchestratorModel } : {}),
 		...(parsed.workerModel !== undefined ? { workerModel: parsed.workerModel } : {}),
@@ -332,12 +332,12 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 	const candidate = structuredClone(settings);
-	const selection = useTargetInSettings(candidate, target.id, options);
+	const selection = useConnectionInSettings(candidate, target.id, options);
 	if (!selection) {
 		printError(`no connection with id ${parsed.workerTarget}`);
 		return 1;
 	}
-	const labels: Record<TargetSelectionRole, string> = {
+	const labels: Record<ConnectionSelectionRole, string> = {
 		chat: "chat",
 		fleet: "fleet dispatch",
 		memory: "background memory",
@@ -358,7 +358,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 			);
 			return 1;
 		}
-		if (!(role === "fleet" ? isTargetEligibleRuntime(runtime) : isOrchestratorEligibleRuntime(runtime))) {
+		if (!(role === "fleet" ? isConnectionEligibleRuntime(runtime) : isOrchestratorEligibleRuntime(runtime))) {
 			printError(
 				`cannot use connection '${selectedTarget.id}' for ${labels[role]}: runtime '${selectedTarget.runtime}' is not eligible`,
 			);
@@ -395,7 +395,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	}
 	// Re-read under the settings lock. A changed endpoint/default invalidates the
 	// checked inventory; unrelated concurrent role edits are preserved by the scoped mutation.
-	let changedRoles: TargetSelectionRole[] = [];
+	let changedRoles: ConnectionSelectionRole[] = [];
 	try {
 		updateSettings((fresh) => {
 			for (const [id, descriptor] of checkedTargets) {
@@ -403,7 +403,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 					throw new Error(`connection '${id}' changed while checking models; retry connections use`);
 				}
 			}
-			const applied = useTargetInSettings(fresh, target.id, options);
+			const applied = useConnectionInSettings(fresh, target.id, options);
 			if (!applied) throw new Error("connection changed while checking models; retry connections use");
 			changedRoles = applied.changedRoles;
 		});
@@ -512,7 +512,7 @@ function resolveDispatchProfileTarget(
 		printError(`cannot use connection '${target.id}' as ${role} because ${runtimeNotRegistered(target.runtime)}`);
 		return { exitCode: 1 };
 	}
-	if (!isTargetEligibleRuntime(runtime)) {
+	if (!isConnectionEligibleRuntime(runtime)) {
 		printError(
 			`cannot use connection '${target.id}' as ${role} because runtime '${runtime.id}' is not a fleet-dispatch connection`,
 		);
@@ -718,7 +718,7 @@ function runProfileBindings(args: ReadonlyArray<string>): number {
 			return {
 				agentId,
 				profile: profileName,
-				target: profile?.connection ?? null,
+				connection: profile?.connection ?? null,
 				model: profile?.model ?? null,
 				source: settingsSourceFor(sources, `fleet.agentProfiles.${agentId}`),
 				warning: profile ? null : "missing profile",
@@ -739,7 +739,7 @@ function runProfileBindings(args: ReadonlyArray<string>): number {
 	);
 	for (const row of rows) {
 		process.stdout.write(
-			`${column(row.agentId, 18)}${column(row.profile, 20)}${column(row.target ?? "-", 16)}${column(row.model ?? "-", 30)}${column(row.source, 15)}${row.warning ?? "-"}\n`,
+			`${column(row.agentId, 18)}${column(row.profile, 20)}${column(row.connection ?? "-", 16)}${column(row.model ?? "-", 30)}${column(row.source, 15)}${row.warning ?? "-"}\n`,
 		);
 	}
 	return 0;
@@ -795,7 +795,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 	const defaultTarget = fleetDefault.connection ? byId.get(fleetDefault.connection) : undefined;
 	const defaultRow = fleetDefault.connection
 		? {
-				target: fleetDefault.connection,
+				connection: fleetDefault.connection,
 				runtime: defaultTarget?.runtime ?? null,
 				model: fleetDefault.model,
 				thinkingLevel: fleetDefault.thinkingLevel,
@@ -806,7 +806,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 		const target = profile.connection ? byId.get(profile.connection) : undefined;
 		return {
 			name,
-			target: profile.connection,
+			connection: profile.connection,
 			runtime: target?.runtime ?? null,
 			model: profile.model,
 			thinkingLevel: profile.thinkingLevel,
@@ -820,7 +820,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 	if (defaultRow) {
 		const model = defaultRow.model ?? "the connection's default";
 		process.stdout.write(
-			`fleet default: connection ${defaultRow.target} (${defaultRow.runtime ?? "unknown runtime"}), model ${model}, thinking ${defaultRow.thinkingLevel}, from ${defaultRow.source}\n`,
+			`fleet default: connection ${defaultRow.connection} (${defaultRow.runtime ?? "unknown runtime"}), model ${model}, thinking ${defaultRow.thinkingLevel}, from ${defaultRow.source}\n`,
 		);
 	} else {
 		process.stdout.write("fleet default: not set. run `pancode connections use <id> --fleet-model <model>` to set it.\n");
@@ -834,7 +834,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 	);
 	for (const row of rows) {
 		process.stdout.write(
-			`${column(row.name, 18)}${column(row.target ?? "-", 16)}${column(row.runtime ?? "-", 20)}${column(row.model ?? "-", 30)}${column(row.thinkingLevel, 10)}${row.source}\n`,
+			`${column(row.name, 18)}${column(row.connection ?? "-", 16)}${column(row.runtime ?? "-", 20)}${column(row.model ?? "-", 30)}${column(row.thinkingLevel, 10)}${row.source}\n`,
 		);
 	}
 	return 0;
@@ -1052,7 +1052,7 @@ function notesLines(notes: string, width: number): string[] {
 
 const CAPABILITY_LEGEND = "caps: C chat, T tools, R reasoning, V vision, E embeddings, K rerank, F fill-in-the-middle";
 
-function renderTable(providers: ProvidersContract, entries: ReadonlyArray<TargetStatus>): void {
+function renderTable(providers: ProvidersContract, entries: ReadonlyArray<ConnectionStatus>): void {
 	const sorted = [...entries].sort(compareStatusByTier);
 	const table = formatTargetTable(
 		sorted.map((status) => targetTableRow(providers, status)),
@@ -1076,7 +1076,7 @@ function renderTable(providers: ProvidersContract, entries: ReadonlyArray<Target
 		process.stdout.write(`${chalk.dim(line)}\n`);
 }
 
-function targetTableRow(providers: ProvidersContract, status: TargetStatus): TargetTableRow {
+function targetTableRow(providers: ProvidersContract, status: ConnectionStatus): TargetTableRow {
 	return {
 		id: status.target.id,
 		runtime: status.runtime ? status.runtime.id : status.target.runtime,
@@ -1102,17 +1102,17 @@ function healthColor(status: string): (text: string) => string {
 	}
 }
 
-function formatUrl(status: TargetStatus): string {
+function formatUrl(status: ConnectionStatus): string {
 	if (status.target.url) return status.target.url;
 	return "(built-in)";
 }
 
-function formatAuth(providers: ProvidersContract, status: TargetStatus): string {
+function formatAuth(providers: ProvidersContract, status: ConnectionStatus): string {
 	if (!status.runtime) return "-";
 	if (status.runtime.externalAgentLoop !== undefined && status.runtime.auth !== "claude-cli") return "operator session";
 	if (status.runtime.auth !== "api-key" && status.runtime.auth !== "oauth")
 		return status.runtime.externalLogin ?? status.runtime.auth;
-	const auth = providers.auth.statusForTarget(status.target, status.runtime);
+	const auth = providers.auth.statusForConnection(status.target, status.runtime);
 	if (!auth.available) return "disconnected";
 	if (auth.source === "environment") return auth.detail ? `env:${auth.detail}` : "environment";
 	return auth.source.replace("stored-", "");
@@ -1137,7 +1137,7 @@ function capabilityBadges(caps: CapabilityFlags): string {
  * no states (cloud targets); "resident: none" when states are known and
  * nothing is loaded, so a cold box is distinguishable from an unknown one.
  */
-function residentModelsSummary(states: TargetStatus["discoveredModelStates"]): string | null {
+function residentModelsSummary(states: ConnectionStatus["discoveredModelStates"]): string | null {
 	if (!states) return null;
 	const entries = Object.entries(states);
 	if (entries.length === 0) return null;
@@ -1153,8 +1153,8 @@ function residentModelsSummary(states: TargetStatus["discoveredModelStates"]): s
  * a user can plan against and one they cannot.
  */
 function formatContextWindow(
-	status: Pick<TargetStatus, "capabilities" | "contextWindowProvenance"> &
-		Partial<Pick<TargetStatus, "target" | "discoveredModelStates" | "runtime">>,
+	status: Pick<ConnectionStatus, "capabilities" | "contextWindowProvenance"> &
+		Partial<Pick<ConnectionStatus, "target" | "discoveredModelStates" | "runtime">>,
 ): string {
 	const window = status.capabilities.contextWindow;
 	const modelState = status.target?.defaultModel
@@ -1194,7 +1194,7 @@ function formatContextWindow(
 		: `ctx ${window}`;
 }
 
-function formatNotes(status: TargetStatus): string {
+function formatNotes(status: ConnectionStatus): string {
 	const parts: string[] = [];
 	const diagnostic = healthDiagnostic(status);
 	// The health diagnosis leads because gateway, context, and residency facts
@@ -1215,7 +1215,7 @@ function formatNotes(status: TargetStatus): string {
 	return parts.join(" ");
 }
 
-function formatToolProbe(probe: TargetStatus["toolProbe"]): string | null {
+function formatToolProbe(probe: ConnectionStatus["toolProbe"]): string | null {
 	if (!probe) return null;
 	const model = probe.modelId ?? "no model";
 	// The level leads so the table's narrow notes column still shows it (#435).
@@ -1226,13 +1226,13 @@ function formatToolProbe(probe: TargetStatus["toolProbe"]): string | null {
 }
 
 /** Why a target cannot serve: a down target's probe error and its remedy are kept, not cut to the notes column. */
-function healthDiagnostic(status: TargetStatus): string | null {
+function healthDiagnostic(status: ConnectionStatus): string | null {
 	if (!status.runtime) return status.reason;
 	const failing = status.health.status === "degraded" || status.health.status === "down";
 	return failing && status.health.lastError ? status.health.lastError : null;
 }
 
-function statusTier(status: TargetStatus): ProviderOutputTier {
+function statusTier(status: ConnectionStatus): ProviderOutputTier {
 	return status.runtime?.tier ?? "unknown";
 }
 
@@ -1266,7 +1266,7 @@ function tierRank(tier: ProviderOutputTier): number {
 	}
 }
 
-function compareStatusByTier(a: TargetStatus, b: TargetStatus): number {
+function compareStatusByTier(a: ConnectionStatus, b: ConnectionStatus): number {
 	return (
 		tierRank(statusTier(a)) - tierRank(statusTier(b)) ||
 		a.target.id.localeCompare(b.target.id) ||
@@ -1275,22 +1275,22 @@ function compareStatusByTier(a: TargetStatus, b: TargetStatus): number {
 }
 
 interface SerializedStatus {
-	target: TargetStatus["target"];
-	runtime: TargetStatus["runtime"];
+	connection: ConnectionStatus["target"];
+	runtime: ConnectionStatus["runtime"];
 	available: boolean;
 	reason: string;
-	health: TargetStatus["health"];
-	capabilities: TargetStatus["capabilities"];
-	contextWindowProvenance?: TargetStatus["contextWindowProvenance"];
-	probeCapabilities?: TargetStatus["probeCapabilities"];
-	probeModelId?: TargetStatus["probeModelId"];
-	probeNotes?: TargetStatus["probeNotes"];
-	probeSurfaces?: TargetStatus["probeSurfaces"];
-	toolProbe?: TargetStatus["toolProbe"];
-	discoveredModels: TargetStatus["discoveredModels"];
-	discoveredModelLabels?: TargetStatus["discoveredModelLabels"];
-	discoveredModelsSource?: TargetStatus["discoveredModelsSource"];
-	discoveredModelStates?: TargetStatus["discoveredModelStates"];
+	health: ConnectionStatus["health"];
+	capabilities: ConnectionStatus["capabilities"];
+	contextWindowProvenance?: ConnectionStatus["contextWindowProvenance"];
+	probeCapabilities?: ConnectionStatus["probeCapabilities"];
+	probeModelId?: ConnectionStatus["probeModelId"];
+	probeNotes?: ConnectionStatus["probeNotes"];
+	probeSurfaces?: ConnectionStatus["probeSurfaces"];
+	toolProbe?: ConnectionStatus["toolProbe"];
+	discoveredModels: ConnectionStatus["discoveredModels"];
+	discoveredModelLabels?: ConnectionStatus["discoveredModelLabels"];
+	discoveredModelsSource?: ConnectionStatus["discoveredModelsSource"];
+	discoveredModelStates?: ConnectionStatus["discoveredModelStates"];
 	tier: ProviderOutputTier;
 	detectedReasoning: boolean | null;
 	reasoningCandidateModelId: string | null;
@@ -1298,14 +1298,14 @@ interface SerializedStatus {
 }
 
 function serializeStatus(
-	status: TargetStatus,
+	status: ConnectionStatus,
 	extras: { detectedReasoning: boolean | null; candidateModelId: string | null } = {
 		detectedReasoning: null,
 		candidateModelId: null,
 	},
 ): SerializedStatus {
 	const out: SerializedStatus = {
-		target: status.target,
+		connection: status.target,
 		runtime: status.runtime,
 		available: status.available,
 		reason: status.reason,

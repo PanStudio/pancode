@@ -33,7 +33,7 @@ import {
 	expectStringRecord,
 	type Issues,
 } from "./settings-issues.js";
-import { TOOL_GOVERNANCE } from "./settings-validate-target.js";
+import { TOOL_GOVERNANCE } from "./settings-validate-connection.js";
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
 

@@ -601,8 +601,8 @@ export function dispatchDetails(
 		...(board === null
 			? []
 			: runs.flatMap((run) => {
-					const id = deps.dispatch.getRun(run.receipt.runId)?.projection?.ledgerId;
-					return id ? agentLedgerFlows(id) : [];
+					const shared = deps.dispatch.getRun(run.receipt.runId)?.projection?.board;
+					return shared ? agentLedgerFlows(shared) : [];
 				})),
 	);
 	let transition: ReturnType<typeof scoutTransitionDetail> = null;

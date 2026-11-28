@@ -3,7 +3,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 import { chatPickerModels } from "../../src/cli/configure-target.js";
-import type { TargetStatus } from "../../src/domains/providers/contract.js";
+import type { ConnectionStatus } from "../../src/domains/providers/contract.js";
 import {
 	canonicalizeWireModelId,
 	chatModelCandidatesForStatus,
@@ -13,7 +13,10 @@ import {
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/types/capability-flags.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
 
-function makeStatus(source?: TargetStatus["discoveredModelsSource"], models: string[] = ["model-a"]): TargetStatus {
+function makeStatus(
+	source?: ConnectionStatus["discoveredModelsSource"],
+	models: string[] = ["model-a"],
+): ConnectionStatus {
 	return {
 		target: { id: "test-target", runtime: "test-runtime", defaultModel: "model-a" },
 		runtime: null,
@@ -50,7 +53,7 @@ describe("contracts/model-discovery", () => {
 		];
 		const modelCapabilities = { "bge-m3": { chat: false, embeddings: true }, "dynamo/qwen3.8-27b": { chat: true } };
 		deepStrictEqual(chatPickerModels({ models, modelCapabilities }), ["dynamo/qwen3.8-27b"]);
-		const status: TargetStatus = {
+		const status: ConnectionStatus = {
 			...makeStatus("probe", models),
 			target: { id: "gw", runtime: "litellm", defaultModel: "zbook/nomic-embed-text-GGUF" },
 			probeModelCapabilities: modelCapabilities,
@@ -63,7 +66,10 @@ describe("contracts/model-discovery", () => {
 	});
 
 	it("refuses a model the live list lacks, naming the listed ids; a cached list or a local engine never refuses", () => {
-		const seat = (tier: RuntimeDescriptor["tier"], source: TargetStatus["discoveredModelsSource"]): TargetStatus => ({
+		const seat = (
+			tier: RuntimeDescriptor["tier"],
+			source: ConnectionStatus["discoveredModelsSource"],
+		): ConnectionStatus => ({
 			...makeStatus(source, ["gpt-6.1-terra", "gpt-6.2-sol", "claude-opus-5.5", "claude-sonnet-4-20250514"]),
 			runtime: {
 				id: "copilot-sdk",

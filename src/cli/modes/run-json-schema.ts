@@ -47,7 +47,7 @@ export interface RunJsonMainSessionFrame {
 	timestamp: string;
 	cwd: string;
 	version?: number;
-	target?: string | null;
+	connection?: string | null;
 	model?: string | null;
 	pancodeVersion?: string;
 }

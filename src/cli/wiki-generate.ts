@@ -1138,7 +1138,7 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const targetId =
 			route.target ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
 		if (!targetId) return UNRESOLVED_DOCUMENTER_MODEL;
-		const target = providers.getTarget(targetId);
+		const target = providers.getConnection(targetId);
 		const requestedModel = route.model ?? profile?.model ?? workers?.default?.model ?? target?.defaultModel ?? null;
 		if (!requestedModel) return UNRESOLVED_DOCUMENTER_MODEL;
 		const status = providers.list().find((entry) => entry.target.id === targetId);

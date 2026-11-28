@@ -7,7 +7,7 @@ import { it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createProvidersBundle, mergeProbeResult } from "../../src/domains/providers/extension.js";
 import { resolveModelCapabilities } from "../../src/domains/providers/model-capabilities.js";
-import { resolveRuntimeTarget } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import codexRuntime, {
 	CODEX_BACKEND_CLIENT_VERSION,
 	createCodexServingWindowReader,
@@ -43,11 +43,11 @@ async function probeCodexRoute(backend: { url: string }) {
 	const target = { id: "codex", runtime: "openai-codex", url: backend.url, defaultModel: "gpt-6-sol" };
 	settings.connections = [target];
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }));
-	bundle.contract.auth.setRuntimeOverrideForTarget(target, codexRuntime, token);
+	bundle.contract.auth.setRuntimeOverrideForConnection(target, codexRuntime, token);
 	await bundle.extension.start();
 	try {
-		const status = await bundle.contract.probeTarget("codex");
-		const resolved = resolveRuntimeTarget(bundle.contract, {
+		const status = await bundle.contract.probeConnection("codex");
+		const resolved = resolveRuntimeConnection(bundle.contract, {
 			targetId: "codex",
 			wireModelId: "gpt-6-sol",
 			use: "orchestrator",

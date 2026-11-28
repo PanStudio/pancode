@@ -149,7 +149,7 @@ export async function checkPackedInstall({ tarball, prefix }) {
 		run(process.execPath, ["--input-type=module", "-e", script], { cwd: prefix, shell: false });
 		lines.push(`import ok: ${specifiers.join(", ")}`);
 		const extension = join(authoring, "packed-probe");
-		run(bin("pancode"), ["extensions", "init", "packed-probe", "--dir", extension], { cwd: authoring, env });
+		run(bin("pancode"), ["extensions", "init", "packed-probe", "--out", extension], { cwd: authoring, env });
 		const tsc = checkoutTsc();
 		if (tsc !== null) {
 			run(process.execPath, [tsc, "-p", extension], { cwd: extension, shell: false });

@@ -4,10 +4,10 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
-import { targetRequiresAuth } from "../domains/providers/auth/index.js";
+import { connectionRequiresAuth } from "../domains/providers/auth/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
-import { resolveRuntimeTarget } from "../domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CallScope } from "../domains/telemetry/call-scope.js";
 import { openCallScope } from "../domains/telemetry/call-scope.js";
@@ -263,7 +263,7 @@ export function createVisionSidecar(input: {
 		label: () => {
 			const selected = profile();
 			if (!selected?.connection) return null;
-			return selected.model ?? input.providers.getTarget(selected.connection)?.defaultModel ?? selected.connection;
+			return selected.model ?? input.providers.getConnection(selected.connection)?.defaultModel ?? selected.connection;
 		},
 		async analyze(images, question, signal) {
 			const selected = profile();
@@ -273,7 +273,7 @@ export function createVisionSidecar(input: {
 			const status = input.providers.list().find((entry) => entry.target.id === selected.connection);
 			if (status && status.health.lastCheckAt === null) {
 				try {
-					await input.providers.probeTarget(selected.connection, {
+					await input.providers.probeConnection(selected.connection, {
 						reasoning: false,
 						tools: false,
 						...(signal ? { signal } : {}),
@@ -282,7 +282,7 @@ export function createVisionSidecar(input: {
 					// An unreachable sidecar surfaces through the resolution error below.
 				}
 			}
-			const resolved = resolveRuntimeTarget(input.providers, {
+			const resolved = resolveRuntimeConnection(input.providers, {
 				targetId: selected.connection,
 				wireModelId: selected.model,
 				requestedThinkingLevel: "off",
@@ -300,8 +300,8 @@ export function createVisionSidecar(input: {
 			if (route.runtimeId !== "llamacpp") throw new Error("vision sidecar currently requires a llama.cpp connection");
 			if (!route.capabilityDecisions.vision) throw new Error("vision connection does not advertise image input");
 			if (!route.target.url) throw new Error("vision connection has no URL");
-			const credential = targetRequiresAuth(route.target, route.runtime)
-				? await input.providers.auth.resolveForTarget(route.target, route.runtime, signal ? { signal } : undefined)
+			const credential = connectionRequiresAuth(route.target, route.runtime)
+				? await input.providers.auth.resolveForConnection(route.target, route.runtime, signal ? { signal } : undefined)
 				: null;
 			if (credential?.refused)
 				throw new Error(credential.detail ?? `credential refused for connection '${route.targetId}'`);

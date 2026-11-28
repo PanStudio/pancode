@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { runTargetsCommand } from "../../src/cli/targets.js";
-import { TargetUseRefusal, updateSettings, useTargetInSettings } from "../../src/core/config.js";
+import { ConnectionUseRefusal, updateSettings, useConnectionInSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -32,8 +32,8 @@ it("refuses --model when the fleet flags select fleet alone and name its model",
 	const value = settings();
 	const before = structuredClone(value);
 	throws(
-		() => useTargetInSettings(value, "blade", { model: "dynamo/new", workerTargetId: "cloud", workerModel: "sol" }),
-		TargetUseRefusal,
+		() => useConnectionInSettings(value, "blade", { model: "dynamo/new", workerTargetId: "cloud", workerModel: "sol" }),
+		ConnectionUseRefusal,
 	);
 	deepStrictEqual(value, before);
 });
@@ -41,7 +41,11 @@ it("refuses --model when the fleet flags select fleet alone and name its model",
 it("keeps the scoped call working once --model is moved to --orchestrator-model", () => {
 	const value = settings();
 	const before = structuredClone(value);
-	useTargetInSettings(value, "blade", { orchestratorModel: "dynamo/new", workerTargetId: "cloud", workerModel: "sol" });
+	useConnectionInSettings(value, "blade", {
+		orchestratorModel: "dynamo/new",
+		workerTargetId: "cloud",
+		workerModel: "sol",
+	});
 	deepStrictEqual(value.chat, { ...before.chat, model: "dynamo/new" });
 	deepStrictEqual(value.fleet.default, { ...before.fleet.default, connection: "cloud", model: "sol" });
 });
@@ -138,12 +142,12 @@ it("shows the fleet default that targets use --fleet-model sets, with no profile
 	match(text.output, /^fleet default: connection blade \(litellm\), model dynamo\/fast, thinking off, from user$/mu);
 	match(text.output, /no fleet profiles configured/u);
 	const json = JSON.parse((await stdoutOf(["profile", "list", "--json"])).output) as {
-		default: { target: string; model: string | null; source: string } | null;
+		default: { connection: string; model: string | null; source: string } | null;
 		profiles: unknown[];
 	};
 	deepStrictEqual(
-		{ target: json.default?.target, model: json.default?.model, source: json.default?.source },
-		{ target: "blade", model: "dynamo/fast", source: "user" },
+		{ connection: json.default?.connection, model: json.default?.model, source: json.default?.source },
+		{ connection: "blade", model: "dynamo/fast", source: "user" },
 	);
 	deepStrictEqual(json.profiles, []);
 });

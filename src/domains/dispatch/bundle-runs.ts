@@ -5,7 +5,7 @@ import { resolveGuardrail } from "../../core/guardrails.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { sumFactSums, sumRunSpend } from "../../core/telemetry/pricing.js";
 import { rawDurationMs } from "../../core/timers.js";
-import { type LedgerAssignment, projectLedgerAssignments } from "./agent-ledger.js";
+import { type LedgerAssignment, projectLedgerAssignments, runOnBoard } from "./agent-ledger.js";
 import { settleStoredAssignment } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { RUN_WRITE_TARGET_HISTORY } from "./bundle-support.js";
@@ -155,9 +155,10 @@ export function createRunTable(rt: DispatchRuntime) {
 
 	function ledgerAssignmentsFor(req: DispatchRequest, scope: DispatchPathScope): ReadonlyArray<LedgerAssignment> {
 		if (req.ledger === undefined) return [];
+		const board = { ledger: req.ledger.id, collective: req.ledger.collective };
 		const runs = requireLedger()
 			.list()
-			.filter((run) => run.projection?.ledgerId === req.ledger?.id);
+			.filter((run) => runOnBoard(run, board));
 		const assignments = [...projectLedgerAssignments(runs, () => null)];
 		const id = req.runIdHint ?? req.lineage?.rootRunId;
 		if (id !== undefined && !runs.some((run) => run.id === id)) {

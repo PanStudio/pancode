@@ -19,7 +19,7 @@ import type { DispatchContract, DispatchRequest } from "../../src/domains/dispat
 import type { RunResultDraft } from "../../src/domains/dispatch/types.js";
 import type { MiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
-import { resolveRuntimeTarget } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import type { SessionContract, SessionEntryInput } from "../../src/domains/session/contract.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
@@ -968,7 +968,7 @@ describe("W10 (F10 -> CF-10): the council peer briefing", () => {
 		const parent = chatHarness({ server, route: { caching: false } });
 		const seated: DispatchRequest[] = [];
 		try {
-			const parentRoute = resolveRuntimeTarget(parent.context.getContract("providers") as ProvidersContract, {
+			const parentRoute = resolveRuntimeConnection(parent.context.getContract("providers") as ProvidersContract, {
 				targetId: parent.settings.chat.connection,
 			});
 			ok(parentRoute.ok, "the parent's route resolves");

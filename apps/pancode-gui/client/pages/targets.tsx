@@ -268,12 +268,12 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 								{!routing.data.models.length && <PanelEmpty>{emptyState.emptyStore("cached model")}</PanelEmpty>}
 								<dl className="settings-list">
 									{routing.data.models.map((row) => (
-										<div key={`${row.target}:${row.id}`}>
+										<div key={`${row.connection}:${row.id}`}>
 											<dt>
 												{row.id ?? "No models reported"}
 												<br />
 												<small>
-													{row.target} · {row.runtime}
+													{row.connection} · {row.runtime}
 												</small>
 											</dt>
 											<dd>
@@ -301,7 +301,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 										<div>
 											<dt>Fleet default</dt>
 											<dd>
-												{routing.data.default.target} · {routing.data.default.model ?? "No model"}
+												{routing.data.default.connection} · {routing.data.default.model ?? "No model"}
 											</dd>
 											<dd>
 												{routing.data.default.thinkingLevel}
@@ -318,7 +318,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 										<div key={row.name}>
 											<dt>{row.name}</dt>
 											<dd>
-												{row.target ?? "No connection"} · {row.model ?? "No model"}
+												{row.connection ?? "No connection"} · {row.model ?? "No model"}
 											</dd>
 											<dd>
 												{row.thinkingLevel}
@@ -336,7 +336,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 										<div key={row.agentId}>
 											<dt>{row.agentId}</dt>
 											<dd>
-												{row.profile} → {row.target ?? "Connection not reported"}
+												{row.profile} → {row.connection ?? "Connection not reported"}
 												<small>{row.model ?? "Model not reported"}</small>
 											</dd>
 											<dd>{row.resolved ? "Resolved" : "Missing profile"}</dd>

@@ -9,6 +9,7 @@ export type { AcpJsonRpcTransport } from "../../../../src/acp/transport.js";
 export { createStdioTransport } from "../../../../src/acp/transport.js";
 export type * from "../../../../src/acp/types.js";
 export type * from "../../../../src/acp/types-capabilities.js";
+export type * from "../../../../src/acp/types-collectives.js";
 export type * from "../../../../src/acp/types-fleet.js";
 export type * from "../../../../src/acp/types-readouts.js";
 export type * from "../../../../src/acp/types-session.js";
