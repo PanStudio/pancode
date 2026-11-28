@@ -1217,6 +1217,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		currentTurnFailure,
 		detachBoundaryReminders,
 		detachOutcomeLedger,
+		detachPeerData,
 		messagePath,
 		middleware,
 		operatorMemory,
@@ -1378,6 +1379,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			unsubscribeToolBudgetLock?.();
 			detachOutcomeLedger?.();
 			detachBoundaryReminders?.();
+			detachPeerData();
 			unsubscribePrewarmCompaction();
 			prewarm.dispose();
 			keepalive.dispose();
