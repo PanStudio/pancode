@@ -6,7 +6,7 @@ import {
 	compactionFailureOf,
 	tagCompactionFailure,
 } from "./checkpoint-validation.js";
-import { addCompactionUsage, runSummaryStream } from "./compact.js";
+import { addCompactionUsage, runSummaryStream } from "./summary-stream.js";
 import type { CompactInput, FoldScope } from "./types.js";
 
 /** The portable summary calls of one fold: the checkpoint retry, and the split fold's concurrent or serial pair. */

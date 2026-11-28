@@ -5,7 +5,7 @@ import { estimateAgentContextTokens, serializeConversation, TOOL_RESULT_MAX_CHAR
 import { buildTurnPrefixUserText, buildUserText } from "../compaction-prompts.js";
 import type { MemoryCompactionOffer, MemoryOfferOutcome } from "../contract.js";
 import { observationEvent, observationTracing, traceObservation } from "../observation-events.js";
-import { buildUserMessage } from "./compact.js";
+import { buildUserMessage } from "./summary-stream.js";
 import type { CompactInput, FoldScope } from "./types.js";
 
 /** Floor for the per-message cap applied when a span only fits with user and assistant text clipped. */
