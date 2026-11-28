@@ -36,7 +36,7 @@ export interface CommandPositionalSpec {
 export const COMPLETION_SLOT_NAMES = [
 	"agents",
 	"agent-profiles",
-	"targets",
+	"connections",
 	"models",
 	"external-agents",
 	"rosters",

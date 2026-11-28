@@ -1032,7 +1032,7 @@ test("a reply cut off inside an opaque token shows none of it at any headless or
 test("a headless failure hides the password in the target URL it names", () => {
 	const url = "https://alice:hunter2XY@127.0.0.1:9/v1";
 	const chat = {
-		lastRunSnapshot: () => ({ connectionId: "mock-chat", runtimeId: "openai-compat", targetUrl: url }),
+		lastRunSnapshot: () => ({ connectionId: "mock-chat", runtimeId: "openai-compat", connectionUrl: url }),
 	} as never;
 	strictEqual(
 		prefixHeadlessFailure(chat, "Connection error"),

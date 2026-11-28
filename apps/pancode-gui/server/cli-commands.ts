@@ -19,9 +19,9 @@ export const CliCommand = Type.Union([
 	Type.Object({ kind: Type.Literal("hub.verifiers") }, closed),
 	Type.Object({ kind: Type.Literal("usage.report"), installation: Type.Optional(Type.Literal(true)) }, closed),
 	Type.Object({ kind: Type.Literal("run.verify"), id: Id }, closed),
-	Type.Object({ kind: Type.Literal("targets.use"), id: Id }, closed),
-	Type.Object({ kind: Type.Literal("targets.remove"), id: Id }, closed),
-	Type.Object({ kind: Type.Literal("targets.signout"), id: Id }, closed),
+	Type.Object({ kind: Type.Literal("connections.use"), id: Id }, closed),
+	Type.Object({ kind: Type.Literal("connections.remove"), id: Id }, closed),
+	Type.Object({ kind: Type.Literal("connections.signout"), id: Id }, closed),
 	Type.Object({ kind: Type.Literal("routing.models") }, closed),
 	Type.Object({ kind: Type.Literal("routing.profiles") }, closed),
 	Type.Object({ kind: Type.Literal("routing.bindings") }, closed),
@@ -90,11 +90,11 @@ export function commandPlan(input: unknown, cwd?: string): { argv: string[]; out
 			return { argv: ["usage", "report", "--repo", cwd, "--days", "30", "--json"], output: "json" };
 		case "run.verify":
 			return { argv: ["fleet", "verify", input.id, "--json"], output: "json" };
-		case "targets.use":
+		case "connections.use":
 			return { argv: ["connections", "use", input.id], output: "exit" };
-		case "targets.remove":
+		case "connections.remove":
 			return { argv: ["connections", "remove", input.id], output: "exit" };
-		case "targets.signout":
+		case "connections.signout":
 			return { argv: ["auth", "logout", input.id], output: "exit" };
 		case "routing.models":
 			return { argv: ["models", "--json", "--offline"], output: "json" };

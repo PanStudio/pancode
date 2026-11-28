@@ -21,13 +21,13 @@ import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js
 type ConnectionAction = "probe" | "use" | "signout" | "remove";
 /** Each connection action, inside a project and with none open. */
 const CONNECTION_ACTION_ROUTES = {
-	probe: [routes.targetsProbe, routes.userTargetsProbe],
-	use: [routes.targetsUse, routes.userTargetsUse],
-	signout: [routes.targetsSignOut, routes.userTargetsSignOut],
-	remove: [routes.targetsRemove, routes.userTargetsRemove],
+	probe: [routes.connectionsProbe, routes.userConnectionsProbe],
+	use: [routes.connectionsUse, routes.userConnectionsUse],
+	signout: [routes.connectionsSignOut, routes.userConnectionsSignOut],
+	remove: [routes.connectionsRemove, routes.userConnectionsRemove],
 } as const;
 
-export function ConnectionsPage({ client, view }: { client: Client; view: "targets" | "routing" }) {
+export function ConnectionsPage({ client, view }: { client: Client; view: "connections" | "routing" }) {
 	const queries = useQueryClient();
 	const [routingView, setRoutingView] = useState("profiles");
 	const routingBar = useRevealCurrent<HTMLElement>(routingView);
@@ -38,7 +38,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "targe
 	const targets = useQuery({
 		...connectionsQuery(client, id),
 		meta: { errorSurface: "inline" },
-		enabled: resolved && view === "targets",
+		enabled: resolved && view === "connections",
 	});
 	const routing = useQuery({
 		queryKey: ["routing", id],
@@ -47,7 +47,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "targe
 			id ? client.call(routes.routing, { ...emptyInput, params: { id } }) : client.call(routes.userRouting, emptyInput),
 		enabled: resolved && view === "routing",
 	});
-	const tracking = useOperationRequest(client, "targets", (request) => {
+	const tracking = useOperationRequest(client, "connections", (request) => {
 		const [scoped, user] = CONNECTION_ACTION_ROUTES[request.action as ConnectionAction];
 		const connectionId = request.resourceId;
 		return request.workspaceId
@@ -81,11 +81,11 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "targe
 	}, [client, operation.data, request, tracking.epochChanged, queries]);
 	return (
 		<section className="settings-connections">
-			<PanelHeading panel={view === "targets" ? PANELS.targets : PANELS.routing} level={1} />
+			<PanelHeading panel={view === "connections" ? PANELS.connections : PANELS.routing} level={1} />
 			<WorkspacePicker selection={selection} purpose="settings" />
 			<ConfigurationTabs id={id} active={view} />
 			<RequestRecovery tracking={tracking} />
-			{view === "targets" ? (
+			{view === "connections" ? (
 				<>
 					<p>Use a connection for chat and fleet, inspect its current health, or add a new connection.</p>
 					<p className="panel-note">
