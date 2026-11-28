@@ -190,8 +190,8 @@ test("fleet status answers from a module that does not load the fleet command, l
 	// 50 after the ledger stopped value-importing execution-role.ts, whose recipe rules (agent spec, result contracts,
 	// safety classifier) had grown it to 62. 0.9.0 measured 58 / 1,790,077 B after the migration modules and their
 	// import() sites left, against 53 / 1,846,544 B before: less code, regrouped by scripts/chunk-merge.ts into more files.
-	// 0.9.2 folds in an order fixed by the module graph and follows fleet-status.ts's import() sites into one exact path:
-	// 32 chunks / 1,516,888 B.
+	// 0.9.2 folds in an order fixed by the module graph: 32 chunks / 1,516,888 B. Folding fleet-status.ts's import()
+	// sites past the per-site allowance put the whole read model behind the empty-ledger import (perfo P1-2).
 	const rows = new Set(seen);
 	const rowsForbidden =
 		/^src\/(?:cli\/fleet\.ts|entry\/|session-control\/|interactive\/|domains\/[^/]+\/(?:extension|index)\.ts|domains\/telemetry\/telemetry-source\.ts)$/u;
