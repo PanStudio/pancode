@@ -10,6 +10,7 @@
  * view keeps up on a host without one. Closing the view stops both.
  */
 
+import { join } from "node:path";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { isKeyRelease, matchesKey } from "../engine/tui.js";
@@ -198,7 +199,8 @@ class CollectivesBody implements Component, RowBudgetedBody {
 }
 
 function defaultFollow(deps: CollectivesOverlayDeps, sessionId: string, onUpdate: () => void): CollectivesViewFollower {
-	const service = createCollectivesViewService(deps.bus === undefined ? {} : { hub: deps.bus });
+	const root = join(deps.stateDir, "agentives");
+	const service = createCollectivesViewService(deps.bus === undefined ? { root } : { hub: deps.bus, root });
 	const scope = resolveSessionCollectivesScope(deps.stateDir, sessionId);
 	return createCollectivesViewFollower(service, scope, { coalesceMs: COLLECTIVES_VIEW_COALESCE_MS, onUpdate });
 }

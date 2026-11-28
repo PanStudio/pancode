@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { join } from "node:path";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { foldRecallTelemetry } from "../domains/session/recall-telemetry.js";
 import { foldSessionArtifacts } from "../domains/session/session-artifacts.js";
@@ -291,7 +292,8 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		)
 			return collectivesSeen.found;
 		const scope = resolveSessionCollectivesScope(deps.stateDir, sessionId);
-		const found = createCollectivesViewService().snapshot(scope).collectives.length > 0;
+		const found =
+			createCollectivesViewService({ root: join(deps.stateDir, "agentives") }).snapshot(scope).collectives.length > 0;
 		collectivesSeen = { sessionId, at: now, found };
 		return found;
 	});
