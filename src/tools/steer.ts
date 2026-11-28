@@ -405,7 +405,7 @@ async function reviseCollective(
 			};
 		}
 	}
-	const approval = editApproval(deps, options);
+	const approval = editApproval(deps, options, true);
 	const result = await resolved.handle.applyEdit({
 		...(approval === undefined ? {} : { approval }),
 		revise,

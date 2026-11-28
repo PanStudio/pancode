@@ -899,4 +899,99 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			scratch.restore();
 		}
 	});
+
+	it("steer revise in default autonomy allows read-only tasks and refuses writer tasks without operator approval", async () => {
+		const scratch = await isolatePancodeEnv("pancode-r3-steer-ro-");
+		try {
+			const collectives = createLiveCollectiveRegistry();
+			const ledgerId = "r3-steer-ro-vs-writer";
+			const gateS1 = deferred<ExecutionStepResult>();
+			const s1Started = deferred<void>();
+			const plan = compileExecutionPlan({
+				topology: "fleet",
+				rootTask: "steer approval distinction",
+				maxWorkers: 2,
+				onFailure: "continue",
+				steps: [
+					makeStep("s1", { scope: "readonly", writes: [] }),
+					makeStep("ro", { dependencies: ["s1"], scope: "readonly", writes: [] }),
+					makeStep("wr", { dependencies: ["s1"], scope: "workspace", writes: ["src/a.ts"] }),
+				],
+			});
+
+			let liveHandle: LiveCollectiveHandle | undefined;
+			const roPrompts: string[] = [];
+			const runPromise = executePlan(plan, {
+				ledgerId,
+				collectives,
+				ownerSessionId: "sess-approval",
+				readOnlyPlan: false,
+				onCollectiveOpened(handle) {
+					liveHandle = handle;
+				},
+				preflight: (step) => ({ step, costUpperBoundUsd: 0.01, nodeId: "local" }),
+				reserve: () => ({ ownerId: "res-approval" }),
+				beginWriteBoundary: async () => "snap-approval",
+				verifyWriteBoundary: async (window) => ({ window, violated: false, failedStepIds: [], detail: "ok" }),
+				async run(step) {
+					if (step.id === "s1") {
+						s1Started.resolve();
+						return { assignmentId: "a-s1", result: gateS1.promise };
+					}
+					if (step.id === "ro") roPrompts.push(step.task);
+					return { assignmentId: `a-${step.id}`, result: Promise.resolve(stepResult(step.id, "ok")) };
+				},
+				cancel() {},
+				release() {},
+				releaseUnconsumed() {},
+			});
+
+			await s1Started.promise;
+			if (liveHandle === undefined) throw new Error("expected live handle");
+
+			const dispatchContract = {
+				collectives,
+				getRun: () => undefined,
+				abort: () => {},
+				owner: () => ({ sessionId: "sess-approval", cwd: scratch.dir }),
+			} as unknown as DispatchContract;
+			const steerTool = createSteerTool({
+				dispatch: dispatchContract,
+				getAutonomy: () => "default",
+			});
+
+			// Revising a read-only task succeeds without operator/yolo approval.
+			const roRes = await steerTool.run(
+				{
+					collective: liveHandle.collectiveId,
+					action: "revise",
+					task: "ro",
+					base: 1,
+					message: "revised read-only prompt",
+				},
+				{ sessionId: "sess-approval" },
+			);
+			assert.equal(roRes.kind, "ok", roRes.kind === "error" ? roRes.message : "");
+
+			// Revising a writer task without operator/yolo approval is refused.
+			const wrRes = await steerTool.run(
+				{
+					collective: liveHandle.collectiveId,
+					action: "revise",
+					task: "wr",
+					base: 1,
+					message: "revised writer prompt",
+				},
+				{ sessionId: "sess-approval" },
+			);
+			assert.equal(wrRes.kind, "error");
+			assert.match(wrRes.message, /approval/iu);
+
+			gateS1.resolve(stepResult("s1", "done"));
+			await runPromise;
+			assert.deepEqual(roPrompts, ["revised read-only prompt"]);
+		} finally {
+			scratch.restore();
+		}
+	});
 });

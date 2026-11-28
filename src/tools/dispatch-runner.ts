@@ -614,7 +614,10 @@ export async function runDispatchTool(
 
 		if (snapshot.detach) {
 			try {
-				const started = await runDetached(deps, requests, options?.sessionId ?? null);
+				const started = await runDetached(deps, requests, options?.sessionId ?? null, {
+					readOnlyPlan,
+					...(reservationOwnerId === undefined ? {} : { reservationOwnerId }),
+				});
 				if (externalFailures.length === 0 || started.kind !== "ok") return started;
 				// An unapproved outside root drops only its own task; the approved ones run detached.
 				return {
