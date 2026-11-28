@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import path from "node:path";
@@ -13,12 +13,22 @@ import { GENERATED_TOOL_ENV_KEYS } from "../core/tool-env-controls.js";
 const ROOT_NAME = "pancode-agy";
 const RUN_PREFIX = "run-";
 const MARKER = "owner.json";
-/** Always set for agy, over any entry value: no self-update mid-run, file-backed storage, unbuffered helpers. */
+/**
+ * Always set for agy, over any entry value: no self-update mid-run (agy reads only "true"; with "1" it kept updating),
+ * file-backed storage, unbuffered helpers.
+ */
 const FORCED: Readonly<Record<string, string>> = {
-	AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+	AGY_CLI_DISABLE_AUTO_UPDATE: "true",
 	AGY_ACP_FORCE_FILE_STORAGE: "1",
 	PYTHONUNBUFFERED: "1",
 };
+/** CA bundles agy's bundled Python is pointed at on Linux, first existing one wins; it misses some distros' paths. */
+const LINUX_CA_BUNDLES = [
+	"/etc/ssl/certs/ca-bundle.crt",
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/ssl/cert.pem",
+];
 const PATH_FLAGS = new Set(["--gemini-dir", "--gemini_dir", "--app-data-dir", "--app_data_dir"]);
 const GEMINI_DIR_FLAGS = new Set(["--gemini-dir", "--gemini_dir"]);
 const APP_DATA_DIR_FLAGS = new Set(["--app-data-dir", "--app_data_dir"]);
@@ -73,6 +83,24 @@ function flagValue(args: ReadonlyArray<string>, flags: ReadonlySet<string>): str
 		if (given !== undefined && given.trim().length > 0) value = given;
 	}
 	return value;
+}
+
+/**
+ * On Linux, the operator's own `SSL_CERT_FILE`/`SSL_CERT_DIR` (the child's allowlisted environment would drop them),
+ * else the first CA bundle present as `SSL_CERT_FILE`, so agy's bundled Python verifies TLS on distros whose bundle
+ * sits where it does not look. Nothing when the entry sets either key, or off Linux.
+ */
+function certificateEnv(env: Readonly<Record<string, string>>, source: NodeJS.ProcessEnv): Record<string, string> {
+	if (process.platform !== "linux" || env.SSL_CERT_FILE !== undefined || env.SSL_CERT_DIR !== undefined) return {};
+	const { SSL_CERT_FILE: file, SSL_CERT_DIR: dir } = source;
+	if (file || dir) return { ...(file ? { SSL_CERT_FILE: file } : {}), ...(dir ? { SSL_CERT_DIR: dir } : {}) };
+	const bundle = [source.NIX_SSL_CERT_FILE, ...LINUX_CA_BUNDLES].find(
+		(candidate): candidate is string =>
+			candidate !== undefined &&
+			path.isAbsolute(candidate) &&
+			statSync(candidate, { throwIfNoEntry: false })?.isFile() === true,
+	);
+	return bundle === undefined ? {} : { SSL_CERT_FILE: bundle };
 }
 
 /** Inode of this process's pid namespace on Linux; null where it cannot be read, which disables the sweep. */
@@ -149,9 +177,11 @@ async function sweepOrphans(root: string, namespace: string | null): Promise<voi
 
 /**
  * Launch facts for an `agy acp` peer: `~` in the profile flags resolved against the child's HOME, an environment
- * overlay that is the entry's own `env`, the forced keys and the autonomy ceiling and confinement pin the shared tool
- * controls read (they only tighten; credentials the adapter resolved for other peers never reach agy), and a private
- * temp dir with an owner marker.
+ * overlay that is the entry's own `env`, the forced keys, the CA bundle on Linux, and the autonomy ceiling and
+ * confinement pin the shared tool controls read (they only tighten; credentials the adapter resolved for other peers
+ * never reach agy), and a private temp dir with an owner marker. The transport adds only its allowlist, so an ambient
+ * Google or Gemini key (`GEMINI_API_KEY`, `GOOGLE_CLOUD_PROJECT`, `GEMINI_HOME`, ...) that would move agy off its own
+ * sign-in reaches it only when the entry's `env` names it.
  */
 export function prepareAntigravityLaunch(
 	agent: DelegationAgentConfig,
@@ -164,7 +194,7 @@ export function prepareAntigravityLaunch(
 		const value = overlay[name];
 		if (value !== undefined) env[name] = value;
 	}
-	Object.assign(env, FORCED);
+	Object.assign(env, FORCED, certificateEnv(env, process.env));
 	const home = [env.HOME, process.env.HOME, homedir()].find((value) => value !== undefined && value.length > 0);
 	const args = agent.args.map((arg, index) => {
 		const [flag, inline] = arg.split(/=(.*)/su, 2);
