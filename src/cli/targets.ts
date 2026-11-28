@@ -249,7 +249,7 @@ export async function runTargetsCommand(args: ReadonlyArray<string>): Promise<nu
 			const detectedReasoning = candidate ? providers.getDetectedReasoning(status.target.id, candidate) : null;
 			return serializeStatus(status, { detectedReasoning, candidateModelId: candidate });
 		});
-		process.stdout.write(`${JSON.stringify({ targets: rows }, null, 2)}\n`);
+		process.stdout.write(`${JSON.stringify({ connections: rows }, null, 2)}\n`);
 	} else if (filtered.length === 0) {
 		process.stdout.write("no connections configured; run `pancode configure` to add one.\n");
 	} else {
@@ -718,7 +718,7 @@ function runProfileBindings(args: ReadonlyArray<string>): number {
 			return {
 				agentId,
 				profile: profileName,
-				target: profile?.connection ?? null,
+				connection: profile?.connection ?? null,
 				model: profile?.model ?? null,
 				source: settingsSourceFor(sources, `fleet.agentProfiles.${agentId}`),
 				warning: profile ? null : "missing profile",
@@ -739,7 +739,7 @@ function runProfileBindings(args: ReadonlyArray<string>): number {
 	);
 	for (const row of rows) {
 		process.stdout.write(
-			`${column(row.agentId, 18)}${column(row.profile, 20)}${column(row.target ?? "-", 16)}${column(row.model ?? "-", 30)}${column(row.source, 15)}${row.warning ?? "-"}\n`,
+			`${column(row.agentId, 18)}${column(row.profile, 20)}${column(row.connection ?? "-", 16)}${column(row.model ?? "-", 30)}${column(row.source, 15)}${row.warning ?? "-"}\n`,
 		);
 	}
 	return 0;
@@ -795,7 +795,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 	const defaultTarget = fleetDefault.connection ? byId.get(fleetDefault.connection) : undefined;
 	const defaultRow = fleetDefault.connection
 		? {
-				target: fleetDefault.connection,
+				connection: fleetDefault.connection,
 				runtime: defaultTarget?.runtime ?? null,
 				model: fleetDefault.model,
 				thinkingLevel: fleetDefault.thinkingLevel,
@@ -806,7 +806,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 		const target = profile.connection ? byId.get(profile.connection) : undefined;
 		return {
 			name,
-			target: profile.connection,
+			connection: profile.connection,
 			runtime: target?.runtime ?? null,
 			model: profile.model,
 			thinkingLevel: profile.thinkingLevel,
@@ -820,7 +820,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 	if (defaultRow) {
 		const model = defaultRow.model ?? "the connection's default";
 		process.stdout.write(
-			`fleet default: connection ${defaultRow.target} (${defaultRow.runtime ?? "unknown runtime"}), model ${model}, thinking ${defaultRow.thinkingLevel}, from ${defaultRow.source}\n`,
+			`fleet default: connection ${defaultRow.connection} (${defaultRow.runtime ?? "unknown runtime"}), model ${model}, thinking ${defaultRow.thinkingLevel}, from ${defaultRow.source}\n`,
 		);
 	} else {
 		process.stdout.write("fleet default: not set. run `pancode connections use <id> --fleet-model <model>` to set it.\n");
@@ -834,7 +834,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 	);
 	for (const row of rows) {
 		process.stdout.write(
-			`${column(row.name, 18)}${column(row.target ?? "-", 16)}${column(row.runtime ?? "-", 20)}${column(row.model ?? "-", 30)}${column(row.thinkingLevel, 10)}${row.source}\n`,
+			`${column(row.name, 18)}${column(row.connection ?? "-", 16)}${column(row.runtime ?? "-", 20)}${column(row.model ?? "-", 30)}${column(row.thinkingLevel, 10)}${row.source}\n`,
 		);
 	}
 	return 0;
@@ -1275,7 +1275,7 @@ function compareStatusByTier(a: ConnectionStatus, b: ConnectionStatus): number {
 }
 
 interface SerializedStatus {
-	target: ConnectionStatus["target"];
+	connection: ConnectionStatus["target"];
 	runtime: ConnectionStatus["runtime"];
 	available: boolean;
 	reason: string;
@@ -1305,7 +1305,7 @@ function serializeStatus(
 	},
 ): SerializedStatus {
 	const out: SerializedStatus = {
-		target: status.target,
+		connection: status.target,
 		runtime: status.runtime,
 		available: status.available,
 		reason: status.reason,

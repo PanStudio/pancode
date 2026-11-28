@@ -13339,9 +13339,9 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["target", "runtime", "id", "capabilities", "context", "maxOutputTokens", "state"],
+												"required": ["connection", "runtime", "id", "capabilities", "context", "maxOutputTokens", "state"],
 												"properties": {
-													"target": {
+													"connection": {
 														"type": "string",
 														"maxLength": 256
 													},
@@ -13404,13 +13404,13 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["name", "target", "runtime", "model", "thinkingLevel"],
+												"required": ["name", "connection", "runtime", "model", "thinkingLevel"],
 												"properties": {
 													"name": {
 														"type": "string",
 														"maxLength": 256
 													},
-													"target": {
+													"connection": {
 														"anyOf": [
 															{
 																"type": "string",
@@ -13459,9 +13459,9 @@
 											"anyOf": [
 												{
 													"type": "object",
-													"required": ["target", "runtime", "model", "thinkingLevel"],
+													"required": ["connection", "runtime", "model", "thinkingLevel"],
 													"properties": {
-														"target": {
+														"connection": {
 															"type": "string",
 															"maxLength": 256
 														},
@@ -13506,7 +13506,7 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["agentId", "profile", "target", "model", "resolved"],
+												"required": ["agentId", "profile", "connection", "model", "resolved"],
 												"properties": {
 													"agentId": {
 														"type": "string",
@@ -13516,7 +13516,7 @@
 														"type": "string",
 														"maxLength": 256
 													},
-													"target": {
+													"connection": {
 														"anyOf": [
 															{
 																"type": "string",
@@ -14045,9 +14045,9 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["target", "runtime", "id", "capabilities", "context", "maxOutputTokens", "state"],
+												"required": ["connection", "runtime", "id", "capabilities", "context", "maxOutputTokens", "state"],
 												"properties": {
-													"target": {
+													"connection": {
 														"type": "string",
 														"maxLength": 256
 													},
@@ -14110,13 +14110,13 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["name", "target", "runtime", "model", "thinkingLevel"],
+												"required": ["name", "connection", "runtime", "model", "thinkingLevel"],
 												"properties": {
 													"name": {
 														"type": "string",
 														"maxLength": 256
 													},
-													"target": {
+													"connection": {
 														"anyOf": [
 															{
 																"type": "string",
@@ -14165,9 +14165,9 @@
 											"anyOf": [
 												{
 													"type": "object",
-													"required": ["target", "runtime", "model", "thinkingLevel"],
+													"required": ["connection", "runtime", "model", "thinkingLevel"],
 													"properties": {
-														"target": {
+														"connection": {
 															"type": "string",
 															"maxLength": 256
 														},
@@ -14212,7 +14212,7 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["agentId", "profile", "target", "model", "resolved"],
+												"required": ["agentId", "profile", "connection", "model", "resolved"],
 												"properties": {
 													"agentId": {
 														"type": "string",
@@ -14222,7 +14222,7 @@
 														"type": "string",
 														"maxLength": 256
 													},
-													"target": {
+													"connection": {
 														"anyOf": [
 															{
 																"type": "string",

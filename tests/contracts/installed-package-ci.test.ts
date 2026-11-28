@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok } from "node:assert/strict";
+import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { runExtensionsAuthoring } from "../../src/cli/extensions-authoring.js";
 
 test("the pipeline builds the release once and every later job consumes that artifact", () => {
 	type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
@@ -85,6 +86,23 @@ test("the package's license files are the committed bytes and LICENSE is the onl
 		deepStrictEqual(packedLicenseProblems(scratch, ["LICENSE", "package.json"], root), [
 			"NOTICE is missing from the package",
 		]);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
+	}
+});
+
+test("check-packed-install passes extensions init flags accepted by the authoring CLI", async () => {
+	const script = readFileSync("scripts/check-packed-install.mjs", "utf8");
+	const match = /run\(bin\("pancode"\),\s*\[([^\]]*"extensions",\s*"init"[^\]]*)\]/u.exec(script);
+	ok(match?.[1], "check-packed-install.mjs must invoke pancode extensions init");
+	const scratch = mkdtempSync(join(tmpdir(), "pancode-check-packed-init-"));
+	try {
+		const targetDir = join(scratch, "packed-probe");
+		const rawArgs = match[1].split(",").map((token) => token.trim());
+		const argv = rawArgs.map((token) => (token.startsWith('"') && token.endsWith('"') ? JSON.parse(token) : targetDir));
+		equal(argv[0], "extensions");
+		equal(await runExtensionsAuthoring(argv.slice(1)), 0);
+		ok(existsSync(join(targetDir, "pancode-extension.yaml")));
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
 	}
