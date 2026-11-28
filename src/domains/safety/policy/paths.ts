@@ -16,14 +16,15 @@ import {
 import type { CompiledPathPolicy, PathPolicyInput } from "../path-policy.js";
 import { compilePathPolicy } from "../path-policy.js";
 import { pancodeSkillsRootPaths } from "../policy-bash-paths.js";
+import type { LoadedProjectSafetyPolicy } from "../project-policy.js";
 import { workspaceTrustDirectory } from "../workspace-trust.js";
-import type { PolicyEngineScope } from "./scope.js";
 
 export interface EnginePathPolicies {
 	readonly pathPolicy: CompiledPathPolicy;
 	readonly zeroAccessPolicy: CompiledPathPolicy;
 	operatorDeletePolicy(): CompiledPathPolicy;
 	operatorPolicy(): CompiledPathPolicy;
+	operatorZeroAccessPolicy(): CompiledPathPolicy;
 	refreshConfigSecrets(): void;
 }
 
@@ -37,8 +38,10 @@ function zeroAccessOf(policy: CompiledPathPolicy): CompiledPathPolicy {
 	};
 }
 
-export function createEnginePathPolicies(scope: PolicyEngineScope): EnginePathPolicies {
-	const { projectPolicy, projectPolicyRoot } = scope;
+export function createEnginePathPolicies(
+	projectPolicy: LoadedProjectSafetyPolicy,
+	projectPolicyRoot: string,
+): EnginePathPolicies {
 	const compileEnginePathPolicy = (defaults: PathPolicyInput): CompiledPathPolicy => {
 		const pathPolicyInput = projectPolicy.disableDefaultPathPolicy
 			? projectPolicy.pathPolicy
@@ -107,6 +110,11 @@ export function createEnginePathPolicies(scope: PolicyEngineScope): EnginePathPo
 		);
 		return operatorPathPolicy;
 	};
+	let operatorZeroAccess: CompiledPathPolicy | null = null;
+	const operatorZeroAccessPolicy = (): CompiledPathPolicy => {
+		operatorZeroAccess ??= zeroAccessOf(operatorPolicy());
+		return operatorZeroAccess;
+	};
 	return {
 		get pathPolicy() {
 			return pathPolicy;
@@ -116,6 +124,7 @@ export function createEnginePathPolicies(scope: PolicyEngineScope): EnginePathPo
 		},
 		operatorDeletePolicy,
 		operatorPolicy,
+		operatorZeroAccessPolicy,
 		refreshConfigSecrets,
 	};
 }
