@@ -63,7 +63,7 @@ export function isCollectiveIdToken(value: string): boolean {
 }
 
 /** List ledger directories currently present under `<state>/agentives` (sorted). */
-export function listAgentLedgerIds(root: string = agentivesRoot()): string[] {
+function listAgentLedgerIds(root: string = agentivesRoot()): string[] {
 	try {
 		return readdirSync(root, { withFileTypes: true })
 			.filter((entry) => entry.isDirectory())
@@ -92,7 +92,7 @@ export interface LoadCollectivesViewOptions {
 	readonly collectiveId?: string;
 }
 
-export function loadCollectivesView(
+function loadCollectivesView(
 	ledgerId: string,
 	options: LoadCollectivesViewOptions = {},
 ): { snapshot: CollectivesSnapshot; scope: CollectivesViewScope } {

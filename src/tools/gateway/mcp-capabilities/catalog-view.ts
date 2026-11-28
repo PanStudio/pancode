@@ -37,7 +37,7 @@ import { launchConfinement } from "../mcp-launch.js";
 import { declares, resourceCapabilityShape, visibleResources } from "../mcp-resources.js";
 import { actionClassFor, type McpCapabilityScope, mcpTrustRemedy, toolFilePresentation } from "./scope.js";
 
-export function surfaceListing(
+function surfaceListing(
 	declaration: GatewayMcpServer,
 	status: McpSurfaceStatus,
 	recorded = false,

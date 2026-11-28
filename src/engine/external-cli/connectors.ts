@@ -37,7 +37,7 @@ export function externalCliConnector(runtimeId: string): ExternalCliConnector | 
 }
 
 /** Honest agentives capability row for a managed subprocess CLI connector. */
-export function externalCliCapabilities(runtimeId: string): WorkerAdapterCapabilities {
+function externalCliCapabilities(runtimeId: string): WorkerAdapterCapabilities {
 	return { ...(BY_RUNTIME.get(runtimeId)?.capabilities ?? SUBPROCESS_WORKER_CAPABILITIES) };
 }
 
