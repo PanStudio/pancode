@@ -89,19 +89,36 @@ export function windowsUrlOpener(url: string, env: NodeJS.ProcessEnv = process.e
 	return [win32.join(root, "System32", "rundll32.exe"), ["url.dll,FileProtocolHandler", url]];
 }
 
-/** Launches the platform opener for `url`. Returns false when this session has no local browser or the URL is refused. */
+/**
+ * The operator's `BROWSER`, read the way gh and git read it: a command split on whitespace that gets the URL
+ * in place of a `%s` word part, or as its last argument. It runs without a shell, so the URL stays one
+ * argument. Null when BROWSER is unset or blank. xdg-open consults BROWSER only after a desktop's own
+ * handler, so on a desktop BROWSER=true still opened a browser; PanCode reads it first.
+ */
+export function browserEnvOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
+	const [command, ...rest] = (env.BROWSER ?? "").trim().split(/\s+/u);
+	if (!command) return null;
+	const substituted = rest.some((word) => word.includes("%s"));
+	return [command, substituted ? rest.map((word) => word.replaceAll("%s", () => url)) : [...rest, url]];
+}
+
+/**
+ * Launches `BROWSER` or the platform opener for `url`, the one opener every surface shares. Returns false when
+ * this session has no local browser (an SSH session prints the URL instead) or the URL is refused.
+ */
 export function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
 	const href = openableUrl(url);
 	if (!canOpenBrowser(env) || href === null) return false;
 	const platform = process.platform;
 	const opener: [string, string[]] | null =
-		platform === "darwin"
+		browserEnvOpener(href, env) ??
+		(platform === "darwin"
 			? ["open", [href]]
 			: platform === "win32"
 				? windowsUrlOpener(href, env)
 				: !env.DISPLAY && !env.WAYLAND_DISPLAY && isWsl(env)
 					? ["wslview", [href]]
-					: ["xdg-open", [href]];
+					: ["xdg-open", [href]]);
 	if (!opener) return false;
 	const [command, args] = opener;
 	// On POSIX/WSL, run browser openers from / so deep Linux directories cannot
