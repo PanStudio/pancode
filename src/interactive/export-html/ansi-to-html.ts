@@ -5,8 +5,9 @@
  * `dist/core/export-html/ansi-to-html.js`.
  *
  * PanCode's transcript also contains OSC 133 shell-integration markers and may
- * contain other non-SGR terminal controls. Those controls are discarded here;
- * only SGR presentation survives as inline HTML styles.
+ * contain other non-SGR terminal controls. SGR presentation survives as inline
+ * HTML styles and OSC 8 hyperlinks with http(s) targets become `<a href>`;
+ * every other terminal control is discarded.
  */
 
 const ANSI_COLORS = [
@@ -118,36 +119,79 @@ function applySgrCode(params: number[], style: TextStyle): void {
 }
 
 // CSI, OSC, DCS/SOS/PM/APC, and single-character ESC sequences. SGR CSI
-// sequences are interpreted; every other terminal control is removed.
+// sequences and OSC 8 http(s) hyperlinks are interpreted; every other terminal
+// control is removed.
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
 const TERMINAL_SEQUENCE = new RegExp(
-	`${ESC}(?:\\[([0-?]*[ -/]*)([@-~])|\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|[PX^_][\\s\\S]*?${ESC}\\\\|[@-_])`,
+	`${ESC}(?:\\[([0-?]*[ -/]*)([@-~])|\\]([^${BEL}${ESC}]*)(?:${BEL}|${ESC}\\\\)|[PX^_][\\s\\S]*?${ESC}\\\\|[@-_])`,
 	"gu",
 );
+const OSC8_HYPERLINK = /^8;[^;]*;(.*)$/su;
+const SAFE_HTTP_URL = /^https?:\/\//iu;
+
+function stripC0Controls(text: string): string {
+	return Array.from(text)
+		.filter((character) => {
+			const code = character.charCodeAt(0);
+			return code >= 32 && code !== 127;
+		})
+		.join("");
+}
 
 function ansiToHtml(text: string): string {
 	const style = createEmptyStyle();
 	let result = "";
 	let lastIndex = 0;
 	let spanOpen = false;
+	let linkOpen = false;
+
+	const closeSpan = (): void => {
+		if (spanOpen) {
+			result += "</span>";
+			spanOpen = false;
+		}
+	};
+	const openSpan = (): void => {
+		if (hasStyle(style)) {
+			result += `<span style="${styleToInlineCss(style)}">`;
+			spanOpen = true;
+		}
+	};
+
 	TERMINAL_SEQUENCE.lastIndex = 0;
 	let match = TERMINAL_SEQUENCE.exec(text);
 	while (match !== null) {
 		result += escapeHtml(text.slice(lastIndex, match.index));
 		if (match[2] === "m") {
-			if (spanOpen) result += "</span>";
+			closeSpan();
 			const raw = match[1] ?? "";
 			const params = raw.length > 0 ? raw.split(";").map((part) => Number.parseInt(part, 10) || 0) : [0];
 			applySgrCode(params, style);
-			spanOpen = hasStyle(style);
-			if (spanOpen) result += `<span style="${styleToInlineCss(style)}">`;
+			openSpan();
+		} else if (match[3] !== undefined) {
+			const hyperlink = OSC8_HYPERLINK.exec(match[3]);
+			if (hyperlink) {
+				// Strip C0 controls before checking the scheme (browsers drop them from href).
+				const url = stripC0Controls(hyperlink[1] ?? "").trim();
+				closeSpan();
+				if (linkOpen) {
+					result += "</a>";
+					linkOpen = false;
+				}
+				if (url.length > 0 && SAFE_HTTP_URL.test(url)) {
+					result += `<a href="${escapeHtml(url)}">`;
+					linkOpen = true;
+				}
+				openSpan();
+			}
 		}
 		lastIndex = match.index + match[0].length;
 		match = TERMINAL_SEQUENCE.exec(text);
 	}
 	result += escapeHtml(text.slice(lastIndex));
-	if (spanOpen) result += "</span>";
+	closeSpan();
+	if (linkOpen) result += "</a>";
 	// A raw C0 control is never meaningful inside the exported document. Tabs
 	// remain useful in preformatted tool output and are safe in HTML text.
 	return Array.from(result)

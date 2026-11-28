@@ -3,6 +3,7 @@
 
 import { resolveGuardrail, resolveTemplateCeiling, templateBudgetLimit } from "./guardrails.js";
 import { MODEL_TIERS, type ModelTier } from "./model-tier.js";
+import { toolLimitListMatches } from "./tool-limit-flags.js";
 import { ToolNames } from "./tool-names.js";
 import { COORDINATOR_DIRECT_TOOLS, toolPlacement } from "./tool-surface.js";
 
@@ -405,7 +406,13 @@ function intersectLists(
 ): readonly string[] | undefined {
 	if (first === undefined) return second;
 	if (second === undefined) return first;
-	return first.filter((name) => second.includes(name));
+	// An entry stays when the other list covers all it names, so a glob on either side never widens the result.
+	return [
+		...new Set([
+			...first.filter((entry) => toolLimitListMatches(second, entry)),
+			...second.filter((entry) => toolLimitListMatches(first, entry)),
+		]),
+	];
 }
 
 const MODE_BREADTH = { answer: 0, proposal: 1, change: 2 } as const;
@@ -605,7 +612,7 @@ export function turnScopeGuidance(constraints: TurnConstraints | undefined): str
 
 export function turnAllowsTool(constraints: TurnConstraints | undefined, capability: string): boolean {
 	if (constraints?.delegation === "forbidden" && capability === ToolNames.Dispatch) return false;
-	if (constraints?.deniedTools?.includes(capability) === true) return false;
+	if (toolLimitListMatches(constraints?.deniedTools ?? [], capability)) return false;
 	// PanCode's own prompt closes a tool-using turn with finish, a receipt with no effect; a template's allowed-tools
 	// bounds the work, not how the turn closes (WTF-P F03).
 	if (capability === ToolNames.Finish) return true;
@@ -615,7 +622,8 @@ export function turnAllowsTool(constraints: TurnConstraints | undefined, capabil
 /** Whether a dispatched worker may hold a tool under the parent's delegation ceiling. */
 export function turnDelegatesTool(constraints: TurnConstraints | undefined, capability: string): boolean {
 	// Without its own ceiling a worker's falls back to the parent's set, which the denial already narrowed.
-	if (constraints?.delegatedTools === undefined && constraints?.deniedTools?.includes(capability) === true) return false;
+	if (constraints?.delegatedTools === undefined && toolLimitListMatches(constraints?.deniedTools ?? [], capability))
+		return false;
 	return listAllowsTool(constraints?.delegatedTools ?? constraints?.allowedTools, capability);
 }
 
@@ -648,7 +656,7 @@ export function workerTurnConstraints(constraints: TurnConstraints): TurnConstra
 }
 
 function listAllowsTool(allowed: readonly string[] | undefined, capability: string): boolean {
-	if (allowed === undefined || allowed.includes(capability)) return true;
+	if (allowed === undefined || toolLimitListMatches(allowed, capability)) return true;
 	// Naming a secondary capability necessarily admits its transport wrapper;
 	// naming the wrapper alone never admits every capability behind it.
 	return (

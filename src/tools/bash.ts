@@ -388,6 +388,7 @@ function bashTimeoutStatus(
 	lastActiveTest: string | null,
 	requestedMs: number,
 	runTimeoutMs: number | null,
+	shellExitedBeforeTimeout?: { exitCode: number; afterMs: number },
 ): string {
 	const deadline = `the run's --timeout deadline${runTimeoutMs === null ? "" : ` (${Math.round(runTimeoutMs / 1000)} s)`}`;
 	if (limit.by === "run-deadline" && limit.ms === 0)
@@ -398,8 +399,12 @@ function bashTimeoutStatus(
 			: limit.by === "timeout"
 				? `bash: this command ran past its own ${timeoutWords(limit.ms)} timeout and was stopped.`
 				: `bash: this command was stopped at ${deadline}, before the ${timeoutWords(requestedMs)} requested ran out.`;
-	if (printedNothing && limit.by !== "idle")
+	if (shellExitedBeforeTimeout !== undefined) {
+		const afterSeconds = Math.round(shellExitedBeforeTimeout.afterMs / 100) / 10;
+		status += ` The shell exited with code ${shellExitedBeforeTimeout.exitCode} after ${afterSeconds}s, but background processes it started kept stdout/stderr open until the timeout.`;
+	} else if (printedNothing && limit.by !== "idle") {
 		status += " It printed nothing before it was stopped (its output went elsewhere, or it was waiting).";
+	}
 	status +=
 		limit.by !== "run-deadline"
 			? " The bash tool still works; the next call runs normally."
@@ -584,6 +589,7 @@ export const bashTool: ToolSpec = {
 					lastActiveTest,
 					requested,
 					deadlineAt,
+					result.shellExitedBeforeTimeout,
 				);
 				return noted({
 					kind: "error",
@@ -592,6 +598,9 @@ export const bashTool: ToolSpec = {
 						...bashResultDetails(result, rawOutput, "timeout", elapsedMs),
 						...(stopLimit.by === "idle" ? { timedOutBy: "idle", idleMs: stopLimit.ms } : {}),
 						...(lastActiveTest === null ? {} : { lastActiveTest }),
+						...(result.shellExitedBeforeTimeout === undefined
+							? {}
+							: { shellExitedBeforeTimeout: result.shellExitedBeforeTimeout }),
 					},
 				});
 			}

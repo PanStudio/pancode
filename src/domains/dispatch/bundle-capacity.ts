@@ -29,7 +29,7 @@ import {
 	reservedPlanPeakSlots,
 	rollbackDispatchReservation,
 } from "./reservation-store.js";
-import type { DispatchRequestOrigin, RunNodeIdentity, RunOutcome, RunPhaseMarks } from "./types.js";
+import type { DispatchRequestOrigin, RunLineage, RunNodeIdentity, RunOutcome, RunPhaseMarks } from "./types.js";
 
 export function createCapacityMachine(rt: DispatchRuntime) {
 	const { context } = rt;
@@ -321,6 +321,17 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		ownedReservations.clear();
 	}
 
+	/** Rename a top-level launch lease onto its final root run id and transfer ownership to the assignment. */
+	function adoptLaunchLease(req: DispatchRequest, launch: LaunchAcquisition, lineage: RunLineage): string {
+		const queuedAs = launch.lease.assignmentId;
+		if (req.lineage === undefined) {
+			if (launch.lease.assignmentId !== lineage.rootRunId)
+				capacityAdmission.rename(launch.lease.leaseId, lineage.rootRunId);
+			launch.adopt(lineage.rootRunId);
+		}
+		return queuedAs;
+	}
+
 	/** The run just entered `active`; stop it if its lease was lost while it launched. */
 	function stopIfCapacityLost(runId: string, leaseId: string): void {
 		const detail = capacityAdmission.lostLeaseDetail(leaseId);
@@ -334,6 +345,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 
 	return {
 		acquireDispatchLaunch,
+		adoptLaunchLease,
 		capacityAdmission,
 		configuredGlobalCapacity,
 		endpointCapacityForConnection,

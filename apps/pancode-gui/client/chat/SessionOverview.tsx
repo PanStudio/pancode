@@ -247,7 +247,7 @@ export function SessionOverview({
 						<span className="pane-card__symbol">
 							<Icon name="compose" />
 						</span>
-						Task
+						Session
 					</h2>
 					<span className="pane-card__state" data-state={state}>
 						{working ? <PancodePulse size={PULSE_SIZE.inline} /> : null}

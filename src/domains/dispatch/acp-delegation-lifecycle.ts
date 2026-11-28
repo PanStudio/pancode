@@ -77,7 +77,7 @@ interface AcpDelegationLifecycleStage {
 }
 
 export interface AcpDelegationLifecycleScope {
-	maybeAgents: AgentsContract | undefined;
+	agents: AgentsContract;
 	safety: SafetyContract;
 	projectContext: ContextContract | undefined;
 	ledgerAssignmentsFor: (req: DispatchRequest, scope: DispatchPathScope) => ReadonlyArray<LedgerAssignment>;
@@ -130,7 +130,7 @@ export function acpDelegationRoute(
 }
 
 export function resolveAcpDelegationLifecycle(
-	{ ledgerAssignmentsFor, maybeAgents, projectContext, safety }: AcpDelegationLifecycleScope,
+	{ agents, ledgerAssignmentsFor, projectContext, safety }: AcpDelegationLifecycleScope,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
 ): AcpDelegationLifecycleStage {
@@ -149,8 +149,8 @@ export function resolveAcpDelegationLifecycle(
 			`dispatch: delegation admission refused: ACP delegation agent '${agentId}' runs its own route and cannot honour ${nativeRouting.join(" or ")}; drop the flag or dispatch a native agent`,
 		);
 	}
-	if (req.agentId && maybeAgents) {
-		const spec = maybeAgents.getSpec(req.agentId);
+	if (req.agentId) {
+		const spec = agents.getSpec(req.agentId);
 		if (spec && (spec.audience === "shadow" || spec.audience === "internal")) {
 			throw new Error(`dispatch: shadow or internal agent '${req.agentId}' cannot run on external ACP agent '${agentId}'`);
 		}
@@ -189,7 +189,7 @@ export function resolveAcpDelegationLifecycle(
 	const cwd = req.cwd ?? process.cwd();
 	const pathScope = resolveDispatchPathScope(req);
 	// A role routed to a peer carries its own persona; a peer dispatched as itself has no recipe to send.
-	const roleRecipe = req.agentId !== agentId ? (maybeAgents?.get(req.agentId) ?? null) : null;
+	const roleRecipe = req.agentId !== agentId ? (agents.get(req.agentId) ?? null) : null;
 	const personaBody = workerPersonaBody(req, roleRecipe, false);
 	// ACP owns an unknown external tool inventory, so it receives the raw
 	// bounded persona rather than a native PanCode schema-harness claim.

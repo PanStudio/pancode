@@ -5,11 +5,11 @@
  * draw.
  */
 
-import { visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import type { TableCell, TableColumn } from "../theme/index.js";
 import { chip, fitIdentityLabel, GLYPH, padAnsi, pancodeTheme, tableRows } from "../theme/index.js";
 import type { ModelRow } from "./model-selector-model.js";
-import { RESIDENCY_TONES } from "./model-selector-model.js";
+import { getDistinctModelName, RESIDENCY_TONES } from "./model-selector-model.js";
 
 const MODEL_MIN_WIDTH = 14;
 /**
@@ -111,6 +111,39 @@ function activeMark(row: ModelRow): string {
 	return " ";
 }
 
+function modelLabelParts(row: ModelRow): { id: string; distinctName?: string; plain: string } {
+	const id = row.model.length > 0 ? row.model : "(no model ids)";
+	const distinctName = row.model.length > 0 ? getDistinctModelName(row.model, row.displayName) : undefined;
+	return distinctName ? { id, distinctName, plain: `${id} (${distinctName})` } : { id, plain: id };
+}
+
+function formatModelCell(
+	row: ModelRow,
+	maxWidth: number,
+	selected: boolean,
+	theme: ReturnType<typeof pancodeTheme>,
+): string {
+	const { id, distinctName } = modelLabelParts(row);
+	const styleId = (text: string): string =>
+		selected
+			? theme.style("selectedOption", text, { bold: true, bg: "selectionBackground" })
+			: theme.fg("menuOption", text, row.selectable ? "normal" : "disabled");
+	if (!distinctName) return styleId(fitIdentityLabel(id, maxWidth));
+	const idWidth = visibleWidth(id);
+	const suffix = ` (${distinctName})`;
+	const styleSuffix = (text: string): string =>
+		selected
+			? theme.style("annotation", text, { bg: "selectionBackground" })
+			: theme.fg("muted", text, row.selectable ? "normal" : "disabled");
+	if (idWidth + visibleWidth(suffix) <= maxWidth) return `${styleId(id)}${styleSuffix(suffix)}`;
+	const nameRoom = maxWidth - idWidth - 3;
+	if (nameRoom >= 2) {
+		const clipped = truncateToWidth(distinctName, nameRoom, GLYPH.ellipsis);
+		return `${styleId(id)}${styleSuffix(` (${clipped})`)}`;
+	}
+	return styleId(fitIdentityLabel(id, maxWidth));
+}
+
 /**
  * The model table: cursor and mark lead the model id in one cell, so the id
  * starts on the same column as its header; context and capabilities follow,
@@ -126,7 +159,7 @@ export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: nu
 		rows.some((row) => row.residency != null),
 		{
 			model: longest(
-				rows.map((row) => row.model),
+				rows.map((row) => modelLabelParts(row).plain),
 				"model",
 			),
 			target: longest(
@@ -157,13 +190,7 @@ export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: nu
 	const table = rows.map((row, index): Array<string | TableCell> => {
 		const selected = index === selectedIndex;
 		const pointer = selected ? theme.style("selectedOption", GLYPH.cursor, { bg: "selectionBackground" }) : " ";
-		const label = fitIdentityLabel(
-			row.model.length > 0 ? row.model : "(no model ids)",
-			Math.max(1, layout.modelWidth - MODEL_COL_GUTTER),
-		);
-		const model = selected
-			? theme.style("selectedOption", label, { bold: true, bg: "selectionBackground" })
-			: theme.fg("menuOption", label, row.selectable ? "normal" : "disabled");
+		const model = formatModelCell(row, Math.max(1, layout.modelWidth - MODEL_COL_GUTTER), selected, theme);
 		return [
 			`${pointer} ${activeMark(row)} ${model}`,
 			contextCell(row),
@@ -213,14 +240,16 @@ function alignRight(text: string, width: number): string {
  */
 function selectedRowLines(row: ModelRow, layout: ModelLayout, width: number, drawnModelWidth: number): string[] | null {
 	const theme = pancodeTheme();
-	const id = row.model.length > 0 ? row.model : "(no model ids)";
+	const { id, distinctName, plain } = modelLabelParts(row);
 	const idRoom = Math.max(1, layout.modelWidth - MODEL_COL_GUTTER);
-	const idFits = visibleWidth(id) <= idRoom;
+	const idFits = visibleWidth(plain) <= idRoom;
 	const targetFits = layout.showTarget && visibleWidth(row.target) <= layout.targetWidth;
 	if (idFits && targetFits) return null;
 	const gap = " ".repeat(MODEL_TABLE_GAP);
 	const lead = `${theme.style("selectedOption", GLYPH.cursor, { bg: "selectionBackground" })} ${activeMark(row)} `;
-	const model = theme.style("selectedOption", id, { bold: true, bg: "selectionBackground" });
+	const model = distinctName
+		? `${theme.style("selectedOption", id, { bold: true, bg: "selectionBackground" })}${theme.style("annotation", ` (${distinctName})`, { bg: "selectionBackground" })}`
+		: theme.style("selectedOption", id, { bold: true, bg: "selectionBackground" });
 	const target = theme.fg("modelIdentity", row.target);
 	// While the id fits its column the row keeps the column stops; past it the cells follow the id at the gap.
 	const modelCell = idFits ? padAnsi(model, drawnModelWidth) : `${model}${" ".repeat(MODEL_COL_GUTTER)}`;

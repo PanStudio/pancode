@@ -29,7 +29,7 @@ import {
 	type McpHttpTransportScope,
 } from "./http-transport/scope.js";
 import type { JsonRpcErrorObject, JsonRpcId, JsonRpcMessage } from "./protocol.js";
-import { MCP_META_PROTOCOL_VERSION, McpError } from "./protocol.js";
+import { MCP_META_PROTOCOL_VERSION, McpError, ownRequestId } from "./protocol.js";
 import { mcpOriginOf } from "./remote.js";
 import type {
 	McpHttpBinding,
@@ -173,7 +173,8 @@ export function createMcpHttpTransport(
 			return true;
 		}
 		const frame = fromWire(exchange, parsed);
-		const isAnswer = exchange !== null && frame.kind === "response" && frame.message.id === exchange.clientId;
+		const isAnswer =
+			exchange !== null && frame.kind === "response" && ownRequestId(frame.message.id) === exchange.clientId;
 		if (isAnswer) {
 			if (exchange.answered || exchange.withdrawn) return true;
 			exchange.answered = true;

@@ -14,7 +14,7 @@ import {
 	COMPACTION_SUMMARY_SUFFIX,
 } from "../../src/engine/messages.js";
 import { parseCommandArgs, substituteArgs } from "../../src/engine/prompt-templates.js";
-import { truncateHead, truncateTail } from "../../src/engine/truncate.js";
+import { truncateHead, truncateLine, truncateTail } from "../../src/engine/truncate.js";
 
 test("truncation counts UTF-8 bytes and preserves complete head lines", () => {
 	const head = truncateHead("é\n😀\nend", { maxBytes: 7 });
@@ -37,6 +37,31 @@ test("tail truncation never splits a UTF-8 character and replaces unpaired surro
 	strictEqual(truncateTail("prefix😀界", { maxBytes: 7 }).content, "😀界");
 	strictEqual(truncateTail("prefix\ud800x", { maxBytes: 4 }).content, "�x");
 	strictEqual(truncateTail("😀", { maxBytes: 0 }).content, "");
+});
+
+test("tail truncation keeps partial bytes of an oversized line followed by trailing blank lines (C76)", () => {
+	const oversized = `${"a".repeat(200)}\n\n`;
+	const tail = truncateTail(oversized, { maxBytes: 50 });
+	strictEqual(tail.truncated, true);
+	strictEqual(tail.truncatedBy, "bytes");
+	strictEqual(tail.lastLinePartial, true);
+	strictEqual(tail.outputLines, 2);
+	strictEqual(tail.outputBytes, 50);
+	strictEqual(tail.content, `${"a".repeat(49)}\n`);
+	// Whitespace-only trailing lines also count as blank.
+	const withSpaces = `${"b".repeat(200)}\n  \n`;
+	const spaced = truncateTail(withSpaces, { maxBytes: 50 });
+	strictEqual(spaced.lastLinePartial, true);
+	strictEqual(spaced.outputBytes, 50);
+	strictEqual(spaced.content, `${"b".repeat(47)}\n  `);
+});
+
+test("truncateLine never splits a UTF-16 surrogate pair at maxChars (C260)", () => {
+	const line = `${"a".repeat(9)}😀b`;
+	const truncated = truncateLine(line, 10);
+	strictEqual(truncated.wasTruncated, true);
+	strictEqual(truncated.text, `${"a".repeat(9)}... [truncated]`);
+	doesNotMatch(truncated.text, /[\ud800-\udfff]/);
 });
 
 test("summaries frame their payload and bash replay retains output, exit, cancellation and recovery metadata", () => {
@@ -98,6 +123,24 @@ test("prompt arguments retain quoted, positional, slice and raw substitution sem
 	strictEqual(substituteArgs("${ARGUMENTS:-d}", parseCommandArgs(" \t "), " \t "), "d");
 	// biome-ignore lint/suspicious/noTemplateCurlyInString: These are prompt placeholders passed to the substitution API.
 	strictEqual(substituteArgs("$1|${@:1:1}", ["$@", "b"]), "$@|$@");
+});
+
+test("parseCommandArgs preserves mid-word apostrophes, unclosed quotes, and escaped quotes (C250)", () => {
+	deepStrictEqual(parseCommandArgs("why doesn't the user's cache work"), [
+		"why",
+		"doesn't",
+		"the",
+		"user's",
+		"cache",
+		"work",
+	]);
+	deepStrictEqual(parseCommandArgs("'tis the season"), ["'tis", "the", "season"]);
+	deepStrictEqual(parseCommandArgs('say "quoted \\"text\\""'), ["say", 'quoted "text"']);
+	deepStrictEqual(parseCommandArgs("say 'it\\'s fine'"), ["say", "it's fine"]);
+	deepStrictEqual(parseCommandArgs('"C:\\dir\\file"'), ["C:\\dir\\file"]);
+	deepStrictEqual(parseCommandArgs('unclosed "trailing'), ["unclosed", '"trailing']);
+	deepStrictEqual(parseCommandArgs("say '"), ["say", "'"]);
+	deepStrictEqual(parseCommandArgs('"'), ['"']);
 });
 
 function readProcessGroupId(pid: number): number {

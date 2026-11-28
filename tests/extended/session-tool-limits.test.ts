@@ -15,6 +15,8 @@ import {
 	workerTurnConstraints,
 } from "../../src/core/turn-constraints.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import type { ResourceDiagnostic } from "../../src/domains/hub/collision.js";
+import { templateToolSurface } from "../../src/domains/hub/skills/loader.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, SessionMeta } from "../../src/domains/session/contract.js";
 import {
@@ -112,6 +114,32 @@ test("--deny-tools removes a tool from the session, every scoped turn and a work
 		/removes every tool --allow-tools names \(read\)/,
 	);
 	assert.equal(extractGlobalFlags(["--allow-tools", "read,bash", "--deny-tools", "bash"]).error, undefined);
+});
+
+test("a * glob in a tool limit names every tool it matches when the tool is checked, an MCP tool registered later included", () => {
+	const limits = extractGlobalFlags(["--allow-tools", "read,mcp_*", "--deny-tools", "mcp_radius__*"]).toolLimits;
+	assert.deepEqual(limits?.deniedTools, ["mcp_radius__*"]);
+	assert.equal(turnAllowsTool(limits, "mcp_radius__search"), false);
+	assert.equal(turnAllowsTool(limits, "mcp_docs__search"), true);
+	assert.equal(turnAllowsTool(limits, "gateway"), true, "an MCP glob admits the gateway that carries it");
+	assert.equal(turnAllowsTool(limits, "bash"), false);
+	assert.equal(turnDelegatesTool(limits, "mcp_radius__search"), false);
+	// A scoped turn narrows a glob to the part both sides admit, and never widens it.
+	const turn = narrowTurnConstraints(limits, { allowedTools: ["read", "mcp_docs__*", "bash"] });
+	assert.deepEqual(turn?.allowedTools, ["read", "mcp_docs__*"]);
+	assert.equal(turnAllowsTool(turn, "mcp_docs__fetch"), true);
+	assert.equal(turnAllowsTool(turn, "mcp_wiki__fetch"), false);
+	assert.match(
+		extractGlobalFlags(["--allow-tools", "mcp_radius__a", "--deny-tools", "mcp_*"]).error ?? "",
+		/removes every tool --allow-tools names \(mcp_radius__a\)/,
+	);
+	assert.match(extractGlobalFlags(["--deny-tools", "mcp_[a]"]).error ?? "", /capability names or \* globs/);
+	const diagnostics: ResourceDiagnostic[] = [];
+	assert.deepEqual(templateToolSurface({ "allowed-tools": "Read, mcp_docs__*" }, "allowed-tools", "t.md", diagnostics), [
+		"read",
+		"mcp_docs__*",
+	]);
+	assert.deepEqual(diagnostics, [], "a template keeps the glob without a warning");
 });
 
 test("a TUI /run to an external agent under --delegate-tools read dispatches a worker limited to read", async () => {

@@ -286,9 +286,9 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						createRoutedSession();
 						taskBoard.snapshot();
 					},
-					onForkSession: (parentTurnId) => {
+					onForkSession: (parentTurnId, input) => {
 						try {
-							session.fork(parentTurnId);
+							session.fork(parentTurnId, input);
 							taskBoard.snapshot();
 						} catch (err) {
 							process.stderr.write(

@@ -2295,19 +2295,18 @@ test("a project's usage window counts its task worktrees' runs and sessions (R2-
 test("fleet status reads unknown journal facts even when the ledger holds token counts (#434 §11.3)", async () => {
 	const scratch = await mkdtemp(join(tmpdir(), "telemetry-fleet-status-"));
 	const stateDir = join(scratch, "state");
+	// A whole registry row: the reader refuses a row missing a required field and the ledger reads empty.
 	const row = (id: string) => ({
-		version: 1,
-		id,
+		...fixtureEnvelope(id),
 		agentId: "scout",
 		executionRole: "explorer",
-		ledgerLocator: null,
 		task: "t",
-		status: "completed",
 		startedAt: "2026-10-30T00:00:00.000Z",
 		endedAt: "2026-10-30T00:01:00.000Z",
 		pid: 1,
 		...measuredRunSpend({ input: 70, output: 30 }, 0.12),
 		runtimeKind: "native",
+		sessionId: null,
 		cwd: scratch,
 	});
 	try {
@@ -2326,9 +2325,11 @@ test("fleet status reads unknown journal facts even when the ledger holds token 
 			env: { ...process.env, ...scratchPancodeEnvVars(scratch) },
 		});
 		strictEqual(status.status, 0, status.stderr);
-		const { totals } = JSON.parse(status.stdout) as {
+		const { runs, totals } = JSON.parse(status.stdout) as {
+			runs: ReadonlyArray<{ runId: string }>;
 			totals: ReturnType<typeof import("../../src/domains/telemetry/read-model-usage.js").fleetTotals>;
 		};
+		deepStrictEqual(runs.map((run) => run.runId).sort(), ["other", "whole"], "fleet status reads both ledger rows");
 		strictEqual(totals.input.fact.measured, 0, "a ledger count supplies no journal fact");
 		ok(totals.input.fact.unknownCount >= 2);
 		ok(totals.total.fact.unknownCount >= 2);

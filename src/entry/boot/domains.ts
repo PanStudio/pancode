@@ -179,6 +179,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				fleetInventory: renderFleetInventory,
 				noContextFiles: options.noContextFiles === true,
 				noSkills: options.noSkills === true || options.headless?.noSkills === true,
+				noMcp: options.noMcp === true,
 			}),
 			createAgentsDomainModule({ loadSkills }),
 			middlewareDomain.module,
@@ -210,6 +211,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			// contract loads); until then it falls back to the shared snapshot.
 			createDispatchDomainModule({
 				getCapabilityGate: () => capabilityGate,
+				noMcp: options.noMcp === true,
 				budgetWaitForRaise: !options.headless && !options.acp,
 				// Only an operator surface answers worker escalations (F9): the TUI
 				// overlay, or an ACP client that advertised it forwards them to a person.
