@@ -45,7 +45,6 @@ export interface LiveCollectiveControllerContext {
 	readonly ledger: MutablePlanLedger;
 	readonly adapter: ExecutionSchedulerAdapter;
 	readonly initialPlan: ExecutionPlan;
-	readonly readOnlyPlan: boolean;
 	readonly ownerSessionId: string | null;
 	readonly running: ReadonlyMap<string, { assignmentId: string | null; canceled: boolean }>;
 	readonly results: ReadonlyMap<string, unknown>;
@@ -149,15 +148,15 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			if (expectedBase !== undefined && taskView !== undefined && taskView.rev !== expectedBase) {
 				return {
 					ok: false,
-					reason: `stale base rev ${expectedBase} for task ${taskId} (current rev ${taskView.rev})`,
+					reason: `task ${taskId} is at revision ${taskView.rev}; the edit was made against revision ${expectedBase}`,
 				};
 			}
-			if (ctx.results.has(stepId) && !ctx.restartingSteps.has(stepId)) {
-				return { ok: false, reason: `task ${stepId} already settled; cancel lost the race` };
-			}
-			if (ctx.skipped.has(stepId) || ctx.unneeded.has(stepId) || ctx.editedCancelledSteps.has(stepId)) {
-				return { ok: false, reason: `task ${stepId} already settled; cannot cancel` };
-			}
+			const settled =
+				(ctx.results.has(stepId) && !ctx.restartingSteps.has(stepId)) ||
+				ctx.skipped.has(stepId) ||
+				ctx.unneeded.has(stepId) ||
+				ctx.editedCancelledSteps.has(stepId);
+			if (settled) return { ok: false, reason: `task ${stepId} already settled; cannot cancel` };
 			resolvedCancel.push({ stepId, taskId });
 		}
 
@@ -442,21 +441,7 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 	const handle: LiveCollectiveHandle = {
 		collectiveId: ctx.ledger.collective,
 		ledgerId: ctx.ledger.ledger,
-		readOnlyPlan: ctx.readOnlyPlan,
 		ownerSessionId: ctx.ownerSessionId,
-		planHash: () => livePlan.hash,
-		snapshot: () => ({
-			collectiveId: ctx.ledger.collective,
-			ledgerId: ctx.ledger.ledger,
-			plan: livePlan,
-			view: heldLedger(ctx.ledger.ledger)?.collective(ctx.ledger.collective),
-			taskByStep: new Map(ctx.ledger.taskByStep),
-			stepByTask: new Map(ctx.ledger.stepByTask),
-			runningSteps: new Set(ctx.running.keys()),
-			settledSteps: new Set(ctx.results.keys()),
-			readOnlyPlan: ctx.readOnlyPlan,
-		}),
-		resolveStepId,
 		applyEdit: (edit) => serialize(() => applyEditLocked(edit)),
 		refuseProposal: (proposalId, reason, principal) =>
 			serialize(async () => {

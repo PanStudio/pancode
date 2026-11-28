@@ -211,8 +211,6 @@ export interface ExecutionSchedulerAdapter {
 	collectives?: LiveCollectiveRegistry;
 	/** Owning session id for R3 live edit authorization. */
 	ownerSessionId?: string | null;
-	/** Whether the initial plan was approved under read-only exemption. */
-	readOnlyPlan?: boolean;
 	/** Optional initial ledger `writes` roots for steps without scheduler-enforced boundary verification. */
 	initialStepWrites?(step: ExecutionPlanStep): ReadonlyArray<string> | undefined;
 	/** Called once the collective and its live edit handle are open, before the first wave launches. */
@@ -742,14 +740,10 @@ export async function executePlan(
 	try {
 		ledger = await openPlanLedger(run.plan, agentSteps, replayed, adapter);
 		if (ledger !== undefined) {
-			const readOnlyPlan =
-				adapter.readOnlyPlan ??
-				run.plan.steps.every((step) => step.scope === "readonly" && (step.writes?.length ?? 0) === 0);
 			liveController = createLiveCollectiveController({
 				ledger,
 				adapter,
 				initialPlan: run.plan,
-				readOnlyPlan,
 				ownerSessionId: adapter.ownerSessionId ?? null,
 				running,
 				results,

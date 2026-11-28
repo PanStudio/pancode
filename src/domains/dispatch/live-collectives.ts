@@ -5,9 +5,10 @@
  * `dispatch` adds tasks and `steer` revises, cancels, or admits/refuses `graph.propose` proposals through this handle,
  * which serializes edits and hands committed splices to the scheduler's one safe-point path.
  */
-import type { CollectiveView, RefuseProposalResult } from "../agentives/index.js";
+import type { RefuseProposalResult } from "../agentives/index.js";
 import type { DispatchRequest } from "./contract.js";
-import type { ExecutionPlan, ExecutionPlanAgentStep } from "./execution-plan.js";
+import type { ExecutionPlanAgentStep } from "./execution-plan.js";
+import { withDispatchIntentWriteRoots } from "./intent.js";
 
 export interface LiveGraphAddTask {
 	step: ExecutionPlanAgentStep;
@@ -66,39 +67,87 @@ export type LiveGraphEditResult =
 	  }
 	| { ok: false; reason: string };
 
-interface LiveCollectiveSnapshot {
-	collectiveId: string;
-	ledgerId: string;
-	plan: ExecutionPlan;
-	view: CollectiveView | undefined;
-	taskByStep: ReadonlyMap<string, string>;
-	stepByTask: ReadonlyMap<string, string>;
-	runningSteps: ReadonlySet<string>;
-	settledSteps: ReadonlySet<string>;
-	readOnlyPlan: boolean;
-}
-
 export interface LiveCollectiveHandle {
 	readonly collectiveId: string;
 	readonly ledgerId: string;
-	readonly readOnlyPlan: boolean;
 	readonly ownerSessionId: string | null;
-	planHash(): string;
-	snapshot(): LiveCollectiveSnapshot;
-	resolveStepId(stepOrTaskId: string): string | null;
 	applyEdit(edit: LiveGraphEditRequest): Promise<LiveGraphEditResult>;
 	refuseProposal(proposalId: string, reason: string, principal?: "main" | "operator"): Promise<RefuseProposalResult>;
 }
 
 export interface LiveCollectiveRegistry {
 	register(handle: LiveCollectiveHandle): void;
-	unregister(collectiveId: string, ledgerId?: string): void;
+	unregister(collectiveId: string, ledgerId: string): void;
 	/** Look up an open collective by collective id (`c1`), `ledger:collective`, `ledger/collective`, or unique ledger id. */
 	get(id: string): LiveCollectiveHandle | null;
 	findByRunId(runId: string): LiveCollectiveHandle | null;
 	bindRun(collectiveKey: string, runId: string): void;
 	unbindRun(runId: string): void;
-	list(): ReadonlyArray<LiveCollectiveHandle>;
+}
+
+/**
+ * The open collective `target` names, when the calling session may edit its graph. A collective started by another
+ * session refuses; a caller with no session (a host-owned call) may edit any.
+ */
+export function editableCollective(
+	registry: LiveCollectiveRegistry | undefined,
+	target: { collective: string } | { runId: string },
+	callerSession: string | null,
+): { ok: true; handle: LiveCollectiveHandle } | { ok: false; reason: string } {
+	if (registry === undefined)
+		return { ok: false, reason: "live collective graph edits are not available in this context" };
+	const handle = "collective" in target ? registry.get(target.collective) : registry.findByRunId(target.runId);
+	if (handle === null) {
+		const named = "collective" in target ? `collective '${target.collective}'` : `run '${target.runId}'`;
+		return { ok: false, reason: `${named} is not an open editable collective in this session` };
+	}
+	if (handle.ownerSessionId !== null && callerSession !== null && handle.ownerSessionId !== callerSession) {
+		return {
+			ok: false,
+			reason: `collective '${handle.collectiveId}' belongs to another session; only the owning session can edit its graph`,
+		};
+	}
+	return { ok: true, handle };
+}
+
+type EditConfirmation = { actionClass: string; requestId: string } | undefined;
+
+/**
+ * Who approves a live edit: the operator's confirmation of this call, then yolo autonomy, then the read-only exemption
+ * the controller re-checks against the edit's scope. Undefined leaves the edit unapproved.
+ */
+export function liveEditApproval(confirmed: EditConfirmation, autonomy: string, readOnly: true): LiveGraphEditApproval;
+export function liveEditApproval(
+	confirmed: EditConfirmation,
+	autonomy: string,
+	readOnly: boolean,
+): LiveGraphEditApproval | undefined;
+export function liveEditApproval(
+	confirmed: EditConfirmation,
+	autonomy: string,
+	readOnly: boolean,
+): LiveGraphEditApproval | undefined {
+	if (confirmed?.actionClass === "dispatch") return { basis: "operator", requestId: confirmed.requestId };
+	if (autonomy === "yolo") return { basis: "yolo" };
+	return readOnly ? { basis: "read-only" } : undefined;
+}
+
+/** The request a live revise leaves for a step: its new brief, and the new write scope when the edit set one. */
+export function revisedStepRequest(
+	request: DispatchRequest,
+	step: ExecutionPlanAgentStep,
+	change: { task?: string; writes?: ReadonlyArray<string> },
+): DispatchRequest {
+	const next: DispatchRequest = { ...request, task: change.task ?? step.task };
+	if (change.writes === undefined) return next;
+	if (request.intent !== undefined) next.intent = withDispatchIntentWriteRoots(request.intent, change.writes);
+	if (change.writes.length > 0) {
+		next.writeRoots = [...change.writes];
+	} else {
+		delete next.writeRoots;
+		next.readOnly = true;
+	}
+	return next;
 }
 
 function keyOf(ledgerId: string, collectiveId: string): string {
@@ -113,18 +162,9 @@ export function createLiveCollectiveRegistry(): LiveCollectiveRegistry {
 			handles.set(keyOf(handle.ledgerId, handle.collectiveId), handle);
 		},
 		unregister(collectiveId, ledgerId) {
-			if (ledgerId !== undefined) {
-				const key = keyOf(ledgerId, collectiveId);
-				handles.delete(key);
-				for (const [runId, owner] of runToKey) if (owner === key) runToKey.delete(runId);
-				return;
-			}
-			for (const [key, handle] of handles) {
-				if (handle.collectiveId === collectiveId) {
-					handles.delete(key);
-					for (const [runId, owner] of runToKey) if (owner === key) runToKey.delete(runId);
-				}
-			}
+			const key = keyOf(ledgerId, collectiveId);
+			handles.delete(key);
+			for (const [runId, owner] of runToKey) if (owner === key) runToKey.delete(runId);
 		},
 		get(rawId) {
 			const id = rawId.trim();
@@ -149,9 +189,6 @@ export function createLiveCollectiveRegistry(): LiveCollectiveRegistry {
 		},
 		unbindRun(runId) {
 			runToKey.delete(runId);
-		},
-		list() {
-			return [...handles.values()];
 		},
 	};
 }

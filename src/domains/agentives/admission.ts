@@ -147,7 +147,7 @@ function checkRevision(
 		return `cannot widen the sandbox of started task ${change.task}`;
 	}
 	if (change.onRunning === "refuse" && started) {
-		return `task ${change.task} has a started attempt; edit it with onRunning restart or send a directive`;
+		return `task ${change.task} has a started attempt; edit it with on_running="restart" or send a directive`;
 	}
 	return null;
 }
