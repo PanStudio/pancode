@@ -21,8 +21,8 @@ import { terminalBackground } from "../../../core/terminal-background.js";
 import { roleHex } from "../../../core/theme-roles.js";
 import { createDockKeyGate, type DockKeyGate } from "../../../lib/panes/dock-keys.js";
 import { type TapFileWatcher, watchTapFile } from "../../../lib/panes/tap-file.js";
-import type { MuxContract } from "../../mux/contract.js";
-import type { MuxPaneRecord } from "../../mux/types.js";
+import type { MuxContract } from "../../panes/contract.js";
+import type { MuxPaneRecord } from "../../panes/types.js";
 import { packBinaryPath, parseBinaryArgs, parseBinaryEnv } from "./binaries.js";
 
 /** The dock slot extension panes share with the View dock. */

@@ -22,7 +22,7 @@ import {
 	refreshCommunityRow,
 	rowFileProblems,
 } from "../../scripts/pin-hub-remote.js";
-import { validateHubPack } from "../../src/domains/resources/hub-validation.js";
+import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
 
 let root: string;
 

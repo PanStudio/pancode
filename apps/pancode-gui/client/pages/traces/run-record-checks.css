@@ -3,7 +3,7 @@
 /* One row per sealed fact: label, state, then what it means and who said so. Rows divide by hairline,
    not by card, because they are one instrument reading, not six widgets. */
 .run-record-checks {
-	margin-block: var(--space-4) var(--space-6);
+	margin-block: var(--space-4) var(--space-5);
 }
 .run-record-checks > h3 {
 	margin: 0;

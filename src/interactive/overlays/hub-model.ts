@@ -16,7 +16,6 @@
 import { readLifecycleReceipts } from "../../core/hub-receipts.js";
 import { type PickerDetail, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { hubCopyStateWords, hubOriginLabel } from "../../core/views/hub-words.js";
-import type { PluginScope } from "../../domains/plugins/types.js";
 import {
 	describeHubPair,
 	type HubCategory,
@@ -31,7 +30,8 @@ import {
 	type HubPackRecord,
 	type HubPairs,
 	type HubProvidedResource,
-} from "../../domains/resources/index.js";
+} from "../../domains/hub/index.js";
+import type { PluginScope } from "../../domains/plugins/types.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { displaySafe } from "../display-safe.js";

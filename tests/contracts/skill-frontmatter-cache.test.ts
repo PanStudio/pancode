@@ -14,7 +14,7 @@ Object.assign(process.env, scratchPancodeEnvVars(home), { HOME: home });
 const { resetXdgCache, pancodeCacheDir, pancodeCachePath, pancodeConfigDir } = await import("../../src/core/xdg.js");
 resetXdgCache();
 const { readPancodeVersion } = await import("../../src/core/package-root.js");
-const { loadSkills } = await import("../../src/domains/resources/skills/loader.js");
+const { loadSkills } = await import("../../src/domains/hub/skills/loader.js");
 const { withFrontmatterCacheReadOnly } = await import("../../src/domains/agents/frontmatter-cache.js");
 after(() => rmSync(home, { recursive: true, force: true }));
 

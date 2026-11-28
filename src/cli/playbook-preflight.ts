@@ -16,7 +16,7 @@ import { isShadowAgent, normalizeAgentSpec, userOriginAudienceRefusal } from "..
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { gateAuthorContractKind, requestRunRole, withAttemptRole } from "../domains/dispatch/execution-role.js";
 import { compileFleetExecutionPlan } from "../domains/dispatch/fleet-plan.js";
-import { loadSkills } from "../domains/resources/skills/loader.js";
+import { loadSkills } from "../domains/hub/skills/loader.js";
 
 export interface PlaybookPreflightResult {
 	playbook: Playbook;
@@ -64,10 +64,10 @@ export function playbookPreflightDiagnostic(
 	const profiles = new Set(Object.keys(deps.settings.fleet?.profiles ?? {}));
 	// A step that names its own target or profile does not use its agent's fleet.agentProfiles binding.
 	const routed = new Set<string>();
-	const checkRoute = (id: string, route: { target?: string; profile?: string }): string | null => {
-		if (route.target !== undefined || route.profile !== undefined) routed.add(id);
-		if (route.target !== undefined && !targets.has(route.target)) {
-			return `unknown connection '${route.target}' at step '${id}'`;
+	const checkRoute = (id: string, route: { connection?: string; profile?: string }): string | null => {
+		if (route.connection !== undefined || route.profile !== undefined) routed.add(id);
+		if (route.connection !== undefined && !targets.has(route.connection)) {
+			return `unknown connection '${route.connection}' at step '${id}'`;
 		}
 		if (route.profile !== undefined && !profiles.has(route.profile)) {
 			return `unknown profile '${route.profile}' at step '${id}'`;

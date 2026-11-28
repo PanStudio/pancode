@@ -22,8 +22,8 @@ import type { PancodeSettings } from "../core/config.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
-import { DOCK_SLOTS } from "../domains/mux/dock-controller.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../domains/mux/index.js";
+import { DOCK_SLOTS } from "../domains/panes/dock-controller.js";
+import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../domains/panes/index.js";
 import {
 	PANES_PRESETS,
 	type PanesCloseResult,
@@ -39,9 +39,9 @@ import {
 	type PanesYaziStatus,
 	type PanesZoomResult,
 	resolvePanesPresetId,
-} from "../domains/mux/operations.js";
-import { logsViewerCommand } from "../domains/mux/viewer-command.js";
-import { isPancodeHostSocket } from "../domains/mux/workspace/platform.js";
+} from "../domains/panes/operations.js";
+import { logsViewerCommand } from "../domains/panes/viewer-command.js";
+import { isPancodeHostSocket } from "../domains/panes/workspace/platform.js";
 import { resolveBinary } from "../tools/executables.js";
 import { type PaneWatchSource, paneWatchDecision } from "./pane-policy.js";
 import { createPanesPeerOperations } from "./panes-runtime/peers.js";

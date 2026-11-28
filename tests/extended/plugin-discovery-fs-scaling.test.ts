@@ -20,7 +20,7 @@ await installFsCounters();
 const { PLUGIN_SCHEMA, clearPluginSnapshots, installPlugin } = await import("../../src/domains/plugins/index.js");
 const { trustProjectPackages } = await import("../harness/project-trust.js");
 const { discoverAgentRecipes } = await import("../../src/domains/agents/registry.js");
-const { loadSkills } = await import("../../src/domains/resources/skills/loader.js");
+const { loadSkills } = await import("../../src/domains/hub/skills/loader.js");
 
 const REFERENCES_PER_PLUGIN = 8;
 // plugin.json, one SKILL.md, and the reference files.
@@ -76,7 +76,7 @@ function agentPlugin(name: string): string {
 	scratch.push(root);
 	write(root, "skills/bound/SKILL.md", "---\nname: bound-skill\ndescription: Bound fixture skill.\n---\nRead.\n");
 	const recipe = readFileSync(resolve("src/domains/agents/builtins/researcher.md"), "utf8")
-		.replace("audience: shadow\n", "")
+		.replace("audience: shadow", "audience: custom")
 		.replace("required: [read]", "required: [read, context]")
 		.replace(
 			"optional: [web_fetch, context, ledger, git, store, data]",

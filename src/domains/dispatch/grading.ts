@@ -76,9 +76,16 @@ export interface GradeFacts {
 	/**
 	 * The run's assurance (4.8) and, when compromised, the evidence that lowered it; undefined until it was derived.
 	 * `operatorAccepted`: the operator merged the branch from the merge card anyway (V6).
+	 * `expectedRed`: a test-first step (`expect: red`) whose compromise is a check the host observed failing.
 	 */
 	/** `failedValidation`: the cause in the exit summary's words when a validation failed (R2-F19). */
-	assurance?: { value: RunAssurance; cause: string; failedValidation?: string; operatorAccepted?: boolean };
+	assurance?: {
+		value: RunAssurance;
+		cause: string;
+		failedValidation?: string;
+		operatorAccepted?: boolean;
+		expectedRed?: boolean;
+	};
 	/** V6: why landing the run's work failed or was withheld; undefined until it was attempted. */
 	landing?: { failure: { code: RunOutcomeCode | null; detail: string } | null };
 }
@@ -534,7 +541,8 @@ const RULES: ReadonlyArray<GradeRule> = [
 		check: (facts) => {
 			const assurance = facts.assurance;
 			if (assurance === undefined) return NOT_APPLICABLE;
-			if (assurance.value !== "compromised" || assurance.operatorAccepted === true) return PASS;
+			if (assurance.value !== "compromised" || assurance.operatorAccepted === true || assurance.expectedRed === true)
+				return PASS;
 			return {
 				status: "fail",
 				code: "assurance_compromised",

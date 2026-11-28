@@ -1,13 +1,19 @@
 ---
 version: 3
 name: tdd
-description: "Test first: write the smallest failing test for the request, implement until it passes, then run the suite with a bounded fix loop. Registry commands required: test."
+description: "Test first: one step writes the smallest failing test for the request and the host checks it fails, the next implements until it passes, then run the suite with a bounded fix loop. Registry commands required: test."
 steps:
+  - kind: agent
+    id: test-first
+    agent: coder
+    scope: worktree
+    dependencies: []
+    expect: red
   - kind: agent
     id: build
     agent: coder
     scope: worktree
-    dependencies: []
+    dependencies: [test-first]
   - kind: loop
     id: suite
     maxAttempts: 3
@@ -22,11 +28,14 @@ onFailure: stop
 
 This is one chain with several authors. Do only the step you were given.
 
-Test first, then build. Before you touch product code, write the smallest test that states what the request
-asks: one focused case beside the project's tests, and run it to see it fail for the reason the request gives.
-Then make the smallest change that makes it pass and does what the request asks, and nothing beside it. Do not
-edit the test to fit the code. Say in your summary which test you wrote and how it failed before the change; list
-as validations only the runs against your final tree.
+Test first. Before anyone touches product code, write the smallest test that states what the request asks: one
+focused case beside the project's tests. Run it and see it fail for the reason the request gives. Do not change
+product code in this step. Say in your summary which test you wrote and how it failed. The host checks that it
+failed on your tree.
+
+Build. The test the test-first step wrote is attached through its report and sits in the workspace. Make the
+smallest change that makes it pass and does what the request asks, and nothing beside it. Do not edit the test to
+fit the code. List as validations only the runs against your final tree.
 
 Suite. Code then runs the repository's registered `test` command and reports its exit code and output
 verbatim. It also runs the test files the chain changed through the project's recognized test runner, so the test

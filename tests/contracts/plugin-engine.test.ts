@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { extensionContentDigest } from "../../src/domains/extensions/integrity.js";
+import { createResourcesLoader } from "../../src/domains/hub/loader.js";
 import {
 	clearPluginSnapshots,
 	disablePlugin,
@@ -35,7 +36,6 @@ import {
 	removePlugin,
 	updatePlugin,
 } from "../../src/domains/plugins/index.js";
-import { createResourcesLoader } from "../../src/domains/resources/loader.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 

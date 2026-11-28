@@ -285,15 +285,15 @@ async function main(): Promise<number> {
 		return 2;
 	}
 
-	// The agent ledger is push-fed: the orchestrator replays the board on
-	// subscription and pushes each admitted entry after it, so the port answers
-	// a read from this local mirror instead of stalling a tool call on a round
-	// trip. A run with no ledger still gets a port, and it reads null.
+	// The agent ledger is paged: the orchestrator pages the snapshot of this
+	// run's view on subscription and each admitted entry after it, so the port
+	// answers a read from this local mirror instead of stalling a tool call on a
+	// round trip. A run with no ledger still gets a port, and it reads null.
 	const ledgerPort = createWorkerAgentLedgerPort({
 		...(spec.ledger !== undefined ? { ledger: spec.ledger } : {}),
 		emitControlFrame,
 	});
-	demux.onLedgerDelta((entries) => ledgerPort.acceptDelta(entries));
+	demux.onLedgerDelta((page) => ledgerPort.acceptPage(page));
 
 	// Each extension hook call waits for the orchestrator's answer on stdin.
 	// The channel closing answers none of them, so each fails by its own policy.
@@ -495,6 +495,7 @@ async function main(): Promise<number> {
 	demux.onChannelClose(() => {
 		for (const pending of pendingHooks.values()) pending.reject(new Error("the control channel closed"));
 		pendingHooks.clear();
+		ledgerPort.channelClosed();
 		if (runSettled) return;
 		process.stderr.write("[worker] control channel closed; aborting run\n");
 		abortOnce("owner_channel_closed");

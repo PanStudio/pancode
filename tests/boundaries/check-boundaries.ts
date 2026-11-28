@@ -793,7 +793,6 @@ const FUNCTION_LINE_CEILING = 500;
  * repeated in one file takes `[2]`, `[3]` in source order.
  */
 const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
-	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
 	["src/tools/gateway/index.ts#createGatewayTool", 857],
 	["src/tools/gateway/mcp-capabilities.ts#createMcpCapabilitySource", 1673],
 ]);
@@ -1045,7 +1044,7 @@ const STAGE_0_OWNER = path.join("src", "interactive", "terminal-lease.ts");
  * same protection: its chunk membership is part of what Stage 0 is measured on.
  *
  * The first two Stage 0 splits came from `src/cli/**`; the third came from
- * `src/domains/mux/**`. Esbuild responds to both identically: when a module in
+ * `src/domains/panes/**`. Esbuild responds to both identically: when a module in
  * the instant shell's closure gains a second, disjoint reacher, it peels that
  * module out of the neighbours it used to share a chunk with. Rule 6 therefore
  * guards every value importer outside the computed Stage 0 closure and the two
@@ -1356,7 +1355,7 @@ function isWorkerDeniedModule(relative: string): boolean {
 		relative.startsWith("src/domains/memory/intervention/") ||
 		relative.startsWith("src/domains/context/wiki/") ||
 		relative.startsWith("src/domains/mcp/") ||
-		relative.startsWith("src/domains/resources/") ||
+		relative.startsWith("src/domains/hub/") ||
 		relative.startsWith("src/domains/plugins/") ||
 		relative === "src/core/settings-controls.ts"
 	);

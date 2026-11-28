@@ -11,10 +11,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { type HubPackValidationResult, validateHubPack } from "../hub/hub-validation.js";
 import { fetchPluginSource, parsePluginGithubSource, pluginLocalPath } from "../plugins/catalog.js";
 import { installHubPack, listInstalledPlugins, pluginBaseDir, readPluginManifest } from "../plugins/index.js";
 import type { ForeignPackFormat, PluginOrigin } from "../plugins/types.js";
-import { type HubPackValidationResult, validateHubPack } from "../resources/hub-validation.js";
 import {
 	type PreparedAdoption,
 	prepareBareSkillPackage,

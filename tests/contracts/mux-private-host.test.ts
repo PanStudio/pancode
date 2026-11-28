@@ -31,7 +31,7 @@ import {
 	renderWorkspaceConfig,
 	rerenderWorkspaceConfig,
 	writeWorkspaceConfig,
-} from "../../src/domains/mux/workspace/config.js";
+} from "../../src/domains/panes/workspace/config.js";
 import {
 	captureFailureForLauncher,
 	exitMarkerPath,
@@ -40,16 +40,16 @@ import {
 	pancodeHostSessionOf,
 	readWorkspaceExitResult,
 	workspaceSessionFor,
-} from "../../src/domains/mux/workspace/exit-marker.js";
-import { holdExitSummaryForLauncher } from "../../src/domains/mux/workspace/exit-summary-handoff.js";
-import { launchWorkspace } from "../../src/domains/mux/workspace/launch.js";
+} from "../../src/domains/panes/workspace/exit-marker.js";
+import { holdExitSummaryForLauncher } from "../../src/domains/panes/workspace/exit-summary-handoff.js";
+import { launchWorkspace } from "../../src/domains/panes/workspace/launch.js";
 import {
 	createPosixHostPlatform,
 	noRuntimeDirMessage,
 	posixRuntimeDirCandidates,
 	posixRuntimeDirPlan,
 	renderPosixShellShim,
-} from "../../src/domains/mux/workspace/platform-posix.js";
+} from "../../src/domains/panes/workspace/platform-posix.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
 import { findPinnedProgram } from "../../src/lib/programs/registry.js";
 

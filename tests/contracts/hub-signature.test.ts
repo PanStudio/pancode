@@ -4,13 +4,13 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import type { KeyObject } from "node:crypto";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
-import { HUB_ROOT_PUBLIC_KEYS } from "../../src/domains/resources/hub-keys.js";
+import { HUB_ROOT_PUBLIC_KEYS } from "../../src/domains/hub/hub-keys.js";
 import type {
 	HubEnvelope,
 	HubKeyCertificate,
 	HubRefusalReason,
 	HubVerification,
-} from "../../src/domains/resources/hub-signature.js";
+} from "../../src/domains/hub/hub-signature.js";
 import {
 	HUB_INDEX_PAYLOAD_TYPE,
 	HUB_KEYS_PAYLOAD_TYPE,
@@ -19,7 +19,7 @@ import {
 	signHubEnvelope,
 	verifyIndexStatement,
 	verifyKeyCertificate,
-} from "../../src/domains/resources/hub-signature.js";
+} from "../../src/domains/hub/hub-signature.js";
 
 const root = generateKeyPairSync("ed25519");
 const signer = generateKeyPairSync("ed25519");

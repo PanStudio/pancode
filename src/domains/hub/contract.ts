@@ -11,7 +11,7 @@ export interface ResourceList<T> {
 	diagnostics: ResourceDiagnostic[];
 }
 
-export interface ResourcesContract extends DomainContract {
+export interface HubContract extends DomainContract {
 	skills(cwd?: string): ResourceList<Skill>;
 	parsePendingSkillRequests(
 		text: string,

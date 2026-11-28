@@ -57,7 +57,7 @@
 }
 .arena-main {
 	display: grid;
-	gap: var(--space-6);
+	gap: var(--space-5);
 	min-width: 0;
 }
 .arena-prompt p {
@@ -135,7 +135,7 @@
 .arena-new {
 	display: grid;
 	gap: var(--space-3);
-	margin-block-end: var(--space-6);
+	margin-block-end: var(--space-5);
 	padding: var(--space-4);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-md);

@@ -13,7 +13,7 @@ import {
 	readHubInventory,
 	skillAuthoringDiagnostics,
 	skillCatalogValidity,
-} from "../domains/resources/index.js";
+} from "../domains/hub/index.js";
 import { formatColumns } from "./argv.js";
 
 /** Runtime discovery is a read surface of the hub; pack mutations live in hub.ts. */

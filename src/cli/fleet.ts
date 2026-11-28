@@ -88,14 +88,14 @@ import { configureRunEventJournal } from "../domains/dispatch/run-event-journal.
 import { WRITE_BOUNDARY_VIOLATION_REASON } from "../domains/dispatch/write-boundary.js";
 import { preflightWriteBoundaries } from "../domains/dispatch/write-boundary-enforcer.js";
 import { ExtensionsDomainModule } from "../domains/extensions/module.js";
+import { HubDomainModule } from "../domains/hub/module.js";
+import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { foregroundStreamUsage } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
-import { ResourcesDomainModule } from "../domains/resources/module.js";
-import { loadSkills } from "../domains/resources/skills/loader.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
@@ -436,7 +436,7 @@ async function runFleetTracked(
 		ExtensionsDomainModule,
 		PluginsDomainModule,
 		InteropDomainModule,
-		ResourcesDomainModule,
+		HubDomainModule,
 		ContextDomainModule,
 		ProvidersDomainModule,
 		SafetyDomainModule,
@@ -568,7 +568,7 @@ async function runFleetTracked(
 					executionRole: step.executionRole,
 					task: step.task,
 					...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-					...(step.target !== undefined ? { target: step.target } : {}),
+					...(step.connection !== undefined ? { target: step.connection } : {}),
 					...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 				};
 				const endpoint = dispatch.preview(request).endpoint;

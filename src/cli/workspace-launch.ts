@@ -159,7 +159,7 @@ export async function maybeLaunchWorkspace(
 	options: Pick<BootOptions, "headless" | "acp" | "panes">,
 	settings: PancodeSettings,
 ): Promise<number | null> {
-	const { isPancodeHostSocket } = await import("../domains/mux/workspace/platform.js");
+	const { isPancodeHostSocket } = await import("../domains/panes/workspace/platform.js");
 	const eligibility = workspaceEligibility({
 		options,
 		env: process.env,
@@ -172,8 +172,8 @@ export async function maybeLaunchWorkspace(
 	const herdr = await vendoredHerdr();
 	if (herdr === null) return null;
 
-	const { launchWorkspace } = await import("../domains/mux/workspace/launch.js");
-	const { pancodePaneEnv } = await import("../domains/mux/child-env.js");
+	const { launchWorkspace } = await import("../domains/panes/workspace/launch.js");
+	const { pancodePaneEnv } = await import("../domains/panes/child-env.js");
 	// The pane starts PanCode before the host's client is attached, and until then the host cannot say what the
 	// terminal paints behind it or how large it is. This process still owns the real terminal, so it asks and
 	// hands both on.

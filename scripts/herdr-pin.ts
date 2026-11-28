@@ -39,7 +39,10 @@ const ASSETS: Readonly<Record<string, string>> = {
 
 /** Every `method: "..."` string the socket client sends, read from its source. */
 function sentMethods(): string[] {
-	const source = readFileSync(join(ROOT, "src/domains/mux/socket-client.ts"), "utf8");
+	const source = [
+		readFileSync(join(ROOT, "src/domains/panes/socket-client.ts"), "utf8"),
+		readFileSync(join(ROOT, "src/domains/panes/socket-client/subscribe.ts"), "utf8"),
+	].join("\n");
 	const methods = new Set<string>();
 	for (const match of source.matchAll(/(?:call|callObject)\(\s*"([a-z_]+(?:\.[a-z_]+)*)"/gu)) {
 		if (match[1] !== undefined) methods.add(match[1]);

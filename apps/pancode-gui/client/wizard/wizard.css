@@ -24,7 +24,7 @@
 	align-items: stretch;
 	gap: var(--space-4);
 	min-height: 56px;
-	padding: 0 var(--space-8);
+	padding: 0 var(--space-6);
 	border-bottom: 1px solid var(--line);
 }
 .wizard__bar-side {
@@ -57,7 +57,7 @@
 .wizard-stepper {
 	display: flex;
 	align-items: stretch;
-	gap: 0 var(--space-6);
+	gap: 0 var(--space-5);
 	margin: 0;
 	padding: 0;
 	list-style: none;
@@ -108,18 +108,18 @@
 .wizard__body {
 	display: grid;
 	grid-template-columns: minmax(300px, 5fr) minmax(0, 6fr);
-	gap: var(--space-10);
+	gap: var(--space-7);
 	width: 100%;
 	max-width: 1440px;
 	margin-inline: auto;
 	box-sizing: border-box;
 	min-height: 0;
-	padding: var(--space-8);
+	padding: var(--space-6);
 }
 .wizard__stage {
 	align-self: center;
 	position: sticky;
-	top: var(--space-6);
+	top: var(--space-5);
 }
 .wizard__main {
 	display: flex;
@@ -319,7 +319,7 @@
 	font-family: var(--font-mono);
 }
 .wizard-code {
-	padding: 2px 8px;
+	padding: var(--space-1) var(--space-2);
 	border-radius: var(--radius-sm);
 	background: var(--well);
 	font-family: var(--font-mono);
@@ -338,7 +338,7 @@
 }
 .wizard-promise li {
 	position: relative;
-	padding: var(--space-3) 0 var(--space-3) var(--space-10);
+	padding: var(--space-3) 0 var(--space-3) var(--space-7);
 	border-top: 1px solid var(--line);
 	color: var(--ink-muted);
 	line-height: 1.45;
@@ -412,7 +412,7 @@
 .wizard-card__text {
 	display: grid;
 	flex: 1;
-	gap: 2px;
+	gap: var(--space-1);
 	min-width: 0;
 }
 .wizard-card__text strong {
@@ -456,7 +456,7 @@
 .wizard-search input {
 	width: 100%;
 	min-height: 44px;
-	padding-left: 38px;
+	padding-left: var(--space-6);
 	border-radius: var(--radius-sm);
 }
 .wizard-tiles {
@@ -464,7 +464,7 @@
 	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 	gap: var(--space-2);
 	max-height: min(52dvh, 440px);
-	padding: 2px;
+	padding: var(--space-1);
 	overflow-y: auto;
 }
 .wizard-tile {
@@ -501,7 +501,7 @@
 .wizard-tile__text {
 	display: grid;
 	min-width: 0;
-	gap: 1px;
+	gap: var(--space-1);
 }
 .wizard-tile__text strong {
 	overflow: hidden;
@@ -559,7 +559,7 @@
 	display: grid;
 	flex: 1;
 	min-width: 0;
-	gap: 2px;
+	gap: var(--space-1);
 }
 .wizard-option small {
 	color: var(--ink-muted);
@@ -807,8 +807,8 @@
 	}
 	.wizard__body {
 		grid-template-columns: minmax(0, 1fr);
-		gap: var(--space-6);
-		padding: var(--space-5) var(--space-4) var(--space-8);
+		gap: var(--space-5);
+		padding: var(--space-5) var(--space-4) var(--space-6);
 	}
 	.wizard__stage {
 		position: static;

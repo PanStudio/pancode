@@ -4,7 +4,7 @@
  * The herdr configuration PanCode's private pane host runs under.
  *
  * PanCode never edits the operator's own herdr config. The private host reads its
- * config from the path the platform layout chose (src/domains/mux/workspace/
+ * config from the path the platform layout chose (src/domains/panes/workspace/
  * platform.ts), so an operator who already uses herdr keeps their keys, theme
  * and sessions exactly as they were, and everybody else gets a pane host that
  * looks and reads like part of PanCode without having configured anything.

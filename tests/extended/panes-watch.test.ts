@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { it } from "node:test";
 import type { OutputStyle } from "../../src/core/defaults.js";
 import { colorDepth } from "../../src/core/terminal-preferences.js";
-import { createMuxRuntime, type MuxPaneOpenFailure } from "../../src/domains/mux/contract.js";
-import { createMuxClient, type MuxClient } from "../../src/domains/mux/socket-client.js";
-import { MuxError } from "../../src/domains/mux/types.js";
-import { watchViewerCommand } from "../../src/domains/mux/viewer-command.js";
+import { createMuxRuntime, type MuxPaneOpenFailure } from "../../src/domains/panes/contract.js";
+import { createMuxClient, type MuxClient } from "../../src/domains/panes/socket-client.js";
+import { MuxError } from "../../src/domains/panes/types.js";
+import { watchViewerCommand } from "../../src/domains/panes/viewer-command.js";
 import { createWatchPaneController, workersDockHiddenNotice } from "../../src/interactive/watch-pane.js";
 
 function fixture() {

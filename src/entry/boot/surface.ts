@@ -29,6 +29,8 @@ import type { WorktreeBootRecovery } from "../../domains/dispatch/boot-recovery.
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../../domains/extensions/contract.js";
 import type { ExtensionRuntimeHookBridge } from "../../domains/extensions/runtime-hook-bridge.js";
+import type { HubContract } from "../../domains/hub/contract.js";
+import type { McpSubmitReader } from "../../domains/hub/submit-expansion.js";
 import type { InteropContract } from "../../domains/interop/contract.js";
 import type { GuardianStatePublisher } from "../../domains/memory/guardian-state.js";
 import type { MemoryRuntime } from "../../domains/memory/index.js";
@@ -36,14 +38,12 @@ import type { MemoryInterventionRegistration } from "../../domains/memory/interv
 import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { TaskMemoryHandoffSeedOutcome } from "../../domains/memory/task-memory-handoff.js";
 import type { HistoryReviewActivity } from "../../domains/memory/task-memory-status.js";
-import type { MuxContract } from "../../domains/mux/contract.js";
-import type { PanesOperations } from "../../domains/mux/operations.js";
+import type { MuxContract } from "../../domains/panes/contract.js";
+import type { PanesOperations } from "../../domains/panes/operations.js";
 import type { PluginSnapshot } from "../../domains/plugins/types.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { ReportSessionFacts } from "../../domains/report/environment.js";
 import type { IdentitySettings } from "../../domains/report/scrub.js";
-import type { ResourcesContract } from "../../domains/resources/contract.js";
-import type { McpSubmitReader } from "../../domains/resources/submit-expansion.js";
 import type { AutonomyHalt, AutonomyWindow } from "../../domains/safety/autonomy-window.js";
 import type { GitHookDriftGuard } from "../../domains/safety/hook-drift.js";
 import type { SessionContract, SessionMeta } from "../../domains/session/contract.js";
@@ -165,7 +165,7 @@ export interface BootSurfaceInput {
 	};
 	resolveBaselineAutonomy: () => AutonomyLevel;
 	resolveEffectiveAutonomy: () => AutonomyLevel;
-	resources: ResourcesContract | undefined;
+	resources: HubContract | undefined;
 	result: LoadResult<DomainContractMap>;
 	routingGestures: SessionSettingsView["routingGestures"];
 	runContextInit: (

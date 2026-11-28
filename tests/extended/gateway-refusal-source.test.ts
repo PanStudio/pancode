@@ -13,8 +13,8 @@ import {
 	workerTurnConstraints,
 } from "../../src/core/turn-constraints.js";
 import { assertTurnConstraintCompatibility } from "../../src/domains/dispatch/tool-constraints.js";
-import type { ResourcesContract } from "../../src/domains/resources/contract.js";
-import { expandSubmitText } from "../../src/domains/resources/submit-expansion.js";
+import type { HubContract } from "../../src/domains/hub/contract.js";
+import { expandSubmitText } from "../../src/domains/hub/submit-expansion.js";
 import { createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import type { McpCapabilitySource } from "../../src/tools/gateway/mcp-capability-types.js";
@@ -36,7 +36,7 @@ test("gateway refusals preserve the narrowing source and put its remedy on a sep
 		const resources = {
 			parsePendingSkillRequests: (text: string) => ({ text, pendingSkillRequests: [] }),
 			expandPromptTemplate: () => ({ expanded: true, template, text: "Review" }),
-		} as unknown as ResourcesContract;
+		} as unknown as HubContract;
 		const expanded = await expandSubmitText("/review", resources, env.dir);
 		const merged = snapshotTurnConstraints(narrowTurnConstraints(cli.constraints, expanded.constraints));
 		const cases: Array<[TurnConstraints | undefined, RegExp]> = [
