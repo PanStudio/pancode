@@ -164,6 +164,30 @@ function secretMatcher(): SecretNameMatcher {
 /** What a matching path needs before it is masked: nothing, or a look at its content. */
 type SecretPathKind = "secret" | "npmrc" | "pem";
 
+/** Cheap gate in front of the glob: whether `base` ends in a glob's extension or starts with a glob's prefix. */
+function globGate(base: string): boolean {
+	const { globExtensions, globPrefixes } = secretMatcher();
+	return (
+		globExtensions.has(base.slice(base.lastIndexOf(".") + 1)) || globPrefixes.some((prefix) => base.startsWith(prefix))
+	);
+}
+
+/**
+ * False for a base name {@link secretPathKind} leaves readable in either mode, wherever it sits: every match it
+ * makes starts from one of these. The walk judges most names by this alone.
+ */
+function mayBeSecretName(base: string): boolean {
+	const { fileNames, dirNames, suffixes } = secretMatcher();
+	return (
+		fileNames.has(base) ||
+		dirNames.has(base) ||
+		suffixes.has(base) ||
+		base === ".npmrc" ||
+		base.toLowerCase().endsWith(".pem") ||
+		globGate(base)
+	);
+}
+
 /** `relative` ends with one of the multi-segment secret paths whose last segment is `base`. */
 function suffixMatch(relative: string, base: string): boolean {
 	const candidates = secretMatcher().suffixes.get(base);
@@ -180,14 +204,12 @@ function suffixMatch(relative: string, base: string): boolean {
 function secretPathKind(relative: string, directory = false): SecretPathKind | null {
 	const base = relative.slice(relative.lastIndexOf("/") + 1);
 	if (base.length === 0) return null;
-	const { fileNames, dirNames, glob, globExtensions, globPrefixes } = secretMatcher();
-	const globGate = (): boolean =>
-		globExtensions.has(base.slice(base.lastIndexOf(".") + 1)) || globPrefixes.some((prefix) => base.startsWith(prefix));
+	const { fileNames, dirNames, glob } = secretMatcher();
 	let kind: SecretPathKind | null;
 	if (suffixMatch(relative, base)) kind = "secret";
 	else if (directory) kind = dirNames.has(base) ? "secret" : null;
 	else if (base.toLowerCase().endsWith(".pem")) kind = "pem";
-	else if (fileNames.has(base) || (globGate() && glob.test(base))) kind = "secret";
+	else if (fileNames.has(base) || (globGate(base) && glob.test(base))) kind = "secret";
 	else kind = base === ".npmrc" ? "npmrc" : null;
 	return kind !== null && EXAMPLE_FILE.test(base) ? null : kind;
 }
@@ -305,11 +327,15 @@ function walk(root: string, relativeDir: string, depth: number, state: WalkState
 		state.visited += entries.length;
 		if (frame.relative.length > 0 && entries.some((entry) => isEnvironmentMarker(entry.name))) continue;
 		for (const entry of entries) {
+			const directory = entry.isDirectory();
+			const named = mayBeSecretName(entry.name);
+			if (!directory && !named) continue;
 			const relative = frame.relative.length === 0 ? entry.name : `${frame.relative}/${entry.name}`;
 			const childAbsolute = path.join(root, relative);
-			if (entry.isDirectory()) {
+			if (directory) {
 				if (state.exclude.has(childAbsolute)) continue;
-				if (secretPathKind(relative, true) !== null) out.push({ path: childAbsolute, kind: "secret", anyKind: true });
+				if (named && secretPathKind(relative, true) !== null)
+					out.push({ path: childAbsolute, kind: "secret", anyKind: true });
 				else if (!SKIPPED_DIRS.has(entry.name) && frame.depth + 1 < SCAN_DEPTH) {
 					stack.push({ relative, depth: frame.depth + 1 });
 				}
