@@ -7,6 +7,9 @@
  * context and ledger assignment reader.
  */
 
+import { isConsumerAntigravityPeer } from "../../acp/adapter.js";
+import type { DelegationAgentConfig } from "../../core/defaults.js";
+import { autonomousExecutionActive } from "../../core/git-commit-attribution.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
@@ -80,6 +83,25 @@ export interface AcpDelegationLifecycleScope {
 	ledgerAssignmentsFor: (req: DispatchRequest, scope: DispatchPathScope) => ReadonlyArray<LedgerAssignment>;
 }
 
+/**
+ * Consumer Antigravity (`agy acp`) serves one person at a keyboard: a headless
+ * `pancode run`, a worker process, a scheduled job's machine turn, or a run
+ * PanCode starts on its own decision is refused before agy is spawned.
+ */
+function assertAttendedAntigravity(req: DispatchRequest, configured: DelegationAgentConfig): void {
+	if (!isConsumerAntigravityPeer(configured)) return;
+	const origin = requestOriginFor(req);
+	const reason = autonomousExecutionActive()
+		? "this run belongs to a headless run, a worker or a scheduled job"
+		: origin === "internal" || origin === "harness"
+			? `PanCode started this run on its own (${origin} origin)`
+			: null;
+	if (reason === null) return;
+	throw new Error(
+		`dispatch: ACP delegation agent '${configured.id}' runs consumer Antigravity (agy acp), which is restricted to interactive, single-user sessions, and ${reason}; run it from an attended TUI, GUI or editor session, or route this work to a native connection`,
+	);
+}
+
 export function resolveAcpDelegationLifecycle(
 	{ ledgerAssignmentsFor, maybeAgents, projectContext, safety }: AcpDelegationLifecycleScope,
 	req: DispatchRequest,
@@ -118,6 +140,7 @@ export function resolveAcpDelegationLifecycle(
 	if (!settings) throw new Error("dispatch: effective settings required for ACP delegation");
 	const configured = settings.integrations.externalAgents.entries.find((entry) => entry.id === agentId);
 	if (!configured) throw new Error(`dispatch: ACP delegation agent '${agentId}' not configured`);
+	assertAttendedAntigravity(req, configured);
 	const toolGovernance = configured.toolGovernance ?? "pancode-policy";
 	// A peer asks only about the calls it chooses to, under every governance,
 	// so no ACP peer can keep a read-only run from changing user files.

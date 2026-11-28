@@ -159,6 +159,11 @@ export function acpDelegationCapabilities(agent: DelegationAgentConfig): BodyOf<
 	return acpCapabilitiesForSteering(isAntigravityAcp(agent));
 }
 
+/** Whether this peer is consumer Antigravity (`agy acp`), for the dispatch-side interactive-only refusal. */
+export function isConsumerAntigravityPeer(agent: DelegationAgentConfig): boolean {
+	return isAntigravityAcp(agent);
+}
+
 class AsyncEventQueue<T> implements AsyncIterableIterator<T> {
 	private readonly values: T[] = [];
 	private readonly waiters: Array<(result: IteratorResult<T>) => void> = [];

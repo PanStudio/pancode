@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainName } from "../../src/core/domain-loader.js";
+import { enterAutonomousCommitScope, setAutonomousCommitProcess } from "../../src/core/git-commit-attribution.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
@@ -35,6 +36,7 @@ import {
 	readCapacityStateUnsafe,
 	releaseMainCacheLanes,
 } from "../../src/domains/dispatch/capacity-lease.js";
+import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { type AgentRoleFacts, agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
 import type { FleetRunLauncher, FleetRunLaunchInput } from "../../src/domains/dispatch/fleet-run-launcher.js";
 import { compileFleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
@@ -2233,6 +2235,63 @@ describe("dispatch admission boundary", () => {
 			match(result.message ?? "", /external-reviewer' cannot run read-only work/u);
 			strictEqual(starts, 0);
 			strictEqual(bundle.contract.listRuns().length, 0);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("refuses consumer Antigravity (agy acp) outside an attended session before agy starts, and only agy", async () => {
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.autonomy = "yolo";
+		settings.fleet.retry.maxRetries = 0;
+		settings.integrations.externalAgents.entries = [
+			{ id: "antigravity", command: "/opt/bin/agy", args: ["acp"], toolGovernance: "pancode-policy" },
+			{ id: "other-peer", command: "mock-acp", args: [], toolGovernance: "pancode-policy" },
+		];
+		const started: string[] = [];
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+			startAcpDelegationRun: (input) => {
+				started.push(input.agent.id);
+				throw new Error("captured ACP start");
+			},
+		});
+		const outcome = async (req: DispatchRequest): Promise<string> => {
+			try {
+				const run = await bundle.contract.dispatch(req);
+				const result = await run.finalPromise;
+				return result.error ?? result.status;
+			} catch (error) {
+				return error instanceof Error ? error.message : String(error);
+			}
+		};
+		const request = (agentId: string, extra: Partial<DispatchRequest> = {}): DispatchRequest => ({
+			agentId,
+			task: "Summarize README.md",
+			requestOrigin: "user",
+			...extra,
+		});
+		const interactiveOnly = /consumer Antigravity \(agy acp\), which is restricted to interactive, single-user sessions/u;
+		await bundle.extension.start();
+		try {
+			match(await outcome(request("antigravity", { requestOrigin: "internal" })), interactiveOnly);
+			match(await outcome(request("antigravity", { requestOrigin: "harness", readOnly: true })), interactiveOnly);
+			setAutonomousCommitProcess(true);
+			try {
+				match(await outcome(request("antigravity")), /headless run, a worker or a scheduled job/u);
+			} finally {
+				setAutonomousCommitProcess(false);
+			}
+			const release = enterAutonomousCommitScope();
+			try {
+				match(await outcome(request("antigravity")), /headless run, a worker or a scheduled job/u);
+			} finally {
+				release();
+			}
+			deepStrictEqual(started, []);
+			// An attended dispatch reaches agy; another peer is never held to agy's terms.
+			match(await outcome(request("antigravity")), /captured ACP start/u);
+			match(await outcome(request("other-peer", { requestOrigin: "internal" })), /captured ACP start/u);
+			deepStrictEqual(started, ["antigravity", "other-peer"]);
 		} finally {
 			await bundle.extension.stop?.();
 		}
