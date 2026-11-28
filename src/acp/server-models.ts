@@ -216,7 +216,7 @@ export function safeProbeReason(
 	// A runtime whose separately installed component is missing never asked the provider, so it is no reachability verdict.
 	if (!status.available && probeMissingComponent(status) !== null) return "component-missing";
 	try {
-		if (status.runtime.auth !== "none" && !providers.auth.statusForTarget(status.target, status.runtime).available) {
+		if (status.runtime.auth !== "none" && !providers.auth.statusForConnection(status.target, status.runtime).available) {
 			return "not-configured";
 		}
 	} catch {

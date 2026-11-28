@@ -95,7 +95,7 @@ it("keeps a model maximum separate from an unknown serving window", () => {
 it("does not promote descriptor defaults into resolved serving limits", () => {
 	const target = { id: "local", runtime: "litellm", defaultModel: "local-model" };
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => litellmRuntime,
 		getDetectedReasoning: () => null,
 		list: () => [],
@@ -154,7 +154,7 @@ it("resolves a hosted route with no window endpoint to the labeled catalog estim
 it("labels Pi cloud model limits as a catalog estimate beside the model maximum", () => {
 	const target = { id: "cloud", runtime: "litellm", defaultModel: "cloud-model" };
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => ({ ...litellmRuntime, tier: "cloud" }),
 		getDetectedReasoning: () => null,
 		list: () => [],

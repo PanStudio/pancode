@@ -1211,7 +1211,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 
 		const main = await freshProcess();
 		bundles.push(main);
-		await main.contract.probeTarget(target.id);
+		await main.contract.probeConnection(target.id);
 		const mainAgent = resolve(main.contract, "orchestrator");
 
 		strictEqual(mainAgent.effectiveThinkingLevel, "medium");
@@ -1706,7 +1706,7 @@ test("a side call leaves one spare session, and the next side call of its config
 	const origin = { id: "judge-transport", cwdHash: "judgehash" };
 	const journals = createSessionJournals(pancodeStateDir(), () => {});
 	const admit = createSideRequestAdmission({
-		providers: { getTarget: () => ({ id: "copilot", runtime: "copilot-sdk" }) } as never,
+		providers: { getConnection: () => ({ id: "copilot", runtime: "copilot-sdk" }) } as never,
 		telemetry: {
 			acquireTelemetrySession: journals.acquire,
 			settledSessionSpend: async () => ({ usd: 0 }),

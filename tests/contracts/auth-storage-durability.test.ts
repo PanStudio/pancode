@@ -84,11 +84,11 @@ describe("contracts/auth storage durability", () => {
 			updatedAt: "2026-10-07T00:00:00Z",
 		});
 		storage.setApiKey(api.providerId, "separate-api-key");
-		strictEqual((await storage.resolveForTarget(subscription)).apiKey, "sk-ant-oat01-subscription");
-		strictEqual((await storage.resolveForTarget(api)).apiKey, "separate-api-key");
+		strictEqual((await storage.resolveForConnection(subscription)).apiKey, "sk-ant-oat01-subscription");
+		strictEqual((await storage.resolveForConnection(api)).apiKey, "separate-api-key");
 		storage.setApiKey(subscription.providerId, "wrong-kind");
-		strictEqual((await storage.resolveForTarget(subscription)).apiKey, undefined);
-		strictEqual(storage.statusForTarget(subscription).available, false);
+		strictEqual((await storage.resolveForConnection(subscription)).apiKey, undefined);
+		strictEqual(storage.statusForConnection(subscription).available, false);
 	});
 
 	it("refuses to write over a store that is not valid YAML, and loses no bytes", () => {

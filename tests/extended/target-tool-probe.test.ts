@@ -10,7 +10,11 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { ProvidersContract, TargetStatus, ToolCallVerification } from "../../src/domains/providers/contract.js";
+import type {
+	ConnectionStatus,
+	ProvidersContract,
+	ToolCallVerification,
+} from "../../src/domains/providers/contract.js";
 import { probeToolCall, TOOL_PROBE_TOOL_NAME } from "../../src/domains/providers/probe/tool-call.js";
 import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import ollamaRuntime from "../../src/domains/providers/runtimes/local-native/ollama.js";
@@ -350,7 +354,7 @@ describe("runtime resolution with a tool probe result", () => {
 		const stub = dispatchStubContext({ settings, runtime: openAICompatRuntime });
 		const providers = stub.getContract("providers");
 		if (!providers) throw new Error("stub has no providers contract");
-		const status = providers.list()[0] as TargetStatus;
+		const status = providers.list()[0] as ConnectionStatus;
 		status.toolProbe = toolProbe;
 		return providers;
 	}

@@ -495,7 +495,7 @@ function prepareBackgroundMemoryRoute(
 					const throughput = endpointThroughput(endpointKey);
 					let routeQuota = routeFacts.quotaProviderId === null ? null : observedQuota(routeFacts.quotaProviderId, nowMs);
 					if (initial.refined.runtimeId === "openai-codex") {
-						const status = providers.auth.statusForTarget(initial.refined.target, initial.refined.runtime);
+						const status = providers.auth.statusForConnection(initial.refined.target, initial.refined.runtime);
 						const stored = providers.auth.getStored(status.providerId);
 						const scope =
 							status.source === "stored-oauth" && stored?.type === "oauth" ? codexAccountScope(stored.access) : null;
@@ -504,7 +504,7 @@ function prepareBackgroundMemoryRoute(
 						const streamed = observedCodexQuota(targetId, scope, nowMs);
 						if (streamed !== null && !streamed.stale) routeQuota = streamed;
 					} else if (initial.refined.runtimeId === "anthropic-max") {
-						const status = providers.auth.statusForTarget(initial.refined.target, initial.refined.runtime);
+						const status = providers.auth.statusForConnection(initial.refined.target, initial.refined.runtime);
 						const profile = status.source === "stored-oauth" ? status.providerId : null;
 						// #423: the provider-wide poll belongs only to PanCode's default OAuth profile.
 						if (profile !== "anthropic-max") routeQuota = null;
@@ -749,7 +749,7 @@ export function createBackgroundCallJournal(
 	const journal = (targetId: string, modelId: string, purpose: MemorySurfaceId): CallJournalOptions | undefined => {
 		const origin = currentOrigin();
 		const acquire = acquireTelemetrySession();
-		const target = providers.getTarget(targetId);
+		const target = providers.getConnection(targetId);
 		const runtime = target ? providers.getRuntime(target.runtime) : null;
 		if (!acquire || !target || !runtime) return undefined;
 		const pricing = resolveEffectivePricing(target, runtime, modelId);
@@ -873,7 +873,7 @@ export function createBackgroundMemoryRouting(
 				level: "info",
 				message,
 				targetId: route.targetId,
-				runtimeId: providers.getTarget(route.targetId)?.runtime ?? "unknown",
+				runtimeId: providers.getConnection(route.targetId)?.runtime ?? "unknown",
 				model: route.wireModelId,
 			},
 			bus,

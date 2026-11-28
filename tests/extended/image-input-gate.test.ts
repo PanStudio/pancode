@@ -72,7 +72,7 @@ describe("probed image input survives model-hint refinement", () => {
 			probeModelCapabilities: { [route]: { chat: true, tools: true, vision: probedVision, contextWindow: 131072 } },
 		};
 		const providers = {
-			getTarget: (id: string) => (id === target.id ? target : null),
+			getConnection: (id: string) => (id === target.id ? target : null),
 			getRuntime: (id: string) => (id === "litellm" ? litellm : null),
 			getDetectedReasoning: () => null,
 			knowledgeBase: kb,

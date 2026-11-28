@@ -11,12 +11,12 @@ import { formatCount } from "../../core/format-time.js";
 import { listRecentModels } from "../../core/recent-models.js";
 import type {
 	CapabilityFlags,
+	ConnectionStatus,
 	ProviderModelSource,
 	ProvidersContract,
 	ResolvedRuntimeTarget,
 	RuntimeCapabilityDecision,
 	RuntimeResolutionDiagnostic,
-	TargetStatus,
 	ThinkingLevel,
 } from "../../domains/providers/index.js";
 import {
@@ -35,7 +35,7 @@ import { fuzzyFilter } from "../../engine/tui.js";
 import type { PancodeToken } from "../theme/index.js";
 import { GLYPH } from "../theme/index.js";
 
-function healthToken(status: TargetStatus): PancodeToken {
+function healthToken(status: ConnectionStatus): PancodeToken {
 	switch (status.health.status) {
 		case "healthy":
 			return "success";
@@ -135,7 +135,7 @@ export type ModelResidencyWord = "resident" | "loading" | "unloaded" | "failed" 
  * none; a gateway or a runtime that does not report it reads `unknown` rather than a guess, and so does a model list
  * that is not the provider's live answer, because a cached state says nothing about what is loaded now.
  */
-export function modelResidencyWord(status: TargetStatus, modelId: string): ModelResidencyWord | null {
+export function modelResidencyWord(status: ConnectionStatus, modelId: string): ModelResidencyWord | null {
 	if (modelBucket(status) === "cloud") return null;
 	if (!hasLiveModelCatalog(status) || modelId.length === 0) return "unknown";
 	if (status.discoveredModelStates?.[modelId]?.state === "failed") return "failed";
@@ -178,7 +178,7 @@ export const RESIDENCY_TONES: Record<ModelResidencyWord, PancodeToken> = {
 };
 
 /** Enumerate target wire model ids with live discovery taking precedence when available. */
-export function modelsForTarget(status: TargetStatus): string[] {
+export function modelsForTarget(status: ConnectionStatus): string[] {
 	return modelIdsForStatus(status);
 }
 
@@ -187,7 +187,7 @@ export interface ModelItemsResult {
 	summary: ModelOverlaySummary;
 }
 
-function fallbackCapabilityDecisions(status: TargetStatus, caps: CapabilityFlags): RuntimeCapabilityDecision {
+function fallbackCapabilityDecisions(status: ConnectionStatus, caps: CapabilityFlags): RuntimeCapabilityDecision {
 	const kind = status.runtime?.kind;
 	return {
 		chat: caps.chat,
@@ -200,10 +200,10 @@ function fallbackCapabilityDecisions(status: TargetStatus, caps: CapabilityFlags
 	};
 }
 
-function providersWithStatusFallback(providers: ProvidersContract, status: TargetStatus): ProvidersContract {
+function providersWithStatusFallback(providers: ProvidersContract, status: ConnectionStatus): ProvidersContract {
 	return {
 		...providers,
-		getTarget: (id) => providers.getTarget(id) ?? (id === status.target.id ? status.target : null),
+		getConnection: (id) => providers.getConnection(id) ?? (id === status.target.id ? status.target : null),
 		getRuntime: (id) => providers.getRuntime(id) ?? (status.runtime && id === status.runtime.id ? status.runtime : null),
 	};
 }
@@ -221,7 +221,7 @@ interface OverlayRuntimeResolution {
 /** Resolve the same runtime/capability descriptor used by the footer and chat loop for one overlay row. */
 function resolveOverlayRuntimeTarget(input: {
 	providers: ProvidersContract;
-	status: TargetStatus;
+	status: ConnectionStatus;
 	wireModelId: string;
 	requestedThinkingLevel?: ThinkingLevel;
 }): OverlayRuntimeResolution {
@@ -261,7 +261,7 @@ function resolveOverlayRuntimeTarget(input: {
 	};
 }
 
-function modelBucket(status: TargetStatus): ModelBucket {
+function modelBucket(status: ConnectionStatus): ModelBucket {
 	const tier = status.runtime?.tier;
 	if (
 		tier === "protocol" ||
@@ -282,17 +282,17 @@ function shortRuntimeName(name: string): string {
 		.replace(/\s+SDK$/i, "");
 }
 
-function authLabel(deps: { providers: ProvidersContract; status: TargetStatus }): string {
+function authLabel(deps: { providers: ProvidersContract; status: ConnectionStatus }): string {
 	const { providers, status } = deps;
 	if (!status.runtime) return "unknown";
-	const auth = providers.auth.statusForTarget(status.target, status.runtime);
+	const auth = providers.auth.statusForConnection(status.target, status.runtime);
 	if (!auth.available) return "disconnected";
 	if (auth.source === "environment") return auth.detail ? `env:${auth.detail}` : "environment";
 	if (auth.source === "none") return "not required";
 	return auth.detail ? `${auth.source}:${auth.detail}` : auth.source;
 }
 
-function healthText(status: TargetStatus): string {
+function healthText(status: ConnectionStatus): string {
 	const latency =
 		typeof status.health.latencyMs === "number" && Number.isFinite(status.health.latencyMs)
 			? ` ${Math.round(status.health.latencyMs)}ms`
@@ -302,7 +302,7 @@ function healthText(status: TargetStatus): string {
 	return `${status.health.status}${latency}`;
 }
 
-function statusPriority(status: TargetStatus): number {
+function statusPriority(status: ConnectionStatus): number {
 	if (status.available && status.health.status === "healthy") return 0;
 	if (status.available && status.health.status !== "down") return 1;
 	return 2;

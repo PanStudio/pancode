@@ -106,7 +106,7 @@ async function openSemanticRoute(options: SemanticAppOptions) {
 	});
 	let authToken: string | undefined;
 	if (!options.offline && (target.auth?.apiKeyRef || target.auth?.apiKeyEnvVar || target.auth?.oauthProfile)) {
-		const auth = await openAuthStorage().resolveForTarget(resolveAuthTarget(target, runtime));
+		const auth = await openAuthStorage().resolveForConnection(resolveAuthTarget(target, runtime));
 		if (!auth.available || !auth.apiKey)
 			throw new Error(`Semantic connection authentication unavailable: ${auth.detail ?? target.id}`);
 		authToken = auth.apiKey;

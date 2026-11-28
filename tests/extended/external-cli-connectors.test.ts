@@ -185,7 +185,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		for (const runtime of [codexCliRuntime, opencodeCliRuntime, piCliRuntime]) {
 			const target = { id: runtime.id, runtime: runtime.id, defaultModel: runtime.knownModels?.[0] };
 			const providers = {
-				getTarget: (id: string) => (id === target.id ? target : null),
+				getConnection: (id: string) => (id === target.id ? target : null),
 				getRuntime: (id: string) => (id === runtime.id ? runtime : null),
 				getDetectedReasoning: () => null,
 				list: () => [],

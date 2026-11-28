@@ -11,9 +11,10 @@ import { type EffectivePricing, resolveEffectivePricing } from "../providers/cat
 import {
 	type CapabilityFlags,
 	type ConnectionDescriptor,
+	type ConnectionStatus,
 	canonicalizeWireModelId,
 	firstRuntimeResolutionError,
-	isTargetEligibleRuntime,
+	isConnectionEligibleRuntime,
 	type ProvidersContract,
 	probeCapabilitiesForModel,
 	type ResolvedRuntimeTarget,
@@ -22,7 +23,6 @@ import {
 	resolveModelCapabilities,
 	resolveRuntimeTarget,
 	runtimeResolutionWarnings,
-	type TargetStatus,
 	type ThinkingLevel,
 } from "../providers/index.js";
 import { runtimeNotRegistered } from "../providers/runtime-not-registered.js";
@@ -103,7 +103,7 @@ interface RouteSelection {
 
 interface BestAvailableWorker {
 	workerTarget: WorkerConnectionConfig;
-	status: TargetStatus;
+	status: ConnectionStatus;
 	order: number;
 	healthRank: number;
 }
@@ -114,7 +114,7 @@ function capabilityInfoForConnection(providers: ProvidersContract, targetId: str
 
 function capabilityInfoForStatusModel(
 	providers: ProvidersContract,
-	status: TargetStatus,
+	status: ConnectionStatus,
 	wireModelId: string | null | undefined,
 ): CapabilityFlags | null {
 	const modelId = wireModelId ?? status.target.defaultModel ?? null;
@@ -133,7 +133,7 @@ export function capabilityInfoForModel(
 }
 
 function runtimeIdForConnection(providers: ProvidersContract, targetId: string): string | null {
-	return providers.getTarget(targetId)?.runtime ?? null;
+	return providers.getConnection(targetId)?.runtime ?? null;
 }
 
 function supportsRequiredCapabilities(
@@ -210,7 +210,7 @@ export function explicitToolCapability(
 	providers: Pick<ProvidersContract, "knowledgeBase">,
 	target: ConnectionDescriptor,
 	wireModelId: string,
-	status: TargetStatus | undefined,
+	status: ConnectionStatus | undefined,
 ): boolean | null {
 	const operator = typeof target.capabilities?.tools === "boolean" ? target.capabilities.tools : undefined;
 	const live = status ? probeCapabilitiesForModel(status, wireModelId)?.tools : undefined;
@@ -272,10 +272,10 @@ function pickCapabilityMatchedWorker(
 	return null;
 }
 
-export function connectionUsabilityProblem(status: TargetStatus | null | undefined): string | null {
+export function connectionUsabilityProblem(status: ConnectionStatus | null | undefined): string | null {
 	if (!status) return null;
 	if (!status.runtime) return runtimeNotRegistered(status.target.runtime);
-	if (!isTargetEligibleRuntime(status.runtime))
+	if (!isConnectionEligibleRuntime(status.runtime))
 		return `runtime '${status.runtime.id}' is not a fleet-dispatch connection`;
 	if (!status.available) return status.reason.trim() || "unavailable";
 	if (status.health.status === "down") {
@@ -284,7 +284,7 @@ export function connectionUsabilityProblem(status: TargetStatus | null | undefin
 	return null;
 }
 
-function healthRankForBestAvailable(status: TargetStatus): number {
+function healthRankForBestAvailable(status: ConnectionStatus): number {
 	if (status.health.status === "healthy") return 0;
 	if (status.health.status === "unknown") return 1;
 	return 2;
@@ -357,7 +357,7 @@ function resolveSelectedDispatchConnection(
 	targetId: string,
 	routeWarning?: string,
 ): ConnectionResolutionAttempt {
-	const target = providers.getTarget(targetId);
+	const target = providers.getConnection(targetId);
 	if (!target) {
 		return {
 			ok: false,
@@ -373,7 +373,7 @@ function resolveSelectedDispatchConnection(
 			message: `dispatch: ${runtimeNotRegistered(target.runtime)}`,
 		};
 	}
-	if (!isTargetEligibleRuntime(runtime)) {
+	if (!isConnectionEligibleRuntime(runtime)) {
 		return {
 			ok: false,
 			reason: `runtime '${runtime.id}' is not a fleet-dispatch connection`,

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Api, Model } from "../../engine/types.js";
 import { getCatalogModelForRuntime } from "./catalog.js";
-import type { ProvidersContract, TargetStatus } from "./contract.js";
+import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
 import { inferLocalModelFamily, isHarmonyModelId } from "./model-family.js";
 import {
@@ -729,7 +729,7 @@ export function resolveModelRuntimeCapabilities(
 }
 
 function resolveModelRuntimeCapabilitiesForStatus(
-	status: Pick<TargetStatus, "target" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelId">,
+	status: Pick<ConnectionStatus, "target" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelId">,
 	wireModelId: string | null | undefined,
 	knowledgeBase: KnowledgeBase | null,
 	options?: { detectedReasoning?: boolean | null; configuredThinkingLevel?: ThinkingLevel },
@@ -889,7 +889,7 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 	});
 }
 
-export function resolveTargetRuntimeCapabilities(
+export function resolveConnectionRuntimeCapabilities(
 	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	wireModelId: string,

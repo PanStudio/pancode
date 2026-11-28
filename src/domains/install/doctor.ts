@@ -1216,7 +1216,7 @@ async function doctorProbeContext(
 		const auth = openAuthStorage();
 		const authTarget = resolveAuthTarget(target, runtime);
 		// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-		if (auth.statusForTarget(authTarget, { includeFallback: false }).refused) {
+		if (auth.statusForConnection(authTarget, { includeFallback: false }).refused) {
 			ctx.credentialsPresent = new Set();
 			ctx.credentialRefused = true;
 			return ctx;
@@ -1227,13 +1227,13 @@ async function doctorProbeContext(
 		// would refresh it and persist the new token. Let the passive probe
 		// report missing auth instead, with the expiry explained in its row.
 		if (
-			auth.statusForTarget(authTarget, { includeFallback: false }).source === "stored-oauth" &&
+			auth.statusForConnection(authTarget, { includeFallback: false }).source === "stored-oauth" &&
 			stored?.type === "oauth"
 		) {
 			if (stored.expires > Date.now()) ctx.authToken = stored.access;
 			return ctx;
 		}
-		const resolution = await auth.resolveForTarget(authTarget, {
+		const resolution = await auth.resolveForConnection(authTarget, {
 			includeFallback: false,
 			signal,
 		});
@@ -1425,7 +1425,7 @@ export async function runDoctorModelChecks(
 						: "no credential required";
 			try {
 				const authTarget = resolveAuthTarget(target, runtime);
-				const status = openAuthStorage().statusForTarget(authTarget, {
+				const status = openAuthStorage().statusForConnection(authTarget, {
 					includeFallback: false,
 				});
 				credentialAvailable = !requiredCredential || status.available;

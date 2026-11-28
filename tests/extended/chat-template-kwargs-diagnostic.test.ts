@@ -104,7 +104,7 @@ describe("template-option advisory presentation", () => {
 			getRuntime: () => lmstudio,
 			list: () => base.list().map((status) => ({ ...status, runtime: lmstudio })),
 		};
-		const target = providers.getTarget("fleet");
+		const target = providers.getConnection("fleet");
 		ok(target);
 		target.url = fixture.url;
 		const settings = structuredClone(DEFAULT_SETTINGS);

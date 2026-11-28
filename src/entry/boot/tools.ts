@@ -322,7 +322,7 @@ export function registerBootTools(input: BootToolsInput) {
 				// The prompt path reports the runtime it actually compiled for.
 				const settingsTarget = getCurrentSettings().chat.connection;
 				const runtimeId =
-					lastMemoryPromptRuntimeId ?? (settingsTarget ? providers.getTarget(settingsTarget)?.runtime : undefined);
+					lastMemoryPromptRuntimeId ?? (settingsTarget ? providers.getConnection(settingsTarget)?.runtime : undefined);
 				return {
 					// The session's workspace, which a GUI or resumed session need not share with the process.
 					activeRepository: canonicalMemoryRepositoryIdentity(memoryWorkspaceRoot()),

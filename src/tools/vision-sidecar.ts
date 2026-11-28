@@ -263,7 +263,7 @@ export function createVisionSidecar(input: {
 		label: () => {
 			const selected = profile();
 			if (!selected?.connection) return null;
-			return selected.model ?? input.providers.getTarget(selected.connection)?.defaultModel ?? selected.connection;
+			return selected.model ?? input.providers.getConnection(selected.connection)?.defaultModel ?? selected.connection;
 		},
 		async analyze(images, question, signal) {
 			const selected = profile();
@@ -273,7 +273,7 @@ export function createVisionSidecar(input: {
 			const status = input.providers.list().find((entry) => entry.target.id === selected.connection);
 			if (status && status.health.lastCheckAt === null) {
 				try {
-					await input.providers.probeTarget(selected.connection, {
+					await input.providers.probeConnection(selected.connection, {
 						reasoning: false,
 						tools: false,
 						...(signal ? { signal } : {}),
@@ -301,7 +301,7 @@ export function createVisionSidecar(input: {
 			if (!route.capabilityDecisions.vision) throw new Error("vision connection does not advertise image input");
 			if (!route.target.url) throw new Error("vision connection has no URL");
 			const credential = targetRequiresAuth(route.target, route.runtime)
-				? await input.providers.auth.resolveForTarget(route.target, route.runtime, signal ? { signal } : undefined)
+				? await input.providers.auth.resolveForConnection(route.target, route.runtime, signal ? { signal } : undefined)
 				: null;
 			if (credential?.refused)
 				throw new Error(credential.detail ?? `credential refused for connection '${route.targetId}'`);

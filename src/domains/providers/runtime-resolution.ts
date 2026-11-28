@@ -7,8 +7,8 @@ import { targetRequiresAuth } from "./auth/index.js";
 import { ignoredCapabilityRaises } from "./capabilities.js";
 import type { EffectivePricing } from "./catalog.js";
 import { getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
-import type { ProvidersContract, TargetStatus } from "./contract.js";
-import { isOrchestratorEligibleRuntime, isTargetEligibleRuntime } from "./eligibility.js";
+import type { ConnectionStatus, ProvidersContract } from "./contract.js";
+import { isConnectionEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
 import {
 	applyModelCapabilityPatch,
 	probeCapabilitiesForModel,
@@ -19,8 +19,8 @@ import {
 	type ReasoningClass,
 	type ResolvedModelRuntimeCapabilities,
 	reasoningClassForMechanism,
+	resolveConnectionRuntimeCapabilities,
 	resolveModelRuntimeCapabilities,
-	resolveTargetRuntimeCapabilities,
 } from "./model-runtime-capabilities.js";
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
@@ -210,7 +210,7 @@ function statusFor(
 	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	_wireModelId: string,
-): TargetStatus {
+): ConnectionStatus {
 	const existing = providers.list().find((entry) => entry.target.id === target.id);
 	if (existing) return existing;
 	const capabilities: CapabilityFlags = { ...runtime.defaultCapabilities, ...(target.capabilities ?? {}) };
@@ -235,11 +235,11 @@ function requiredCapabilitySupported(capabilities: CapabilityFlags, name: string
 function streamingDecision(runtime: RuntimeDescriptor): boolean {
 	// HTTP/native runtimes stream through pi-ai/pi-agent-core. The sanctioned
 	// Claude Code worker runtimes stream through their SDK/CLI worker runners.
-	return isTargetEligibleRuntime(runtime);
+	return isConnectionEligibleRuntime(runtime);
 }
 
 function runtimeSupportsUse(runtime: RuntimeDescriptor, use: RuntimeResolutionUse): boolean {
-	if (use === "dispatch") return isTargetEligibleRuntime(runtime);
+	if (use === "dispatch") return isConnectionEligibleRuntime(runtime);
 	return isOrchestratorEligibleRuntime(runtime);
 }
 
@@ -366,7 +366,7 @@ interface ModelCapabilitiesResolution {
 	reasoningAuthoritative: boolean;
 }
 
-function probeReasoningApplies(status: TargetStatus, wireModelId: string): boolean {
+function probeReasoningApplies(status: ConnectionStatus, wireModelId: string): boolean {
 	return probeCapabilitiesForModel(status, wireModelId)?.reasoning !== undefined;
 }
 
@@ -379,7 +379,7 @@ function probeReasoningApplies(status: TargetStatus, wireModelId: string): boole
  */
 function unknownModelDiagnostic(
 	target: ConnectionDescriptor,
-	status: TargetStatus,
+	status: ConnectionStatus,
 	wireModelId: string,
 ): RuntimeResolutionDiagnostic | null {
 	const configured = (target.wireModels ?? []).map((id) => id.trim()).filter((id) => id.length > 0);
@@ -411,7 +411,7 @@ function unknownModelDiagnostic(
 
 function modelCapabilitiesFor(
 	providers: ProvidersContract,
-	status: TargetStatus,
+	status: ConnectionStatus,
 	wireModelId: string,
 ): ModelCapabilitiesResolution {
 	const detectedReasoning = providers.getDetectedReasoning(status.target.id, wireModelId);
@@ -434,7 +434,7 @@ export function resolveRuntimeTarget(
 		};
 	}
 
-	const target = providers.getTarget(targetId);
+	const target = providers.getConnection(targetId);
 	if (!target) {
 		return {
 			ok: false,
@@ -452,7 +452,7 @@ export function resolveRuntimeTarget(
 		};
 	}
 
-	if (!isTargetEligibleRuntime(runtime)) {
+	if (!isConnectionEligibleRuntime(runtime)) {
 		return {
 			ok: false,
 			diagnostics: [
@@ -541,7 +541,7 @@ export function resolveRuntimeTarget(
 		);
 	}
 
-	const modelRuntime = resolveTargetRuntimeCapabilities(
+	const modelRuntime = resolveConnectionRuntimeCapabilities(
 		target,
 		runtime,
 		wireModelId,
@@ -638,7 +638,7 @@ function promptCachingFor(target: ConnectionDescriptor, runtime: RuntimeDescript
 }
 
 /** The live tool-call probe's answer for this exact model, when one ran and was not skipped. */
-function toolsVerificationFor(status: TargetStatus, wireModelId: string): ToolsVerification | null {
+function toolsVerificationFor(status: ConnectionStatus, wireModelId: string): ToolsVerification | null {
 	const probe = status.toolProbe;
 	if (!probe || probe.modelId !== wireModelId || probe.status === "skipped") return null;
 	const out: ToolsVerification = { source: "probe", status: probe.status, checkedAt: probe.checkedAt };

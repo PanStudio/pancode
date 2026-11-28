@@ -32,9 +32,9 @@ export async function resolveToken(
 	signal: AbortSignal,
 ): Promise<string | undefined> {
 	if (host.auth === undefined) return undefined;
-	let resolution: Awaited<ReturnType<NonNullable<EngineAuth>["resolveForTarget"]>>;
+	let resolution: Awaited<ReturnType<NonNullable<EngineAuth>["resolveForConnection"]>>;
 	try {
-		resolution = await host.auth.resolveForTarget(target, runtime, { signal });
+		resolution = await host.auth.resolveForConnection(target, runtime, { signal });
 	} catch {
 		// A credential store that cannot answer is the same as no credential; the
 		// request still fails visibly at the server if one was required.

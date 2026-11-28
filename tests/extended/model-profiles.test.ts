@@ -14,7 +14,7 @@ import {
 	MODEL_CATALOG_DIRS_ENV,
 	resolveModelCatalogOverlayRoots,
 } from "../../src/domains/providers/catalog-overlays.js";
-import type { ProvidersContract, TargetStatus } from "../../src/domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../../src/domains/providers/contract.js";
 import {
 	compareConfiguredModelProfiles,
 	loadModelProfiles,
@@ -124,9 +124,9 @@ it("matches exact ids, anchored family prefixes, and runtime-qualified ties with
 
 const NEMOTRON = "dynamo/nvidia-nemotron-3.5-lightning-30b-a3b";
 
-function nemotronProviders(live?: Partial<TargetStatus>): ProvidersContract {
+function nemotronProviders(live?: Partial<ConnectionStatus>): ProvidersContract {
 	const target = { id: "blade", runtime: "litellm", url: "http://blade.invalid:4000", defaultModel: NEMOTRON };
-	const status: TargetStatus = {
+	const status: ConnectionStatus = {
 		target,
 		runtime: litellmRuntime,
 		available: true,
@@ -140,7 +140,7 @@ function nemotronProviders(live?: Partial<TargetStatus>): ProvidersContract {
 		...live,
 	};
 	return {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => litellmRuntime,
 		getDetectedReasoning: () => null,
 		list: () => (live ? [status] : []),
@@ -364,7 +364,7 @@ it("doctor names the loaded model-catalog.d overlays and warns on each file it s
 
 it("an unprofiled route keeps tools on until a report or a profile says otherwise", () => {
 	const model = "acme/unprofiled-9b";
-	const tools = (live?: Partial<TargetStatus>) => {
+	const tools = (live?: Partial<ConnectionStatus>) => {
 		const resolved = resolveRuntimeTarget(nemotronProviders({ discoveredModels: [model], ...live }), {
 			targetId: "blade",
 			wireModelId: model,
@@ -384,7 +384,7 @@ it("dispatch applies the live tool report before the runtime default, and a lowe
 			target: { id: "t", runtime: "llamacpp", defaultModel: "m" },
 			probeModelCapabilities: tools === undefined ? {} : { m: { tools } },
 			probeModelId: "m",
-		}) as unknown as TargetStatus;
+		}) as unknown as ConnectionStatus;
 	const runtime = { defaultCapabilities: { tools: true }, apiFamily: "openai-completions" } as never;
 	const capability = (live: boolean | undefined, operator?: boolean) => {
 		const target = {

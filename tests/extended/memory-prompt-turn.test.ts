@@ -200,7 +200,7 @@ test("real submit distinguishes rejected preflight, admitted turn, synthetic con
 		synthesizeModel: () => structuredClone(model),
 	};
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		list: () => [

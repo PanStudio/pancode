@@ -43,10 +43,10 @@ async function probeCodexRoute(backend: { url: string }) {
 	const target = { id: "codex", runtime: "openai-codex", url: backend.url, defaultModel: "gpt-6-sol" };
 	settings.connections = [target];
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }));
-	bundle.contract.auth.setRuntimeOverrideForTarget(target, codexRuntime, token);
+	bundle.contract.auth.setRuntimeOverrideForConnection(target, codexRuntime, token);
 	await bundle.extension.start();
 	try {
-		const status = await bundle.contract.probeTarget("codex");
+		const status = await bundle.contract.probeConnection("codex");
 		const resolved = resolveRuntimeTarget(bundle.contract, {
 			targetId: "codex",
 			wireModelId: "gpt-6-sol",

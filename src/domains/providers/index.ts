@@ -22,8 +22,8 @@ export {
 } from "./cache-deployment.js";
 export { AGENT_ROLE_TOOLS_REQUIRED_REASON, mergeCapabilities, supportsAgentRoleTools } from "./capabilities.js";
 export { resolveEffectivePricing } from "./catalog.js";
-export type { ProvidersContract, TargetHealth, TargetHealthStatus, TargetStatus } from "./contract.js";
-export { isOrchestratorEligibleRuntime, isTargetEligibleRuntime } from "./eligibility.js";
+export type { ConnectionHealth, ConnectionHealthStatus, ConnectionStatus, ProvidersContract } from "./contract.js";
+export { isConnectionEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
 export {
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,
@@ -97,7 +97,7 @@ export { isCopilotTransientFailure } from "./runtimes/copilot/transient-failure.
 export { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "./side-call-auth.js";
 export {
 	buildProviderSupportEntry,
-	configuredTargetsForRuntime,
+	configuredConnectionsForRuntime,
 	describeRuntimeModels,
 	listKnownModelsForRuntime,
 	listProviderSupportEntries,

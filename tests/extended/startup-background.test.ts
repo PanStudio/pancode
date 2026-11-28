@@ -3,7 +3,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { ProvidersContract, TargetStatus } from "../../src/domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../../src/domains/providers/contract.js";
 import { registerForegroundStream } from "../../src/domains/providers/endpoint-capacity.js";
 import { prepareWorkerTargets } from "../../src/interactive/startup-background.js";
 
@@ -19,20 +19,20 @@ function fixture(startup = false) {
 		available: true,
 		health: { lastCheckAt: null },
 		runtime: { tier: "local-native", kind: "http", synthesizeModel: () => ({ id: "model" }) },
-	} as unknown as TargetStatus;
+	} as unknown as ConnectionStatus;
 	let busy = false;
 	const probes: string[] = [];
 	let warms = 0;
 	const controller = new AbortController();
 	const providers = {
 		list: () => [status],
-		getTarget: (id: string) => (id === "worker" ? target : { id: "main", url: "http://127.0.0.1:9875/v1" }),
-		probeTarget: async (id: string, options: { reasoning: boolean; tools: boolean }) => {
+		getConnection: (id: string) => (id === "worker" ? target : { id: "main", url: "http://127.0.0.1:9875/v1" }),
+		probeConnection: async (id: string, options: { reasoning: boolean; tools: boolean }) => {
 			deepStrictEqual([options.reasoning, options.tools], [false, false]);
 			probes.push(id);
 			return status;
 		},
-		auth: { resolveForTarget: async () => ({ apiKey: "local" }) },
+		auth: { resolveForConnection: async () => ({ apiKey: "local" }) },
 	} as unknown as ProvidersContract;
 	const input: Parameters<typeof prepareWorkerTargets>[0] = {
 		settings,
