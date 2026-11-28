@@ -167,7 +167,7 @@ export interface DispatchRequest extends JobSpec {
 	/** Resolver-authored active decision for this approved recovery attempt. */
 	routeAttemptDecision?: ApprovedAssignmentRoute["decision"];
 	/** The agent ledger concurrent peers coordinate on; absent, the ledger tool is stripped from the run. */
-	ledger?: { id: string; sequence: number };
+	ledger?: { id: string };
 	/**
 	 * Absolute root-assignment deadline, preserved through retries. Every dispatched run gets one from its wall clock
 	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), lowered by an explicit deadline or the call's timeout_ms.

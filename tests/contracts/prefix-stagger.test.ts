@@ -13,7 +13,9 @@ import {
 	startAfterPrefixHold,
 	waitForPrefixLeader,
 } from "../../src/domains/dispatch/prefix-stagger.js";
+import type { WorkerLedgerLink } from "../../src/domains/dispatch/worker-channel/ledger-pager.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
+import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
@@ -232,13 +234,27 @@ test("a held follower receives the board posts made during its hold once its wor
 		spawnWorker: () => {
 			const next = { ...fakeWorker(), sent: [] as unknown[] };
 			spawned.push(next);
+			// A pager stand-in: each wake pulls everything past its cursor, as the real one does under credit.
+			let source: LedgerPageSource | null = null;
+			let cursor = 0;
+			const link: WorkerLedgerLink = {
+				attach: (bound) => {
+					source ??= bound;
+				},
+				wake: () => {
+					if (source === null) return true;
+					const page = source(cursor);
+					cursor = page.head;
+					if (page.entries.length > 0) next.sent.push(page.entries);
+					return true;
+				},
+				ack: () => undefined,
+			};
 			return {
 				...next.worker,
 				pid: 5_000 + spawned.length,
-				send: (value: unknown) => {
-					next.sent.push(value);
-					return true;
-				},
+				send: () => true,
+				ledger: () => link,
 			};
 		},
 	});
@@ -251,14 +267,14 @@ test("a held follower receives the board posts made during its hold once its wor
 			executionRole: "explorer" as const,
 			task: "Inspect the fixture.",
 			requestOrigin: "internal" as const,
-			ledger: { id: ledgerId, sequence: 0 },
+			ledger: { id: ledgerId },
 		};
 		const batch = await bundle.contract.dispatchBatch([request, request]);
 		// The board rides after the prompt the members share, so the second member holds behind the first.
 		strictEqual(spawned.length, 1, "the follower is held behind its leader");
 		const posted = await appendAgentLedgerEntry(
 			ledgerId,
-			{ runId: "other-run", assignmentId: "other-run", agentId: "coder", nodeId: "local" },
+			{ runId: "other-run", agentId: "coder", nodeId: "local" },
 			{ kind: "message", to: "all", text: "posted during the hold" },
 		);
 		ok(posted.ok);

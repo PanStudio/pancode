@@ -379,7 +379,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		wireModelId: input.target.wireModelId,
 		thinkingLevel: input.target.thinkingLevel,
 		envelope: input.envelope,
-		...(input.req.ledger !== undefined ? { ledger: input.req.ledger } : {}),
+		...(input.req.ledger !== undefined ? { ledger: { id: input.req.ledger.id, view: "all" } } : {}),
 		budget: input.budget,
 		limits,
 		middlewareSnapshot: input.middlewareSnapshot,

@@ -95,8 +95,7 @@ export async function runDetached(
 	// process, so the batch record carries the id.
 	const ledgerId = requests.length >= 2 ? newGateGroupId("ledger") : null;
 	if (ledgerId !== null) await openAgentLedger(ledgerId);
-	const ledgered =
-		ledgerId === null ? requests : requests.map((request) => ({ ...request, ledger: { id: ledgerId, sequence: 0 } }));
+	const ledgered = ledgerId === null ? requests : requests.map((request) => ({ ...request, ledger: { id: ledgerId } }));
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
 		handle,

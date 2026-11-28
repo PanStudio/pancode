@@ -208,7 +208,7 @@ export async function runBatch(
 	// no worker spawns into a dispatch whose board it cannot reach.
 	const ledgerId = newGateGroupId("ledger");
 	await openAgentLedger(ledgerId);
-	const ledgered = requests.map((request) => ({ ...request, ledger: { id: ledgerId, sequence: 0 } }));
+	const ledgered = requests.map((request) => ({ ...request, ledger: { id: ledgerId } }));
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
 		handle,
@@ -295,7 +295,7 @@ export async function runWriterLimitedBatch(
 	const activeIds = new Set<string>();
 	const completed = new Map<DispatchRequest, CompletedRun>();
 	const start = async (request: DispatchRequest): Promise<CompletedRun> => {
-		const ledgered = { ...request, ledger: { id: ledgerId, sequence: 0 } };
+		const ledgered = { ...request, ledger: { id: ledgerId } };
 		const handle = await deps.dispatch.dispatch(ledgered);
 		activeIds.add(handle.runId);
 		const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
