@@ -10,6 +10,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	closeCollective,
 	foldLedger,
+	hostLedger,
 	ledgerDir,
 	openPeerCollective,
 	readLedgerSource,
@@ -20,17 +21,25 @@ import {
 	renderAgentLedger,
 	renderAgentLedgerSection,
 } from "../../src/domains/dispatch/agent-ledger.js";
-import { endAttemptSeat, joinAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
+import {
+	endAttemptSeat,
+	followSeat,
+	joinAttemptSeat,
+	proposeFromSeat,
+	seatAttempt,
+} from "../../src/domains/dispatch/attempt-ledger.js";
 import { endRecoveredAttempts } from "../../src/domains/dispatch/ledger-recovery.js";
 import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
 import { finishRunResult, settleFinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry, settleOrphanedRunJournal } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import type { LedgerDeliverySelect } from "../../src/domains/dispatch/worker-channel/ledger-pager.js";
 import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { pruneSessionLedgers } from "../../src/domains/session/ledger-retention.js";
 import { seedForkCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
+import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { closeWhenSettled } from "../../src/tools/dispatch-ledger.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
@@ -217,6 +226,119 @@ test("projection survives run-row resume and renders an empty board and worker s
 		const hiddenEnd = foldLedger(readLedgerSource("board-restricted").entries).collectives[0]?.attempts[0]?.end;
 		assert.equal(hiddenEnd?.outcome, report.outcome);
 		assert.equal(hiddenEnd?.preview, undefined);
+	} finally {
+		env.restore();
+	}
+});
+
+test("a joined seat is handed the messages addressed to it after its join, once each, and none without peer data", async () => {
+	const env = await isolatePancodeEnv("pancode-ledger-peer-data-");
+	try {
+		const peers = await openPeerCollective({
+			ledger: "peer-data",
+			origin: "test",
+			tasks: [
+				{ title: "a", brief: "a" },
+				{ title: "b", brief: "b" },
+			],
+		});
+		const seats = await Promise.all(
+			peers.tasks.map((task) => seatAttempt({ id: "peer-data", collective: peers.collective, task })),
+		);
+		const [a, b] = seats;
+		assert.ok(a && b);
+		const ledger = await hostLedger("peer-data");
+		const message = (to: string, text: string) => ({
+			collective: peers.collective,
+			to: [to],
+			body: { kind: "message" as const, text },
+		});
+		assert.ok(ledger.propose({ principal: "main" }, message(a.member, "before the join")).ok);
+		const capabilities = {
+			hostFacts: true,
+			readBoard: true,
+			propose: true,
+			peerData: true,
+			directive: true,
+			abort: true,
+		};
+		for (const [seat, run] of [
+			[a, "run-a"],
+			[b, "run-b"],
+		] as const) {
+			joinAttemptSeat(seat, {
+				agent: "scout",
+				role: "explorer",
+				run,
+				node: "local",
+				route: { target: "t", model: "m" },
+				capabilities,
+			});
+		}
+		assert.ok("id" in proposeFromSeat(b, message(a.member, "after the join"), undefined, env.dir));
+		assert.ok(ledger.propose({ principal: "main" }, message(b.member, "for the other seat")).ok);
+		let source: LedgerPageSource | undefined;
+		let select: LedgerDeliverySelect | undefined;
+		const stop = followSeat(
+			a,
+			{
+				attach: (bound, deliver) => {
+					source = bound;
+					select = deliver;
+				},
+				wake: () => true,
+			},
+			() => true,
+			true,
+		);
+		assert.ok(source && select);
+		const page = source(0);
+		assert.deepEqual(
+			select(page.entries).map((delivery) => [delivery.from, delivery.text]),
+			[[b.member, "after the join"]],
+		);
+		assert.deepEqual(select(page.entries), []);
+		stop();
+		followSeat(
+			b,
+			{ attach: (_bound, deliver) => assert.equal(deliver, undefined), wake: () => true },
+			() => true,
+			false,
+		)();
+	} finally {
+		env.restore();
+	}
+});
+
+test("a retried attempt keeps its task's seat once the earlier attempt ended, and a concurrent one takes a new seat", async () => {
+	const env = await isolatePancodeEnv("pancode-ledger-retry-seat-");
+	try {
+		const peers = await openPeerCollective({ ledger: "retry", origin: "test", tasks: [{ title: "a", brief: "a" }] });
+		const ref = { id: "retry", collective: peers.collective, task: peers.tasks[0] ?? "" };
+		const first = await seatAttempt(ref);
+		assert.ok(first);
+		const live = await seatAttempt(ref);
+		assert.notEqual(live?.member, first.member);
+		const capabilities = {
+			hostFacts: false,
+			readBoard: false,
+			propose: false,
+			peerData: false,
+			directive: false,
+			abort: false,
+		};
+		joinAttemptSeat(first, {
+			agent: "coder",
+			role: "builder",
+			run: "run-1",
+			node: "local",
+			route: { target: "t", model: "m" },
+			capabilities,
+		});
+		endAttemptSeat(first, { ...projection().receipt, outcome: "failed" }, false);
+		const retry = await seatAttempt(ref);
+		assert.equal(retry?.member, first.member);
+		assert.notEqual(retry?.attempt, first.attempt);
 	} finally {
 		env.restore();
 	}

@@ -190,7 +190,10 @@ function boardOutput(port: AgentLedgerPort, kinds: ReadonlyArray<string>, since:
 	const board = port.read();
 	if (board === null) return null;
 	const visible = filterEntries(board.entries, kinds, since);
-	return `${renderLedgerBoard(visible, { maxChars: LEDGER_BOARD_MAX_CHARS })}\n\nboard as of sequence ${board.watermark} (${board.open ? "open" : "closed"}; delivered snapshot)`;
+	return `${renderLedgerBoard(visible, {
+		maxChars: LEDGER_BOARD_MAX_CHARS,
+		roster: { self: board.self, entries: board.entries },
+	})}\n\nboard as of sequence ${board.watermark} (${board.open ? "open" : "closed"}; delivered snapshot)`;
 }
 
 export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
