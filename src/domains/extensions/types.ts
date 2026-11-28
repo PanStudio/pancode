@@ -246,7 +246,7 @@ export interface ExtensionState {
  * resolved to when they did. A call whose route resolves anywhere else is refused until they assign again.
  */
 export interface ExtensionModelAssignment {
-	target: string;
+	connection: string;
 	model: string;
 	endpoint: string;
 	/** A budget the operator lowered below the declared one. */
