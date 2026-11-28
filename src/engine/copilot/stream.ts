@@ -19,18 +19,16 @@
  * the conversation is disposed (divergence, abort, PanCode session end) or when the process stops the runtime.
  */
 
-import { randomUUID } from "node:crypto";
 import type {
 	Api,
 	AssistantMessageEventStream,
 	Model,
 	SimpleStreamOptions,
 	StreamOptions,
-	Tool,
 	TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
-import type { Tool as CopilotTool, SessionConfig, ToolResultObject } from "@github/copilot-sdk";
+import type { ToolResultObject } from "@github/copilot-sdk";
 import { sha256Hex } from "../../core/hash.js";
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { claimWireEffort, stampWireEffort } from "../../core/telemetry/call-effort.js";
@@ -38,28 +36,26 @@ import type { CopilotSessionOrigin } from "../../core/telemetry/session-vocabula
 import type { EngineRegisteredApiProvider } from "../api-registry.js";
 import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
-import {
-	COPILOT_CLIENT_NAME,
-	copilotAccount,
-	copilotClient,
-	holdCopilotClient,
-	listCopilotModels,
-	onCopilotRuntimeGone,
-} from "./client.js";
-import { copilotAccountScope } from "./quota.js";
+import { holdCopilotClient, onCopilotRuntimeGone } from "./client.js";
 import {
 	type CopilotConversationRecord,
 	copilotConversationResumeAllowed,
 	copilotSessionRecordsExist,
-	createCopilotSessionFs,
 	readCopilotConversationRecord,
 	removeCopilotConversationRecord,
-	removeCopilotSessionRecords,
 	removeCopilotSessionRecordsSync,
 	sweepCopilotConversationRecords,
 	writeCopilotConversationRecord,
 } from "./session-fs.js";
-import { acquireBoundaries, type ContextTier, Conversation, readMetrics, stepShare } from "./stream/conversation.js";
+import { type ContextTier, type Conversation, readMetrics, stepShare } from "./stream/conversation.js";
+import {
+	CopilotOpenCanceled,
+	declareTools,
+	openConversation,
+	type openConversationHeld,
+	pinnedSystemBlocks,
+	type ReasoningEffort,
+} from "./stream/open.js";
 import { Step } from "./stream/step.js";
 import {
 	blobAttachments,
@@ -74,8 +70,6 @@ import {
 	toolResultObject,
 	toolsSignature,
 } from "./stream/transcript.js";
-
-type ReasoningEffort = NonNullable<SessionConfig["reasoningEffort"]>;
 
 /** The tier a copilot-sdk target opted into (`contextTier: long_context`), stamped on its synthesized model. */
 function copilotContextTierFor(model: Model<Api>): ContextTier {
@@ -302,199 +296,8 @@ function reasoningEffortFor(model: Model<Api>, options: SimpleStreamOptions | un
 	}
 }
 
-function declareTools(conversationRef: () => Conversation | null, tools: ReadonlyArray<Tool>): CopilotTool[] {
-	return tools.map((tool) => ({
-		name: tool.name,
-		description: tool.description,
-		parameters: JSON.parse(JSON.stringify(tool.parameters ?? { type: "object", properties: {} })) as Record<
-			string,
-			unknown
-		>,
-		// Every name may shadow a Copilot built-in; all built-ins are excluded, so PanCode's tool is the only one.
-		overridesBuiltInTool: true,
-		// PanCode's loop runs this call under PanCode's permission policy before the result comes back.
-		skipPermission: true,
-		defer: "never" as const,
-		handler: (_args: unknown, invocation: { toolCallId: string; signal?: AbortSignal }) => {
-			const conversation = conversationRef();
-			if (!conversation) return Promise.reject(new Error("PanCode's Copilot conversation is not available"));
-			return conversation.park(invocation.toolCallId, invocation.signal);
-		},
-	}));
-}
-
-class CopilotOpenCanceled extends Error {
-	constructor() {
-		super("Opening the Copilot session was canceled");
-		this.name = "CopilotOpenCanceled";
-	}
-}
-
-/**
- * Open a conversation under a runtime hold. Cancellation does not wait for the SDK: on abort the hold is released
- * at once and the caller sees CopilotOpenCanceled, even when createSession never answers. A session that
- * arrives after the cancel is disposed (dispose is idempotent) and never used; a creation that later fails
- * needs nothing.
- */
-function openConversation(
-	input: Parameters<typeof openConversationHeld>[0],
-	signal: AbortSignal | undefined,
-): Promise<Conversation> {
-	const release = holdCopilotClient();
-	const opening = openConversationHeld(input);
-	return new Promise<Conversation>((resolve, reject) => {
-		let settled = false;
-		const onAbort = () => {
-			if (settled) return;
-			settled = true;
-			release();
-			reject(new CopilotOpenCanceled());
-			void opening.then(
-				(late) => late.dispose("The Copilot step was cancelled before its session was used."),
-				() => {
-					// A creation that fails after the cancel left nothing to clean up.
-				},
-			);
-		};
-		if (signal?.aborted) {
-			onAbort();
-			return;
-		}
-		signal?.addEventListener("abort", onAbort, { once: true });
-		opening.then(
-			(conversation) => {
-				if (settled) return;
-				settled = true;
-				signal?.removeEventListener("abort", onAbort);
-				release();
-				resolve(conversation);
-			},
-			(error: unknown) => {
-				if (settled) return;
-				settled = true;
-				signal?.removeEventListener("abort", onAbort);
-				release();
-				reject(error);
-			},
-		);
-	});
-}
-
-async function openConversationHeld(input: {
-	key: string;
-	model: Model<Api>;
-	systemPrompt: string;
-	/** The prompt cut at its pinned boundary, when a main call named one that still leads the prompt. */
-	systemBlocks?: ReadonlyArray<SystemBlock>;
-	tools: ReadonlyArray<Tool>;
-	reasoningEffort: string | undefined;
-	contextTier: ContextTier;
-	/** An earlier process's conversation to continue instead of creating one. */
-	resume?: CopilotConversationRecord;
-}): Promise<Conversation> {
-	// The signed-in account is the authorization; a missing login fails here with `copilot login` named.
-	const account = await copilotAccount();
-	const client = await copilotClient();
-	let conversation: Conversation | null = null;
-	const sessionId = input.resume?.sessionId ?? randomUUID();
-	// One configuration for both: a resumed session gets the same sessionFs, system message, tools and refusal of
-	// built-ins as a created one, with the current model, effort and tier.
-	const config = {
-		createSessionFsProvider: () => createCopilotSessionFs(sessionId),
-		model: input.model.id,
-		clientName: COPILOT_CLIENT_NAME,
-		streaming: true,
-		// Replace, not append: PanCode's compiled prompt carries its identity, safety rules and tool contract, and
-		// Copilot's default sections describe built-in tools that are excluded here.
-		systemMessage: {
-			mode: "replace" as const,
-			content: input.systemPrompt,
-			...(input.systemBlocks !== undefined ? { contentBlocks: input.systemBlocks } : {}),
-		},
-		tools: declareTools(() => conversation, input.tools),
-		availableTools: ["custom:*"],
-		infiniteSessions: { enabled: false },
-		// PanCode's registry already capped every result and offloaded the rest to a real path the model can read.
-		// The runtime's own spill (at 50 KB, under PanCode's 64 KB cap) names a sessionFs path that exists nowhere.
-		largeOutput: { enabled: false },
-		enableSessionStore: false,
-		enableSkills: false,
-		enableConfigDiscovery: false,
-		workingDirectory: process.cwd(),
-		...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort as ReasoningEffort } : {}),
-		// Opt-in only: a target without `contextTier: long_context` sends nothing and keeps the runtime default.
-		...(input.contextTier === "long_context" ? { contextTier: input.contextTier } : {}),
-		// No Copilot built-in runs, so any permission request is outside PanCode's surface and is refused.
-		onPermissionRequest: () => ({
-			kind: "reject" as const,
-			feedback: "PanCode governs every tool call; Copilot built-in tools are disabled in this session.",
-		}),
-	};
-	const session = await (input.resume
-		? client.resumeSession(sessionId, config)
-		: client.createSession({ sessionId, ...config })
-	).catch(async (error: unknown) => {
-		await removeCopilotSessionRecords(sessionId).catch(() => {});
-		throw await withListedModels(error, input.model.id);
-	});
-	const opened = new Conversation({
-		key: input.key,
-		session,
-		client,
-		systemHash: hash(input.systemPrompt),
-		toolsHash: toolsSignature(input.tools),
-		model: input.model.id,
-		reasoningEffort: input.reasoningEffort,
-		contextTier: input.contextTier,
-		accountScope: copilotAccountScope(account),
-	});
-	conversation = opened;
-	if (input.resume) {
-		opened.synced = [...input.resume.synced];
-		for (const id of input.resume.policies) opened.policiesSent.add(id);
-	}
-	await acquireBoundaries(opened);
-	return opened;
-}
-
 interface Plan {
 	conversation: Conversation | null;
-}
-
-/** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 1.0.26 rpc.d.ts). */
-interface SystemBlock {
-	content: string;
-	isStatic?: boolean;
-	cacheBreakpoint?: boolean;
-}
-
-/**
- * The install-wide pinned layer as a static block with a cache breakpoint after it, and the session layer (handbook,
- * workspace) as a dynamic block, so a fresh session in another repository can read the same head from cache (row 335).
- * The blocks concatenate to the prompt. None when the boundary is absent, empty, the whole prompt, or its hash no
- * longer matches the prompt's head.
- */
-function pinnedSystemBlocks(
-	systemPrompt: string,
-	prefix: PinnedPromptPrefix | undefined,
-): ReadonlyArray<SystemBlock> | undefined {
-	if (prefix === undefined || !Number.isSafeInteger(prefix.chars) || prefix.chars <= 0) return undefined;
-	if (systemPrompt.length <= prefix.chars) return undefined;
-	const pinned = systemPrompt.slice(0, prefix.chars);
-	if (sha256Hex(pinned) !== prefix.hash) return undefined;
-	return [{ content: pinned, isStatic: true, cacheBreakpoint: true }, { content: systemPrompt.slice(prefix.chars) }];
-}
-
-/** A model the runtime does not serve fails with the account's listed models named, so the fix is one copy away. */
-async function withListedModels(error: unknown, modelId: string): Promise<unknown> {
-	const message = error instanceof Error ? error.message : String(error);
-	if (!message.includes(`Model "${modelId}" is not available`)) return error;
-	const ids = await listCopilotModels().then(
-		(rows) => rows.map((row) => row.id),
-		() => [],
-	);
-	if (ids.length === 0) return error;
-	return new Error(`${message} GitHub Copilot lists these models for this account: ${ids.join(", ")}.`);
 }
 
 /**
