@@ -115,14 +115,14 @@ function recordCandidateBoardSettlement(
 	board: ContestBoard | null,
 	worktrees: ReadonlyArray<CandidateWorktree>,
 	candidateRuns: ReadonlyArray<CompletedRun>,
-	attempts: ReadonlyMap<number, string>,
 ): void {
 	if (board === null) return;
 	for (let index = 0; index < worktrees.length; index += 1) {
 		const worktree = worktrees[index];
 		const run = candidateRuns[index];
 		if (worktree === undefined || run === undefined) continue;
-		const attempt = attempts.get(worktree.index) ?? board.assignCandidate(worktree.index);
+		if (board.hasMemberRun(worktree.index, run.receipt.runId)) continue;
+		const attempt = board.assignCandidate(worktree.index);
 		if (attempt === null) continue;
 		board.joinCandidate(worktree.index, attempt, {
 			run: run.receipt.runId,
@@ -365,7 +365,6 @@ export async function runCompete(
 		brief: base.task,
 		plan: base.plan?.hash,
 	});
-	const candidateAttempts = new Map<number, string>();
 	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
 	let ownership: CompeteGroupOwnership | null = null;
 	const worktrees: CandidateWorktree[] = [];
@@ -515,6 +514,17 @@ export async function runCompete(
 								...(worktree.provenance ? { worktree: worktree.provenance } : {}),
 							},
 							competeStance: competeStanceFor(group, worktree.index),
+							...(board !== null
+								? {
+										ledger: {
+											id: board.ledgerId,
+											collective: board.collective,
+											task: board.task,
+											member: board.seatForSlot(worktree.index),
+											slot: worktree.index,
+										},
+									}
+								: {}),
 						},
 						dispatchRoleFacts(deps),
 					),
@@ -523,10 +533,6 @@ export async function runCompete(
 				const checks = pinned.resolvedVerification ?? [];
 				return checks.length > 0 ? { ...pinned, ...candidateVerification(root, worktree, checks) } : pinned;
 			});
-			for (const worktree of worktrees) {
-				const attempt = board?.assignCandidate(worktree.index);
-				if (attempt) candidateAttempts.set(worktree.index, attempt);
-			}
 			const admissionResults = await Promise.allSettled(
 				worktrees.map((worktree, position) =>
 					admitOwnedRun(candidateRequests[position] as DispatchRequest, `candidate ${worktree.index}`),
@@ -549,7 +555,7 @@ export async function runCompete(
 			});
 			const candidateRuns = await settledCompletedRuns(candidateOwned, "candidate settlement");
 			runs.push(...candidateRuns);
-			recordCandidateBoardSettlement(board, worktrees, candidateRuns, candidateAttempts);
+			recordCandidateBoardSettlement(board, worktrees, candidateRuns);
 			const observedIsolation = contestIsolationOf(candidateRuns.map((run) => ({ sandbox: run.receipt.safety?.sandbox })));
 			effectiveIsolation = deps.getSandboxIsolation
 				? configuredIsolation === "enforced" && observedIsolation === "enforced"

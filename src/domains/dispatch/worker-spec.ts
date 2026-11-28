@@ -382,7 +382,15 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		thinkingLevel: input.target.thinkingLevel,
 		envelope: input.envelope,
 		...(input.req.ledger !== undefined && input.ledgerMember !== undefined
-			? { ledger: { ...input.req.ledger, member: input.ledgerMember, view: "all" as const } }
+			? {
+					ledger: {
+						id: input.req.ledger.id,
+						collective: input.req.ledger.collective,
+						task: input.req.ledger.task,
+						member: input.ledgerMember,
+						view: "all" as const,
+					},
+				}
 			: {}),
 		budget: input.budget,
 		limits,
