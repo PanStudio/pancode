@@ -793,17 +793,7 @@ const FUNCTION_LINE_CEILING = 500;
  * repeated in one file takes `[2]`, `[3]` in source order.
  */
 const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
-	["src/domains/dispatch/fleet-run.ts#runFleetHoldingWorkspace", 1023],
-	["src/domains/mcp/http-transport.ts#createMcpHttpTransport", 642],
-	["src/domains/mux/contract.ts#createMuxRuntime", 734],
-	["src/domains/mux/socket-client.ts#createMuxClient", 553],
-	["src/domains/safety/policy-engine.ts#createSafetyPolicyEngine", 1709],
-	["src/domains/scheduling/job-controller.ts#createJobController", 979],
-	["src/domains/workspace-snapshots/store.ts#createWorkspaceSnapshots", 628],
 	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
-	["src/entry/orchestrator.ts#bootOrchestrator", 953],
-	["src/interactive/panes-runtime.ts#createPanesRuntime", 582],
-	["src/tools/dispatch-admission.ts#createDispatchAdmissionController", 868],
 	["src/tools/gateway/index.ts#createGatewayTool", 857],
 	["src/tools/gateway/mcp-capabilities.ts#createMcpCapabilitySource", 1673],
 ]);

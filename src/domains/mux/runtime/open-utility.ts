@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { planUtilityPlacement } from "../dock-controller.js";
+import { paneRecord } from "../pane-registry.js";
+import { muxSupportsMethod } from "../protocol.js";
+import type { MuxClient } from "../socket-client.js";
+import type { MuxPaneRef } from "../types.js";
+import { win32PaneLaunch } from "../workspace/platform-win32.js";
+import {
+	failureFrom,
+	METADATA_SOURCE,
+	type MuxOpenUtilityPaneRequest,
+	type MuxRuntimeContext,
+	OWNER_TOKEN_KEY,
+	OWNER_TOKEN_VALUE,
+	reporter,
+	TOKEN_VALUE_MAX,
+} from "./context.js";
+
+/**
+ * Single-quoting that reads the same under POSIX shells and fish: `'` and `\`
+ * are escaped outside the quotes, since fish treats `\` as an escape inside them.
+ */
+function shellQuote(argv: ReadonlyArray<string>): string {
+	return argv.map((arg) => `'${arg.replace(/['\\]/gu, (char) => `'\\${char}'`)}'`).join(" ");
+}
+
+/** The pane variable carrying `textArg`; it must not end in PATH, which fish splits on colons. */
+const PANE_TEXT_ARG = "PANCODE_PANE_ARG";
+
+/**
+ * Text typed into a pane shell goes through its line editor first, which acts
+ * on control characters (Ctrl+U erases the line, a newline submits it) before
+ * any quoting applies.
+ */
+function refuseControlBytes(values: ReadonlyArray<string>): void {
+	for (const value of values) {
+		if ([...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)) {
+			throw new Error(`pane argument contains a control character: ${JSON.stringify(value)}`);
+		}
+	}
+}
+
+function token(value: string | undefined | null): string | null {
+	if (typeof value !== "string" || value.length === 0) return null;
+	return value.length > TOKEN_VALUE_MAX ? value.slice(0, TOKEN_VALUE_MAX) : value;
+}
+
+/** A dock request's optional share and row floor, passed on only when set. */
+function dockSizing(dock: NonNullable<MuxOpenUtilityPaneRequest["dock"]>): { share?: number; minCells?: number } {
+	return {
+		...(dock.share === undefined ? {} : { share: dock.share }),
+		...(dock.minCells === undefined ? {} : { minCells: dock.minCells }),
+	};
+}
+
+async function tagOwner(
+	live: MuxClient,
+	paneId: string,
+	tokens: Readonly<Record<string, string | null>>,
+	title?: string,
+): Promise<void> {
+	await live.paneReportMetadata({
+		paneId,
+		source: METADATA_SOURCE,
+		...(title === undefined ? {} : { title }),
+		tokens: {
+			[OWNER_TOKEN_KEY]: OWNER_TOKEN_VALUE,
+			...tokens,
+		},
+	});
+}
+
+export async function openUtilityPaneImpl(
+	ctx: MuxRuntimeContext,
+	request: MuxOpenUtilityPaneRequest,
+): Promise<MuxPaneRef | null> {
+	const { detection, log, now, registry, anchorPaneId, docks, failedUtilityPanes, attempt } = ctx;
+	const report = reporter(request.onFailure);
+	// Idempotence for docks: a slot that already has a pane answers with it.
+	const dockSlot = request.dock?.slot;
+	if (dockSlot && docks) {
+		const existing = docks.stateFor(dockSlot);
+		const held = existing ? registry.byPaneId(existing.paneId) : null;
+		if (held) return held.ref;
+	}
+	return await attempt(
+		"openUtilityPane",
+		async (live) => {
+			for (const paneId of failedUtilityPanes) {
+				await live.paneClose(paneId);
+				failedUtilityPanes.delete(paneId);
+			}
+			// herdr's pane shell on Windows is PowerShell, which has no `exec`;
+			// the command rides in the new pane's environment instead.
+			const win32Launch =
+				process.platform === "win32"
+					? win32PaneLaunch(
+							request.textArg === undefined ? request.argv : [...request.argv, request.textArg],
+							request.stdoutPath,
+						)
+					: null;
+			if (!win32Launch) refuseControlBytes([...request.argv, ...(request.stdoutPath ? [request.stdoutPath] : [])]);
+			const textEnv = !win32Launch && request.textArg !== undefined ? { [PANE_TEXT_ARG]: request.textArg } : null;
+			const env = win32Launch
+				? { ...request.env, ...win32Launch.env }
+				: textEnv
+					? { ...request.env, ...textEnv }
+					: request.env;
+			let ref: MuxPaneRef;
+			if (request.dock && docks) {
+				const placed = await docks.open(request.dock.slot, {
+					onRefused: (message) => report({ source: "local", message }),
+					...dockSizing(request.dock),
+					...(request.dock.hidden ? { hidden: true } : {}),
+					cwd: request.cwd,
+					...(env ? { env } : {}),
+				});
+				// A refusal (anchor too small) is an answer, not a failure.
+				if (placed === null) return null;
+				ref = placed;
+			} else {
+				const anchor = anchorPaneId ?? (await live.paneCurrent()).paneId;
+				let split: { direction: "right" | "down"; targetPaneId: string } = {
+					direction: request.direction ?? "right",
+					targetPaneId: anchor,
+				};
+				if (split.direction === "right") {
+					// The 60-column floor sits beside the dock's own anchor-size refusal: decided from live geometry,
+					// before any split reaches the wire. No anchor rect means no width to judge, so the split goes ahead.
+					const geometry = await live.paneLayout(anchor);
+					const anchorRect = geometry.panes.find((pane) => pane.paneId === anchor)?.rect;
+					if (anchorRect) {
+						const placed = planUtilityPlacement(
+							{ paneId: anchor, width: anchorRect.width },
+							docks?.columnPaneId(geometry) ?? null,
+							request.label,
+						);
+						if ("refused" in placed) {
+							log("info", `mux ${request.label} pane refused: ${placed.refused}`);
+							report({ source: "local", message: placed.refused });
+							try {
+								request.onRefused?.(placed.refused);
+							} catch {
+								// The refusal is the answer; a throwing listener does not turn it into a failure.
+							}
+							return null;
+						}
+						split = placed;
+					}
+				}
+				const pane = await live.paneSplit({
+					direction: split.direction,
+					targetPaneId: split.targetPaneId,
+					cwd: request.cwd,
+					focus: false,
+					...(env ? { env } : {}),
+				});
+				ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+			}
+			const purpose = request.purpose ?? "utility";
+			registry.record(
+				paneRecord(ref, {
+					purpose,
+					label: request.label,
+					openedAt: now(),
+					...(request.dockKey === undefined ? {} : { dockKey: request.dockKey }),
+				}),
+			);
+			try {
+				const title = request.title;
+				const titleSupported = title !== undefined && muxSupportsMethod(detection.server, "pane.rename");
+				if (titleSupported) {
+					try {
+						await live.paneRename(ref.paneId, title);
+					} catch {
+						// Presentation is optional. A server that advertises the floor but
+						// lacks or refuses rename must not strand an otherwise healthy pane.
+					}
+				}
+				// The `role` token is what adoptPane finds again after a restart.
+				await tagOwner(
+					live,
+					ref.paneId,
+					{
+						role: token(purpose),
+						...(request.dockKey === undefined ? {} : { dock_key: token(request.dockKey) }),
+						// The pid lets a later session tell a parked orphan from a live session's dock.
+						...(request.dock ? { dock: token(request.dock.slot), pid: token(String(process.pid)) } : {}),
+					},
+					titleSupported ? title : undefined,
+				);
+				if (win32Launch) {
+					// PowerShell submits a line on carriage return; a line feed only
+					// opens a continuation prompt.
+					await live.paneSendText(ref.paneId, `${win32Launch.line}\r`);
+				} else if (request.argv.length > 0) {
+					// herdr has no argv parameter on pane.split, so the command goes in
+					// through the pane's shell. `exec` replaces the shell so the pane
+					// exits with the program and emits pane.exited for reconciliation.
+					// The leading space keeps the line out of the operator's shell history
+					// under fish, and under bash and zsh with ignorespace.
+					const redirect = request.stdoutPath ? ` > ${shellQuote([request.stdoutPath])}` : "";
+					// `"$VAR"` expands to one word, unparsed, in POSIX shells and fish alike.
+					const text = textEnv ? ` "$${PANE_TEXT_ARG}"` : "";
+					await live.paneSendText(ref.paneId, ` exec ${shellQuote(request.argv)}${text}${redirect}\n`);
+				}
+				return ref;
+			} catch (error) {
+				try {
+					await live.paneClose(ref.paneId);
+				} catch (cleanupError) {
+					// Retry rollback on the next open or shutdown, never publish a failed pane as ready.
+					failedUtilityPanes.add(ref.paneId);
+					log("debug", `mux utility rollback failed: ${String(cleanupError)}`);
+				}
+				registry.forget(ref.paneId);
+				docks?.notePaneGone(ref.paneId);
+				throw error;
+			}
+		},
+		null,
+		(error) => report(failureFrom(error)),
+	);
+}

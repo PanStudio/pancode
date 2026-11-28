@@ -1,0 +1,527 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { relative, resolve } from "node:path";
+import { relativePathEscapes } from "../../core/path-containment.js";
+import { isRecord } from "../../core/type-guards.js";
+import { selectWorkerContext } from "../../domains/context/worker/select.js";
+import type { DispatchRequest } from "../../domains/dispatch/contract.js";
+import {
+	type AgentRoleFactsResolver,
+	councilJudgeAgentId,
+	gateDeciderAgentId,
+	reviewerGateSeat,
+	withRunRole,
+} from "../../domains/dispatch/execution-role.js";
+import {
+	COUNCIL_JUDGE_PROMPT,
+	COUNCIL_MIN_MEMBERS,
+	councilBallotContract,
+	councilSeatDownReason,
+	councilTooFewLiveSeats,
+	JUDGE_GATE_PROMPT,
+	renderCouncilVoteMemberTask,
+} from "../../domains/dispatch/gate-role-prompts.js";
+import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js";
+import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requirements.js";
+import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
+import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
+import type { ResolvedPlanTask } from "../dispatch-admission.js";
+import { councilVoterPersona, type dispatchRequestsFromArgs, stringArg, timeoutMsArg } from "../dispatch-arguments.js";
+import {
+	admitDependencyPlan,
+	type DependencyPlanAdmission,
+	dependencyTaskRefs,
+	sealDependencyPlan,
+} from "../dispatch-dependency-plan.js";
+import { normalizeDispatchAdmission } from "../dispatch-normalize.js";
+import {
+	dispatchPlanTopology,
+	type ResolvedDispatchPlanArtifact,
+	withCompeteCandidateRoute,
+	withResolvedDispatchPlan,
+} from "../dispatch-plan.js";
+import { admitPlaybookCall } from "../dispatch-playbook.js";
+import { unknownDispatchFieldRefusal } from "../dispatch-schema.js";
+import {
+	loadVerifiedScoutSource,
+	prepareScoutContinuation,
+	scoutContinuationRefFromArgs,
+} from "../dispatch-scout-admission.js";
+import type { DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
+import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
+import {
+	admitLandCall,
+	announceOverlappingWriteRoots,
+	COMPETE_NO_REVIEW_MESSAGE,
+	COMPETE_SINGLE_TASK_MESSAGE,
+	competeSettingsFromArgs,
+	councilSettingsFromArgs,
+	REVIEW_SINGLE_TASK_MESSAGE,
+	reviewSettingsFromArgs,
+} from "./settings.js";
+
+/**
+ * What admission of a call's stripped arguments reads from its controller. The wave notice is a live view: reserving a
+ * plan sets it, and the snapshot taken after that reservation carries it.
+ */
+export interface StrippedArgumentScope {
+	readonly deps: DispatchToolDeps;
+	readonly dependencyPlans: DependencyPlanAdmission;
+	readonly roleFacts: AgentRoleFactsResolver;
+	parseRequests(args: Record<string, unknown>): ReturnType<typeof dispatchRequestsFromArgs>;
+	shapeRejection(args: Record<string, unknown>, message: string): Record<string, unknown>;
+	trustExecution: DependencyPlanAdmission["trustExecution"];
+	markPrepared: DependencyPlanAdmission["markPrepared"];
+	preparationFailure: DependencyPlanAdmission["fail"];
+	resolvedCostCeiling: DependencyPlanAdmission["costCeilingUsd"];
+	dispatchExecutionSnapshot: DependencyPlanAdmission["dispatchExecutionSnapshot"];
+	resolveTask: DependencyPlanAdmission["resolveTask"];
+	markReservedPlan: DependencyPlanAdmission["markReservedPlan"];
+	readonly reservedWaveNotice: string | null;
+}
+
+export function prepareStrippedArguments(
+	scope: StrippedArgumentScope,
+	args: Record<string, unknown>,
+): Record<string, unknown> {
+	const {
+		deps,
+		dependencyPlans,
+		roleFacts,
+		parseRequests,
+		shapeRejection,
+		trustExecution,
+		markPrepared,
+		preparationFailure,
+		resolvedCostCeiling,
+		dispatchExecutionSnapshot,
+		resolveTask,
+		markReservedPlan,
+	} = scope;
+	const unknownField = unknownDispatchFieldRefusal(args, deps.getSchemaComposition?.());
+	if (unknownField !== null) return shapeRejection(args, unknownField);
+	if (args.list === true) return trustExecution(markPrepared(args), { kind: "list" });
+	if (args.land !== undefined) return admitLandCall(dependencyPlans, args);
+	const playbook = admitPlaybookCall(dependencyPlans, args);
+	if (playbook !== null) return playbook;
+	const continuation = scoutContinuationRefFromArgs(args);
+	if (!continuation.ok) return preparationFailure(args, continuation.message);
+	if (continuation.ref !== null) {
+		try {
+			const source = loadVerifiedScoutSource({
+				ref: continuation.ref,
+				dispatch: deps.dispatch,
+				agentSpecs: deps.getAgentSpecs(),
+			});
+			const prepared = prepareScoutContinuation({
+				source,
+				authorization: deps.getAutonomy?.() === "yolo" ? "yolo-policy" : "operator-plan-approval",
+				planAgentSelection: deps.dispatch.planAgentSelection,
+				costCeilingUsd: resolvedCostCeiling(),
+			});
+			return sealDependencyPlan(dependencyPlans, args, prepared);
+		} catch (error) {
+			return preparationFailure(args, error);
+		}
+	}
+	if (args.apply_winner !== undefined) {
+		if (!isRecord(args.apply_winner)) {
+			return shapeRejection(args, "dispatch: apply_winner must be an options object");
+		}
+		const branch = stringArg(args.apply_winner, "branch");
+		const match = branch
+			? /^(?:pancode|pancode)\/compete\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([1-9]\d*)$/.exec(branch)
+			: null;
+		if (branch === undefined) return shapeRejection(args, "dispatch: apply_winner.branch is required");
+		if (match === null) {
+			return shapeRejection(args, "dispatch: apply_winner.branch must be a pancode/compete/<group>/<n> branch");
+		}
+		try {
+			const cwd = resolve(stringArg(args.apply_winner, "cwd") ?? process.cwd());
+			return trustExecution(
+				markPrepared(
+					withResolvedDispatchPlan(args, {
+						version: 3,
+						topology: "compete",
+						source: null,
+						maxWorkers: null,
+						onFailure: null,
+						tasks: [],
+						costCeilingUsd: resolvedCostCeiling(),
+						deadlineMs: null,
+						confirmation: { branch, group: match[1] ?? "", index: Number.parseInt(match[2] ?? "", 10), cwd },
+					}),
+				),
+				{ kind: "apply-winner", branch, cwd },
+			);
+		} catch (error) {
+			return preparationFailure(args, error);
+		}
+	}
+	const parsed = parseRequests(args);
+	if (!parsed.ok) return shapeRejection(args, parsed.message);
+	try {
+		const inheriting = parsed.requests.filter((request) => request.context && request.context.mode !== "isolated");
+		if (inheriting.length > 0) {
+			const source = deps.captureWorkerContext?.();
+			if (!source) throw new Error("worker context: no active parent conversation is available");
+			for (const request of inheriting) {
+				const policy = request.context;
+				if (!policy || policy.mode === "isolated") continue;
+				request.contextSeed = selectWorkerContext(
+					source,
+					policy,
+					request.intent ? [...request.intent.readRoots, ...request.intent.relevantPaths, ...request.intent.writeRoots] : [],
+				);
+			}
+		}
+	} catch (error) {
+		return preparationFailure(args, error);
+	}
+	const dependency = dependencyTaskRefs(args);
+	if (!dependency.ok) return shapeRejection(args, dependency.message);
+	if (dependency.refs !== null) return admitDependencyPlan(dependencyPlans, args, parsed, dependency.refs);
+	if (
+		args.mode !== undefined &&
+		!["parallel", "sequential", "pipeline", "compete", "council"].includes(String(args.mode))
+	) {
+		return shapeRejection(
+			args,
+			`dispatch: mode must be parallel, sequential, pipeline, compete, or council; got '${String(args.mode)}'`,
+		);
+	}
+	const mode: DispatchMode =
+		args.mode === "sequential"
+			? "sequential"
+			: args.mode === "pipeline"
+				? "pipeline"
+				: args.mode === "compete"
+					? "compete"
+					: args.mode === "council"
+						? "council"
+						: "parallel";
+	if (args.writers !== undefined && args.writers !== 1) {
+		return shapeRejection(args, "dispatch: writers must be 1 when present");
+	}
+	if (args.writers === 1 && mode !== "parallel") {
+		return shapeRejection(args, "dispatch: writers is supported only for parallel dispatch");
+	}
+	// A detached batch launches every task at once and never reads writers,
+	// so accepting both would silently drop the serialization asked for.
+	if (args.writers === 1 && args.detach === true) {
+		return shapeRejection(
+			args,
+			"dispatch: writers: 1 cannot combine with detach: true; a detached batch starts every task at once. Dispatch serialized writers attached, or detach writers that use worktree: true or disjoint intent.write_roots.",
+		);
+	}
+	const notices = normalizeDispatchAdmission({
+		args,
+		requests: parsed.requests,
+		positions: parsed.positions,
+		mode,
+		specs: deps.getAgentSpecs(),
+	});
+	if (mode === "parallel" && args.writers !== 1) {
+		const specs = deps.getAgentSpecs();
+		const conflict = writerSetConflict(parsed.requests, specs);
+		if (conflict !== null && !confineGrantOnlyWriters(parsed.requests, specs)) return shapeRejection(args, conflict);
+		announceOverlappingWriteRoots(deps, args, parsed.requests, parsed.positions);
+	}
+	const parentCheckout = gitCheckoutRoot(process.cwd());
+	for (const request of parsed.requests) {
+		if (request.worktree !== true) continue;
+		if (mode === "compete") return shapeRejection(args, "worktree_compete_incompatible");
+		if (parentCheckout === null) return shapeRejection(args, "worktree_non_git_checkout");
+		if (gitHeadIsUnborn(parentCheckout)) return shapeRejection(args, WORKTREE_UNBORN_HEAD_MESSAGE);
+		const spec = deps.getAgentSpecs().find((candidate) => candidate.id === request.agentId);
+		if (spec?.capabilityClass === "read-only") return shapeRejection(args, "worktree_read_only_agent");
+		if (request.cwd !== undefined) {
+			const requested = resolve(request.cwd);
+			const rel = relative(parentCheckout, requested);
+			if (relativePathEscapes(rel)) {
+				return shapeRejection(args, "worktree_cwd_outside_checkout");
+			}
+		}
+	}
+	const reviewResult = reviewSettingsFromArgs(args);
+	if (!reviewResult.ok) return shapeRejection(args, reviewResult.message);
+	if (reviewResult.review !== undefined) {
+		if (mode === "compete") return shapeRejection(args, COMPETE_NO_REVIEW_MESSAGE);
+		if (mode !== "parallel") return shapeRejection(args, `dispatch: review does not combine with mode=${mode}`);
+		if (parsed.requests.length !== 1 || parsed.requests[0] === undefined) {
+			return shapeRejection(args, REVIEW_SINGLE_TASK_MESSAGE);
+		}
+	}
+	if (mode === "compete" && (parsed.requests.length !== 1 || parsed.requests[0] === undefined)) {
+		return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
+	}
+	const competeResult = mode === "compete" ? competeSettingsFromArgs(args) : undefined;
+	if (competeResult !== undefined && !competeResult.ok) return shapeRejection(args, competeResult.message);
+	const councilResult = mode === "council" ? councilSettingsFromArgs(args, deps) : undefined;
+	if (councilResult !== undefined && !councilResult.ok) return shapeRejection(args, councilResult.message);
+	if (mode === "council") {
+		if (parsed.requests.length !== 1 || parsed.requests[0] === undefined) {
+			return shapeRejection(args, "dispatch: council requires exactly one task");
+		}
+		if (reviewResult.review !== undefined) return shapeRejection(args, "dispatch: council cannot combine with review");
+		if ((parsed.requests[0].resolvedVerification?.length ?? 0) > 0) {
+			return shapeRejection(args, "council_verification_unsupported");
+		}
+	}
+	// A detach the runner cannot honour is refused here, with the runner's own words, so normalize notices
+	// describing rewrites of a request that never runs are dropped with it (CLI-P34).
+	if (args.detach === true) {
+		if (mode !== "parallel") return shapeRejection(args, `dispatch: detach only supports parallel mode; got '${mode}'`);
+		if (reviewResult.review !== undefined) {
+			return shapeRejection(args, "dispatch: detach cannot combine with a review gate; run gated dispatch attached");
+		}
+	}
+	const snapshotFields = {
+		requests: parsed.requests,
+		positions: parsed.positions,
+		...(parsed.rejectedTasks.length > 0 ? { rejectedTasks: parsed.rejectedTasks } : {}),
+		...(notices.length > 0 ? { notices } : {}),
+		mode,
+		review: reviewResult.review,
+		compete: competeResult?.ok === true ? competeResult.compete : undefined,
+		council: councilResult?.ok === true ? councilResult.council : undefined,
+	};
+	if (
+		parsed.requests.some((request) => request.externalReadRoot !== undefined) &&
+		(mode !== "parallel" || args.review !== undefined)
+	)
+		return shapeRejection(
+			args,
+			"external_read_mode_unsupported: Outside Scouts require independent parallel tasks without review.",
+		);
+	if (deps.dispatch.preview === undefined) {
+		const marked = markPrepared(args);
+		return trustExecution(marked, dispatchExecutionSnapshot(marked, snapshotFields));
+	}
+	try {
+		const tasks: ResolvedDispatchPlanArtifact["tasks"] = [];
+		if (reviewResult.review !== undefined) {
+			const base = parsed.requests[0];
+			if (base === undefined) return shapeRejection(args, REVIEW_SINGLE_TASK_MESSAGE);
+			const seat = reviewerGateSeat(reviewResult.review.reviewer, deps.getAgentSpecs());
+			for (let cycle = 1; cycle <= reviewResult.review.maxCycles; cycle += 1) {
+				const subject = { runId: `plan-builder-${cycle}`, digest: null };
+				tasks.push(
+					resolveTask(
+						withRunRole({ ...base, gate: { role: "builder", group: "plan-preview", cycle } }, roleFacts),
+						"builder",
+						cycle,
+					),
+				);
+				tasks.push(
+					resolveTask(
+						{
+							agentId: seat.agentId,
+							...(base.budget === undefined ? {} : { budget: base.budget }),
+							...(base.record === undefined ? {} : { record: base.record }),
+							executionRole: "reviewer",
+							task: renderDispatchReviewerTask(base.task, subject.runId, cycle, base.intent),
+							systemPrompt: seat.systemPrompt,
+							readOnly: true,
+							gate: { role: "reviewer", group: "plan-preview", cycle, subjects: [subject] },
+							...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
+							...(reviewResult.review.node !== undefined ? { node: reviewResult.review.node } : {}),
+							...(reviewResult.review.model !== undefined ? { model: reviewResult.review.model } : {}),
+							...(reviewResult.review.target !== undefined ? { target: reviewResult.review.target } : {}),
+						},
+						"reviewer",
+						cycle,
+					),
+				);
+			}
+		} else if (mode === "compete") {
+			const compete = competeResult?.ok === true ? competeResult.compete : undefined;
+			if (compete === undefined) throw new Error("dispatch: compete admission settings are unavailable");
+			const base = parsed.requests[0];
+			if (base === undefined) return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
+			const subjects: Array<{ runId: string; digest: null }> = [];
+			for (let candidate = 1; candidate <= compete.candidates; candidate += 1) {
+				subjects.push({ runId: `plan-candidate-${candidate}`, digest: null });
+				tasks.push(
+					resolveTask(
+						withRunRole(
+							{
+								...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
+								gate: { role: "candidate", group: "plan-preview", cycle: candidate },
+							},
+							roleFacts,
+						),
+						"candidate",
+						candidate,
+					),
+				);
+			}
+			tasks.push(
+				resolveTask(
+					{
+						agentId: gateDeciderAgentId(compete.judge?.agent),
+						...(base.budget === undefined ? {} : { budget: base.budget }),
+						...(base.record === undefined ? {} : { record: base.record }),
+						executionRole: "judge",
+						task: `Plan-time capability check for the ${compete.candidates}-candidate judge.`,
+						systemPrompt: JUDGE_GATE_PROMPT,
+						readOnly: true,
+						gate: { role: "judge", group: "plan-preview", cycle: 1, subjects },
+						...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
+						...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
+						...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
+						...(compete.judge?.target !== undefined ? { target: compete.judge.target } : {}),
+					},
+					"judge",
+					1,
+				),
+			);
+		} else if (mode === "council") {
+			const council = councilResult?.ok === true ? councilResult.council : undefined;
+			const base = parsed.requests[0];
+			if (council === undefined || base === undefined)
+				throw new Error("dispatch: council admission settings are unavailable");
+			const subjects: Array<{ runId: string; digest: null }> = [];
+			// A seat whose target is down in round 1 sits out every round as a failed seat (FL-4).
+			const downSeats: Array<{ label: string; reason: string }> = [];
+			for (let round = 1; round <= council.rounds; round += 1) {
+				for (const [index, member] of council.members.entries()) {
+					if (downSeats.some((seat) => seat.label === member.label)) continue;
+					const memberRequest: DispatchRequest = {
+						...base,
+						...(member.agent !== undefined ? { agentId: member.agent } : {}),
+						executionRole: "seat",
+						readOnly: true,
+						toolProfile: "council-read-only",
+						// A member inherits the caller's declared scope but never its
+						// write authority: the same trees arrive as read roots, so the
+						// declaration stays enforceable against a read-only run instead of
+						// claiming a write scope nothing can grant.
+						...(base.intent === undefined ? {} : { intent: narrowDispatchIntentToReadOnly(base.intent) }),
+						// The runner reuses this composed task from the resolved plan, so
+						// the approval artifact the plan hash binds shows the operator the
+						// exact ballot the member is asked to cast.
+						...(council.synthesis === "vote"
+							? {
+									task: renderCouncilVoteMemberTask(base.task),
+									resultContractOverride: councilBallotContract(base.task),
+									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
+								}
+							: {}),
+						target: member.target,
+						...(member.model ? { model: member.model } : {}),
+						...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
+						gate: { role: "member", group: "plan-preview", cycle: round },
+					};
+					let task: ResolvedPlanTask;
+					try {
+						task = resolveTask(memberRequest, "member", (round - 1) * council.members.length + index + 1);
+					} catch (error) {
+						const reason = round === 1 ? councilSeatDownReason(error) : null;
+						if (reason === null) throw error;
+						downSeats.push({ label: member.label, reason });
+						continue;
+					}
+					if (task.node !== "local" || task.nodeKind !== "local") {
+						return shapeRejection(args, `council_member_remote_node: ${member.label}`);
+					}
+					task.council = {
+						label: member.label,
+						...(member.color ? { color: member.color } : {}),
+						round,
+						rounds: council.rounds,
+						synthesis: council.synthesis,
+					};
+					if (round === council.rounds) subjects.push({ runId: `plan-member-${member.label}`, digest: null });
+					tasks.push(task);
+				}
+				if (round === 1 && council.members.length - downSeats.length < COUNCIL_MIN_MEMBERS) {
+					return shapeRejection(args, councilTooFewLiveSeats(council.members.length, downSeats));
+				}
+			}
+			if (downSeats.length > 0) snapshotFields.council = { ...council, downSeats };
+			if (council.synthesis === "judge") {
+				const judgeRequest: DispatchRequest = {
+					agentId: councilJudgeAgentId(council.judge?.agent, base.agentId),
+					...(base.budget === undefined ? {} : { budget: base.budget }),
+					...(base.record === undefined ? {} : { record: base.record }),
+					executionRole: "judge",
+					task: "Plan-time capability check for council synthesis.",
+					systemPrompt: COUNCIL_JUDGE_PROMPT,
+					readOnly: true,
+					toolProfile: "council-read-only",
+					gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
+					...(council.judge?.node ? { node: council.judge.node } : {}),
+					...(council.judge?.model ? { model: council.judge.model } : {}),
+					...(council.judge?.target ? { target: council.judge.target } : {}),
+				};
+				const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
+				if (judgeTask.node !== "local" || judgeTask.nodeKind !== "local") {
+					return shapeRejection(args, "council_member_remote_node: judge");
+				}
+				judgeTask.council = {
+					label: "synthesis",
+					round: council.rounds,
+					rounds: council.rounds,
+					synthesis: council.synthesis,
+				};
+				tasks.push(judgeTask);
+			}
+		} else {
+			for (const [index, request] of parsed.requests.entries())
+				tasks.push(resolveTask(request, "task", parsed.positions[index] ?? index + 1));
+		}
+		// The preview cannot see the call's timeout_ms, the only timer that stops a whole run (M6).
+		const callTimeoutMs = timeoutMsArg(args);
+		if (callTimeoutMs !== undefined)
+			for (const task of tasks)
+				if (task.limits !== undefined) task.limits = planCardLimitsUnderTimeout(task.limits, callTimeoutMs);
+
+		// Scope has already been resolved on tasks. Rendering the raw call here
+		// would discard its typed intent and run legacy prose inference again.
+		const topology = dispatchPlanTopology(args);
+		const planScale =
+			tasks.length > 1 ||
+			topology === "compete" ||
+			tasks.some((task) => task.node !== "local" || task.failover === "approved");
+		if (!planScale) {
+			const marked = parsed.requests.some((request) => request.intent !== undefined || request.contextSeed !== undefined)
+				? markPrepared(
+						withResolvedDispatchPlan(args, {
+							version: 3,
+							topology,
+							source: null,
+							maxWorkers: null,
+							onFailure: null,
+							tasks,
+							costCeilingUsd: resolvedCostCeiling(),
+							deadlineMs: null,
+						}),
+					)
+				: markPrepared(args);
+			return trustExecution(marked, dispatchExecutionSnapshot(marked, snapshotFields));
+		}
+		const marked = markReservedPlan(args, {
+			version: 3,
+			topology,
+			source: null,
+			maxWorkers: null,
+			onFailure: null,
+			tasks,
+			costCeilingUsd: resolvedCostCeiling(),
+			deadlineMs: null,
+		});
+		const waveNotice = scope.reservedWaveNotice;
+		return trustExecution(
+			marked,
+			dispatchExecutionSnapshot(
+				marked,
+				waveNotice === null
+					? snapshotFields
+					: { ...snapshotFields, notices: [...(snapshotFields.notices ?? []), waveNotice] },
+			),
+		);
+	} catch (error) {
+		return preparationFailure(args, error);
+	}
+}

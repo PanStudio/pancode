@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { telemetryJournalPath, telemetryRunDirectory } from "../../../core/telemetry/paths.js";
+import { pancodeStateDir } from "../../../core/xdg.js";
+import {
+	type ExecutionPlan,
+	type ExecutionPlanAgentStep,
+	type ExecutionPlanStep,
+	executionPlanAncestors,
+	spliceExecutionPlan,
+} from "../execution-plan.js";
+import { requestRunRole } from "../execution-role.js";
+import type { ExecutionLoopDecision, ExecutionLoopDecisionInput, ExecutionStepResult } from "../execution-scheduler.js";
+import { fleetStepEntryDigest } from "../fleet-event-journal.js";
+import { loopGateNotice } from "../fleet-gate.js";
+import { fleetGateCorrelation, type StepRun } from "../fleet-step-run.js";
+import { decideReviewGate, materializePendingGateDecision, stagePendingGateDecision } from "../gate-decisions.js";
+import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../workspace-checkpoint.js";
+import type { FleetRunScope } from "./scope.js";
+
+export async function decideFleetLoop(
+	fleet: FleetRunScope,
+	{ loop, step, attempt, terminalAttempt, result: stepResult }: ExecutionLoopDecisionInput,
+): Promise<ExecutionLoopDecision> {
+	const { receiptsByStep, fleetRootId, replayed, rootTelemetry, notice } = fleet;
+	// The coordinator's review policy: pass ends the loop, a failure with
+	// attempts left earns one repair, and the same failure at the bound is
+	// the terminal answer. `revise` is never a verdict the reviewed model
+	// authors.
+	const decider = receiptsByStep.get(step.id);
+	// The subject is the work under review: the most recent agent run
+	// upstream of this verification. A direct dependency is not enough,
+	// because a loop's declared dependency is another loop's deterministic
+	// check, which produced no receipt at all.
+	const ancestors = executionPlanAncestors(fleet.livePlan, step.id);
+	let subject: StepRun | undefined;
+	for (const [stepId, receipt] of receiptsByStep) {
+		if (ancestors.has(stepId)) subject = receipt;
+	}
+	if (decider === undefined || subject === undefined) {
+		return {
+			resolved: false,
+			findings: null,
+			needsDecision: `loop '${loop.id}' cycle ${attempt} has no sealed reviewer or subject run record`,
+		};
+	}
+	const correlation = fleetGateCorrelation(subject, decider);
+	const decided = decideReviewGate({
+		group: `${fleetRootId}:${loop.id}`,
+		cycle: attempt,
+		terminalCycle: terminalAttempt,
+		subjects: [{ runId: subject.runId, digest: subject.digest }],
+		decider: { runId: decider.runId, digest: decider.digest },
+		correlation,
+		output: stepResult.output,
+		reviewer: decider.inspection,
+	});
+	fleet.independentReviewFresh = decided.verdict === "pass" && correlation.independent;
+	if (!replayed.has(step.id)) {
+		const staged = stagePendingGateDecision(decided.draft, { telemetry: rootTelemetry.context });
+		const { path: decisionPath } = await materializePendingGateDecision(staged);
+		notice(loopGateNotice(loop.id, attempt, decided, decisionPath), "gate");
+	}
+	return { resolved: decided.verdict === "pass", findings: decided.findings, needsDecision: decided.needsDecision };
+}
+
+export async function onFleetStepSettled(
+	fleet: FleetRunScope,
+	step: ExecutionPlanStep,
+	stepResult: ExecutionStepResult,
+): Promise<void> {
+	const {
+		fleetRunRecord,
+		fleetRootId,
+		workspaceRoot,
+		notice,
+		writeManifest,
+		events,
+		rootJournalPath,
+		unrecordedSettles,
+		fileStepAttempt,
+	} = fleet;
+	// A revalidation settles its step again; the cycle's checkpoint stays the
+	// tree the cycle itself was checked on.
+	const revalidation = fleetRunRecord.steps.some((recorded) => recorded.stepId === step.id);
+	if (step.loop?.role === "check" && !revalidation) {
+		const ref = workspaceCheckpointRef("loop", `${fleetRootId}:${step.loop.loopId}:${step.loop.attempt}`);
+		captureWorkspaceCheckpoint(
+			workspaceRoot,
+			ref,
+			`Fleet ${fleetRootId} loop ${step.loop.loopId} cycle ${step.loop.attempt}`,
+		);
+		stepResult.workspaceCheckpoint = ref;
+		notice(`loop ${step.loop.loopId} cycle ${step.loop.attempt} checkpoint=${ref}`, "gate");
+	}
+	const entry = { stepId: step.id, result: stepResult };
+	fleetRunRecord.steps.push(entry);
+	const manifestStepCount = fleetRunRecord.steps.length;
+	const writtenDigest = await writeManifest();
+	// Each settled step checkpoints the manifest just written. Later settles
+	// rewrite the file, so the entry digest and its position are what a
+	// reader can still check against any later version of the record.
+	events.append({
+		type: "step_settled",
+		stepId: step.id,
+		kind: step.kind,
+		succeeded: stepResult.succeeded,
+		integrityValid: stepResult.integrityValid,
+		terminalRunId: stepResult.terminalRunId,
+		runDigest: stepResult.runDigest ?? null,
+		recordPath:
+			step.kind === "code"
+				? rootJournalPath
+				: telemetryJournalPath(telemetryRunDirectory(pancodeStateDir(), stepResult.terminalRunId)),
+		...(stepResult.failureReason !== undefined ? { failureReason: stepResult.failureReason } : {}),
+		stepEntryDigest: fleetStepEntryDigest(entry),
+		manifestStepCount,
+		manifestDigest: writtenDigest,
+	});
+	const pending = unrecordedSettles.get(step.id);
+	if (pending !== undefined) {
+		unrecordedSettles.delete(step.id);
+		const { failureReason: _announced, ...outcome } = pending.outcome;
+		pending.announce({
+			...outcome,
+			succeeded: stepResult.succeeded,
+			...(stepResult.failureReason !== undefined ? { failureReason: stepResult.failureReason } : {}),
+		});
+	}
+	// The scheduler settles both kinds of step here, so this is where a
+	// deterministic step enters the assignment: a code step's `code-*` run
+	// id reads exactly like an agent receipt id, and its evidence sits under
+	// `code-steps/<fleetRootId>/`.
+	await fileStepAttempt(stepResult.terminalRunId);
+}
+
+export function spliceFleetPlan(
+	fleet: FleetRunScope,
+	currentPlan: ExecutionPlan,
+	step: ExecutionPlanAgentStep,
+	stepResult: ExecutionStepResult,
+) {
+	const { agents } = fleet;
+	if (stepResult.delegationPlan === undefined) return null;
+	const tasks = stepResult.delegationPlan.tasks.map((task) => {
+		const spec = agents.getSpec(task.agent);
+		if (spec === null || spec.capabilityClass === "orchestration" || spec.capabilityClass === "internal") {
+			throw new Error(`delegation_plan_agent_unavailable:${task.agent}`);
+		}
+		return {
+			id: task.id,
+			agentId: task.agent,
+			task: task.description,
+			dependencies: task.depends_on,
+			writes: task.writes,
+			...(step.target !== undefined ? { target: step.target } : {}),
+			...(step.profile !== undefined ? { profile: step.profile } : {}),
+			requestedAuthority: spec.capabilityClass,
+			approvedAuthority: spec.capabilityClass,
+			expectedResultContract: spec.resultContract.kind,
+			resultContract: spec.resultContract,
+			// The spliced step runs read-only when it declares no writes (its plan scope), so its role says so.
+			executionRole: requestRunRole({ agentId: task.agent, readOnly: task.writes.length === 0 }, () => spec),
+		};
+	});
+	fleet.livePlan = spliceExecutionPlan(currentPlan, step.id, tasks);
+	return fleet.livePlan;
+}

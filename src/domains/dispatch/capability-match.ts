@@ -107,6 +107,13 @@ export interface CapabilityMismatchInput {
 	 * refused a scout and cost the orchestrator a round).
 	 */
 	intent?: Pick<DispatchIntent, "writeRoots" | "expectedOutputs"> | null;
+	/**
+	 * True when the request itself carries a typed read-only restriction (for
+	 * example a fleet step with `scope: readonly`). Like a no-write `intent`,
+	 * this outranks prose classification on the full prompt without forcing an
+	 * empty `DispatchIntent` that would disable path-scoped rule inference.
+	 */
+	readOnly?: boolean;
 }
 
 /** The job table's recipe for a writing job, else its implement recipe, when installed and able to write. */
@@ -126,7 +133,11 @@ function suggestedSpecialist(job: DispatchJob, specs: ReadonlyArray<AgentSpec>):
  */
 export function assessCapabilityMismatch(input: CapabilityMismatchInput): CapabilityMismatch | null {
 	if (!capabilityClassWritesNothing(input.capabilityClass)) return null;
-	if (input.intent && input.intent.writeRoots.length === 0 && input.intent.expectedOutputs.length === 0) return null;
+	const intentDeclaresWrite =
+		input.intent !== null &&
+		input.intent !== undefined &&
+		(input.intent.writeRoots.length > 0 || input.intent.expectedOutputs.length > 0);
+	if ((input.readOnly === true || input.intent != null) && !intentDeclaresWrite) return null;
 	const features = classifyAgentTask(input.task);
 	if (
 		input.capabilityClass === "verification" &&
