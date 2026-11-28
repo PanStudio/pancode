@@ -682,3 +682,40 @@ test("find anchors relative path patterns at searchPath, strips leading ./, and 
 	assert.ok(winArgs.includes("--full-path"));
 	assert.ok(winArgs.includes("C:/repo/app/src/**/*.ts"), JSON.stringify(winArgs));
 });
+
+test("grep resolves path globs and leading ./ relative to searchPath rather than process.cwd (C249)", {
+	skip: !installedRg,
+}, async () => {
+	assert.ok(installedRg);
+	const target = join(env.dir, "external-grep-root");
+	fs.mkdirSync(join(target, "sub"), { recursive: true });
+	fs.writeFileSync(join(target, "top.ts"), "needle top\n");
+	fs.writeFileSync(join(target, "sub", "hit.ts"), "needle hit\n");
+	fs.writeFileSync(join(target, "sub", "secret.ts"), "needle secret\n");
+
+	for (const useNative of [true, false]) {
+		const rgLink = join(bin, "rg");
+		if (useNative) fs.symlinkSync(installedRg, rgLink);
+		else if (fs.existsSync(rgLink)) fs.unlinkSync(rgLink);
+
+		const allowsObservationPath = (filePath: string) => !filePath.endsWith("secret.ts");
+		const content = ok(
+			await grepTool.run({ path: target, pattern: "needle", glob: "sub/*.ts" }, { allowsObservationPath }),
+		);
+		assert.match(content.output, /sub\/hit\.ts:1: needle hit/);
+		assert.doesNotMatch(content.output, /top\.ts|secret\.ts/);
+		const observed = (content.details as { observedLines?: Record<string, number[]> }).observedLines;
+		assert.deepEqual(observed, { [join(target, "sub", "hit.ts")]: [1] });
+
+		const dotSlash = ok(
+			await grepTool.run({ path: target, pattern: "needle", glob: "./sub/*.ts", mode: "files" }, { allowsObservationPath }),
+		);
+		assert.match(dotSlash.output, /sub\/hit\.ts/);
+		assert.doesNotMatch(dotSlash.output, /top\.ts|secret\.ts/);
+
+		const counted = ok(
+			await grepTool.run({ path: target, pattern: "needle", glob: "sub/*.ts", mode: "count" }, { allowsObservationPath }),
+		);
+		assert.match(counted.output, /sub\/hit\.ts:1/);
+	}
+});
