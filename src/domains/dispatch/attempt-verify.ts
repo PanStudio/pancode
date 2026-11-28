@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { HOST_VERIFICATION_EVENT, type VerificationSlotState } from "../../core/host-verification.js";
+import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { taskWorktreeBaseDiff } from "../../tools/task-worktree.js";
 import { taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
@@ -12,12 +13,7 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import { addedUntrackedPaths, changedCheckoutDiff, snapshotCheckoutSince } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { grade } from "./grading.js";
-import {
-	compareHostVerificationBase,
-	hostVerificationRejection,
-	hostVerificationSandbox,
-	runHostVerification,
-} from "./host-verification.js";
+import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
 import {
 	compromisedCause,
 	mergeGateVerdict,

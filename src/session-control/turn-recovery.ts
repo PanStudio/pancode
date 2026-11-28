@@ -16,15 +16,11 @@ import type { RecoveryFailure, RetryCountdownHandle, RetrySettings } from "../do
 import {
 	classifyRecoveryFailure,
 	createRetryCountdown,
-	failureRetryAfterMs,
-	formatStatedWait,
 	isRateLimitErrorMessage,
 	isRetryableRecoveryFailure,
 	PROVIDER_WAIT_LIMIT,
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	type RetryWaitCause,
-	recoveryRetryDelayMs,
-	retryWaitCause,
 	statedRetryWaitMs,
 } from "../domains/session/retry.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../engine/apis/output-budget.js";
@@ -40,7 +36,6 @@ import type { TerminalAssistantFailure } from "./chat-loop/messages.js";
 import {
 	CONTEXT_OVERFLOW_STOP_NOTICE_KEY,
 	detectOverflowFromState,
-	detectTerminalFailureFromState,
 	isEmptyAbortedAssistantMessage,
 	pruneFailedAssistantFromContext,
 	terminalFailureFromAssistantMessage,
@@ -48,6 +43,8 @@ import {
 import { boundRefusedPrompt, isBoundedReplayCopy, userMessageText } from "./session-replay-messages.js";
 import type { TurnContext } from "./turn-context.js";
 import type { TurnPersistence } from "./turn-persistence.js";
+import type { RecoveryScope } from "./turn-recovery/ladder.js";
+import { createRetryLadder, waitFacts } from "./turn-recovery/ladder.js";
 import type { AgentRuntime, StallAbortReadState, StallAbortState, TurnRecoveryState } from "./turn-state.js";
 
 export type { RetryStatusPhase };
@@ -363,16 +360,15 @@ async function compactAndRetry(
 export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const { state, persistence } = deps;
 	let retryCountdown: RetryCountdownHandle | null = null;
-	/** Every request this chain has sent again, which the rail and the receipt count. */
-	let chainAttempt = 0;
-	/** Those PanCode chose to send on its own backoff, which `maxRetries` limits. A wait the provider stated spends none. */
-	let chainOwnRetries = 0;
-	/** Those the provider's rate limit made PanCode sit out. No limit counts them, so nothing may show them against one. */
-	let chainProviderWaits = 0;
-	let chainWaitedMs = 0;
-	let refreshingAuth = false;
 	let openForecast: RetryForecast | null = null;
-	let inLadderWait = false;
+	const scope: RecoveryScope = {
+		chainAttempt: 0,
+		chainOwnRetries: 0,
+		chainProviderWaits: 0,
+		chainWaitedMs: 0,
+		refreshingAuth: false,
+		inLadderWait: false,
+	};
 
 	const appendRetryStatusSafe = (status: RetryStatusPayload): void => {
 		persistence.appendRetryStatus(status);
@@ -458,17 +454,13 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const mayAttempt = (attempt: number, errorMessage: string | null | undefined, message?: unknown): boolean => {
 		if (statedRetryWaitMs(message, errorMessage) !== null) return true;
 		return waitsOutRateLimitMessage(errorMessage)
-			? chainWaitedMs < RATE_LIMIT_WAIT_BUDGET_MS
+			? scope.chainWaitedMs < RATE_LIMIT_WAIT_BUDGET_MS
 			: attempt <= deps.retrySettings().maxRetries;
 	};
-	const pastWaitBudget = (statedMs: number): boolean => chainWaitedMs + statedMs > RATE_LIMIT_WAIT_BUDGET_MS;
+	const pastWaitBudget = (statedMs: number): boolean => scope.chainWaitedMs + statedMs > RATE_LIMIT_WAIT_BUDGET_MS;
 	/** Whether this failure's retry sits out a provider's wait instead of spending one of `maxRetries`. */
 	const isProviderWait = (message: unknown, errorMessage: string | null | undefined): boolean =>
 		statedRetryWaitMs(message, errorMessage) !== null || waitsOutRateLimitMessage(errorMessage);
-	const waitFacts = (waits: number, onWait: boolean): Pick<RetryForecast, "providerWaits" | "onProviderWait"> => ({
-		...(waits > 0 ? { providerWaits: waits } : {}),
-		...(onWait ? { onProviderWait: true } : {}),
-	});
 	/** The chain's retry limit as a status states it: never below what PanCode has spent of its own. */
 	const retryLimit = (attempt: number, waits: number): number =>
 		Math.max(attempt - waits, deps.retrySettings().maxRetries);
@@ -480,7 +472,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const forecastRetry = (agentRuntime: AgentRuntime, message: AgentMessage): RetryForecast | null => {
 		openForecast = null;
 		const failure = terminalFailureFromAssistantMessage(message);
-		if (!failure || refreshingAuth) return null;
+		if (!failure || scope.refreshingAuth) return null;
 		// A moved request goes out again at once and owes nothing to the retry settings. An operator's cancel still wins.
 		if (state.routeMove != null) {
 			if (deps.turnSignal?.()?.aborted === true || state.activeInterruptReason !== null) return null;
@@ -504,13 +496,13 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		const statedMs = statedRetryWaitMs(message, failure.errorMessage);
 		if (!settings.enabled || (settings.maxRetries <= 0 && statedMs === null) || !retryableFailure(classified, message))
 			return null;
-		if (statedMs !== null && (pastWaitBudget(statedMs) || chainProviderWaits >= PROVIDER_WAIT_LIMIT)) return null;
-		if (!mayAttempt(chainOwnRetries + 1, failure.errorMessage, message)) return null;
+		if (statedMs !== null && (pastWaitBudget(statedMs) || scope.chainProviderWaits >= PROVIDER_WAIT_LIMIT)) return null;
+		if (!mayAttempt(scope.chainOwnRetries + 1, failure.errorMessage, message)) return null;
 		const onWait = isProviderWait(message, failure.errorMessage);
-		const waits = chainProviderWaits + (onWait ? 1 : 0);
+		const waits = scope.chainProviderWaits + (onWait ? 1 : 0);
 		openForecast = {
-			attempt: chainAttempt + 1,
-			maxAttempts: retryLimit(chainAttempt + 1, waits),
+			attempt: scope.chainAttempt + 1,
+			maxAttempts: retryLimit(scope.chainAttempt + 1, waits),
 			...waitFacts(waits, onWait),
 		};
 		return openForecast;
@@ -519,398 +511,28 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const runCompactAndRetry: TurnRecovery["runCompactAndRetry"] = (agentRuntime, text, overflow, images) =>
 		compactAndRetry(deps, agentRuntime, text, overflow, images);
 
-	const runLadder = async (
-		agentRuntime: AgentRuntime,
-		text: string,
-		initialFailure: TerminalAssistantFailure,
-		attemptMessages?: ReadonlyArray<AgentMessage>,
-		classification?: RecoveryFailure,
-	): Promise<boolean> => {
-		const signal = deps.turnSignal?.();
-		const identity = deps.turnIdentity?.();
-		const cancelled = (): boolean => signal?.aborted === true || identity !== deps.turnIdentity?.();
-		if (cancelled()) return true;
-		// Retry only a client connection failure before output on this exact
-		// route. Keep HTTP gateway/backend failures terminal and never substitute
-		// a model. The SDK itself still performs no hidden gateway retries.
-		const classify = (failure: TerminalAssistantFailure, messages: ReadonlyArray<AgentMessage>): RecoveryFailure =>
-			classifyRecoveryFailure({
-				message: failure.errorMessage,
-				runtimeId: agentRuntime.runtimeId,
-				...(agentRuntime.lastProviderStatus !== undefined ? { status: agentRuntime.lastProviderStatus } : {}),
-				cancelled: cancelled() || state.activeInterruptReason !== null || failure.stopReason === "aborted",
-				hasAttemptOutput: recoveryAttemptHasOutput(messages),
-			});
-		let classified =
-			classification ??
-			classify(initialFailure, attemptMessages ?? (initialFailure.message ? [initialFailure.message] : []));
-		const retryAuth = async (failure: TerminalAssistantFailure): Promise<boolean> => {
-			const rejected = agentRuntime.lastAuthResolution;
-			if (!deps.auth || rejected?.source !== "stored-oauth" || rejected.apiKey === undefined) return false;
-			refreshingAuth = true;
-			const { target, runtime } = agentRuntime.runtimeResolution;
-			const persistFailure = (errorMessage: string): void => {
-				const model = agentRuntime.agent.state.model;
-				const message = {
-					role: "assistant",
-					content: [],
-					api: model.api,
-					provider: model.provider,
-					model: model.id,
-					usage: {
-						callInvoked: false,
-						...zeroUsage(),
-					},
-					stopReason: "error",
-					errorMessage,
-					timestamp: Date.now(),
-				} as AgentMessage;
-				(agentRuntime.agent.state as MutableAgentState).errorMessage = errorMessage;
-				agentRuntime.agent.state.messages.push(message);
-				ensureFailureVisibleAndPersisted({ stopReason: "error", errorMessage, message });
-				recordRetryStatus({ phase: "exhausted", attempt: 1, maxAttempts: 1, errorMessage }, false);
-			};
-			ensureFailureVisibleAndPersisted(failure);
-			recordRetryStatus({
-				phase: "retrying",
-				attempt: 1,
-				maxAttempts: 1,
-				errorMessage: `Refreshing OAuth authentication for connection '${target.id}' and retrying once.`,
-			});
-			pruneFailedAssistantFromContext(agentRuntime.agent);
-			let refusal: string | null = null;
-			try {
-				const refreshed = await deps.auth.resolveForTarget(target, runtime, {
-					rejectedApiKey: rejected.apiKey,
-					...(signal ? { signal } : {}),
-				});
-				if (cancelled()) return true;
-				if (refreshed.refused) refusal = refreshed.detail ?? `credential refused for connection '${target.id}'`;
-				if (refusal !== null || !refreshed.available || refreshed.apiKey === undefined) {
-					throw new Error(refreshed.detail ?? "OAuth credential could not be refreshed.");
-				}
-			} catch {
-				if (cancelled()) return true;
-				// Reuse the CLI login syntax, and keep refresh-provider diagnostics out of the remedy (#427).
-				// A refusal is not fixed by logging in, so it keeps its own reason.
-				const errorMessage =
-					refusal ??
-					`OAuth credential for connection '${target.id}' could not be refreshed. Run pancode auth login ${rejected.providerId} again.`;
-				persistFailure(errorMessage);
-				return true;
-			}
-			if (cancelled()) return true;
-			(agentRuntime.agent.state as MutableAgentState).errorMessage = undefined;
-			try {
-				// Continue the failed round with its existing user and tool messages (#427).
-				await agentRuntime.agent.continue();
-			} catch (error) {
-				if (!cancelled()) persistFailure(error instanceof Error ? error.message : String(error));
-				return true;
-			} finally {
-				refreshingAuth = false;
-			}
-			if (cancelled()) return true;
-			const settled = detectTerminalFailureFromState(agentRuntime.agent);
-			if (settled) ensureFailureVisibleAndPersisted(settled);
-			recordRetryStatus(
-				{
-					phase: settled ? "exhausted" : "recovered",
-					attempt: 1,
-					maxAttempts: 1,
-					...(settled ? { errorMessage: settled.errorMessage } : {}),
-				},
-				false,
-			);
-			return true;
-		};
-		const moving = (): boolean => state.routeMove != null;
-		// Auth recovery has its own one-shot budget even when transient retries are disabled (#427).
-		if (!moving() && classified.kind === "auth") return retryAuth(initialFailure);
-		const retryable = retryableFailure;
-		const recordRetriesExhausted = (errorMessage: string | null | undefined, message?: unknown): void => {
-			const retryAfterMs = failureRetryAfterMs(message, errorMessage);
-			state.continuation.recordStop({
-				cause: "retries_exhausted",
-				reason: errorMessage ?? "provider retries ran out",
-				...(retryAfterMs === null ? {} : { retryAfterMs }),
-			});
-		};
-		if (!moving() && agentRuntime.runtimeId === "litellm" && !retryable(classified, initialFailure.message)) {
-			ensureFailureVisibleAndPersisted(initialFailure);
-			return true;
-		}
-		const settings = deps.retrySettings();
-		// A stated wait spends no retry, so it is sat out even when `maxRetries` is 0.
-		const noOwnRetries =
-			settings.maxRetries <= 0 && statedRetryWaitMs(initialFailure.message, initialFailure.errorMessage) === null;
-		if (!moving() && (!settings.enabled || noOwnRetries)) return false;
-		if (!moving() && !retryable(classified, initialFailure.message)) return false;
-
-		let failure = initialFailure;
-		chainWaitedMs = 0;
-		chainAttempt = 0;
-		chainOwnRetries = 0;
-		chainProviderWaits = 0;
-		while (moving() || mayAttempt(chainOwnRetries + 1, failure.errorMessage, failure.message)) {
-			ensureFailureVisibleAndPersisted(failure);
-			pruneFailedAssistantFromContext(agentRuntime.agent);
-
-			let attempt = 0;
-			let maxAttempts = 0;
-			let onWait = false;
-			let cause: RetryWaitCause | null = null;
-			const movedAborted = moving();
-			if (!moving()) {
-				const statedMs = statedRetryWaitMs(failure.message, failure.errorMessage);
-				const pastWaitLimit = statedMs !== null && chainProviderWaits >= PROVIDER_WAIT_LIMIT;
-				if (statedMs !== null && (pastWaitBudget(statedMs) || pastWaitLimit)) {
-					recordRetryStatus({
-						phase: "exhausted",
-						attempt: chainAttempt,
-						maxAttempts: retryLimit(chainAttempt, chainProviderWaits),
-						...waitFacts(chainProviderWaits, false),
-						errorMessage: failure.errorMessage,
-						retryAfterMs: statedMs,
-						waitBudgetMs: RATE_LIMIT_WAIT_BUDGET_MS,
-						waitedMs: chainWaitedMs,
-					});
-					state.continuation.recordStop({
-						cause: "wait_past_budget",
-						reason: pastWaitLimit
-							? `the provider asked to wait ${chainProviderWaits + 1} times, past the ${PROVIDER_WAIT_LIMIT} waits PanCode sits out on one request`
-							: `the provider asked to wait ${formatStatedWait(statedMs)}, past the ${formatStatedWait(RATE_LIMIT_WAIT_BUDGET_MS)} PanCode waits on one request`,
-						retryAfterMs: statedMs,
-					});
-					return true;
-				}
-				chainAttempt += 1;
-				attempt = chainAttempt;
-				// Every attempt in the chain grows the backoff, so short stated waits back off too.
-				const backoffMs = recoveryRetryDelayMs(chainAttempt, settings, classified);
-				// Going back when told to is not the retry a count limits.
-				if (statedMs === null) chainOwnRetries += 1;
-				onWait = isProviderWait(failure.message, failure.errorMessage);
-				if (onWait) chainProviderWaits += 1;
-				const retryAfterMs = failureRetryAfterMs(failure.message, failure.errorMessage);
-				// `chat.retry.maxDelayMs` limits PanCode's own backoff. It has no say over a wait the provider stated.
-				const delayMs =
-					statedMs !== null
-						? Math.max(backoffMs, statedMs)
-						: waitsOutRateLimitMessage(failure.errorMessage)
-							? Math.min(backoffMs, RATE_LIMIT_WAIT_BUDGET_MS - chainWaitedMs)
-							: backoffMs;
-				chainWaitedMs += delayMs;
-				maxAttempts = retryLimit(attempt, chainProviderWaits);
-				cause = retryWaitCause(classified);
-				const scheduled: RetryStatusPayload = {
-					phase: "scheduled",
-					attempt,
-					maxAttempts,
-					delayMs,
-					...waitFacts(chainProviderWaits, onWait),
-					errorMessage: failure.errorMessage,
-					...(retryAfterMs === null ? {} : { retryAfterMs }),
-					...(cause === null ? {} : { cause }),
-				};
-				recordRetryStatus(scheduled);
-				inLadderWait = true;
-				const countdown = await waitForRetryCountdown(scheduled).finally(() => {
-					inLadderWait = false;
-				});
-				if (identity !== deps.turnIdentity?.()) return true;
-				// A pick ends the countdown the way Esc does, but only Esc aborts the turn.
-				if ((countdown === "cancelled" && !moving()) || cancelled()) {
-					recordRetryStatus({
-						phase: "cancelled",
-						attempt,
-						maxAttempts,
-						...waitFacts(chainProviderWaits, onWait),
-						errorMessage: failure.errorMessage,
-					});
-					pruneFailedAssistantFromContext(agentRuntime.agent);
-					return true;
-				}
-			}
-
-			const movingNow = moving();
-			if (movingNow) {
-				if (cancelled()) return true;
-				// What the old route said about waiting, and what it used of the retries, is not the new route's to inherit.
-				chainAttempt = 0;
-				chainOwnRetries = 0;
-				chainProviderWaits = 0;
-				chainWaitedMs = 0;
-				attempt = 1;
-				maxAttempts = Math.max(1, settings.maxRetries);
-				const moved = await deps.applyRouteMove?.(agentRuntime);
-				state.routeMove = null;
-				if (identity !== deps.turnIdentity?.()) return true;
-				if (cancelled()) return true;
-				if (moved) {
-					recordRetryStatus({
-						phase: "moved",
-						attempt: 1,
-						maxAttempts: 1,
-						movedFrom: moved.from,
-						movedTo: moved.to,
-						movedAborted,
-					});
-				}
-			} else {
-				recordRetryStatus(
-					{
-						phase: "retrying",
-						attempt,
-						maxAttempts,
-						...waitFacts(chainProviderWaits, onWait),
-						errorMessage: failure.errorMessage,
-						...(cause === null ? {} : { cause }),
-					},
-					false,
-				);
-			}
-
-			if (cancelled()) return true;
-			// A continue that throws before its run starts still classifies against an attempt of its own.
-			state.runEvidence.beginAttempt();
-			// The retried request answering is the recovery; the rest of the turn runs on inside this continue, and a
-			// later failure in it starts a ladder of its own rather than inheriting this one's spent rungs (C-26). An agent
-			// without an event stream is read once the continue ends, below.
-			let recovered = false;
-			const unsubscribe = movingNow
-				? undefined
-				: agentRuntime.agent.subscribe?.((event) => {
-						if (recovered || event.type !== "message_end" || event.message.role !== "assistant") return;
-						if (event.message.stopReason === "error" || event.message.stopReason === "aborted") return;
-						// A late answer after Esc, /new or /resume belongs to a turn nobody owns now.
-						if (cancelled()) return;
-						recovered = true;
-						recordRetryStatus({ phase: "recovered", attempt, maxAttempts, ...waitFacts(chainProviderWaits, false) });
-						attempt = 0;
-						maxAttempts = 0;
-						chainAttempt = 0;
-						chainOwnRetries = 0;
-						chainProviderWaits = 0;
-						chainWaitedMs = 0;
-					});
-			try {
-				state.routeMoveSeat = true;
-				await agentRuntime.agent.continue();
-			} catch (err) {
-				if (cancelled()) return true;
-				const message = err instanceof Error ? err.message : String(err);
-				classified = classifyRecoveryFailure({
-					message,
-					runtimeId: agentRuntime.runtimeId,
-					hasAttemptOutput: recoveryAttemptHasOutput(state.runEvidence.attempt()),
-					cause: err,
-					...(typeof err === "object" && err !== null && "status" in err ? { status: err.status } : {}),
-				});
-				if (classified.kind === "auth") {
-					if (await retryAuth({ stopReason: "error", errorMessage: message })) return true;
-				}
-				if (!retryable(classified) || !mayAttempt(chainOwnRetries + 1, message)) {
-					if (recovered) {
-						// A fresh failure after this ladder recovered entered no ladder: it shows as a failure, not as an exhaustion.
-						ensureFailureVisibleAndPersisted({
-							stopReason: "error",
-							errorMessage: message,
-							message: {
-								role: "assistant",
-								content: [{ type: "text", text: "" }],
-								stopReason: "error",
-								errorMessage: message,
-								timestamp: Date.now(),
-							} as AgentMessage,
-						});
-						pruneFailedAssistantFromContext(agentRuntime.agent);
-						return true;
-					}
-					recordRetryStatus({
-						phase: "exhausted",
-						attempt,
-						maxAttempts,
-						...waitFacts(chainProviderWaits, false),
-						errorMessage: message,
-					});
-					if (retryable(classified)) recordRetriesExhausted(message);
-					// The exhausted status already exposes this failure and retains its full
-					// diagnostic. A second raw notice bypasses bounded error presentation.
-					pruneFailedAssistantFromContext(agentRuntime.agent);
-					return true;
-				}
-				failure = { stopReason: "error", errorMessage: message };
-				continue;
-			} finally {
-				state.routeMoveSeat = false;
-				unsubscribe?.();
-			}
-
-			if (cancelled()) return true;
-			const overflow = detectOverflowFromState(agentRuntime.agent);
-			if (overflow) {
-				await runCompactAndRetry(agentRuntime, text, overflow);
-				return true;
-			}
-
-			const settled = detectTerminalFailureFromState(agentRuntime.agent);
-			if (!settled) {
-				// A moved request answering is no recovery of anything: the row that moved it already said what happened.
-				if (!movingNow && !recovered) {
-					recordRetryStatus({
-						phase: "recovered",
-						attempt,
-						maxAttempts,
-						...waitFacts(chainProviderWaits, false),
-					});
-				}
-				return true;
-			}
-			// This attempt can stall exactly like the first one did, so the same
-			// reclassification runs here; otherwise the ladder would read the
-			// watchdog's abort as an operator cancel and stop one rung in.
-			const nextFailure = reclassifyStallAbort(state, settled);
-			ensureFailureVisibleAndPersisted(nextFailure);
-			classified = classify(nextFailure, state.runEvidence.attempt());
-			if (moving()) {
-				failure = nextFailure;
-				continue;
-			}
-			if (classified.kind === "auth" && (await retryAuth(nextFailure))) return true;
-			if (!retryable(classified, nextFailure.message)) {
-				pruneFailedAssistantFromContext(agentRuntime.agent);
-				return true;
-			}
-			// After a recovery the counters are fresh, so a failure that may not retry never entered a ladder to exhaust.
-			if (recovered && !mayAttempt(chainOwnRetries + 1, nextFailure.errorMessage, nextFailure.message)) {
-				pruneFailedAssistantFromContext(agentRuntime.agent);
-				return true;
-			}
-			failure = nextFailure;
-		}
-
-		recordRetryStatus({
-			phase: "exhausted",
-			attempt: chainAttempt,
-			maxAttempts: retryLimit(chainAttempt, chainProviderWaits),
-			...waitFacts(chainProviderWaits, false),
-			errorMessage: failure.errorMessage,
-		});
-		recordRetriesExhausted(failure.errorMessage, failure.message);
-		pruneFailedAssistantFromContext(agentRuntime.agent);
-		return true;
-	};
+	const runLadder = createRetryLadder(deps, scope, {
+		ensureFailureVisibleAndPersisted,
+		recordRetryStatus,
+		waitForRetryCountdown,
+		waitsOutRateLimitMessage,
+		retryableFailure,
+		mayAttempt,
+		pastWaitBudget,
+		isProviderWait,
+		retryLimit,
+		runCompactAndRetry,
+	});
 
 	const runTransientRetryChain: TurnRecovery["runTransientRetryChain"] = async (...args) => {
 		try {
 			return await runLadder(...args);
 		} finally {
-			chainAttempt = 0;
-			chainOwnRetries = 0;
-			chainProviderWaits = 0;
-			chainWaitedMs = 0;
-			refreshingAuth = false;
+			scope.chainAttempt = 0;
+			scope.chainOwnRetries = 0;
+			scope.chainProviderWaits = 0;
+			scope.chainWaitedMs = 0;
+			scope.refreshingAuth = false;
 		}
 	};
 
@@ -926,7 +548,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		cancelRetryCountdown(): void {
 			retryCountdown?.cancel();
 		},
-		inRetryWait: () => inLadderWait && retryCountdown !== null,
+		inRetryWait: () => scope.inLadderWait && retryCountdown !== null,
 		waitsOutRateLimit,
 		waitBeforeContinuation(delayMs, attempt, maxAttempts, reason) {
 			const status: RetryStatusPayload = { phase: "scheduled", attempt, maxAttempts, delayMs, errorMessage: reason };

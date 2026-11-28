@@ -192,11 +192,11 @@ export class TargetsService {
 				return {
 					target: text(row.targetId),
 					runtime: text(row.runtimeId),
-					id: row.modelId === "(no models)" ? null : optionalText(row.modelId),
+					id: optionalText(row.modelId),
 					capabilities: text(row.caps),
 					context: typeof row.contextWindow === "number" && row.contextWindow > 0 ? row.contextWindow : null,
 					maxOutputTokens: typeof row.maxTokens === "number" && row.maxTokens > 0 ? row.maxTokens : null,
-					state: text(row.state),
+					state: optionalText(row.state),
 				};
 			}),
 			profiles: profiles.slice(0, 2000).map((value) => {

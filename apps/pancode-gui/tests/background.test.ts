@@ -410,12 +410,14 @@ test("launch options: bare reuses and opens on a desktop; any listener flag keep
 	assert.equal(autoOpenBrowser({ WAYLAND_DISPLAY: "wayland-0" }, "linux", true), true);
 	assert.equal(autoOpenBrowser({ WSL_DISTRO_NAME: "Ubuntu" }, "linux", true), true);
 	assert.equal(
-		autoOpenBrowser({ SSH_TTY: "/dev/pts/1" }, "linux", true),
+		autoOpenBrowser({ SSH_TTY: "/dev/pts/1", DISPLAY: ":0" }, "linux", true),
 		false,
-		"SSH without a display prints the link",
+		"SSH never auto-opens a browser even with DISPLAY set",
 	);
+	assert.equal(autoOpenBrowser({ SSH_CONNECTION: "1 2 3 4" }, "darwin", true), false);
+	assert.equal(autoOpenBrowser({ SSH_CONNECTION: "1 2 3 4" }, "win32", true), false);
 	assert.equal(autoOpenBrowser({}, "darwin", true), true);
-	assert.equal(autoOpenBrowser({}, "win32", true), false, "Windows prints the link until its opener is verified");
+	assert.equal(autoOpenBrowser({}, "win32", true), true);
 });
 
 test("a bare launch restarts this installation's idle background app when it runs an older version, and only then", async (t) => {

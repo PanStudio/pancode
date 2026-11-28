@@ -35,7 +35,7 @@ import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { createFleetRunLauncher } from "../../src/domains/dispatch/fleet-run-launcher.js";
 import type { FleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
 import type { FleetRunOutcome } from "../../src/domains/dispatch/fleet-run-types.js";
-import { openLedger, readFleetRun, writeFleetRun } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry, readFleetRun, writeFleetRun } from "../../src/domains/dispatch/state.js";
 import type { RunLineage } from "../../src/domains/dispatch/types.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
@@ -148,7 +148,7 @@ describe("fleet cancel requests", () => {
 	// and a malformed id is a usage error.
 	it("exits 0 for an already sealed run, 75 while a run or root is still settling, and 2 for a malformed id", async () => {
 		ensurePancodeState();
-		const ledger = openLedger();
+		const ledger = openRunRegistry();
 		const created = () =>
 			ledger.create({
 				agentId: "scout",
@@ -389,7 +389,7 @@ describe("fleet cancel requests", () => {
 	for (const { name, hosted, retry } of cases) {
 		it(`seals ${name} whose assignment owner is gone instead of waiting on a request`, async () => {
 			ensurePancodeState();
-			const ledger = openLedger();
+			const ledger = openRunRegistry();
 			const created = () =>
 				ledger.create({
 					agentId: "scout",

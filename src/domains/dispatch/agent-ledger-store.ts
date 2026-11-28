@@ -14,7 +14,7 @@
  * the lock adjudicates liveness against the local process table. Reads are
  * lock-free snapshots.
  *
- * This is the agent ledger, not the run ledger. `openLedger` in state.ts owns
+ * This is the agent ledger, not the run registry. `openRunRegistry` in state.ts owns
  * `runs.json` and is a different thing; the two never share a symbol or a
  * sentence.
  */

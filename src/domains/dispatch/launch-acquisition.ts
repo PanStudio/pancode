@@ -7,7 +7,7 @@ import type { DurableAssignmentRecord } from "./assignment-store.js";
 import { cancelStoredAssignment, failQueuedAssignment, timeoutStoredAssignment } from "./assignment-store.js";
 import type { CapacityLease } from "./capacity-lease.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import type { Ledger } from "./state.js";
+import type { RunRegistry } from "./state.js";
 
 /**
  * Settle a stored assignment whose attempt ended before its run could settle it. Typed errors, not message text,
@@ -27,7 +27,7 @@ export interface LaunchAcquisitionInput {
 	/** The capacity step. It settles the stored assignment itself when the wait fails. */
 	admit(): Promise<CapacityLease>;
 	controller: Pick<CapacityAdmissionController, "release" | "releaseAssignment">;
-	requireLedger(): Ledger;
+	requireLedger(): RunRegistry;
 	/** False for a retry or fleet step: the stored assignment and its lease belong to the root. */
 	ownsAssignment: boolean;
 	signal?: AbortSignal | undefined;
@@ -35,7 +35,7 @@ export interface LaunchAcquisitionInput {
 
 export interface LaunchAcquisition {
 	readonly lease: CapacityLease;
-	readonly ledger: Ledger;
+	readonly ledger: RunRegistry;
 	/** The stored assignment, under `assignmentId` after any rename, owns the lease; its settlement releases it. */
 	adopt(assignmentId: string): void;
 	/** Hand back a slot no assignment owns yet. Idempotent. */
@@ -76,7 +76,7 @@ export async function acquireLaunch(input: LaunchAcquisitionInput): Promise<Laun
 			}
 		}
 	};
-	let ledger: Ledger;
+	let ledger: RunRegistry;
 	try {
 		input.signal?.throwIfAborted();
 		ledger = input.requireLedger();

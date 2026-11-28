@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { readSettings } from "../core/config.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
-import { type FleetRunRecord, openLedger, readFleetRun } from "../domains/dispatch/state.js";
+import { type FleetRunRecord, openRunRegistry, readFleetRun } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 
 /** The configured `fleet.worktrees.root`, so runs in a custom-root worktree stay visible to project scope. */
@@ -42,7 +42,7 @@ export function resolveFleetRootId(
 	token: string,
 	scope: ReturnType<typeof fleetInspectionScope>,
 ): { rootId: string } | { candidates: string[] } {
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	const exact = readFleetRun(token);
 	if (exact !== null && scope.seesRoot(exact, (id) => ledger.get(id))) return { rootId: token };
 	let entries: string[];

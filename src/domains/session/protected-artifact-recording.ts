@@ -2,20 +2,20 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ProtectedArtifactProtectEvent } from "../safety/protected-artifacts-registration.js";
 import type { SessionContract } from "./contract.js";
+import type { SessionEntry } from "./entries.js";
 import {
 	clearPendingProtectedArtifact,
 	reconcilePendingProtectedArtifacts,
 	stagePendingProtectedArtifact,
 } from "./protected-artifact-journal.js";
-import { protectedArtifactEntryFromArtifact, protectedArtifactStateFromSessionEntries } from "./protected-artifacts.js";
+import { protectedArtifactEntryFromArtifact } from "./protected-artifacts.js";
 
-export function protectedArtifactStateForCurrentSession(
-	session: SessionContract,
-): ReturnType<typeof protectedArtifactStateFromSessionEntries> {
+/** The current session's entries once pending protections are reconciled into them; none without a session. */
+export function protectedArtifactEntriesForCurrentSession(session: SessionContract): ReadonlyArray<SessionEntry> {
 	const meta = session.current();
-	if (!meta) return { artifacts: [] };
+	if (!meta) return [];
 	reconcilePendingProtectedArtifacts(session);
-	return protectedArtifactStateFromSessionEntries(session.readEntries());
+	return session.readEntries();
 }
 
 export function appendProtectedArtifactRegistryEvent(

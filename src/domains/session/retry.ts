@@ -33,6 +33,7 @@ import { isCopilotRefusal } from "../../core/copilot-refusal.js";
 import type { RetrySettings } from "../../core/defaults.js";
 import { isLiteLLMConnectionFailure } from "../../core/gateway-routing.js";
 import { isProviderAuthRejection } from "../../core/provider-auth-error.js";
+import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import {
 	engineRetryDelayMs,
 	isEngineContextOverflow,
@@ -41,7 +42,6 @@ import {
 } from "../../engine/ai.js";
 import type { RuntimeTier } from "../providers/index.js";
 import { isCopilotTransientFailure } from "../providers/index.js";
-import { SESSION_COST_CEILING_REASON } from "../scheduling/budget.js";
 
 export type { RetrySettings } from "../../core/defaults.js";
 
