@@ -101,7 +101,10 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 
 /** The options one tool call is invoked with, read from the running turn when the call starts. */
 export function toolInvokeOptions(
-	loop: ChatLoopScope,
+	loop: Pick<
+		ChatLoopScope,
+		"deps" | "steerInterrupter" | "requestBudgetRoll" | "hostRunContext" | "headlessObservation" | "machineTurnRunning"
+	>,
 	state: ChatLoopToolOptionsState,
 	toolCallId?: string,
 ): Partial<ToolInvokeOptions> {

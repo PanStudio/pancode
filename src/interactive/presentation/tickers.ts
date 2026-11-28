@@ -12,7 +12,22 @@ import { ACTIVITY_STEP_MS } from "../theme/glyphs.js";
 import { modelNickname } from "../theme/labels.js";
 import type { PresentationScope } from "./scope.js";
 
-export function createPresentationTickers(scope: PresentationScope) {
+export function createPresentationTickers(
+	scope: Pick<
+		PresentationScope,
+		| "deps"
+		| "requestRender"
+		| "loopsStage"
+		| "panelsStage"
+		| "factsStage"
+		| "footerStage"
+		| "localBashStartedAt"
+		| "tickersStopped"
+		| "loopSnapshot"
+		| "footer"
+		| "dropCheck"
+	>,
+) {
 	const { deps, requestRender } = scope;
 	const { unsubscribeLoops } = scope.loopsStage;
 	const {
