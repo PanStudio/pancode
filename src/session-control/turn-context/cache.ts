@@ -31,6 +31,7 @@ import type {
 } from "../../engine/types.js";
 import { backendCacheVerdict, extractUserText, sumRunUsage } from "../chat-loop/messages.js";
 import { coldCacheNoticeText } from "../cold-reasons.js";
+import type { ReasoningDrops } from "../reasoning-drops.js";
 import { extractTurnText } from "../session-replay-messages.js";
 import type { ExpectedColdReason, TurnContext } from "../turn-context.js";
 import { TIER_INDEPENDENT_COLD_REASONS } from "./helpers.js";
@@ -222,6 +223,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			anthropicResponse?: AnthropicResponseObservation,
 			transport?: CodexTransportObservation,
 			responsesDiagnostic?: ResponsesCacheDiagnostic,
+			reasoningDrops?: ReasoningDrops,
 		): Record<string, unknown> {
 			// Per-call prompt-cache record (T3.2) keeps normalized provider usage
 			// beside any timings captured from the server response. The run's first
@@ -343,6 +345,17 @@ export function createTurnContextCache(shared: TurnContextScope) {
 				const reason = responsesDiagnostic.type === "cache_miss" ? responsesDiagnostic.reason : undefined;
 				if (reason !== undefined && Object.hasOwn(causes, reason)) {
 					observation.cause = causes[reason as keyof typeof causes];
+					observation.causeBasis = "provider";
+				}
+			}
+			// R07: reasoning newly withheld for an edited earlier input names an otherwise unattributed break.
+			if (reasoningDrops?.reasons.includes("prefix_mismatch")) {
+				observation.providerDiagnostic ??= {
+					provider: reasoningDrops.kind.provider.toLowerCase(),
+					type: "input_transformations:prefix_mismatch",
+				};
+				if (observation.cause === "unknown") {
+					observation.cause = "input_changed";
 					observation.causeBasis = "provider";
 				}
 			}
