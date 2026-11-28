@@ -70,6 +70,7 @@ export {
 	hostLedger,
 	listHostLedgerIds,
 	onHostLedgerAppend,
+	readCollective,
 	readLedgerSource,
 	releaseHostLedger,
 } from "./writer-registry.js";
