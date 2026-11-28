@@ -40,7 +40,7 @@ import { endpointCapacityFor, registerForegroundStream } from "../../src/domains
 import { toContextOverflowError } from "../../src/domains/providers/errors.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
 import { resolveModelRuntimeCapabilitiesForModel } from "../../src/domains/providers/model-runtime-capabilities.js";
-import { resolveRuntimeTarget } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
 import { readTargetModelSnapshot, recordTargetModelSnapshot } from "../../src/domains/providers/target-model-cache.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
@@ -1184,7 +1184,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 		return bundle;
 	};
 	const resolve = (providers: ProvidersContract, use: "orchestrator" | "dispatch") => {
-		const resolved = resolveRuntimeTarget(providers, {
+		const resolved = resolveRuntimeConnection(providers, {
 			targetId: target.id,
 			wireModelId: "worker-levels",
 			requestedThinkingLevel: "medium",

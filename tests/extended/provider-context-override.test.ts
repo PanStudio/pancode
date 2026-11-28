@@ -5,10 +5,10 @@ import { it } from "node:test";
 import { withRunOverrides } from "../../src/core/run-overrides.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import {
-	refineRuntimeTargetWithModelHints,
+	refineRuntimeConnectionWithModelHints,
 	resolveContextWindowDetails,
-	resolveRuntimeTarget,
-	runtimeTargetSnapshot,
+	resolveRuntimeConnection,
+	runtimeConnectionSnapshot,
 } from "../../src/domains/providers/runtime-resolution.js";
 import litellmRuntime from "../../src/domains/providers/runtimes/protocol/litellm.js";
 
@@ -101,7 +101,7 @@ it("does not promote descriptor defaults into resolved serving limits", () => {
 		list: () => [],
 		knowledgeBase: null,
 	} as unknown as ProvidersContract;
-	const result = resolveRuntimeTarget(providers, { targetId: target.id, wireModelId: target.defaultModel });
+	const result = resolveRuntimeConnection(providers, { targetId: target.id, wireModelId: target.defaultModel });
 	strictEqual(result.ok, true);
 	if (!result.ok) return;
 	strictEqual(result.target.contextWindowDetails.servingLimit.value, null);
@@ -160,16 +160,16 @@ it("labels Pi cloud model limits as a catalog estimate beside the model maximum"
 		list: () => [],
 		knowledgeBase: null,
 	} as unknown as ProvidersContract;
-	const resolved = resolveRuntimeTarget(providers, { targetId: target.id, wireModelId: target.defaultModel });
+	const resolved = resolveRuntimeConnection(providers, { targetId: target.id, wireModelId: target.defaultModel });
 	strictEqual(resolved.ok, true);
 	if (!resolved.ok) return;
-	const refined = refineRuntimeTargetWithModelHints(resolved.target, { contextWindow: 262_144, maxTokens: 8192 });
+	const refined = refineRuntimeConnectionWithModelHints(resolved.target, { contextWindow: 262_144, maxTokens: 8192 });
 	strictEqual(
 		resolved.target.contextWindowDetails.effectiveContextWindow,
 		0,
 		"without a catalog row the route is unknown",
 	);
-	const snapshot = runtimeTargetSnapshot(refined);
+	const snapshot = runtimeConnectionSnapshot(refined);
 	strictEqual(snapshot.contextWindowField.value, 262_144);
 	strictEqual(snapshot.contextWindowField.source, "catalog");
 	strictEqual(snapshot.contextWindowField.kind, "default");

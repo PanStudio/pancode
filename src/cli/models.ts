@@ -10,7 +10,7 @@ import {
 	modelCandidatesForStatus,
 	modelListNoteForStatus,
 	resolveModelCapabilities,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { printError } from "./argv.js";
@@ -186,7 +186,7 @@ function routeThinkingLevels(
 	providers: ProvidersContract,
 ): string[] | undefined {
 	for (const use of ["orchestrator", "dispatch"] as const) {
-		const resolved = resolveRuntimeTarget(providers, { targetId: status.target.id, wireModelId: modelId, use });
+		const resolved = resolveRuntimeConnection(providers, { targetId: status.target.id, wireModelId: modelId, use });
 		if (resolved.ok) return [...resolved.target.modelRuntime.thinking.supportedLevels];
 	}
 	return undefined;

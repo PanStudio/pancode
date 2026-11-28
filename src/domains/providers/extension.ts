@@ -31,7 +31,7 @@ import { probeToolCall } from "./probe/tool-call.js";
 import { createProfileKnowledgeBase } from "./profile-knowledge.js";
 import { getRuntimeRegistry } from "./registry.js";
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
-import { resolveRuntimeTarget } from "./runtime-resolution.js";
+import { resolveRuntimeConnection } from "./runtime-resolution.js";
 import { registerBuiltinRuntimes } from "./runtimes/builtins.js";
 import { readTargetCheck } from "./target-check-record.js";
 import { readTargetModelSnapshot, recordProbedModelSnapshot } from "./target-model-cache.js";
@@ -983,7 +983,7 @@ export function createProvidersBundle(
 			// The session's own route, the one its chat loop resolves, not the one settings.yaml saved.
 			const chat = (options.getSettings?.() ?? readConfig()).chat;
 			if (!chat.connection) return null;
-			const resolved = resolveRuntimeTarget(contract, {
+			const resolved = resolveRuntimeConnection(contract, {
 				targetId: chat.connection,
 				...(chat.model ? { wireModelId: chat.model } : {}),
 				requestedThinkingLevel: chat.thinkingLevel,

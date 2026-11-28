@@ -39,9 +39,9 @@ import type {
 	ConnectionDescriptor,
 	RuntimeApiFamily,
 	RuntimeAuth,
+	RuntimeConnectionSnapshot,
 	RuntimeDescriptor,
 	RuntimeKind,
-	RuntimeTargetSnapshot,
 	ThinkingLevel,
 } from "../../domains/providers/index.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../../domains/safety/information-flow.js";
@@ -229,7 +229,7 @@ interface WorkerSpecFields {
 	 */
 	ledger?: { id: string; collective: string; member: string; task: string; view: WorkerLedgerView };
 	/** Orchestrator-resolved effective runtime/capability decision for receipts and debugging. */
-	runtimeResolution?: RuntimeTargetSnapshot;
+	runtimeResolution?: RuntimeConnectionSnapshot;
 	/**
 	 * The run's capability envelope, sealed over `permit` (fleet M7). Its tools are the admitted surface, its write
 	 * mode the one definition of read-only, its roots the write boundaries the safety seam enforces (exact files lack

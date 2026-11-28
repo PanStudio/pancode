@@ -14,7 +14,7 @@ import type {
 	ConnectionStatus,
 	ProviderModelSource,
 	ProvidersContract,
-	ResolvedRuntimeTarget,
+	ResolvedRuntimeConnection,
 	RuntimeCapabilityDecision,
 	RuntimeResolutionDiagnostic,
 	ThinkingLevel,
@@ -27,7 +27,7 @@ import {
 	modelListNoteForStatus,
 	modelResidencyForStatus,
 	newerModelNotice,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 	supportsAgentRoleTools,
 	thinkingEffectNote,
 } from "../../domains/providers/index.js";
@@ -209,7 +209,7 @@ function providersWithStatusFallback(providers: ProvidersContract, status: Conne
 }
 
 interface OverlayRuntimeResolution {
-	target: ResolvedRuntimeTarget | null;
+	target: ResolvedRuntimeConnection | null;
 	diagnostics: RuntimeResolutionDiagnostic[];
 	capabilities: CapabilityFlags;
 	capabilityDecisions: RuntimeCapabilityDecision;
@@ -225,7 +225,7 @@ function resolveOverlayRuntimeTarget(input: {
 	wireModelId: string;
 	requestedThinkingLevel?: ThinkingLevel;
 }): OverlayRuntimeResolution {
-	const resolution = resolveRuntimeTarget(providersWithStatusFallback(input.providers, input.status), {
+	const resolution = resolveRuntimeConnection(providersWithStatusFallback(input.providers, input.status), {
 		targetId: input.status.target.id,
 		wireModelId: input.wireModelId,
 		requestedThinkingLevel: input.requestedThinkingLevel ?? "off",

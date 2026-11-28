@@ -5,7 +5,7 @@
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { PROVIDER_PROBE_TIMEOUT_MS } from "../domains/providers/contract.js";
-import { resolveRuntimeTarget } from "../domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { clampThinkingLevel, selectModel } from "../session-control/index.js";
@@ -386,7 +386,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			budgetBytes += targetSeparatorBytes + boundedBytes;
 			for (const model of projected.models) {
 				const candidateModels = [...bounded.models, model];
-				const resolved = resolveRuntimeTarget(options.providers, {
+				const resolved = resolveRuntimeConnection(options.providers, {
 					targetId: projected.id,
 					wireModelId: model,
 					requestedThinkingLevel: "off",

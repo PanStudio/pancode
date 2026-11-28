@@ -7,8 +7,8 @@ import type { ProvidersContract } from "../../src/domains/providers/contract.js"
 import { acceptsImageInput } from "../../src/domains/providers/image-input.js";
 import { applyModelCapabilityPatch } from "../../src/domains/providers/model-capabilities.js";
 import {
-	refineRuntimeTargetWithModelHints,
-	resolveRuntimeTarget,
+	refineRuntimeConnectionWithModelHints,
+	resolveRuntimeConnection,
 } from "../../src/domains/providers/runtime-resolution.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/types/capability-flags.js";
@@ -78,10 +78,10 @@ describe("probed image input survives model-hint refinement", () => {
 			knowledgeBase: kb,
 			list: () => [status],
 		} as unknown as ProvidersContract;
-		const resolved = resolveRuntimeTarget(providers, { targetId: "blade", wireModelId: route });
+		const resolved = resolveRuntimeConnection(providers, { targetId: "blade", wireModelId: route });
 		if (!resolved.ok) throw new Error(resolved.diagnostics.map((entry) => entry.message).join("; "));
 		const model = litellm.synthesizeModel(target, route, kb.lookup(route));
-		return { before: resolved.target, after: refineRuntimeTargetWithModelHints(resolved.target, model, kb), model };
+		return { before: resolved.target, after: refineRuntimeConnectionWithModelHints(resolved.target, model, kb), model };
 	}
 
 	it("a probed vision route stays vision-capable after the probe-less model is folded in", () => {

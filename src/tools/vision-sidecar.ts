@@ -7,7 +7,7 @@ import { pricingBasisFields } from "../core/telemetry/pricing.js";
 import { targetRequiresAuth } from "../domains/providers/auth/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
-import { resolveRuntimeTarget } from "../domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CallScope } from "../domains/telemetry/call-scope.js";
 import { openCallScope } from "../domains/telemetry/call-scope.js";
@@ -282,7 +282,7 @@ export function createVisionSidecar(input: {
 					// An unreachable sidecar surfaces through the resolution error below.
 				}
 			}
-			const resolved = resolveRuntimeTarget(input.providers, {
+			const resolved = resolveRuntimeConnection(input.providers, {
 				targetId: selected.connection,
 				wireModelId: selected.model,
 				requestedThinkingLevel: "off",

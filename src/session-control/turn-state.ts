@@ -27,9 +27,9 @@ import type { TurnOrigin } from "../core/turn-origin.js";
 import type {
 	AuthResolution,
 	ConnectionDescriptor,
-	ResolvedRuntimeTarget,
+	ResolvedRuntimeConnection,
+	RuntimeConnectionSnapshot,
 	RuntimeDescriptor,
-	RuntimeTargetSnapshot,
 	ThinkingLevel,
 } from "../domains/providers/index.js";
 import type { createEngineAgent } from "../engine/agent.js";
@@ -45,7 +45,7 @@ export interface ChatLoopTarget {
 	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
-	runtimeResolution: ResolvedRuntimeTarget;
+	runtimeResolution: ResolvedRuntimeConnection;
 }
 
 export interface AgentRuntime {
@@ -55,7 +55,7 @@ export interface AgentRuntime {
 	targetId: string;
 	runtimeId: string;
 	wireModelId: string;
-	runtimeResolution: ResolvedRuntimeTarget;
+	runtimeResolution: ResolvedRuntimeConnection;
 }
 
 export interface ChatLoopRunSnapshot {
@@ -67,12 +67,12 @@ export interface ChatLoopRunSnapshot {
 	runtimeKind: RuntimeDescriptor["kind"];
 	wireModelId: string;
 	autonomy: PancodeSettings["safety"]["autonomy"];
-	pricedBy?: ResolvedRuntimeTarget["pricedBy"];
+	pricedBy?: ResolvedRuntimeConnection["pricedBy"];
 	compiledPromptHash: string | null;
 	staticCompositionHash: string | null;
 	promptSignature: string | null;
 	toolSignature: string | null;
-	runtimeResolution?: RuntimeTargetSnapshot;
+	runtimeResolution?: RuntimeConnectionSnapshot;
 	sessionId: string | null;
 	cwd: string;
 }

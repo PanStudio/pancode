@@ -13,7 +13,7 @@ import { missingRuntimeComponent } from "../domains/install/components.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { modelIdsForStatus } from "../domains/providers/model-discovery.js";
-import { resolveRuntimeTarget } from "../domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import { DEFAULT_AUTONOMY_LEVEL, isAutonomyLevel, type YoloConfinement } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
@@ -254,7 +254,7 @@ export const sessionThinking = (
 	level = session.thinkingLevel,
 ) => {
 	if (!options.providers || !session.target || !model) return null;
-	const resolved = resolveRuntimeTarget(options.providers, {
+	const resolved = resolveRuntimeConnection(options.providers, {
 		targetId: session.target,
 		wireModelId: model,
 		requestedThinkingLevel: level,

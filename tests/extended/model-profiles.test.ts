@@ -21,7 +21,7 @@ import {
 	type ModelProfile,
 } from "../../src/domains/providers/model-profiles.js";
 import { createProfileKnowledgeBase } from "../../src/domains/providers/profile-knowledge.js";
-import { resolveRuntimeTarget } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import {
 	lmStudioNativeReasoningLevels,
 	lmStudioReasoningEffort,
@@ -184,7 +184,7 @@ it("a profile's recommended output tokens fill an unset budget and yield to expl
 });
 
 it("resolves a model from its profile only where the server is silent, and never promotes a model maximum", () => {
-	const silent = resolveRuntimeTarget(nemotronProviders(), {
+	const silent = resolveRuntimeConnection(nemotronProviders(), {
 		targetId: "blade",
 		wireModelId: NEMOTRON,
 		requestedThinkingLevel: "low",
@@ -201,7 +201,7 @@ it("resolves a model from its profile only where the server is silent, and never
 	strictEqual(silent.target.modelRuntime.thinking.mechanism, "on-off");
 	strictEqual(silent.target.modelRuntime.thinking.display, "on");
 
-	const reported = resolveRuntimeTarget(
+	const reported = resolveRuntimeConnection(
 		nemotronProviders({
 			probeModelCapabilities: {
 				[NEMOTRON]: { contextWindow: 131_072, tools: false, reasoning: true, reasoningLevels: ["off", "low"] },
@@ -217,7 +217,7 @@ it("resolves a model from its profile only where the server is silent, and never
 	strictEqual(reported.target.capabilities.tools, false);
 	deepStrictEqual([...reported.target.modelRuntime.thinking.supportedLevels], ["off", "low"]);
 
-	const noReasoning = resolveRuntimeTarget(
+	const noReasoning = resolveRuntimeConnection(
 		nemotronProviders({ probeModelCapabilities: { [NEMOTRON]: { reasoning: false } }, probeModelId: NEMOTRON }),
 		{ targetId: "blade", wireModelId: NEMOTRON, requestedThinkingLevel: "low" },
 	);
@@ -365,7 +365,7 @@ it("doctor names the loaded model-catalog.d overlays and warns on each file it s
 it("an unprofiled route keeps tools on until a report or a profile says otherwise", () => {
 	const model = "acme/unprofiled-9b";
 	const tools = (live?: Partial<ConnectionStatus>) => {
-		const resolved = resolveRuntimeTarget(nemotronProviders({ discoveredModels: [model], ...live }), {
+		const resolved = resolveRuntimeConnection(nemotronProviders({ discoveredModels: [model], ...live }), {
 			targetId: "blade",
 			wireModelId: model,
 			requestedThinkingLevel: "off",

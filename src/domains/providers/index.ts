@@ -82,16 +82,16 @@ export {
 	type ContextWindowDetails,
 	type ContextWindowSource,
 	firstRuntimeResolutionError,
-	type ResolvedRuntimeTarget,
+	type ResolvedRuntimeConnection,
 	type RuntimeCapabilityDecision,
+	type RuntimeConnectionSnapshot,
 	type RuntimeResolutionDiagnostic,
-	type RuntimeTargetSnapshot,
-	refineRuntimeTargetWithModelHints,
-	resolveRuntimeTarget,
+	refineRuntimeConnectionWithModelHints,
+	resolveRuntimeConnection,
+	runtimeConnectionSnapshot,
 	runtimeResolutionWarnings,
 	runtimeResolutionWarningsBesideThinkingNotice,
-	runtimeTargetSnapshot,
-	synthesizeTargetModel,
+	synthesizeConnectionModel,
 } from "./runtime-resolution.js";
 export { isCopilotTransientFailure } from "./runtimes/copilot/transient-failure.js";
 export { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "./side-call-auth.js";

@@ -17,11 +17,11 @@ import {
 	isConnectionEligibleRuntime,
 	type ProvidersContract,
 	probeCapabilitiesForModel,
-	type ResolvedRuntimeTarget,
+	type ResolvedRuntimeConnection,
 	type RuntimeApiFamily,
 	type RuntimeDescriptor,
 	resolveModelCapabilities,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 	runtimeResolutionWarnings,
 	type ThinkingLevel,
 } from "../providers/index.js";
@@ -46,7 +46,7 @@ export interface ResolvedConnection {
 	 * routine rather than an answer. See {@link connectionToolCapability}.
 	 */
 	toolsCapabilityExplicit: boolean | null;
-	runtimeResolution: ResolvedRuntimeTarget;
+	runtimeResolution: ResolvedRuntimeConnection;
 	effectivePricing: EffectivePricing;
 	/** Why the route this run got is not the route it asked for. Belongs in the outcome. */
 	routeWarning?: string;
@@ -401,7 +401,7 @@ function resolveSelectedDispatchConnection(
 	}
 	const wireModelId = status ? canonicalizeWireModelId(status, requestedWireModelId) : requestedWireModelId;
 	const thinkingLevel = (req.thinkingLevel ?? fallbackWorkerTarget?.thinkingLevel ?? "off") as ThinkingLevel;
-	const resolved = resolveRuntimeTarget(providers, {
+	const resolved = resolveRuntimeConnection(providers, {
 		targetId,
 		wireModelId,
 		requestedThinkingLevel: thinkingLevel,

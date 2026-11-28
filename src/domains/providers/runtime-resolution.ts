@@ -105,7 +105,7 @@ export interface RuntimeCapabilityDecision {
 	maxTokens: number;
 }
 
-export interface ResolvedRuntimeTarget {
+export interface ResolvedRuntimeConnection {
 	targetId: string;
 	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
@@ -148,7 +148,7 @@ export interface ToolsVerification {
 	error?: string;
 }
 
-export interface RuntimeTargetSnapshot {
+export interface RuntimeConnectionSnapshot {
 	targetId: string;
 	runtimeId: string;
 	runtimeKind: RuntimeKind;
@@ -182,11 +182,11 @@ export interface RuntimeTargetSnapshot {
 	toolsVerification?: ToolsVerification;
 }
 
-export type RuntimeTargetResolution =
-	| { ok: true; target: ResolvedRuntimeTarget; diagnostics: RuntimeResolutionDiagnostic[] }
+export type RuntimeConnectionResolution =
+	| { ok: true; target: ResolvedRuntimeConnection; diagnostics: RuntimeResolutionDiagnostic[] }
 	| { ok: false; diagnostics: RuntimeResolutionDiagnostic[] };
 
-export interface ResolveRuntimeTargetInput {
+export interface ResolveRuntimeConnectionInput {
 	targetId?: string | null;
 	wireModelId?: string | null;
 	requestedThinkingLevel?: ThinkingLevel;
@@ -257,7 +257,7 @@ function capabilityDecisions(runtime: RuntimeDescriptor, capabilities: Capabilit
 
 function appendCapabilityDiagnostics(
 	diagnostics: RuntimeResolutionDiagnostic[],
-	input: ResolveRuntimeTargetInput,
+	input: ResolveRuntimeConnectionInput,
 	capabilities: CapabilityFlags,
 	decisions: RuntimeCapabilityDecision,
 	targetId: string,
@@ -421,10 +421,10 @@ function modelCapabilitiesFor(
 	};
 }
 
-export function resolveRuntimeTarget(
+export function resolveRuntimeConnection(
 	providers: ProvidersContract,
-	input: ResolveRuntimeTargetInput,
-): RuntimeTargetResolution {
+	input: ResolveRuntimeConnectionInput,
+): RuntimeConnectionResolution {
 	const diagnostics: RuntimeResolutionDiagnostic[] = [];
 	const targetId = input.targetId?.trim();
 	if (!targetId) {
@@ -566,7 +566,7 @@ export function resolveRuntimeTarget(
 
 	if (hasError(diagnostics)) return { ok: false, diagnostics };
 
-	const resolved: ResolvedRuntimeTarget = {
+	const resolved: ResolvedRuntimeConnection = {
 		targetId: target.id,
 		target,
 		runtime,
@@ -606,7 +606,7 @@ const settledModelTiers = new Map<string, ModelTier>();
 function resolvedModelTier(
 	providers: ProvidersContract,
 	resolved: Pick<
-		ResolvedRuntimeTarget,
+		ResolvedRuntimeConnection,
 		"targetId" | "runtimeId" | "wireModelId" | "contextWindowDetails" | "runtimeTier"
 	>,
 ): ModelTier {
@@ -646,7 +646,7 @@ function toolsVerificationFor(status: ConnectionStatus, wireModelId: string): To
 	return out;
 }
 
-function modelHintPatch(target: ResolvedRuntimeTarget, model: unknown): Partial<CapabilityFlags> {
+function modelHintPatch(target: ResolvedRuntimeConnection, model: unknown): Partial<CapabilityFlags> {
 	if (!model || typeof model !== "object") return {};
 	const record = model as Record<string, unknown>;
 	const patch: Partial<CapabilityFlags> = {};
@@ -670,25 +670,25 @@ function withoutStaleRuntimeDiagnostics(
 }
 
 /** The model a runtime builds for this route, and the resolution its hints refine: one synthesis for a live agent and a preview. */
-export function synthesizeTargetModel(
-	target: ResolvedRuntimeTarget,
+export function synthesizeConnectionModel(
+	target: ResolvedRuntimeConnection,
 	knowledgeBase?: KnowledgeBase | null,
 ): {
-	model: ReturnType<ResolvedRuntimeTarget["runtime"]["synthesizeModel"]>;
-	runtimeResolution: ResolvedRuntimeTarget;
+	model: ReturnType<ResolvedRuntimeConnection["runtime"]["synthesizeModel"]>;
+	runtimeResolution: ResolvedRuntimeConnection;
 } {
 	const kbHit = knowledgeBase?.lookup(target.wireModelId, target.runtime.id) ?? null;
 	const model = target.runtime.synthesizeModel(target.target, target.wireModelId, kbHit);
-	const runtimeResolution = refineRuntimeTargetWithModelHints(target, model, knowledgeBase);
+	const runtimeResolution = refineRuntimeConnectionWithModelHints(target, model, knowledgeBase);
 	applyModelCapabilityPatch(model, runtimeResolution.capabilities);
 	return { model, runtimeResolution };
 }
 
-export function refineRuntimeTargetWithModelHints(
-	target: ResolvedRuntimeTarget,
+export function refineRuntimeConnectionWithModelHints(
+	target: ResolvedRuntimeConnection,
 	model: unknown,
 	knowledgeBase?: KnowledgeBase | null,
-): ResolvedRuntimeTarget {
+): ResolvedRuntimeConnection {
 	const patch = modelHintPatch(target, model);
 	const hintRecord = model && typeof model === "object" ? (model as Record<string, unknown>) : undefined;
 	// Pi's cloud catalog is a labeled model maximum. A synthesized local model
@@ -754,8 +754,8 @@ export function refineRuntimeTargetWithModelHints(
 	};
 }
 
-export function runtimeTargetSnapshot(target: ResolvedRuntimeTarget): RuntimeTargetSnapshot {
-	const snapshot: RuntimeTargetSnapshot = {
+export function runtimeConnectionSnapshot(target: ResolvedRuntimeConnection): RuntimeConnectionSnapshot {
+	const snapshot: RuntimeConnectionSnapshot = {
 		targetId: target.targetId,
 		runtimeId: target.runtimeId,
 		runtimeKind: target.runtimeKind,

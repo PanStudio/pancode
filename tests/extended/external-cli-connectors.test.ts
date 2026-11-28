@@ -16,7 +16,7 @@ import { runUsageFromCallRecords } from "../../src/domains/dispatch/run-call-usa
 import { peerModeCapabilities } from "../../src/domains/interop/peer-modes.js";
 import type { InteropAgentRecord } from "../../src/domains/interop/types.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
-import { resolveRuntimeTarget } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import codexCliRuntime from "../../src/domains/providers/runtimes/codex/codex-cli.js";
 import { opencodeCliRuntime, piCliRuntime } from "../../src/domains/providers/runtimes/external-cli-peers.js";
 import { buildCodexExecArgs, startCodexCliWorkerRun } from "../../src/engine/codex/subprocess-runtime.js";
@@ -191,9 +191,9 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 				list: () => [],
 				knowledgeBase: { lookup: () => null, entries: () => [] },
 			} as unknown as ProvidersContract;
-			const dispatch = resolveRuntimeTarget(providers, { targetId: target.id, use: "dispatch" });
+			const dispatch = resolveRuntimeConnection(providers, { targetId: target.id, use: "dispatch" });
 			ok(dispatch.ok, `${runtime.id}: ${dispatch.diagnostics.map((item) => item.message).join("; ")}`);
-			const main = resolveRuntimeTarget(providers, { targetId: target.id, use: "orchestrator" });
+			const main = resolveRuntimeConnection(providers, { targetId: target.id, use: "orchestrator" });
 			equal(main.ok, false);
 		}
 	});
