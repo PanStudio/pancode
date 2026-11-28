@@ -8,6 +8,7 @@
 import type { RefuseProposalResult } from "../agentives/index.js";
 import type { DispatchRequest } from "./contract.js";
 import type { ExecutionPlanAgentStep } from "./execution-plan.js";
+import { withDispatchIntentWriteRoots } from "./intent.js";
 
 export interface LiveGraphAddTask {
 	step: ExecutionPlanAgentStep;
@@ -82,6 +83,71 @@ export interface LiveCollectiveRegistry {
 	findByRunId(runId: string): LiveCollectiveHandle | null;
 	bindRun(collectiveKey: string, runId: string): void;
 	unbindRun(runId: string): void;
+}
+
+/**
+ * The open collective `target` names, when the calling session may edit its graph. A collective started by another
+ * session refuses; a caller with no session (a host-owned call) may edit any.
+ */
+export function editableCollective(
+	registry: LiveCollectiveRegistry | undefined,
+	target: { collective: string } | { runId: string },
+	callerSession: string | null,
+): { ok: true; handle: LiveCollectiveHandle } | { ok: false; reason: string } {
+	if (registry === undefined)
+		return { ok: false, reason: "live collective graph edits are not available in this context" };
+	const handle = "collective" in target ? registry.get(target.collective) : registry.findByRunId(target.runId);
+	if (handle === null) {
+		const named = "collective" in target ? `collective '${target.collective}'` : `run '${target.runId}'`;
+		return { ok: false, reason: `${named} is not an open editable collective in this session` };
+	}
+	if (handle.ownerSessionId !== null && callerSession !== null && handle.ownerSessionId !== callerSession) {
+		return {
+			ok: false,
+			reason: `collective '${handle.collectiveId}' belongs to another session; only the owning session can edit its graph`,
+		};
+	}
+	return { ok: true, handle };
+}
+
+type EditConfirmation = { actionClass: string; requestId: string } | undefined;
+
+/**
+ * Who approves a live edit: the operator's confirmation of this call, then yolo autonomy, then the read-only exemption
+ * the controller re-checks against the edit's scope. Undefined leaves the edit unapproved.
+ */
+export function liveEditApproval(confirmed: EditConfirmation, autonomy: string, readOnly: true): LiveGraphEditApproval;
+export function liveEditApproval(
+	confirmed: EditConfirmation,
+	autonomy: string,
+	readOnly: boolean,
+): LiveGraphEditApproval | undefined;
+export function liveEditApproval(
+	confirmed: EditConfirmation,
+	autonomy: string,
+	readOnly: boolean,
+): LiveGraphEditApproval | undefined {
+	if (confirmed?.actionClass === "dispatch") return { basis: "operator", requestId: confirmed.requestId };
+	if (autonomy === "yolo") return { basis: "yolo" };
+	return readOnly ? { basis: "read-only" } : undefined;
+}
+
+/** The request a live revise leaves for a step: its new brief, and the new write scope when the edit set one. */
+export function revisedStepRequest(
+	request: DispatchRequest,
+	step: ExecutionPlanAgentStep,
+	change: { task?: string; writes?: ReadonlyArray<string> },
+): DispatchRequest {
+	const next: DispatchRequest = { ...request, task: change.task ?? step.task };
+	if (change.writes === undefined) return next;
+	if (request.intent !== undefined) next.intent = withDispatchIntentWriteRoots(request.intent, change.writes);
+	if (change.writes.length > 0) {
+		next.writeRoots = [...change.writes];
+	} else {
+		delete next.writeRoots;
+		next.readOnly = true;
+	}
+	return next;
 }
 
 function keyOf(ledgerId: string, collectiveId: string): string {

@@ -7,7 +7,7 @@ import type { AgentSpec } from "../domains/agents/spec.js";
 import type { DispatchContract, DispatchPlanTaskResolution, DispatchRequest } from "../domains/dispatch/contract.js";
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { executePlan } from "../domains/dispatch/execution-scheduler.js";
-import { withDispatchIntentWriteRoots } from "../domains/dispatch/intent.js";
+import { revisedStepRequest } from "../domains/dispatch/live-collectives.js";
 import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
 import { sessionLedgerId } from "./dispatch-call.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
@@ -158,22 +158,7 @@ export async function runDependencyPlan<T, S>(input: {
 			onEditReviseStep(step, change) {
 				const existing = byStep.get(step.id);
 				if (existing === undefined) return;
-				const nextRequest: DispatchRequest = {
-					...existing.request,
-					task: change.task ?? step.task,
-				};
-				if (change.writes !== undefined) {
-					if (existing.request.intent !== undefined) {
-						nextRequest.intent = withDispatchIntentWriteRoots(existing.request.intent, change.writes);
-					}
-					if (change.writes.length > 0) {
-						nextRequest.writeRoots = [...change.writes];
-					} else {
-						delete nextRequest.writeRoots;
-						nextRequest.readOnly = true;
-					}
-				}
-				byStep.set(step.id, { ...existing, request: nextRequest });
+				byStep.set(step.id, { ...existing, request: revisedStepRequest(existing.request, step, change) });
 			},
 			preflight(step) {
 				const bound = byStep.get(step.id);

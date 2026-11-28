@@ -1217,6 +1217,17 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				{ sessionId: "sess-detach-restart" },
 			);
 			assert.equal(addRes.kind, "ok", addRes.kind === "error" ? addRes.message : "");
+			const unknownRes = await dispatchTool.run(
+				{ collective: "no-such", agent: "scout", id: "step-x", task: "nowhere" },
+				{ sessionId: "sess-detach-restart" },
+			);
+			assert.equal(unknownRes.kind, "error");
+			if (unknownRes.kind === "error") {
+				assert.equal(
+					unknownRes.message,
+					"dispatch: collective 'no-such' is not an open editable collective in this session",
+				);
+			}
 
 			const restartRes = await steerTool.run(
 				{
