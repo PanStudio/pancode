@@ -1529,8 +1529,10 @@ describe("gateway MCP capabilities", () => {
 			tool: ToolNames.Gateway,
 			args: { op: "call", capability: ECHO, args: { text: "x" } },
 		});
-		strictEqual(denied.kind, "blocked");
-		if (denied.kind === "blocked") ok(denied.reason.includes("read-only"), denied.reason);
+		// A read-only registry carries its ceiling into the call as a read-only turn, so Z1 refuses the launch.
+		if (denied.kind !== "ok" || denied.result.kind !== "error") throw new Error(JSON.stringify(denied));
+		ok(denied.result.message.includes("trusted as unknown, and a read-only turn"), denied.result.message);
+		strictEqual(readOnly.clients.length, 0);
 		deepStrictEqual(readOnly.parks, []);
 		ok(untrustMcpServer({ cwd: scene.project, configDir: scene.configDir, id: "fake" }).ok);
 	});
