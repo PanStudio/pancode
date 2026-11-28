@@ -60,11 +60,10 @@ import {
 	serveIsolatedWorker,
 } from "../../core/sandbox/worker-isolation.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import type { LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import {
-	type AgentLedgerBody,
 	isControlLine,
 	isReceiptBearingFrame,
-	type LedgerRefusal,
 	parseBulkFrame,
 	parseWorkerHookRequest,
 	WORKER_BULK_FRAME_MAX_BYTES,
@@ -233,14 +232,15 @@ export interface WorkerProcessOptions {
 	onControl?: (frame: { kind: "heartbeat" | "cancel_ack" }) => void;
 	/**
 	 * One agent-ledger proposal from the worker, within its attempt budget and
-	 * body bound. The worker supplies the body and its flow set and nothing
-	 * else; the orchestrator stamps every attribution field from its own
-	 * admission record. The result is the worker's ack.
+	 * already checked against the kernel's proposal shape and entry bound. The
+	 * worker supplies the proposal and its flow set and nothing else; the host
+	 * stamps every other entry field from its own admission record. The result
+	 * is the worker's ack; a refusal's reason reaches the model.
 	 */
 	onLedgerPropose?: (
-		body: AgentLedgerBody,
+		proposal: LedgerProposal,
 		flowRestrictions?: FlowRestrictionSet,
-	) => Promise<{ id: string } | { refusal: LedgerRefusal }>;
+	) => Promise<{ id: string } | { refusal: LedgerRefusalCode; reason: string }>;
 	/**
 	 * One model the worker's request loaded and pinned. The orchestrator owns the
 	 * release of worker loads, so dispatch adopts each report into its own

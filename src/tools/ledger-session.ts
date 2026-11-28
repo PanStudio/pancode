@@ -39,14 +39,14 @@ export function createSessionLedgerTool(dispatch: DispatchContract, flow?: Regis
 				},
 				post(proposal, flowRestrictions) {
 					const refusal = flow?.refusal();
-					if (refusal) return { ok: false, reason: refusal };
+					if (refusal) return { ok: false, reason: "unavailable", detail: refusal };
 					const ledger = heldLedger(id);
-					if (ledger === undefined) return { ok: false, reason: `agent ledger ${id} is closed` };
+					if (ledger === undefined) return { ok: false, reason: "closed", detail: `agent ledger ${id} is not held` };
 					const carried = mergeFlowRestrictions(flow?.carried(), flowRestrictions);
 					const admitted = ledger.propose({ principal: "main" }, proposal, carried ?? undefined);
 					return admitted.ok
 						? { ok: true, id: admitted.entry.id }
-						: { ok: false, reason: admitted.reason, detail: admitted.code };
+						: { ok: false, reason: admitted.code, detail: admitted.reason };
 				},
 			};
 		},
