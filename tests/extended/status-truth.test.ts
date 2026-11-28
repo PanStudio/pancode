@@ -825,7 +825,7 @@ test("a no-answer receipt says why, with or without usage, and never wears the g
 });
 
 test("each provider failure names its own way out", () => {
-	const route = { targetId: "gw", url: "http://gw.test:4000" };
+	const route = { connectionId: "gw", url: "http://gw.test:4000" };
 	const refused = providerFailureAdvice({ ...route, stage: "auth", errorClass: "http_401" });
 	match(refused, /^pancode configure --id gw replaces it/u);
 	const cut = providerFailureAdvice({ ...route, stage: "transport", errorClass: "stream_dropped", partialReply: true });
@@ -837,7 +837,7 @@ test("each provider failure names its own way out", () => {
 });
 
 test("a provider failure leads with a plain sentence and the rail gives the block's way out", () => {
-	const route = { targetId: "gw", url: "http://gw.test:4000" };
+	const route = { connectionId: "gw", url: "http://gw.test:4000" };
 	const dropped = { ...route, stage: "transport", errorClass: "stream_dropped", partialReply: true };
 	strictEqual(providerFailureHeadline(dropped), "The connection dropped before the reply finished.");
 	strictEqual(providerFailureRailFacts(dropped)?.cause.text, "connection dropped");
@@ -1427,8 +1427,8 @@ test("a route pick says what it does to the running turn, and only what is still
 });
 
 test("a moved request reads as a move, and the same model on another target names the targets", () => {
-	const movedFrom = { targetId: "a", modelId: "lab/first-model" };
-	const movedTo = { targetId: "b", modelId: "lab/second-model" };
+	const movedFrom = { connectionId: "a", modelId: "lab/first-model" };
+	const movedTo = { connectionId: "b", modelId: "lab/second-model" };
 	const moved = { phase: "moved", attempt: 1, maxAttempts: 1, movedFrom, movedTo } as const;
 	strictEqual(
 		formatRetryStatus({ ...moved, movedAborted: true }),
@@ -1439,7 +1439,7 @@ test("a moved request reads as a move, and the same model on another target name
 		"moved to Second-model instead of waiting on First-model",
 	);
 	strictEqual(
-		formatRetryStatus({ ...moved, movedTo: { targetId: "b", modelId: movedFrom.modelId }, movedAborted: true }),
+		formatRetryStatus({ ...moved, movedTo: { connectionId: "b", modelId: movedFrom.modelId }, movedAborted: true }),
 		"moved to b · a had sent no output",
 	);
 });
@@ -1850,7 +1850,7 @@ test("a recorded validation failure reads as failed on the card and keeps its so
 		runId: "run-1",
 		origin: "user",
 		agentId: "coder",
-		runtime: { kind: "pancode", targetId: "mock", wireModelId: "mock/model" },
+		runtime: { kind: "pancode", connectionId: "mock", wireModelId: "mock/model" },
 		text: "",
 		droppedLines: 0,
 		tools: [],
@@ -2353,7 +2353,7 @@ test("a card replayed by /fork while its worker runs keeps streaming and settles
 			origin: "agent",
 			agentId: "coder",
 			task: "write slugify",
-			runtime: { kind: "pancode", targetId: "local", wireModelId: "worker-model" },
+			runtime: { kind: "pancode", connectionId: "local", wireModelId: "worker-model" },
 		},
 	] as unknown as SessionEntry[];
 	const replay = { readWorkerRunResult: () => ({ outcome: "running" as const, stillRunning: true }) };

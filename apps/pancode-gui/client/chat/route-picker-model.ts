@@ -20,7 +20,7 @@ export function routeDraft(
 	if (scope === "conversation" && !config) return null;
 	const chat = settings?.settings.chat;
 	return {
-		target: (scope === "conversation" && config?.target !== undefined ? config.target : chat?.connection) ?? "",
+		target: (scope === "conversation" && config?.connection !== undefined ? config.connection : chat?.connection) ?? "",
 		model:
 			(scope === "conversation" ? config?.options.find((row) => row.id === "model")?.currentValue : chat?.model) ?? "",
 		thinking:
@@ -95,8 +95,11 @@ export function routePickerChoices(
 	if (draft.target && !targets.some((row) => row.value === draft.target))
 		targets.unshift({ value: draft.target, label: draft.target });
 	if (!draft.target)
-		targets.unshift({ value: "", label: config?.target === null ? "No connection selected" : "Connection not reported" });
-	const current = draft.target === (config?.target ?? "");
+		targets.unshift({
+			value: "",
+			label: config?.connection === null ? "No connection selected" : "Connection not reported",
+		});
+	const current = draft.target === (config?.connection ?? "");
 	const models: ModelOption[] = current
 		? (modelControl?.options ?? []).map((row) => ({ value: row.value, label: row.name }))
 		: (inventory?.find((row) => row.id === draft.target)?.models ?? []).map((model) => ({ value: model, label: model }));
@@ -108,7 +111,7 @@ export function routePickerChoices(
 		models,
 		targetEditable: (targetControl?.options.length ?? 0) > 0,
 		modelEditable: models.some((row) => row.value !== draft.model),
-		needsConnectionSetup: config?.target === null && targetControl === undefined,
+		needsConnectionSetup: config?.connection === null && targetControl === undefined,
 	};
 }
 
@@ -119,7 +122,7 @@ export function thinkingControlNote(
 	levels: readonly string[],
 ): string | null {
 	if (
-		draft.target === (config?.target ?? "") &&
+		draft.target === (config?.connection ?? "") &&
 		draft.model === config?.options.find((row) => row.id === "model")?.currentValue
 	) {
 		const control = config?.options.find((row) => row.id === "thinkingLevel");

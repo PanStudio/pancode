@@ -10,7 +10,7 @@ const text = Type.String({ maxLength: 256 });
 const nullable = Type.Union([text, Type.Null()]);
 export const CliTargets = Type.Object(
 	{
-		targets: Type.Array(
+		connections: Type.Array(
 			Type.Object(
 				{
 					id: text,
@@ -36,11 +36,11 @@ export const CliTargets = Type.Object(
 );
 export const TargetOperationResult = Type.Object(
 	{
-		kind: Type.Literal("targets"),
+		kind: Type.Literal("connections"),
 		id: Id,
 		message: Type.String(),
 		exitCode: Type.Literal(0),
-		targets: CliTargets,
+		connections: CliTargets,
 		/** What a connection check found, so the panel names a missing component rather than a reachability verdict. */
 		probe: Type.Optional(TargetProbe),
 		settings: Type.Optional(SettingsReport),

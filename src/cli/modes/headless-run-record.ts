@@ -129,7 +129,7 @@ function mainAgentRow(
 		executionRole: "builder",
 		requestOrigin: "user",
 		task,
-		targetId: snapshot.targetId,
+		connectionId: snapshot.targetId,
 		wireModelId: snapshot.wireModelId,
 		runtimeId: snapshot.runtimeId,
 		runtimeKind: snapshot.runtimeKind,

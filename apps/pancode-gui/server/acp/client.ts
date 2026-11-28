@@ -125,7 +125,7 @@ function readCapabilities(result: unknown): AgentCapabilities {
 				}
 			: {}),
 		...maybe("settings", optional(Settings, meta[ACP_SETTINGS_META_KEY])),
-		...maybe("targets", optional(Targets, meta[ACP_TARGETS_META_KEY])),
+		...maybe("connections", optional(Targets, meta[ACP_TARGETS_META_KEY])),
 		...maybe("steering", optional(SteeringCapability, meta[ACP_STEERING_META_KEY])),
 		...maybe("queue", optional(QueueCapability, meta[ACP_QUEUE_META_KEY])),
 		...maybe("readouts", optional(ReadoutsCapability, meta[ACP_READOUTS_META_KEY])),
@@ -307,11 +307,11 @@ export class AcpClient {
 		const mode = record(record(result).modes).currentModeId;
 		const described = readModeDescriptions(record(result).modes);
 		const options = projectConfigOptions(record(result).configOptions);
-		const target = record(record(record(result)._meta)[ACP_SESSION_META_KEY]).connection;
+		const connection = record(record(record(result)._meta)[ACP_SESSION_META_KEY]).connection;
 		if (options !== undefined && this.config === previousConfig)
 			this.config = {
 				options,
-				...(target === null || (typeof target === "string" && target.length <= 128) ? { target } : {}),
+				...(connection === null || (typeof connection === "string" && connection.length <= 128) ? { connection } : {}),
 			};
 		if (sessionId) {
 			if (described) this.modeDescriptions.set(sessionId, described);
@@ -403,11 +403,11 @@ export class AcpClient {
 		const options = projectConfigOptions(result.configOptions);
 		if (options === undefined) throw new AppProblem("upstream_acp", "PanCode omitted session configuration.");
 		if (this.config === previous) {
-			const target = record(record(result._meta)[ACP_SESSION_META_KEY]).connection;
+			const connection = record(record(result._meta)[ACP_SESSION_META_KEY]).connection;
 			this.config = {
 				...previous,
 				options,
-				...(target === null || (typeof target === "string" && target.length <= 128) ? { target } : {}),
+				...(connection === null || (typeof connection === "string" && connection.length <= 128) ? { connection } : {}),
 			};
 		}
 		if (!this.config) throw new AppProblem("upstream_acp", "PanCode omitted session configuration.");

@@ -458,7 +458,7 @@ export async function runAcpSurface(
 								kind: "modelChange",
 								parentTurnId: session.leafId(meta.id),
 								provider: providers.getConnection(target)?.runtime ?? target,
-								target,
+								connection: target,
 								modelId: model,
 							});
 							session.flushAppends?.();

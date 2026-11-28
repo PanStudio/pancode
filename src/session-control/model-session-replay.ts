@@ -141,7 +141,7 @@ export function withContinuityReplay(
 	options: RehydrateChatPanelOptions,
 	session: Pick<SessionContract, "current"> | undefined,
 ): ModelReplayOptions {
-	const routeTarget = session?.current()?.target;
+	const routeTarget = session?.current()?.connection;
 	const merged: ModelReplayOptions = {
 		...options,
 		...(routeTarget ? { routeTarget } : {}),

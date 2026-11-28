@@ -806,7 +806,7 @@ test("a replayed act states the age its ledger entry records in /view, not the a
 			kind: "modelChange",
 			provider: "dynamo",
 			modelId: "qwopus",
-			target: "blade",
+			connection: "blade",
 		},
 	] as SessionEntry[];
 	let clock = Date.parse("2026-09-23T12:00:00Z");
@@ -1348,7 +1348,7 @@ test("a replayed receipt says the turn ended with workers still running when the
 			runId: "run-a",
 			origin: "agent",
 			agentId: "coder",
-			runtime: { kind: "pancode", targetId: "local", wireModelId: "worker-model" },
+			runtime: { kind: "pancode", connectionId: "local", wireModelId: "worker-model" },
 		},
 		{
 			kind: "message",

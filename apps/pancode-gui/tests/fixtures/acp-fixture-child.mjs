@@ -185,7 +185,7 @@ const recordExchange = (prompt, answer) => {
 				createdAt: at,
 				endedAt: null,
 				model: settings.chat.model,
-				target: settings.chat.connection,
+				connection: settings.chat.connection,
 				pancodeVersion: "0",
 				piMonoVersion: "0",
 				platform: process.platform,
@@ -675,7 +675,7 @@ const fleetPreview = (name, vars) =>
 								scope: "readonly",
 								agentId: "scout",
 								writes: null,
-								route: { targetId: "fixture", model: "fixture-model", nodeId: "local" },
+								route: { connectionId: "fixture", model: "fixture-model", nodeId: "local" },
 							},
 						],
 					},
@@ -688,7 +688,7 @@ const fleetPreview = (name, vars) =>
 								scope: "workspace",
 								agentId: "writer",
 								writes: ["reports/"],
-								route: { targetId: "fixture", model: "fixture-small", nodeId: "local" },
+								route: { connectionId: "fixture", model: "fixture-small", nodeId: "local" },
 							},
 						],
 					},
@@ -858,7 +858,7 @@ const fleet = () => {
 			"safety.tool_budget_exceeded",
 			{ tool: "bash", callsThisTurn: 41, softBudget: 40, hardCeiling: 60, interrupted: false },
 		],
-		["provider.health_changed", { targetId: "fixture", status: "degraded", available: true, latencyMs: 5 }],
+		["provider.health_changed", { connectionId: "fixture", status: "degraded", available: true, latencyMs: 5 }],
 		[
 			"run.scope_notice_raised",
 			{ code: "write_root_dot_unconfined", level: "warning", message: "[dispatch scope] a root of '.' set no boundary." },
@@ -1037,7 +1037,7 @@ async function handle(frame) {
 					setTimeout(
 						() =>
 							event("provider.health_changed", {
-								targetId: settings.chat.connection,
+								connectionId: settings.chat.connection,
 								status: "healthy",
 								available: true,
 								latencyMs: 5,

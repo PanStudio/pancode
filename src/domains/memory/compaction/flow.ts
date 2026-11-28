@@ -450,7 +450,7 @@ export async function runCompactionFlow(
 			return result;
 		}
 		if (result.usage) {
-			result.usage = { ...result.usage, targetId: resolved.targetId, modelId: resolved.wireModelId };
+			result.usage = { ...result.usage, connectionId: resolved.targetId, modelId: resolved.wireModelId };
 		}
 
 		// Refold before publishing the carry. The projection above was resolved
@@ -472,7 +472,7 @@ export async function runCompactionFlow(
 		if (result.usage)
 			result.usage = {
 				...result.usage,
-				targetId: resolved.targetId,
+				connectionId: resolved.targetId,
 				modelId: resolved.wireModelId,
 			};
 		const entry: Omit<CompactionSummaryEntry, "timestamp"> = {

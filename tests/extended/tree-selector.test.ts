@@ -54,7 +54,7 @@ it("reads the entry a finish call leaves as the reply it closed, not as an empty
 function fixture(cwd = "/workspace") {
 	const snapshot: TreeSnapshot = {
 		sessionId: "session",
-		meta: { id: "session", cwd, createdAt: "2026-09-01T00:00:00Z", endedAt: null, model: null, target: null },
+		meta: { id: "session", cwd, createdAt: "2026-09-01T00:00:00Z", endedAt: null, model: null, connection: null },
 		leafId: "newest",
 		rootIds: ["oldest"],
 		nodesById: {

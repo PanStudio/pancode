@@ -108,7 +108,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 						</div>
 					)}
 					{targets.data?.truncated && <PanelEmpty>{emptyState.bounded("connections", "Later")}</PanelEmpty>}
-					{targets.data && !targets.data.targets.length && (
+					{targets.data && !targets.data.connections.length && (
 						<PanelEmpty>No model connection is configured yet. Add a connection to start a conversation.</PanelEmpty>
 					)}
 					<ConnectionSetup />
@@ -140,7 +140,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 						</section>
 					)}
 					<div className="config-entries">
-						{targets.data?.targets.map((target) => (
+						{targets.data?.connections.map((target) => (
 							<article className="trace-panel connection-card" key={target.id} aria-label={target.id}>
 								<h2>{target.id}</h2>
 								<p>

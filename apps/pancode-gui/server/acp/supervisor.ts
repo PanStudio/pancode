@@ -1070,11 +1070,11 @@ export class Supervisor {
 		if (update.sessionUpdate === "config_option_update") {
 			const options = projectConfigOptions(update.configOptions);
 			if (options === undefined) throw new AppProblem("upstream_acp", "PanCode omitted session configuration.");
-			const target = record(meta[ACP_SESSION_META_KEY]).connection;
+			const connection = record(meta[ACP_SESSION_META_KEY]).connection;
 			const config = {
 				...entry.client.config,
 				options,
-				...(target === null || (typeof target === "string" && target.length <= 128) ? { target } : {}),
+				...(connection === null || (typeof connection === "string" && connection.length <= 128) ? { connection } : {}),
 			};
 			entry.client.config = config;
 			this.publish({
@@ -1311,13 +1311,13 @@ export class Supervisor {
 	}
 	async targets(id: string) {
 		const client = this.active(id).client;
-		if (!client.capabilities.targets?.list)
+		if (!client.capabilities.connections?.list)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection inventory.");
 		const raw = Value.Clean(AcpTargetList, await client.request(ACP_TARGETS_LIST_METHOD, {}));
 		if (!Value.Check(AcpTargetList, raw))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
 		const projected = Value.Clean(SessionTargets, {
-			targets: raw.connections,
+			connections: raw.connections,
 			truncated: record(raw._meta)[ACP_TRUNCATED_META_KEY] === true,
 		});
 		if (!Value.Check(SessionTargets, projected))
@@ -1325,7 +1325,7 @@ export class Supervisor {
 		return projected;
 	}
 	probe(id: string, targetId: string) {
-		if (!this.active(id).client.capabilities.targets?.probe)
+		if (!this.active(id).client.capabilities.connections?.probe)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
 		return this.projected(id, ACP_TARGETS_PROBE_METHOD, { connectionId: targetId }, TargetProbe);
 	}

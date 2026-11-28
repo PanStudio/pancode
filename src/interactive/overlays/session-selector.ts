@@ -143,7 +143,7 @@ function formatRelativeTime(iso: string | null | undefined, now: number = Date.n
 
 /** The session's connection and model the way the composer names them: `mock · mock/judge-model`. */
 function shortTarget(meta: SessionMeta): string {
-	const target = sanitizeCallTargetText(meta.target ?? "");
+	const target = sanitizeCallTargetText(meta.connection ?? "");
 	const model = sanitizeCallTargetText(meta.model ?? "");
 	if (!target && !model) return "no connection";
 	if (target && model) return `${target} ${GLYPH.sep} ${model}`;

@@ -37,13 +37,13 @@ function items(value: unknown): unknown[] {
 	return value;
 }
 async function readTargets(client: AcpClient): Promise<CliTargets> {
-	if (!client.capabilities.targets?.list)
+	if (!client.capabilities.connections?.list)
 		throw new AppProblem("unsupported", "This PanCode build does not expose connection inventory.");
 	const raw = Value.Clean(AcpTargetList, await client.request(ACP_TARGETS_LIST_METHOD, {}));
 	if (!Value.Check(AcpTargetList, raw))
 		throw new AppProblem("upstream_acp", "PanCode returned an invalid connection inventory.");
 	const result = {
-		targets: raw.connections.map((target) => ({
+		connections: raw.connections.map((target) => ({
 			id: target.id,
 			runtime: target.runtime,
 			url: target.url ?? null,
@@ -117,7 +117,7 @@ export class TargetsService {
 						const result = await this.control(
 							workspaceId,
 							async (client) => {
-								if (!client.capabilities.targets?.probe)
+								if (!client.capabilities.connections?.probe)
 									throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
 								const probe = Value.Clean(
 									AcpTargetProbe,
@@ -125,12 +125,12 @@ export class TargetsService {
 								);
 								if (!Value.Check(AcpTargetProbe, probe) || probe.connectionId !== id)
 									throw new AppProblem("upstream_acp", "PanCode returned an invalid connection probe.");
-								return { probe, targets: await readTargets(client) };
+								return { probe, connections: await readTargets(client) };
 							},
 							signal,
 						);
 						probe = result.probe;
-						probedTargets = result.targets;
+						probedTargets = result.connections;
 					} else {
 						await this.runner.run({ kind: `targets.${action}`, id }, cwd, signal);
 					}
@@ -156,7 +156,7 @@ export class TargetsService {
 					);
 				}
 				return {
-					kind: "targets",
+					kind: "connections",
 					id,
 					exitCode: 0,
 					message:
@@ -167,7 +167,7 @@ export class TargetsService {
 							: action === "signout"
 								? `Signed out of ${id}. Its stored credential is removed; the connection stays configured and needs a new sign-in before it is used.`
 								: "User connection settings updated.",
-					targets,
+					connections: targets,
 					...(probe ? { probe } : {}),
 					...(settings ? { settings } : {}),
 				};

@@ -18,17 +18,17 @@ import type { SessionEntry } from "./entries.js";
  * A row whose selection the route clamped (bt-37) also yields that selection.
  */
 export function resumedSessionRoute(
-	meta: { target: string | null; model: string | null },
+	meta: { connection: string | null; model: string | null },
 	entries: ReadonlyArray<SessionEntry>,
 ): ResumedRoute {
-	let target = meta.target ?? null;
+	let target = meta.connection ?? null;
 	let model = meta.model ?? null;
 	let thinkingLevel: ThinkingLevel | undefined;
 	let thinkingSelection: ThinkingLevel | undefined;
 	for (const entry of entries) {
 		if (entry.kind === "modelChange") {
-			if (entry.target.length === 0 || entry.modelId.length === 0) continue;
-			target = entry.target;
+			if (entry.connection.length === 0 || entry.modelId.length === 0) continue;
+			target = entry.connection;
 			model = entry.modelId;
 			continue;
 		}
@@ -108,7 +108,7 @@ export function restoreResumedSessionRoute(
 				parentTurnId,
 				provider: runtimeId,
 				modelId: effective.model,
-				target: effective.connection,
+				connection: effective.connection,
 			});
 		}
 		ports.persistThinkingLevel();

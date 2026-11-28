@@ -51,7 +51,7 @@ export const EvidenceRun = Type.Object(
 		startedAt: nullable,
 		endedAt: nullable,
 		agentId: nullable,
-		targetId: nullable,
+		connectionId: nullable,
 		wireModelId: nullable,
 		outcome: nullable,
 		firstPassSuccess: Type.Union([Type.Boolean(), Type.Null()]),

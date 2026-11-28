@@ -14,7 +14,7 @@ export const SetupStatus = Type.Object(
 			Type.Literal("needs-model"),
 			Type.Literal("needs-credentials"),
 		]),
-		targetId: Type.Union([Id, Type.Null()]),
+		connectionId: Type.Union([Id, Type.Null()]),
 		model: Type.Union([text, Type.Null()]),
 		/** The thinking level a new task starts with, from the same settings layers as the model. */
 		thinkingLevel: Type.Optional(text),
@@ -64,7 +64,7 @@ export const SetupState = Type.Object(
 	},
 	closed,
 );
-export const SetupStart = Type.Object({ targetId: Type.Optional(Id) }, closed);
+export const SetupStart = Type.Object({ connectionId: Type.Optional(Id) }, closed);
 export const SetupAnswer = Type.Union([
 	Type.Object(
 		{

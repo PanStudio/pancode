@@ -71,7 +71,7 @@ export const AgentCapabilities = Type.Object(
 		trustRefresh: Type.Optional(Type.Literal(ACP_SESSION_TRUST_METHOD)),
 		session: Type.Optional(SessionCapability),
 		settings: Type.Optional(AcpSettingsCapability),
-		targets: Type.Optional(AcpTargetsCapability),
+		connections: Type.Optional(AcpTargetsCapability),
 		steering: Type.Optional(SteeringCapability),
 		/** Edit, reorder and send one waiting message. */
 		queue: Type.Optional(QueueCapability),

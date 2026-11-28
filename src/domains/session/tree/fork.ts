@@ -318,7 +318,7 @@ function startForkChild(
 	const next = startSession({
 		cwd: cwd ?? parentMeta.cwd,
 		model: parentMeta.model,
-		target: parentMeta.target,
+		target: parentMeta.connection,
 		initialEntries: branch.entries,
 		initialTree: branch.tree,
 		parentSession: branch.parentCurrentPath,

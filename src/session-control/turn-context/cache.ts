@@ -207,7 +207,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 				: (shared.sentSystemPrompt ??
 					(recorded?.systemPromptHash === undefined
 						? undefined
-						: { route: JSON.stringify([recorded.targetId, recorded.modelId]), hash: recorded.systemPromptHash }));
+						: { route: JSON.stringify([recorded.connectionId, recorded.modelId]), hash: recorded.systemPromptHash }));
 			// A recompile already names this change; the reason catches a prefix that moved without one.
 			if (previous?.route === route && previous.hash !== hash && !shared.callColdReasons.includes("prompt_recompiled")) {
 				noteColdReason("system_prompt_changed");
@@ -267,7 +267,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 				now,
 				shared.state.runtime
 					? {
-							targetId: shared.state.runtime.targetId,
+							connectionId: shared.state.runtime.targetId,
 							modelId: shared.state.runtime.wireModelId,
 							thinkingLevel: wireEffort ?? shared.state.runtime.runtimeResolution.effectiveThinkingLevel,
 							toolChoice: shared.cacheRequestToolChoice,

@@ -2148,7 +2148,7 @@ describe("production compaction controls", () => {
 		strictEqual(foregroundStreamUsage()[key] ?? 0, 0);
 		const persisted = f.entries().find((entry) => entry.kind === "compactionSummary");
 		ok(persisted?.kind === "compactionSummary");
-		strictEqual(persisted.usage?.targetId, "summary-target");
+		strictEqual(persisted.usage?.connectionId, "summary-target");
 		strictEqual(persisted.usage?.modelId, "summary");
 		// CTX-12: the checkpoint follows the kept suffix on /tree instead of branching beside it.
 		ok(pathLeaf && persisted.firstKeptTurnId.length > 0 && persisted.firstKeptTurnId !== pathLeaf);
@@ -2732,7 +2732,7 @@ describe("production compaction controls", () => {
 					// A legacy result predates route attribution, including the summarizer's
 					// own cost provenance (5996f82c6), so it falls back to the chat runtime.
 					if (legacy && result?.usage) {
-						delete result.usage.targetId;
+						delete result.usage.connectionId;
 						delete result.usage.modelId;
 					}
 					return result;

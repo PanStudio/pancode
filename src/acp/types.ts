@@ -513,7 +513,7 @@ export interface AcpErrorDetail {
 	supported?: number[];
 	modelSelection?: {
 		code: "model_not_declared";
-		targetId: string | null;
+		connectionId: string | null;
 		requestedModel: string | null;
 		availableModels: string[];
 		remedy: string;

@@ -52,7 +52,7 @@ function describeStep(step: FleetStep): FleetStepRow {
 				? step.argv.join(" ")
 				: null
 			: step.route
-				? [step.route.targetId, step.route.model, step.route.nodeId === "local" ? null : `on ${step.route.nodeId}`]
+				? [step.route.connectionId, step.route.model, step.route.nodeId === "local" ? null : `on ${step.route.nodeId}`]
 						.filter(Boolean)
 						.join(" · ")
 				: (step.connection ?? null);

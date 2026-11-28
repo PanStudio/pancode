@@ -283,7 +283,7 @@ export interface ModelChangeEntry extends BaseSessionEntry {
 	kind: "modelChange";
 	provider: string;
 	modelId: string;
-	target: string;
+	connection: string;
 }
 
 export interface ThinkingLevelChangeEntry extends BaseSessionEntry {
@@ -329,7 +329,7 @@ export type CompactionTrigger = "auto" | "force" | "overflow" | "step";
  */
 export interface CompactionUsage {
 	/** Executing route; absent when the compaction path did not stamp one. */
-	targetId?: string;
+	connectionId?: string;
 	/** Requested wire model ID, not a verified physical backend identity. */
 	modelId?: string;
 	input: number;
@@ -690,7 +690,7 @@ export type WorkerRunRuntimeKind = "pancode" | "acp" | "claude-sdk" | "claude-co
 export interface WorkerRunRuntime {
 	kind: WorkerRunRuntimeKind;
 	/** Route facts for the runtimes that have one; an ACP peer has none. */
-	targetId?: string;
+	connectionId?: string;
 	wireModelId?: string;
 	/** Delegation peer id; ACP only. */
 	peerId?: string;
@@ -821,7 +821,7 @@ export interface EvictionAnchor {
 	tokens: number;
 	sys: number;
 	tools: number;
-	route: { targetId: string; runtimeId: string; wireModelId: string; modelKey: string };
+	route: { connectionId: string; runtimeId: string; wireModelId: string; modelKey: string };
 }
 
 export interface ContextRecallEntry extends BaseSessionEntry {
@@ -953,7 +953,7 @@ function isWorkerRunRuntime(value: unknown): value is WorkerRunRuntime {
 	if (!isRecord(value)) return false;
 	return (
 		isOneOf(value.kind, WORKER_RUN_RUNTIME_KINDS) &&
-		isOptionalString(value.targetId) &&
+		isOptionalString(value.connectionId) &&
 		isOptionalString(value.wireModelId) &&
 		isOptionalString(value.peerId)
 	);
@@ -1010,7 +1010,7 @@ function isOptionalCompactionUsage(value: unknown): boolean {
 	if (!isRecord(value)) return false;
 	const cost = value.cost;
 	return (
-		isOptionalString(value.targetId) &&
+		isOptionalString(value.connectionId) &&
 		isOptionalString(value.modelId) &&
 		isNumber(value.input) &&
 		isNumber(value.output) &&
@@ -1075,7 +1075,7 @@ function isEvictionAnchor(value: unknown): value is EvictionAnchor {
 		isNumber(value.sys) &&
 		isNumber(value.tools) &&
 		isRecord(route) &&
-		isString(route.targetId) &&
+		isString(route.connectionId) &&
 		isString(route.runtimeId) &&
 		isString(route.wireModelId) &&
 		isString(route.modelKey)
@@ -1113,7 +1113,7 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				(v.customType !== STEP_CHAIN_CUSTOM_TYPE || isStepChainData(v.data))
 			);
 		case "modelChange":
-			return isString(v.provider) && isString(v.modelId) && isString(v.target);
+			return isString(v.provider) && isString(v.modelId) && isString(v.connection);
 		case "thinkingLevelChange":
 			return (
 				isString(v.thinkingLevel) &&

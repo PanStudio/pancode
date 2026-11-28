@@ -116,7 +116,7 @@ export const AcpDispatchPlanFactsSchema = Type.Object(
 					task: Type.String({ maxLength: 1100 }),
 					role: Type.Optional(Type.String({ maxLength: 32 })),
 					position: Type.Optional(Type.Integer({ minimum: 0 })),
-					target: Type.Optional(wirePermissionPlanField),
+					connection: Type.Optional(wirePermissionPlanField),
 					model: Type.Optional(wirePermissionPlanField),
 					node: Type.Optional(wirePermissionPlanField),
 					nodeKind: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("ssh")])),

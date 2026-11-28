@@ -233,11 +233,11 @@ function runtimeIdentity(payload: DispatchStartedPayload): WorkerRunRuntime {
 		const peerId = nonEmptyString(payload.agentId);
 		return { kind, ...(peerId !== undefined ? { peerId } : {}) };
 	}
-	const targetId = nonEmptyString(payload.targetId);
+	const connectionId = nonEmptyString(payload.targetId);
 	const wireModelId = nonEmptyString(payload.wireModelId);
 	return {
 		kind,
-		...(targetId !== undefined ? { targetId } : {}),
+		...(connectionId !== undefined ? { connectionId } : {}),
 		...(wireModelId !== undefined ? { wireModelId } : {}),
 	};
 }
@@ -245,10 +245,10 @@ function runtimeIdentity(payload: DispatchStartedPayload): WorkerRunRuntime {
 /** Short route label for an attempt line: the model that ran it, or the peer that did. */
 export function workerTargetLabel(runtime: WorkerRunRuntime): string {
 	if (runtime.kind === "acp") return runtime.peerId ?? "acp";
-	if (runtime.targetId !== undefined && runtime.wireModelId !== undefined) {
-		return `${runtime.targetId}/${runtime.wireModelId}`;
+	if (runtime.connectionId !== undefined && runtime.wireModelId !== undefined) {
+		return `${runtime.connectionId}/${runtime.wireModelId}`;
 	}
-	return runtime.targetId ?? runtime.wireModelId ?? "unknown";
+	return runtime.connectionId ?? runtime.wireModelId ?? "unknown";
 }
 
 /**

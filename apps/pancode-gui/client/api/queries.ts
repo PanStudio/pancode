@@ -135,11 +135,11 @@ export function targetsQuery(client: Client, workspaceId: string | null) {
 function isTargetOperationResult(
 	result: Extract<Operation, { status: "succeeded" }>["result"],
 ): result is TargetOperationResult {
-	return "kind" in result && result.kind === "targets";
+	return "kind" in result && result.kind === "connections";
 }
 
 /** Extracts the refreshed target list from a settled target operation, if it carried one. */
 export function targetsOperationResult(operation: Operation | undefined): CliTargets | null {
 	if (operation?.status !== "succeeded") return null;
-	return isTargetOperationResult(operation.result) ? operation.result.targets : null;
+	return isTargetOperationResult(operation.result) ? operation.result.connections : null;
 }

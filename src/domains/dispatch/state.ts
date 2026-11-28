@@ -294,6 +294,7 @@ function readRuns(path = runsPath(), agentRoles?: AgentRolesResolver): RunEnvelo
 		if (
 			!isRecord(entry) ||
 			entry.version !== 1 ||
+			typeof entry.connectionId !== "string" ||
 			!isValidLedgerLocator(entry.ledgerLocator) ||
 			!check.spend(entry.spend) ||
 			!check.sums(entry.spendSums)
@@ -489,7 +490,7 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 				...(input.briefing !== undefined ? { briefing: structuredClone(input.briefing) } : {}),
 				...(input.workerContext !== undefined ? { workerContext: structuredClone(input.workerContext) } : {}),
 				...(input.steering !== undefined ? { steering: structuredClone(input.steering) } : {}),
-				targetId: input.targetId,
+				connectionId: input.connectionId,
 				wireModelId: input.wireModelId,
 				runtimeId: input.runtimeId,
 				runtimeKind: input.runtimeKind,

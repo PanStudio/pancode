@@ -58,7 +58,7 @@ export interface TreeSnapshot {
 		createdAt: string;
 		endedAt: string | null;
 		model: string | null;
-		target: string | null;
+		connection: string | null;
 		parentSessionId?: string | null;
 		parentTurnId?: string | null;
 	};
@@ -77,7 +77,7 @@ function pickMeta(meta: SessionMeta): TreeSnapshot["meta"] {
 		createdAt: meta.createdAt,
 		endedAt: meta.endedAt,
 		model: meta.model,
-		target: meta.target,
+		connection: meta.connection,
 	};
 	if (meta.parentSessionId !== undefined) out.parentSessionId = meta.parentSessionId;
 	if (meta.parentTurnId !== undefined) out.parentTurnId = meta.parentTurnId;
