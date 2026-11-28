@@ -16,11 +16,7 @@ import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
-import {
-	conditionalSecretPaths,
-	pancodeControlPaths,
-	pancodeCredentialStorePaths,
-} from "../../lib/secrets/secret-paths.js";
+import { pancodeCredentialStorePaths } from "../../lib/secrets/secret-paths.js";
 import { resolveProjectVerifierExecutionCwd } from "../../tools/verify/catalog.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
@@ -47,12 +43,6 @@ import {
 } from "./containment.js";
 import { CONFIRMED_POSTURE } from "./contract.js";
 import type { DamageControlMatch, DamageControlRule } from "./damage-control.js";
-import {
-	BUILD_OUTPUT_PATHS,
-	DEFAULT_DAMAGE_CONTROL_PATH_POLICY,
-	mergePathPolicyInputs,
-	OPERATOR_PATH_POLICY,
-} from "./default-path-policy.js";
 import type { ApprovedFlowPolicy } from "./flow-policy-snapshot.js";
 import {
 	forgetApprovedFlowPolicy,
@@ -70,7 +60,11 @@ import {
 	pancodeFloorReading,
 	pancodeFloorText,
 } from "./pancode-tree-floor.js";
-import { type CompiledPathPolicy, compilePathPolicy, evaluatePathPolicy, type PathPolicyInput } from "./path-policy.js";
+import type { CompiledPathPolicy } from "./path-policy.js";
+import { evaluatePathPolicy } from "./path-policy.js";
+import { allowDecision, baseDecision, gateDecision } from "./policy/decisions.js";
+import { createEnginePathPolicies } from "./policy/paths.js";
+import type { DefaultResort, PolicyEngineScope } from "./policy/scope.js";
 import { evaluateBashPolicy, HIDDEN_CONTENT_RULE_ID } from "./policy-bash-net.js";
 import {
 	bashPathTokenCandidates,
@@ -80,7 +74,6 @@ import {
 	flowSourceCallFor,
 	hidesShellContent,
 	operatorAuthorityTargets,
-	pancodeSkillsRootPaths,
 	pathPolicyTargets,
 } from "./policy-bash-paths.js";
 import { bashCwdArg, commandArg, cwdArg, hasShellOperators, pathArg } from "./policy-call-args.js";
@@ -173,7 +166,7 @@ import {
 	SECRET_READ_THEN_FETCH_RULE_ID,
 } from "./read-fetch-taint.js";
 import { isReadScopeTool, readScopeEscape, readScopeExemptRoots } from "./read-scope.js";
-import { formatRejection, type RejectionMessage } from "./rejection-feedback.js";
+import type { RejectionMessage } from "./rejection-feedback.js";
 import { ROUTING_PIN_HINT } from "./routing-settings.js";
 import { getCachedBaseRuleset } from "./rule-pack-loader.js";
 import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "./sandbox-escape.js";
@@ -433,20 +426,6 @@ export interface SafetyPolicyEngineOptions {
 	readExemptRoots?: ReadonlyArray<string>;
 }
 
-/** What {@link OperatorDefaultScope} resolves to for one evaluation. */
-interface DefaultResort {
-	/** Canonical: the built-in temp roots plus the operator's valid scratch roots. */
-	scratchRoots: ReadonlyArray<string>;
-	/** The call runs in the main-session sandbox. */
-	contained: boolean;
-	/** A workspace snapshot precedes a destructive call. */
-	snapshots: boolean;
-	/** The contained call runs in the read-only sandbox. */
-	readOnly?: true;
-	/** The call would run contained but asks to leave the sandbox with `unsandboxed: true`. */
-	leavesSandbox?: true;
-}
-
 /** A former hard block the operator's default turns into an ask, kept until the other rails have spoken. */
 export type DeferredAsk = Omit<
 	SafetyPolicyDecision,
@@ -503,40 +482,27 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 	const projectPolicy = options.projectPolicy ?? gateProjectSafetyPolicy(cwd, loadProjectSafetyPolicy(cwd));
 	const projectPolicyRoot =
 		projectPolicy.path === null ? cwd : path.dirname(path.dirname(path.resolve(projectPolicy.path)));
-	const compileEnginePathPolicy = (defaults: PathPolicyInput): CompiledPathPolicy => {
-		const pathPolicyInput = projectPolicy.disableDefaultPathPolicy
-			? projectPolicy.pathPolicy
-			: mergePathPolicyInputs(defaults, projectPolicy.pathPolicy);
-		// PanCode's own secret store, the desktop app's launch token, the config and build-tool files that hold a secret now and user
-		// skills, by absolute path.
-		// Config directory expansion has to happen here because
-		// the list cannot call config helpers at module scope.
-		const expandedDefaults = mergePathPolicyInputs(mergePathPolicyInputs(pathPolicyInput, OPERATOR_PATH_POLICY), {
-			zeroAccessPaths: [...pancodeCredentialStorePaths(), ...pancodeControlPaths(), ...configSecrets],
-			readOnlyPaths: [
-				...pancodeSkillsRootPaths(),
-				path.join(pancodeConfigDir(), "settings.yaml"),
-				workspaceTrustDirectory(),
-			],
-		});
-		return compilePathPolicy(expandedDefaults, projectPolicyRoot);
+	// Base pack rules apply at every posture, so they are sourced once at
+	// construction. Building the array inside evaluate() re-allocated it on
+	// every admission for no behavioral gain.
+	const sourcedRules: SourcedRule[] = baseRules.rules.map((rule) => ({ rule, source: "damage-control:base" }));
+	const scope: PolicyEngineScope = {
+		cwd,
+		writeRootCwd,
+		writeRoots,
+		writeRootsOsConfined,
+		workerSandboxContained,
+		gitControls,
+		startupPathHit,
+		skillRoots,
+		ownedTrees,
+		settingsHomes,
+		readExemptRoots,
+		projectPolicy,
+		projectPolicyRoot,
+		sourcedRules,
 	};
-	let configSecrets = conditionalSecretPaths();
-	let pathPolicy = compileEnginePathPolicy(DEFAULT_DAMAGE_CONTROL_PATH_POLICY);
-	// The operator's own session deletes build outputs and never hand-edits them
-	// (#419), so its deletes are judged without the default build-output
-	// entries, at default and at yolo alike. A project's own entries still
-	// apply. Compiled on first use: most engines never judge such a delete.
-	let operatorDeletePathPolicy: CompiledPathPolicy | null = null;
-	const operatorDeletePolicy = (): CompiledPathPolicy => {
-		operatorDeletePathPolicy ??= compileEnginePathPolicy({
-			...DEFAULT_DAMAGE_CONTROL_PATH_POLICY,
-			readOnlyPaths: (DEFAULT_DAMAGE_CONTROL_PATH_POLICY.readOnlyPaths ?? []).filter(
-				(entry) => !BUILD_OUTPUT_PATHS.includes(entry),
-			),
-		});
-		return operatorDeletePathPolicy;
-	};
+	const paths = createEnginePathPolicies(scope);
 	const flowTrusted = projectPolicy.trustVerdict === "trusted" && projectPolicy.valid;
 	// The approved flow section is remembered while trusted and consulted while
 	// not, so an unapproved edit cannot unlabel files an approved rule named.
@@ -564,31 +530,6 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		approvedFlow,
 		flowRefusal,
 	);
-	// Bash-read scanning tests argument tokens against zero-access entries only:
-	// read-only paths stay readable from bash by design, secrets do not.
-	const zeroAccessOf = (policy: CompiledPathPolicy): CompiledPathPolicy => ({
-		root: policy.root,
-		entries: policy.entries.filter((entry) => entry.kind === "zeroAccessPaths"),
-		diagnostics: [],
-	});
-	let zeroAccessPolicy = zeroAccessOf(pathPolicy);
-	/**
-	 * settings.yaml, mcp.yaml and the build-tool settings turn secret when the operator adds a header target, a server
-	 * token or a repository password mid-session, so a call that can read checks them again. A write or edit skips it: its fs calls are pinned (admission-fs-ops).
-	 */
-	const refreshConfigSecrets = (): void => {
-		const next = conditionalSecretPaths();
-		if (next === configSecrets) return;
-		configSecrets = next;
-		pathPolicy = compileEnginePathPolicy(DEFAULT_DAMAGE_CONTROL_PATH_POLICY);
-		zeroAccessPolicy = zeroAccessOf(pathPolicy);
-		operatorDeletePathPolicy = null;
-	};
-
-	// Base pack rules apply at every posture, so they are sourced once at
-	// construction. Building the array inside evaluate() re-allocated it on
-	// every admission for no behavioral gain.
-	const sourcedRules: SourcedRule[] = baseRules.rules.map((rule) => ({ rule, source: "damage-control:base" }));
 	/**
 	 * The trust, settings, skill, dev-root, protected-path and zero-access rails,
 	 * in the order a top-level call meets them.
@@ -649,10 +590,11 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		// protection (`.env`, `~/.ssh/`, `credentials.yaml`, ...) active on a
 		// broken config, which is the fail-closed intent; project-authored
 		// additions and exemptions stay gated on validity inside the loader.
-		const pathBlock = evaluateProjectPathPolicy(pathPolicy, deletes, call, callCwd, walkMemo);
+		const pathBlock = evaluateProjectPathPolicy(paths.pathPolicy, deletes, call, callCwd, walkMemo);
 		if (pathBlock !== null) {
 			// Only an entry the project authored is the project's policy; the rest is PanCode's built-in protection.
-			const authored = evaluateProjectPathPolicy(operatorPolicy(), operatorPolicy(), call, callCwd, walkMemo) !== null;
+			const authored =
+				evaluateProjectPathPolicy(paths.operatorPolicy(), paths.operatorPolicy(), call, callCwd, walkMemo) !== null;
 			return {
 				reasonCode: pathBlock.reasonCode,
 				reasons: [pathBlock.reason],
@@ -665,7 +607,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		if (call.tool === ToolNames.Bash && mutationCommand !== null) {
 			for (const target of extractCommandCdScopedTargets(mutationCommand)) {
 				const decision = evaluatePathPolicy(
-					target.operation === "delete" ? deletes : pathPolicy,
+					target.operation === "delete" ? deletes : paths.pathPolicy,
 					target.operation,
 					target.path,
 					callCwd,
@@ -684,10 +626,10 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		// (`grep -q`/`grep -sq` with a ^NAME= pattern), which is the safe
 		// protocol the credentials skill teaches.
 		if (scannedCommand !== null) {
-			const secretRead = evaluateBashZeroAccessRead(zeroAccessPolicy, scannedCommand, callCwd);
+			const secretRead = evaluateBashZeroAccessRead(paths.zeroAccessPolicy, scannedCommand, callCwd);
 			if (secretRead !== null) {
 				// Only an entry the project authored is the project's policy; the rest is PanCode's built-in protection.
-				const own = operatorPolicy();
+				const own = paths.operatorPolicy();
 				const ownZero = { ...own, entries: own.entries.filter((entry) => entry.kind === "zeroAccessPaths") };
 				const authored = evaluateBashZeroAccessRead(ownZero, scannedCommand, callCwd) !== null;
 				return {
@@ -706,27 +648,6 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		...sourcedRules.filter((entry) => YOLO_FLOOR_PACK_RULE_IDS.has(entry.rule.id)),
 		...YOLO_FLOOR_TEXT_RULES.map((rule) => ({ rule, source: "damage-control:base" as const })),
 	];
-	/**
-	 * Operator-authored path rules (#407): the entries of a trusted
-	 * `.pancode/safety.yaml`, kept apart from the built-in defaults they are
-	 * merged with everywhere else. The loader drops an untrusted file's entries,
-	 * so what is here is what the operator approved. While it carries any, the
-	 * file itself is read-only too: an edit would drop its trust, and with it
-	 * every rule it holds.
-	 */
-	let operatorPathPolicy: CompiledPathPolicy | null = null;
-	const operatorPolicy = (): CompiledPathPolicy => {
-		if (operatorPathPolicy !== null) return operatorPathPolicy;
-		const own = projectPolicy.pathPolicy;
-		const authored = [own.zeroAccessPaths, own.readOnlyPaths, own.noWritePaths, own.noDeletePaths].some(
-			(entries) => (entries?.length ?? 0) > 0,
-		);
-		operatorPathPolicy = compilePathPolicy(
-			authored && projectPolicy.path !== null ? mergePathPolicyInputs(own, { readOnlyPaths: [projectPolicy.path] }) : own,
-			projectPolicyRoot,
-		);
-		return operatorPathPolicy;
-	};
 	/** A write or delete into one of PanCode's own trees, however the command spells or reaches it. */
 	const pancodeOwnedMutation = (
 		call: ClassifierCall,
@@ -1120,7 +1041,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		SafetyPolicyDecision,
 		"kind" | "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command"
 	> | null => {
-		const policy = operatorPolicy();
+		const policy = paths.operatorPolicy();
 		if (policy.entries.length === 0) return null;
 		const provenance = {
 			policySource: "project-policy" as const,
@@ -1503,7 +1424,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 			scannedCommand,
 			candidates,
 			walkMemo,
-			resort === undefined ? pathPolicy : operatorDeletePolicy(),
+			resort === undefined ? paths.pathPolicy : paths.operatorDeletePolicy(),
 			homes,
 		);
 		if (authority !== null) {
@@ -1698,7 +1619,8 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 				{
 					exemptRoots: readExemptRoots,
 					memo: walkMemo,
-					readable: (target) => evaluatePathPolicy(zeroAccessPolicy, "read", target, callCwd, walkMemo).kind === "allow",
+					readable: (target) =>
+						evaluatePathPolicy(paths.zeroAccessPolicy, "read", target, callCwd, walkMemo).kind === "allow",
 					walkBudget: { remaining: RG_WALK_BUDGET },
 					notes: [],
 				},
@@ -2103,7 +2025,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 
 	const engine: SafetyPolicyEngine = {
 		evaluate(rawCall, posture, scope) {
-			if (!WRITE_ROOT_TOOLS.has(rawCall.tool)) refreshConfigSecrets();
+			if (!WRITE_ROOT_TOOLS.has(rawCall.tool)) paths.refreshConfigSecrets();
 			const oversized = oversizedPathToken(rawCall.args);
 			if (oversized !== null) {
 				return gateDecision("block", baseDecision(rawCall, classify(rawCall), cwd, posture, commandArg(rawCall.args)), {
@@ -2146,8 +2068,8 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 			return writeRootViolation(writeRoots, target, canonicalizeRawPath(target, writeRootCwd, memo), memo);
 		},
 		readablePath(target) {
-			refreshConfigSecrets();
-			return evaluatePathPolicy(zeroAccessPolicy, "read", target, cwd).kind === "allow";
+			paths.refreshConfigSecrets();
+			return evaluatePathPolicy(paths.zeroAccessPolicy, "read", target, cwd).kind === "allow";
 		},
 		informationFlow: () => informationFlow,
 		flowRestrictionsFor(rawCall) {
@@ -2165,7 +2087,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 				projectPolicyPath: projectPolicy.path,
 				projectPolicyHash: projectPolicy.hash,
 				projectPolicyValid: projectPolicy.valid,
-				projectPolicyErrors: [...projectPolicy.errors, ...pathPolicy.diagnostics],
+				projectPolicyErrors: [...projectPolicy.errors, ...paths.pathPolicy.diagnostics],
 				disableDefaultPathPolicy: projectPolicy.disableDefaultPathPolicy,
 				workspaceTrustVerdict: projectPolicy.trustVerdict ?? "trusted",
 				cwd,
@@ -2259,48 +2181,6 @@ function mutatesProjectSettings(cwd: string, candidates: ReadonlyArray<MutationC
 			),
 		),
 	);
-}
-
-function baseDecision(
-	call: ClassifierCall,
-	classification: Classification,
-	cwd: string,
-	posture: string | undefined,
-	command: string | null,
-): Pick<SafetyPolicyDecision, "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command"> {
-	const out: Pick<SafetyPolicyDecision, "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command"> = {
-		classification,
-		tool: call.tool,
-		actionClass: classification.actionClass,
-		cwd,
-	};
-	if (posture !== undefined) out.posture = posture;
-	if (command !== null) out.command = command;
-	return out;
-}
-
-function allowDecision(
-	base: Pick<SafetyPolicyDecision, "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command">,
-	input: Omit<SafetyPolicyDecision, "kind" | "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command">,
-): SafetyPolicyDecision {
-	return { ...base, ...input, kind: "allow" };
-}
-
-function gateDecision(
-	kind: "ask" | "block",
-	base: Pick<SafetyPolicyDecision, "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command">,
-	input: Omit<SafetyPolicyDecision, "kind" | "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command">,
-): SafetyPolicyDecision {
-	const rejectionInput: Parameters<typeof formatRejection>[0] = {
-		tool: base.tool,
-		actionClass: base.classification.actionClass,
-		reasons: input.reasons,
-	};
-	if (base.posture !== undefined) rejectionInput.posture = base.posture;
-	if (input.ruleId !== undefined) rejectionInput.ruleId = input.ruleId;
-	if (input.reasonCode.startsWith(YOLO_FLOOR_REASON_PREFIX)) rejectionInput.floor = true;
-	const rejection = formatRejection(rejectionInput);
-	return { ...base, ...input, kind, rejection };
 }
 
 const DELETE_TARGET_RULE_ID = "delete-outside-workspace";
