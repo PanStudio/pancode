@@ -5,12 +5,13 @@
  * a backend's facts and no look at how it lays the store out. A backend's own layout tests live beside it.
  */
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { StoreBackend } from "../backend/backend.js";
 import { StoreRefusal } from "../backend/types.js";
+import { makeDirectorySync } from "../make-directory.js";
 
 function refusedWith(reason: string) {
 	return (error: unknown) => error instanceof StoreRefusal && error.reason === reason;
@@ -25,7 +26,7 @@ export function runStoreBackendConformance(name: string, make: (cwd: string) => 
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-store-conformance-"));
 		try {
 			const cwd = join(scratch, "workspace");
-			mkdirSync(cwd, { recursive: true });
+			makeDirectorySync(cwd);
 			await fn(await make(cwd), scratch);
 		} finally {
 			rmSync(scratch, { recursive: true, force: true });

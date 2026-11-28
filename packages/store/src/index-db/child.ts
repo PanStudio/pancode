@@ -33,8 +33,27 @@ export interface IndexStatement {
  */
 const CHILD_SCRIPT = `
 const { DatabaseSync } = require("node:sqlite");
-const { mkdirSync, rmSync } = require("node:fs");
+const { mkdirSync, rmSync, statSync } = require("node:fs");
 const { dirname } = require("node:path");
+const makeDirectorySync = (target, mode) => {
+	const parent = dirname(target);
+	const attempt = (allowParent) => {
+		try {
+			mkdirSync(target, { mode });
+			return true;
+		} catch (error) {
+			if (error && error.code === "ENOENT") {
+				if (allowParent) return false;
+			} else {
+				try { if (statSync(target).isDirectory()) return true; } catch {}
+			}
+			throw error;
+		}
+	};
+	if (attempt(parent !== target)) return;
+	makeDirectorySync(parent, mode);
+	attempt(false);
+};
 const SCHEMA = [
 	"CREATE TABLE IF NOT EXISTS scopes (scope TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, trusted INTEGER NOT NULL, blobs_refusal TEXT, records_refusal TEXT)",
 	"CREATE TABLE IF NOT EXISTS tags (ord INTEGER NOT NULL, tag TEXT PRIMARY KEY, xattrs TEXT)",
@@ -55,7 +74,7 @@ process.stdin.on("end", () => {
 	}
 	process.umask(0o077);
 	const open = () => {
-		mkdirSync(dirname(req.path), { recursive: true, mode: 0o700 });
+		makeDirectorySync(dirname(req.path), 0o700);
 		const db = new DatabaseSync(req.path);
 		try {
 			db.exec("PRAGMA busy_timeout = 10000");
