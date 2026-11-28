@@ -8,10 +8,10 @@ import { canOpenBrowser, openBrowser } from "../core/open-browser.js";
 import { proxyEnvSummary } from "../core/proxy-env.js";
 import {
 	authNotRequiredStatus,
+	connectionRequiresAuth,
 	openAuthStorage,
-	resolveAuthTarget,
-	resolveRuntimeAuthTarget,
-	targetRequiresAuth,
+	resolveAuthConnection,
+	resolveRuntimeAuthConnection,
 } from "../domains/providers/auth/index.js";
 import { copilotAuthState, prepareCopilotSdk } from "../domains/providers/copilot-setup.js";
 import type { AuthStatus } from "../domains/providers/index.js";
@@ -55,15 +55,15 @@ const USAGE = `usage: pancode auth list [--json]
        pancode auth logout [connection-or-runtime]
 `;
 
-interface ParsedAuthTargetArgs {
+interface ParsedAuthConnectionArgs {
 	target?: string;
 	apiKey?: string;
 	method?: OAuthMethodPreference;
 	help: boolean;
 }
 
-function parseAuthTargetArgs(args: ReadonlyArray<string>, verb: string): ParsedAuthTargetArgs {
-	const parsed: ParsedAuthTargetArgs = { help: false };
+function parseAuthConnectionArgs(args: ReadonlyArray<string>, verb: string): ParsedAuthConnectionArgs {
+	const parsed: ParsedAuthConnectionArgs = { help: false };
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i];
 		if (arg === undefined) continue;
@@ -158,15 +158,15 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 		// which then said absent beside a working target. Name each one.
 		const runtime = getRuntimeRegistry().get(row.entry.runtimeId);
 		if (!runtime) return [runtimeRow];
-		const runtimeProviderId = resolveRuntimeAuthTarget(runtime).providerId;
+		const runtimeProviderId = resolveRuntimeAuthConnection(runtime).providerId;
 		const targetRows = targets.flatMap((target) => {
-			if (target.runtime !== runtime.id || !targetRequiresAuth(target, runtime)) return [];
-			const authTarget = resolveAuthTarget(target, runtime);
-			if (authTarget.providerId === runtimeProviderId) return [];
-			const targetStatus = auth.statusForConnection(authTarget, { includeFallback: false });
+			if (target.runtime !== runtime.id || !connectionRequiresAuth(target, runtime)) return [];
+			const authConnection = resolveAuthConnection(target, runtime);
+			if (authConnection.providerId === runtimeProviderId) return [];
+			const targetStatus = auth.statusForConnection(authConnection, { includeFallback: false });
 			return [
 				[
-					authTarget.providerId,
+					authConnection.providerId,
 					`${row.entry.label} (connection ${target.id})`,
 					targetStatus.credentialType ?? "-",
 					targetStatus.available ? "present" : "absent",
@@ -178,7 +178,7 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 	});
 }
 
-function defaultAuthTarget(rows: ReadonlyArray<ConnectableProviderRow>): string | undefined {
+function defaultAuthConnection(rows: ReadonlyArray<ConnectableProviderRow>): string | undefined {
 	const settings = readSettings();
 	const activeTarget = settings.chat.connection
 		? settings.connections.find((entry) => entry.id === settings.chat.connection)
@@ -191,13 +191,13 @@ function defaultAuthTarget(rows: ReadonlyArray<ConnectableProviderRow>): string 
 	return rows[0]?.entry.runtimeId;
 }
 
-async function promptForLoginTarget(rows: ReadonlyArray<ConnectableProviderRow>): Promise<string | null> {
+async function promptForLoginConnection(rows: ReadonlyArray<ConnectableProviderRow>): Promise<string | null> {
 	if (rows.length === 0) {
 		printError("no auth-capable runtimes are registered");
 		return null;
 	}
 	const rl = createInterface({ input, output });
-	const defaultTarget = defaultAuthTarget(rows) ?? rows[0]?.entry.runtimeId ?? "";
+	const defaultTarget = defaultAuthConnection(rows) ?? rows[0]?.entry.runtimeId ?? "";
 	try {
 		process.stdout.write("Authenticate a runtime:\n");
 		let lastGroup: ConnectableProviderRow["entry"]["group"] | null = null;
@@ -240,17 +240,17 @@ async function promptForLoginTarget(rows: ReadonlyArray<ConnectableProviderRow>)
 	}
 }
 
-function statusForResolvedTarget(
+function statusForResolvedConnection(
 	resolved: NonNullable<ReturnType<typeof resolveCliProviderReference>>,
 	auth: ReturnType<typeof openAuthStorage>,
 ): AuthStatus {
-	if (resolved.target && !targetRequiresAuth(resolved.target, resolved.runtime)) {
-		return authNotRequiredStatus(resolved.authTarget.providerId);
+	if (resolved.target && !connectionRequiresAuth(resolved.target, resolved.runtime)) {
+		return authNotRequiredStatus(resolved.authConnection.providerId);
 	}
 	if (!resolved.target && resolved.runtime.auth !== "api-key" && resolved.runtime.auth !== "oauth") {
-		return authNotRequiredStatus(resolved.authTarget.providerId);
+		return authNotRequiredStatus(resolved.authConnection.providerId);
 	}
-	return auth.statusForConnection(resolved.authTarget, { includeFallback: false });
+	return auth.statusForConnection(resolved.authConnection, { includeFallback: false });
 }
 
 /** The row holding the active chat target's key, else its runtime's row, else the first choice. */
@@ -259,7 +259,9 @@ function defaultLogoutChoice(choices: ReadonlyArray<LogoutChoice>): LogoutChoice
 	const active = settings.chat.connection ? resolveCliProviderReference(settings.chat.connection) : null;
 	const runtime = active ? resolveLogoutReference(`${RUNTIME_LOGOUT_PREFIX}${active.runtime.id}`) : null;
 	const holds = (reference: typeof active) =>
-		reference ? choices.find((choice) => choice.authTarget.providerId === reference.authTarget.providerId) : undefined;
+		reference
+			? choices.find((choice) => choice.authConnection.providerId === reference.authConnection.providerId)
+			: undefined;
 	return holds(active) ?? holds(runtime) ?? choices[0];
 }
 
@@ -332,14 +334,14 @@ function removeStoredCredential(auth: ReturnType<typeof openAuthStorage>, entry:
 function logoutChoice(choice: LogoutChoice): number {
 	const auth = openAuthStorage();
 	warnIfCredentialsDamaged(auth);
-	const status = auth.statusForConnection(choice.authTarget, { includeFallback: false });
+	const status = auth.statusForConnection(choice.authConnection, { includeFallback: false });
 	return removeStoredCredential(auth, choice.entry, status);
 }
 
 async function runLogin(args: ReadonlyArray<string>): Promise<number> {
-	let parsed: ParsedAuthTargetArgs;
+	let parsed: ParsedAuthConnectionArgs;
 	try {
-		parsed = parseAuthTargetArgs(args, "login");
+		parsed = parseAuthConnectionArgs(args, "login");
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));
 		process.stderr.write(USAGE);
@@ -357,7 +359,7 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 			process.stderr.write(USAGE);
 			return 2;
 		}
-		const picked = await promptForLoginTarget(listConnectableProviderRows());
+		const picked = await promptForLoginConnection(listConnectableProviderRows());
 		if (!picked) return 0;
 		parsed.target = picked;
 	}
@@ -380,7 +382,7 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 			"Paste verification code if the browser flow does not return automatically: ",
 		);
 		try {
-			await auth.login(resolved.authTarget.providerId, {
+			await auth.login(resolved.authConnection.providerId, {
 				onAuth: ({ url, instructions }) => {
 					const opened = preference === "browser" && openBrowser(url);
 					process.stdout.write(`${oauthUrlLines(url, instructions, opened).join("\n")}\n`);
@@ -409,8 +411,8 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 			// The OAuth handshake succeeding says nothing about the credential
 			// reaching disk; auth.login() writes through the same swallowing
 			// persist() the API-key path uses.
-			if (credentialWriteFailed(auth, `credential for ${resolved.authTarget.providerId} was not stored`)) return 1;
-			printOk(`authenticated ${resolved.authTarget.providerId}`);
+			if (credentialWriteFailed(auth, `credential for ${resolved.authConnection.providerId} was not stored`)) return 1;
+			printOk(`authenticated ${resolved.authConnection.providerId}`);
 			return 0;
 		} catch (error) {
 			printError(describeOAuthError(error, proxyEnvSummary()));
@@ -452,13 +454,13 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 		return 1;
 	}
 	try {
-		auth.setApiKey(resolved.authTarget.providerId, apiKey);
+		auth.setApiKey(resolved.authConnection.providerId, apiKey);
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));
 		return 1;
 	}
-	if (credentialWriteFailed(auth, `credential for ${resolved.authTarget.providerId} was not stored`)) return 1;
-	printOk(`authenticated ${resolved.authTarget.providerId}`);
+	if (credentialWriteFailed(auth, `credential for ${resolved.authConnection.providerId} was not stored`)) return 1;
+	printOk(`authenticated ${resolved.authConnection.providerId}`);
 	printPlaintextCredentialWarning();
 	return 0;
 }
@@ -587,14 +589,20 @@ async function runStatus(argv: ReadonlyArray<string>): Promise<number> {
 			// The credential is the official runtime's own login; ask the runtime who it is signed in as.
 			const copilot = await copilotAuthState(input.isTTY === true && output.isTTY === true);
 			emit([
-				statusCells(resolved.authTarget.providerId, resolved.runtime.displayName, "seat", copilot.present, copilot.detail),
+				statusCells(
+					resolved.authConnection.providerId,
+					resolved.runtime.displayName,
+					"seat",
+					copilot.present,
+					copilot.detail,
+				),
 			]);
 			return copilot.present ? 0 : 1;
 		}
-		const status = statusForResolvedTarget(resolved, auth);
+		const status = statusForResolvedConnection(resolved, auth);
 		emit([
 			statusCells(
-				resolved.authTarget.providerId,
+				resolved.authConnection.providerId,
 				resolved.runtime.displayName,
 				status.credentialType,
 				status.available,
@@ -645,23 +653,23 @@ function runLogout(args: ReadonlyArray<string>): Promise<number> | number {
 	}
 	const auth = openAuthStorage();
 	warnIfCredentialsDamaged(auth);
-	const status = statusForResolvedTarget(resolved, auth);
+	const status = statusForResolvedConnection(resolved, auth);
 	if (!status.available && auth.damageReason() === null && resolved.target === null) {
 		// Logout by runtime id never drops a target's own key; name those targets.
 		const keyed = readSettings()
-			.connections.filter((t) => t.runtime === resolved.runtime.id && targetRequiresAuth(t, resolved.runtime))
+			.connections.filter((t) => t.runtime === resolved.runtime.id && connectionRequiresAuth(t, resolved.runtime))
 			.filter(
-				(t) => auth.statusForConnection(resolveAuthTarget(t, resolved.runtime), { includeFallback: false }).available,
+				(t) => auth.statusForConnection(resolveAuthConnection(t, resolved.runtime), { includeFallback: false }).available,
 			)
 			.map((t) => t.id);
 		if (keyed.length > 0) {
 			printError(
-				`no stored credential for runtime ${resolved.authTarget.providerId}; connection keys are stored for ${keyed.join(", ")}. Run \`pancode auth logout <connection-id>\` to drop one`,
+				`no stored credential for runtime ${resolved.authConnection.providerId}; connection keys are stored for ${keyed.join(", ")}. Run \`pancode auth logout <connection-id>\` to drop one`,
 			);
 			return 1;
 		}
 	}
-	return removeStoredCredential(auth, status.storedRef ?? resolved.authTarget.providerId, status);
+	return removeStoredCredential(auth, status.storedRef ?? resolved.authConnection.providerId, status);
 }
 
 /**
