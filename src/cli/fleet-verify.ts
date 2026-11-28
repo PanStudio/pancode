@@ -13,7 +13,7 @@
 
 import { pancodeStateDir } from "../core/xdg.js";
 import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
-import { openLedger } from "../domains/dispatch/state.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus, TRUST_STATUS_AXES, type TrustStatusAxis } from "../domains/evidence/index.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
@@ -76,7 +76,7 @@ const STATE_RANK: Record<FleetVerifyState, number> = { verified: 0, unavailable:
 
 function rootVerifySnapshot(seal: FleetRootSeal, now: () => number = Date.now): FleetRootVerifySnapshot {
 	const verifiedAt = new Date(now()).toISOString();
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	const steps = seal.steps.map((step) => {
 		const run = ledger.get(step.runId) === null ? null : fleetVerifySnapshot(step.runId, now);
 		return { ...step, state: run?.state ?? null, reason: run?.reason ?? null };
@@ -110,7 +110,7 @@ class FleetVerifyUnknownRunError extends Error {
 }
 
 function fleetVerifySnapshot(runId: string, now: () => number = Date.now): FleetVerifySnapshot {
-	const envelope = openLedger().get(runId);
+	const envelope = openRunRegistry().get(runId);
 	if (envelope === null) throw new FleetVerifyUnknownRunError(`unknown run '${runId}'`);
 	const verifiedAt = new Date(now()).toISOString();
 	const record = readRunRecord(pancodeStateDir(), envelope.id);

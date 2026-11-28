@@ -361,7 +361,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		endpoint,
 		preparation?.signal,
 	);
-	const ledgerRef = launch.ledger;
+	const runRegistryRef = launch.ledger;
 	// The permit was resolved before capacity admission and launch
 	// preparation, both of which may wait. A dispatcher that left yolo
 	// meanwhile launches its worker without the yolo grant, and every record
@@ -409,7 +409,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		endpoint,
 		placed,
 		launch,
-		ledgerRef,
+		runRegistryRef,
 		narrowPermitToLiveLevel,
 		tokenMeter,
 		safetyDecisionCounts,

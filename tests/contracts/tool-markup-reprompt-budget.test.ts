@@ -10,7 +10,7 @@ import {
 	TOOL_MARKUP_REPROMPT_CAP,
 	TOOL_MARKUP_REPROMPT_NOTICE_KEY,
 	toolCallLabel,
-} from "../../src/session-control/chat-loop-messages.js";
+} from "../../src/session-control/chat-loop/messages.js";
 
 test("written-out tool calls are capped only when back to back, and a real call resets the count", () => {
 	// Markup, native, markup, native, markup, native, markup: every one is re-prompted.

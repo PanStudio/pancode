@@ -25,7 +25,7 @@ import { rawDurationMs } from "../core/timers.js";
 import type { MessageEntry, SessionEntry, SessionUsageDefaults } from "../domains/session/index.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { AgentMessage } from "../engine/types.js";
-import { classifyTurnEnding, endedOnCancelledInterview } from "../session-control/chat-loop-messages.js";
+import { classifyTurnEnding, endedOnCancelledInterview } from "../session-control/chat-loop/messages.js";
 import { recordedTurnTimings } from "./command-output.js";
 import type { TurnStopReason, TurnSummary } from "./status/index.js";
 import { turnFailureFacts } from "./status/summary.js";

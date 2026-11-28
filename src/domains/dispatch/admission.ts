@@ -8,7 +8,7 @@ import { endpointLabel, maxConcurrentRequestsRemedy } from "../providers/endpoin
 import type { ActionClass } from "../safety/action-classifier.js";
 import type { ScopeSpec } from "../safety/scope.js";
 import { AdmissionCanceledError, AdmissionTimedOutError } from "./admission-error.js";
-import { createAdmissionQueue } from "./admission-queue.js";
+import { type AdmissionQueue, createAdmissionQueue } from "./admission-queue.js";
 import {
 	acquireCapacityLeaseUnsafe,
 	admissionLockRefusal,
@@ -279,6 +279,98 @@ type AdmissionUsage = {
 	endpointHolders?: Readonly<Record<string, EndpointCapacityHolders>>;
 };
 
+type QueuedAdmission = {
+	endpointKey?: string;
+	operatorStarted?: boolean;
+	foregroundChecked: boolean;
+	usage: AdmissionUsage | null;
+};
+
+/** Take the slot for one queued request; runs inside admitUnderLock, which already holds the shared lock. */
+function acquireAdmittedLeaseUnsafe(
+	input: Parameters<CapacityAdmissionController["admit"]>[0],
+	limits: CapacityLimits,
+	nowMs: number,
+): CapacityLease {
+	return input.reservation
+		? transferDispatchReservationToLeaseUnsafe({
+				ownerId: input.reservation.ownerId,
+				memberId: input.reservation.memberId,
+				assignmentId: input.assignmentId,
+				nodeId: input.nodeId,
+				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
+				limits,
+				nowMs,
+			})
+		: acquireCapacityLeaseUnsafe({
+				assignmentId: input.assignmentId,
+				nodeId: input.nodeId,
+				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
+				limits,
+				nowMs,
+			});
+}
+
+/**
+ * Refuse every newly queued request whose endpoint is held by a foreground
+ * stream, before any grant in this pass. It walks every queued request, so
+ * one held back by its plan's peak is still refused rather than left to wait
+ * on a slot that cannot open.
+ */
+function refuseForegroundDeadlocks(
+	requests: ReadonlyMap<string, QueuedAdmission>,
+	queue: AdmissionQueue<(limits: CapacityLimits) => CapacityLease>,
+	usage: AdmissionUsage,
+	limits: CapacityLimits,
+): void {
+	for (const [requestId, request] of requests) {
+		request.usage = usage;
+		if (request.foregroundChecked) continue;
+		request.foregroundChecked = true;
+		const block = foregroundEndpointBlock({
+			...(request.endpointKey !== undefined ? { endpointKey: request.endpointKey } : {}),
+			...(request.operatorStarted === true ? { operatorStarted: true } : {}),
+			limits,
+			usage,
+		});
+		if (block !== null) queue.fail(requestId, new Error(block));
+	}
+}
+
+/**
+ * Local grants fail closed while this process cannot vouch for the leases it
+ * holds. An unrenewed lease may be reclaimed by a sibling, and a lost lease
+ * is a running worker the shared store no longer counts; admitting more here
+ * in either state could put the machine past its cap.
+ */
+function ownershipFault(lost: ReadonlySet<string>, renewalFault: Error | null): Error | null {
+	if (lost.size > 0)
+		return new Error(
+			`dispatch: admission denied: ${lost.size} capacity ${lost.size === 1 ? "lease" : "leases"} this process still runs work under ${lost.size === 1 ? "is" : "are"} no longer in the shared admission store; new work is refused until ${lost.size === 1 ? "that run settles" : "those runs settle"}`,
+		);
+	if (renewalFault !== null)
+		return new Error(
+			`dispatch: admission denied: this process could not renew its capacity leases (${renewalFault.message}); new work is refused until a renewal succeeds or those runs settle`,
+		);
+	return null;
+}
+
+/** The lock itself could not be taken; fail the candidates a pass would have tried. */
+function failCandidates(
+	queue: AdmissionQueue<(limits: CapacityLimits) => CapacityLease>,
+	now: () => number,
+	error: unknown,
+): void {
+	// Each candidate used to take the lock in turn and fail the same way, one
+	// acquisition budget apiece; fail the same candidates once. A lock wait that ran out is the typed busy refusal.
+	const refusal = admissionLockRefusal(error);
+	const failure = refusal instanceof Error ? refusal : new Error(String(refusal));
+	queue.admitNext(now(), (request) => {
+		queue.fail(request.requestId, failure);
+		return false;
+	});
+}
+
 export function createCapacityAdmissionController(options: {
 	limits: () => CapacityLimits;
 	/** Live lease counts for the timeout message; defaults to the durable state file. */
@@ -342,10 +434,7 @@ export function createCapacityAdmissionController(options: {
 	 * on the first pass that sees it, as it used to at entry; `usage` is the
 	 * latest snapshot a pass took while it waited, for its timeout message.
 	 */
-	const requests = new Map<
-		string,
-		{ endpointKey?: string; operatorStarted?: boolean; foregroundChecked: boolean; usage: AdmissionUsage | null }
-	>();
+	const requests = new Map<string, QueuedAdmission>();
 	/**
 	 * Granted leases awaiting their admit() continuation, by request id: one
 	 * pass can grant several requests that share an assignment (fleet members
@@ -409,44 +498,6 @@ export function createCapacityAdmissionController(options: {
 		return run;
 	};
 	/**
-	 * Local grants fail closed while this process cannot vouch for the leases it
-	 * holds. An unrenewed lease may be reclaimed by a sibling, and a lost lease
-	 * is a running worker the shared store no longer counts; admitting more here
-	 * in either state could put the machine past its cap.
-	 */
-	const ownershipFault = (): Error | null => {
-		if (lost.size > 0)
-			return new Error(
-				`dispatch: admission denied: ${lost.size} capacity ${lost.size === 1 ? "lease" : "leases"} this process still runs work under ${lost.size === 1 ? "is" : "are"} no longer in the shared admission store; new work is refused until ${lost.size === 1 ? "that run settles" : "those runs settle"}`,
-			);
-		if (renewalFault !== null)
-			return new Error(
-				`dispatch: admission denied: this process could not renew its capacity leases (${renewalFault.message}); new work is refused until a renewal succeeds or those runs settle`,
-			);
-		return null;
-	};
-	/**
-	 * Refuse every newly queued request whose endpoint is held by a foreground
-	 * stream, before any grant in this pass. It walks every queued request, so
-	 * one held back by its plan's peak is still refused rather than left to wait
-	 * on a slot that cannot open.
-	 */
-	const refuseForegroundDeadlocks = (limits: CapacityLimits): void => {
-		const usage = options.usage?.() ?? capacityLeaseUsageUnsafe({ nowMs: now() });
-		for (const [requestId, request] of requests) {
-			request.usage = usage;
-			if (request.foregroundChecked) continue;
-			request.foregroundChecked = true;
-			const block = foregroundEndpointBlock({
-				...(request.endpointKey !== undefined ? { endpointKey: request.endpointKey } : {}),
-				...(request.operatorStarted === true ? { operatorStarted: true } : {}),
-				limits,
-				usage,
-			});
-			if (block !== null) queue.fail(requestId, new Error(block));
-		}
-	};
-	/**
 	 * One admission pass under the held lock. `limits` is read before the lock
 	 * is taken: under `auto`, local capacity counts active workers through a
 	 * usage reader that takes this same lock synchronously, which from inside
@@ -455,8 +506,8 @@ export function createCapacityAdmissionController(options: {
 	 */
 	const admitUnderLock = (limits: CapacityLimits): boolean => {
 		if (draining) return false;
-		refuseForegroundDeadlocks(limits);
-		const fault = ownershipFault();
+		refuseForegroundDeadlocks(requests, queue, options.usage?.() ?? capacityLeaseUsageUnsafe({ nowMs: now() }), limits);
+		const fault = ownershipFault(lost, renewalFault);
 		let progressed = false;
 		for (;;) {
 			let admittedLease: CapacityLease | null = null;
@@ -500,17 +551,6 @@ export function createCapacityAdmissionController(options: {
 		}, pumpBackoffMs);
 		pumpTimer.unref();
 	};
-	/** The lock itself could not be taken; fail the candidates a pass would have tried. */
-	const failCandidates = (error: unknown): void => {
-		// Each candidate used to take the lock in turn and fail the same way, one
-		// acquisition budget apiece; fail the same candidates once. A lock wait that ran out is the typed busy refusal.
-		const refusal = admissionLockRefusal(error);
-		const failure = refusal instanceof Error ? refusal : new Error(String(refusal));
-		queue.admitNext(now(), (request) => {
-			queue.fail(request.requestId, failure);
-			return false;
-		});
-	};
 	const pump = (): void => {
 		if (stopped) return;
 		if (pumping) {
@@ -526,7 +566,7 @@ export function createCapacityAdmissionController(options: {
 				const limits = options.limits();
 				attempt = tryWithStateFileLockSync(capacityStateLockPath(), () => admitUnderLock(limits));
 			} catch (error) {
-				failCandidates(error);
+				failCandidates(queue, now, error);
 				attempt = { held: true, value: false };
 			}
 			if (attempt.held) {
@@ -547,7 +587,7 @@ export function createCapacityAdmissionController(options: {
 						progressed = await transact(() => admitUnderLock(limits));
 					} catch (error) {
 						if (stopSignal.signal.aborted) return;
-						failCandidates(error);
+						failCandidates(queue, now, error);
 					}
 					pumpBackoffMs = progressed ? PUMP_MIN_MS : Math.min(PUMP_MAX_MS, pumpBackoffMs * 2);
 				} while (pumpAgain && !stopped);
@@ -670,25 +710,7 @@ export function createCapacityAdmissionController(options: {
 					...(input.deadlineAt === undefined ? {} : { deadlineAt: input.deadlineAt }),
 					planId: input.planId ?? null,
 					planOrder: input.planOrder ?? null,
-					// Runs inside admitUnderLock, which already holds the shared lock.
-					value: (limits) =>
-						input.reservation
-							? transferDispatchReservationToLeaseUnsafe({
-									ownerId: input.reservation.ownerId,
-									memberId: input.reservation.memberId,
-									assignmentId: input.assignmentId,
-									nodeId: input.nodeId,
-									...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
-									limits,
-									nowMs: now(),
-								})
-							: acquireCapacityLeaseUnsafe({
-									assignmentId: input.assignmentId,
-									nodeId: input.nodeId,
-									...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
-									limits,
-									nowMs: now(),
-								}),
+					value: (limits) => acquireAdmittedLeaseUnsafe(input, limits, now()),
 				});
 				pumpNow();
 				const outcome = await outcomePromise;

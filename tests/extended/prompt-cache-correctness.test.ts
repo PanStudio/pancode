@@ -12,7 +12,7 @@ import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
-import { toolSignatureFromState } from "../../src/session-control/chat-loop-messages.js";
+import { toolSignatureFromState } from "../../src/session-control/chat-loop/messages.js";
 import {
 	attachedToolSchemaBytes,
 	attachedToolSchemasFromState,

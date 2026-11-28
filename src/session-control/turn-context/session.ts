@@ -17,7 +17,7 @@ import { readPromptCompileRecords } from "../../domains/session/prompt-manifest.
 import { readSessionContextSnapshots } from "../../domains/telemetry/index.js";
 import { engineInitialSystemPrompt, setEngineCodexConfiguration } from "../../engine/agent.js";
 import type { AgentMessage } from "../../engine/types.js";
-import { extractUserText } from "../chat-loop-messages.js";
+import { extractUserText } from "../chat-loop/messages.js";
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { tokenCount } from "./helpers.js";

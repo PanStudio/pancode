@@ -6,6 +6,12 @@ import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { finalizeAskUserInterviewForHost } from "../../tools/ask-user.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import type { ChatSubmitOptions, StepPipelineEnd } from "../chat-loop.js";
+import { lastToolCallOf } from "../continuation-tool-call.js";
+import type { SubmitEvidence } from "../run-evidence.js";
+import { type StepRun, stepTurnOutcome } from "../step-start.js";
+import type { ChatLoopSubmitState } from "../turn-state.js";
+import { type AgentRuntime, clearActiveInterrupt, takeInterruptedCall } from "../turn-state.js";
+import { noOutcomeUsage } from "../worker-receipts.js";
 import {
 	classifyTurnEnding,
 	detectTerminalFailureFromState,
@@ -13,15 +19,9 @@ import {
 	noticeMessage,
 	sumRunUsage,
 	terminalFailureFromAssistantMessage,
-} from "../chat-loop-messages.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
-import { lastAssistantText } from "../chat-loop-steering.js";
-import { lastToolCallOf } from "../continuation-tool-call.js";
-import type { SubmitEvidence } from "../run-evidence.js";
-import { type StepRun, stepTurnOutcome } from "../step-start.js";
-import type { ChatLoopSubmitState } from "../turn-state.js";
-import { type AgentRuntime, clearActiveInterrupt, takeInterruptedCall } from "../turn-state.js";
-import { noOutcomeUsage } from "../worker-receipts.js";
+} from "./messages.js";
+import type { ChatLoopScope } from "./scope.js";
+import { lastAssistantText } from "./steering.js";
 import { isRedirectReason, type SubmitTurn } from "./submit-turn.js";
 
 export function stepPipelineEnd(

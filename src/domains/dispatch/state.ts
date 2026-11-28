@@ -37,7 +37,7 @@ import { atomicWrite } from "../../engine/session.js";
 import type { ExecutionRole } from "./execution-role.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { removeRunFeeds } from "./run-feed.js";
-import type { RunEnvelope, RunStatus } from "./types.js";
+import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
 
 /** One fleet root's durable record. */
 export interface FleetRunRecord {
@@ -91,10 +91,20 @@ function recordedRoleIsCurrent(run: RunEnvelope, agentRoles?: AgentRolesResolver
 
 export type CreateRunInput = Omit<
 	RunEnvelope,
-	"version" | "id" | "startedAt" | "endedAt" | "exitCode" | "status" | "pid" | "heartbeatAt" | "spend" | "spendSums"
-> & { id?: string };
+	| "version"
+	| "id"
+	| "startedAt"
+	| "endedAt"
+	| "exitCode"
+	| "status"
+	| "pid"
+	| "heartbeatAt"
+	| "spend"
+	| "spendSums"
+	| "ledgerLocator"
+> & { id?: string; ledgerLocator?: RunLedgerLocator | null };
 
-export interface Ledger {
+export interface RunRegistry {
 	create(input: CreateRunInput): RunEnvelope;
 	update(id: string, patch: Partial<RunEnvelope>): RunEnvelope | null;
 	get(id: string): RunEnvelope | null;
@@ -260,6 +270,16 @@ function rowChecks(rows: number): { spend: RowCheck; sums: RowCheck } {
 	return compiledRowChecks;
 }
 
+function isValidLedgerLocator(value: unknown): value is RunLedgerLocator | null {
+	if (value === null) return true;
+	return (
+		isRecord(value) &&
+		typeof value.ledger === "string" &&
+		typeof value.collective === "string" &&
+		typeof value.member === "string"
+	);
+}
+
 function readRuns(path = runsPath(), agentRoles?: AgentRolesResolver): RunEnvelope[] {
 	if (!existsSync(path)) return [];
 	const raw = readFileSync(path, "utf8").trim();
@@ -271,7 +291,14 @@ function readRuns(path = runsPath(), agentRoles?: AgentRolesResolver): RunEnvelo
 	const envelopes: RunEnvelope[] = [];
 	const check = rowChecks(parsed.length);
 	for (const entry of parsed) {
-		if (!isRecord(entry) || entry.version !== 1 || !check.spend(entry.spend) || !check.sums(entry.spendSums)) return [];
+		if (
+			!isRecord(entry) ||
+			entry.version !== 1 ||
+			!isValidLedgerLocator(entry.ledgerLocator) ||
+			!check.spend(entry.spend) ||
+			!check.sums(entry.spendSums)
+		)
+			return [];
 		const run = entry as unknown as RunEnvelope;
 		// A row whose role the rule no longer assigns is dropped, never relabeled; adaptive routing relearns that
 		// population (row 352). A live row is its writer's own state, so only a finished row answers to the recipe.
@@ -427,7 +454,7 @@ function fileStamp(path: string): string | null {
 	}
 }
 
-export function openLedger(opts?: LedgerOptions): Ledger {
+export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 	let runs: RunEnvelope[] = readRuns(runsPath(), opts?.agentRoles);
 	// Ids this process has written since the last successful persist. See
 	// mergeRunsById: this is what separates our writes from a sibling's rows we
@@ -455,6 +482,8 @@ export function openLedger(opts?: LedgerOptions): Ledger {
 				...(input.requestOrigin !== undefined ? { requestOrigin: input.requestOrigin } : {}),
 				...(input.rootRequestOrigin !== undefined ? { rootRequestOrigin: input.rootRequestOrigin } : {}),
 				task: input.task,
+				ledgerLocator:
+					input.ledgerLocator !== undefined && input.ledgerLocator !== null ? structuredClone(input.ledgerLocator) : null,
 				...(input.projection !== undefined ? { projection: structuredClone(input.projection) } : {}),
 				...(input.budget !== undefined ? { budget: structuredClone(input.budget) } : {}),
 				...(input.briefing !== undefined ? { briefing: structuredClone(input.briefing) } : {}),

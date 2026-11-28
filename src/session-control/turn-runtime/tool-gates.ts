@@ -18,8 +18,8 @@ import {
 	withoutReplyResult,
 } from "../../tools/finish.js";
 import { selfCompactSiblingRefusal } from "../continuity-controller.js";
-import type { TurnRuntimeDeps } from "../turn-runtime-types.js";
 import type { AgentBuildScope } from "./scope.js";
+import type { TurnRuntimeDeps } from "./types.js";
 
 type AgentHooks = Required<NonNullable<Parameters<TurnRuntimeDeps["createAgent"]>[0]>>;
 

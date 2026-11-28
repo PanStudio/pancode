@@ -16,7 +16,7 @@ import type { ToolTelemetry } from "../tools/agent-tools.js";
 import { ensureRuntime as ensureTurnRuntime } from "./turn-runtime/build.js";
 import { createRouteControl } from "./turn-runtime/route.js";
 import type { SettledToolOutcome, TurnRuntimeScope } from "./turn-runtime/scope.js";
-import type { TurnRuntime, TurnRuntimeDeps } from "./turn-runtime-types.js";
+import type { TurnRuntime, TurnRuntimeDeps } from "./turn-runtime/types.js";
 import type { AgentRuntime } from "./turn-state.js";
 
 export { TurnAdmissionError } from "./turn-runtime/errors.js";

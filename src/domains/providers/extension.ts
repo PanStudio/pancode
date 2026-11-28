@@ -341,6 +341,283 @@ export interface ProvidersBundleOptions {
 	getSettings?: () => Readonly<PancodeSettings> | undefined;
 }
 
+type AuthStore = ReturnType<typeof openAuthStorage>;
+
+function reasoningCacheKey(targetId: string, modelId: string): string {
+	return `${targetId}:${modelId}`;
+}
+
+function authStatusFor(
+	authStore: AuthStore,
+	target: TargetDescriptor,
+	runtime: RuntimeDescriptor,
+): { available: boolean; reason: string } {
+	const authTarget = resolveAuthTarget(target, runtime);
+	if (!targetRequiresAuth(target, runtime)) {
+		return { available: true, reason: "auth:not-required" };
+	}
+	const status = authStore.statusForTarget(authTarget, { includeFallback: false });
+	if (status.available) {
+		switch (status.source) {
+			case "runtime-override":
+				return { available: true, reason: `override:${authTarget.providerId}` };
+			case "stored-api-key":
+				return { available: true, reason: `store:api_key:${authTarget.providerId}` };
+			case "stored-oauth":
+				return { available: true, reason: `store:oauth:${authTarget.providerId}` };
+			case "environment":
+				return { available: true, reason: status.detail ? `env:${status.detail}` : `env:${authTarget.providerId}` };
+			case "fallback":
+				return { available: true, reason: `fallback:${authTarget.providerId}` };
+			default:
+				return { available: true, reason: authTarget.providerId };
+		}
+	}
+	const envHint = authTarget.explicitEnvVar ? `${authTarget.explicitEnvVar} or ` : "";
+	if (status.refused && status.detail) return { available: false, reason: status.detail };
+	return { available: false, reason: `missing auth (${envHint}store:${authTarget.providerId})` };
+}
+
+async function buildProbeContextForTarget(
+	authStore: AuthStore,
+	target: TargetDescriptor,
+	desc: RuntimeDescriptor,
+	signal?: AbortSignal,
+	fresh?: boolean,
+): Promise<ProbeContext> {
+	const probeCtx: ProbeContext = {
+		credentialsPresent: credentialsPresent(),
+		httpTimeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
+		...(signal ? { signal } : {}),
+		...(fresh === true ? { fresh: true as const } : {}),
+	};
+	const authTarget = resolveAuthTarget(target, desc);
+	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
+	const authStatus = authStore.statusForTarget(authTarget, { includeFallback: false });
+	// The variable a trusted project named is unset: its URL gets no request at all, discovery included.
+	if (authStatus.refused && authTarget.projectKeyEnvVar) throw new Error(authStatus.detail ?? "key variable unset");
+	if (authStatus.refused) {
+		probeCtx.credentialsPresent = new Set();
+		probeCtx.credentialRefused = true;
+		return probeCtx;
+	}
+	if (!targetRequiresAuth(target, desc)) return probeCtx;
+	try {
+		const resolution = await authStore.resolveForTarget(authTarget, {
+			includeFallback: false,
+			...(signal ? { signal } : {}),
+		});
+		if (resolution.apiKey) probeCtx.authToken = resolution.apiKey;
+	} catch {
+		// Authenticated probes should still return a runtime-specific missing-auth error.
+	}
+	return probeCtx;
+}
+
+function buildTargetStatus(
+	authStore: AuthStore,
+	kb: KnowledgeBase,
+	target: TargetDescriptor,
+	desc: RuntimeDescriptor | null,
+	probe: ProbeResult | null,
+	previous?: TargetStatus,
+): TargetStatus {
+	if (previous && !sameProbeIdentity(previous.target, target)) previous = undefined;
+	if (!desc) {
+		const out: TargetStatus = {
+			target,
+			runtime: null,
+			available: false,
+			reason: runtimeNotRegistered(target.runtime),
+			health: previous?.health ?? emptyHealth(),
+			capabilities: previous?.capabilities ?? EMPTY_CAPABILITIES,
+			probeCapabilities: previous?.probeCapabilities ?? null,
+			probeModelCapabilities: previous?.probeModelCapabilities ?? null,
+			probeModelId: previous?.probeModelId ?? null,
+			discoveredModels: previous?.discoveredModels ?? [],
+			discoveredModelsSource: previous?.discoveredModelsSource ?? "none",
+			discoveredModelStates: previous?.discoveredModelStates ?? null,
+		};
+		if (previous?.probeNotes && previous.probeNotes.length > 0) out.probeNotes = previous.probeNotes;
+		if (previous?.probeSurfaces) out.probeSurfaces = previous.probeSurfaces;
+		if (previous?.toolProbe) out.toolProbe = previous.toolProbe;
+		return out;
+	}
+	const availability = availabilityFor(desc, target, (t, r) => authStatusFor(authStore, t, r));
+	const cachedSnapshot = readTargetModelSnapshot(target);
+	const cachedModels = cachedSnapshot?.models ?? [];
+	const merge = mergeProbeResult(
+		desc,
+		target,
+		probe,
+		previous,
+		cachedModels,
+		cachedSnapshot?.modelLabels ?? {},
+		cachedSnapshot?.modelCreatedAt,
+		desc.listsModelCapabilities ? cachedSnapshot?.modelCapabilities : undefined,
+	);
+	const { capabilities, contextWindowProvenance } = capabilitiesFor(desc, target, merge, kb);
+	const healthProbe = probe?.modelsSource === "cache" ? null : probe;
+	const healthy = healthProbe !== null ? healthProbe.ok : null;
+	const unservedDefault = healthProbe?.ok ? unservedDefaultModelReason(target, merge) : null;
+	// A failed probe is still failed health evidence. Separately, permit a
+	// configured HTTP inference attempt; the inference endpoint can differ.
+	const allowHttpInferenceAttempt =
+		desc.kind === "http" &&
+		Boolean(target.url?.trim()) &&
+		!probe?.authFailed &&
+		probe?.failureKind !== "authentication" &&
+		probe?.failureKind !== "missing";
+	const catalogOnlyFailure = probe?.failureKind === "catalog-unavailable";
+	const health: TargetHealth =
+		healthProbe === null
+			? (previous?.health ?? startingHealth(target))
+			: {
+					status: healthy ? (unservedDefault === null ? "healthy" : "degraded") : catalogOnlyFailure ? "degraded" : "down",
+					lastCheckAt: new Date().toISOString(),
+					lastError: healthProbe.error ?? unservedDefault,
+					latencyMs: healthProbe.latencyMs ?? null,
+					...(!healthProbe.ok && probeRefusedCredential(healthProbe) ? { credentialRefused: true } : {}),
+				};
+	const available = availability.available && (probe === null || probe.ok || allowHttpInferenceAttempt);
+	const reason = probe !== null && !probe.ok ? (probe.error ?? "probe failed") : availability.reason;
+	const out: TargetStatus = {
+		target,
+		runtime: desc,
+		available,
+		reason,
+		health,
+		capabilities,
+		contextWindowProvenance,
+		probeCapabilities: merge.probeCapabilities,
+		probeModelCapabilities: merge.probeModelCapabilities,
+		probeModelId: merge.probeModelId,
+		discoveredModels: merge.discoveredModels,
+		discoveredModelLabels: merge.discoveredModelLabels,
+		discoveredModelsSource: merge.discoveredModelsSource,
+		discoveredModelStates: merge.discoveredModelStates,
+	};
+	if (merge.probeNotes && merge.probeNotes.length > 0) out.probeNotes = merge.probeNotes;
+	if (merge.discoveredModelCreatedAt !== undefined) out.discoveredModelCreatedAt = merge.discoveredModelCreatedAt;
+	if (merge.probeSurfaces) out.probeSurfaces = merge.probeSurfaces;
+	if (previous?.toolProbe) out.toolProbe = previous.toolProbe;
+	return out;
+}
+
+async function runToolProbeForTarget(
+	kb: KnowledgeBase,
+	modelId: string | null,
+	target: TargetDescriptor,
+	desc: RuntimeDescriptor,
+	probeCtx: ProbeContext,
+	timeoutMs: number,
+): Promise<ToolCallVerification> {
+	const skipped = (error: string): ToolCallVerification => ({
+		status: "skipped",
+		modelId,
+		streamed: false,
+		frames: null,
+		toolCall: false,
+		argumentsValid: false,
+		latencyMs: null,
+		checkedAt: Date.now(),
+		error,
+	});
+	if (desc.defaultCapabilities.decisions && !desc.defaultCapabilities.chat) {
+		return skipped("not applicable: decision-engine connections do not call tools");
+	}
+	if (!modelId) return skipped("no chat or default model is set for this connection");
+	// SDK and subprocess runtimes stream through their own worker runners,
+	// not the engine request path this probe exercises.
+	if (desc.kind !== "http") return skipped(`runtime kind '${desc.kind}' does not stream through the engine`);
+	let model: ReturnType<RuntimeDescriptor["synthesizeModel"]>;
+	try {
+		model = desc.synthesizeModel(target, modelId, kb.lookup(modelId, desc.id));
+	} catch (err) {
+		return skipped(`model synthesis failed: ${err instanceof Error ? err.message : String(err)}`);
+	}
+	const apiKey = targetRequiresAuth(target, desc) ? probeCtx.authToken : LOCAL_API_KEY_FALLBACK;
+	// The probe can load and pin a cold model, and `connections` never runs the
+	// orchestrator's release on exit, so the release happens here for every
+	// caller, on success, failure, and abort. It is scoped to this server and
+	// this model: in-session `/doctor deep` shares the process with chat turns,
+	// and a model a concurrent turn loaded belongs to that turn.
+	const result = await releaseModelsLoadedDuring(
+		() =>
+			probeToolCall({
+				model,
+				timeoutMs,
+				...(apiKey !== undefined ? { apiKey } : {}),
+				...(probeCtx.signal ? { signal: probeCtx.signal } : {}),
+			}),
+		releaseScopeFor([target.url, model.baseUrl], [modelId, model.id]),
+	);
+	const out: ToolCallVerification = {
+		status: result.ok ? "verified" : "failed",
+		modelId,
+		streamed: result.streamed,
+		frames: result.frames,
+		toolCall: result.toolCall,
+		argumentsValid: result.argumentsValid,
+		latencyMs: result.latencyMs,
+		checkedAt: Date.now(),
+	};
+	if (result.error !== undefined) out.error = result.error;
+	if (result.harmony !== undefined) out.harmony = result.harmony;
+	return out;
+}
+
+function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
+	return {
+		statusForTarget(target, runtime) {
+			if (!targetRequiresAuth(target, runtime)) {
+				return authNotRequiredStatus(resolveAuthTarget(target, runtime).providerId);
+			}
+			return authStore.statusForTarget(resolveAuthTarget(target, runtime), { includeFallback: false });
+		},
+		resolveForTarget(target, runtime, options) {
+			if (!targetRequiresAuth(target, runtime)) {
+				return Promise.resolve(authNotRequiredStatus(resolveAuthTarget(target, runtime).providerId));
+			}
+			return authStore.resolveForTarget(resolveAuthTarget(target, runtime), {
+				includeFallback: false,
+				...(options?.signal ? { signal: options.signal } : {}),
+				...(options?.rejectedApiKey !== undefined ? { rejectedApiKey: options.rejectedApiKey } : {}),
+			});
+		},
+		getStored(providerId) {
+			return authStore.get(providerId) ?? null;
+		},
+		listStored() {
+			return authStore.listStored();
+		},
+		setApiKey(providerId, key) {
+			authStore.setApiKey(providerId, key);
+		},
+		remove(providerId) {
+			authStore.remove(providerId);
+		},
+		login(providerId, callbacks) {
+			return authStore.login(providerId, callbacks);
+		},
+		logout(providerId) {
+			authStore.logout(providerId);
+		},
+		damageReason() {
+			return authStore.damageReason();
+		},
+		getOAuthProviders() {
+			return authStore.getOAuthProviders();
+		},
+		setRuntimeOverrideForTarget(target, _runtime, key) {
+			authStore.setRuntimeOverride(target.id, key);
+		},
+		clearRuntimeOverrideForTarget(target, _runtime) {
+			authStore.clearRuntimeOverride(target.id);
+		},
+	};
+}
+
 export function createProvidersBundle(
 	context: DomainContext,
 	options: ProvidersBundleOptions = {},
@@ -357,10 +634,6 @@ export function createProvidersBundle(
 	const unsubscribeConfigListeners: Array<() => void> = [];
 	let stopped = false;
 
-	function reasoningCacheKey(targetId: string, modelId: string): string {
-		return `${targetId}:${modelId}`;
-	}
-
 	function readConfig(): PancodeSettings {
 		const config = context.getContract("config");
 		if (config) return config.get();
@@ -372,154 +645,13 @@ export function createProvidersBundle(
 		return readConfig().connections.find((target) => sameProbeIdentity(probed, target));
 	}
 
-	async function buildProbeContextForTarget(
-		target: TargetDescriptor,
-		desc: RuntimeDescriptor,
-		signal?: AbortSignal,
-		fresh?: boolean,
-	): Promise<ProbeContext> {
-		const probeCtx: ProbeContext = {
-			credentialsPresent: credentialsPresent(),
-			httpTimeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
-			...(signal ? { signal } : {}),
-			...(fresh === true ? { fresh: true as const } : {}),
-		};
-		const authTarget = resolveAuthTarget(target, desc);
-		// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-		const authStatus = authStore.statusForTarget(authTarget, { includeFallback: false });
-		// The variable a trusted project named is unset: its URL gets no request at all, discovery included.
-		if (authStatus.refused && authTarget.projectKeyEnvVar) throw new Error(authStatus.detail ?? "key variable unset");
-		if (authStatus.refused) {
-			probeCtx.credentialsPresent = new Set();
-			probeCtx.credentialRefused = true;
-			return probeCtx;
-		}
-		if (!targetRequiresAuth(target, desc)) return probeCtx;
-		try {
-			const resolution = await authStore.resolveForTarget(authTarget, {
-				includeFallback: false,
-				...(signal ? { signal } : {}),
-			});
-			if (resolution.apiKey) probeCtx.authToken = resolution.apiKey;
-		} catch {
-			// Authenticated probes should still return a runtime-specific missing-auth error.
-		}
-		return probeCtx;
-	}
-
-	function authStatusFor(target: TargetDescriptor, runtime: RuntimeDescriptor): { available: boolean; reason: string } {
-		const authTarget = resolveAuthTarget(target, runtime);
-		if (!targetRequiresAuth(target, runtime)) {
-			return { available: true, reason: "auth:not-required" };
-		}
-		const status = authStore.statusForTarget(authTarget, { includeFallback: false });
-		if (status.available) {
-			switch (status.source) {
-				case "runtime-override":
-					return { available: true, reason: `override:${authTarget.providerId}` };
-				case "stored-api-key":
-					return { available: true, reason: `store:api_key:${authTarget.providerId}` };
-				case "stored-oauth":
-					return { available: true, reason: `store:oauth:${authTarget.providerId}` };
-				case "environment":
-					return { available: true, reason: status.detail ? `env:${status.detail}` : `env:${authTarget.providerId}` };
-				case "fallback":
-					return { available: true, reason: `fallback:${authTarget.providerId}` };
-				default:
-					return { available: true, reason: authTarget.providerId };
-			}
-		}
-		const envHint = authTarget.explicitEnvVar ? `${authTarget.explicitEnvVar} or ` : "";
-		if (status.refused && status.detail) return { available: false, reason: status.detail };
-		return { available: false, reason: `missing auth (${envHint}store:${authTarget.providerId})` };
-	}
-
 	function buildStatus(
 		target: TargetDescriptor,
 		desc: RuntimeDescriptor | null,
 		probe: ProbeResult | null,
 		previous?: TargetStatus,
 	): TargetStatus {
-		if (previous && !sameProbeIdentity(previous.target, target)) previous = undefined;
-		if (!desc) {
-			const out: TargetStatus = {
-				target,
-				runtime: null,
-				available: false,
-				reason: runtimeNotRegistered(target.runtime),
-				health: previous?.health ?? emptyHealth(),
-				capabilities: previous?.capabilities ?? EMPTY_CAPABILITIES,
-				probeCapabilities: previous?.probeCapabilities ?? null,
-				probeModelCapabilities: previous?.probeModelCapabilities ?? null,
-				probeModelId: previous?.probeModelId ?? null,
-				discoveredModels: previous?.discoveredModels ?? [],
-				discoveredModelsSource: previous?.discoveredModelsSource ?? "none",
-				discoveredModelStates: previous?.discoveredModelStates ?? null,
-			};
-			if (previous?.probeNotes && previous.probeNotes.length > 0) out.probeNotes = previous.probeNotes;
-			if (previous?.probeSurfaces) out.probeSurfaces = previous.probeSurfaces;
-			if (previous?.toolProbe) out.toolProbe = previous.toolProbe;
-			return out;
-		}
-		const availability = availabilityFor(desc, target, authStatusFor);
-		const cachedSnapshot = readTargetModelSnapshot(target);
-		const cachedModels = cachedSnapshot?.models ?? [];
-		const merge = mergeProbeResult(
-			desc,
-			target,
-			probe,
-			previous,
-			cachedModels,
-			cachedSnapshot?.modelLabels ?? {},
-			cachedSnapshot?.modelCreatedAt,
-			desc.listsModelCapabilities ? cachedSnapshot?.modelCapabilities : undefined,
-		);
-		const { capabilities, contextWindowProvenance } = capabilitiesFor(desc, target, merge, kb);
-		const healthProbe = probe?.modelsSource === "cache" ? null : probe;
-		const healthy = healthProbe !== null ? healthProbe.ok : null;
-		const unservedDefault = healthProbe?.ok ? unservedDefaultModelReason(target, merge) : null;
-		// A failed probe is still failed health evidence. Separately, permit a
-		// configured HTTP inference attempt; the inference endpoint can differ.
-		const allowHttpInferenceAttempt =
-			desc.kind === "http" &&
-			Boolean(target.url?.trim()) &&
-			!probe?.authFailed &&
-			probe?.failureKind !== "authentication" &&
-			probe?.failureKind !== "missing";
-		const catalogOnlyFailure = probe?.failureKind === "catalog-unavailable";
-		const health: TargetHealth =
-			healthProbe === null
-				? (previous?.health ?? startingHealth(target))
-				: {
-						status: healthy ? (unservedDefault === null ? "healthy" : "degraded") : catalogOnlyFailure ? "degraded" : "down",
-						lastCheckAt: new Date().toISOString(),
-						lastError: healthProbe.error ?? unservedDefault,
-						latencyMs: healthProbe.latencyMs ?? null,
-						...(!healthProbe.ok && probeRefusedCredential(healthProbe) ? { credentialRefused: true } : {}),
-					};
-		const available = availability.available && (probe === null || probe.ok || allowHttpInferenceAttempt);
-		const reason = probe !== null && !probe.ok ? (probe.error ?? "probe failed") : availability.reason;
-		const out: TargetStatus = {
-			target,
-			runtime: desc,
-			available,
-			reason,
-			health,
-			capabilities,
-			contextWindowProvenance,
-			probeCapabilities: merge.probeCapabilities,
-			probeModelCapabilities: merge.probeModelCapabilities,
-			probeModelId: merge.probeModelId,
-			discoveredModels: merge.discoveredModels,
-			discoveredModelLabels: merge.discoveredModelLabels,
-			discoveredModelsSource: merge.discoveredModelsSource,
-			discoveredModelStates: merge.discoveredModelStates,
-		};
-		if (merge.probeNotes && merge.probeNotes.length > 0) out.probeNotes = merge.probeNotes;
-		if (merge.discoveredModelCreatedAt !== undefined) out.discoveredModelCreatedAt = merge.discoveredModelCreatedAt;
-		if (merge.probeSurfaces) out.probeSurfaces = merge.probeSurfaces;
-		if (previous?.toolProbe) out.toolProbe = previous.toolProbe;
-		return out;
+		return buildTargetStatus(authStore, kb, target, desc, probe, previous);
 	}
 
 	async function probeTargetInternal(
@@ -551,7 +683,7 @@ export function createProvidersBundle(
 		}
 		let probeCtx: ProbeContext;
 		try {
-			probeCtx = await buildProbeContextForTarget(target, desc, options?.signal, options?.fresh);
+			probeCtx = await buildProbeContextForTarget(authStore, target, desc, options?.signal, options?.fresh);
 		} catch (err) {
 			options?.signal?.throwIfAborted();
 			if (!currentProbeTarget(target)) return null;
@@ -654,7 +786,14 @@ export function createProvidersBundle(
 		}
 		let toolProbe: ToolCallVerification | null = null;
 		if (probeResult.ok && options?.tools === true) {
-			toolProbe = await runToolProbe(target, desc, probeCtx, options.toolsTimeoutMs ?? DEFAULT_TOOL_PROBE_TIMEOUT_MS);
+			toolProbe = await runToolProbeForTarget(
+				kb,
+				probeCandidateModelId(target),
+				target,
+				desc,
+				probeCtx,
+				options.toolsTimeoutMs ?? DEFAULT_TOOL_PROBE_TIMEOUT_MS,
+			);
 			options.signal?.throwIfAborted();
 			if (!currentProbeTarget(target)) return null;
 			const modelId = toolProbe.modelId;
@@ -694,68 +833,6 @@ export function createProvidersBundle(
 		return orchestratorModel ?? target.defaultModel ?? null;
 	}
 
-	async function runToolProbe(
-		target: TargetDescriptor,
-		desc: RuntimeDescriptor,
-		probeCtx: ProbeContext,
-		timeoutMs: number,
-	): Promise<ToolCallVerification> {
-		const modelId = probeCandidateModelId(target);
-		const skipped = (error: string): ToolCallVerification => ({
-			status: "skipped",
-			modelId,
-			streamed: false,
-			frames: null,
-			toolCall: false,
-			argumentsValid: false,
-			latencyMs: null,
-			checkedAt: Date.now(),
-			error,
-		});
-		if (desc.defaultCapabilities.decisions && !desc.defaultCapabilities.chat) {
-			return skipped("not applicable: decision-engine connections do not call tools");
-		}
-		if (!modelId) return skipped("no chat or default model is set for this connection");
-		// SDK and subprocess runtimes stream through their own worker runners,
-		// not the engine request path this probe exercises.
-		if (desc.kind !== "http") return skipped(`runtime kind '${desc.kind}' does not stream through the engine`);
-		let model: ReturnType<RuntimeDescriptor["synthesizeModel"]>;
-		try {
-			model = desc.synthesizeModel(target, modelId, kb.lookup(modelId, desc.id));
-		} catch (err) {
-			return skipped(`model synthesis failed: ${err instanceof Error ? err.message : String(err)}`);
-		}
-		const apiKey = targetRequiresAuth(target, desc) ? probeCtx.authToken : LOCAL_API_KEY_FALLBACK;
-		// The probe can load and pin a cold model, and `connections` never runs the
-		// orchestrator's release on exit, so the release happens here for every
-		// caller, on success, failure, and abort. It is scoped to this server and
-		// this model: in-session `/doctor deep` shares the process with chat turns,
-		// and a model a concurrent turn loaded belongs to that turn.
-		const result = await releaseModelsLoadedDuring(
-			() =>
-				probeToolCall({
-					model,
-					timeoutMs,
-					...(apiKey !== undefined ? { apiKey } : {}),
-					...(probeCtx.signal ? { signal: probeCtx.signal } : {}),
-				}),
-			releaseScopeFor([target.url, model.baseUrl], [modelId, model.id]),
-		);
-		const out: ToolCallVerification = {
-			status: result.ok ? "verified" : "failed",
-			modelId,
-			streamed: result.streamed,
-			frames: result.frames,
-			toolCall: result.toolCall,
-			argumentsValid: result.argumentsValid,
-			latencyMs: result.latencyMs,
-			checkedAt: Date.now(),
-		};
-		if (result.error !== undefined) out.error = result.error;
-		if (result.harmony !== undefined) out.harmony = result.harmony;
-		return out;
-	}
-
 	async function probeReasoningForModelInternal(
 		targetId: string,
 		modelId: string,
@@ -772,7 +849,7 @@ export function createProvidersBundle(
 		const cached = reasoningCache.get(reasoningCacheKey(targetId, modelId)) ?? null;
 		if (options?.active !== true) return cached;
 		options.signal?.throwIfAborted();
-		const probeCtx = await buildProbeContextForTarget(target, desc, options.signal);
+		const probeCtx = await buildProbeContextForTarget(authStore, target, desc, options.signal);
 		if (!currentProbeTarget(target)) return null;
 		try {
 			const result = await desc.probeReasoning(target, modelId, probeCtx);
@@ -897,54 +974,7 @@ export function createProvidersBundle(
 		probeReasoningForModel(targetId, modelId, options) {
 			return probeReasoningForModelInternal(targetId, modelId, options);
 		},
-		auth: {
-			statusForTarget(target, runtime) {
-				if (!targetRequiresAuth(target, runtime)) {
-					return authNotRequiredStatus(resolveAuthTarget(target, runtime).providerId);
-				}
-				return authStore.statusForTarget(resolveAuthTarget(target, runtime), { includeFallback: false });
-			},
-			resolveForTarget(target, runtime, options) {
-				if (!targetRequiresAuth(target, runtime)) {
-					return Promise.resolve(authNotRequiredStatus(resolveAuthTarget(target, runtime).providerId));
-				}
-				return authStore.resolveForTarget(resolveAuthTarget(target, runtime), {
-					includeFallback: false,
-					...(options?.signal ? { signal: options.signal } : {}),
-					...(options?.rejectedApiKey !== undefined ? { rejectedApiKey: options.rejectedApiKey } : {}),
-				});
-			},
-			getStored(providerId) {
-				return authStore.get(providerId) ?? null;
-			},
-			listStored() {
-				return authStore.listStored();
-			},
-			setApiKey(providerId, key) {
-				authStore.setApiKey(providerId, key);
-			},
-			remove(providerId) {
-				authStore.remove(providerId);
-			},
-			login(providerId, callbacks) {
-				return authStore.login(providerId, callbacks);
-			},
-			logout(providerId) {
-				authStore.logout(providerId);
-			},
-			damageReason() {
-				return authStore.damageReason();
-			},
-			getOAuthProviders() {
-				return authStore.getOAuthProviders();
-			},
-			setRuntimeOverrideForTarget(target, _runtime, key) {
-				authStore.setRuntimeOverride(target.id, key);
-			},
-			clearRuntimeOverrideForTarget(target, _runtime) {
-				authStore.clearRuntimeOverride(target.id);
-			},
-		},
+		auth: createAuthContract(authStore),
 		knowledgeBase: kb,
 		modelTierOverride(wireModelId) {
 			return (options.getSettings?.() ?? readConfig()).models?.[wireModelId]?.tier ?? null;

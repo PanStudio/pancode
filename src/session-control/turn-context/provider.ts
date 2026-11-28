@@ -17,7 +17,7 @@ import {
 	setEngineProviderReplayFallback,
 } from "../../engine/agent.js";
 import type { CodexConfiguration } from "../../engine/types.js";
-import { extractUserText } from "../chat-loop-messages.js";
+import { extractUserText } from "../chat-loop/messages.js";
 import { codexEffortGeneration, codexEffortUpdates } from "../codex-effort.js";
 import { type MessageListDigests, withSettledHistory } from "../message-list-digest.js";
 import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.js";
