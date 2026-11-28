@@ -168,11 +168,6 @@ export async function awaitEventDrain(drained: Promise<void>, graceMs = DISPATCH
 }
 
 /**
- * Best-effort diagnostic for failures dispatch deliberately survives. These
- * were previously silent; a swallowed ledger or finalization failure must at
- * least leave a stderr trace for triage. Never throws.
- */
-/**
  * Every alternate route a retry tried refused it at admission. The retry never
  * ran, which is a failed recovery, not a policy decision, so it settles in
  * these words rather than as a denial.

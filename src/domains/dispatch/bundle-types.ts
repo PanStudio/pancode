@@ -210,17 +210,17 @@ export interface DispatchBundleOptions {
 	 */
 	workerPermissionResponder?: boolean;
 	/**
-	 * The main session's safety judge and live autonomy, present only in the
-	 * orchestrator. Under fleet.permissions.mode=judge it answers a native local
-	 * worker's main-authority asks in this process; without it judge runs as deny.
-	 */
-	/**
 	 * The operator's live autonomy level, an ACP session's mode included. Worker
 	 * permits, ask routing and the never-wait rule of contained yolo read it;
 	 * absent or undefined, they read default: it is the ceiling on every worker
 	 * this process dispatches, and `safety.autonomy` in settings is not a grant.
 	 */
 	operatorAutonomy?(): AutonomyLevel | undefined;
+	/**
+	 * The main session's safety judge and live autonomy, present only in the
+	 * orchestrator. Under fleet.permissions.mode=judge it answers a native local
+	 * worker's main-authority asks in this process; without it judge runs as deny.
+	 */
 	workerAskJudge?: {
 		seat(): SafetyJudgeSeat | undefined;
 		autonomy(): AutonomyLevel;
