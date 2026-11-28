@@ -15,7 +15,7 @@ import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
 import { withinRearmBand } from "../../domains/context/working-set/checkpoint.js";
 import { foldWorkingSet } from "../../domains/context/working-set/fold.js";
 import { resolveWorkingSetPolicy } from "../../domains/context/working-set/policies/index.js";
-import type { CompactInput, CompactResult } from "../../domains/memory/compaction/compact.js";
+import type { CompactInput, CompactResult } from "../../domains/memory/compaction/types.js";
 import { DEFAULT_KEEP_RECENT_TOKENS } from "../../domains/session/compaction/defaults.js";
 import { estimateTokens } from "../../domains/session/compaction/tokens.js";
 import type { SessionContract } from "../../domains/session/contract.js";

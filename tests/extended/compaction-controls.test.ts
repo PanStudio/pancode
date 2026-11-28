@@ -26,8 +26,8 @@ import { resolveRecall } from "../../src/domains/context/working-set/recall.js";
 import {
 	COMPACTION_SYSTEM_PROMPT,
 	compact,
-	type LivePrefixSummary,
 } from "../../src/domains/memory/compaction/compact.js";
+import type { LivePrefixSummary } from "../../src/domains/memory/compaction/types.js";
 import type { MemoryConsumptionReceipt } from "../../src/domains/memory/contract.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import type { ConnectionStatus, ProvidersContract } from "../../src/domains/providers/contract.js";

@@ -17,7 +17,7 @@ import { RUN_JSON_SCHEMA_VERSION } from "../cli/modes/run-json-schema.js";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { type PancodeSettings, readSettings } from "../core/config.js";
 import { prepareBackgroundMemoryModel } from "../domains/memory/background-route.js";
-import type { CompactInput, CompactResult } from "../domains/memory/compaction/compact.js";
+import type { CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
 import {
 	type CompactionFlowAdmission,
 	type CompactionFlowBudget,

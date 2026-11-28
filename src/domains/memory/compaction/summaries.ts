@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { CompactInput, FoldScope } from "./compact.js";
 import {
 	addCompactionUsage,
 	checkedHistorySummary,
@@ -9,6 +8,7 @@ import {
 	runSummaryStream,
 	tagCompactionFailure,
 } from "./compact.js";
+import type { CompactInput, FoldScope } from "./types.js";
 
 /** The portable summary calls of one fold: the checkpoint retry, and the split fold's concurrent or serial pair. */
 export async function summarizePortable({

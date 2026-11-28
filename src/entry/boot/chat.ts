@@ -22,7 +22,7 @@ import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../../domains/extensions/contract.js";
 import { isLoadableExtension } from "../../domains/extensions/index.js";
 import type { ExtensionRuntimeHookBridge } from "../../domains/extensions/runtime-hook-bridge.js";
-import type { CompactInput, CompactResult } from "../../domains/memory/compaction/compact.js";
+import type { CompactInput, CompactResult } from "../../domains/memory/compaction/types.js";
 import type {
 	CompactionFlowAdmission,
 	CompactionFlowBudget,

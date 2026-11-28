@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
 import {
 	COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE,
-	type CompactionCallObservation,
 	compact,
 } from "../../src/domains/memory/compaction/compact.js";
+import type { CompactionCallObservation } from "../../src/domains/memory/compaction/types.js";
 import { estimateTokens } from "../../src/domains/session/compaction/tokens.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
