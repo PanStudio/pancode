@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { neutralizeFraming } from "../../core/reminder-framing.js";
+import { toolLimitMatches } from "../../core/tool-limit-flags.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { gatewayCapabilityKind, surfaceSpecPlacement } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -51,15 +52,21 @@ function signature(spec: ToolSpec): string {
  * scope admits. Those sit behind the gateway, so without them the model spent
  * one full request per `describe` (35-45K tokens each in the WTF-P campaign)
  * to learn what a template already admitted. Built-in tools are left out: the
- * compiled capability map already carries their shapes. The block rides the
+ * compiled capability map already carries their shapes. A glob in the scope
+ * lists the registered capabilities it matches now. The block rides the
  * turn's scope reminder, never the cached prompt prefix.
  */
 export function scopedCapabilityShapes(
-	registry: Pick<ToolRegistry, "get"> | undefined,
+	registry: Pick<ToolRegistry, "get" | "listAll"> | undefined,
 	allowedTools: readonly string[] | undefined,
 ): string {
 	if (registry === undefined || allowedTools === undefined) return "";
-	const surface = new Set(allowedTools);
+	const registered = registry.listAll().map((spec) => spec.name);
+	const surface = new Set(
+		allowedTools.flatMap((entry) =>
+			entry.includes("*") ? registered.filter((name) => toolLimitMatches(entry, name)) : [entry],
+		),
+	);
 	const candidates: string[] = [];
 	for (const name of [...surface].sort()) {
 		if (gatewayCapabilityKind(name) === "builtin") continue;

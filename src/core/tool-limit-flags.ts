@@ -10,18 +10,40 @@ import type { ToolSurfaceSource } from "./turn-constraints.js";
  */
 export function parseToolLimitList(flag: string, value: string): readonly string[] | { error: string } {
 	const names = value === "none" ? [] : value.split(",").map((name) => name.trim());
-	if (names.some((name) => !isToolLimitName(name)))
-		return { error: `${flag} needs comma-separated capability names, or none` };
+	if (names.some((name) => !isToolLimitEntry(name)))
+		return { error: `${flag} needs comma-separated capability names or * globs, or none` };
 	return [...new Set(names)];
 }
 
-/**
- * The tool-name grammar a limit list accepts. Native template `allowed-tools`
- * and `delegated-tools` keep names by this same rule, so a template can name
- * any tool the session flags can.
- */
+/** One tool name, as a template's turnPolicy.stepTool must give. */
 export function isToolLimitName(name: string): boolean {
 	return /^[a-zA-Z0-9_.-]+$/.test(name);
+}
+
+/**
+ * The grammar a limit list accepts: a tool name, or a glob whose `*` stands
+ * for any run of characters (`mcp_radius__*`). Native template `allowed-tools`
+ * and `delegated-tools` keep entries by this same rule, so a template can name
+ * any tool the session flags can.
+ */
+export function isToolLimitEntry(entry: string): boolean {
+	return /^[a-zA-Z0-9_.*-]+$/.test(entry);
+}
+
+/**
+ * Whether a limit list entry names `tool`. A glob is matched when a tool is
+ * checked, never expanded at parse time, so it also holds for an MCP tool that
+ * registers after the session starts. An entry passed as `tool` matches as
+ * literal text, so a list covers a narrower glob (`mcp_*` covers `mcp_a__*`).
+ */
+export function toolLimitMatches(entry: string, tool: string): boolean {
+	if (!entry.includes("*")) return entry === tool;
+	const pattern = entry.split("*").map((part) => part.replaceAll(".", "\\."));
+	return new RegExp(`^${pattern.join(".*")}$`).test(tool);
+}
+
+export function toolLimitListMatches(entries: readonly string[], tool: string): boolean {
+	return entries.some((entry) => toolLimitMatches(entry, tool));
 }
 
 /** The session-wide tool limits an interactive or ACP session was started with. */
@@ -62,7 +84,7 @@ export function toolLimitConflict(limits: {
 	const allowed = limits.allowedTools;
 	if (allowed === undefined || allowed.length === 0) return undefined;
 	// Denial subtracts from the allow list; denying every allowed name leaves a run with no tool, which is a conflict.
-	return allowed.every((name) => limits.deniedTools?.includes(name) === true)
+	return allowed.every((name) => toolLimitListMatches(limits.deniedTools ?? [], name))
 		? `--deny-tools removes every tool --allow-tools names (${allowed.join(", ")}); the run would have none`
 		: undefined;
 }

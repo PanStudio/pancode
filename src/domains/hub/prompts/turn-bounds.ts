@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isToolLimitName } from "../../../core/tool-limit-flags.js";
+import { isToolLimitName, toolLimitListMatches } from "../../../core/tool-limit-flags.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { STEP_POLICY_ROUTES, type StepPolicyRoute } from "../../../core/turn-constraints.js";
 import { asRecord } from "../../../core/type-guards.js";
@@ -62,7 +62,7 @@ function parseTurnPolicy(
 	const declared = typeof policy.stepTool === "string" ? policy.stepTool.trim() : "";
 	const stepTool = TOOL_NAMES_BY_LOWERCASE.get(declared.toLowerCase()) ?? declared;
 	if (!isToolLimitName(stepTool)) return "turnPolicy.stepTool must name one tool";
-	if (allowedTools !== undefined && !allowedTools.includes(stepTool))
+	if (allowedTools !== undefined && !toolLimitListMatches(allowedTools, stepTool))
 		return `turnPolicy.stepTool ${stepTool} is not in this template's allowed-tools`;
 	if (policy.when === undefined) return { mode: "step", stepTool };
 	const when = parseWhen(policy.when);
