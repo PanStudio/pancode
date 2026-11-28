@@ -8,13 +8,17 @@
  *
  * A surface in another process reads the files (`readLedgerSource`); only this registry writes.
  */
+import { rmSync } from "node:fs";
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
+import type { LedgerDelivery } from "../../lib/worker-wire/peer-data.js";
 import type { LedgerReader } from "./audience.js";
+import { createPeerDelivery, type PeerDelivery } from "./delivery.js";
 import type { CollectiveView } from "./fold.js";
 import type { LedgerIngress } from "./ledger.js";
 import { AgentLedger } from "./ledger.js";
+import { ledgerDir } from "./segment.js";
 import type { LedgerSource } from "./store.js";
 import { readAgentLedgerFiles } from "./store.js";
 import type { WorkerLedgerPage } from "./view.js";
@@ -26,6 +30,17 @@ const opened = new Map<string, Promise<AgentLedger>>();
 const live = new Map<string, AgentLedger>();
 /** Writers still flushing their close; a reopen waits for them, since a second writer on the files fences the first. */
 const closing = new Map<string, Promise<void>>();
+/** Called with each writer this process opens; the handler it returns runs on every append to that writer. */
+type LedgerFollower = (id: string, ledger: AgentLedger) => () => void;
+const followers = new Set<LedgerFollower>();
+
+function attachFollower(follow: LedgerFollower, ledger: AgentLedger): void {
+	const onAppend = follow(ledger.source.ledger, ledger);
+	const stop = ledger.onAppend(() => {
+		if (followers.has(follow)) onAppend();
+		else stop();
+	});
+}
 
 function registryKey(id: string, root: string | undefined): string {
 	return root === undefined ? id : `${root}\n${id}`;
@@ -41,6 +56,7 @@ export function hostLedger(id: string, root?: string): Promise<AgentLedger> {
 			.then(
 				(ledger) => {
 					live.set(key, ledger);
+					for (const follow of followers) attachFollower(follow, ledger);
 					return ledger;
 				},
 				(error: unknown) => {
@@ -56,6 +72,43 @@ export function hostLedger(id: string, root?: string): Promise<AgentLedger> {
 /** The writer this process already holds, if any. */
 export function heldLedger(id: string): AgentLedger | undefined {
 	return live.get(id);
+}
+
+/**
+ * Hand main the messages addressed to it on the ledger `ledgerId` names now, its session's (spec 5.3, bind c). A ledger
+ * is followed from the head its first writer here opened at, so nothing an earlier process left is replayed, and each
+ * message is offered at most once; `push` decides whether a run is going to take it. Every writer this process holds or
+ * later opens is followed, across releases and reopens. Returns the unsubscribe.
+ */
+export function followMainPeerData(
+	ledgerId: () => string | null,
+	push: (deliveries: LedgerDelivery[]) => void,
+): () => void {
+	const followed = new Map<string, { cursor: number; delivery: PeerDelivery }>();
+	const follow: LedgerFollower = (id, ledger) => {
+		let state = followed.get(id);
+		if (state === undefined) {
+			const cursor = ledger.source.entries.at(-1)?.seq ?? 0;
+			state = { cursor, delivery: createPeerDelivery({ recipient: { kind: "main" }, after: cursor }) };
+			followed.set(id, state);
+		}
+		const current = state;
+		return () => {
+			const entries = ledger.source.entries;
+			let from = entries.length;
+			while (from > 0 && (entries[from - 1]?.seq ?? 0) > current.cursor) from -= 1;
+			const fresh = entries.slice(from);
+			current.cursor = fresh.at(-1)?.seq ?? current.cursor;
+			if (id !== ledgerId()) return;
+			const deliveries = current.delivery.select(fresh);
+			if (deliveries.length > 0) push(deliveries);
+		};
+	};
+	followers.add(follow);
+	for (const ledger of live.values()) attachFollower(follow, ledger);
+	return () => {
+		followers.delete(follow);
+	};
 }
 
 /** What a reader in any process sees: the live writer's log when this process holds it, otherwise the files. */
@@ -78,6 +131,16 @@ export async function releaseHostLedger(id: string, root?: string): Promise<void
 	});
 	closing.set(key, done);
 	await done;
+}
+
+/** Remove a ledger's files once this process's writer on it is released. False, keeping them, while it holds an open collective. */
+export async function deleteLedger(id: string, root?: string): Promise<boolean> {
+	const key = registryKey(id, root);
+	await releaseHostLedger(id, root);
+	if (live.has(key) || opened.has(key)) return false;
+	await closing.get(key);
+	rmSync(ledgerDir(id, root), { recursive: true, force: true, maxRetries: 3 });
+	return true;
 }
 
 export interface PeerTask {
@@ -185,13 +248,21 @@ export interface LedgerSeatRef {
 	id: string;
 	collective: string;
 	task: string;
+	/** Pre-assigned member seat (e.g. a contest slot seat `m1`); when omitted, the next free seat is allocated. */
+	member?: string;
+	/** 1-based slot index for a contested task (`competitors` / `slot` audience). */
+	slot?: number;
 }
 
 /** Give an attempt its seat before it spawns. The member id goes into the worker's spec. */
 export function assignSeat(ledger: AgentLedger, ref: LedgerSeatRef): { member: string; attempt: string } {
-	const member = ledger.nextSeat(ref.collective);
+	const member = ref.member ?? ledger.nextSeat(ref.collective);
 	const attempt = `a${(ledger.collective(ref.collective)?.attempts.length ?? 0) + 1}`;
-	ledger.record({ collective: ref.collective, task: ref.task, body: { kind: "task.assign", member, attempt } });
+	ledger.record({
+		collective: ref.collective,
+		task: ref.task,
+		body: { kind: "task.assign", member, attempt, ...(ref.slot === undefined ? {} : { slot: ref.slot }) },
+	});
 	return { member, attempt };
 }
 

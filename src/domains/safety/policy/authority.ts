@@ -10,19 +10,19 @@ import type { CompiledPathPolicy } from "../path-policy.js";
 import { evaluatePathPolicy } from "../path-policy.js";
 import { bashZeroAccessReason, evaluateBashZeroAccessRead, evaluateProjectPathPolicy } from "../policy-bash-paths.js";
 import { invokesTrustMutation } from "../policy-damage-scans.js";
-import type { SafetyPolicyDecision, SafetyPolicySource } from "../policy-engine.js";
+import type { DeferredAsk, SafetyPolicySource } from "../policy-engine.js";
+import type { LoadedProjectSafetyPolicy } from "../project-policy.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
 import {
 	invokesSettingsMutation,
 	SETTINGS_AUTHORITY_REASON,
 	SETTINGS_AUTHORITY_RULE_ID,
 } from "../settings-authority.js";
-import type { mutationCandidates } from "../skill-authority.js";
+import type { activePancodeSkillRoots, mutationCandidates } from "../skill-authority.js";
 import { foreignDevRootReason, skillMutationReason } from "../skill-authority.js";
 import { invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
 import { workspaceTrustDirectory } from "../workspace-trust.js";
 import type { EnginePathPolicies } from "./paths.js";
-import type { PolicyEngineScope } from "./scope.js";
 
 /** A hard block from the authority and protected-path rails. */
 export interface AuthorityBlock {
@@ -31,8 +31,11 @@ export interface AuthorityBlock {
 	policySource: SafetyPolicySource;
 }
 
-export function createEngineAuthority(scope: PolicyEngineScope, paths: EnginePathPolicies) {
-	const { skillRoots, projectPolicy } = scope;
+export function createEngineAuthority(
+	skillRoots: ReturnType<typeof activePancodeSkillRoots>,
+	projectPolicy: LoadedProjectSafetyPolicy,
+	paths: EnginePathPolicies,
+) {
 	/**
 	 * The trust, settings, skill, dev-root, protected-path and zero-access rails,
 	 * in the order a top-level call meets them.
@@ -40,21 +43,20 @@ export function createEngineAuthority(scope: PolicyEngineScope, paths: EnginePat
 	const authorityBlock = (
 		call: ClassifierCall,
 		callCwd: string,
-		mutationCommand: string | null,
-		scannedCommand: string | null,
+		command: string | null,
 		candidates: ReturnType<typeof mutationCandidates>,
 		walkMemo: ReturnType<typeof createPathWalkMemo>,
 		deletes: CompiledPathPolicy,
 		homes: SettingsHomeScope | null,
 	): AuthorityBlock | null => {
-		if (mutationCommand !== null && invokesTrustMutation(mutationCommand)) {
+		if (command !== null && invokesTrustMutation(command)) {
 			return {
 				reasonCode: "trust-authority",
 				reasons: ["workspace trust grants require the operator CLI"],
 				policySource: "builtin-classifier",
 			};
 		}
-		if (mutationCommand !== null && invokesSettingsMutation(mutationCommand, homes)) {
+		if (command !== null && invokesSettingsMutation(command, homes)) {
 			return {
 				reasonCode: SETTINGS_AUTHORITY_RULE_ID,
 				reasons: [SETTINGS_AUTHORITY_REASON],
@@ -75,7 +77,7 @@ export function createEngineAuthority(scope: PolicyEngineScope, paths: EnginePat
 			};
 		}
 		const skillReason =
-			mutationCommand !== null && invokesPancodeSkillMutation(mutationCommand, true)
+			command !== null && invokesPancodeSkillMutation(command, true)
 				? "resource installation and lifecycle changes require the operator CLI or an explicit operator install choice; draft outside installed resource roots"
 				: skillMutationReason(skillRoots, candidates, walkMemo);
 		if (skillReason !== null) {
@@ -107,8 +109,8 @@ export function createEngineAuthority(scope: PolicyEngineScope, paths: EnginePat
 		// A shell target after a literal cd is also judged from the directory
 		// that cd leaves the shell in, so `cd .pancode && echo x > safety.yaml`
 		// meets the same rail as `echo x > .pancode/safety.yaml`.
-		if (call.tool === ToolNames.Bash && mutationCommand !== null) {
-			for (const target of extractCommandCdScopedTargets(mutationCommand)) {
+		if (call.tool === ToolNames.Bash && command !== null) {
+			for (const target of extractCommandCdScopedTargets(command)) {
 				const decision = evaluatePathPolicy(
 					target.operation === "delete" ? deletes : paths.pathPolicy,
 					target.operation,
@@ -128,13 +130,11 @@ export function createEngineAuthority(scope: PolicyEngineScope, paths: EnginePat
 		// command; the one carve-out is the exit-code-only presence check
 		// (`grep -q`/`grep -sq` with a ^NAME= pattern), which is the safe
 		// protocol the credentials skill teaches.
-		if (scannedCommand !== null) {
-			const secretRead = evaluateBashZeroAccessRead(paths.zeroAccessPolicy, scannedCommand, callCwd);
+		if (command !== null) {
+			const secretRead = evaluateBashZeroAccessRead(paths.zeroAccessPolicy, command, callCwd);
 			if (secretRead !== null) {
 				// Only an entry the project authored is the project's policy; the rest is PanCode's built-in protection.
-				const own = paths.operatorPolicy();
-				const ownZero = { ...own, entries: own.entries.filter((entry) => entry.kind === "zeroAccessPaths") };
-				const authored = evaluateBashZeroAccessRead(ownZero, scannedCommand, callCwd) !== null;
+				const authored = evaluateBashZeroAccessRead(paths.operatorZeroAccessPolicy(), command, callCwd) !== null;
 				return {
 					reasonCode: "secret_path_bash",
 					reasons: [
@@ -147,14 +147,7 @@ export function createEngineAuthority(scope: PolicyEngineScope, paths: EnginePat
 		return null;
 	};
 	/** An operator-authored path rule this call breaks, judged without the built-in defaults (#407). */
-	const operatorRuleBlock = (
-		call: ClassifierCall,
-		callCwd: string,
-		command: string | null,
-	): Omit<
-		SafetyPolicyDecision,
-		"kind" | "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command"
-	> | null => {
+	const operatorRuleBlock = (call: ClassifierCall, callCwd: string, command: string | null): DeferredAsk | null => {
 		const policy = paths.operatorPolicy();
 		if (policy.entries.length === 0) return null;
 		const provenance = {
@@ -174,12 +167,7 @@ export function createEngineAuthority(scope: PolicyEngineScope, paths: EnginePat
 			};
 		}
 		if (command === null) return null;
-		const zeroAccess: CompiledPathPolicy = {
-			root: policy.root,
-			entries: policy.entries.filter((entry) => entry.kind === "zeroAccessPaths"),
-			diagnostics: [],
-		};
-		const secretRead = evaluateBashZeroAccessRead(zeroAccess, command, callCwd);
+		const secretRead = evaluateBashZeroAccessRead(paths.operatorZeroAccessPolicy(), command, callCwd);
 		if (secretRead === null) return null;
 		return {
 			ruleId: "secret_path_bash",

@@ -21,7 +21,7 @@ import {
 import { bashPathTokenCandidates, pathPolicyTargets } from "../policy-bash-paths.js";
 import { matchSourcedRule, NAME_LISTERS, PANCODE_CONFIG_VARIABLE } from "../policy-damage-resort.js";
 import { decodedAnsiCCommand, invokesTrustMutation, shellCommandSegments } from "../policy-damage-scans.js";
-import type { SafetyPolicyDecision, SafetyPolicySource, SourcedRule } from "../policy-engine.js";
+import type { DeferredAsk, SafetyPolicySource, SourcedRule } from "../policy-engine.js";
 import type { ScriptBudget, ScriptHit } from "../policy-floor-scripts.js";
 import {
 	commandMayChangeHome,
@@ -68,7 +68,6 @@ import {
 	yoloFloorScriptRuns,
 } from "../yolo-floor.js";
 import { yoloFloorDeleteHit, yoloFloorWorkspaceGitHit } from "../yolo-floor-delete.js";
-import type { PolicyEngineScope } from "./scope.js";
 
 /** A write or delete into one of PanCode's own trees, however the command spells or reaches it. */
 function pancodeOwnedMutation(
@@ -191,8 +190,11 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	return null;
 }
 
-export function createEngineFloor(scope: PolicyEngineScope) {
-	const { cwd, ownedTrees, sourcedRules } = scope;
+export function createEngineFloor(
+	cwd: string,
+	ownedTrees: PancodeOwnedTrees,
+	sourcedRules: ReadonlyArray<SourcedRule>,
+) {
 	// The yolo floor's text rules: the pack rules it keeps by id, then its own.
 	const floorRules: SourcedRule[] = [
 		...sourcedRules.filter((entry) => YOLO_FLOOR_PACK_RULE_IDS.has(entry.rule.id)),
@@ -292,10 +294,7 @@ export function createEngineFloor(scope: PolicyEngineScope) {
 		originalCommand: string | null,
 		gitOnly = false,
 		homes: SettingsHomeScope | null = null,
-	): Omit<
-		SafetyPolicyDecision,
-		"kind" | "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command"
-	> | null => {
+	): DeferredAsk | null => {
 		const command = originalCommand === null ? null : yoloFloorCommandText(originalCommand);
 		const trees = ownedTrees;
 		const pins = command === null || gitOnly ? null : pinnedPancodeCommand(command);

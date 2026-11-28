@@ -10,12 +10,15 @@ import { parallelStepReason, stepPolicyReason, turnBudgetRefusalTail } from "../
 import {
 	bumpBoundedCounter,
 	FINISH_ATTEMPTS_PAST_BUDGET,
+	getOrCreateBoundedMap,
 	guardEventContext,
-	LOOP_GUARD_TURN_LIMIT,
 	NO_TURN_BUCKET,
+	setBoundedEntry,
 } from "./shared.js";
 
-export function createLoopGuardBudget(options: CreateLoopGuardRegistrationOptions) {
+export type LoopGuardBudgetOptions = Pick<CreateLoopGuardRegistrationOptions, "bus" | "turnToolCallBudget">;
+
+export function createLoopGuardBudget(options: LoopGuardBudgetOptions) {
 	const callsByTurn = new Map<string, number>();
 	/** Per turn: direct `finish` attempts admitted past a spent turn budget (CLI-P43). */
 	const finishesPastBudgetByTurn = new Map<string, number>();
@@ -145,13 +148,8 @@ export function createLoopGuardBudget(options: CreateLoopGuardRegistrationOption
 		let judged = budgetBatchByTurn.get(turnKey);
 		if (judged?.batch !== batch) {
 			const spent = callsByTurn.get(turnKey) ?? 0;
-			while (!budgetBatchByTurn.has(turnKey) && budgetBatchByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = budgetBatchByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				budgetBatchByTurn.delete(oldest);
-			}
 			judged = { batch, size, spent, refused: spent < soft && spent + size > soft && size <= soft, announced: false };
-			budgetBatchByTurn.set(turnKey, judged);
+			setBoundedEntry(budgetBatchByTurn, turnKey, judged);
 		}
 		return judged.refused ? judged : null;
 	};
@@ -170,16 +168,7 @@ export function createLoopGuardBudget(options: CreateLoopGuardRegistrationOption
 		const continues = input.metadata?.turnBudgetContinues === true;
 		const refusedBatch = continues ? null : refusedBudgetBatch(input, turnKey, turnBudget.soft);
 		const callsThisTurn = bumpBoundedCounter(callsByTurn, turnKey);
-		let byTool = callsByToolByTurn.get(turnKey);
-		if (byTool === undefined) {
-			while (callsByToolByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = callsByToolByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				callsByToolByTurn.delete(oldest);
-			}
-			byTool = new Map();
-			callsByToolByTurn.set(turnKey, byTool);
-		}
+		const byTool = getOrCreateBoundedMap(callsByToolByTurn, turnKey);
 		const effectiveTool = effectiveToolCall(input.toolName ?? "unknown", input.toolArgs).toolName;
 		byTool.set(effectiveTool, (byTool.get(effectiveTool) ?? 0) + 1);
 		// `callsThisTurn` counts attempts, this one included. A soft budget of N
@@ -197,12 +186,7 @@ export function createLoopGuardBudget(options: CreateLoopGuardRegistrationOption
 			const batch = input.correlationId ?? `attempt:${callsThisTurn}`;
 			const rolled = rolledBatchByTurn.get(turnKey);
 			if (rolled === undefined) {
-				while (rolledBatchByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-					const oldest = rolledBatchByTurn.keys().next().value;
-					if (typeof oldest !== "string") break;
-					rolledBatchByTurn.delete(oldest);
-				}
-				rolledBatchByTurn.set(turnKey, batch);
+				setBoundedEntry(rolledBatchByTurn, turnKey, batch);
 				emitBudgetEvent(input, turnBudget, callsThisTurn, false, now, { ...bound, rolled: true });
 				return null;
 			}
@@ -360,12 +344,7 @@ export function createLoopGuardBudget(options: CreateLoopGuardRegistrationOption
 			input.metadata.resultKind === "ok" &&
 			!stepByTurn.has(turnKey)
 		) {
-			while (stepByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = stepByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				stepByTurn.delete(oldest);
-			}
-			stepByTurn.set(turnKey, "done");
+			setBoundedEntry(stepByTurn, turnKey, "done");
 		}
 	};
 
@@ -382,12 +361,7 @@ export function createLoopGuardBudget(options: CreateLoopGuardRegistrationOption
 	const markStepInFlight = (input: MiddlewareHookInput, turnKey: string, admitted: boolean): void => {
 		const stepTool = input.metadata?.templateStepTool;
 		if (typeof stepTool === "string" && input.toolName === stepTool && !stepByTurn.has(turnKey) && admitted) {
-			while (!stepInFlightByTurn.has(turnKey) && stepInFlightByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = stepInFlightByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				stepInFlightByTurn.delete(oldest);
-			}
-			stepInFlightByTurn.set(turnKey, {
+			setBoundedEntry(stepInFlightByTurn, turnKey, {
 				...(input.correlationId !== undefined ? { batch: input.correlationId } : {}),
 				...(input.toolCallId !== undefined ? { call: input.toolCallId } : {}),
 			});

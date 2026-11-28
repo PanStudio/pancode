@@ -3,11 +3,7 @@
 import path from "node:path";
 import { createPathWalkMemo } from "../../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
-import { shellJoin } from "../../../core/shell-quote.js";
 import { ToolNames } from "../../../core/tool-names.js";
-import { resolveProjectVerifierExecutionCwd } from "../../../tools/verify/catalog.js";
-import { resolveVerifyCall, verifyResolutionArgv } from "../../../tools/verify/resolve.js";
-import { prepareVerifyArguments } from "../../../tools/verify/surface.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { bashDeleteReasons, classify, normalizeCallPaths, resolveScratchDeleteOperands } from "../action-classifier.js";
 import {
@@ -22,7 +18,7 @@ import { scanShellLikeDeep } from "../heredoc-scan.js";
 import { evaluatePathPolicy } from "../path-policy.js";
 import { evaluateBashPolicy } from "../policy-bash-net.js";
 import { operatorAuthorityTargets, pathPolicyTargets } from "../policy-bash-paths.js";
-import { bashCwdArg, commandArg, cwdArg, hasShellOperators, pathArg } from "../policy-call-args.js";
+import { bashCwdArg, commandArg, hasShellOperators, pathArg } from "../policy-call-args.js";
 import {
 	CONTAINED_REASON,
 	DEFAULT_RESORTED_REASON,
@@ -37,9 +33,11 @@ import {
 	SNAPSHOT_RECOVERABLE_REASON,
 } from "../policy-damage-resort.js";
 import { damageControlScans } from "../policy-damage-scans.js";
-import type { DeferredAsk, SafetyPolicyDecision } from "../policy-engine.js";
+import type { DeferredAsk, SafetyPolicyDecision, SourcedRule } from "../policy-engine.js";
 import { RG_WALK_BUDGET } from "../policy-read-only-inspectors.js";
 import {
+	type createGitControlChecker,
+	type createStartupPathChecker,
 	EXECUTION_TOOLS,
 	evaluateWriteRoots,
 	isWriteConfinementEscape,
@@ -47,7 +45,8 @@ import {
 	scratchRootWrite,
 	startupPathPolicyInput,
 } from "../policy-write-landing.js";
-import { isReadScopeTool, readScopeEscape } from "../read-scope.js";
+import type { LoadedProjectSafetyPolicy } from "../project-policy.js";
+import { isReadScopeTool, type ReadScopeExemptRoot, readScopeEscape } from "../read-scope.js";
 import { ROUTING_PIN_HINT } from "../routing-settings.js";
 import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
@@ -55,19 +54,30 @@ import type { MutationCandidate } from "../skill-authority.js";
 import { mutationCandidates } from "../skill-authority.js";
 import { invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
 import type { createEngineAuthority } from "./authority.js";
-import { allowDecision, baseDecision, gateDecision } from "./decisions.js";
+import { allowDecision, baseDecision, gateDecision, resolveVerifyJudgment } from "./decisions.js";
 import type { EnginePathPolicies } from "./paths.js";
-import type { createEngineResort } from "./resort.js";
-import type { DefaultResort, PolicyEngineScope } from "./scope.js";
+import type { createEngineResort, DefaultResort } from "./resort.js";
 
 export interface EngineNetDeps {
+	cwd: string;
+	writeRootCwd: string;
+	writeRoots: ReadonlyArray<string>;
+	writeRootsOsConfined: boolean;
+	workerSandboxContained: boolean;
+	gitControls: ReturnType<typeof createGitControlChecker>;
+	startupPathHit: ReturnType<typeof createStartupPathChecker>;
+	settingsHomes: (scratchRoots: ReadonlyArray<string>) => SettingsHomeScope;
+	readExemptRoots: ReadonlyArray<ReadScopeExemptRoot>;
+	projectPolicy: LoadedProjectSafetyPolicy;
+	sourcedRules: ReadonlyArray<SourcedRule>;
+	paths: EnginePathPolicies;
 	authorityBlock: ReturnType<typeof createEngineAuthority>["authorityBlock"];
 	resortDamageControl: ReturnType<typeof createEngineResort>["resortDamageControl"];
 	workerContainedUnrecognized: ReturnType<typeof createEngineResort>["workerContainedUnrecognized"];
 	settleDefault: ReturnType<typeof createEngineResort>["settleDefault"];
 }
 
-export function createEngineNet(scope: PolicyEngineScope, paths: EnginePathPolicies, deps: EngineNetDeps) {
+export function createEngineNet(deps: EngineNetDeps) {
 	const {
 		cwd,
 		writeRootCwd,
@@ -80,8 +90,12 @@ export function createEngineNet(scope: PolicyEngineScope, paths: EnginePathPolic
 		readExemptRoots,
 		projectPolicy,
 		sourcedRules,
-	} = scope;
-	const { authorityBlock, resortDamageControl, workerContainedUnrecognized, settleDefault } = deps;
+		paths,
+		authorityBlock,
+		resortDamageControl,
+		workerContainedUnrecognized,
+		settleDefault,
+	} = deps;
 
 	/**
 	 * The net for one call. `resort` is the operator's own default (Phase 2c):
@@ -100,16 +114,7 @@ export function createEngineNet(scope: PolicyEngineScope, paths: EnginePathPolic
 		const command = commandArg(call.args);
 		// Resolve verify exactly as the tool does: the check id alone is not the
 		// command when the model also supplied argv. Scan and admit that full argv.
-		const verifyArgs = call.tool === ToolNames.Verify ? prepareVerifyArguments(call.args ?? {}) : null;
-		const verifyResolution = verifyArgs === null ? null : resolveVerifyCall(cwd, verifyArgs);
-		const resolvedCheckCwd =
-			verifyResolution?.kind === "catalog" || verifyResolution?.kind === "toolchain" || verifyResolution?.kind === "task"
-				? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, cwd)
-				: null;
-		const callCwd = typeof resolvedCheckCwd === "string" ? resolvedCheckCwd : cwdArg(call.args, cwd);
-		const verifyArgv =
-			verifyResolution === null || verifyArgs === null ? null : verifyResolutionArgv(verifyResolution, verifyArgs, cwd);
-		const verifyCommand = verifyArgv === null ? null : shellJoin(verifyArgv);
+		const { callCwd, resolvedCheckCwd, verifyArgv, verifyCommand } = resolveVerifyJudgment(call, cwd);
 		const scans = (verifyCommand !== null ? [verifyCommand] : damageControlScans(call, rawClassification)).filter(
 			(scan) => scan !== "",
 		);
@@ -300,7 +305,6 @@ export function createEngineNet(scope: PolicyEngineScope, paths: EnginePathPolic
 			call,
 			callCwd,
 			mutationCommand,
-			scannedCommand,
 			candidates,
 			walkMemo,
 			resort === undefined ? paths.pathPolicy : paths.operatorDeletePolicy(),

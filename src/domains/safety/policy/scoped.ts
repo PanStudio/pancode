@@ -3,12 +3,8 @@
 import { bashSearchPath } from "../../../core/bash-exec.js";
 import { canonicalizePath, createPathWalkMemo } from "../../../core/path-canonical.js";
 import { mainSandboxWritableRoots } from "../../../core/sandbox/main-session.js";
-import { shellJoin } from "../../../core/shell-quote.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { effectiveScratchRoots } from "../../../lib/scratch-roots/scratch-roots.js";
-import { resolveProjectVerifierExecutionCwd } from "../../../tools/verify/catalog.js";
-import { resolveVerifyCall, verifyResolutionArgv } from "../../../tools/verify/resolve.js";
-import { prepareVerifyArguments } from "../../../tools/verify/surface.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { classify, normalizeCallPaths } from "../action-classifier.js";
 import { declaredWrapperReadings } from "../check-prefix.js";
@@ -16,7 +12,7 @@ import type { OutwardPlaces } from "../containment.js";
 import { SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import { pathPolicyTargets } from "../policy-bash-paths.js";
-import { commandArg, cwdArg } from "../policy-call-args.js";
+import { commandArg } from "../policy-call-args.js";
 import {
 	containedShellCall,
 	reachesOutward,
@@ -35,44 +31,33 @@ import {
 	YOLO_SANDBOX_REFUSED_OUTWARD,
 	YOLO_SANDBOX_REQUIRED_RULE_ID,
 } from "../policy-floor-scripts.js";
-import { EXECUTION_TOOLS, startupPathPolicyInput } from "../policy-write-landing.js";
+import { type createStartupPathChecker, EXECUTION_TOOLS, startupPathPolicyInput } from "../policy-write-landing.js";
+import type { SettingsHomeScope } from "../settings-authority.js";
 import { mutationCandidates } from "../skill-authority.js";
 import { YOLO_FLOOR_RULE_IDS } from "../yolo-floor.js";
 import type { createEngineAuthority } from "./authority.js";
-import { baseDecision, gateDecision } from "./decisions.js";
+import { baseDecision, gateDecision, resolveVerifyJudgment } from "./decisions.js";
 import type { createEngineFloor } from "./floor.js";
 import type { createEngineNet } from "./net.js";
-import type { PolicyEngineScope } from "./scope.js";
 
 export interface EngineScopedDeps {
+	cwd: string;
+	startupPathHit: ReturnType<typeof createStartupPathChecker>;
+	settingsHomes: (scratchRoots: ReadonlyArray<string>) => SettingsHomeScope;
 	floorBlock: ReturnType<typeof createEngineFloor>["floorBlock"];
 	operatorRuleBlock: ReturnType<typeof createEngineAuthority>["operatorRuleBlock"];
 	evaluateCall: ReturnType<typeof createEngineNet>["evaluateCall"];
 }
 
-export function createEngineScoped(engineScope: PolicyEngineScope, deps: EngineScopedDeps) {
-	const { cwd, startupPathHit, settingsHomes } = engineScope;
-	const { floorBlock, operatorRuleBlock, evaluateCall } = deps;
+export function createEngineScoped(deps: EngineScopedDeps) {
+	const { cwd, startupPathHit, settingsHomes, floorBlock, operatorRuleBlock, evaluateCall } = deps;
 
 	/** The command a call runs and the directory it runs from, as the floor and the net judge them. */
 	const commandUnderJudgment = (call: ClassifierCall): { callCwd: string; judgedCommand: string | null } => {
-		const command = commandArg(call.args);
-		const verifyArgs = call.tool === ToolNames.Verify ? prepareVerifyArguments(call.args ?? {}) : null;
-		const verifyResolution = verifyArgs === null ? null : resolveVerifyCall(cwd, verifyArgs);
-		const verifyCommand =
-			verifyResolution === null || verifyArgs === null
-				? null
-				: (() => {
-						const argv = verifyResolutionArgv(verifyResolution, verifyArgs, cwd);
-						return argv === null ? null : shellJoin(argv);
-					})();
-		const checkCwd =
-			verifyResolution?.kind === "catalog" || verifyResolution?.kind === "toolchain" || verifyResolution?.kind === "task"
-				? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, cwd)
-				: null;
+		const { callCwd, verifyCommand } = resolveVerifyJudgment(call, cwd);
 		return {
-			callCwd: typeof checkCwd === "string" ? checkCwd : cwdArg(call.args, cwd),
-			judgedCommand: call.tool === ToolNames.Bash ? command : verifyCommand,
+			callCwd,
+			judgedCommand: call.tool === ToolNames.Bash ? commandArg(call.args) : verifyCommand,
 		};
 	};
 
