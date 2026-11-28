@@ -362,6 +362,15 @@ async function checkLicenseHeaders(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// runtime-registration: the committed src/domains/extensions/runtime-registration.mjs
+// is what scripts/build-runtime-registration.ts generates from the sdk source.
+// ---------------------------------------------------------------------------
+async function checkRuntimeRegistration(): Promise<void> {
+	const drift = (await import("./build-runtime-registration.js")).runtimeRegistrationDrift();
+	if (drift !== null) fail("runtime-registration", drift);
+}
+
+// ---------------------------------------------------------------------------
 // site-docs-snapshot: site/content/docs, its search index and
 // docs-manifest.json must match what site/sync-docs.py generates from docs/,
 // site/public-docs.json and site/content/doc-summaries. A change to any of
@@ -1588,6 +1597,7 @@ const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["hub-pin", checkHubPin],
 	["third-party-notices", checkThirdPartyNotices],
 	["license-headers", checkLicenseHeaders],
+	["runtime-registration", checkRuntimeRegistration],
 	["site-docs-snapshot", checkSiteDocsSnapshot],
 	["readme-install-block", checkReadmeInstallBlock],
 	["documentation-links", checkDocumentationLinks],
