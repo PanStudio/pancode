@@ -383,9 +383,16 @@ async function reviseCollective(
 		if (args.depends_on !== undefined && dependsOn === null) {
 			return { kind: "error", message: "steer: action=revise depends_on must be a string array" };
 		}
-		if (prompt === undefined && writes === undefined && dependsOn !== undefined && dependsOn !== null) {
+		// A rewire cannot restart a started attempt, so only a refusing edit of dependencies alone travels as one.
+		if (
+			onRunning === "refuse" &&
+			prompt === undefined &&
+			writes === undefined &&
+			dependsOn !== undefined &&
+			dependsOn !== null
+		) {
 			rewire.push({ stepId: task, baseRev: base, dependencies: dependsOn });
-		} else if (prompt !== undefined || writes !== undefined) {
+		} else if (prompt !== undefined || writes !== undefined || dependsOn !== undefined) {
 			revise.push({
 				stepId: task,
 				baseRev: base,

@@ -38,6 +38,7 @@ import {
 import {
 	createLiveCollectiveRegistry,
 	type LiveCollectiveHandle,
+	type LiveGraphEditRequest,
 } from "../../src/domains/dispatch/live-collectives.js";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
@@ -1717,5 +1718,37 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 		} finally {
 			scratch.restore();
 		}
+	});
+	it("steer revise with only depends_on keeps on_running restart instead of sending a rewire", async () => {
+		const edits: LiveGraphEditRequest[] = [];
+		const collectives = createLiveCollectiveRegistry();
+		collectives.register({
+			collectiveId: "c1",
+			ledgerId: "steer-rewire",
+			ownerSessionId: "sess-rewire",
+			async applyEdit(edit: LiveGraphEditRequest) {
+				edits.push(edit);
+				return { ok: true, entryId: "e9", planHash: "h", added: [], revised: [], rewired: [], cancelled: [] };
+			},
+		} as unknown as LiveCollectiveHandle);
+		const steerTool = createSteerTool({
+			dispatch: { collectives } as unknown as DispatchContract,
+			getAgentSpecs: () => [],
+			getAutonomy: () => "yolo",
+		});
+		const args = { collective: "c1", action: "revise", task: "t2", base: 3, depends_on: ["t0"] };
+		for (const on_running of ["restart", undefined]) {
+			const res = await steerTool.run(
+				{ ...args, ...(on_running === undefined ? {} : { on_running }) },
+				{
+					sessionId: "sess-rewire",
+				},
+			);
+			assert.equal(res.kind, "ok", res.kind === "error" ? res.message : "");
+		}
+		assert.deepEqual(edits[0]?.revise, [{ stepId: "t2", baseRev: 3, onRunning: "restart", dependencies: ["t0"] }]);
+		assert.deepEqual(edits[0]?.rewire, []);
+		assert.deepEqual(edits[1]?.rewire, [{ stepId: "t2", baseRev: 3, dependencies: ["t0"] }]);
+		assert.deepEqual(edits[1]?.revise, []);
 	});
 });
