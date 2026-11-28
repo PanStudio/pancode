@@ -84,7 +84,7 @@ export function resetYaziProfile(profileDir: string = yaziProfileDir()): void {
 }
 
 function defaultAssetDir(): string {
-	return join(resolvePackageRoot(), "src", "domains", "mux", "yazi", "assets");
+	return join(resolvePackageRoot(), "src", "domains", "panes", "yazi", "assets");
 }
 
 function yaziPin(): string {

@@ -10,7 +10,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { holdExitSummaryForLauncher } from "../../domains/mux/workspace/exit-summary-handoff.js";
+import { holdExitSummaryForLauncher } from "../../domains/panes/workspace/exit-summary-handoff.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { TuiAltScreen } from "../../engine/tui.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";

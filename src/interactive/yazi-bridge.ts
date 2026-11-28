@@ -6,9 +6,9 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:f
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { pancodeCacheDir } from "../core/xdg.js";
-import type { MuxContract } from "../domains/mux/index.js";
-import { YAZI_DOCK_EVENT, type YaziEvent } from "../domains/mux/yazi/event-stream.js";
-import { ensureYaziProfile, yaziProfileDir } from "../domains/mux/yazi/profile.js";
+import type { MuxContract } from "../domains/panes/index.js";
+import { YAZI_DOCK_EVENT, type YaziEvent } from "../domains/panes/yazi/event-stream.js";
+import { ensureYaziProfile, yaziProfileDir } from "../domains/panes/yazi/profile.js";
 import {
 	createYaziSession,
 	resolveYaziBinaries,
@@ -18,7 +18,7 @@ import {
 	type YaziSessionMode,
 	type YaziSessionOpenResult,
 	type YaziSessionOptions,
-} from "../domains/mux/yazi/session.js";
+} from "../domains/panes/yazi/session.js";
 
 const YAZI_PICK_MAX_PATHS = 32;
 const YAZI_PICK_MAX_CHARS = 4096;

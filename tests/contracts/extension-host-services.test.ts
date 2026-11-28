@@ -67,8 +67,8 @@ import {
 	listInstalledExtensions,
 	removeExtension,
 } from "../../src/domains/extensions/state.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/mux/contract.js";
-import type { MuxPaneRecord } from "../../src/domains/mux/types.js";
+import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/panes/contract.js";
+import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { modelEndpointKey } from "../../src/domains/providers/index.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
