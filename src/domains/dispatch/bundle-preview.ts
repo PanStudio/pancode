@@ -40,6 +40,7 @@ import {
 	withoutDelegationStandInModel,
 } from "./bundle-support.js";
 import { assessCapabilityMismatch, type CapabilityMismatch } from "./capability-match.js";
+import { enforceCapabilityGate, readWorkerConnections, resolveDispatchConnection } from "./connection-resolution.js";
 import type { DispatchDerivedGrants, DispatchPlanTaskResolution, DispatchRequest } from "./contract.js";
 import { withheldLines, writeModeLine } from "./envelope.js";
 import { type EffectiveSettings, judgeRoutedPermit, resolveDispatchEnvelopeStage } from "./envelope-stage.js";
@@ -58,7 +59,6 @@ import {
 	assertRuntimeCanHonorWorkerPermissionMode,
 	assertWriteRootsEnforceable,
 } from "./runtime-enforceability.js";
-import { enforceCapabilityGate, readWorkerTargets, resolveDispatchTarget } from "./target-resolution.js";
 import { assertTurnConstraintCompatibility } from "./tool-constraints.js";
 import { validateJobSpec } from "./validation.js";
 import { assertWorkerContextRequest, hasCallerPersonaOverride } from "./worker-dynamic-prompt.js";
@@ -306,8 +306,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const placement = previewNode(req);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope);
-		const targets = readWorkerTargets(settings);
-		const target = resolveDispatchTarget(
+		const targets = readWorkerConnections(settings);
+		const target = resolveDispatchConnection(
 			req,
 			recipe,
 			targets.workerDefault,
@@ -358,7 +358,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			runtime: target.runtime,
 			readOnly: stage.readOnly,
 		});
-		const endpoint = rt.capacity.endpointCapacityForTarget(target.target.id);
+		const endpoint = rt.capacity.endpointCapacityForConnection(target.target.id);
 		const outputBoundTokens = admissionMaxOutputTokens(settings, target.modelCapabilities);
 		const costUpperBoundUsd = conservativeRouteAdmissionEstimateUsd(target.effectivePricing, outputBoundTokens, req);
 		const costUpperBoundKnown = target.effectivePricing.pricedBy !== "none";

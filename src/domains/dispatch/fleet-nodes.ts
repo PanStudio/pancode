@@ -7,9 +7,9 @@ import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../provi
 import { getRuntimeRegistry } from "../providers/registry.js";
 import { registerBuiltinRuntimes } from "../providers/runtimes/builtins.js";
 import {
+	type FleetPreflightConnection,
 	type FleetPreflightRecord,
 	type FleetPreflightRunOptions,
-	type FleetPreflightTarget,
 	fleetPreflightVerdict,
 	readFleetPreflightRecords,
 	recordFleetPreflight,
@@ -90,7 +90,7 @@ export function removeFleetNode(id: string): void {
  * pinned to carry credentials; a dispatch sends one target's key, and a check must not send every key the operator
  * holds. Other targets, and targets that need no credential, get an anonymous probe.
  */
-async function fleetPreflightTargets(nodeId: string): Promise<FleetPreflightTarget[]> {
+async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflightConnection[]> {
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
 	const auth = openAuthStorage();
@@ -101,7 +101,7 @@ async function fleetPreflightTargets(nodeId: string): Promise<FleetPreflightTarg
 			.map((profile) => profile.connection),
 	);
 	if (settings.fleet.defaultNode === nodeId) pinned.add(settings.fleet.default.connection);
-	const targets: FleetPreflightTarget[] = [];
+	const targets: FleetPreflightConnection[] = [];
 	for (const target of settings.connections) {
 		const runtime = registry.get(target.runtime);
 		const credentialed = pinned.has(target.id);
@@ -141,7 +141,7 @@ export async function testFleetNode(
 	const node = fleetNode(id);
 	const result = await runFleetNodePreflight(node, resolve(projectRoot), {
 		...options,
-		targets: options.targets ?? (await fleetPreflightTargets(id)),
+		targets: options.targets ?? (await fleetPreflightConnections(id)),
 	});
 	if (result.ok && options.verifyProject !== false) {
 		result.project = await verifyFleetProject(

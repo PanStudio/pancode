@@ -717,7 +717,7 @@ function copyTotals(totals: CallTotals): CallTotals {
 export type PricedBy = CallSettled["pricing"]["pricedBy"];
 export const noPricing = (): Record<PricedBy, number> => ({
 	provider: 0,
-	"target-rates": 0,
+	"connection-rates": 0,
 	catalog: 0,
 	free: 0,
 	none: 0,
@@ -1478,7 +1478,7 @@ function allFree(parts: readonly Part[]): boolean {
 		if (part.selection) {
 			const counts = part.selection.pricedBy;
 			const free = counts.free;
-			if (counts.provider + counts["target-rates"] + counts.catalog + counts.none > 0) return false;
+			if (counts.provider + counts["connection-rates"] + counts.catalog + counts.none > 0) return false;
 			if (free > 0) any = true;
 			continue;
 		}

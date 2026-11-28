@@ -8,7 +8,7 @@ import { it } from "node:test";
 import { stringify as stringifyYaml } from "yaml";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
-import { explicitToolCapability, targetToolCapability } from "../../src/domains/dispatch/target-resolution.js";
+import { connectionToolCapability, explicitToolCapability } from "../../src/domains/dispatch/connection-resolution.js";
 import { runDoctorHarnessChecks, withDoctorCommand } from "../../src/domains/install/doctor.js";
 import {
 	MODEL_CATALOG_DIRS_ENV,
@@ -393,7 +393,7 @@ it("dispatch applies the live tool report before the runtime default, and a lowe
 			capabilities: operator === undefined ? undefined : { tools: operator },
 		};
 		const explicit = explicitToolCapability(kb, target as never, "m", status(live));
-		return targetToolCapability({ toolsCapabilityExplicit: explicit, modelCapabilities: null, runtime });
+		return connectionToolCapability({ toolsCapabilityExplicit: explicit, modelCapabilities: null, runtime });
 	};
 	strictEqual(capability(false), false, "a reported false beats the runtime default of true");
 	strictEqual(capability(false, true), false, "an operator true never raises a reported false");

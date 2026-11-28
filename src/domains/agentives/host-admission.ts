@@ -72,9 +72,10 @@ function checkKind(view: CollectiveView, draft: HostDraftFacts, ref: LedgerEntry
 				return "attempt.end names its run or why there was none";
 			return attemptStamp(view, body.attempt, body.member);
 		case "verdict":
-			return draft.task === undefined ? {} : taskStamp(view, draft.task);
+			return checkVerdict(view, draft.task, body);
 		case "decision":
-			return ref?.body.kind === "verdict" ? {} : "decision cites its verdict in refs";
+			if (draft.refs?.length !== 1 || ref?.body.kind !== "verdict") return "decision cites its verdict in refs";
+			return ref.body.outcome === "winner" ? {} : "decision requires a winner verdict";
 		case "directive":
 		case "grant":
 			return hasSeat(view, body.kind === "directive" ? body.target : body.member)
@@ -87,10 +88,41 @@ function checkKind(view: CollectiveView, draft: HostDraftFacts, ref: LedgerEntry
 		case "stop":
 			return body.target === view.id || hasSeat(view, body.target) ? {} : missing(body.target);
 		case "round.barrier":
-			return body.round === view.round ? {} : `round ${body.round} is not the round in progress (${view.round})`;
+			return checkBarrier(view, body);
 		default:
 			return {};
 	}
+}
+
+function checkVerdict(
+	view: CollectiveView,
+	task: string | undefined,
+	body: Extract<HostBody, { kind: "verdict" }>,
+): string | HostStamp {
+	if (body.outcome === "winner") {
+		if (body.winner === undefined) return "winner verdict names the winning seat";
+		if (!hasSeat(view, body.winner)) return missing(body.winner);
+	} else if (body.winner !== undefined) {
+		return "only a winner verdict names a winning seat";
+	}
+	return task === undefined ? {} : taskStamp(view, task);
+}
+
+function checkBarrier(view: CollectiveView, body: Extract<HostBody, { kind: "round.barrier" }>): string | HostStamp {
+	if (view.policy.audience !== "round") return "round.barrier applies only to a round-audience collective";
+	if (body.round !== view.round) return `round ${body.round} is not the round in progress (${view.round})`;
+	const seen = new Set<string>();
+	for (const seat of body.present) {
+		if (!hasSeat(view, seat)) return missing(seat);
+		if (seen.has(seat)) return `duplicate seat ${seat} in round.barrier`;
+		seen.add(seat);
+	}
+	for (const item of body.missing) {
+		if (!hasSeat(view, item.member)) return missing(item.member);
+		if (seen.has(item.member)) return `duplicate seat ${item.member} in round.barrier`;
+		seen.add(item.member);
+	}
+	return {};
 }
 
 function checkAssign(view: CollectiveView, task: string | undefined, attempt: string): string | HostStamp {

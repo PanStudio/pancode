@@ -147,6 +147,8 @@ export interface DispatchToolDeps {
 	getAgentSpecs: () => ReadonlyArray<AgentSpec>;
 	getAgentRoleFacts?: AgentRoleFactsResolver;
 	getAutonomy?: () => AutonomyLevel;
+	/** Whether OS sandboxing is active for this session; absent defaults conservatively to `"unenforced"` (D15). */
+	getSandboxIsolation?: () => "enforced" | "unenforced";
 	getCostCeilingUsd?: () => number;
 	/** Settings rosters: a member names its connection as `connection`, the settings key. */
 	getWorkerRosters?: () => Readonly<

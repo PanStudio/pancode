@@ -11,6 +11,7 @@ import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import type { RunningDelegation } from "./acp-attempt-state.js";
 import { acpToolActionClass } from "./admission-scope.js";
+import { endAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { awaitEventDrain, LOCAL_RUN_NODE, runSettlementReceiptFields, sealRouteDecision } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -59,7 +60,8 @@ import type {
 import type { SpawnedWorkerResult } from "./worker-spawn.js";
 
 export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDelegation) {
-	const { collectReproducibility, getProtectedArtifactState, recordTargetOutcome, recordingJournal, safety } = rt.core;
+	const { collectReproducibility, getProtectedArtifactState, recordConnectionOutcome, recordingJournal, safety } =
+		rt.core;
 	const { context } = rt;
 	const {
 		acp,
@@ -448,6 +450,8 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				runJournal,
 				{ terminal, processExitCode: result.exitCode, frameType: null, usage: callUsage?.snapshot()?.facts },
 			);
+			if (delegation.ledgerSeat !== null)
+				endAttemptSeat(delegation.ledgerSeat, receipt, (receipt.safety?.flowRestrictions?.restrictions.length ?? 0) > 0);
 			await runRegistryRef.persist();
 			if (worktreeReceipt?.applied !== true && req.taskWorktree !== undefined) {
 				try {
@@ -460,7 +464,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				}
 			}
 			rt.runs.active.delete(envelope.id);
-			recordTargetOutcome(envelope.id, targetId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
+			recordConnectionOutcome(envelope.id, targetId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
 			delegation.targetOutcomeRecorded = true;
 			rt.runs.accumulateFinalizedTotals(receipt);
 			// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.

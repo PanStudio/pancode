@@ -4,9 +4,9 @@ import { listedModelOffers, modelRouteGuarded } from "../../core/response-model-
 import type { TargetStatus } from "./contract.js";
 import { listKnownModelsForRuntime } from "./support.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { ContextWindowSlots } from "./types/context-window-slots.js";
 import type { ProbeContext, RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 export type ProviderModelSource = "configured" | "live" | "cache" | "catalog" | "default";
 
@@ -257,7 +257,7 @@ function modelOfferForListing(
  * that fails, throws or still answers from its cache is `unknown`.
  */
 export async function probedModelOffer(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	modelId: string,
 	ctx: Omit<ProbeContext, "fresh">,

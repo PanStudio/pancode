@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { probeJson } from "../probe/http.js";
+import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { EmbedResult } from "../types/inference.js";
 import type { ProbeContext } from "../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../types/target-descriptor.js";
 import type { EmbeddingInput } from "./types.js";
 import { EmbeddingError } from "./types.js";
 
@@ -25,7 +25,7 @@ function embeddingWireInput(input: EmbeddingInput): unknown {
 }
 
 export async function embedOpenAIInputs(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	inputs: readonly EmbeddingInput[],
 	ctx: ProbeContext,
 ): Promise<EmbedResult> {

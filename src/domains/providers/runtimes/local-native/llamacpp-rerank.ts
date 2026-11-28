@@ -4,10 +4,10 @@ import type { Api, Model } from "../../../../engine/types.js";
 
 import { probeHttp, probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { RerankResult } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { synthLocalModel, targetRootUrl, withV1 } from "../common/local-synth.js";
 import { probeLlamaCppProps, probeOpenAIModels } from "../common/probe-helpers.js";
 
@@ -24,7 +24,7 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: 0,
 };
 
-function targetUrl(target: TargetDescriptor): string | null {
+function targetUrl(target: ConnectionDescriptor): string | null {
 	return targetRootUrl(target);
 }
 
@@ -46,7 +46,7 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	defaultCapabilities,
 	hidden: true,
-	async probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		const base = targetUrl(target);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
@@ -64,12 +64,12 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 		if (props.serverVersion) result.serverVersion = props.serverVersion;
 		return result;
 	},
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const base = targetUrl(target);
 		if (!base) return [];
 		return probeOpenAIModels(base, ctx);
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
 			target,
 			wireModelId,
@@ -80,7 +80,12 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 			baseUrlForTarget: withV1,
 		});
 	},
-	async rerank(target: TargetDescriptor, query: string, documents: string[], ctx: ProbeContext): Promise<RerankResult> {
+	async rerank(
+		target: ConnectionDescriptor,
+		query: string,
+		documents: string[],
+		ctx: ProbeContext,
+	): Promise<RerankResult> {
 		const base = targetUrl(target);
 		if (!base) throw new Error("connection has no url");
 		const modelId = target.defaultModel ?? "default";

@@ -4,12 +4,12 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
-import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import {
-	createTargetBreaker,
+	type ConnectionBreaker,
+	createConnectionBreaker,
 	MAX_TARGET_BREAKER_COOLDOWN_MS,
-	type TargetBreaker,
-} from "../../src/domains/dispatch/target-breaker.js";
+} from "../../src/domains/dispatch/connection-breaker.js";
+import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -17,7 +17,7 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
 
 function harness(options: { cooldownMs?: number; threshold?: number } = {}) {
 	let clock = 1_000;
-	const breaker: TargetBreaker = createTargetBreaker({
+	const breaker: ConnectionBreaker = createConnectionBreaker({
 		monotonicNow: () => clock,
 		cooldownMs: () => options.cooldownMs ?? 15_000,
 		threshold: () => options.threshold ?? 1,
@@ -35,25 +35,25 @@ const ROUTE = "mini\0openai-compat\0qwen";
 describe("dispatch target breaker", () => {
 	it("trips on the first failure at the default threshold", () => {
 		const { breaker } = harness();
-		breaker.record(ROUTE, "run-1", "failure", "target-transient");
+		breaker.record(ROUTE, "run-1", "failure", "connection-transient");
 		strictEqual(breaker.blocked(ROUTE)?.kind, "open");
 	});
 
 	it("leaves the route open until the threshold of consecutive failures", () => {
 		const { breaker } = harness({ threshold: 3 });
-		breaker.record(ROUTE, "run-1", "failure", "target-transient");
-		breaker.record(ROUTE, "run-2", "failure", "target-transient");
+		breaker.record(ROUTE, "run-1", "failure", "connection-transient");
+		breaker.record(ROUTE, "run-2", "failure", "connection-transient");
 		strictEqual(breaker.blocked(ROUTE), null);
 		strictEqual(breaker.admit(ROUTE, "run-3"), null);
-		breaker.record(ROUTE, "run-3", "failure", "target-transient");
-		deepStrictEqual(breaker.blocked(ROUTE), { kind: "open", remainingMs: 15_000, reason: "target-transient" });
+		breaker.record(ROUTE, "run-3", "failure", "connection-transient");
+		deepStrictEqual(breaker.blocked(ROUTE), { kind: "open", remainingMs: 15_000, reason: "connection-transient" });
 	});
 
 	it("resets the consecutive count on success", () => {
 		const { breaker } = harness({ threshold: 2 });
-		breaker.record(ROUTE, "run-1", "failure", "target-transient");
+		breaker.record(ROUTE, "run-1", "failure", "connection-transient");
 		breaker.record(ROUTE, "run-2", "success", "internal");
-		breaker.record(ROUTE, "run-3", "failure", "target-transient");
+		breaker.record(ROUTE, "run-3", "failure", "connection-transient");
 		strictEqual(breaker.blocked(ROUTE), null);
 	});
 
@@ -65,7 +65,7 @@ describe("dispatch target breaker", () => {
 
 	it("admits exactly one probe after the cooldown and holds the rest", () => {
 		const { breaker, advance } = harness();
-		breaker.record(ROUTE, "run-1", "failure", "target-transient");
+		breaker.record(ROUTE, "run-1", "failure", "connection-transient");
 		advance(14_999);
 		strictEqual(breaker.admit(ROUTE, "run-2")?.kind, "open");
 		advance(1);
@@ -80,16 +80,16 @@ describe("dispatch target breaker", () => {
 		const OTHER = "mini\0openai-compat\0llama";
 		const CLEAN = "mini\0openai-compat\0phi";
 		deepStrictEqual(breaker.snapshot(), []);
-		breaker.record(ROUTE, "run-1", "failure", "target-transient");
-		breaker.record(OTHER, "run-2", "failure", "target-transient");
-		breaker.record(CLEAN, "run-3", "failure", "target-transient");
+		breaker.record(ROUTE, "run-1", "failure", "connection-transient");
+		breaker.record(OTHER, "run-2", "failure", "connection-transient");
+		breaker.record(CLEAN, "run-3", "failure", "connection-transient");
 		breaker.record(CLEAN, "run-4", "success", "internal");
 		deepStrictEqual(breaker.snapshot(), [
-			{ key: ROUTE, state: "closed", remainingMs: 0, reason: "target-transient", consecutiveFailures: 1 },
-			{ key: OTHER, state: "closed", remainingMs: 0, reason: "target-transient", consecutiveFailures: 1 },
+			{ key: ROUTE, state: "closed", remainingMs: 0, reason: "connection-transient", consecutiveFailures: 1 },
+			{ key: OTHER, state: "closed", remainingMs: 0, reason: "connection-transient", consecutiveFailures: 1 },
 		]);
 		breaker.record(ROUTE, "run-5", "failure", "target-overloaded");
-		breaker.record(OTHER, "run-6", "failure", "target-transient");
+		breaker.record(OTHER, "run-6", "failure", "connection-transient");
 		advance(4_000);
 		deepStrictEqual(breaker.snapshot()[0], {
 			key: ROUTE,
@@ -112,14 +112,14 @@ describe("dispatch target breaker", () => {
 
 	it("doubles the cooldown on each probe failure up to the cap", () => {
 		const { breaker, advance } = harness({ cooldownMs: 60_000 });
-		breaker.record(ROUTE, "run-0", "failure", "target-transient");
+		breaker.record(ROUTE, "run-0", "failure", "connection-transient");
 		const seen: number[] = [];
 		let cooldown = 60_000;
 		for (let probe = 1; probe <= 4; probe++) {
 			advance(cooldown);
 			const owner = `probe-${probe}`;
 			strictEqual(breaker.admit(ROUTE, owner), null);
-			breaker.record(ROUTE, owner, "failure", "target-transient");
+			breaker.record(ROUTE, owner, "failure", "connection-transient");
 			const block = breaker.blocked(ROUTE);
 			ok(block?.kind === "open");
 			cooldown = block.remainingMs;
@@ -130,21 +130,21 @@ describe("dispatch target breaker", () => {
 
 	it("closes and resets the backoff when the probe succeeds", () => {
 		const { breaker, advance } = harness();
-		breaker.record(ROUTE, "run-1", "failure", "target-transient");
+		breaker.record(ROUTE, "run-1", "failure", "connection-transient");
 		advance(15_000);
 		breaker.admit(ROUTE, "probe-1");
-		breaker.record(ROUTE, "probe-1", "failure", "target-transient");
+		breaker.record(ROUTE, "probe-1", "failure", "connection-transient");
 		advance(30_000);
 		breaker.admit(ROUTE, "probe-2");
 		breaker.record(ROUTE, "probe-2", "success", "internal");
 		strictEqual(breaker.blocked(ROUTE), null);
-		breaker.record(ROUTE, "run-3", "failure", "target-transient");
-		deepStrictEqual(breaker.blocked(ROUTE), { kind: "open", remainingMs: 15_000, reason: "target-transient" });
+		breaker.record(ROUTE, "run-3", "failure", "connection-transient");
+		deepStrictEqual(breaker.blocked(ROUTE), { kind: "open", remainingMs: 15_000, reason: "connection-transient" });
 	});
 
 	it("hands the probe to the next dispatch when the claimed one never starts", () => {
 		const { breaker, advance } = harness();
-		breaker.record(ROUTE, "run-1", "failure", "target-transient");
+		breaker.record(ROUTE, "run-1", "failure", "connection-transient");
 		advance(15_000);
 		strictEqual(breaker.admit(ROUTE, "probe-1"), null);
 		breaker.release(ROUTE, "probe-1");
@@ -167,7 +167,7 @@ describe("fleet.retry.breakerThreshold", () => {
 describe("dispatch admission through the target breaker", () => {
 	let scratch: IsolatedPancodeEnv;
 	beforeEach(async () => {
-		scratch = await isolatePancodeEnv("pancode-target-breaker-");
+		scratch = await isolatePancodeEnv("pancode-connection-breaker-");
 	});
 	afterEach(() => scratch.restore());
 
@@ -224,11 +224,11 @@ describe("dispatch admission through the target breaker", () => {
 			const first = await bundle.contract.dispatch(request);
 			finishers[0]?.({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
 			await first.finalPromise;
-			await rejects(bundle.contract.dispatch(request), /cooling down for 15s after target-transient/);
+			await rejects(bundle.contract.dispatch(request), /cooling down for 15s after connection-transient/);
 			const opened = bundle.contract.routeBreakers?.() ?? [];
 			strictEqual(opened.length, 1);
 			strictEqual(opened[0]?.state, "open");
-			strictEqual(opened[0]?.reason, "target-transient");
+			strictEqual(opened[0]?.reason, "connection-transient");
 			strictEqual(opened[0]?.targetId, settings.fleet.default.connection);
 			ok((opened[0]?.remainingMs ?? 0) > 0 && (opened[0]?.remainingMs ?? 0) <= 15_000);
 

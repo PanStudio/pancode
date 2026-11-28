@@ -6,8 +6,8 @@ import type { Candidate } from "../domains/install/setup-status.js";
 import type { ProviderSupportEntry } from "../domains/providers/index.js";
 import { buildProviderSupportEntry, listProviderSupportEntries } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import type { SendChatTest } from "./chat-test.js";
 import type { ConfigureWizardHost } from "./configure-host.js";
 import type { ConfigureCategory } from "./configure-layout.js";
@@ -45,7 +45,7 @@ export interface Answers {
 	/** The review's "Choose a different model" asked for the list the flow otherwise skips. */
 	chooseModel?: boolean | undefined;
 	fixedRuntime?: boolean;
-	existing?: TargetDescriptor | undefined;
+	existing?: ConnectionDescriptor | undefined;
 	contextWindow?: number | undefined;
 	category?: ConfigureCategory | undefined;
 	runtime?: RuntimeDescriptor | undefined;
@@ -93,7 +93,7 @@ export type Have = "key" | "subscription" | "server" | "file" | "list";
 
 /** A route `collectSetupCandidates` found, with the runtime it runs on. */
 export interface OfferedRoute extends DetectedChatRoute {
-	kind: Candidate<TargetDescriptor>["source"];
+	kind: Candidate<ConnectionDescriptor>["source"];
 	owner?: string;
 }
 
@@ -178,7 +178,11 @@ export function allEntries(): ProviderSupportEntry[] {
 }
 
 /** The descriptor as it stands mid-wizard, for a probe or a model read. */
-export function draftDescriptor(answers: Answers, runtime: RuntimeDescriptor, withModel: boolean): TargetDescriptor {
+export function draftDescriptor(
+	answers: Answers,
+	runtime: RuntimeDescriptor,
+	withModel: boolean,
+): ConnectionDescriptor {
 	if (answers.detectedChatRoute) {
 		const target = structuredClone(answers.detectedChatRoute.target);
 		if (withModel && answers.model) target.defaultModel = answers.model;
@@ -223,7 +227,7 @@ export function offeredRow(route: OfferedRoute): { label: string; hint: string }
 			? `${name}, with the key in ${route.source}`
 			: route.kind === "stored-login"
 				? `${name}, ${route.runtime.auth === "api-key" ? "stored key" : "signed in"}`
-				: route.kind === "configured-target"
+				: route.kind === "configured-connection"
 					? `${name}, saved in your settings`
 					: route.kind === "project"
 						? `${name}, from this project's settings`

@@ -65,6 +65,7 @@ import {
 	PLUGIN_SCHEMA,
 	pluginContentDigest,
 	readPluginInstallRecord,
+	readServedPlugins,
 } from "../../src/domains/plugins/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -602,6 +603,7 @@ test("a revoked running extension is retired with installation-revoked on the ne
 	const digest = installExtension(source, { cwd, scope: "user" }).extension?.provenance?.contentDigest;
 	ok(digest);
 	const runtime = new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		context: () => ({ workspace: cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
 		stateDir: () => path.join(env.dir, "state"),
@@ -633,7 +635,7 @@ test("a revoked running extension is retired with installation-revoked on the ne
 		JSON.stringify(activity.map((row) => [row.kind, row.outcome])),
 	);
 	await rejects(runtime.invoke("ext:lab_status.v1:inspect", ""), /not an available extension command/);
-	const listed = listInstalledExtensions(cwd).find((entry) => entry.id === "lab_status.v1");
+	const listed = listInstalledExtensions(readServedPlugins, cwd).find((entry) => entry.id === "lab_status.v1");
 	equal(listed?.valid, false);
 	match(
 		JSON.stringify(listed?.diagnostics),

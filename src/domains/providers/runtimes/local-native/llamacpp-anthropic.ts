@@ -4,9 +4,9 @@ import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../..
 import type { Api, Model } from "../../../../engine/types.js";
 import { probeHttp, probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { stripTrailingSlash, synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { detectModelMismatch, probeLlamaCppProps } from "../common/probe-helpers.js";
 
@@ -28,7 +28,7 @@ interface OpenAIModelsResponse {
 	data?: Array<{ id?: unknown }>;
 }
 
-function url(target: TargetDescriptor): string | null {
+function url(target: ConnectionDescriptor): string | null {
 	return target.url ? stripTrailingSlash(target.url) : null;
 }
 
@@ -41,7 +41,7 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	defaultCapabilities,
 	hidden: true,
-	async probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		const base = url(target);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
@@ -62,7 +62,7 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 		if (note) enriched.notes = [note];
 		return enriched;
 	},
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const base = url(target);
 		if (!base) return [];
 		const opts = { url: `${base}/v1/models`, timeoutMs: ctx.httpTimeoutMs } as const;
@@ -74,7 +74,7 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 			.map((row) => (typeof row?.id === "string" ? row.id : null))
 			.filter((id): id is string => id !== null);
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
 			target,
 			wireModelId,

@@ -88,12 +88,13 @@ import { createDispatchDomainModule } from "../domains/dispatch/module.js";
 import { configureRunEventJournal } from "../domains/dispatch/run-event-journal.js";
 import { WRITE_BOUNDARY_VIOLATION_REASON } from "../domains/dispatch/write-boundary.js";
 import { preflightWriteBoundaries } from "../domains/dispatch/write-boundary-enforcer.js";
-import { ExtensionsDomainModule } from "../domains/extensions/module.js";
+import { createExtensionsDomainModule } from "../domains/extensions/module.js";
 import { HubDomainModule } from "../domains/hub/module.js";
 import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
 import { memoryRecordCount } from "../domains/memory/index.js";
+import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { foregroundStreamUsage } from "../domains/providers/index.js";
@@ -435,7 +436,7 @@ async function runFleetTracked(
 	const workerHooks = createCliWorkerHooks("fleet");
 	const loaded = await loadDomains([
 		ConfigDomainModule,
-		ExtensionsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,

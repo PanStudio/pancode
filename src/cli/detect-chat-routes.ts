@@ -14,8 +14,8 @@ import { offeredAsChatModel } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
 import { buildProviderSupportEntry } from "../domains/providers/support.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import {
 	applyTarget,
 	buildDescriptor,
@@ -29,7 +29,7 @@ import {
 export interface DetectedChatRoute {
 	source: string;
 	runtime: RuntimeDescriptor;
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	model?: string;
 }
 
@@ -221,7 +221,7 @@ export async function detectChatRoutes(
 
 /** A broken saved chat choice remains the user's choice; the fallback lives in the boot snapshot. */
 const CANDIDATE_RANK: Record<Candidate["source"], number> = {
-	"configured-target": 0,
+	"configured-connection": 0,
 	project: 1,
 	"stored-login": 2,
 	"env-key": 3,
@@ -229,7 +229,7 @@ const CANDIDATE_RANK: Record<Candidate["source"], number> = {
 };
 
 function candidateSource(route: DetectedChatRoute): Candidate["source"] {
-	if (route.source.startsWith("settings (")) return "configured-target";
+	if (route.source.startsWith("settings (")) return "configured-connection";
 	if (route.source === route.runtime.credentialsEnvVar) return "env-key";
 	if (route.target.url !== undefined && route.source === route.target.url) return "local-server";
 	return "stored-login";
@@ -243,13 +243,13 @@ function candidateSource(route: DetectedChatRoute): Candidate["source"] {
 export async function collectSetupCandidates(
 	settings: Readonly<PancodeSettings>,
 	options: { headless?: boolean; readJson?: typeof readLoopbackJson } = {},
-): Promise<Candidate<TargetDescriptor>[]> {
+): Promise<Candidate<ConnectionDescriptor>[]> {
 	const routes = await detectChatRoutes(settings, options.readJson, { headless: options.headless ?? false });
 	const ranked = routes
 		.map((route, order) => ({ route, order, source: candidateSource(route) }))
 		.sort((a, b) => CANDIDATE_RANK[a.source] - CANDIDATE_RANK[b.source] || a.order - b.order);
 	const seen = new Set<string>();
-	const candidates: Candidate<TargetDescriptor>[] = [];
+	const candidates: Candidate<ConnectionDescriptor>[] = [];
 	for (const { route, source } of ranked) {
 		const endpoint = `${route.runtime.id}|${route.target.url ?? ""}`;
 		if (seen.has(endpoint)) continue;

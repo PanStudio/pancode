@@ -26,6 +26,7 @@ import { externalUsageFacts, reportedUsageSums } from "../engine/external-call-t
 import type { AgentEvent } from "../engine/types.js";
 import type { PancodeWorkerEvent } from "../engine/worker-events.js";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
+import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import { isAntigravityAcp, prepareAntigravityLaunch } from "./antigravity-launch.js";
 import type { AntigravityQuestion, AntigravityShims } from "./antigravity-shims.js";
 import { createAntigravityShims } from "./antigravity-shims.js";
@@ -132,8 +133,30 @@ export interface AcpDelegationRunHandle {
 	 * `session/cancel`. False when the peer has no such channel or no turn is running.
 	 */
 	steer?(text: string): boolean;
+	/** Honest agentives capability row for this live ACP peer (spec 6.3). */
+	capabilities?(): BodyOf<"member.join">["capabilities"];
 	heartbeatAt: HeartbeatStamp;
 	toolCallLog(): ReturnType<AcpToolMediator["snapshot"]>["toolCallLog"];
+}
+
+function acpCapabilitiesForSteering(steers: boolean): BodyOf<"member.join">["capabilities"] {
+	return {
+		hostFacts: true,
+		readBoard: false,
+		propose: false,
+		peerData: false,
+		directive: steers,
+		abort: true,
+	};
+}
+
+/**
+ * Honest pre-spawn agentives capability row for an ACP delegation recipe (spec 6.3).
+ * External ACP peers carry no PanCode ledger or peer-data hook; `directive` is true only for
+ * peers whose adapter exposes live prompt steering (`agy acp`, which admits version >= 1.5.1).
+ */
+export function acpDelegationCapabilities(agent: DelegationAgentConfig): BodyOf<"member.join">["capabilities"] {
+	return acpCapabilitiesForSteering(isAntigravityAcp(agent));
 }
 
 class AsyncEventQueue<T> implements AsyncIterableIterator<T> {
@@ -247,7 +270,11 @@ function pancodePeerUsageSums(meta: AcpUsageMeta, coverage: RunUsage["coverage"]
 	const free =
 		session !== undefined &&
 		session.pricedBy.free > 0 &&
-		session.pricedBy.provider + session.pricedBy["target-rates"] + session.pricedBy.catalog + session.pricedBy.none === 0;
+		session.pricedBy.provider +
+			session.pricedBy["connection-rates"] +
+			session.pricedBy.catalog +
+			session.pricedBy.none ===
+			0;
 	const priced = usd.coverage.measured > 0 || usd.coverage.estimated > 0;
 	return {
 		usage: {
@@ -1145,6 +1172,7 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 		abort,
 		kill,
 		...(agy !== null ? { steer } : {}),
+		capabilities: () => acpCapabilitiesForSteering(agy?.steersByPrompt() === true),
 		heartbeatAt,
 		toolCallLog: () => mediator.snapshot().toolCallLog,
 	};

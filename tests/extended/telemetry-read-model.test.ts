@@ -272,7 +272,7 @@ test("L4, L6, L7, L8 and L10: every DTO's labels, booleans, prices, hashes and c
 	deepStrictEqual(costsOffPolicy({ call: { usd: measured(0, "local-count"), pricedBy: "free" } }), []);
 	const sum = { measured: 0.4, estimated: 0, unknownCount: 0, absentCount: 0 };
 	const fold = { ...sum, coverage: { measured: 2, estimated: 0, unknown: 0 } };
-	const pricing = { provider: 1, "target-rates": 0, catalog: 1, free: 0, none: 0 };
+	const pricing = { provider: 1, "connection-rates": 0, catalog: 1, free: 0, none: 0 };
 	strictEqual(
 		costsOffPolicy({ total: { usd: { fact: fold, display: "$0.40", ref: "x" }, pricedBy: pricing } }).length,
 		1,

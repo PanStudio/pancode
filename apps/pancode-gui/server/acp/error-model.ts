@@ -20,9 +20,9 @@ const UNADMITTED =
 /** Keyed by the engine's reasons, so a reason src adds fails to compile here until it is worded. */
 const ADMISSION_DETAIL: Record<AcpAdmissionReason, string> = {
 	"orchestrator-not-configured": UNROUTED,
-	"target-not-configured": UNROUTED,
-	"target-unknown": UNROUTED,
-	"target-not-found": UNROUTED,
+	"connection-not-configured": UNROUTED,
+	"connection-unknown": UNROUTED,
+	"connection-not-found": UNROUTED,
 	"model-not-configured":
 		"PanCode did not start this turn because its session model is not configured. Choose an available model in the conversation controls before retrying.",
 	"runtime-not-registered": UNSERVED,

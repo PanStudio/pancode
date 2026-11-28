@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { AssistantMessageEvent, Context, Model } from "@earendil-works/pi-ai";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import {
-	affectsTargetBreaker,
+	affectsConnectionBreaker,
 	classifyFailure,
 	decideRetry,
 	isInfrastructureFailure,
@@ -101,7 +101,7 @@ describe("provider content filter", () => {
 			`provider content filter refused the response (content_filter): ${REFUSAL}`,
 		);
 		strictEqual(failureClass, "provider-refusal");
-		strictEqual(affectsTargetBreaker(failureClass), false);
+		strictEqual(affectsConnectionBreaker(failureClass), false);
 		strictEqual(isInfrastructureFailure(failureClass), false);
 		deepStrictEqual(decideRetry(failureClass, 0, 2), {
 			retry: true,
@@ -192,11 +192,11 @@ describe("a structured-handoff worker's provider error", () => {
 			classifyFailure(evidence, { exitCode: 1, signal: null }, "failed", null, message);
 		strictEqual(
 			classify('429: {"message":"Rate limit reached: input token limit exceeded","type":"rate_limit_error"}'),
-			"target-rate-limit",
+			"connection-rate-limit",
 		);
-		strictEqual(classify("401 Unauthorized"), "target-auth");
-		strictEqual(classify("Request timed out."), "target-transient");
-		strictEqual(classify("Connection error."), "target-transient");
+		strictEqual(classify("401 Unauthorized"), "connection-auth");
+		strictEqual(classify("Request timed out."), "connection-transient");
+		strictEqual(classify("Connection error."), "connection-transient");
 		strictEqual(
 			classify("exceed_context_size_error: request (9000 tokens) exceeds the available context size (8192 tokens)"),
 			"deterministic-task",

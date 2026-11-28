@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Carries PanCode tools that have no Claude preset alias (context, artifact,
- * verify) to a claude-sdk worker as an in-process SDK MCP server.
+ * Carries PanCode tools that have no Claude preset alias (code_nav, context,
+ * artifact, verify, ledger) to a claude-sdk worker as an in-process SDK MCP
+ * server.
  *
  * Each tool's handler runs PanCode's own implementation through a worker tool
  * registry built with the run's safety contract and read-only flag, so the
@@ -17,6 +18,7 @@ import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import type { ToolName } from "../../core/tool-names.js";
 import type { BudgetEconomicsPort } from "../../domains/dispatch/contract.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";
+import type { AgentLedgerPort } from "../../lib/worker-wire/protocol.js";
 import { resolveAgentTools } from "../../tools/agent-tools.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../tools/registry/contract.js";
 import type { AgentToolResult } from "../types.js";
@@ -89,6 +91,8 @@ interface PancodeToolBridgeInput {
 	pendingSkillPolicy?: PendingSkillToolPolicy;
 	invokeOptions?: Partial<ToolInvokeOptions>;
 	signal?: AbortSignal;
+	/** The worker's collective ledger port (protocol 3), when the run belongs to a collective. */
+	agentLedger?: AgentLedgerPort;
 	/** The run's own economics view for context(scope=budget), as a native worker gets it (S16). */
 	budgetEconomics?: BudgetEconomicsPort;
 }
@@ -181,7 +185,7 @@ function createBridgeRegistry(input: PancodeToolBridgeInput): ToolRegistry {
 		undefined,
 		input.readOnly,
 		undefined,
-		undefined,
+		input.agentLedger,
 		undefined,
 		undefined,
 		input.executeAutonomy,

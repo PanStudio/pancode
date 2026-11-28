@@ -371,7 +371,7 @@ describe("session durability boundary", () => {
 		const settledData = {
 			...call(settledIds),
 			stages: { settle: 1 },
-			...callSettlementFromMessage(message, "target-rates"),
+			...callSettlementFromMessage(message, "connection-rates"),
 		};
 		ok(journal.worker(frame("call.settled", settledData, settledIds, 2)));
 		ok(journal.worker(frame("call.started", call(openIds), openIds, 3)));

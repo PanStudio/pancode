@@ -25,6 +25,7 @@ import {
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
 import { THINKING_LEVELS } from "./types/capability-flags.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { ContextWindowSlots } from "./types/context-window-slots.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type {
@@ -34,7 +35,6 @@ import type {
 	RuntimeKind,
 	RuntimeTier,
 } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 /**
  * The layer that answered `effectiveContextWindow`, most authoritative first.
@@ -46,7 +46,7 @@ export type ContextWindowSource =
 	| "catalog"
 	| "probe"
 	| "loaded"
-	| "target-override"
+	| "connection-override"
 	| "model-hint"
 	| "descriptor-default"
 	| "unknown";
@@ -107,7 +107,7 @@ export interface RuntimeCapabilityDecision {
 
 export interface ResolvedRuntimeTarget {
 	targetId: string;
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	runtimeId: string;
 	runtimeKind: RuntimeKind;
@@ -207,7 +207,7 @@ function hasError(diagnostics: ReadonlyArray<RuntimeResolutionDiagnostic>): bool
 
 function statusFor(
 	providers: ProvidersContract,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	_wireModelId: string,
 ): TargetStatus {
@@ -378,7 +378,7 @@ function probeReasoningApplies(status: TargetStatus, wireModelId: string): boole
  * no live catalog yet.
  */
 function unknownModelDiagnostic(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	status: TargetStatus,
 	wireModelId: string,
 ): RuntimeResolutionDiagnostic | null {
@@ -430,7 +430,7 @@ export function resolveRuntimeTarget(
 	if (!targetId) {
 		return {
 			ok: false,
-			diagnostics: [diagnostic("error", "target-not-configured", "no connection is configured")],
+			diagnostics: [diagnostic("error", "connection-not-configured", "no connection is configured")],
 		};
 	}
 
@@ -438,7 +438,9 @@ export function resolveRuntimeTarget(
 	if (!target) {
 		return {
 			ok: false,
-			diagnostics: [diagnostic("error", "target-not-found", `connection '${targetId}' not found in settings.connections`)],
+			diagnostics: [
+				diagnostic("error", "connection-not-found", `connection '${targetId}' not found in settings.connections`),
+			],
 		};
 	}
 
@@ -456,7 +458,7 @@ export function resolveRuntimeTarget(
 			diagnostics: [
 				diagnostic(
 					"error",
-					"runtime-target-unsupported",
+					"runtime-connection-unsupported",
 					`connection '${targetId}' uses runtime '${runtime.id}' (${runtime.kind}); PanCode cannot drive this runtime as a connection`,
 				),
 			],
@@ -629,7 +631,7 @@ function resolvedModelTier(
  * leaves retention to `PANCODE_ANTHROPIC_CACHE_RETENTION` and that says
  * none, the same order `effectiveCacheRetention` applies per request.
  */
-function promptCachingFor(target: TargetDescriptor, runtime: RuntimeDescriptor): boolean {
+function promptCachingFor(target: ConnectionDescriptor, runtime: RuntimeDescriptor): boolean {
 	const retention = target.cache?.retention;
 	if (retention !== undefined) return retention !== "none";
 	return !(runtime.apiFamily === "anthropic-messages" && process.env.PANCODE_ANTHROPIC_CACHE_RETENTION === "none");
@@ -821,7 +823,7 @@ function positiveWindow(value: number | null | undefined): number | undefined {
 }
 
 function resolveMaxOutputTokensField(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	modelId: string,
 	knowledgeBase: KnowledgeBase | null,
@@ -835,11 +837,11 @@ function resolveMaxOutputTokensField(
 		positiveWindow(getCatalogModelForRuntime(runtime.id, modelId)?.maxTokens);
 	if (live !== undefined) {
 		return configured !== undefined && configured < live
-			? { value: configured, source: "target-override", kind: "request-choice", observedAt: null }
+			? { value: configured, source: "connection-override", kind: "request-choice", observedAt: null }
 			: { value: live, source: "probe", kind: "serving-limit", observedAt };
 	}
 	if (configured !== undefined) {
-		return { value: configured, source: "target-override", kind: "request-choice", observedAt: null };
+		return { value: configured, source: "connection-override", kind: "request-choice", observedAt: null };
 	}
 	if (modelMaximum !== undefined) {
 		return { value: modelMaximum, source: "catalog", kind: "model-maximum", observedAt: null };
@@ -849,7 +851,7 @@ function resolveMaxOutputTokensField(
 
 /** Keep a declared model maximum apart from the window this route serves. */
 export function resolveContextWindowDetails(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	wireModelId: string,
 	knowledgeBase: KnowledgeBase | null,
@@ -911,7 +913,7 @@ export function resolveContextWindowDetails(
 		// server will reload the model at, so a smaller loaded window is about to
 		// stop being true. A smaller override or model maximum still caps it.
 		effective = Math.min(requestedWindow, overrideWindow ?? requestedWindow, probeWindow ?? requestedWindow);
-		source = probeWindow === effective && effective < requestedWindow ? "probe" : "target-override";
+		source = probeWindow === effective && effective < requestedWindow ? "probe" : "connection-override";
 		kind = source === "probe" ? "serving-limit" : "request-choice";
 	} else if (loadedWindow !== undefined && (overrideWindow === undefined || loadedWindow <= overrideWindow)) {
 		effective = loadedWindow;
@@ -921,7 +923,7 @@ export function resolveContextWindowDetails(
 		// A declaration cannot enlarge an observed server limit, including a
 		// conservative limit retained after resident-state discovery failed.
 		effective = Math.min(overrideWindow, probeWindow ?? overrideWindow);
-		source = probeWindow !== undefined && probeWindow < overrideWindow ? "probe" : "target-override";
+		source = probeWindow !== undefined && probeWindow < overrideWindow ? "probe" : "connection-override";
 		kind = source === "probe" ? "serving-limit" : "request-choice";
 	} else if (probeWindow !== undefined) {
 		effective = coldCap(probeWindow);
@@ -949,7 +951,7 @@ export function resolveContextWindowDetails(
 	const overrideMaxContextTokens = runOverrides().maxContextTokens;
 	if (overrideMaxContextTokens !== undefined && (effective === 0 || overrideMaxContextTokens < effective)) {
 		effective = overrideMaxContextTokens;
-		source = "target-override";
+		source = "connection-override";
 		kind = "request-choice";
 	}
 	const provenanceNotice =

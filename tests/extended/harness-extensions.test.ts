@@ -19,6 +19,7 @@ import {
 	listInstalledExtensions,
 	removeExtension,
 } from "../../src/domains/extensions/state.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { attestedToolSignature, createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { toolSignatureOf } from "../../src/lib/worker-wire/protocol.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
@@ -77,7 +78,7 @@ function installed(script?: string) {
 	const data = fixture(script);
 	const result = installExtension(data.source, { cwd: data.cwd, scope: "project" });
 	trustProjectPackages(data.cwd, "extensions");
-	const extension = listInstalledExtensions(data.cwd).find((entry) => entry.id === "fixture");
+	const extension = listInstalledExtensions(readServedPlugins, data.cwd).find((entry) => entry.id === "fixture");
 	ok(extension?.loadable, JSON.stringify(result.diagnostics));
 	const registry = createRegistry({ safety: createWorkerSafety({ cwd: data.cwd }), autonomy: () => "yolo" });
 	deepStrictEqual(registerHarnessExtensionTools(registry, data.cwd), []);
@@ -252,7 +253,7 @@ describe("harness extension executable capabilities", () => {
 		const user = installExtension(data.source, { cwd: data.cwd, scope: "user" });
 		ok(user.extension);
 		writeFileSync(path.join(user.extension.rootPath, "command.cjs"), "console.log('null')");
-		const entries = listInstalledExtensions(data.cwd).filter((entry) => entry.id === "fixture");
+		const entries = listInstalledExtensions(readServedPlugins, data.cwd).filter((entry) => entry.id === "fixture");
 		equal(entries.length, 2);
 		equal(entries[0]?.valid, false);
 		equal(entries[1]?.loadable, true);
@@ -354,7 +355,7 @@ describe("harness extension executable capabilities", () => {
 			writeFileSync(path.join(data.source, "pancode-extension.json"), JSON.stringify(data.manifest));
 			installExtension(data.source, { cwd: data.cwd, scope: "project" });
 			trustProjectPackages(data.cwd, "extensions");
-			ok(listInstalledExtensions(data.cwd).find((entry) => entry.id === "fixture")?.loadable);
+			ok(listInstalledExtensions(readServedPlugins, data.cwd).find((entry) => entry.id === "fixture")?.loadable);
 			const registry = createRegistry({ safety: createWorkerSafety({ cwd: data.cwd }) });
 			registerHarnessExtensionTools(registry, data.cwd);
 			const result = await registry.get(testName)?.run({ text: "test" });
@@ -424,10 +425,10 @@ describe("harness extension executable capabilities", () => {
 		writeFileSync(path.join(data.source, "hooks.yaml"), "[]\n");
 		installExtension(data.source, { cwd: data.cwd, scope: "project" });
 		trustProjectPackages(data.cwd, "extensions");
-		ok(listInstalledExtensions(data.cwd).find((entry) => entry.id === "hooks-only")?.loadable);
+		ok(listInstalledExtensions(readServedPlugins, data.cwd).find((entry) => entry.id === "hooks-only")?.loadable);
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: data.cwd }) });
 		registerHarnessExtensionTools(registry, data.cwd);
 		equal(registry.listRegistered().length, 0);
-		ok(listInstalledExtensions(data.cwd).find((entry) => entry.id === "hooks-only")?.loadable);
+		ok(listInstalledExtensions(readServedPlugins, data.cwd).find((entry) => entry.id === "hooks-only")?.loadable);
 	});
 });

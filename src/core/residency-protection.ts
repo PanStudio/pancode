@@ -15,7 +15,7 @@ import type { PancodeSettings } from "./config.js";
  *   - `worker`: the worker default or one of the worker profiles.
  *   - `target-default`: a target's `defaultModel`, the fallback any session picks up.
  */
-export type ResidencyRole = "chat" | "memory" | "worker" | "target-default";
+export type ResidencyRole = "chat" | "memory" | "worker" | "connection-default";
 
 export interface ProtectedModelRef {
 	modelId: string;
@@ -38,6 +38,6 @@ export function protectedResidencyModels(settings: PancodeSettings): ProtectedMo
 	add(settings.context.memory.model, "memory");
 	add(settings.fleet.default.model, "worker");
 	for (const profile of Object.values(settings.fleet.profiles ?? {})) add(profile.model, "worker");
-	for (const target of settings.connections) add(target.defaultModel, "target-default");
+	for (const target of settings.connections) add(target.defaultModel, "connection-default");
 	return [...byId].map(([modelId, role]) => ({ modelId, role }));
 }

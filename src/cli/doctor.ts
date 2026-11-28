@@ -49,7 +49,7 @@ import {
 import { describeMissing } from "../domains/install/setup-status.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
-import { copilotContextTierLabel } from "../domains/providers/types/target-descriptor.js";
+import { copilotContextTierLabel } from "../domains/providers/types/connection-descriptor.js";
 import { SCHEDULER_CLIS } from "../domains/safety/containment.js";
 import {
 	describeHostCapacity,
@@ -499,7 +499,7 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	}
 	const settings = layered.settings;
 	const verdict = classifyDefaultTarget(settings);
-	if (verdict.kind === "no-target") return warn(UNCONFIGURED);
+	if (verdict.kind === "no-connection") return warn(UNCONFIGURED);
 	if (verdict.kind === "ineligible-runtime") {
 		return broken(`cannot run: ${describeVerdict(verdict)} Run \`pancode configure\` to choose a chat connection.`);
 	}

@@ -38,6 +38,7 @@ import {
 import type { ExtensionSurfaceEvent } from "../../src/domains/extensions/surface-model.js";
 import { isLoadableExtension } from "../../src/domains/extensions/types.js";
 import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { disablePlugin, enablePlugin, installPlugin, removePlugin } from "../../src/domains/plugins/state.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { createSlashCommandAutocompleteProvider } from "../../src/interactive/slash-autocomplete.js";
@@ -101,6 +102,7 @@ test("runtime activity retains admitted extension identity", async (t) => {
 	ok(installed.extension?.loadable, JSON.stringify(installed.diagnostics));
 	const entry = installed.extension;
 	const runtime = new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		context: () => ({ workspace: cwd, sessionId: "identity-session", mode: "interactive" }),
 		isIdle: () => true,
 	});
@@ -185,7 +187,7 @@ function installProject(source: string, cwd: string, options: { force?: boolean 
 	trustProjectPackages(cwd, "extensions");
 	const id = result.extension?.id;
 	const extension = id
-		? listInstalledExtensions(cwd, { scope: "project", all: true }).find((entry) => entry.id === id)
+		? listInstalledExtensions(readServedPlugins, cwd, { scope: "project", all: true }).find((entry) => entry.id === id)
 		: undefined;
 	return { ...result, extension };
 }
@@ -223,6 +225,7 @@ async function fixture(t: TestContext, script = normal, overrides: Record<string
 	let idle = true;
 	const reports: string[] = [];
 	const runtime = new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		context: () => ({ workspace: cwd, sessionId, mode: "interactive" }),
 		isIdle: () => idle,
 		onReload: (result) => reports.push(result.message),
@@ -349,6 +352,7 @@ test("startup reload keeps the boot hook generation; a later reload commits a ne
 	const f = await fixture(t);
 	let commits = 0;
 	const runtime = new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		context: () => ({ workspace: f.cwd, sessionId: "pancode-session-one", mode: "interactive" }),
 		isIdle: () => true,
 		commitHooks: () => ({ status: "committed", generation: ++commits }),
@@ -923,6 +927,7 @@ test("frozen registry provenance detects a package changed between tool bootstra
 	writeFileSync(path.join(f.source, "extension.mjs"), `${normal}\n// UI-only changed after schema bootstrap`);
 	installProject(f.source, f.cwd, { force: true });
 	const runtime = new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
 		frozenTools,
@@ -990,6 +995,7 @@ test("a running extension snapshot follows its served plugin's installation, ena
 	writeFileSync(path.join(source, "extension.mjs"), normal);
 	ok(installExtension(source, { cwd, scope: "user" }).extension);
 	const runtime = new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		context: () => ({ workspace: cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
 		stateDir: () => path.join(env.dir, "state"),
@@ -1006,7 +1012,7 @@ test("a running extension snapshot follows its served plugin's installation, ena
 	equal(enabled.n, 2, "plugin changes update the existing child");
 	deepStrictEqual(enabled.snapshot.plugin, {
 		id: "sample-kit",
-		prompts: listInstalledExtensions(cwd).find((entry) => entry.id === "lab_status.v1")?.pluginPrompts,
+		prompts: listInstalledExtensions(readServedPlugins, cwd).find((entry) => entry.id === "lab_status.v1")?.pluginPrompts,
 	});
 	ok(enabled.snapshot.plugin.prompts.includes("sample-kit:review"));
 	disablePlugin("sample-kit", { cwd, scope: "user" });
@@ -1089,7 +1095,7 @@ test("a served plugin's prompt is a plain prompt until its extension is installe
 	const runtime = new OperatorExtensions({
 		context: () => ({ workspace: cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		stateDir: () => path.join(env.dir, "state"),
 	});
 	t.after(async () => {
@@ -1153,7 +1159,7 @@ test("a net:false runtime cannot reach loopback, reports its backend, and gets e
 	const runtime = new OperatorExtensions({
 		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		stateDir: () => path.join(f.env.dir, "state"),
 	});
 	t.after(() => runtime.dispose());
@@ -1187,7 +1193,7 @@ test("a stopped runtime removes the empty write roots it created and keeps pre-e
 	const runtime = new OperatorExtensions({
 		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		stateDir: () => path.join(f.env.dir, "state"),
 	});
 	t.after(() => runtime.dispose());
@@ -1225,7 +1231,7 @@ test("a runtime in a read-only session writes its store but none of its workspac
 	const runtime = new OperatorExtensions({
 		context: () => ({ workspace: f.cwd, sessionId: null, mode: "headless" }),
 		isIdle: () => true,
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		stateDir: () => stateDir,
 		readOnly: () => true,
 	});
@@ -1277,7 +1283,7 @@ test("a declared extension can request host embeddings without seeing the route"
 	const runtime = new OperatorExtensions({
 		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		stateDir: () => path.join(f.env.dir, "state"),
 		embed: async (request, _signal, workspace) => {
 			calls++;
@@ -1306,7 +1312,7 @@ test("an undeclared extension cannot reach the host embedding callback", async (
 	const runtime = new OperatorExtensions({
 		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		stateDir: () => path.join(f.env.dir, "state"),
 		embed: async () => {
 			throw new Error("host callback must not run");
@@ -1384,7 +1390,7 @@ test("shadowed user copy keeps its own inactive reason and tool-drift state", as
 	const runtime = new OperatorExtensions({
 		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
 		isIdle: () => true,
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		frozenTools: [projectExt.provenance],
 		stateDir: () => path.join(f.env.dir, "state"),
 	});
