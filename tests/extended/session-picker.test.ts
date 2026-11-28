@@ -33,7 +33,7 @@ function session(id: string, fields: Partial<SessionMeta> = {}): SessionMeta {
 		createdAt: new Date(Date.now() - 3_600_000).toISOString(),
 		endedAt: null,
 		model: "model-long-context",
-		target: "gateway",
+		connection: "gateway",
 		pancodeVersion: "0.4.9",
 		piMonoVersion: "0.85.1",
 		platform: "linux",
@@ -150,7 +150,7 @@ it("sanitizes external task, name, route and label text before styling", (t) => 
 	const f = picker(t, [
 		session("safe-task", {
 			firstMessagePreview: `${poison}Task\n科学 👩‍🔬\tcheck\x7f`,
-			target: `${poison}gateway`,
+			connection: `${poison}gateway`,
 			model: `${poison}model`,
 			labels: [`${poison}label`],
 		}),

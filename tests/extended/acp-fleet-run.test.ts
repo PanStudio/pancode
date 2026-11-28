@@ -17,9 +17,9 @@ import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
 import { AcpFleetPreviewSchema } from "../../src/acp/types-fleet.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { Playbook } from "../../src/domains/agents/index.js";
-import { cancelStoredAssignment, registerAssignment } from "../../src/domains/dispatch/assignment-store.js";
 import { executionPlanIdentityHash } from "../../src/domains/dispatch/execution-plan.js";
 import type { ExecutionStepResult } from "../../src/domains/dispatch/execution-scheduler.js";
+import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import {
 	agentRoleFactsResolver,
 	compileFleetRunPreview,
@@ -421,14 +421,14 @@ test("a resume refuses a root whose process still runs it", async () => {
 			resumedFrom: null,
 			steps: [],
 		});
-		await registerAssignment("fleet-cccccccccccc");
+		writeFleetRootRecord({ rootId: "fleet-cccccccccccc", playbook: "survey", cwd: root });
 		const running = compile("fleet-cccccccccccc");
 		ok(!running.ok);
 		deepStrictEqual(running.diagnostics, [
 			`resume run 'fleet-cccccccccccc' is still running in process ${process.pid}; wait for it to settle or cancel it first`,
 		]);
-		await cancelStoredAssignment("fleet-cccccccccccc");
-		ok(compile("fleet-cccccccccccc").ok, "a settled root resumes");
+		writeFleetResult("fleet-cccccccccccc", { type: "fleet_end" });
+		ok(compile("fleet-cccccccccccc").ok, "a sealed root resumes");
 	} finally {
 		scratch.restore();
 	}

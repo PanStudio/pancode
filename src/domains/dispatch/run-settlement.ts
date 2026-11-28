@@ -137,10 +137,10 @@ function routeDecisionOf(decision: RouteDecisionV1 | undefined): RunSettled["rou
 const UNMARKED_PHASES: RunPhaseDurations = { queueWaitMs: null, totalEndToEndMs: null };
 
 function routeOf(
-	run: Pick<RunEnvelope, "targetId" | "wireModelId" | "runtimeId" | "runtimeKind">,
+	run: Pick<RunEnvelope, "connectionId" | "wireModelId" | "runtimeId" | "runtimeKind">,
 ): RunSettled["route"] {
 	return {
-		connectionId: run.targetId,
+		connectionId: run.connectionId,
 		wireModelId: run.wireModelId,
 		runtimeId: run.runtimeId,
 		runtimeKind: run.runtimeKind,
@@ -351,7 +351,7 @@ export function settleFinishedRun(
 			executionRole: receipt.executionRole,
 			requestOrigin: receipt.requestOrigin ?? null,
 			identity: identityOf(receipt),
-			route: routeOf(receipt),
+			route: routeOf({ ...receipt, connectionId: receipt.targetId }),
 			node: nodeOf(receipt),
 			routeDecision: routeDecisionOf(receipt.routeDecision),
 			attempt: receipt.lineage?.attempt ?? 0,
@@ -374,7 +374,7 @@ export function settleFinishedRun(
 			...usage,
 			economics: settledRunEconomics(receipt.callIds ?? null, {
 				facts: usage,
-				route: routeOf(receipt),
+				route: routeOf({ ...receipt, connectionId: receipt.targetId }),
 				endedAt: receipt.endedAt,
 			}),
 			toolCalls: receipt.toolCalls,

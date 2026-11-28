@@ -38,7 +38,7 @@ test("a compiled plan reads as waves of steps with placement, scope and declared
 						scope: "readonly",
 						agentId: "scout",
 						writes: null,
-						route: { targetId: "mini", model: "gemma", nodeId: "local" },
+						route: { connectionId: "mini", model: "gemma", nodeId: "local" },
 					},
 				],
 			},

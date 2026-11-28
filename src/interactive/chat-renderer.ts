@@ -583,8 +583,8 @@ function isPromptRecompile(entry: SessionEntry | undefined): boolean {
 
 function movedRouteFrom(value: unknown): MovedRoute | null {
 	const route = payloadObject(value);
-	return route && typeof route.targetId === "string" && typeof route.modelId === "string"
-		? { targetId: route.targetId, modelId: route.modelId }
+	return route && typeof route.connectionId === "string" && typeof route.modelId === "string"
+		? { connectionId: route.connectionId, modelId: route.modelId }
 		: null;
 }
 
@@ -692,7 +692,9 @@ function renderReminderMessageEntry(entry: CustomEntry, width: number, full: boo
 
 function renderModelChangeEntry(entry: ModelChangeEntry, width: number): string[] {
 	// The same spelling as the line a reply carries and the rail: the provider is only the wire protocol.
-	const route = entry.target ? `${entry.target} ${GLYPH.sep} ${entry.modelId}` : `${entry.provider}/${entry.modelId}`;
+	const route = entry.connection
+		? `${entry.connection} ${GLYPH.sep} ${entry.modelId}`
+		: `${entry.provider}/${entry.modelId}`;
 	// A sentence, not a label: `Model mock · mock/judge-model` read as two names and no event.
 	return renderNoticeRow(`Now using ${route}`, "info", width);
 }
@@ -1067,7 +1069,7 @@ function replayEntries(
 					);
 				break;
 			case "modelChange":
-				if (entry.target) chatPanel.replayRoute?.(entry.target);
+				if (entry.connection) chatPanel.replayRoute?.(entry.connection);
 				if (!movedRouteMarkers.has(entry)) chatPanel.appendReplayBlock((width) => renderModelChangeEntry(entry, width));
 				break;
 			case "thinkingLevelChange":

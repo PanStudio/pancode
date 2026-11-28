@@ -124,7 +124,7 @@ function workerState(index: number, pending: boolean): WorkerEntryState {
 		runId: `run-${index}`,
 		origin: "agent",
 		agentId: `worker-${index}`,
-		runtime: { kind: "pancode", targetId: "test", wireModelId: "test" },
+		runtime: { kind: "pancode", connectionId: "test", wireModelId: "test" },
 		text: "Starting investigation",
 		droppedLines: 0,
 		tools: [],

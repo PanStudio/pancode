@@ -262,7 +262,7 @@ function loadReportHost(
 					const settings = deps.app.getSettings?.();
 					const autonomy = settings?.safety.autonomy;
 					// Session meta names the target; the report's Runtime line wants that target's runtime.
-					const runtime = settings?.connections.find((target) => target.id === meta.target)?.runtime;
+					const runtime = settings?.connections.find((target) => target.id === meta.connection)?.runtime;
 					return {
 						id: meta.id,
 						cwd: meta.cwd,

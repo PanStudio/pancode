@@ -418,7 +418,7 @@ function copilotDiscoveryAllowed(): boolean {
 	return !isPancodeHomeRelocated() && !interopDisabled();
 }
 
-function hasConfiguredCopilotTarget(): boolean {
+function hasConfiguredCopilotConnection(): boolean {
 	try {
 		return readSettings().connections.some((target) => target.runtime === "copilot-sdk");
 	} catch {
@@ -468,7 +468,7 @@ export function createCopilotQuotaProvider(options: CopilotQuotaOptions = {}): Q
 	const readOptions: CopilotQuotaReadOptions = options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {};
 	const hasTarget =
 		options.hasConfiguredTarget ??
-		(options.readQuota !== undefined || options.readAccount !== undefined ? () => true : hasConfiguredCopilotTarget);
+		(options.readQuota !== undefined || options.readAccount !== undefined ? () => true : hasConfiguredCopilotConnection);
 	const readQuota =
 		options.readQuota ??
 		(async (opts?: CopilotQuotaReadOptions): Promise<CopilotQuotaReadResult> => {

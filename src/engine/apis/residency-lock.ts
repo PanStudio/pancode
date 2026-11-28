@@ -20,7 +20,7 @@ import { canonicalEndpointKey } from "../../domains/providers/endpoint-capacity.
 /** Total time one process waits for another's mutation before proceeding unlocked. */
 const LOCK_WAIT_MS = 120_000;
 
-function lockTargetFor(targetKey: string): string {
+function connectionLockPath(targetKey: string): string {
 	const key = canonicalEndpointKey(targetKey) ?? targetKey;
 	return join(pancodeStatePath(), "residency-locks", key.replace(/[^a-zA-Z0-9._-]+/g, "_"));
 }
@@ -33,7 +33,7 @@ export async function withResidencyLock<T>(
 	watch?: { wants: string; report?: ModelAdmissionReporter | undefined },
 ): Promise<T> {
 	const report = watch?.report;
-	return withStateFileLock(lockTargetFor(targetKey), fn, {
+	return withStateFileLock(connectionLockPath(targetKey), fn, {
 		timeoutMs: LOCK_WAIT_MS,
 		onAcquireFailure: "run-unlocked",
 		...(signal ? { signal } : {}),

@@ -281,7 +281,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	// `c` is offered once the session has a collective to show. One seen stays, so while there is none the ledger is
 	// read at most once a poll, not on every board frame.
 	let collectivesSeen: { sessionId: string; at: number; found: boolean } | null = null;
-	deps.dispatchBoard.setCollectivesKey?.(() => {
+	deps.dispatchBoard.setCollectivesKey(() => {
 		const sessionId = deps.getSessionId?.() ?? null;
 		if (sessionId === null) return false;
 		const now = Date.now();

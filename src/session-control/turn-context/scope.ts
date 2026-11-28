@@ -128,6 +128,7 @@ export interface TurnContextScope {
 		capturedHistory?: MessageListDigests,
 		estimate?: LiveContextEstimate,
 	) => LiveBudgetInput;
+	/** `estimate`, when given, is `liveContextEstimate` of the same runtime and `history` with no pending text. */
 	readonly refreshLiveBudget: (
 		pendingUserText?: string,
 		history?: MessageListDigests,
@@ -302,7 +303,6 @@ export interface TurnContextScope {
 	/** A failed rehydration, held until the path, the history or the runtime changes so each read does not render again. */
 	rehydrationMiss: { key: string; runtime: AgentRuntime } | null;
 	pendingUserImages: ReadonlyArray<unknown>;
-	/** `estimate`, when given, is `liveContextEstimate` of the same runtime and `history` with no pending text. */
 	/** The pending text of the reduction in flight, if it was given one. */
 	reductionPendingText: string | undefined;
 	lastCompactionCardSettled: boolean;

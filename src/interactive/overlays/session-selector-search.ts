@@ -10,7 +10,7 @@ import { fuzzyFilter } from "../../engine/tui.js";
  * discovered from sessionInfo entries.
  */
 function getSessionSearchText(meta: SessionMeta): string {
-	const target = meta.target ?? "";
+	const target = meta.connection ?? "";
 	const model = meta.model ?? "";
 	const cwd = meta.cwd ?? "";
 	const created = meta.createdAt ?? "";

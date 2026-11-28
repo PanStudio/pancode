@@ -210,7 +210,8 @@ export function classifyFailure(
 	if (evidence.obligationUnmet !== undefined) return "model-quality";
 	if (isDeterministicOutcomeCode(code)) return "deterministic-task";
 	// The peer refused this seat's sign-in, as a 401/403 does: another target may serve, this one will not (C-16).
-	if (code === "acp_auth_required") return "connection-auth";
+	// Google wants the peer's account verified (403 VALIDATION_REQUIRED): this seat serves nothing until the operator does.
+	if (code === "acp_auth_required" || code === "acp_account_verification_required") return "connection-auth";
 	// #425: an unrepaired result can be retried, but its shape says nothing about endpoint health.
 	if (code === "result_contract_invalid") return "model-quality";
 	if (evidence.qualityGateFailure === true) return "model-quality";

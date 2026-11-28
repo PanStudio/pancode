@@ -92,7 +92,7 @@ const run = (over: Partial<TraceRun> = {}): TraceRun => ({
 	identity: {
 		agentId: "coder",
 		task: "Inspect fixture 0",
-		targetId: "local",
+		connectionId: "local",
 		model: "model-a",
 		runtimeId: "openai",
 		node: null,

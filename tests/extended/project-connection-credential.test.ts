@@ -223,12 +223,12 @@ test("a refused credential and a placeholder-key 401 each name their real cause,
 	);
 	strictEqual(refused.stage, "auth");
 	strictEqual(refused.errorClass, "credential_refused");
-	const refusedRoute = { targetId: "litellm", stage: refused.stage, errorClass: refused.errorClass };
+	const refusedRoute = { connectionId: "litellm", stage: refused.stage, errorClass: refused.errorClass };
 	strictEqual(providerFailureHeadline(refusedRoute), null, "PanCode's own refusal leads the block");
 	strictEqual(providerFailureAdvice(refusedRoute).includes("pancode configure"), false);
 
 	const placeholder = readProviderFailureRoute({
-		targetId: "bare",
+		connectionId: "bare",
 		stage: "auth",
 		errorClass: "http_401",
 		noCredential: true,
@@ -250,7 +250,7 @@ test("a refused credential and a placeholder-key 401 each name their real cause,
 	strictEqual(providerFailureAdvice(keyless).includes("pancode configure"), false);
 	strictEqual(classifyCallFailure(new Error(signInRefusal), { invoked: false }).errorClass, "credential_refused");
 	// A real key the endpoint refused keeps the old wording.
-	const sent = { targetId: "bare", stage: "auth", errorClass: "http_401" };
+	const sent = { connectionId: "bare", stage: "auth", errorClass: "http_401" };
 	strictEqual(providerFailureHeadline(sent), "The provider refused the credential.");
 });
 

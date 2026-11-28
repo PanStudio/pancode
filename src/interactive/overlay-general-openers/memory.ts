@@ -14,7 +14,23 @@ import {
 import { openMemoryOverlay } from "../memory-overlay.js";
 import type { OverlayGeneralOpenersDeps } from "./types.js";
 
-export function createMemoryOpener(deps: OverlayGeneralOpenersDeps): () => void {
+export function createMemoryOpener(
+	deps: Pick<
+		OverlayGeneralOpenersDeps,
+		| "openMemoryOverlay"
+		| "transitions"
+		| "getTaskMemoryStatus"
+		| "dataDir"
+		| "notify"
+		| "stateDir"
+		| "getSessionMeta"
+		| "tui"
+		| "getSettings"
+		| "closeOverlay"
+		| "sessionFlowRestricted"
+		| "requestRender"
+	>,
+): () => void {
 	const openMemoryOverlayFactory = deps.openMemoryOverlay ?? openMemoryOverlay;
 	return (): void => {
 		if (deps.transitions.state !== "closed" || !deps.getTaskMemoryStatus) return;
@@ -62,7 +78,7 @@ export function createMemoryOpener(deps: OverlayGeneralOpenersDeps): () => void 
 				},
 				activeRuntime: () => {
 					const settings = deps.getSettings?.();
-					const targetId = deps.getSessionMeta()?.target ?? settings?.chat.connection;
+					const targetId = deps.getSessionMeta()?.connection ?? settings?.chat.connection;
 					const runtime = settings?.connections.find((target) => target.id === targetId)?.runtime;
 					return runtime ? { kind: "runtime", key: runtime } : null;
 				},

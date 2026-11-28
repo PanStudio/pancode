@@ -11,7 +11,30 @@ import { isRedirectReason } from "./submit-turn.js";
  * The operator's, a guard's or a machine's stop of the running turn: at the tool boundary when asked, otherwise
  * now, with the interrupt cause recorded so the settling turn reports who stopped it.
  */
-export function createChatLoopCancel(loop: ChatLoopScope, state: ChatLoopCancelState): Pick<ChatLoop, "cancel"> {
+export function createChatLoopCancel(
+	loop: Pick<
+		ChatLoopScope,
+		| "api"
+		| "boundaryStop"
+		| "context"
+		| "continuity"
+		| "deps"
+		| "disposed"
+		| "emitFooterNotice"
+		| "emitNotice"
+		| "guardStoppedOwner"
+		| "machineTurnRunning"
+		| "pendingCompactionPaint"
+		| "pendingMachineCancellation"
+		| "pendingPreTurnRead"
+		| "pendingVisionSidecar"
+		| "queues"
+		| "recovery"
+		| "submitOwner"
+		| "turnRuntime"
+	>,
+	state: ChatLoopCancelState,
+): Pick<ChatLoop, "cancel"> {
 	const { context, continuity, deps, emitFooterNotice, emitNotice, queues, recovery, turnRuntime } = loop;
 	return {
 		cancel(options?: ChatCancelOptions): void {
@@ -79,7 +102,7 @@ export function createChatLoopCancel(loop: ChatLoopScope, state: ChatLoopCancelS
 				const sessionId = loop.api.getSessionId();
 				const settled = loop.api.whenSettled();
 				// #425: publish after stream closure so the notice cannot split the aborted assistant entry.
-				void import("../../domains/dispatch/batch-store.js")
+				void import("../../domains/dispatch/detached-batches.js")
 					.then(async ({ listDetachedBatches }) => {
 						await settled;
 						if (loop.disposed || loop.api.getSessionId() !== sessionId) return;

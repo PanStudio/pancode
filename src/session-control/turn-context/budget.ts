@@ -42,7 +42,28 @@ type LiveBudgetAccounting = Pick<
 	| "outputReserveTokens"
 >;
 
-export function createTurnContextBudget(shared: TurnContextScope) {
+export function createTurnContextBudget(
+	shared: Pick<
+		TurnContextScope,
+		| "branchAnchorTurnId"
+		| "budgetProducer"
+		| "currentContextSnapshot"
+		| "deps"
+		| "lastCompactionEvent"
+		| "liveContextEstimate"
+		| "navigationEpoch"
+		| "noUsefulCutBasisKey"
+		| "observeHistory"
+		| "overflowFitTokens"
+		| "overflowPinArmed"
+		| "pendingUserImages"
+		| "pendingUserInputTokens"
+		| "promptDigest"
+		| "reductionPendingText"
+		| "state"
+		| "windowWithoutRuntime"
+	>,
+) {
 	/** The system prompt rarely changes between publications; hash it again only when it does. */
 	const systemPromptDigest = (prompt: string | null): string => {
 		if (shared.promptDigest?.prompt !== prompt) shared.promptDigest = { prompt, digest: sha256Json(prompt) };

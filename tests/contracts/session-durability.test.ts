@@ -248,7 +248,7 @@ describe("session durability boundary", () => {
 			agentId: "coder",
 			executionRole: "builder",
 			task: "interrupted work",
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "model",
 			runtimeId: "openai",
 			runtimeKind: "http",
@@ -286,7 +286,7 @@ describe("session durability boundary", () => {
 			agentId: "coder",
 			executionRole: "builder",
 			task: "finalization failed",
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "model",
 			runtimeId: "openai",
 			runtimeKind: "http",
@@ -332,7 +332,7 @@ describe("session durability boundary", () => {
 			agentId: "coder",
 			executionRole: "builder",
 			task: "interrupted work",
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "model",
 			runtimeId: "openai",
 			runtimeKind: "http",
@@ -344,18 +344,23 @@ describe("session durability boundary", () => {
 		const directory = join(telemetryRunsDirectory(pancodeStateDir()), run.id);
 		const context = { sessionId: null, runId: run.id, agent: { role: "worker" as const, id: run.id } };
 		const journal = await openRunTelemetry(context, directory);
-		const frame = (kind: "call.started" | "call.settled", data: object, ids: object, mono: number) => ({
+		const frame = <K extends "call.started" | "call.settled">(
+			kind: K,
+			data: Parameters<typeof makeTelemetryRecord<K>>[1],
+			ids: { callId: string; attemptId: string },
+			mono: number,
+		) => ({
 			type: "pancode_telemetry",
 			record: {
-				...makeTelemetryRecord(kind, data as never, { ...context, ...ids }, { t: new Date().toISOString(), mono }),
+				...makeTelemetryRecord(kind, data, { ...context, ...ids }, { t: new Date().toISOString(), mono }),
 				origin: { host: "local-worker", pid: 42, birthToken: "fixture", monoEpochWallMs: 0 },
 			},
 		});
 		const call = (ids: { callId: string; attemptId: string }) => ({
 			...ids,
 			...{ attempt: 0, roundKind: "normal" as const, toolChoice: "auto" as const },
-			target: {
-				...{ targetId: "local", runtimeId: "openai", api: "openai", requestedModel: "model" },
+			connection: {
+				...{ connectionId: "local", runtimeId: "openai", api: "openai", requestedModel: "model" },
 				reportedModel: { kind: "unknown" as const, reason: "not-observed" as const },
 			},
 		});

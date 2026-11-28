@@ -14,7 +14,7 @@ import {
 import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint.js";
 import { probeJson } from "../domains/providers/probe/http.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
-import { targetRootUrl } from "../domains/providers/runtimes/common/local-synth.js";
+import { connectionRootUrl } from "../domains/providers/runtimes/common/local-synth.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import {
@@ -75,7 +75,7 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 	}
 	const ctx: ProbeContext = { credentialsPresent: new Set(), httpTimeoutMs: 5000, authToken: token ?? "" };
 	if (!runtime) {
-		const root = targetRootUrl({ id: "quick", runtime: "openai-compat", url }) ?? url;
+		const root = connectionRootUrl({ id: "quick", runtime: "openai-compat", url }) ?? url;
 		const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 		const native = await fingerprintNativeRuntime(root, headers);
 		let id = native?.runtimeId ?? "openai-compat";
