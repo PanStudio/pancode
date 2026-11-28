@@ -6,7 +6,6 @@ import { sha256Hex } from "../../core/hash.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { SpawnedDelegation } from "./acp-attempt-state.js";
-import { renameStoredAssignment } from "./assignment-store.js";
 import { joinAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { DEFAULT_ACP_STALL_TIMEOUT_MS, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
@@ -75,10 +74,8 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		lineage = rt.control.lineageFor(req, envelope.id);
 		const queuedAs = launch.lease.assignmentId;
 		if (req.lineage === undefined) {
-			if (launch.lease.assignmentId !== lineage.rootRunId) {
+			if (launch.lease.assignmentId !== lineage.rootRunId)
 				rt.capacity.capacityAdmission.rename(launch.lease.leaseId, lineage.rootRunId);
-				await renameStoredAssignment(launch.lease.assignmentId, lineage.rootRunId);
-			}
 			launch.adopt(lineage.rootRunId);
 		}
 		identity = detectRunIdentity();
@@ -91,7 +88,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				run: envelope.id,
 				...(queuedAs === envelope.id ? {} : { alias: queuedAs }),
 				node: LOCAL_RUN_NODE.id,
-				route: { target: targetId, model: wireModelId },
+				route: { connection: targetId, model: wireModelId },
 				capabilities: acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig),
 			});
 		runRegistryRef.update(envelope.id, {
@@ -172,7 +169,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			reportDispatchDiagnostic("kill orphaned ACP agent after ledger failure", killError);
 		}
 		await closeRunJournal();
-		await launch.fail(error);
+		launch.fail();
 		throw error;
 	}
 

@@ -57,6 +57,8 @@ export interface ExecutionStepResult extends ExecutionHandoff {
 	/** A failed check that no repair edit can change, such as a changed test whose runner needs provisioning. */
 	unrepairable?: true;
 	failureReason?: string;
+	/** A code step's command record: the run journal holding its `code_step.settled` and that record's report digest. */
+	commandRecord?: { journal: string; digest: string };
 	gatePathHash?: string;
 	delegationPlanHash?: string;
 	/** Coordinator-validated tasks that the scheduler may splice after this step settles. */
@@ -406,7 +408,7 @@ async function runCodeStepWithSeat(
 			role: "code",
 			run: runId,
 			node: "local",
-			route: { target: "code", model: step.commandId },
+			route: { connection: "code", model: step.commandId },
 			capabilities: {
 				hostFacts: false,
 				readBoard: false,
@@ -440,7 +442,7 @@ async function runCodeStepWithSeat(
 			{
 				outcome: canceled ? "canceled" : succeeded ? "succeeded" : "failed",
 				outcomeDetail: result.failureReason ?? `code step ${step.id} passed`,
-				digest: result.runDigest,
+				...(result.commandRecord === undefined ? {} : { command: result.commandRecord }),
 			},
 			false,
 		);

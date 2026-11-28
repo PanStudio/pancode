@@ -160,7 +160,7 @@ const HOST_BODIES = {
 		role: Text(64),
 		run: Text(128),
 		node: Text(128),
-		route: Type.Object({ target: Text(200), model: Text(200) }, Strict),
+		route: Type.Object({ connection: Text(200), model: Text(200) }, Strict),
 		capabilities: Type.Object(
 			{
 				hostFacts: Type.Boolean(),
@@ -180,6 +180,8 @@ const HOST_BODIES = {
 		noRun: Type.Optional(Type.Enum(["cancelled-before-spawn", "queue-timeout", "retry-suppressed"] as const)),
 		outcome: Type.Enum(ATTEMPT_OUTCOMES),
 		settlement: Type.Optional(Digest),
+		/** A code step's command record in place of a settlement: the `code_step.settled` for `run` in run journal `journal`, whose report digest is `digest`. */
+		command: Type.Optional(Type.Object({ journal: Text(128), digest: Digest }, Strict)),
 		evidence: Type.Optional(Text(400)),
 		preview: Type.Optional(Text(1000)),
 	}),

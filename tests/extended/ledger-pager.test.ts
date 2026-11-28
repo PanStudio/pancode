@@ -157,7 +157,7 @@ describe("ledger pager", () => {
 				agent: "scout",
 				role: "explorer",
 				node: "local",
-				route: { target: "local", model: "test-model" },
+				route: { connection: "local", model: "test-model" },
 				capabilities: {
 					hostFacts: true,
 					readBoard: true,

@@ -15,8 +15,8 @@ import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import type { LedgerDelivery } from "../../lib/worker-wire/peer-data.js";
 import type { LedgerReader } from "./audience.js";
 import { createPeerDelivery, type PeerDelivery } from "./delivery.js";
-import type { CollectiveView } from "./fold.js";
-import { foldLedger } from "./fold.js";
+import type { CollectiveView, GrantView } from "./fold.js";
+import { foldLedger, grantOpen } from "./fold.js";
 import type { LedgerIngress } from "./ledger.js";
 import { AgentLedger } from "./ledger.js";
 import { agentivesRoot, ledgerDir, listLedgerIds } from "./segment.js";
@@ -335,6 +335,49 @@ export function endSeat(ledger: AgentLedger, collective: string, end: AttemptEnd
 	ledger.record({ collective, body: { kind: "attempt.end", ...end } });
 }
 
+/** Where a run's grants go: the seat its run registry row names (spec 7.1, locator). */
+export interface LedgerSeat {
+	ledger: string;
+	collective: string;
+	member: string;
+}
+
+export type GrantFact = Omit<BodyOf<"grant">, "kind" | "member">;
+
+/**
+ * Record a broker outcome for a seat on the writer this process already holds (D4). The broker stays the authority;
+ * this is its public record, so a ledger this process does not hold, a closed collective, a repeat of the state the
+ * ledger already shows, or a request the ledger already shows settled is left as it is. Returns whether it appended.
+ */
+export function recordGrant(seat: LedgerSeat, fact: GrantFact): boolean {
+	const ledger = heldLedger(seat.ledger);
+	if (ledger === undefined || ledger.state !== "open") return false;
+	const view = ledger.collective(seat.collective);
+	if (view === undefined || view.close !== undefined) return false;
+	const known = view.grants.find((grant) => grant.request === fact.request);
+	if (known !== undefined && (known.state === fact.state || !grantOpen(known))) return false;
+	ledger.record({
+		collective: seat.collective,
+		body: {
+			kind: "grant",
+			member: seat.member,
+			request: fact.request,
+			tool: oneLine(fact.tool, 128),
+			actionClass: oneLine(fact.actionClass, 64),
+			state: fact.state,
+		},
+	});
+	return true;
+}
+
+/** One collective's grants as its ledger records them, from this process's writer or the files. */
+export function collectiveGrants(ledgerId: string, collective: string): GrantView[] {
+	const view =
+		heldLedger(ledgerId)?.collective(collective) ??
+		foldLedger(readAgentLedgerFiles(ledgerId).entries).collectives.find((candidate) => candidate.id === collective);
+	return view?.grants ?? [];
+}
+
 /** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */
 export function skipTasks(
 	ledgerId: string,
@@ -379,6 +422,7 @@ function completionManifest(view: CollectiveView): string {
 						run: attempt.run ?? null,
 						outcome: attempt.end?.outcome ?? null,
 						settlement: attempt.end?.settlement ?? null,
+						...(attempt.end?.command === undefined ? {} : { command: attempt.end.command }),
 					})),
 			})),
 		}),
@@ -402,6 +446,16 @@ export async function closeCollective(
 	try {
 		const view = ledger.collective(collective);
 		if (view === undefined || view.close !== undefined || ledger.state !== "open") return;
+		// Nothing decides or runs a request once its collective closes, so the ledger may not leave one open. A broker
+		// that outlived its run already recorded the end; this covers a host that died first.
+		for (const grant of view.grants) {
+			if (!grantOpen(grant)) continue;
+			const { entry: _, ...open } = grant;
+			ledger.record({
+				collective,
+				body: { kind: "grant", ...open, state: grant.state === "pending" ? "revoked" : "failed" },
+			});
+		}
 		for (const attempt of view.attempts) {
 			if (attempt.end !== undefined) continue;
 			ledger.record({

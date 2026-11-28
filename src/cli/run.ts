@@ -1034,7 +1034,7 @@ async function runDispatch(
 	if (parsed.record === true) dispatchReq.record = true;
 	if (parsed.agentProfile) dispatchReq.workerProfile = parsed.agentProfile;
 	if (parsed.agentRuntime) dispatchReq.workerRuntime = parsed.agentRuntime;
-	if (parsed.target) dispatchReq.target = parsed.target;
+	if (parsed.target) dispatchReq.connection = parsed.target;
 	if (parsed.model) dispatchReq.model = parsed.model;
 	if (parsed.thinking) dispatchReq.thinkingLevel = parsed.thinking;
 	if (parsed.continueRunId !== undefined) dispatchReq.continueRunId = parsed.continueRunId;

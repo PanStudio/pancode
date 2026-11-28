@@ -85,7 +85,7 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 		});
 	} catch (error) {
 		await closeRunJournal();
-		await launch.fail(error);
+		launch.fail();
 		throw error;
 	}
 	timing.workerSpawnedAt = new Date(now()).toISOString();

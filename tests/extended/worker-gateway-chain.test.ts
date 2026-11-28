@@ -110,7 +110,11 @@ async function runWorker(
 				agentId: "scout",
 				systemPrompt: "Inspect and return a Scout report.",
 				task: "Find where the usage overlay opener is bound.",
-				target: { id: "fixture", runtime: "litellm", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+				connection: {
+					id: "fixture",
+					runtime: "litellm",
+					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+				},
 				runtime: litellm,
 				wireModelId: "fixture",
 				apiKey: "fixture",

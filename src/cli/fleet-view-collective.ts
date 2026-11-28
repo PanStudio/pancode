@@ -236,7 +236,7 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 				lines.push(
 					...wrapViewerValue(
 						`  ${member.id} [${state}] `,
-						`agent=${sanitizeBounded(member.join.agent, 80)} role=${sanitizeBounded(member.join.role, 40)} run=${member.join.run} node=${sanitizeBounded(member.join.node, 60)} route=${sanitizeBounded(member.join.route.target, 60)}/${sanitizeBounded(member.join.route.model, 80)}`,
+						`agent=${sanitizeBounded(member.join.agent, 80)} role=${sanitizeBounded(member.join.role, 40)} run=${member.join.run} node=${sanitizeBounded(member.join.node, 60)} route=${sanitizeBounded(member.join.route.connection, 60)}/${sanitizeBounded(member.join.route.model, 80)}`,
 						columns,
 					),
 				);
@@ -258,7 +258,7 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 			const slotTag = attempt.slot !== undefined ? ` slot=${attempt.slot}` : "";
 			const endTag =
 				attempt.end !== undefined
-					? ` -> ${attempt.end.outcome}${attempt.end.noRun !== undefined ? ` (${attempt.end.noRun})` : ""}${attempt.end.settlement !== undefined ? ` settlement=${attempt.end.settlement.slice(0, 12)}` : ""}${attempt.end.evidence !== undefined ? ` ${sanitizeBounded(attempt.end.evidence, DETAIL_MAX_WIDTH)}` : ""}`
+					? ` -> ${attempt.end.outcome}${attempt.end.noRun !== undefined ? ` (${attempt.end.noRun})` : ""}${attempt.end.settlement !== undefined ? ` settlement=${attempt.end.settlement.slice(0, 12)}` : ""}${attempt.end.command !== undefined ? ` command=${sanitizeBounded(attempt.end.command.journal, 32)}:${attempt.end.command.digest.slice(0, 12)}` : ""}${attempt.end.evidence !== undefined ? ` ${sanitizeBounded(attempt.end.evidence, DETAIL_MAX_WIDTH)}` : ""}`
 					: attempt.joined
 						? " (running)"
 						: " (assigned)";

@@ -85,7 +85,7 @@ export function createWorkerRound(scope: WorkerRunScope) {
 	 */
 	let modelOffer: Promise<ModelRouteRefusal | null> | null = null;
 	const modelOfferRefusal = (signal: AbortSignal | undefined): Promise<ModelRouteRefusal | null> => {
-		modelOffer ??= probedModelOffer(input.target, input.runtime, input.wireModelId, {
+		modelOffer ??= probedModelOffer(input.connection, input.runtime, input.wireModelId, {
 			credentialsPresent: new Set(),
 			httpTimeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
 			...(signal ? { signal } : {}),
@@ -94,7 +94,7 @@ export function createWorkerRound(scope: WorkerRunScope) {
 			offer.kind === "not-offered"
 				? {
 						code: "model_unavailable",
-						target: input.target.id,
+						target: input.connection.id,
 						requested: input.wireModelId,
 						available: offer.available,
 					}
@@ -116,9 +116,9 @@ export function createWorkerRound(scope: WorkerRunScope) {
 			safety.policy?.informationFlow?.() ?? EMPTY_INFORMATION_FLOW_POLICY,
 			scope.runFlow,
 			resolveModelDestination({
-				targetId: input.target.id,
+				targetId: input.connection.id,
 				runtimeId: input.runtime.id,
-				url: input.target.url ?? null,
+				url: input.connection.url ?? null,
 				model: input.wireModelId,
 			}),
 		);

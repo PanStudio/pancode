@@ -277,7 +277,7 @@ function projectCollective(item: AcpCollectivesScopedSource, audience: AcpCollec
 							run: boundString(member.join.run, 256),
 							node: boundString(member.join.node, 256),
 							route: {
-								connection: boundString(member.join.route.target, 1024),
+								connection: boundString(member.join.route.connection, 1024),
 								model: boundString(member.join.route.model, 1024),
 							},
 							capabilities: { ...member.join.capabilities },

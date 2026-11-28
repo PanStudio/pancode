@@ -92,7 +92,7 @@ function workerInput(root: string, patch: Partial<WorkerRunInput> = {}): WorkerR
 		dynamicPromptMessages: [{ id: "brief", body: "Question: $HOME and `code`", contentHash: "hash" }],
 		agentId: "world-knowledge",
 		task: "Compare /alpha with $" + "{literal} and preserve newlines.\nSecond line.",
-		target: { id: "claude-research", runtime: "claude-code" },
+		connection: { id: "claude-research", runtime: "claude-code" },
 		runtime: claudeCodeRuntime,
 		wireModelId: "claude-sonnet-5",
 		allowedTools: [],

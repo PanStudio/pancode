@@ -1036,12 +1036,17 @@ describe("execution scheduler lifecycle", () => {
 		deepStrictEqual(await places(2, [step("a"), step("b")]), [{ board: "session-2-2-0" }, { board: "session-2-2-0" }]);
 	});
 
-	it("seats a code step on the plan's collective and ends it with its code run", async () => {
+	it("seats a code step on the plan's collective and ends it with its code run citing its command record", async () => {
 		const f = fixture();
 		f.adapter.ledgerId = "session-code";
 		f.adapter.run = async (s) => ({ assignmentId: s.id, result: Promise.resolve(result(s.id)) });
-		const digest = "a".repeat(64);
-		f.adapter.runCode = async (s) => ({ ...result(s.id, false), runDigest: digest, failureReason: "exit 1" });
+		const commandRecord = { journal: "fleet-code1", digest: "a".repeat(64) };
+		f.adapter.runCode = async (s) => ({
+			...result(s.id, false),
+			runDigest: commandRecord.digest,
+			commandRecord,
+			failureReason: "exit 1",
+		});
 		await executePlan(
 			compileExecutionPlan({
 				topology: "parallel",
@@ -1058,7 +1063,8 @@ describe("execution scheduler lifecycle", () => {
 		const attempt = collective?.attempts.find((candidate) => candidate.task === check.id);
 		strictEqual(attempt?.end?.run, "run-check");
 		strictEqual(attempt?.end?.outcome, "failed");
-		strictEqual(attempt?.end?.settlement, digest);
+		deepStrictEqual(attempt?.end?.command, commandRecord);
+		strictEqual(attempt?.end?.settlement, undefined, "a code step has no run settlement");
 		ok(collective?.close);
 	});
 

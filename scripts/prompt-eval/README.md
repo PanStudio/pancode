@@ -10,12 +10,12 @@ Build first (`pnpm run build`); the runner drives `node <checkout>/dist/cli/inde
 
     export TMPDIR=<your scratch directory>          # never the system /tmp
     export PANCODE_EVAL_SEED_HOME=<a PanCode home>        # or pass --seed-home
-    pnpm eval:prompts -- --target copilot --model claude-haiku-5.5 --runs 5
-    pnpm eval:prompts -- --target litellm --model <route>/<model> --lock <file> --tasks 01,09 --keep-raw
+    pnpm eval:prompts -- --connection copilot --model claude-haiku-5.5 --runs 5
+    pnpm eval:prompts -- --connection litellm --model <route>/<model> --lock <file> --tasks 01,09 --keep-raw
     pnpm eval:prompts:selftest
 
-The seed home is a configured PanCode home (`config/settings.yaml` plus the credentials the target needs). Each
-(task, profile, run) gets a fresh copy with chat and fleet pinned to the run's target and model, scratch roots
+The seed home is a configured PanCode home (`config/settings.yaml` plus the credentials the connection needs). Each
+(task, profile, run) gets a fresh copy with chat and fleet pinned to the run's connection and model, scratch roots
 dropped and `prompts.profile` set, and a fresh git fixture under `TMPDIR`. One JSON row per run goes to `--out`
 (default `$TMPDIR/prompt-eval/<stamp>-<model>.jsonl`), and the report prints at the end.
 `python3 -B scripts/prompt-eval/report.py a.jsonl b.jsonl` merges models into one table. `--lock` serializes

@@ -313,12 +313,12 @@ export function routeCorrelationFactsForRun(run: {
 
 export interface GateRouteCorrelation {
 	agent: boolean;
-	target: boolean;
+	connection: boolean;
 	modelFamily: boolean;
 	runtime: boolean;
 	node: boolean;
 	/**
-	 * True when the decider is not a proxy for its subject. A shared target,
+	 * True when the decider is not a proxy for its subject. A shared connection,
 	 * runtime, or node is an operational fact about a small fleet; a shared agent
 	 * or model family is a shared failure mode, and only those two can make a
 	 * verdict self-confirming.
@@ -346,20 +346,20 @@ export function gateRouteCorrelation(
 	decider: RouteCorrelationFacts,
 ): GateRouteCorrelation {
 	const agent = subject.agentId === decider.agentId;
-	const target = subject.targetId === decider.targetId;
+	const connection = subject.targetId === decider.targetId;
 	const sameModelFamily = sameModelLineage(subject.wireModelId, decider.wireModelId);
 	const runtime = subject.runtimeId === decider.runtimeId;
 	const node = subject.nodeId === decider.nodeId;
 	const dimensions = [
 		...(agent ? ["agent"] : []),
-		...(target ? ["target"] : []),
+		...(connection ? ["connection"] : []),
 		...(sameModelFamily ? ["model-family"] : []),
 		...(runtime ? ["runtime"] : []),
 		...(node ? ["node"] : []),
 	].sort();
 	return {
 		agent,
-		target,
+		connection,
 		modelFamily: sameModelFamily,
 		runtime,
 		node,

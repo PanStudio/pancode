@@ -110,7 +110,7 @@ const SAFE_GATE_IDENTIFIER = /^[A-Za-z0-9._:-]{1,128}$/u;
 /** The independence facts sealed on the decision, exactly as the artifact holds them. */
 export type GateDecisionCorrelationFacts = Pick<
 	GateRouteCorrelation,
-	"agent" | "target" | "modelFamily" | "runtime" | "node" | "independent"
+	"agent" | "connection" | "modelFamily" | "runtime" | "node" | "independent"
 >;
 
 export interface GateTopologyWinner {

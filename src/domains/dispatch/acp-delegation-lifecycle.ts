@@ -107,7 +107,7 @@ function assertAttendedAntigravity(req: DispatchRequest, configured: DelegationA
  * peer as its agent runs on that peer. A role an external agent entry lists under `roles` runs on that entry, taking
  * the role's model and thinking level where the request names none, unless the request names a native route (a
  * connection, fleet profile or runtime) or a fleet profile is bound to the role: the operator's native choice wins.
- * The dispatch plan pins the preview's `delegation:<id>` target, which keeps a planned role on the same peer.
+ * The dispatch plan pins the preview's `delegation:<id>` connection, which keeps a planned role on the same peer.
  */
 export function acpDelegationRoute(
 	req: DispatchRequest,
@@ -121,7 +121,7 @@ export function acpDelegationRoute(
 	const entry = entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
 	const role = entry?.roles?.[req.agentId];
 	if (entry === undefined || role === undefined) return null;
-	if (req.target !== undefined && req.target !== `delegation:${entry.id}`) return null;
+	if (req.connection !== undefined && req.connection !== `delegation:${entry.id}`) return null;
 	return {
 		delegationAgentId: entry.id,
 		...(req.model === undefined && role.model !== undefined ? { model: role.model } : {}),
