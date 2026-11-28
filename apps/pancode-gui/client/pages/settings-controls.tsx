@@ -544,8 +544,8 @@ export function SettingsControlsView({
 	const startCheck = useMutation({
 		mutationFn: (connectionId: string) =>
 			workspaceId === null
-				? client.call(routes.userTargetsProbe, { ...emptyInput, params: { connectionId } })
-				: client.call(routes.targetsProbe, { ...emptyInput, params: { id: workspaceId, connectionId } }),
+				? client.call(routes.userConnectionsProbe, { ...emptyInput, params: { connectionId } })
+				: client.call(routes.connectionsProbe, { ...emptyInput, params: { id: workspaceId, connectionId } }),
 		onSuccess: (value, connectionId) => setCheck({ operationId: value.operationId, connectionId }),
 	});
 	useEffect(() => {
@@ -602,7 +602,7 @@ export function SettingsControlsView({
 	const save = async (body: { path: string; value: string; confirmed?: boolean; expectedValue?: string }) => {
 		const result = await client.call(routes.writeSetting, { ...settingsScopeInput(workspaceId), body });
 		queries.setQueryData<SettingsControls>(key, result.controls);
-		for (const stale of ["settings-report", "config-graph", "targets", "routing"])
+		for (const stale of ["settings-report", "config-graph", "connections", "routing"])
 			void queries.invalidateQueries({ queryKey: [stale] });
 		return result;
 	};
@@ -654,7 +654,7 @@ export function SettingsControlsView({
 							))}
 						</select>
 					</div>
-					{active !== "targets" && active !== "advanced" && (
+					{active !== "connections" && active !== "advanced" && (
 						<div className="sidebar-settings__field">
 							<label htmlFor={`${selectionId}-setting`}>Setting · {visible.length}</label>
 							<select
@@ -739,7 +739,7 @@ export function SettingsControlsView({
 			</p>
 			{startCheck.error && <p role="alert">Could not start the model check: {startCheck.error.message}</p>}
 			{checkOperation.error && <p role="alert">Model check progress is unavailable: {checkOperation.error.message}</p>}
-			{active === "targets" && (
+			{active === "connections" && (
 				<>
 					<ConnectionSetup />
 					{workspaceId && <Link to={`/settings/connections?workspace=${workspaceId}`}>Manage connections</Link>}
@@ -761,7 +761,7 @@ export function SettingsControlsView({
 					</p>
 				</div>
 			)}
-			{!visible.length && active !== "targets" && active !== "advanced" && (
+			{!visible.length && active !== "connections" && active !== "advanced" && (
 				<div className="settings-empty">
 					<p role="status">{showDrafts ? "No unsaved changes remain." : "No settings match your search."}</p>
 					<button

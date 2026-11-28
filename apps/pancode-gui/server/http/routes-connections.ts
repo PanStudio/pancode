@@ -15,16 +15,16 @@ export function connectionsRoutes(app: Hono, hub: EventHub, targets: Connections
 		setup.answer(params.id, body, idempotencyKey(context)),
 	);
 	register(app, hub, routes.setupCancel, ({ params }) => setup.cancel(params.id));
-	register(app, hub, routes.targetsList, ({ params }, context) => targets.list(params.id, context.req.raw.signal));
+	register(app, hub, routes.connectionsList, ({ params }, context) => targets.list(params.id, context.req.raw.signal));
 	register(app, hub, routes.routing, ({ params }) => targets.routing(params.id));
 	// The user's own connections are readable and changeable before any workspace is open.
-	register(app, hub, routes.userTargetsList, (_input, context) => targets.list(null, context.req.raw.signal));
+	register(app, hub, routes.userConnectionsList, (_input, context) => targets.list(null, context.req.raw.signal));
 	register(app, hub, routes.userRouting, () => targets.routing(null));
 	const actions = [
-		["probe", routes.targetsProbe, routes.userTargetsProbe],
-		["use", routes.targetsUse, routes.userTargetsUse],
-		["signout", routes.targetsSignOut, routes.userTargetsSignOut],
-		["remove", routes.targetsRemove, routes.userTargetsRemove],
+		["probe", routes.connectionsProbe, routes.userConnectionsProbe],
+		["use", routes.connectionsUse, routes.userConnectionsUse],
+		["signout", routes.connectionsSignOut, routes.userConnectionsSignOut],
+		["remove", routes.connectionsRemove, routes.userConnectionsRemove],
 	] as const;
 	for (const [action, scoped, user] of actions) {
 		register(app, hub, scoped, async ({ params }, context) => ({

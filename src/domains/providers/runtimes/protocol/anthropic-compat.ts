@@ -33,7 +33,7 @@ export interface AnthropicCompatSynthesisInput {
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
 	provider: string;
-	baseUrlForConnection?: (targetUrl: string) => string;
+	baseUrlForConnection?: (connectionUrl: string) => string;
 }
 
 function synthesizeAnthropicCompatModel(input: AnthropicCompatSynthesisInput): Model<Api> {

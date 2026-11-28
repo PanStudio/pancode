@@ -9,10 +9,10 @@ import type { StatusTone } from "../design/status.js";
 type CliConnection = CliConnections["connections"][number];
 
 const ACTION_TITLE: Readonly<Record<string, string>> = {
-	"targets.probe": "Connection check",
-	"targets.use": "Use for chat & fleet",
-	"targets.remove": "Remove connection",
-	"targets.signout": "Sign out",
+	"connections.probe": "Connection check",
+	"connections.use": "Use for chat & fleet",
+	"connections.remove": "Remove connection",
+	"connections.signout": "Sign out",
 };
 
 const STATUS_WORD: Readonly<Record<Operation["status"], string>> = {
@@ -29,9 +29,9 @@ const STATUS_WORD: Readonly<Record<Operation["status"], string>> = {
  * is over, so a settled check never still says it is probing.
  */
 export function connectionOperationView(operation: Operation): { heading: string; progress: Operation["progress"] } {
-	const title = ACTION_TITLE[operation.kind] ?? operation.kind.replace("targets.", "Connection ");
+	const title = ACTION_TITLE[operation.kind] ?? operation.kind.replace("connections.", "Connection ");
 	let outcome = STATUS_WORD[operation.status];
-	if (operation.kind === "targets.probe" && operation.status === "succeeded" && "connections" in operation.result) {
+	if (operation.kind === "connections.probe" && operation.status === "succeeded" && "connections" in operation.result) {
 		const { id, probe } = operation.result;
 		const target = operation.result.connections.connections.find((row) => row.id === id);
 		outcome =

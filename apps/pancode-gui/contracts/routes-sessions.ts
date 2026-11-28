@@ -430,20 +430,20 @@ export const sessionWorkRoutes = {
 		summary: "Patch only the four ACP safe settings",
 		...runtimeRoutes.patchSessionSettings,
 	}),
-	sessionTargets: defineRoute({
+	sessionConnections: defineRoute({
 		...get,
 		params: operationParams,
 		response: SessionConnections,
 		summary: "Connections available to this ACP session",
-		...runtimeRoutes.sessionTargets,
+		...runtimeRoutes.sessionConnections,
 	}),
-	probeSessionTarget: defineRoute({
+	probeSessionConnection: defineRoute({
 		...post,
 		status: 200,
 		params: Type.Object({ id: Id, connectionId: Id }, { additionalProperties: false }),
 		response: ConnectionProbe,
 		summary: "Probe a configured connection through ACP",
-		...runtimeRoutes.probeSessionTarget,
+		...runtimeRoutes.probeSessionConnection,
 	}),
 	labelSession: defineRoute({
 		...post,

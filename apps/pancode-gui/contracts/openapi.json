@@ -13258,7 +13258,7 @@
 		},
 		"/api/workspaces/{id}/connections": {
 			"get": {
-				"operationId": "targetsList",
+				"operationId": "connectionsList",
 				"summary": "Configured connections through the canonical CLI",
 				"security": [
 					{
@@ -13592,7 +13592,7 @@
 		},
 		"/api/workspaces/{id}/connections/{connectionId}/probe": {
 			"post": {
-				"operationId": "targetsProbe",
+				"operationId": "connectionsProbe",
 				"summary": "Probe configured connections and return this connection's status",
 				"security": [
 					{
@@ -13690,7 +13690,7 @@
 		},
 		"/api/workspaces/{id}/connections/{connectionId}/use": {
 			"post": {
-				"operationId": "targetsUse",
+				"operationId": "connectionsUse",
 				"summary": "Use a connection for chat and fleet through the CLI",
 				"security": [
 					{
@@ -13788,7 +13788,7 @@
 		},
 		"/api/workspaces/{id}/connections/{connectionId}/remove": {
 			"post": {
-				"operationId": "targetsRemove",
+				"operationId": "connectionsRemove",
 				"summary": "Remove a configured connection through the CLI",
 				"security": [
 					{
@@ -13886,7 +13886,7 @@
 		},
 		"/api/workspaces/{id}/connections/{connectionId}/signout": {
 			"post": {
-				"operationId": "targetsSignOut",
+				"operationId": "connectionsSignOut",
 				"summary": "Remove the stored credential for a connection through the CLI",
 				"security": [
 					{
@@ -13984,7 +13984,7 @@
 		},
 		"/api/connections": {
 			"get": {
-				"operationId": "userTargetsList",
+				"operationId": "userConnectionsList",
 				"summary": "The user's configured connections with no workspace open",
 				"security": [
 					{
@@ -14298,7 +14298,7 @@
 		},
 		"/api/connections/{connectionId}/probe": {
 			"post": {
-				"operationId": "userTargetsProbe",
+				"operationId": "userConnectionsProbe",
 				"summary": "Probe a user-level connection with no workspace open",
 				"security": [
 					{
@@ -14387,7 +14387,7 @@
 		},
 		"/api/connections/{connectionId}/use": {
 			"post": {
-				"operationId": "userTargetsUse",
+				"operationId": "userConnectionsUse",
 				"summary": "Use a connection for chat and fleet with no workspace open",
 				"security": [
 					{
@@ -14476,7 +14476,7 @@
 		},
 		"/api/connections/{connectionId}/remove": {
 			"post": {
-				"operationId": "userTargetsRemove",
+				"operationId": "userConnectionsRemove",
 				"summary": "Remove a user-level connection with no workspace open",
 				"security": [
 					{
@@ -14565,7 +14565,7 @@
 		},
 		"/api/connections/{connectionId}/signout": {
 			"post": {
-				"operationId": "userTargetsSignOut",
+				"operationId": "userConnectionsSignOut",
 				"summary": "Remove the stored credential for a connection with no workspace open",
 				"security": [
 					{
@@ -24161,7 +24161,7 @@
 		},
 		"/api/sessions/{id}/connections": {
 			"get": {
-				"operationId": "sessionTargets",
+				"operationId": "sessionConnections",
 				"summary": "Connections available to this ACP session",
 				"security": [
 					{
@@ -24263,7 +24263,7 @@
 		},
 		"/api/sessions/{id}/connections/{connectionId}/probe": {
 			"post": {
-				"operationId": "probeSessionTarget",
+				"operationId": "probeSessionConnection",
 				"summary": "Probe a configured connection through ACP",
 				"security": [
 					{
