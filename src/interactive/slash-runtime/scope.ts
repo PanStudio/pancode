@@ -7,6 +7,7 @@
  * binding, so a read before the stage is built throws as the TDZ did.
  */
 
+import type { OracleDigestSources } from "../../session-control/oracle.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import type { ChatDraft, InteractiveSlashRuntimeDeps } from "../interactive-slash-runtime.js";
 import type { createSlashSubmit } from "./submit.js";
@@ -14,6 +15,12 @@ import type { createSlashSubmit } from "./submit.js";
 export interface SlashRuntimeScope {
 	readonly deps: InteractiveSlashRuntimeDeps;
 	readonly cwd: () => string;
+	readonly resources: InteractiveSlashRuntimeDeps["resources"];
+	readonly userTasks: InteractiveSlashRuntimeDeps["userTasks"];
+	// The last rejected settings reload, for /doctor; the runtime's bus subscription writes it.
+	readonly settingsReloadFailure: string | null;
+	readonly oracleBriefingSources: () => Omit<OracleDigestSources, "question">;
+	readonly appendCommandNotice: SlashCommandContext["notice"];
 	latestAdmission: Promise<void>;
 	latestLocalOperation: Promise<void>;
 	activeAdmissionSignal: AbortSignal | undefined;

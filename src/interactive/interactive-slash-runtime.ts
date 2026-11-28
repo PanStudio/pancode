@@ -1,43 +1,30 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { mkdir, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
-import { setTimeout as delay, setImmediate as nextTurn } from "node:timers/promises";
 import type { PancodeSettings } from "../core/config.js";
-import { GLYPH } from "../core/glyphs.js";
-import { relativePathEscapes } from "../core/path-containment.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
-import { sessionTelemetryContext } from "../core/telemetry/context.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import type { AttachOperations } from "../domains/attach/host.js";
-import { runOperatorRecall } from "../domains/context/working-set/operator-recall.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
-import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import type { ExtensionsContract } from "../domains/extensions/index.js";
 import type { PanesOperations } from "../domains/mux/operations.js";
 import {
 	type ProvidersContract,
 	type ResolvedThinkingCapability,
 	resolveModelRuntimeCapabilitiesForProviders,
-	THINKING_LEVELS,
 	type ThinkingLevel,
-	thinkingLevelDisplayWord,
 } from "../domains/providers/index.js";
 import type { ResourcesContract } from "../domains/resources/index.js";
 import type { installSkill } from "../domains/resources/skills/marketplace.js";
 import type { SessionContract, SessionEntry } from "../domains/session/index.js";
-import { archiveCommandHost, type ShareArchiver } from "../domains/share/index.js";
+import type { ShareArchiver } from "../domains/share/index.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
-import type { UserTaskAcceptance } from "../domains/user-tasks/acceptance.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
-import { stripTerminalSequences } from "../engine/tui.js";
 import type { ImageContent } from "../engine/types.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
-import { withContinuityReplay } from "../session-control/model-session-replay.js";
 import { type OracleDigestSources, oracleBriefingFromEntries } from "../session-control/oracle.js";
 import type {
 	ContextClearCommandOptions,
@@ -51,37 +38,17 @@ import type {
 } from "../session-control/slash-command-types.js";
 import { parseSlashCommand, type SettingsAreaId } from "../session-control/slash-commands.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
-import { verifyRunRecordReport } from "../session-control/view-artifacts.js";
 import type { WorkerEntryState } from "../session-control/worker-stream.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { JobOperations } from "../tools/job-types.js";
-import { type ChatPanel, createChatPanel } from "./chat-panel.js";
-import { rehydrateChatPanelFromTurns } from "./chat-renderer.js";
-import { runCompactWithNotice } from "./command-fallbacks.js";
-import { appendNotice, appendOperatorCommand, appendReferenceCard } from "./command-output.js";
-import { renderSessionHtmlAsync } from "./export-html/index.js";
-import { dateLocal } from "./format-time.js";
+import type { ChatPanel } from "./chat-panel.js";
+import { appendNotice } from "./command-output.js";
 import type { PendingModelScope } from "./overlays/model-scope.js";
 import type { ThinkingLevelChoice } from "./overlays/thinking-level.js";
 import type { SubmitPhase } from "./render-trace.js";
-import { renderDoctorReport } from "./renderers/doctor-report.js";
-import { renameCurrentSession } from "./session-rename.js";
+import { createSlashContext } from "./slash-runtime/context.js";
 import type { SlashRuntimeScope } from "./slash-runtime/scope.js";
 import { createSlashSubmit } from "./slash-runtime/submit.js";
-import { thinkingNoteWords } from "./thinking-note.js";
-
-const EXPORT_RENDER_WIDTH = 100;
-/** Two of pi-tui's 16 ms render intervals: long enough for the frame an export notice requests to commit first. */
-const EXPORT_PAINT_WAIT_MS = 32;
-
-/** Longest run of consecutive backticks in the rendered transcript, for fence sizing. */
-function longestBacktickRun(lines: ReadonlyArray<string>): number {
-	let longest = 0;
-	for (const line of lines) {
-		for (const run of line.match(/`+/gu) ?? []) longest = Math.max(longest, run.length);
-	}
-	return longest;
-}
 
 export interface InteractiveSlashSubmitExpansion {
 	text: string;
@@ -329,7 +296,6 @@ export function resolveAvailableThinkingLevels(
 }
 
 export function createInteractiveSlashRuntime(deps: InteractiveSlashRuntimeDeps): InteractiveSlashRuntime {
-	let activeContextInit = false;
 	const cwd = (): string => deps.getCwd?.() ?? process.cwd();
 	const resources = deps.resources;
 	const userTasks = deps.userTasks;
@@ -359,6 +325,13 @@ export function createInteractiveSlashRuntime(deps: InteractiveSlashRuntimeDeps)
 	const scope: SlashRuntimeScope = {
 		deps,
 		cwd,
+		resources,
+		userTasks,
+		get settingsReloadFailure() {
+			return settingsReloadFailure;
+		},
+		oracleBriefingSources,
+		appendCommandNotice,
 		latestAdmission: Promise.resolve(),
 		latestLocalOperation: Promise.resolve(),
 		activeAdmissionSignal: undefined,
@@ -373,493 +346,8 @@ export function createInteractiveSlashRuntime(deps: InteractiveSlashRuntimeDeps)
 		},
 	};
 	const submit = createSlashSubmit(scope);
-	const { submitExpanded, recordSlashFeature, admitChat } = submit;
-	let context: SlashCommandContext;
-	context = {
-		io: deps.io,
-		notice: appendCommandNotice,
-		echoOperatorCommand: (text) => {
-			deps.returnToLiveEdge?.();
-			appendOperatorCommand(text, {
-				appendReplayBlock: (renderBlock) => deps.chatPanel.appendReplayBlock(renderBlock),
-				requestRender: deps.requestRender,
-			});
-			deps.recordOperatorCommand?.(text);
-		},
-		showReference: (card) => {
-			appendReferenceCard(card, {
-				appendReplayBlock: (renderBlock) => deps.chatPanel.appendReplayBlock(renderBlock),
-				requestRender: deps.requestRender,
-			});
-		},
-		dispatch: deps.dispatch,
-		...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
-		bus: deps.bus,
-		...(deps.agents
-			? { getAgentRoleFacts: agentRoleFactsResolver((agentId: string) => deps.agents?.getSpec(agentId) ?? null) }
-			: {}),
-		shutdown: () => {
-			void deps.shutdown();
-		},
-		showDoctor: (findings) => {
-			deps.chatPanel.appendReplayBlock((width, detail, unbounded) =>
-				renderDoctorReport(
-					findings,
-					width,
-					detail?.style ?? deps.getSettings?.().interface.outputDetail ?? "standard",
-					unbounded,
-				),
-			);
-			deps.requestRender();
-		},
-		runDoctor: async ({ deep }) => {
-			// Loaded on first use: doctor pulls in every sweep it runs, and a
-			// session that never asks for it should not pay for them at boot.
-			const { collectDoctorFindings, doctorNotice } = await import("../cli/doctor.js");
-			const autonomy = deps.getSettings?.().safety.autonomy;
-			const findings = await collectDoctorFindings({
-				workspaceRoot: cwd(),
-				deep: deep ? { providers: deps.providers, ...(autonomy ? { autonomy } : {}) } : false,
-			});
-			if (settingsReloadFailure !== null)
-				findings.unshift({
-					ok: false,
-					name: "settings reload",
-					detail: `last reload rejected; this session keeps its last good settings. ${settingsReloadFailure}`,
-				});
-			return doctorNotice(findings);
-		},
-		...(deps.startUpgrade ? { startUpgrade: deps.startUpgrade } : {}),
-		listPrompts: () => deps.resources?.prompts(cwd()) ?? { items: [], diagnostics: [] },
-		listPromptsForDisplay: () => deps.resources?.promptsForDisplay(cwd()) ?? { items: [], diagnostics: [] },
-		...(resources ? { expandPromptTemplate: (text: string) => resources.expandPromptTemplate(text, cwd()) } : {}),
-		...(deps.mcpPromptClaims ? { mcpPromptClaims: deps.mcpPromptClaims } : {}),
-		openSkillsHub: deps.openSkillsHub,
-		clearSkillSurface: () => deps.chat.clearSkillSurface(),
-		eggsCommand: (action, id) => deps.chat.eggsCommand?.(action, id) ?? "No active eggs.",
-		statesSkillSurface: true,
-		listExtensions: () => deps.extensions?.list(cwd(), { all: true }) ?? [],
-		...(deps.keyboardActions ? { keyboardActions: deps.keyboardActions } : {}),
-		...(deps.operatorExtensions ? { operatorExtensions: deps.operatorExtensions } : {}),
-		...(deps.extensionDev ? { extensionDev: deps.extensionDev } : {}),
-		...(deps.showExtensionCard ? { showExtensionCard: deps.showExtensionCard } : {}),
-		...(deps.showExtensionOutput ? { showExtensionOutput: deps.showExtensionOutput } : {}),
-		listAgents: () => deps.agents?.listSpecs().filter((spec) => spec.audience !== "internal") ?? [],
-		isExternalAgent: (id) =>
-			(deps.getSettings?.().integrations.externalAgents.entries ?? []).some((entry) => entry.id === id),
-		...archiveCommandHost(deps.share),
-		openUsage: deps.openUsage,
-		openSideQuestion: deps.openSideQuestion,
-		openDraft: deps.openDraft,
-		// `/oracle` is refused, never queued, while a turn streams: the digest it
-		// packs describes the record as it stands.
-		isTurnInFlight: () => deps.chat.isStreaming(),
-		// `--allow-tools`/`--delegate-tools` bound every dispatch a command starts, as they bound turns.
-		standingTurnConstraints: () => deps.chat.toolLimits?.(),
-		oracleBriefing: oracleBriefingSources,
-		startHandoff: deps.startHandoff,
-		...(deps.openReport ? { openReport: deps.openReport } : {}),
-		...(deps.showReportStatus ? { showReportStatus: deps.showReportStatus } : {}),
-		...(deps.forgetReport ? { forgetReport: deps.forgetReport } : {}),
-		...(deps.startFleetRun ? { startFleetRun: deps.startFleetRun } : {}),
-		...(deps.openFleetRuns ? { openFleetRuns: deps.openFleetRuns } : {}),
-		...(deps.getSettings ? { getWorkerRosters: () => deps.getSettings?.().fleet.rosters ?? {} } : {}),
-		...(deps.runCouncilDispatch ? { runCouncilDispatch: deps.runCouncilDispatch } : {}),
-		openContextView: deps.openContextView,
-		openTasks: deps.openTasks,
-		openDecisions: deps.openDecisions,
-		...(userTasks
-			? {
-					userTasks: {
-						add: (title: string, acceptance?: UserTaskAcceptance) => userTasks.add(title, undefined, acceptance),
-						hand: (id: string) => userTasks.hand(id, deps.chat.getSessionId() ?? undefined),
-						done: (id: string) => userTasks.done(id),
-						drop: (id: string) => userTasks.drop(id),
-					},
-				}
-			: {}),
-		openMemory: deps.openMemory,
-		seedTaskMemory: () => {
-			const result = deps.seedTaskMemory?.() ?? { status: "not-found" as const };
-			deps.refreshFooter();
-			deps.requestRender();
-			return result;
-		},
-		openView: deps.openView,
-		...(deps.panes ? { panes: deps.panes } : {}),
-		...(deps.attach ? { attach: deps.attach } : {}),
-		...(deps.jobs ? { jobs: deps.jobs } : {}),
-		setThinkingLevel: (level) => {
-			const settings = deps.getSettings?.();
-			if (!settings || !deps.onSetThinkingLevel) return { status: "unavailable" };
-			const thinking = resolveThinkingCapability(deps.providers, settings);
-			// The target's own supported set is the authority, and its labels are
-			// what the settings row and footer already show, so `/thinking on` works
-			// on an on-off model exactly as picking `on` in settings does.
-			const supported = thinking?.supportedLevels ?? (["off"] as ReadonlyArray<ThinkingLevel>);
-			const labelFor = (candidate: ThinkingLevel): string =>
-				thinkingLevelDisplayWord(thinking?.mechanism ?? null, candidate);
-			const requested = level.trim().toLowerCase();
-			// Model labels (on, forced) match only this model's own levels; the fallback takes
-			// plain level names, which run through the same clamp a chat.thinkingLevel setting
-			// does (high on a model without high runs as xhigh, CLI-P29).
-			const listed = supported.find((candidate) => candidate === requested || labelFor(candidate) === requested);
-			const match = listed ?? THINKING_LEVELS.find((candidate) => candidate === requested);
-			// A model whose thinking cannot be switched (none, always-on) takes only its own level.
-			const fixed = !thinking || thinking.mechanism === "none" || thinking.mechanism === "always-on";
-			if (!match || (fixed && listed === undefined)) {
-				return { status: "unsupported", level, supported: supported.map(labelFor) };
-			}
-			// Session scope, like Alt+O: onSetThinkingLevel writes the level
-			// through to settings.yaml as the new default, which a slash command
-			// has no mandate to do.
-			if (deps.commitSetting) {
-				const next = structuredClone(settings) as PancodeSettings;
-				next.chat.thinkingLevel = match;
-				deps.commitSetting("chat.thinkingLevel", next, "session", "slash-command");
-			} else {
-				deps.onSetThinkingLevel(match, "session", "slash-command");
-			}
-			deps.refreshFooter();
-			const resolved = resolveModelRuntimeCapabilitiesForProviders(
-				deps.providers,
-				settings.chat.connection,
-				settings.chat.model,
-				match,
-			);
-			const applied = resolved?.thinking;
-			const note = applied ? thinkingNoteWords({ ...applied, model: resolved.modelId }) : null;
-			return {
-				status: "applied",
-				level: match,
-				display: applied ? applied.display : labelFor(match),
-				...(note !== null ? { note } : {}),
-			};
-		},
-		thinkingLevelChoices: () => {
-			const settings = deps.getSettings?.();
-			if (!settings) return [];
-			const thinking = resolveThinkingCapability(deps.providers, settings);
-			return (thinking?.supportedLevels ?? (["off"] as ReadonlyArray<ThinkingLevel>)).map((value) => ({
-				value,
-				label: thinkingLevelDisplayWord(thinking?.mechanism ?? null, value),
-			}));
-		},
-		openThinkingPicker: () => {
-			const choices = context.thinkingLevelChoices?.() ?? [];
-			if (choices.length === 0) {
-				appendCommandNotice("error", "thinking level cannot be set right now");
-				return;
-			}
-			const pick = (level: string): void => {
-				dispatchSlashCommand({ kind: "thinking-set", level }, context);
-			};
-			if (deps.openThinkingLevel) {
-				const settings = deps.getSettings?.();
-				// The level that runs, so a setting the model cannot carry (`low` on an off-only model) still marks a row.
-				const current = settings
-					? (resolveThinkingCapability(deps.providers, settings)?.effectiveLevel ?? settings.chat.thinkingLevel)
-					: undefined;
-				deps.openThinkingLevel(choices, current, pick);
-				return;
-			}
-			void deps
-				.openAskUser([
-					{
-						question: "Choose the thinking level for this chat.",
-						header: "Thinking",
-						options: choices.map(({ label }) => ({ label })),
-						fixedChoices: true,
-					},
-				])
-				.then((result) => {
-					const answer = result.cancelled ? undefined : result.answers[0]?.answer;
-					const selected = choices.find(({ label }) => label === answer);
-					if (selected) pick(selected.value);
-				});
-		},
-		openModel: deps.openModel,
-		providers: deps.providers,
-		getChatTarget: () => deps.getSettings?.().chat.connection,
-		getChatModel: () => deps.getSettings?.().chat.model,
-		getFleetAgentProfiles: () => deps.getSettings?.().fleet.agentProfiles ?? {},
-		getAutonomy: () => deps.getSettings?.().safety.autonomy ?? "default",
-		applyModelRef: (ref) => {
-			// Session scope only: a mid-conversation swap that rewrote settings.yaml
-			// could bring the next launch up on a dead endpoint (smoke pass 2, G3).
-			// Saving goes through the picker's `s` card.
-			if (deps.applyModelSession) {
-				deps.applyModelSession(ref);
-				return "reported";
-			}
-			deps.onSelectModel?.({ target: ref.target, model: ref.model }, "session", "slash-command");
-			if (ref.thinkingLevel) deps.onSetThinkingLevel?.(ref.thinkingLevel, "session", "slash-command");
-			deps.requestRender();
-			return "applied";
-		},
-		openSettings: deps.openSettings,
-		renameSession: (name) => {
-			const session = deps.session;
-			if (!session) {
-				appendCommandNotice("error", "[/rename] session contract unavailable");
-				return;
-			}
-			void renameCurrentSession(
-				{
-					session,
-					entries: () => {
-						const id = session.current()?.id;
-						return id ? deps.readStructuredEntries(id) : [];
-					},
-					leaf: () => session.current()?.pinnedLeafTurnId ?? undefined,
-					...(deps.openTransientAskUser ? { confirm: deps.openTransientAskUser } : {}),
-					notice: appendCommandNotice,
-					refresh: () => {
-						deps.refreshFooter();
-						deps.requestRender();
-					},
-				},
-				name,
-			);
-		},
-		openResume: deps.openResume,
-		startNewSession: deps.startNewSession,
-		openTree: deps.openTree,
-		...(deps.openRewind ? { openRewind: deps.openRewind } : {}),
-		openMessagePicker: deps.openMessagePicker,
-		openHelp: deps.openHelp,
-		openExtensions: deps.openExtensions,
-		...(deps.reloadExtensions ? { reloadExtensions: deps.reloadExtensions } : {}),
-		...(deps.reloadPlugins ? { reloadPlugins: deps.reloadPlugins } : {}),
-		...(deps.mcpStatuses ? { mcpStatuses: deps.mcpStatuses } : {}),
-		...(deps.reloadClasses ? { reloadClasses: deps.reloadClasses } : {}),
-		...(deps.restart ? { restart: deps.restart } : {}),
-		...(deps.openProjectTrust ? { openProjectTrust: deps.openProjectTrust } : {}),
-		...(deps.openInterop ? { openInterop: deps.openInterop } : {}),
-		...(deps.interop ? { interop: deps.interop } : {}),
-		setEditorText: (text) => {
-			deps.setEditorText(text);
-			deps.requestRender();
-		},
-		runHandoffRecovery: (handoffId, action) => {
-			if (!deps.onRecoverHandoff) {
-				appendCommandNotice("error", "[/context recover] native handoff recovery is unavailable");
-				return;
-			}
-			void deps
-				.onRecoverHandoff(handoffId, action)
-				.catch((error) =>
-					appendCommandNotice("error", `[/context recover] ${error instanceof Error ? error.message : String(error)}`),
-				);
-		},
-		runCompact: (instructions) => {
-			runCompactWithNotice(deps.onCompact, appendCommandNotice, instructions);
-		},
-		exportTranscript: (pathArg) => {
-			const sessionId = deps.chat.getSessionId();
-			if (!sessionId) {
-				appendCommandNotice("error", "[/export] no active session to export");
-				return;
-			}
-			// The async body runs synchronously up to its first await, so the capture below still happens at dispatch and a
-			// failure in it still ends as an error notice.
-			return (async () => {
-				// What the export reads about the session is captured at dispatch, so a
-				// session switch while it renders cannot redirect it. It is scoped to the
-				// leaf the session is on, the same way /resume replays (issue #107): with
-				// a /tree pin persisted and not yet extended, the file still holds the
-				// abandoned branch after the pin, and an unscoped rehydrate exported it as
-				// ordinary history (issue #109). No session contract means no pin can
-				// exist for this reader, so the file replays whole.
-				const leafTurnId = deps.session?.leafId(sessionId) ?? null;
-				const sessionMeta = deps.session?.current() ?? null;
-				const telemetry = deps.getTelemetry?.() ?? null;
-				// The operator names this file by the day they ran the export, so the
-				// date in it is their calendar date. The header below keeps the ISO
-				// instant, which is the machine-readable half of the same fact.
-				const exportedAt = deps.now?.() ?? new Date();
-				const requestedPath = pathArg?.trim() ?? "";
-				const markdown = requestedPath.toLowerCase().endsWith(".md");
-				const target = resolve(
-					requestedPath.length > 0
-						? requestedPath
-						: join(".pancode", "exports", `${sessionId}-${dateLocal(exportedAt)}.html`),
-				);
-				const workspace = resolve(cwd());
-				appendCommandNotice("info", `[/export] exporting session ${sessionId}${GLYPH.ellipsis}`);
-				// The notice paints before the render below holds the event loop: pi-tui throttles frames to one per
-				// render interval, so waiting two lets the frame the notice requested reach the terminal first.
-				await delay(EXPORT_PAINT_WAIT_MS);
-				const turns = deps.readStructuredEntries(sessionId);
-				// Same pure render pipeline as the live panel and /resume replay: a
-				// throwaway panel is rehydrated from the ledger under the verbose
-				// transcript detail policy (every body open, full receipts) with no
-				// operator overrides, and rendered at a stable width. HTML converts
-				// the resulting ANSI presentation to inline styles; Markdown keeps the
-				// prior plain-text fenced transcript. Code blocks drop Pi's fence
-				// rows, which the live transcript keeps, so they neither show as
-				// border characters in HTML nor widen the Markdown outer fence.
-				const exportPanel = createChatPanel({
-					unboundedToolBodies: true,
-					bareCodeFences: true,
-					getOutputStyle: () => "detailed",
-					...(deps.getTelemetry ? { getTelemetry: () => telemetry } : {}),
-				});
-				// The export shows the same continuity the model sees, resolved from
-				// the same ledger through the same helper, so the two cannot drift.
-				// It is labelled as assistant handoff text and is never rendered as an
-				// operator turn.
-				rehydrateChatPanelFromTurns(
-					exportPanel,
-					turns,
-					withContinuityReplay(
-						turns,
-						{ unboundedToolBodies: true, ...(leafTurnId ? { activeLeafTurnId: leafTurnId } : {}) },
-						deps.session ? { current: () => sessionMeta } : undefined,
-					),
-				);
-				// Each phase below hands the loop back before it starts, so keys typed meanwhile are read between them (TUI-10).
-				await nextTurn();
-				const ansiLines = exportPanel.render(EXPORT_RENDER_WIDTH);
-				await nextTurn();
-				let body: string;
-				if (markdown) {
-					const lines = ansiLines.map(stripTerminalSequences);
-					// The fence has to be longer than the longest backtick run the
-					// transcript contains, or a body that includes its own fence closes
-					// the block early and the rest of the session renders as Markdown.
-					// A handoff note is assistant-authored prose that routinely carries
-					// fenced code, so this is reachable content, not a hypothetical.
-					const fence = "`".repeat(Math.max(3, longestBacktickRun(lines) + 1));
-					const header = [`# PanCode session ${sessionId}`, "", `Exported ${exportedAt.toISOString()}`, "", `${fence}text`];
-					body = `${[...header, ...lines, fence, ""].join("\n")}`;
-				} else {
-					body = await renderSessionHtmlAsync({ sessionId, exportedAt: exportedAt.toISOString(), ansiLines });
-				}
-				await mkdir(resolve(target, ".."), { recursive: true });
-				// A transcript is as private as the session file it copies.
-				await writeFile(target, body, { encoding: "utf8", mode: 0o600 });
-				const fromWorkspace = relative(workspace, target);
-				const shownPath = relativePathEscapes(fromWorkspace) ? target : fromWorkspace || ".";
-				appendCommandNotice("success", `[/export] wrote ${ansiLines.length} lines to ${shownPath}`);
-			})().catch((err) => {
-				appendCommandNotice("error", `[/export] ${err instanceof Error ? err.message : String(err)}`);
-			});
-		},
-		runInit: (options) => {
-			const onInit = deps.onInit;
-			if (!onInit) {
-				deps.io.stderr("[/context init] context init not wired; pass onInit to startInteractive\n");
-				return;
-			}
-			if (activeContextInit) {
-				deps.io.stderr("[/context init] bootstrap already running\n");
-				return;
-			}
-			activeContextInit = true;
-			// The operation's result card carries what init wrote and warned about,
-			// so this call asks for no output channel of its own.
-			void Promise.resolve()
-				.then(() => onInit(options))
-				.then(() => {
-					if (!options.preview) deps.dismissContextBootstrapNotices();
-					deps.refreshFooter();
-				})
-				.catch((err) => {
-					appendCommandNotice("error", `[/context init] ${err instanceof Error ? err.message : String(err)}`);
-				})
-				.finally(() => {
-					activeContextInit = false;
-					deps.requestRender();
-				});
-		},
-		runContextClear: () => {
-			if (!deps.onContextClear) {
-				deps.io.stderr("[/context reset] context reset not wired; pass onContextClear to startInteractive\n");
-				return;
-			}
-			deps.openContextReset();
-		},
-		...(deps.session
-			? {
-					runContextRecall: (ref: string) => {
-						const session = deps.session;
-						if (!session) return;
-						// The operation's result card states a failed recall, so the error
-						// notice below only covers a run that never reported one.
-						let reported = false;
-						const outcome = runOperatorRecall(ref, {
-							getSessionId: () => session.current()?.id ?? null,
-							onActivity: (event) => {
-								if (event.operation?.outcome !== undefined) reported = true;
-								deps.bus.emit("context.activity_changed", event);
-							},
-							hasSession: () => session.current() !== null,
-							readEntries: () => {
-								const sessionId = deps.chat.getSessionId();
-								return sessionId ? deps.readStructuredEntries(sessionId) : [];
-							},
-							activeLeafTurnId: () => {
-								const meta = session.current();
-								return meta ? (session.leafId(meta.id) ?? undefined) : undefined;
-							},
-							appendEntry: (entry) => session.appendEntry(entry),
-							onRecalled: (payload) =>
-								deps.bus.emit("context.recalled", payload, sessionTelemetryContext(session.current()?.id)),
-							...(deps.now ? { now: () => (deps.now?.() ?? new Date()).getTime() } : {}),
-						});
-						if (!outcome.ok) {
-							if (!reported) appendCommandNotice("error", outcome.message);
-							return;
-						}
-						appendCommandNotice("success", outcome.headline);
-						// The body is transcript output, not a notice: notices collapse
-						// newlines, and a recalled build log is worth nothing on one line.
-						// It is a replay block either way, so it never enters model context.
-						deps.io.stdout(`${outcome.body}\n`);
-						deps.requestRender();
-					},
-				}
-			: {}),
-		runContextRefresh: () => {
-			if (!deps.onContextRefresh) {
-				deps.io.stderr("[/context refresh] context refresh not wired; pass onContextRefresh to startInteractive\n");
-				return;
-			}
-			void deps
-				.onContextRefresh()
-				.catch((err) => {
-					const msg = err instanceof Error ? err.message : String(err);
-					deps.io.stderr(`[/context refresh] ${msg}\n`);
-				})
-				.finally(deps.requestRender);
-		},
-		verifyRun: (runId) => verifyRunRecordReport(deps.stateDir, runId),
-		...(deps.listWorkerRuns ? { listWorkerRuns: deps.listWorkerRuns } : {}),
-		// The user-turn path, minus expansion. A worker's answer is literal text:
-		// running it through the prompt, skill, and @file expanders would let a
-		// worker's output name a file the operator never mentioned.
-		submitOperatorNote: (text) =>
-			void submitExpanded({ text, images: [], workingContextPaths: [], pendingSkillRequests: [] }),
-		...(deps.chat.operatorMemory ? { operatorMemory: deps.chat.operatorMemory } : {}),
-		submitChat: (text) => {
-			const draft = scope.activeDraft;
-			scope.activeDraft = undefined;
-			if (draft) draft.claimed = true;
-			scope.latestAdmission = admitChat(
-				text,
-				scope.activeAdmissionSignal,
-				scope.activeAdmissionCaptured,
-				scope.activeOperatorText,
-				draft,
-			);
-			void scope.latestAdmission;
-		},
-		runLocalOperation: (operation) => {
-			scope.latestLocalOperation = scope.latestLocalOperation.catch(() => undefined).then(operation);
-		},
-		render: deps.requestRender,
-	};
+	const { recordSlashFeature } = submit;
+	const context = createSlashContext(scope);
 
 	return {
 		context,
