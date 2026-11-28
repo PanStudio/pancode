@@ -4,12 +4,12 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import {
 	capabilityWorthNaming,
 	createCapabilityGate,
 	skillWorthOffering,
 } from "../../src/domains/middleware/capability-gate.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 
 const packs = join(import.meta.dirname, "..", "..", "hub", "packs");
 

@@ -12,11 +12,8 @@ import { configureWorkerProcessSandbox } from "../../src/core/sandbox/worker-pro
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStatePath } from "../../src/core/xdg.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
-import {
-	createSafetyPolicyEngine,
-	TASK_GATE_REFUSED_RULE_ID,
-	TASK_GATE_RULE_ID,
-} from "../../src/domains/safety/policy-engine.js";
+import { TASK_GATE_REFUSED_RULE_ID, TASK_GATE_RULE_ID } from "../../src/domains/safety/policy/task-gate.js";
+import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { renderToolPreview } from "../../src/interactive/renderers/tool-execution.js";

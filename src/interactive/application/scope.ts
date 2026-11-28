@@ -7,7 +7,7 @@
  * the stage that builds it runs is a getter, read at call time, and each stage's output is a getter.
  */
 
-import type { PanesWatchController } from "../../domains/mux/operations.js";
+import type { PanesWatchController } from "../../domains/panes/operations.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import type { ApplicationController } from "../application-controller.js";
@@ -17,16 +17,22 @@ import type { EditorSubmitController } from "../editor-submit.js";
 import type { createExitSummaryCollector } from "../exit-summary-collector.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import type { InteractivePresentation } from "../interactive-presentation.js";
-import type { createProcessInteractiveShell } from "../interactive-shell.js";
+import type { createProcessInteractiveShell, getActiveRenderTrace } from "../interactive-shell.js";
 import type { InteractiveSlashRuntime } from "../interactive-slash-runtime.js";
+import type { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import type { createSessionFileRecorder } from "../session-file.js";
 import type { SessionTranscript } from "../session-transcript.js";
 import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";
+import type { createAppEditor } from "./editor.js";
 import type { createAppExtensions } from "./extensions.js";
+import type { createAppInput } from "./input.js";
+import type { createAppOverlays } from "./overlays.js";
+import type { createAppPanes } from "./panes.js";
 import type { createAppPresentation } from "./presentation.js";
 import type { createAppProjection } from "./projection.js";
+import type { createAppStartup } from "./startup.js";
 
 type ApplicationShell = ReturnType<typeof createProcessInteractiveShell>;
 
@@ -47,6 +53,9 @@ export interface ApplicationScope {
 	readonly exitSummary: ReturnType<typeof createExitSummaryCollector>;
 	readonly sessionFile: ReturnType<typeof createSessionFileRecorder> | null;
 	readonly refreshLiveWorkspaceGit: WorkspaceFacts["refreshLiveWorkspaceGit"];
+	readonly renderTrace: ReturnType<typeof getActiveRenderTrace>;
+	readonly dumpInputWedgeOnTerminate: (() => void) | null;
+	readonly liveEdge: () => void;
 	refreshPresentationFooter: () => void;
 
 	/**
@@ -74,8 +83,17 @@ export interface ApplicationScope {
 	// The arcade egg owns every key while it is open; closing it hands the TUI back as it was. An approval or an
 	// ask_user card puts it away with the board kept, and the trigger phrase brings it back where it stopped.
 	arcade: ArcadeSession | null;
+	// R-11: the report offer watcher loads after the first frame; until then nothing can be offered.
+	reportOffers: import("../../domains/report/extension.js").ReportOfferWatcher | null;
+	lastOperatorInputAt: number;
+	/** The idle worker-target preparation, armed a second after the first painted frame. */
+	startupTimer: ReturnType<typeof setTimeout> | undefined;
 
-	readonly overlayLifecycle: OverlayLifecycleController;
+	/**
+	 * Assigned by the overlay stage because it renders into the presentation. The composer rail reads it
+	 * through the optional chain before then as "no prompt".
+	 */
+	overlayLifecycle: OverlayLifecycleController;
 	readonly keybindings: InteractivePresentation["keybindings"];
 	readonly chatPanel: InteractivePresentation["chatPanel"];
 	readonly notifications: InteractivePresentation["notifications"];
@@ -86,11 +104,24 @@ export interface ApplicationScope {
 	readonly editorSubmit: EditorSubmitController;
 	readonly interactiveRestart: (continuation?: string, chain?: number) => void;
 	readonly showMachineTurn: (text: string, origin: string) => void;
+	readonly startNewSession: () => Promise<void>;
 	readonly watchPane: PanesWatchController | null;
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;
 	readonly appPresentation: ReturnType<typeof createAppPresentation>;
-	readonly applicationController: ApplicationController;
+	/** Assigned by the input stage; the exit wait and the lease adopt read it after construction. */
+	applicationController: ApplicationController;
+	/** False from agent_start until agent_end, so the exit guard tells a run from its settle tail. */
+	readonly agentRunEnded: boolean;
+	/** Installed after first paint; until then a no-op. */
+	readonly removeDiagnosticSink: () => void;
+	readonly operatorSubscriptions: readonly (() => void)[];
 	readonly detachedBatchWake: ReturnType<typeof createDetachedBatchWake>;
 	readonly appProjection: ReturnType<typeof createAppProjection>;
+	readonly appEditor: ReturnType<typeof createAppEditor>;
+	readonly appOverlays: ReturnType<typeof createAppOverlays>;
+	readonly appPanes: ReturnType<typeof createAppPanes>;
+	readonly appInput: ReturnType<typeof createAppInput>;
+	readonly appStartup: ReturnType<typeof createAppStartup>;
+	readonly interactiveSubscriptions: ReturnType<typeof createInteractiveSubscriptions>;
 }

@@ -5,7 +5,7 @@ import { protectedArtifactStateFromSessionEntries } from "../../domains/safety/p
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { replaceEngineMessages } from "../../engine/agent.js";
 import type { AgentMessage } from "../../engine/types.js";
-import { ensureDetailLedgerForSession } from "../../tools/extension-runtime-tools.js";
+import { ensureDetailToolForSession } from "../../tools/extension-runtime-tools.js";
 import type { ChatLoop, CreateChatLoopDeps } from "../chat-loop.js";
 import { continuityRenderTime } from "../model-session-replay.js";
 import type { ChatLoopSessionResetState } from "../turn-state.js";
@@ -82,7 +82,7 @@ export function createChatLoopSessionReset(
 			recovery.cancelRetryCountdown();
 			cancelTriage();
 			const sessionId = loop.api.getSessionId();
-			if (deps.toolRegistry) ensureDetailLedgerForSession(deps.toolRegistry, sessionId);
+			if (deps.toolRegistry) ensureDetailToolForSession(deps.toolRegistry, sessionId);
 			queues.reset({ keepOperator: sessionId !== null && sessionId === loop.queueSessionId });
 			loop.queueSessionId = sessionId;
 			middleware.clearPendingReminders();

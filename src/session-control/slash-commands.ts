@@ -4,8 +4,13 @@
 import { PANE_PEER_IDS, type PanePeerId } from "../core/pane-peers.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import { isExtensionCommandToken } from "../domains/extensions/operator-commands.js";
-import { PANES_PRESET_IDS, PANES_PRESETS, type PanesStatus, resolvePanesPresetId } from "../domains/mux/operations.js";
-import { isPancodeHostSocket } from "../domains/mux/workspace/platform.js";
+import {
+	PANES_PRESET_IDS,
+	PANES_PRESETS,
+	type PanesStatus,
+	resolvePanesPresetId,
+} from "../domains/panes/operations.js";
+import { isPancodeHostSocket } from "../domains/panes/workspace/platform.js";
 import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
 import { pinnedProgramMissing } from "../lib/programs/index.js";
 import type { NoticeLevel } from "./notice-source.js";

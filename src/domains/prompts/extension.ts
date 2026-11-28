@@ -31,11 +31,11 @@ import {
 	selectActiveRules,
 	selectProjectPreload,
 } from "../context/index.js";
+import type { HubContract } from "../hub/contract.js";
+import { suggestableSkills } from "../hub/skills/loader.js";
 import { interopAgentKind, peerModeCapabilities } from "../interop/index.js";
 import type { InteropAgentRecord } from "../interop/types.js";
 import { loadMcpServerConfig } from "../mcp/config.js";
-import type { ResourcesContract } from "../resources/contract.js";
-import { suggestableSkills } from "../resources/skills/loader.js";
 import { parseRigorOverride, rigorResolution } from "../safety/rigor.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
 import { latestPriorSession } from "../session/history.js";
@@ -122,8 +122,8 @@ export function createPromptsBundle(
 		return context.getContract("agents");
 	}
 
-	function resourcesDomain(): ResourcesContract | undefined {
-		return context.getContract("resources");
+	function resourcesDomain(): HubContract | undefined {
+		return context.getContract("hub");
 	}
 
 	/** Names and purposes only; every route below re-checks readiness and admission when used. */

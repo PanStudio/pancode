@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+/**
+ * The interactive application's overlay stage: the overlay lifecycle, dispatch steering, run cancel, the
+ * new-session path and the model-cycle and background-dispatch notices.
+ */
+
+import { createArcadePhraseScreen } from "../arcade-overlay.js";
+import { emitCommandNotice } from "../command-fallbacks.js";
+import { createDispatchSteering } from "../dispatch-steering.js";
+import { RESTORED_DRAFT_NOTICE } from "../editor-submit.js";
+import { createOverlayLifecycle } from "../overlay-lifecycle.js";
+import { openAskUserOverlay } from "../overlays/ask-user.js";
+import { settleChatBeforeSessionSwitch } from "../session-switch-settlement.js";
+import type { ApplicationScope } from "./scope.js";
+
+/** The report offer's notice key; dismissing it records a no (R-11). */
+export const REPORT_OFFER_NOTICE_KEY = "report-offer";
+/** At yolo, an operator with no keypress for this long is away and is not offered a report. */
+export const REPORT_OFFER_AWAY_MS = 2 * 60_000;
+/** The offer fades like any notice, a little slower so it can be read; it stays answerable through /report. */
+export const REPORT_OFFER_TTL_MS = 60_000;
+
+export function createAppOverlays(scope: ApplicationScope) {
+	const { deps, tui, terminal, exitSummary, readStructuredEntries, slashRuntime } = scope;
+	const { ambientSurfaces, operatorExtensions } = scope.appExtensions;
+	const {
+		presentation,
+		keybindings,
+		chatPanel,
+		statusController,
+		dispatchBoardStore,
+		footer,
+		notifications,
+		notify,
+		announceTaskMemorySeedOffer,
+		editor,
+		dispatchBoard,
+		chatRenderer,
+		io,
+		settingActions,
+		terminalColors,
+		desktopNotifications,
+		busNoticeSink,
+	} = scope.appPresentation;
+	const { noticeArcadePaused } = scope.appProjection;
+	const { editorSubmit, interactiveTickers, resetTranscript, adoptExistingConversation, suspendTerminalAsync } =
+		scope.appEditor;
+	scope.overlayLifecycle = createOverlayLifecycle({
+		// While the game is paused for a card, its phrase is held back from the card.
+		openAskUserOverlay: (host, card) =>
+			openAskUserOverlay(host, {
+				...card,
+				screenKeys: createArcadePhraseScreen({
+					active: () => scope.arcade?.isPaused() === true,
+					onPhrase: noticeArcadePaused,
+				}),
+			}),
+		lastOperatorInputAt: () => scope.lastOperatorInputAt,
+		dismissNotification: (key) => notifications.dismiss(key),
+		takeReportOffer: () => {
+			const offer = scope.reportOffers?.take() ?? null;
+			if (offer !== null) notifications.dismiss(REPORT_OFFER_NOTICE_KEY);
+			return offer;
+		},
+		onToolResumed: (toolCallId) => statusController.noteToolResumed(toolCallId),
+		onToolJudging: (toolCallId) => statusController.noteToolJudging(toolCallId),
+		onOverlayClosed: () => ambientSurfaces?.refresh(),
+		getDispatchRows: () => dispatchBoardStore.workerRows(),
+		app: { ...deps, ...settingActions },
+		tui,
+		footer,
+		interactiveTickers,
+		busNoticeSink,
+		chatRenderer,
+		notify,
+		terminal,
+		dispatchBoard,
+		setFleetRunPhase: (runId, phase) => {
+			dispatchBoardStore.setFleetPhase(runId, phase);
+			// The step's worker card names its step too, so two steps sharing an agent and a task read apart.
+			scope.interactiveSubscriptions.tagPlanStep(runId, phase.stepId);
+		},
+		fleetPlans: dispatchBoardStore.plans,
+		chatPanel,
+		resetTranscript: adoptExistingConversation,
+		io,
+		readStructuredEntries,
+		announceTaskMemorySeedOffer,
+		setLastTurnSummary: (summary) => presentation.setLastTurnSummary(summary),
+		keybindings,
+		editor,
+		queueNavigator: {
+			toEditor: (entry) => {
+				if (deps.chat.removeQueuedEntry(entry.id, "to-editor") === null) return;
+				const current = editor.getExpandedText();
+				// A queued template turn returns as the line typed, not its expanded body.
+				const restored = entry.constraints !== undefined ? (entry.display?.text ?? entry.text) : entry.text;
+				editor.setRestoredText([restored, current].filter((part) => part.trim().length > 0).join("\n\n"));
+				notify("info", RESTORED_DRAFT_NOTICE, "queue:restored");
+			},
+			sendNow: (entry) => editorSubmit.interruptFromEditor(entry.text, entry),
+			restoreAll: () => editorSubmit.restoreQueuedFollowUpsToEditor(),
+		},
+		getSlashContext: () => slashRuntime.context,
+		// One terminal owner, so the external editor a handoff review opens gets
+		// the screen the same way the composer's own `$EDITOR` opener does.
+		suspendTerminal: (run) => {
+			try {
+				tui.stop();
+				return run();
+			} finally {
+				tui.start();
+				tui.requestRender(true);
+				terminalColors.refresh();
+			}
+		},
+		suspendTerminalAsync,
+		onOperatorParked: () => desktopNotifications.approvalParked(),
+	});
+	const { closeOverlay, openResumeOverlayState, toggleDispatchBoardOverlay } = scope.overlayLifecycle;
+
+	const dispatchSteering = createDispatchSteering({
+		getSelectedRow: () => dispatchBoard.selectedRow(),
+		notify,
+		abortDispatch: (runId) => deps.dispatch.abort(runId),
+		cancelPlan: (rootId) => dispatchBoardStore.plans.cancel(rootId),
+		editor,
+		closeOverlay,
+		requestRender: () => tui.requestRender(),
+	});
+	const { cancelSelectedDispatch, steerSelectedDispatch } = dispatchSteering;
+
+	const cancelActiveRun = (): void => {
+		operatorExtensions?.cancel();
+		// The stop holds the queue as separate entries and announces it once the run settles (#447).
+		chatRenderer.flush();
+		notifications.dismiss("keyboard:escape");
+		deps.chat.cancel();
+		deps.toolRegistry?.cancelParkedCalls("run cancelled by operator");
+		footer.refresh();
+		tui.requestRender();
+	};
+
+	const startNewSession = async (): Promise<void> => {
+		if (!deps.onNewSession) {
+			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");
+			return;
+		}
+		// A busy /new cancels the run first. Say so, and give back any message typed
+		// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
+		const wasBusy = deps.chat.isStreaming();
+		if (wasBusy) notify("info", "/new: canceling the active run before starting a new session", "session:new");
+		const unsent = wasBusy ? deps.chat.clearQueuedFollowUps() : [];
+		const settlement = settleChatBeforeSessionSwitch(deps.chat);
+		if (settlement) await settlement;
+		unsent.push(...deps.chat.clearQueuedFollowUps());
+		deps.onNewSession();
+		presentation.resetForNewSession();
+		exitSummary.sessionChanged();
+		resetTranscript();
+		deps.chat.resetForSession(null);
+		if (unsent.length > 0) {
+			const current = editor.getExpandedText();
+			editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
+			notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+		}
+		footer.refresh();
+		tui.requestRender();
+	};
+	/**
+	 * Explicit model-cycle bindings with nothing to step to. The help center documents both
+	 * keys, so a keypress that changes no pixel reads as a broken binding rather
+	 * than as an empty set; the set itself is chosen under Quick switch in `/settings models`.
+	 */
+	const announceEmptyScopedSet = (): void => {
+		notify(
+			"info",
+			"scoped models: nothing to cycle to; choose the cycle set under Quick switch in /settings models",
+			"scoped-models:empty",
+		);
+	};
+	/**
+	 * Ctrl+G d / /background. The dispatch tool owns the conversion and answers with
+	 * the line to show, so the refusal a review-gated or compete call returns is
+	 * rendered verbatim rather than restated here.
+	 */
+	const backgroundActiveDispatch = (): void => {
+		const outcome = deps.onBackgroundDispatch?.() ?? {
+			ok: false,
+			message: "background: dispatch backgrounding is unavailable in this session",
+		};
+		notify(outcome.ok ? "success" : "info", outcome.message, "dispatch:background");
+	};
+
+	return {
+		openResumeOverlayState,
+		toggleDispatchBoardOverlay,
+		cancelSelectedDispatch,
+		steerSelectedDispatch,
+		cancelActiveRun,
+		startNewSession,
+		announceEmptyScopedSet,
+		backgroundActiveDispatch,
+	};
+}

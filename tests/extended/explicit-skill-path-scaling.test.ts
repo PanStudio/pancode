@@ -17,7 +17,7 @@ const home = mkdtempSync(join(tmpdir(), "pancode-explicit-skill-"));
 Object.assign(process.env, scratchPancodeEnvVars(home), { HOME: home });
 await installFsCounters();
 const plugins = await import("../../src/domains/plugins/index.js");
-const { loadSkills } = await import("../../src/domains/resources/skills/loader.js");
+const { loadSkills } = await import("../../src/domains/hub/skills/loader.js");
 
 const PACKAGES = 12;
 const EXPLICIT = 8;

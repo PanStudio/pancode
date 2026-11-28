@@ -30,8 +30,8 @@ import {
 import { createMemoryPromptReader } from "../../domains/memory/prompt-cache.js";
 import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
-import type { MuxContract } from "../../domains/mux/contract.js";
-import type { PanesOperations } from "../../domains/mux/operations.js";
+import type { MuxContract } from "../../domains/panes/contract.js";
+import type { PanesOperations } from "../../domains/panes/operations.js";
 import { agentRoleToolWarnings } from "../../domains/providers/agent-role-warnings.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { ReportSessionFacts } from "../../domains/report/environment.js";

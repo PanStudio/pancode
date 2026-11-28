@@ -64,7 +64,7 @@
 .wb-explore__groups {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: var(--space-5) var(--space-6);
+	gap: var(--space-5) var(--space-5);
 }
 
 .wb-explore__group {
@@ -91,12 +91,12 @@
 
 .wb-explore__links {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 }
 
 .wb-explore__group:last-child .wb-explore__links {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	column-gap: var(--space-6);
+	column-gap: var(--space-5);
 }
 
 .wb-explore__link {

@@ -69,7 +69,7 @@
 	justify-content: center;
 	min-width: 32px;
 	min-height: 32px;
-	padding: 6px;
+	padding: var(--space-2);
 	border: 0;
 	border-radius: var(--radius-sm);
 	background: transparent;
@@ -123,21 +123,21 @@
 	bottom: calc(100% + var(--space-2));
 	z-index: var(--layer-composer);
 	display: grid;
-	gap: 1px;
+	gap: var(--space-1);
 	width: min(17rem, 100%);
 	max-height: min(70dvh, var(--options-room, 70dvh));
 	overflow: auto;
-	padding: 5px;
+	padding: var(--space-1);
 	font-size: var(--text-meta);
 	color: var(--ink-muted);
 }
 .composer__menu-item {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	width: 100%;
 	min-height: 32px;
-	padding: 0 10px;
+	padding: 0 var(--space-3);
 	border: 0;
 	border-radius: var(--radius-sm);
 	background: transparent;
@@ -173,10 +173,10 @@
 .composer__enter-mode {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	min-height: 32px;
-	margin-top: 5px;
-	padding: 5px 10px 0;
+	margin-top: var(--space-1);
+	padding: var(--space-1) var(--space-3) 0;
 	border-top: 1px solid var(--line);
 	color: var(--ink);
 	cursor: pointer;
@@ -185,8 +185,8 @@
 .composer__detail {
 	display: grid;
 	gap: var(--space-1);
-	margin: 5px 0 0;
-	padding: 5px 10px;
+	margin: var(--space-1) 0 0;
+	padding: var(--space-1) var(--space-3);
 	border: 0;
 	border-top: 1px solid var(--line);
 }
@@ -199,15 +199,15 @@
 .composer__detail-options {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 2px;
+	gap: var(--space-1);
 	clear: both;
-	padding: 2px;
+	padding: var(--space-1);
 	border: 1px solid var(--line);
 	border-radius: var(--radius-sm);
 }
 .composer__detail-options button {
 	min-height: 28px;
-	padding: 0 6px;
+	padding: 0 var(--space-2);
 	border: 0;
 	border-radius: calc(var(--radius-sm) - 2px);
 	background: transparent;
@@ -220,7 +220,7 @@
 }
 .composer__options-note {
 	margin: 0;
-	padding: 0 10px 5px;
+	padding: 0 var(--space-3) var(--space-1);
 	font-size: var(--text-exact);
 	line-height: var(--leading-body);
 	color: var(--ink-muted);
@@ -287,7 +287,7 @@
 	align-items: center;
 	min-height: 32px;
 	max-width: 26rem;
-	padding: 4px 6px 4px 10px;
+	padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
 	border: 0;
 	border-radius: var(--radius-sm);
 	cursor: pointer;
@@ -310,7 +310,7 @@
 .route-chip__caret {
 	display: inline-flex;
 	flex: none;
-	margin-inline-start: -2px;
+	margin-inline-start: calc(var(--space-1) * -1);
 }
 .route-chip__caret .icon {
 	width: var(--icon-sm);
@@ -503,7 +503,7 @@
 	flex: none;
 	align-items: center;
 	align-self: center;
-	gap: 2px;
+	gap: var(--space-1);
 }
 /* A narrow composer gives the message the whole line and puts its controls under it. */
 @container composer (max-width: 520px) {
@@ -651,7 +651,7 @@
 .turn-details {
 	display: flex;
 	flex-wrap: wrap;
-	gap: var(--space-4) var(--space-6);
+	gap: var(--space-4) var(--space-5);
 	margin-top: var(--space-3);
 	padding: var(--space-4);
 	background: var(--raised);
@@ -762,12 +762,12 @@
 	padding: 0;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 6px;
+	gap: var(--space-2);
 }
 .composer__attachments > li {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: var(--space-2);
 	min-width: 0;
 	max-width: 100%;
 	height: 36px;
@@ -798,7 +798,7 @@
 .composer__attachment-name {
 	display: flex;
 	align-items: baseline;
-	gap: 6px;
+	gap: var(--space-2);
 	min-width: 0;
 	font-size: var(--text-meta);
 }
@@ -824,7 +824,7 @@
 	justify-content: center;
 	min-height: 24px;
 	height: 24px;
-	padding: 0 6px;
+	padding: 0 var(--space-2);
 	border: 1px solid transparent;
 	border-radius: var(--radius-sm);
 	background: transparent;
@@ -937,9 +937,9 @@
 .autonomy > summary {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: var(--space-2);
 	min-height: 32px;
-	padding: 4px 10px;
+	padding: var(--space-1) var(--space-3);
 	border-radius: var(--radius-sm);
 	list-style: none;
 	cursor: pointer;
@@ -964,7 +964,7 @@
 .autonomy > summary .icon:last-child {
 	width: var(--icon-sm);
 	height: var(--icon-sm);
-	margin-inline-start: -2px;
+	margin-inline-start: calc(var(--space-1) * -1);
 }
 /* Asking first is PanCode's own green on the shield; running without asking wears the approval family's
    action amber as a filled chip, so the risk reads before the words do and survives the icon-only row. */
@@ -1022,7 +1022,7 @@
 	flex: none;
 	width: var(--icon-md);
 	height: var(--icon-md);
-	margin-top: 2px;
+	margin-top: var(--space-1);
 	color: var(--ink-muted);
 }
 .autonomy__option strong {
@@ -1033,7 +1033,7 @@
 }
 .autonomy__option span {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 	min-width: 0;
 }
 .autonomy__option small {
@@ -1257,7 +1257,7 @@
 .composer--conversation .composer__attachment-name {
 	display: grid;
 	flex: 1;
-	gap: 2px;
+	gap: var(--space-1);
 }
 .composer--conversation .composer__attachment-title {
 	display: block;

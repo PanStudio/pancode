@@ -327,18 +327,15 @@ export function Sessions({ client }: { client: Client }) {
 									: "Start a session to begin working in this project."}
 						</InventoryEmpty>
 					) : null}
-					{loading ? null : inventory.shown.length || !inventory.counts.all ? (
+					{loading ? null : (
 						<InventoryMore
 							total={inventory.shown.length}
+							unfilteredTotal={inventory.counts.all}
 							limit={page.limit}
 							label="sessions"
 							list={list}
 							onMore={page.more}
 						/>
-					) : (
-						<div className="inventory-more">
-							<p role="status">Showing 0 of {inventory.counts.all} sessions</p>
-						</div>
 					)}
 					<footer className="taskpage__scope">
 						<Link to="/sessions">All sessions</Link>

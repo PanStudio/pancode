@@ -12,18 +12,18 @@ import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import { createResourcesLoader } from "../../src/domains/hub/loader.js";
+import {
+	expandPromptTemplateInput,
+	loadPromptTemplates,
+	promptTemplateBody,
+} from "../../src/domains/hub/prompts/loader.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
 import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
-import { createResourcesLoader } from "../../src/domains/resources/loader.js";
-import {
-	expandPromptTemplateInput,
-	loadPromptTemplates,
-	promptTemplateBody,
-} from "../../src/domains/resources/prompts/loader.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { buildExtensionRuntimeHooks, evaluateWorkerHookRequest } from "../../src/entry/extension-runtime-hooks.js";
 import { parseWorkerHookRequest } from "../../src/lib/worker-wire/protocol.js";

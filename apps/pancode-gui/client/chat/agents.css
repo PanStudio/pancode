@@ -100,7 +100,7 @@ code.agents-mono {
 	display: inline-flex;
 	flex-direction: row-reverse;
 	align-items: baseline;
-	gap: 5px;
+	gap: var(--space-1);
 }
 /* The same figure the Usage drill leads with, so a count reads alike in every drill. */
 .agents-stats dd {
@@ -125,7 +125,7 @@ code.agents-mono {
 }
 .agents-filter {
 	min-height: 26px;
-	padding: 0 10px;
+	padding: 0 var(--space-3);
 	border: 1px solid var(--line-float);
 	border-radius: var(--radius-sm);
 	color: var(--ink-muted);
@@ -248,16 +248,16 @@ code.agents-mono {
 .agents-node__row {
 	display: flex;
 	align-items: flex-start;
-	gap: 2px;
+	gap: var(--space-1);
 	min-width: 0;
 }
 .agents-node__toggle {
 	display: grid;
 	flex: 1;
-	gap: 2px;
+	gap: var(--space-1);
 	min-width: 0;
 	min-height: 0;
-	padding: 7px 8px;
+	padding: var(--space-2) var(--space-2);
 	border: 0;
 	border-radius: var(--radius-sm);
 	background: transparent;
@@ -319,7 +319,7 @@ code.agents-mono {
 .agents-node__detail dl {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
-	gap: 5px var(--space-3);
+	gap: var(--space-1) var(--space-3);
 	margin: 0;
 }
 .agents-node__detail dl > div {
@@ -339,7 +339,7 @@ code.agents-mono {
 .agents-runid {
 	display: inline-flex;
 	align-items: center;
-	gap: 2px;
+	gap: var(--space-1);
 	max-width: 100%;
 }
 .agents-runid code {
@@ -365,7 +365,7 @@ code.agents-mono {
 /* ---- the sections after the tree --------------------------------------------------- */
 .agents-section {
 	display: grid;
-	gap: 10px;
+	gap: var(--space-3);
 	margin: 0;
 	padding-top: var(--space-1);
 	font-size: var(--text-meta);
@@ -425,8 +425,8 @@ code.agents-mono {
 	justify-content: space-between;
 	gap: var(--space-2);
 	list-style: none;
-	margin: -4px -6px;
-	padding: 4px 6px;
+	margin: calc(var(--space-1) * -1) calc(var(--space-2) * -1);
+	padding: var(--space-1) var(--space-2);
 	border-radius: var(--radius-sm);
 }
 .fleet-run-panel > summary::-webkit-details-marker {
@@ -457,7 +457,7 @@ code.agents-mono {
 }
 .agents-form {
 	display: grid;
-	gap: 6px;
+	gap: var(--space-2);
 }
 .agents-form label {
 	margin-top: var(--space-2);
@@ -513,7 +513,7 @@ code.agents-mono {
 	grid-template-columns: minmax(3.5rem, auto) minmax(0, 1fr);
 	align-items: baseline;
 	gap: var(--space-3);
-	padding-block: 6px;
+	padding-block: var(--space-2);
 	border-top: 1px solid var(--line);
 	font-size: var(--text-instrument);
 }
@@ -522,7 +522,7 @@ code.agents-mono {
 }
 .agents-plan__wave li > span:last-child {
 	display: grid;
-	gap: 1px;
+	gap: var(--space-1);
 	min-width: 0;
 	overflow-wrap: anywhere;
 }

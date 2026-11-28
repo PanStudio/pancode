@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DelegationAgentConfig } from "../../core/defaults.js";
 import type { AdoptionProvider } from "../context/adoption.js";
-import type { SkillSource } from "../resources/skills/loader.js";
+import type { SkillSource } from "../hub/skills/loader.js";
 
 export type InteropAgentId =
 	| "claude-code"

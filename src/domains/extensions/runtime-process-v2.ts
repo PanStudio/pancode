@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { cpSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -35,6 +35,7 @@ import {
 	resolveExtensionEntrypoint,
 } from "@pancode/sdk/pack";
 import { parse as parseYaml } from "yaml";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion, resolvePackageRoot } from "../../core/package-root.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
@@ -384,7 +385,7 @@ export class ExtensionRuntimeProcessV2 {
 			)
 				throw new Error("runtime declarations differ from verified manifest bytes");
 			resolveExtensionEntrypoint(copy, this.declaration.entrypoint);
-			mkdirSync(options.storeDir, { recursive: true });
+			makeDirectorySync(options.storeDir);
 		} catch (error) {
 			rmSync(temporary, { recursive: true, force: true });
 			releaseCreatedRoots(this.createdRoots);

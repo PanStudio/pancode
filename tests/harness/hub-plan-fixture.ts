@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { PluginScope } from "../../src/domains/plugins/types.js";
+
 import type {
 	HubActionPlan,
 	HubApplyResult,
@@ -9,7 +9,8 @@ import type {
 	HubPlanStep,
 	HubRequirementRef,
 	HubStepOutcome,
-} from "../../src/domains/resources/index.js";
+} from "../../src/domains/hub/index.js";
+import type { PluginScope } from "../../src/domains/plugins/types.js";
 
 export interface HubPlanFixtureOptions {
 	operation?: HubOperation;

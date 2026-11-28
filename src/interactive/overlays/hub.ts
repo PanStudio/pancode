@@ -16,29 +16,21 @@
  */
 
 import { onPresentationTierChange } from "../../core/presentation-tier.js";
-import type { HubImportPlan } from "../../domains/interop/index.js";
-import { applyHubImport, planHubImport, releaseHubImport } from "../../domains/interop/index.js";
-import type { PluginScope } from "../../domains/plugins/types.js";
 import type {
-	HubActionPlan,
 	HubCategory,
 	HubCopyInspection,
 	HubInventory,
 	HubInventoryOptions,
 	HubOperation,
-} from "../../domains/resources/index.js";
-import {
-	type HubPairs,
-	hubImportOutcome,
-	hubRefreshTouch,
-	inspectHubCopy,
-	readHubInventory,
-	readHubPairs,
-} from "../../domains/resources/index.js";
-import { type OverlayHandle, stripTerminalSequences, type TUI } from "../../engine/tui.js";
+} from "../../domains/hub/index.js";
+import { type HubPairs, inspectHubCopy, readHubInventory, readHubPairs } from "../../domains/hub/index.js";
+import type { applyHubImport, planHubImport } from "../../domains/interop/index.js";
+import type { PluginScope } from "../../domains/plugins/types.js";
+import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import type { NoticeLevel } from "../command-output.js";
-import { fitUnits, GLYPH, keyCap, pancodeTheme } from "../theme/index.js";
+import { GLYPH } from "../theme/index.js";
 import type { HubActionPort } from "./hub-actions.js";
+import { createHubModalFlows } from "./hub-modals.js";
 import {
 	buildHubRows,
 	type HubMode,
@@ -50,7 +42,7 @@ import {
 	hubUseInvocation,
 	selectForCategory,
 } from "./hub-model.js";
-import { hubOutcomeHeadline, hubRefreshSummary, openHubImportOverlay, openHubReviewOverlay } from "./hub-review.js";
+import type { openHubImportOverlay, openHubReviewOverlay } from "./hub-review.js";
 import { HUB_TABS, isHubTab } from "./hub-tabs.js";
 import { refWords } from "./hub-words.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
@@ -112,24 +104,6 @@ export interface HubOverlayDeps {
 	scheduleInitial?: (run: () => void) => void;
 }
 
-/** The typed reference a management key sends to the lifecycle, or why it cannot. */
-function requestRefFor(subject: HubRowSubject): { ref: string; reason?: string } {
-	if (subject.kind === "package" || subject.kind === "hint") return { ref: subject.record.ref };
-	if (subject.kind === "copy") return { ref: subject.copy.ref };
-	if (subject.kind === "member") return { ref: subject.owner.ref };
-	if (subject.kind === "component")
-		return subject.resource.owner
-			? { ref: subject.resource.owner.ref }
-			: {
-					ref: "",
-					reason:
-						subject.resource.source.class === "core"
-							? `${subject.resource.name} is a core component and has no pack to manage.`
-							: `${subject.resource.name} was found directly in a resource root, so there is no pack to manage.`,
-				};
-	return { ref: "", reason: "This row is a notice, not a pack." };
-}
-
 /**
  * Whether the copy `e` would act on is enabled, or undefined when the row has
  * no copy to act on. A browse row carries its copies' states, not their flags,
@@ -156,7 +130,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	const cwd = deps.cwd ?? process.cwd();
 	const read = deps.readInventory ?? readHubInventory;
 	const inspect = deps.inspectCopy ?? inspectHubCopy;
-	const openReview = deps.openReview ?? openHubReviewOverlay;
 	const columns = deps.columns ?? (() => (typeof process.stdout.columns === "number" ? process.stdout.columns : 100));
 
 	const view: HubView = {
@@ -166,17 +139,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	};
 
 	let closed = false;
-	let busy = false;
-	/**
-	 * The review on screen and how to abandon it.
-	 *
-	 * A browser that closes while a plan is open would otherwise leave a staged
-	 * source on disk and a modal with nothing routing keys to it. Holding the
-	 * child here is what lets `hide()` release the one and close the other.
-	 */
-	let child: { hide: () => void; release: () => void } | null = null;
-	/** The row whose install was refused for missing requirements; a second `i` includes them. */
-	let pendingWithRequirements: string | null = null;
 
 	/**
 	 * One inventory read per rebuild, shared by all five tabs.
@@ -298,174 +260,25 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		if (keepSelection) handle.selectById(keepSelection);
 	};
 
-	/**
-	 * Review one managed change and, only if the operator accepts it, apply it.
-	 *
-	 * Nothing here writes. The plan is built, the browser steps aside so the
-	 * review owns the screen, and the two exits are exact: cancel releases the
-	 * staged source and writes nothing, and an applied plan comes back with the
-	 * outcome the list is then redrawn against.
-	 */
-	const manage = (operation: HubOperation, item: ListOverlayItem | undefined): void => {
-		if (busy) return;
-		const subject = selected(item);
-		if (!subject) {
-			deps.notice("warn", "Select a row first; b, s, o and R work without one.");
-			return;
-		}
-		const actions = hubRowActions(subject, view);
-		const allowed: Record<HubOperation, boolean> = {
-			install: actions.install,
-			update: actions.update,
-			enable: actions.enable,
-			disable: actions.enable,
-			remove: actions.remove,
-		};
-		const { ref, reason } = requestRefFor(subject);
-		if (!ref || !allowed[operation]) {
-			const name = stripTerminalSequences(item?.label ?? "This row").replace(/\s*\[[^\]]*\]$/u, "") || "This row";
-			const installed = actions.update || actions.remove || actions.enable;
-			const fallback =
-				operation === "install"
-					? installed
-						? `${name} is already installed in ${view.scope} scope; u reviews an update and x a removal.`
-						: `${name} cannot be installed from this row.`
-					: installed
-						? `${name} has nothing to ${operation} in ${view.scope} scope.`
-						: `${name} is not installed in ${view.scope} scope, so there is nothing to ${operation}.`;
-			deps.notice("warn", reason ?? actions.reasons[0] ?? fallback);
-			return;
-		}
-		const withRequirements = operation === "install" && pendingWithRequirements === ref;
-		let plan: HubActionPlan;
-		try {
-			plan = deps.lifecycle.plan({
-				operation,
-				ref,
-				scope: view.scope,
-				cwd,
-				...(withRequirements ? { withRequirements: true } : {}),
-			});
-		} catch (error) {
-			deps.notice("error", `${refWords(ref)}: ${error instanceof Error ? error.message : String(error)}`);
-			return;
-		}
-		const missing = plan.steps.flatMap((step) => step.dependencies.missing);
-		if (operation === "install" && !plan.applicable && missing.length > 0 && !withRequirements) {
-			deps.lifecycle.release(plan);
-			pendingWithRequirements = ref;
-			deps.notice(
-				"info",
-				`The ${refWords(ref)} needs the ${missing.map(refWords).join(", the ")}, which ${missing.length === 1 ? "is" : "are"} not installed. Press i again to review installing ${missing.length === 1 ? "both" : "them all"}; nothing is written until you confirm.`,
-			);
-			return;
-		}
-		pendingWithRequirements = null;
-		busy = true;
-		const selectionId = item?.id;
-		const restore = (): void => {
-			busy = false;
-			if (closed) return;
-			handle.setHidden(false);
-			handle.focus();
-		};
-		handle.setHidden(true);
-		child = { hide: () => review.hide(), release: () => deps.lifecycle.release(plan) };
-		const review = openReview(tui, {
-			plan,
-			columns: columns(),
-			commit: (accepted) => deps.lifecycle.apply(accepted),
-			retryRefresh: () => deps.lifecycle.retryRefresh(cwd),
-			onCancel: () => {
-				child = null;
-				deps.lifecycle.release(plan);
-				restore();
-				deps.notice("info", `${refWords(ref)}: canceled; nothing was written.`);
-				review.hide();
-			},
-			onDone: (result) => {
-				child = null;
-				restore();
-				const level: NoticeLevel = result.failed > 0 ? "error" : result.committed > 0 ? "success" : "info";
-				const next = result.committed > 0 ? hubRefreshSummary(result.refresh) : "";
-				const said = result.outcomes.length > 0 ? hubOutcomeHeadline(result) : `${refWords(ref)}: nothing changed`;
-				deps.notice(level, `${said}.${next ? ` ${next}` : ""}`);
-				// A partial batch still redraws: the writes that landed are real.
-				if (result.committed > 0) redraw(selectionId);
-				review.hide();
-			},
-		});
-	};
-
-	/**
-	 * Review the exact source `/hub import` named.
-	 *
-	 * The source the operator typed is the source that gets planned. Local-agent
-	 * discovery is a different way in, reached with `o`, and it never stands in
-	 * for a path or URL that was given explicitly.
-	 */
-	const importSource = (source: string): boolean => {
-		if (busy) return true;
-		let plan: HubImportPlan;
-		try {
-			plan = (deps.planImport ?? planHubImport)(source, { cwd, scope: view.scope });
-		} catch (error) {
-			deps.notice("error", `import ${source}: ${error instanceof Error ? error.message : String(error)}`);
-			return false;
-		}
-		busy = true;
-		const restore = (): void => {
-			busy = false;
-			if (closed) return;
-			handle.setHidden(false);
-			handle.focus();
-		};
-		handle.setHidden(true);
-		child = { hide: () => review.hide(), release: () => releaseHubImport(plan) };
-		const review = (deps.openImportReview ?? openHubImportOverlay)(tui, {
-			plan,
-			columns: columns(),
-			commit: (accepted) => (deps.applyImport ?? applyHubImport)(accepted, true),
-			outcome: (accepted, result) => {
-				const outcome = hubImportOutcome(accepted, result);
-				const committed = outcome.status === "committed";
-				return {
-					planId: accepted.reviewFingerprint,
-					dryRun: false,
-					outcomes: [outcome],
-					committed: committed ? 1 : 0,
-					failed: outcome.status === "failed" ? 1 : 0,
-					unattempted: outcome.status === "unattempted" ? 1 : 0,
-					refresh: committed
-						? deps.lifecycle.retryRefresh(cwd, hubRefreshTouch([outcome]))
-						: { status: "not-applicable", reason: "nothing was imported" },
-				};
-			},
-			retryRefresh: () => deps.lifecycle.retryRefresh(cwd),
-			onCancel: () => {
-				child = null;
-				// The staged copy of the vendor tree is released here. Cancel means the
-				// reviewed bytes leave no trace, not merely that nothing was installed.
-				releaseHubImport(plan);
-				restore();
-				deps.notice("info", `Import of ${plan.id ?? source} canceled; nothing was written.`);
-				review.hide();
-			},
-			onDone: (result) => {
-				// Apply released the staged source itself, whether it installed or refused.
-				child = null;
-				restore();
-				const next = result.committed > 0 ? hubRefreshSummary(result.refresh) : "";
-				deps.notice(
-					result.failed > 0 ? "error" : "success",
-					`${result.outcomes.length > 0 ? hubOutcomeHeadline(result) : `Could not import ${source}`}.${next ? ` ${next}` : ""}`,
-				);
-				if (result.committed > 0) redraw();
-				review.hide();
-			},
-		});
-		return true;
-	};
+	const modals = createHubModalFlows({
+		tui,
+		cwd,
+		view,
+		lifecycle: deps.lifecycle,
+		notice: deps.notice,
+		columns,
+		...(deps.openReview ? { openReview: deps.openReview } : {}),
+		...(deps.openImportReview ? { openImportReview: deps.openImportReview } : {}),
+		...(deps.openList ? { openList: deps.openList } : {}),
+		...(deps.planImport ? { planImport: deps.planImport } : {}),
+		...(deps.applyImport ? { applyImport: deps.applyImport } : {}),
+		isClosed: () => closed,
+		getHandle: () => handle,
+		getRowSet: () => rowSet,
+		selected,
+		redraw,
+	});
+	const { manage, importSource, openNotices } = modals;
 
 	/** Fill the composer, or open the surface a playbook's use actually leads to. */
 	const use = (item: ListOverlayItem | undefined): void => {
@@ -521,49 +334,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		handle.refreshTabs();
 	};
 
-	/** A child keeps the resource browser's cursor, search draft and focus intact. */
-	const openNotices = (): void => {
-		if (busy) return;
-		busy = true;
-		const items = rowSet.items.filter((item) => rowSet.subjects.get(item.id)?.kind === "notice");
-		const close = (): void => {
-			child = null;
-			busy = false;
-			notices.hide();
-			if (closed) return;
-			handle.setHidden(false);
-			handle.focus();
-		};
-		handle.setHidden(true);
-		const notices = (deps.openList ?? openListOverlay)(tui, {
-			markerId: "hub",
-			title: "Hub notices",
-			items,
-			filterable: true,
-			explicitSearch: true,
-			fullScreen: true,
-			layout: "split",
-			status: (width) =>
-				fitUnits(
-					pancodeTheme(),
-					"",
-					[
-						`${keyCap(pancodeTheme(), "n")} ${pancodeTheme().fg("annotation", "back to resources")}`,
-						pancodeTheme().fg("fieldValue", `${items.length} ${items.length === 1 ? "notice" : "notices"}`),
-					],
-					width,
-				),
-			emptyMessage:
-				"No notices in this view. From browse focus, n returns to resources. Esc clears a filter or leaves search focus before returning to the parent browser.",
-			globalHints: [{ key: "n", verb: "resources", critical: true }],
-			globalActions: { n: close },
-			onClose: close,
-			closeVerb: { verb: "back to resources", short: "back" },
-		});
-		child = { hide: () => notices.hide(), release: () => {} };
-		notices.toggleDetail();
-	};
-
 	const status = (width: number): string =>
 		hubStatusLine(
 			view,
@@ -616,7 +386,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		onTabChange: (tabId) => {
 			if (isHubTab(tabId)) view.category = tabId;
 			view.member = undefined;
-			pendingWithRequirements = null;
+			modals.clearPendingRequirements();
 			inspectionCache = null;
 		},
 		filterable: true,
@@ -745,12 +515,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			unsubscribeTier();
 			// A pending review dies with the browser that opened it, and its staged
 			// source is released rather than left behind in the temp tree.
-			const pending = child;
-			child = null;
-			if (pending) {
-				pending.release();
-				pending.hide();
-			}
+			modals.releaseChild();
 			handle.hide();
 		},
 	};

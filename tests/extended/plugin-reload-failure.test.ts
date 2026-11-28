@@ -12,9 +12,9 @@ import type { PluginsReloadedPayload } from "../../src/core/telemetry/live-event
 import { createAgentsBundle } from "../../src/domains/agents/extension.js";
 import type { ConfigContract } from "../../src/domains/config/index.js";
 import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { clearPluginSnapshots, disablePlugin, installPlugin, removePlugin } from "../../src/domains/plugins/index.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { reloadPluginResourcesAndNotify } from "../../src/entry/plugin-reload.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 

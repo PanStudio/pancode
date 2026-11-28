@@ -15,12 +15,12 @@ import {
 	turnScopeGuidance,
 	workerTurnConstraints,
 } from "../../src/core/turn-constraints.js";
+import type { HubContract } from "../../src/domains/hub/contract.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { expandSubmitText } from "../../src/domains/hub/submit-expansion.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareEffect, MiddlewareHookRegistration } from "../../src/domains/middleware/index.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
-import type { ResourcesContract } from "../../src/domains/resources/contract.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
-import { expandSubmitText } from "../../src/domains/resources/submit-expansion.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createRegistry } from "../../src/tools/registry.js";
@@ -114,7 +114,7 @@ describe("template turnPolicy step", () => {
 		const resources = {
 			parsePendingSkillRequests: (text: string) => ({ text, pendingSkillRequests: [] }),
 			expandPromptTemplate: (text: string) => expandPromptTemplateInput(text, loaded),
-		} as unknown as ResourcesContract;
+		} as unknown as HubContract;
 		const expansion = await expandSubmitText("/advance now", resources, env.dir);
 		const constraints = snapshotTurnConstraints(expansion.constraints);
 		deepStrictEqual(constraints?.turnPolicy, { mode: "step", stepTool: STEP, template: "advance" });

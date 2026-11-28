@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../src/domains/mux/peer-inbox.js";
+import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../src/domains/panes/peer-inbox.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";

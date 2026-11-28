@@ -8,11 +8,11 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { parseTomlDocument } from "../../src/core/toml.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
-import { socketTransportPath } from "../../src/domains/mux/socket-client.js";
-import { workspaceSessionFor } from "../../src/domains/mux/workspace/exit-marker.js";
-import { isPancodeHostSocket } from "../../src/domains/mux/workspace/platform.js";
-import { createWin32HostPlatform, win32PaneLaunch } from "../../src/domains/mux/workspace/platform-win32.js";
-import { renderYaziKeymap } from "../../src/domains/mux/yazi/profile.js";
+import { socketTransportPath } from "../../src/domains/panes/socket-client.js";
+import { workspaceSessionFor } from "../../src/domains/panes/workspace/exit-marker.js";
+import { isPancodeHostSocket } from "../../src/domains/panes/workspace/platform.js";
+import { createWin32HostPlatform, win32PaneLaunch } from "../../src/domains/panes/workspace/platform-win32.js";
+import { renderYaziKeymap } from "../../src/domains/panes/yazi/profile.js";
 
 /**
  * The Windows pane host: herdr's own named session, whose named pipe is named

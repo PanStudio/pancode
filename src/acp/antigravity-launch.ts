@@ -5,6 +5,7 @@ import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import path from "node:path";
 import type { DelegationAgentConfig } from "../core/defaults.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { processAlive, processBirthToken, processIdentityAlive } from "../core/process-identity.js";
 import { GENERATED_TOOL_ENV_KEYS } from "../core/tool-env-controls.js";
 
@@ -88,7 +89,7 @@ function ownedRoot(parent: string): string {
 	const uid = process.getuid?.();
 	// Per user, so another account's root in a shared temp dir never blocks a launch.
 	const root = path.join(parent, uid === undefined ? ROOT_NAME : `${ROOT_NAME}-${uid}`);
-	mkdirSync(root, { recursive: true, mode: 0o700 });
+	makeDirectorySync(root, 0o700);
 	const stat = lstatSync(root);
 	if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid))
 		throw new Error(`Antigravity temp root ${root} is not a directory owned by this user`);

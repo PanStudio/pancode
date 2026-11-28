@@ -18,7 +18,7 @@ import {
 	installCopilotSdk,
 	resolveCopilotSdkEntry,
 } from "../domains/install/copilot-sdk-install.js";
-import { describeYaziProfile, inspectCurrentYaziProfile, resetYaziProfile } from "../domains/mux/index.js";
+import { describeYaziProfile, inspectCurrentYaziProfile, resetYaziProfile } from "../domains/panes/index.js";
 import {
 	describeFloorRejection,
 	describeResolution,

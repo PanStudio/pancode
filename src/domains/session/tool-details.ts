@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isSessionJsonlHeader, sessionCurrentPath } from "../../engine/session.js";
 
 /**
  * The per-session store behind a compact tool result (WTF-P 0.8.3 C3). A tool whose output is large returns a short
- * summary to the model and parks the full detail here; the model fetches it with `ledger(action="detail", ref=...)`.
+ * summary to the model and parks the full detail here; the model fetches it through the gateway `detail` capability.
  * Details live in the session's own store directory, so they outlive compaction and resume and go when the session
  * is removed. A ref is content-addressed, so storing the same detail twice yields the same ref.
  */
@@ -30,7 +31,7 @@ function detailsDirectory(sessionId: string): string {
 export function storeToolDetail(sessionId: string, detail: string): string {
 	const ref = `xd_${sha256Hex(detail).slice(0, 16)}`;
 	const directory = detailsDirectory(sessionId);
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
+	makeDirectorySync(directory, 0o700);
 	safeResourceWrite(join(directory, `${ref}.txt`), detail, { mode: 0o600 });
 	return ref;
 }

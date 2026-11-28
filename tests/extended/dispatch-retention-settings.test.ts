@@ -20,14 +20,14 @@ import { createDispatchDomainModule } from "../../src/domains/dispatch/module.js
 import type { RunRegistry } from "../../src/domains/dispatch/state.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
+import { HubDomainModule } from "../../src/domains/hub/module.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { InteropDomainModule } from "../../src/domains/interop/module.js";
 import { createMiddlewareDomain } from "../../src/domains/middleware/module.js";
 import { PluginsDomainModule } from "../../src/domains/plugins/module.js";
 import { createPromptsDomainModule } from "../../src/domains/prompts/module.js";
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
-import { ResourcesDomainModule } from "../../src/domains/resources/module.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { SafetyDomainModule } from "../../src/domains/safety/module.js";
 import { SchedulingDomainModule } from "../../src/domains/scheduling/module.js";
 import { SessionDomainModule } from "../../src/domains/session/module.js";
@@ -86,7 +86,7 @@ test("an open dispatch ledger follows config updates and effective session overr
 		ExtensionsDomainModule,
 		PluginsDomainModule,
 		InteropDomainModule,
-		ResourcesDomainModule,
+		HubDomainModule,
 		createContextDomainModule({ memoryCount: () => 0, noContextFiles: true }),
 		ProvidersDomainModule,
 		SafetyDomainModule,

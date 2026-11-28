@@ -7,9 +7,16 @@
  * honoured only from an admitted identity.
  */
 
-import { parseControlFrame, type WorkerAdmitFrame } from "../../../lib/worker-wire/protocol.js";
+import {
+	LEDGER_PROPOSAL_BODY_MAX_BYTES,
+	LEDGER_PROPOSALS_PER_ATTEMPT,
+	type LedgerRefusal,
+	parseControlFrame,
+	type WorkerAdmitFrame,
+} from "../../../lib/worker-wire/protocol.js";
 import { verifyWorkerAttestation } from "../worker-protocol.js";
 import type { AttestationGate } from "./attestation.js";
+import type { LedgerPager } from "./ledger-pager.js";
 import type { WorkerChannelScope } from "./scope.js";
 import type { StdinLane } from "./stdin-lane.js";
 
@@ -21,9 +28,45 @@ export function createControlLane(
 	scope: WorkerChannelScope,
 	gate: AttestationGate,
 	send: StdinLane["send"],
+	ledger: LedgerPager | null,
 ): ControlLane {
 	const { opts, approved, appendStderr, stampHeartbeat, forceOwnedKill } = scope;
 	const { failAttestation, clearAnnounceDeadline, releaseHeldFrames } = gate;
+	let proposals = 0;
+
+	/** Answer one proposal: the budget and the body bound are enforced here, the rest by the append. */
+	function propose(
+		pager: LedgerPager,
+		frame: Extract<ReturnType<typeof parseControlFrame>, { ok: true }>["value"],
+	): void {
+		if (frame.kind !== "ledger_propose") return;
+		const { p, body, flow } = frame;
+		const answer = (outcome: { id: string } | { refusal: LedgerRefusal }): void => {
+			pager.ack("id" in outcome ? { p, id: outcome.id } : { p, refusal: outcome.refusal });
+		};
+		proposals += 1;
+		if (proposals > LEDGER_PROPOSALS_PER_ATTEMPT) {
+			answer({ refusal: "post-budget" });
+			return;
+		}
+		if (Buffer.byteLength(JSON.stringify(body), "utf8") > LEDGER_PROPOSAL_BODY_MAX_BYTES) {
+			answer({ refusal: "too-large" });
+			return;
+		}
+		const append = opts?.onLedgerPropose;
+		if (append === undefined) {
+			answer({ refusal: "ledger-closed" });
+			return;
+		}
+		let pending: ReturnType<typeof append>;
+		try {
+			pending = append(body, flow);
+		} catch {
+			answer({ refusal: "append-failed" });
+			return;
+		}
+		pending.then(answer, () => answer({ refusal: "append-failed" }));
+	}
 
 	function handleControlLine(line: string): void {
 		const frame = parseControlFrame(line);
@@ -52,16 +95,18 @@ export function createControlLane(
 				return;
 			}
 			releaseHeldFrames();
+			ledger?.pump();
 			return;
 		}
-		if (frame.value.kind === "ledger_post") {
-			if (!scope.announceAccepted) {
-				// Attribution requires an admitted identity, so a post that arrives
-				// before the announce is accepted is dropped rather than queued.
-				appendStderr("[worker] dropped a ledger post that arrived before attestation was accepted\n");
+		if (frame.value.kind === "ledger_propose" || frame.value.kind === "ledger_cursor") {
+			if (!scope.announceAccepted || ledger === null) {
+				// Attribution requires an admitted identity and an answer needs a view, so
+				// such a frame is dropped rather than queued.
+				appendStderr(`[worker] dropped a ${frame.value.kind} frame with no admitted ledger channel\n`);
 				return;
 			}
-			opts?.onLedgerPost?.(frame.value.body, frame.value.flowRestrictions);
+			if (frame.value.kind === "ledger_cursor") ledger.confirm(frame.value.cursor);
+			else propose(ledger, frame.value);
 			return;
 		}
 		if (frame.value.kind === "model_loaded") {

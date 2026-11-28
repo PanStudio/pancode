@@ -58,7 +58,7 @@ export const Routing = Type.Object(
 					capabilities: text,
 					context: Type.Union([Type.Number(), Type.Null()]),
 					maxOutputTokens: Type.Union([Type.Number(), Type.Null()]),
-					state: text,
+					state: nullable,
 				},
 				closed,
 			),

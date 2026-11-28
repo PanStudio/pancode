@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
+import { validateHubPack } from "../hub/hub-validation.js";
+import { loadPromptTemplates } from "../hub/prompts/loader.js";
+import { bareSkillIdentity, bareSkillManifest } from "../hub/skills/bare-skill.js";
+import { normalizedSkillHash } from "../hub/skills/content-hash.js";
+import { loadSkills } from "../hub/skills/loader.js";
 import { mcpOriginOf } from "../mcp/index.js";
 import {
 	installHubPack,
@@ -15,11 +21,6 @@ import {
 	readPluginManifest,
 } from "../plugins/index.js";
 import type { ForeignPackFormat, PluginOrigin } from "../plugins/types.js";
-import { validateHubPack } from "../resources/hub-validation.js";
-import { loadPromptTemplates } from "../resources/prompts/loader.js";
-import { bareSkillIdentity, bareSkillManifest } from "../resources/skills/bare-skill.js";
-import { normalizedSkillHash } from "../resources/skills/content-hash.js";
-import { loadSkills } from "../resources/skills/loader.js";
 import { detectForeignPlugin, type ForeignResourceOutcome, projectForeignPlugin } from "./foreign.js";
 import {
 	applyHookAdoption,
@@ -845,7 +846,7 @@ export function applyInteropAdoption(
 			staging = mkdtempSync(path.join(tmpdir(), "pancode-interop-adopt-"));
 			for (const [file, text] of Object.entries(entry.files)) {
 				const target = path.join(staging, file);
-				mkdirSync(path.dirname(target), { recursive: true });
+				makeDirectorySync(path.dirname(target));
 				writeFileSync(target, text, { mode: 0o644 });
 			}
 			const candidate = readPluginManifest(staging);

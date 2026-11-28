@@ -51,6 +51,8 @@ export type PlaybookOnFailure = "stop" | "continue";
  */
 const PLAYBOOK_WRITE_BOUNDARY_VERSION = 4;
 const PLAYBOOK_DYNAMIC_STEP_VERSION = 5;
+/** The first version an agent step may declare `expect: red`: the versions whose loops judge the green. */
+const PLAYBOOK_EXPECT_RED_VERSION = 3;
 
 /**
  * Upper bound on any declared loop. A loop is bounded in the playbook, and the
@@ -79,8 +81,13 @@ export interface PlaybookAgentStep {
 	scope: PlaybookStepScope;
 	dependencies: ReadonlyArray<string>;
 	writes?: ReadonlyArray<string>;
-	target?: string;
+	connection?: string;
 	profile?: string;
+	/**
+	 * A test-first step: it writes a test that must fail, and hands it to a step that depends on it. The grade
+	 * passes the failure the host observed on its final tree, and the step fails if the host observed none.
+	 */
+	expect?: "red";
 }
 
 export interface PlaybookGateStep {
@@ -91,7 +98,7 @@ export interface PlaybookGateStep {
 	run: string;
 	scope: "workspace";
 	dependencies: ReadonlyArray<string>;
-	target?: string;
+	connection?: string;
 	profile?: string;
 }
 
@@ -105,7 +112,7 @@ export interface PlaybookPlanStep {
 	scope: PlaybookStepScope;
 	dependencies: ReadonlyArray<string>;
 	writes?: ReadonlyArray<string>;
-	target?: string;
+	connection?: string;
 	profile?: string;
 }
 
@@ -145,7 +152,7 @@ export type PlaybookLoopCheck =
 			agent: string;
 			scope: PlaybookStepScope;
 			writes?: ReadonlyArray<string>;
-			target?: string;
+			connection?: string;
 			profile?: string;
 			/** What this check judges beyond the request; it never sees the playbook body. */
 			instructions?: string;
@@ -161,7 +168,7 @@ export interface PlaybookLoopRepair {
 	agent: string;
 	scope: PlaybookStepScope;
 	writes?: ReadonlyArray<string>;
-	target?: string;
+	connection?: string;
 	profile?: string;
 }
 
@@ -257,7 +264,7 @@ function writesSchema(version: PlaybookVersion) {
 
 function routeSchema(version: PlaybookVersion) {
 	return version >= PLAYBOOK_DYNAMIC_STEP_VERSION
-		? { target: Type.Optional(Type.String({ minLength: 1 })), profile: Type.Optional(Type.String({ minLength: 1 })) }
+		? { connection: Type.Optional(Type.String({ minLength: 1 })), profile: Type.Optional(Type.String({ minLength: 1 })) }
 		: {};
 }
 
@@ -271,6 +278,7 @@ function agentStepSchema(version: PlaybookVersion) {
 			dependencies: Type.Array(Type.String({ minLength: 1 })),
 			...writesSchema(version),
 			...routeSchema(version),
+			...(version >= PLAYBOOK_EXPECT_RED_VERSION ? { expect: Type.Optional(Type.Literal("red")) } : {}),
 		},
 		{ additionalProperties: false },
 	);
@@ -451,7 +459,7 @@ type RawStep = {
 		gate?: string;
 		scope: PlaybookStepScope;
 		writes?: string[];
-		target?: string;
+		connection?: string;
 		profile?: string;
 		instructions?: string;
 	};
@@ -460,14 +468,15 @@ type RawStep = {
 		agent: string;
 		scope: PlaybookStepScope;
 		writes?: string[];
-		target?: string;
+		connection?: string;
 		profile?: string;
 	};
-	target?: string;
+	connection?: string;
 	profile?: string;
 	path?: string;
 	run?: string;
 	roster?: string[];
+	expect?: "red";
 	maxTasks?: number;
 	proposals?: boolean;
 } & Pick<PlaybookAgentStep, "scope"> & { dependencies: string[] };
@@ -478,8 +487,8 @@ function normalizedWrites(writes: string[] | undefined): { writes?: ReadonlyArra
 }
 
 function normalizeStep(step: RawStep): PlaybookStep {
-	const route = (value: { target?: string; profile?: string }): { target?: string; profile?: string } => ({
-		...(value.target !== undefined ? { target: value.target } : {}),
+	const route = (value: { connection?: string; profile?: string }): { connection?: string; profile?: string } => ({
+		...(value.connection !== undefined ? { connection: value.connection } : {}),
 		...(value.profile !== undefined ? { profile: value.profile } : {}),
 	});
 	if (step.kind === "gate") {
@@ -564,6 +573,7 @@ function normalizeStep(step: RawStep): PlaybookStep {
 		dependencies: [...step.dependencies],
 		...normalizedWrites(step.writes),
 		...route(step),
+		...(step.expect === "red" ? { expect: "red" as const } : {}),
 	};
 }
 
@@ -589,6 +599,23 @@ function occupiedIds(playbook: Pick<Playbook, "steps">): Map<string, string> {
 		}
 	}
 	return owners;
+}
+
+/**
+ * An expect-red step writes a test and hands it on, so it must be able to write and a later step must depend on
+ * it: a red test is never where a chain ends.
+ */
+function checkExpectRed(playbook: Pick<Playbook, "steps" | "path">, step: PlaybookAgentStep): void {
+	if (step.scope === "readonly") {
+		throw new Error(
+			`playbook ${playbook.path}: step '${step.id}' expects red, so it must write the test; scope readonly cannot`,
+		);
+	}
+	if (!playbook.steps.some((other) => other.dependencies.includes(step.id))) {
+		throw new Error(
+			`playbook ${playbook.path}: step '${step.id}' expects red, so a later step must depend on it and turn its test green`,
+		);
+	}
 }
 
 /**
@@ -626,6 +653,7 @@ export function validatePlaybookGraph(playbook: Pick<Playbook, "steps" | "path">
 				throw new Error(`playbook ${playbook.path}: loop '${step.id}' names unknown gate '${gateId}'`);
 			}
 		}
+		if (step.kind === "agent" && step.expect === "red") checkExpectRed(playbook, step);
 		for (const dependency of step.dependencies) {
 			if (dependency === step.id) throw new Error(`playbook ${playbook.path}: step '${step.id}' depends on itself`);
 			if (!declared.has(dependency)) {
@@ -888,8 +916,8 @@ function validateWorktreeScope(playbook: Pick<Playbook, "steps" | "path">): void
 
 function validateV5Declarations(playbook: Playbook): void {
 	if (playbook.version < PLAYBOOK_DYNAMIC_STEP_VERSION) return;
-	const route = (id: string, value: { target?: string; profile?: string }): void => {
-		if (value.target !== undefined && value.profile !== undefined) {
+	const route = (id: string, value: { connection?: string; profile?: string }): void => {
+		if (value.connection !== undefined && value.profile !== undefined) {
 			throw new Error(`playbook ${playbook.path}: step '${id}' may declare connection or profile, never both`);
 		}
 	};
@@ -948,7 +976,7 @@ function assertNoGateWrites(frontmatter: Record<string, unknown>, sourcePath: st
 }
 
 function assertNoV5FieldsBefore(frontmatter: Record<string, unknown>, sourcePath: string, version: number): void {
-	const forbidden = ["target", "profile"] as const;
+	const forbidden = ["connection", "profile"] as const;
 	if ("writers" in frontmatter) {
 		throw new Error(
 			`playbook ${sourcePath}: 'writers' requires playbook version ${PLAYBOOK_DYNAMIC_STEP_VERSION}; this playbook declares version ${version}`,

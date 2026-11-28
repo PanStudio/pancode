@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 // An imported Claude skill speaks Claude's tool names: `Bash(git status:*)`

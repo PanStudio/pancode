@@ -36,7 +36,7 @@ import {
 	removeExtension,
 	repairExtensionInstallRecords,
 } from "../../src/domains/extensions/state.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
 import {
 	createShareArchive,
 	importShareArchive,

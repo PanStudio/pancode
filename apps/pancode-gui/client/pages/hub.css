@@ -18,7 +18,7 @@
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
 	background: var(--surface);
-	padding: 6px var(--space-3);
+	padding: var(--space-2) var(--space-3);
 	font-size: var(--text-meta);
 }
 .hub-facets [aria-pressed="true"] {
@@ -93,7 +93,7 @@
 	border-radius: var(--radius-sm);
 	background: var(--surface);
 	color: var(--accent);
-	padding: 6px var(--space-3);
+	padding: var(--space-2) var(--space-3);
 	font-size: var(--text-meta);
 }
 .hub-copy__actions .primary {
@@ -235,7 +235,7 @@
 .hub-resource {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-	gap: var(--space-6);
+	gap: var(--space-5);
 	padding-block: var(--space-5);
 	border-bottom: 1px solid var(--line);
 }
@@ -284,7 +284,7 @@
 
 /* settings.css spaces the tab row only once Settings has loaded; the hub must not depend on that. */
 .hub-page .settings-tabs {
-	margin-block-end: var(--space-6);
+	margin-block-end: var(--space-5);
 }
 .hub-page > [role="tabpanel"] > h2 {
 	font-family: var(--font-editorial);

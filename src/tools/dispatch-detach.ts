@@ -74,6 +74,17 @@ export function watchGrantYield(dispatch: DispatchContract, runIds: () => Readon
 }
 
 /**
+ * Ledger seam: detached runs are concurrent peers too, so two or more get a board; a lone run gets none (null).
+ * Collection closes it, which can happen in a later process, so the batch record carries the id.
+ */
+async function openDetachedLedger(requests: ReadonlyArray<DispatchRequest>): Promise<string | null> {
+	if (requests.length < 2) return null;
+	const ledgerId = newGateGroupId("ledger");
+	await openAgentLedger(ledgerId);
+	return ledgerId;
+}
+
+/**
  * Fan out without waiting: admit and spawn every task, persist the durable
  * batch record, then hand the merged event stream to a background drain so
  * token metering, run tails (monitor peek), and bus progress keep flowing
@@ -90,13 +101,8 @@ export async function runDetached(
 	if (!detached) {
 		return { kind: "error", message: "dispatch: detach is not supported in this context" };
 	}
-	// Detached runs are concurrent peers too, so they get a board whenever there
-	// is more than one of them. Collection closes it, which can happen in a later
-	// process, so the batch record carries the id.
-	const ledgerId = requests.length >= 2 ? newGateGroupId("ledger") : null;
-	if (ledgerId !== null) await openAgentLedger(ledgerId);
-	const ledgered =
-		ledgerId === null ? requests : requests.map((request) => ({ ...request, ledger: { id: ledgerId, sequence: 0 } }));
+	const ledgerId = await openDetachedLedger(requests);
+	const ledgered = ledgerId === null ? requests : requests.map((request) => ({ ...request, ledger: { id: ledgerId } }));
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
 		handle,

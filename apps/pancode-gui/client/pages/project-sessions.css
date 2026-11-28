@@ -5,7 +5,7 @@
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	padding: var(--space-8) var(--space-6) var(--space-12);
+	padding: var(--space-6) var(--space-5) var(--space-7);
 }
 .taskpage__inner {
 	display: grid;
@@ -113,7 +113,7 @@
 .taskpage__empty {
 	display: grid;
 	justify-items: center;
-	padding: var(--space-10) var(--space-4);
+	padding: var(--space-7) var(--space-4);
 	text-align: center;
 }
 .taskpage__empty h2 {
@@ -233,7 +233,7 @@
 	display: grid;
 	flex: 1;
 	min-width: 0;
-	gap: 2px;
+	gap: var(--space-1);
 }
 .taskpage__text strong {
 	overflow: hidden;
@@ -259,7 +259,7 @@
 }
 .taskpage__note {
 	margin: 0;
-	padding: var(--space-6) 0;
+	padding: var(--space-5) 0;
 	text-align: center;
 	color: var(--ink-muted);
 	font-size: var(--text-meta);

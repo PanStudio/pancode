@@ -15,8 +15,9 @@
  * to remember to update.
  */
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative } from "node:path";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import type { WikiLinkInventory } from "./evidence.js";
 import { repairWikiLinks, validateWikiPageEvidence, wikiLinkInventory } from "./evidence.js";
 import type { WikiPageMetadata } from "./frontmatter.js";
@@ -59,7 +60,7 @@ function readText(filePath: string): string {
 }
 
 function writeText(filePath: string, text: string): void {
-	mkdirSync(dirname(filePath), { recursive: true });
+	makeDirectorySync(dirname(filePath));
 	writeFileSync(filePath, text, "utf8");
 }
 

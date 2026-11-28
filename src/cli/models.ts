@@ -18,7 +18,7 @@ import { printError } from "./argv.js";
 export interface ModelRow {
 	targetId: string;
 	runtimeId: string;
-	modelId: string;
+	modelId: string | null;
 	label?: string;
 	createdAt?: string;
 	source: string;
@@ -28,7 +28,7 @@ export interface ModelRow {
 	reasoning: boolean;
 	/** The thinking levels the route offers, from the resolution ACP advertises; absent when the route does not resolve. */
 	thinkingLevels?: string[];
-	state: string;
+	state: string | null;
 	/** Present when this target's list is not the provider's live answer: what it is instead, and why. */
 	note?: string;
 }
@@ -142,9 +142,9 @@ function collectRows(entries: ReadonlyArray<TargetStatus>, providers: ProvidersC
 			rows.push({
 				targetId: status.target.id,
 				runtimeId,
-				modelId: "(no models)",
+				modelId: null,
 				source: status.discoveredModelsSource ?? "none",
-				state: "-",
+				state: null,
 				...formatCapabilities(caps),
 			});
 			continue;
@@ -160,7 +160,7 @@ function collectRows(entries: ReadonlyArray<TargetStatus>, providers: ProvidersC
 				...(candidate.label ? { label: candidate.label } : {}),
 				...(candidate.createdAt ? { createdAt: candidate.createdAt } : {}),
 				source: candidate.source,
-				state: candidate.loadState ?? "-",
+				state: candidate.loadState ?? null,
 				...formatCapabilities(caps),
 				...(thinkingLevels ? { thinkingLevels } : {}),
 				...(note ? { note } : {}),
@@ -250,7 +250,7 @@ function truncateModelId(id: string): string {
 }
 
 function modelTableLines(rows: ReadonlyArray<ModelRow>): string[] {
-	const includeState = rows.some((row) => row.state && row.state !== "-");
+	const includeState = rows.some((row) => row.state !== null && row.state !== "");
 	const includeLabel = rows.some((row) => row.label && row.label !== row.modelId);
 	const headers = includeState
 		? [
@@ -267,10 +267,10 @@ function modelTableLines(rows: ReadonlyArray<ModelRow>): string[] {
 			]
 		: ["connection", "runtime", "model", ...(includeLabel ? ["label"] : []), "source", "caps", "ctx", "max", "thinking"];
 	const cells = rows.map((row) => {
-		const base = [row.targetId, row.runtimeId, truncateModelId(row.modelId)];
+		const base = [row.targetId, row.runtimeId, truncateModelId(row.modelId ?? "(no models)")];
 		if (includeLabel) base.push(row.label ?? "-");
 		base.push(row.source);
-		if (includeState) base.push(row.state || "-");
+		if (includeState) base.push(row.state ?? "-");
 		base.push(
 			row.caps,
 			compactTokenCount(row.contextWindow),
@@ -305,7 +305,7 @@ function matchesSearch(row: ModelRow, search: string | undefined): boolean {
 	return (
 		row.targetId.toLowerCase().includes(needle) ||
 		row.runtimeId.toLowerCase().includes(needle) ||
-		row.modelId.toLowerCase().includes(needle) ||
-		row.state.toLowerCase().includes(needle)
+		(row.modelId ?? "").toLowerCase().includes(needle) ||
+		(row.state ?? "").toLowerCase().includes(needle)
 	);
 }

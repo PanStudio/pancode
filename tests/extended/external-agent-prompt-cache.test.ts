@@ -12,6 +12,8 @@ import { ConfigDomainModule } from "../../src/domains/config/module.js";
 import { createContextDomainModule } from "../../src/domains/context/module.js";
 import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
+import { HubDomainModule } from "../../src/domains/hub/module.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { InteropDomainModule } from "../../src/domains/interop/module.js";
 import { createMiddlewareDomain } from "../../src/domains/middleware/module.js";
@@ -19,8 +21,6 @@ import { PluginsDomainModule } from "../../src/domains/plugins/module.js";
 import { createPromptsDomainModule } from "../../src/domains/prompts/module.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
-import { ResourcesDomainModule } from "../../src/domains/resources/module.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { SafetyDomainModule } from "../../src/domains/safety/module.js";
 import { SessionDomainModule } from "../../src/domains/session/module.js";
 import { TelemetryDomainModule } from "../../src/domains/telemetry/module.js";
@@ -53,7 +53,7 @@ describe("external-agent settings reach the session prompt cache", { concurrency
 			SafetyDomainModule,
 			ExtensionsDomainModule,
 			PluginsDomainModule,
-			ResourcesDomainModule,
+			HubDomainModule,
 			createAgentsDomainModule({ loadSkills }),
 			ProvidersDomainModule,
 			TelemetryDomainModule,

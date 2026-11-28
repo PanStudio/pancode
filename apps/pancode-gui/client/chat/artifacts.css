@@ -15,7 +15,7 @@
 }
 .artifacts__controls label {
 	display: grid;
-	gap: 6px;
+	gap: var(--space-2);
 	flex: 1;
 	min-width: 0;
 	color: var(--muted);
@@ -50,7 +50,7 @@
 	width: 100%;
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	padding: var(--space-3) var(--space-1);
 	text-align: left;
 	border: 0;
@@ -79,7 +79,7 @@
 	margin: 0;
 	max-height: 55vh;
 	overflow: auto;
-	padding: 14px;
+	padding: var(--space-4);
 	background: var(--code-paper);
 	color: var(--code-ink);
 	border: 1px solid var(--line);
@@ -102,7 +102,7 @@
 	overflow-wrap: anywhere;
 }
 .project-trust {
-	margin: 4px var(--chat-gutter) 8px;
+	margin: var(--space-1) var(--chat-gutter) var(--space-2);
 	max-height: 35vh;
 	overflow: auto;
 	padding: var(--space-3) var(--space-4);
@@ -117,7 +117,7 @@
 }
 .project-trust p {
 	color: var(--muted);
-	margin: 10px 0;
+	margin: var(--space-3) 0;
 }
 .project-trust ul {
 	display: grid;
@@ -190,7 +190,7 @@
 }
 .trust-review__packages li {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 	color: var(--muted);
 	font-size: var(--text-caption);
 }

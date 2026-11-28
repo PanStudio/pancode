@@ -15,7 +15,7 @@
    sits in that strip, so it never covers a line of the transcript. The region keeps its scroll
    offset as it shortens, so the text the reader is on does not move. */
 [data-follow-latest="away"] {
-	margin-bottom: var(--space-10);
+	margin-bottom: var(--space-7);
 }
 
 /* The anchor itself takes no height; the control is laid out against it, inside the strip above. */
@@ -30,13 +30,13 @@
    measure, rather than over the text in the middle of the column. */
 .jump-to-latest {
 	position: absolute;
-	bottom: calc((var(--space-10) - 28px) / 2);
+	bottom: calc((var(--space-7) - 28px) / 2);
 	right: var(--chat-gutter, var(--space-4));
 	box-sizing: border-box;
 	height: 28px;
 	display: inline-flex;
 	align-items: center;
-	gap: 7px;
+	gap: var(--space-2);
 	padding: 0 var(--space-3);
 	border: 1px solid var(--accent);
 	border-radius: var(--radius-sm);

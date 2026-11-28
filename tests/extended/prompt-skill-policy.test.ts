@@ -11,13 +11,13 @@ import {
 } from "../../src/core/skill-activation.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import type { TurnConstraints } from "../../src/core/turn-constraints.js";
+import { discoverMarketplaceSkills } from "../../src/domains/hub/index.js";
 import { capabilityCorpus, createCapabilityGate } from "../../src/domains/middleware/capability-gate.js";
 import {
 	createSkillsReminderRegistration,
 	skillsReminderMessage,
 } from "../../src/domains/middleware/skills-reminder.js";
 import { compile, compileWorker } from "../../src/domains/prompts/compiler.js";
-import { discoverMarketplaceSkills } from "../../src/domains/resources/index.js";
 import { createLocalStoreBackend } from "../../src/domains/store/backends/local.js";
 import { workspaceCapabilitySignals, workspaceStoreTags } from "../../src/domains/store/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";

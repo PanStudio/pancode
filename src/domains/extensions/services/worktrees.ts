@@ -23,6 +23,7 @@ import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import type { ExtensionGitResult, ExtensionWorkPlace, ExtensionWorktree } from "@pancode/sdk/extension";
 import { withoutRepositoryEnv } from "../../../core/internal-git.js";
 import { gitExecFile } from "../../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { taskWorktreeClaimParent } from "../../../core/task-worktree-claim.js";
 import { excludeProjectWorktreesFromStatus } from "../../../tools/task-worktree.js";
 import { hostCommitIdentity } from "../../../tools/worktree-commit.js";
@@ -352,7 +353,7 @@ export function createExtensionWorktreeService(deps: ExtensionWorktreeServiceDep
 			const sha = await commitOf(root, options.base ?? "HEAD");
 			const keep = options.keep === true;
 			await pruneOrphans();
-			mkdirSync(parent, { recursive: true });
+			makeDirectorySync(parent);
 			excludeProjectWorktreesFromStatus(root);
 			const id = `${keep ? "k" : "t"}-${randomBytes(8).toString("hex")}`;
 			const path = join(parent, id);

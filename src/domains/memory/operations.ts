@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { canonicalProjectRoot, checkoutHead, repositoryRoot } from "../../core/project-root.js";
 import { memoryRoot, sortMemoryRecords, updateMemoryRecord } from "./store.js";
@@ -50,7 +51,7 @@ function memoryRegressionsClearedPath(dataDir: string): string {
 
 function appendClearedRegressions(dataDir: string, entry: Omit<ClearedMemoryRegressions, "by">): void {
 	const path = memoryRegressionsClearedPath(dataDir);
-	mkdirSync(dirname(path), { recursive: true });
+	makeDirectorySync(dirname(path));
 	// One small line with O_APPEND, written after the approval landed, so it never names a clearing that did not happen.
 	appendFileSync(
 		path,

@@ -447,7 +447,13 @@ export async function runPackVerb(
 	if (!found) {
 		const absent = absentPackVerb(verb, workspace);
 		if (absent === null) return null;
-		process.stderr.write(`pancode ${verb}: ${absent}\n`);
+		const dashDash = argv.indexOf("--");
+		const wantsJson = (dashDash === -1 ? argv : argv.slice(0, dashDash)).includes("--json");
+		if (wantsJson)
+			process.stderr.write(
+				`${JSON.stringify({ error: { code: "pack-absent", pack: absent.pack, status: absent.status } })}\n`,
+			);
+		else process.stderr.write(`pancode ${verb}: ${absent.message}\n`);
 		return 2;
 	}
 	if (unhonoredBootFlagMessage) {
@@ -484,21 +490,39 @@ export async function runPackVerb(
 	}
 }
 
+interface AbsentPackVerb {
+	pack: string;
+	status: "not-installed" | "disabled" | "load-failed";
+	message: string;
+}
+
 /**
  * Why a verb a known extension declares does not run: its installed copy is disabled or does not load, or the bundled
- * The hub index lists it and it is not installed. Null when no extension PanCode knows declares the verb.
+ * hub index lists it and it is not installed. Null when no extension PanCode knows declares the verb.
  */
-function absentPackVerb(verb: string, workspace: string): string | null {
+function absentPackVerb(verb: string, workspace: string): AbsentPackVerb | null {
 	const installed = listInstalledExtensions(workspace, { all: true }).find((entry) =>
 		entry.runtimeV2?.cli?.some((declared) => declared.verb === verb),
 	);
 	if (installed !== undefined)
 		return installed.enabled
-			? `extension:${installed.id} is installed but does not load; pancode extensions list shows why`
-			: `extension:${installed.id} is disabled; pancode extensions enable ${installed.id} enables it`;
+			? {
+					pack: installed.id,
+					status: "load-failed",
+					message: `extension:${installed.id} is installed but does not load; pancode extensions list shows why`,
+				}
+			: {
+					pack: installed.id,
+					status: "disabled",
+					message: `extension:${installed.id} is disabled; pancode extensions enable ${installed.id} enables it`,
+				};
 	const row = bundledPluginCatalog([]).find((entry) => entry.kind === "extension" && entry.verbs?.includes(verb));
 	return row !== undefined
-		? `extension:${row.name} is not installed; pancode hub install extension:${row.name} installs it`
+		? {
+				pack: row.name,
+				status: "not-installed",
+				message: `extension:${row.name} is not installed; pancode hub install extension:${row.name} installs it`,
+			}
 		: null;
 }
 

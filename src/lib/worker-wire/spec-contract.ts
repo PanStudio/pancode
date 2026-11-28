@@ -53,6 +53,7 @@ import {
 	INTERNAL_HELPER_RESULT_KINDS,
 	WORKER_EXTENSION_HOOKS_MAX,
 	type WorkerExtensionHook,
+	type WorkerLedgerView,
 	workerEnvelopeDigest,
 	workerPermitDigest,
 } from "./protocol.js";
@@ -222,10 +223,10 @@ interface WorkerSpecFields {
 	role?: RunRole;
 	/**
 	 * The agent ledger this run coordinates on, present only when the dispatch
-	 * unit has more than one concurrent peer. `sequence` is the board watermark
-	 * at spawn, so a worker knows how far behind its mirror started.
+	 * unit has more than one concurrent peer, and the view the orchestrator
+	 * pages to it. Every page names this view; the worker drops one that does not.
 	 */
-	ledger?: { id: string; sequence: number };
+	ledger?: { id: string; view: WorkerLedgerView };
 	/** Orchestrator-resolved effective runtime/capability decision for receipts and debugging. */
 	runtimeResolution?: RuntimeTargetSnapshot;
 	/**
@@ -1543,9 +1544,7 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	if (spec.ledger !== undefined) {
 		const ledger = readRecord(spec.ledger, "WorkerSpec.ledger");
 		readString(ledger.id, "WorkerSpec.ledger.id");
-		if (typeof ledger.sequence !== "number" || !Number.isSafeInteger(ledger.sequence) || ledger.sequence < 0) {
-			throw new Error("WorkerSpec.ledger.sequence must be a non-negative safe integer");
-		}
+		if (ledger.view !== "all") throw new Error('WorkerSpec.ledger.view must be "all"');
 	}
 	if (spec.storeGrant !== undefined) {
 		const grant = readRecord(spec.storeGrant, "WorkerSpec.storeGrant");
