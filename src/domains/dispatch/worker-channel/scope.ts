@@ -38,4 +38,5 @@ export interface WorkerChannelScope {
 	attestation: WorkerAttestation | null;
 	attestationGraceTimer: ReturnType<typeof setTimeout> | null;
 	channelFailure: WorkerChannelFailure | null;
+	isAlive(): boolean;
 }
