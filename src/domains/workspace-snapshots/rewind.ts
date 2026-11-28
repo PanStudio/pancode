@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
+import path from "node:path";
+import { isStrictDescendant } from "../../core/path-containment.js";
+import { GITLINK_MODE, parseRawDiff, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
+import { pinnedBranchNames, type RefState, type RewindRef, readRefState, rewindRefs } from "./pins.js";
+import { objectsCall, plumbingConfig, type Repository } from "./staging.js";
+import type { RewindKept, RewindOutcome, RewindPlan, WorkspaceSnapshotRecord } from "./store.js";
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** True when anything, of any type, is at `rel` under `root`. */
+function occupied(root: string, rel: string): boolean {
+	try {
+		lstatSync(path.join(root, rel));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** A path Git reported, held to the work tree it came from. */
+function insideRoot(root: string, rel: string): string {
+	const abs = path.resolve(root, rel);
+	if (!isStrictDescendant(abs, root)) throw new SnapshotUnavailableError(`path ${rel} is outside the work tree`);
+	return abs;
+}
+
+/**
+ * What a rewind to `target` changes in a work tree whose current content is
+ * `current`. Both trees come from the same staging, so a path in neither is
+ * something staging leaves out: an ignored file, an oversized untracked file
+ * or a nested repository, and a rewind never touches those.
+ */
+export async function planRewind(
+	privateObjects: string,
+	repo: Repository,
+	target: WorkspaceSnapshotRecord,
+	current: string,
+	deadline: number,
+): Promise<Omit<RewindPlan, "refs">> {
+	const diff = parseRawDiff(
+		(
+			await runGit(
+				["diff-tree", "-r", "-z", "--no-renames", target.tree, current],
+				objectsCall(privateObjects, repo, { cwd: repo.root, deadline }),
+			)
+		).stdout,
+	);
+	let restore: string[] = [];
+	let remove: string[] = [];
+	const kept: RewindKept[] = [];
+	for (const entry of diff) {
+		if (entry.fromMode === GITLINK_MODE || entry.toMode === GITLINK_MODE) {
+			kept.push({ path: entry.path, why: "nested repository" });
+		} else if (entry.status === "A") {
+			remove.push(entry.path);
+		} else if (
+			entry.status === "D" &&
+			occupied(repo.root, entry.path) &&
+			!lstatSync(insideRoot(repo.root, entry.path)).isDirectory()
+		) {
+			kept.push({ path: entry.path, why: "an ignored or untracked file is in the way" });
+		} else {
+			restore.push(entry.path);
+		}
+	}
+	// The private index can still carry a file an earlier snapshot took before
+	// it was ignored. Git answers for the operator's view: tracked files are
+	// never reported, so only ignored untracked files are held back.
+	const candidates = [...remove, ...restore.filter((rel) => occupied(repo.root, rel))];
+	if (candidates.length > 0) {
+		const ignored = new Set(
+			splitNul(
+				(
+					await runGit(["check-ignore", "-z", "--stdin"], {
+						cwd: repo.root,
+						deadline,
+						input: `${candidates.join("\0")}\0`,
+						allowExit: [1],
+					})
+				).stdout,
+			),
+		);
+		const keepIgnored = (rel: string): boolean => {
+			if (!ignored.has(rel) || !occupied(repo.root, rel)) return true;
+			kept.push({ path: rel, why: "ignored by .gitignore" });
+			return false;
+		};
+		restore = restore.filter(keepIgnored);
+		remove = remove.filter(keepIgnored);
+	}
+	// Audit finding 2: inspect replacement directories before deleting their
+	// children, or planning can then refuse to restore the original file.
+	const removable = new Set(remove);
+	const outsideRemoval = (rel: string): string | null => {
+		try {
+			const stat = lstatSync(insideRoot(repo.root, rel));
+			if (!stat.isDirectory()) return removable.has(rel) ? null : rel;
+			for (const name of readdirSync(insideRoot(repo.root, rel))) {
+				const blocker = outsideRemoval(`${rel}/${name}`);
+				if (blocker !== null) return blocker;
+			}
+			return null;
+		} catch {
+			return rel;
+		}
+	};
+	const blocked = kept.map((entry) => entry.path);
+	for (const rel of restore) {
+		if (!occupied(repo.root, rel) || !lstatSync(insideRoot(repo.root, rel)).isDirectory()) continue;
+		const blocker = outsideRemoval(rel);
+		if (blocker === null) continue;
+		blocked.push(rel);
+		kept.push({ path: rel, why: `directory contains ${blocker} outside the rewind removal plan` });
+	}
+	return {
+		n: target.n,
+		restore: restore.filter((rel) => !blocked.includes(rel)),
+		remove: remove.filter((rel) => !blocked.some((parent) => rel.startsWith(`${parent}/`))),
+		kept,
+	};
+}
+
+/** The target's pins placed against the refs as they stand; unreadable refs leave each pin `unknown`. */
+export async function placePins(
+	repo: Repository,
+	target: WorkspaceSnapshotRecord,
+	deadline: number,
+): Promise<RewindRef[]> {
+	const pins = target.pins ?? [];
+	if (pins.length === 0) return [];
+	let now: RefState | null = null;
+	try {
+		now = await readRefState(repo.root, deadline, pinnedBranchNames(pins));
+	} catch {
+		// The preview still lists every pin and the command that recreates it.
+	}
+	return rewindRefs(pins, now);
+}
+
+/** Why `rel` cannot be written without destroying something the snapshot does not hold, or null. */
+function writeBlocker(root: string, rel: string): string | null {
+	let cursor = root;
+	for (const part of rel.split("/").slice(0, -1)) {
+		cursor = path.join(cursor, part);
+		let stat: ReturnType<typeof lstatSync>;
+		try {
+			stat = lstatSync(cursor);
+		} catch {
+			return null;
+		}
+		if (stat.isSymbolicLink()) return "a parent directory is a symbolic link";
+		if (!stat.isDirectory()) return "a file outside the snapshot is in the way";
+	}
+	try {
+		if (lstatSync(path.join(root, rel)).isDirectory()) {
+			const pruneEmpty = (abs: string): void => {
+				for (const name of readdirSync(abs)) {
+					const child = path.join(abs, name);
+					if (lstatSync(child).isDirectory()) pruneEmpty(child);
+				}
+				rmdirSync(abs);
+			};
+			try {
+				pruneEmpty(insideRoot(root, rel));
+			} catch {
+				return "a directory is in the way";
+			}
+		}
+	} catch {
+		// Nothing there: Git creates it.
+	}
+	return null;
+}
+
+function removeFile(root: string, rel: string): void {
+	const abs = insideRoot(root, rel);
+	let stat: ReturnType<typeof lstatSync>;
+	try {
+		stat = lstatSync(abs);
+	} catch {
+		return;
+	}
+	if (stat.isDirectory()) throw new Error("is a directory");
+	unlinkSync(abs);
+	let parent = path.dirname(abs);
+	while (parent !== root && parent.startsWith(`${root}${path.sep}`)) {
+		try {
+			rmdirSync(parent);
+		} catch {
+			// Not empty, or not ours to remove: stop pruning here.
+			break;
+		}
+		parent = path.dirname(parent);
+	}
+}
+
+export async function applyRewind(options: {
+	dir: string;
+	privateObjects: string;
+	repo: Repository;
+	target: WorkspaceSnapshotRecord;
+	pre: WorkspaceSnapshotRecord;
+	deadline: number;
+}): Promise<RewindOutcome> {
+	const { dir, privateObjects, repo, target, pre, deadline } = options;
+	const plan = await planRewind(privateObjects, repo, target, pre.tree, deadline);
+	for (const rel of [...plan.remove, ...plan.restore]) insideRoot(repo.root, rel);
+	const removed: string[] = [];
+	const failed: RewindKept[] = [];
+	// Removals first, so a file the snapshot holds as a directory (or the
+	// reverse) has its place cleared before Git writes.
+	for (const rel of plan.remove) {
+		try {
+			removeFile(repo.root, rel);
+			removed.push(rel);
+		} catch (error) {
+			failed.push({ path: rel, why: errorText(error) });
+		}
+	}
+	const writable: string[] = [];
+	for (const rel of plan.restore) {
+		const blocker = writeBlocker(repo.root, rel);
+		if (blocker === null) writable.push(rel);
+		else plan.kept.push({ path: rel, why: blocker });
+	}
+	if (writable.length > 0) {
+		// A throwaway index holding the snapshot tree lets checkout-index write
+		// exactly these paths with their modes, links and filters.
+		const scratchIndex = path.join(dir, "rewind-index");
+		rmSync(scratchIndex, { force: true });
+		rmSync(`${scratchIndex}.lock`, { force: true });
+		try {
+			const config = await plumbingConfig(repo, deadline);
+			await runGit(
+				["read-tree", target.tree],
+				objectsCall(privateObjects, repo, { cwd: repo.root, deadline, indexFile: scratchIndex, config }),
+			);
+			await runGit(
+				["checkout-index", "-f", "-z", "--stdin"],
+				objectsCall(privateObjects, repo, {
+					cwd: repo.root,
+					deadline,
+					indexFile: scratchIndex,
+					config,
+					input: `${writable.join("\0")}\0`,
+				}),
+			);
+		} finally {
+			rmSync(scratchIndex, { force: true });
+		}
+	}
+	const refs = await placePins(repo, target, deadline);
+	return { kind: "restored", n: target.n, preRewind: pre, restored: writable, removed, kept: plan.kept, failed, refs };
+}

@@ -65,9 +65,6 @@ export function buildSettingItems(
 	const scopeList = settings.chat.modelPicker.cycleSet ?? [];
 	const scopeText = scopeList.length > 0 ? scopeList.join(", ") : "(empty)";
 	const compaction = settings.context.compaction;
-	const retry = settings.chat.retry;
-	const terminal = settings.interface;
-	const watchdog = settings.safety.review;
 	const panes = settings.interface.panes;
 	const orchestratorThinking = thinkingChoices(
 		options?.providers,
@@ -111,7 +108,6 @@ export function buildSettingItems(
 	// shipped value rather than rendering a blank for a key that is in force.
 	const escalation = settings.fleet.permissions.escalation ?? SHIPPED_ESCALATION;
 	const resilienceCooldownMs = settings.fleet.retry.routeCooldownMs ?? SHIPPED_RESILIENCE_COOLDOWN_MS;
-	const workingSet = settings.context.workingSet;
 	const safetyLimits = settings.safety.limits;
 	const fleetLimits = settings.fleet.limits;
 	const routing = settings.fleet.adaptiveRouting;
@@ -256,45 +252,7 @@ export function buildSettingItems(
 					}
 				: undefined,
 		),
-		...(options?.onFleetSettingsChanged
-			? [
-					settingItem("fleet.nodes.add", "Add SSH node", {
-						label: "Add SSH node",
-						description: "Add a remote worker node with guided SSH setup and project verification.",
-						presentationKind: "action",
-						submenu: fleetNodeSettingsSubmenu("add", {
-							text: textInputSubmenu,
-							pick: selectListSubmenu,
-							refresh: () => options.requestRefresh?.(),
-							changed: options.onFleetSettingsChanged,
-						}),
-						affordance: "opens guided setup",
-					}),
-					settingItem("fleet.nodes.discover", "Discover with Tailscale", {
-						label: "Discover with Tailscale",
-						description: "Find Tailscale peers and review them before adding remote worker nodes.",
-						presentationKind: "action",
-						submenu: fleetNodeSettingsSubmenu("discover", {
-							text: textInputSubmenu,
-							pick: selectListSubmenu,
-							refresh: () => options.requestRefresh?.(),
-							changed: options.onFleetSettingsChanged,
-						}),
-						affordance: "optional peer discovery",
-					}),
-				]
-			: []),
-		settingItem("setting.fleet.defaultNode", settings.fleet.defaultNode ?? "(unset)", {
-			label: "Standing worker node preference",
-			description:
-				"Unpinned work stays local. Leave unset to allow PanCode's once-per-session placement question; explicit and profile pins take priority.",
-			submenu: selectListSubmenu("Standing worker node preference", [
-				{ value: "(unset)", label: "No standing preference (local until chosen)" },
-				{ value: "local", label: "Always prefer local" },
-				...settings.fleet.nodes.map((node) => ({ value: node.id, label: `${node.id} (${node.host})` })),
-			]),
-			affordance: "opens placement picker",
-		}),
+		...fleetNodeActionRows(settings, options),
 		...fleetEndpointRows(options?.providers),
 		settingItem("interface.panes.notifications", panes.notifications, { values: ["failures", "all", "off"] }),
 		settingItem("interface.panes.layout", panes.layout, { values: ["off", "workers", "cockpit"] }),
@@ -350,104 +308,8 @@ export function buildSettingItems(
 		settingItem("fleet.limits.internalRunTimeoutMs", String(fleetLimits.internalRunTimeoutMs), {
 			affordance: "free text",
 		}),
-		settingItem("context.compaction.auto", String(compaction.auto), {
-			values: ["true", "false"],
-		}),
-		settingItem("context.compaction.threshold", formatThreshold(compaction.threshold), {
-			values: ["0.7", "0.8", "0.85", "0.9"],
-		}),
-		settingItem("context.compaction.maxTokens", String(compaction.maxTokens ?? ""), {
-			affordance: "free text",
-		}),
-		settingItem("context.compaction.provider", compaction.provider ?? "off", {
-			values: ["off", "native"],
-		}),
-		settingItem("context.workingSet.enabled", String(workingSet.enabled), {
-			values: ["true", "false"],
-		}),
-		settingItem("context.workingSet.policy", workingSet.policy, {
-			values: ["structural-v1", "structural-v2", "age-horizon"],
-		}),
-		settingItem("context.workingSet.profile", workingSet.profile, {
-			values: ["default", "data-analysis", "web-design"],
-		}),
-		settingItem("context.workingSet.target", formatThreshold(workingSet.target, "0.6"), {
-			values: ["0.4", "0.5", "0.6", "0.7"],
-		}),
-		settingItem("context.workingSet.protectLastTurns", String(workingSet.protectLastTurns), {
-			values: ["3", "6", "10", "15"],
-		}),
-		settingItem("context.workingSet.protectLastSteps", String(workingSet.protectLastSteps), {
-			values: ["4", "8", "12", "20"],
-		}),
-		settingItem("context.workingSet.minEvictableTokens", String(workingSet.minEvictableTokens), {
-			values: ["0", "100", "200", "500", "1000"],
-		}),
-		settingItem("context.workingSet.rearmFraction", formatThreshold(workingSet.rearmFraction, "0.1"), {
-			values: ["0", "0.02", "0.05", "0.1"],
-		}),
-		settingItem("chat.retry.enabled", String(retry.enabled), {
-			values: ["true", "false"],
-		}),
-		settingItem("chat.retry.maxRetries", String(retry.maxRetries), {
-			values: ["0", "1", "2", "3", "5", "8"],
-		}),
-		settingItem("chat.retry.baseDelayMs", String(retry.baseDelayMs), {
-			values: ["500", "1000", "2000", "5000", "10000"],
-		}),
-		settingItem("chat.retry.maxDelayMs", String(retry.maxDelayMs), {
-			values: ["10000", "30000", "60000", "120000", "300000"],
-		}),
-		settingItem("chat.retry.streamStallMs", String(retry.streamStallMs), {
-			values: ["60000", "120000", "180000", "300000", "600000"],
-		}),
-		settingItem("chat.retry.firstTokenStallMs", String(retry.firstTokenStallMs), {
-			values: ["180000", "300000", "600000", "900000", "1800000"],
-		}),
-		settingItem("interface.terminalProgress", String(terminal.terminalProgress), {
-			values: ["false", "true"],
-		}),
-		settingItem("interface.outputDetail", terminal.outputDetail, {
-			values: ["compact", "standard", "detailed"],
-		}),
-		settingItem("interface.mode", terminal.mode, {
-			values: ["regular", "fullscreen"],
-		}),
-		settingItem("interface.fullscreenScrollbar", terminal.fullscreenScrollbar, {
-			values: ["hidden", "auto", "always"],
-		}),
-		settingItem("interface.smoothStreaming", terminal.smoothStreaming, {
-			values: ["off", "auto", "on"],
-		}),
-		settingItem("interface.desktopNotifications", String(terminal.desktopNotifications), {
-			values: ["false", "true"],
-		}),
-		settingItem("interface.panes.files.enabled", String(panes.files.enabled), { values: ["true", "false"] }),
-		settingItem("interface.panes.files.mode", panes.files.mode, { values: ["companion", "chooser"] }),
-		settingItem("interface.panes.files.profile", panes.files.profile, { values: ["managed", "user"] }),
-		settingItem("interface.panes.files.followCwd", String(panes.files.followCwd), { values: ["true", "false"] }),
-		settingItem("interface.panes.files.ratio", formatThreshold(panes.files.ratio, "0.3"), {
-			affordance: "free text",
-		}),
-		settingItem("safety.review.enabled", String(watchdog.enabled), {
-			values: ["false", "true"],
-		}),
-		// Both optional keys render their absence rather than a fabricated value:
-		// an unset target means the session's own, and an unset cadence means the
-		// watchdog fires at turn end only. Submitting an empty value clears them.
-		settingItem("safety.review.connection", watchdog.connection ?? "(session connection)", {
-			submenu: editTextSubmenu("Edit watchdog connection; blank uses the session's active connection"),
-			affordance: "free text",
-			editValue: watchdog.connection ?? "",
-		}),
-		settingItem(
-			"safety.review.cadenceToolCalls",
-			watchdog.cadenceToolCalls === undefined ? "(turn end only)" : String(watchdog.cadenceToolCalls),
-			{
-				affordance: "free text",
-				editValue: watchdog.cadenceToolCalls === undefined ? "" : String(watchdog.cadenceToolCalls),
-			},
-		),
+		...contextAndRetryRows(settings),
+		...interfaceAndSafetyReviewRows(settings),
 		settingItem(
 			"integrations.providerPackages",
 			settings.integrations.providerPackages.length > 0 ? settings.integrations.providerPackages.join(", ") : "(none)",
@@ -519,6 +381,175 @@ export function buildSettingItems(
 			values: ["true", "false"],
 		}),
 	];
+	return finalizeSettingItems(items, settings, live);
+}
+
+function fleetNodeActionRows(
+	settings: Readonly<PancodeSettings>,
+	options: BuildSettingItemsOptions | undefined,
+): SettingsCenterItem[] {
+	return [
+		...(options?.onFleetSettingsChanged
+			? [
+					settingItem("fleet.nodes.add", "Add SSH node", {
+						label: "Add SSH node",
+						description: "Add a remote worker node with guided SSH setup and project verification.",
+						presentationKind: "action",
+						submenu: fleetNodeSettingsSubmenu("add", {
+							text: textInputSubmenu,
+							pick: selectListSubmenu,
+							refresh: () => options.requestRefresh?.(),
+							changed: options.onFleetSettingsChanged,
+						}),
+						affordance: "opens guided setup",
+					}),
+					settingItem("fleet.nodes.discover", "Discover with Tailscale", {
+						label: "Discover with Tailscale",
+						description: "Find Tailscale peers and review them before adding remote worker nodes.",
+						presentationKind: "action",
+						submenu: fleetNodeSettingsSubmenu("discover", {
+							text: textInputSubmenu,
+							pick: selectListSubmenu,
+							refresh: () => options.requestRefresh?.(),
+							changed: options.onFleetSettingsChanged,
+						}),
+						affordance: "optional peer discovery",
+					}),
+				]
+			: []),
+		settingItem("setting.fleet.defaultNode", settings.fleet.defaultNode ?? "(unset)", {
+			label: "Standing worker node preference",
+			description:
+				"Unpinned work stays local. Leave unset to allow PanCode's once-per-session placement question; explicit and profile pins take priority.",
+			submenu: selectListSubmenu("Standing worker node preference", [
+				{ value: "(unset)", label: "No standing preference (local until chosen)" },
+				{ value: "local", label: "Always prefer local" },
+				...settings.fleet.nodes.map((node) => ({ value: node.id, label: `${node.id} (${node.host})` })),
+			]),
+			affordance: "opens placement picker",
+		}),
+	];
+}
+
+function contextAndRetryRows(settings: Readonly<PancodeSettings>): SettingsCenterItem[] {
+	const compaction = settings.context.compaction;
+	const workingSet = settings.context.workingSet;
+	const retry = settings.chat.retry;
+	return [
+		settingItem("context.compaction.auto", String(compaction.auto), {
+			values: ["true", "false"],
+		}),
+		settingItem("context.compaction.threshold", formatThreshold(compaction.threshold), {
+			values: ["0.7", "0.8", "0.85", "0.9"],
+		}),
+		settingItem("context.compaction.maxTokens", String(compaction.maxTokens ?? ""), {
+			affordance: "free text",
+		}),
+		settingItem("context.compaction.provider", compaction.provider ?? "off", {
+			values: ["off", "native"],
+		}),
+		settingItem("context.workingSet.enabled", String(workingSet.enabled), {
+			values: ["true", "false"],
+		}),
+		settingItem("context.workingSet.policy", workingSet.policy, {
+			values: ["structural-v1", "structural-v2", "age-horizon"],
+		}),
+		settingItem("context.workingSet.profile", workingSet.profile, {
+			values: ["default", "data-analysis", "web-design"],
+		}),
+		settingItem("context.workingSet.target", formatThreshold(workingSet.target, "0.6"), {
+			values: ["0.4", "0.5", "0.6", "0.7"],
+		}),
+		settingItem("context.workingSet.protectLastTurns", String(workingSet.protectLastTurns), {
+			values: ["3", "6", "10", "15"],
+		}),
+		settingItem("context.workingSet.protectLastSteps", String(workingSet.protectLastSteps), {
+			values: ["4", "8", "12", "20"],
+		}),
+		settingItem("context.workingSet.minEvictableTokens", String(workingSet.minEvictableTokens), {
+			values: ["0", "100", "200", "500", "1000"],
+		}),
+		settingItem("context.workingSet.rearmFraction", formatThreshold(workingSet.rearmFraction, "0.1"), {
+			values: ["0", "0.02", "0.05", "0.1"],
+		}),
+		settingItem("chat.retry.enabled", String(retry.enabled), {
+			values: ["true", "false"],
+		}),
+		settingItem("chat.retry.maxRetries", String(retry.maxRetries), {
+			values: ["0", "1", "2", "3", "5", "8"],
+		}),
+		settingItem("chat.retry.baseDelayMs", String(retry.baseDelayMs), {
+			values: ["500", "1000", "2000", "5000", "10000"],
+		}),
+		settingItem("chat.retry.maxDelayMs", String(retry.maxDelayMs), {
+			values: ["10000", "30000", "60000", "120000", "300000"],
+		}),
+		settingItem("chat.retry.streamStallMs", String(retry.streamStallMs), {
+			values: ["60000", "120000", "180000", "300000", "600000"],
+		}),
+		settingItem("chat.retry.firstTokenStallMs", String(retry.firstTokenStallMs), {
+			values: ["180000", "300000", "600000", "900000", "1800000"],
+		}),
+	];
+}
+
+function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): SettingsCenterItem[] {
+	const terminal = settings.interface;
+	const panes = settings.interface.panes;
+	const watchdog = settings.safety.review;
+	return [
+		settingItem("interface.terminalProgress", String(terminal.terminalProgress), {
+			values: ["false", "true"],
+		}),
+		settingItem("interface.outputDetail", terminal.outputDetail, {
+			values: ["compact", "standard", "detailed"],
+		}),
+		settingItem("interface.mode", terminal.mode, {
+			values: ["regular", "fullscreen"],
+		}),
+		settingItem("interface.fullscreenScrollbar", terminal.fullscreenScrollbar, {
+			values: ["hidden", "auto", "always"],
+		}),
+		settingItem("interface.smoothStreaming", terminal.smoothStreaming, {
+			values: ["off", "auto", "on"],
+		}),
+		settingItem("interface.desktopNotifications", String(terminal.desktopNotifications), {
+			values: ["false", "true"],
+		}),
+		settingItem("interface.panes.files.enabled", String(panes.files.enabled), { values: ["true", "false"] }),
+		settingItem("interface.panes.files.mode", panes.files.mode, { values: ["companion", "chooser"] }),
+		settingItem("interface.panes.files.profile", panes.files.profile, { values: ["managed", "user"] }),
+		settingItem("interface.panes.files.followCwd", String(panes.files.followCwd), { values: ["true", "false"] }),
+		settingItem("interface.panes.files.ratio", formatThreshold(panes.files.ratio, "0.3"), {
+			affordance: "free text",
+		}),
+		settingItem("safety.review.enabled", String(watchdog.enabled), {
+			values: ["false", "true"],
+		}),
+		// Both optional keys render their absence rather than a fabricated value:
+		// an unset target means the session's own, and an unset cadence means the
+		// watchdog fires at turn end only. Submitting an empty value clears them.
+		settingItem("safety.review.connection", watchdog.connection ?? "(session connection)", {
+			submenu: editTextSubmenu("Edit watchdog connection; blank uses the session's active connection"),
+			affordance: "free text",
+			editValue: watchdog.connection ?? "",
+		}),
+		settingItem(
+			"safety.review.cadenceToolCalls",
+			watchdog.cadenceToolCalls === undefined ? "(turn end only)" : String(watchdog.cadenceToolCalls),
+			{
+				affordance: "free text",
+				editValue: watchdog.cadenceToolCalls === undefined ? "" : String(watchdog.cadenceToolCalls),
+			},
+		),
+	];
+}
+
+function finalizeSettingItems(
+	items: SettingsCenterItem[],
+	settings: Readonly<PancodeSettings>,
+	live: () => Readonly<PancodeSettings>,
+): SettingsCenterItem[] {
 	for (const item of items) {
 		const control = settingControl(item.configPath);
 		if (control && item.presentationKind === "setting") {

@@ -793,28 +793,7 @@ const FUNCTION_LINE_CEILING = 500;
  * repeated in one file takes `[2]`, `[3]` in source order.
  */
 const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
-	["src/cli/modes/print.ts#runHeadlessMainAgent", 851],
-	["src/domains/dispatch/fleet-run.ts#runFleetHoldingWorkspace", 1023],
-	["src/domains/mcp/http-transport.ts#createMcpHttpTransport", 642],
-	["src/domains/mux/contract.ts#createMuxRuntime", 734],
-	["src/domains/mux/socket-client.ts#createMuxClient", 553],
-	["src/domains/safety/policy-engine.ts#createSafetyPolicyEngine", 1709],
-	["src/domains/scheduling/job-controller.ts#createJobController", 979],
-	["src/domains/workspace-snapshots/store.ts#createWorkspaceSnapshots", 628],
-	["src/acp/adapter.ts#startAcpDelegationRun", 721],
 	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
-	["src/entry/orchestrator.ts#bootOrchestrator", 953],
-	["src/interactive/editor-submit.ts#createEditorSubmitController", 668],
-	["src/interactive/interactive-application.ts#createInteractiveApplication", 1706],
-	["src/interactive/interactive-presentation.ts#createInteractivePresentation", 1072],
-	["src/interactive/interactive-slash-runtime.ts#createInteractiveSlashRuntime", 793],
-	["src/interactive/overlay-general-openers.ts#createOverlayGeneralOpeners", 646],
-	["src/interactive/overlay-lifecycle.ts#createOverlayLifecycle", 577],
-	["src/interactive/overlay-permission-lifecycle.ts#createOverlayPermissionLifecycle", 671],
-	["src/interactive/overlays/hub.ts#openHubOverlay", 603],
-	["src/interactive/overlays/settings-items.ts#buildSettingItems", 519],
-	["src/interactive/panes-runtime.ts#createPanesRuntime", 582],
-	["src/tools/dispatch-admission.ts#createDispatchAdmissionController", 868],
 	["src/tools/gateway/index.ts#createGatewayTool", 857],
 	["src/tools/gateway/mcp-capabilities.ts#createMcpCapabilitySource", 1673],
 ]);
