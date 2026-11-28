@@ -161,6 +161,7 @@ const HOST_INSERT_SOURCES = [
 	"repetition-recovery",
 	"thinking-length-recovery",
 	"synthesis-recovery",
+	"peer-data",
 ] as const;
 export type HostInsertSource = (typeof HOST_INSERT_SOURCES)[number];
 

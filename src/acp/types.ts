@@ -159,9 +159,9 @@ export const ACP_SESSION_LIST_METHOD = "session/list";
 export const ACP_SETTINGS_META_KEY = "pancode/settings";
 export const ACP_SETTINGS_GET_SAFE_METHOD = "_pancode/settings/get_safe";
 export const ACP_SETTINGS_PATCH_SAFE_METHOD = "_pancode/settings/patch_safe";
-export const ACP_TARGETS_META_KEY = "pancode/targets";
-export const ACP_TARGETS_LIST_METHOD = "_pancode/targets/list";
-export const ACP_TARGETS_PROBE_METHOD = "_pancode/targets/probe";
+export const ACP_TARGETS_META_KEY = "pancode/connections";
+export const ACP_TARGETS_LIST_METHOD = "_pancode/connections/list";
+export const ACP_TARGETS_PROBE_METHOD = "_pancode/connections/probe";
 export const ACP_STEERING_META_KEY = "pancode/steering";
 export const ACP_SESSION_STEER_METHOD = "_pancode/session/steer";
 export const ACP_SESSION_QUEUE_METHOD = "_pancode/session/queue";
@@ -464,9 +464,9 @@ export const noControls = "^[^\\u0000-\\u001f\\u007f]+$";
  */
 export const ACP_ADMISSION_REASONS = [
 	"orchestrator-not-configured",
-	"target-unknown",
-	"target-not-configured",
-	"target-not-found",
+	"connection-unknown",
+	"connection-not-configured",
+	"connection-not-found",
 	"runtime-not-registered",
 	"model-not-configured",
 	"chat-unsupported",

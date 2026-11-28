@@ -112,16 +112,16 @@ export function defaultUrlFor(runtimeId: string): string {
 	return port ? `http://127.0.0.1:${port}` : "http://127.0.0.1:8080";
 }
 
-/** The URL configure offers for a runtime, or undefined when the operator has to name its gateway. */
-export function offeredUrlFor(runtime: Pick<RuntimeDescriptor, "id" | "gatewayUrl">): string | undefined {
-	return runtime.gatewayUrl ? undefined : defaultUrlFor(runtime.id);
+/** The URL configure offers for a runtime, or undefined when the operator has to supply its URL. */
+export function offeredUrlFor(runtime: Pick<RuntimeDescriptor, "id" | "requiredUrl">): string | undefined {
+	return runtime.requiredUrl ? undefined : defaultUrlFor(runtime.id);
 }
 
-/** What configure says above a gateway URL prompt; empty for a runtime with a local default. */
-export function gatewayUrlGuidance(runtime: Pick<RuntimeDescriptor, "gatewayUrl">): string[] {
-	const gateway = runtime.gatewayUrl;
-	if (!gateway) return [];
-	return [`Required. For example ${gateway.example}`, ...(gateway.detail ? [gateway.detail] : [])];
+/** What configure says above a required URL prompt; empty for a runtime with a local default. */
+export function requiredUrlGuidance(runtime: Pick<RuntimeDescriptor, "requiredUrl">): string[] {
+	const required = runtime.requiredUrl;
+	if (!required) return [];
+	return [`Required. For example ${required.example}`, ...(required.detail ? [required.detail] : [])];
 }
 
 export function deriveTargetId(runtimeId: string, existing: ReadonlyArray<TargetDescriptor>): string {
@@ -539,7 +539,7 @@ export interface DescriptorParts {
 	apiKeyEnv?: string;
 	apiKeyRef?: string;
 	oauthProfile?: string;
-	gateway?: boolean;
+	modelRouter?: boolean;
 	lifecycle?: TargetDescriptor["lifecycle"];
 	contextWindow?: number;
 	maxTokens?: number;
@@ -558,7 +558,7 @@ export function buildDescriptor(runtime: RuntimeDescriptor, id: string, parts: D
 	if (parts.apiKeyRef) auth.apiKeyRef = parts.apiKeyRef;
 	if (parts.oauthProfile) auth.oauthProfile = parts.oauthProfile;
 	if (Object.keys(auth).length > 0) descriptor.auth = auth;
-	if (parts.gateway) descriptor.gateway = true;
+	if (parts.modelRouter) descriptor.modelRouter = true;
 	if (parts.lifecycle) descriptor.lifecycle = parts.lifecycle;
 	const caps: NonNullable<TargetDescriptor["capabilities"]> = {};
 	if (parts.contextWindow !== undefined) caps.contextWindow = parts.contextWindow;

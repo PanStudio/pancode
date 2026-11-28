@@ -989,7 +989,7 @@ test("ACP dispatch seals peer errors as failed and forwards a requested model", 
 			policyDenied: null,
 			stopReason: "error",
 		};
-		strictEqual(classifyFailure(evidence, null, "failed", "acp_auth_required"), "target-auth");
+		strictEqual(classifyFailure(evidence, null, "failed", "acp_auth_required"), "connection-auth");
 	} finally {
 		await bundle.extension.stop?.();
 		restoreDispatchState();

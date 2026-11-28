@@ -17,6 +17,7 @@ import type {
 	LedgerBody,
 	LedgerEntry,
 	LedgerProposal,
+	LedgerRefusalCode,
 } from "../../lib/worker-wire/agentives.js";
 import { isProposedKind, LEDGER_POSTS_PER_ATTEMPT, parseLedgerProposal } from "../../lib/worker-wire/agentives.js";
 import { checkProposedBody, missing } from "./admission.js";
@@ -41,7 +42,13 @@ export type LedgerIngress =
 	| { principal: "main" | "operator" }
 	| { principal: "acp-client" };
 
-export type LedgerAdmission = { ok: true; entry: LedgerViewEntry } | { ok: false; reason: string };
+export type LedgerAdmission =
+	| { ok: true; entry: LedgerViewEntry }
+	| { ok: false; code: LedgerRefusalCode; reason: string };
+
+function refuse(code: LedgerRefusalCode, reason: string): Extract<LedgerAdmission, { ok: false }> {
+	return { ok: false, code, reason };
+}
 
 /** A host authority's decision, before stamping. The author defaults to the host. */
 export interface HostEntryDraft {
@@ -66,6 +73,8 @@ export class AgentLedger {
 	private readonly bytesByCollective = new Map<string, number>();
 	private collectives = 0;
 	private tasks = 0;
+	private readonly listeners = new Set<() => void>();
+	private notifyQueued = false;
 
 	private constructor(private readonly store: LedgerStore) {
 		for (const entry of store.entries) this.absorb(entry);
@@ -115,6 +124,14 @@ export class AgentLedger {
 		return deltas(this.store, reader, from, maxBytes);
 	}
 
+	/** Called once after each burst of appends, never inside one. Returns the unsubscribe. */
+	onAppend(listener: () => void): () => void {
+		this.listeners.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+		};
+	}
+
 	flush(): Promise<void> {
 		return this.store.flush();
 	}
@@ -156,18 +173,17 @@ export class AgentLedger {
 
 	/** Admit one proposal. A refusal is a reason the proposer can act on; nothing is appended. */
 	propose(ingress: LedgerIngress, raw: unknown, flowSet?: FlowRestrictionSet): LedgerAdmission {
-		if (ingress.principal === "acp-client")
-			return { ok: false, reason: "an ACP client may not post to the agent ledger" };
-		if (this.store.state !== "open") return { ok: false, reason: `the agent ledger is ${this.store.state}` };
+		if (ingress.principal === "acp-client") return refuse("invalid", "an ACP client may not post to the agent ledger");
+		if (this.store.state !== "open") return refuse("unavailable", `the agent ledger is ${this.store.state}`);
 		const parsed = parseLedgerProposal(raw);
-		if (!parsed.ok) return parsed;
+		if (!parsed.ok) return refuse("invalid", parsed.reason);
 		const proposal = parsed.value;
 		const view = this.fold.collective(proposal.collective);
 		if (view === undefined || (ingress.principal === "member" && ingress.collective !== proposal.collective)) {
-			return { ok: false, reason: missing(proposal.collective) };
+			return refuse("invalid", missing(proposal.collective));
 		}
 		const refused = this.checkProposal(ingress, proposal, view);
-		if (refused !== null) return { ok: false, reason: refused };
+		if (refused !== null) return refused;
 		const author: LedgerAuthor =
 			ingress.principal === "member"
 				? {
@@ -179,7 +195,7 @@ export class AgentLedger {
 				: { principal: ingress.principal };
 		const refs = (proposal.refs ?? []).map((id) => this.entry(id) as LedgerEntry);
 		const kindProblem = checkProposedBody(view, proposal.body, refs, author);
-		if (kindProblem !== null) return { ok: false, reason: kindProblem };
+		if (kindProblem !== null) return refuse("invalid", kindProblem);
 		return this.admit(proposal, view, author, flowSet);
 	}
 
@@ -187,33 +203,36 @@ export class AgentLedger {
 		ingress: Exclude<LedgerIngress, { principal: "acp-client" }>,
 		proposal: LedgerProposal,
 		view: CollectiveView,
-	): string | null {
-		if (view.close !== undefined) return `collective ${view.id} is closed`;
+	): Extract<LedgerAdmission, { ok: false }> | null {
+		if (view.close !== undefined) return refuse("closed", `collective ${view.id} is closed`);
 		const reader: LedgerReader =
 			ingress.principal === "member" ? { role: "member", collective: view.id, member: ingress.member } : { role: "coord" };
 		if (ingress.principal === "member") {
 			const attempt = view.attempts.find(
 				(candidate) => candidate.id === ingress.attempt && candidate.member === ingress.member,
 			);
-			if (attempt === undefined || !attempt.joined) return `attempt ${ingress.attempt} is not admitted in ${view.id}`;
-			if (attempt.end !== undefined) return `attempt ${ingress.attempt} has ended; the ledger takes no more posts from it`;
+			if (attempt === undefined || !attempt.joined)
+				return refuse("invalid", `attempt ${ingress.attempt} is not admitted in ${view.id}`);
+			if (attempt.end !== undefined)
+				return refuse("closed", `attempt ${ingress.attempt} has ended; the ledger takes no more posts from it`);
 			if ((this.postsByRun.get(ingress.run) ?? 0) >= LEDGER_POSTS_PER_ATTEMPT) {
-				return `post budget spent: ${LEDGER_POSTS_PER_ATTEMPT} posts per attempt`;
+				return refuse("budget", `post budget spent: ${LEDGER_POSTS_PER_ATTEMPT} posts per attempt`);
 			}
 		}
 		for (const name of proposal.to ?? []) {
 			if (name === "main") continue;
 			if (ingress.principal === "member" && view.policy.audience !== "all") {
-				return `a member of a ${view.policy.form} collective may address only main`;
+				return refuse("invalid", `a member of a ${view.policy.form} collective may address only main`);
 			}
-			if (!view.members.some((seat) => seat.id === name)) return missing(name);
+			if (!view.members.some((seat) => seat.id === name)) return refuse("invalid", missing(name));
 		}
 		for (const id of proposal.refs ?? []) {
 			const target = this.entry(id);
-			if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view)) return missing(id);
+			if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view))
+				return refuse("invalid", missing(id));
 		}
 		if (proposal.task !== undefined && !view.tasks.some((task) => task.id === proposal.task))
-			return missing(proposal.task);
+			return refuse("invalid", missing(proposal.task));
 		return null;
 	}
 
@@ -240,11 +259,11 @@ export class AgentLedger {
 			...(proposal.to === undefined ? {} : { to: proposal.to }),
 		};
 		const budget = this.checkBudget(draft);
-		if (budget !== null) return { ok: false, reason: budget };
+		if (budget !== null) return refuse("full", budget);
 		try {
 			return { ok: true, entry: viewEntry(this.commit({ ...draft, ...(flowSet === undefined ? {} : { flowSet }) })) };
 		} catch (err) {
-			if (err instanceof AgentLedgerError) return { ok: false, reason: err.message };
+			if (err instanceof AgentLedgerError) return refuse("unavailable", err.message);
 			throw err;
 		}
 	}
@@ -265,7 +284,23 @@ export class AgentLedger {
 	private commit(draft: Parameters<LedgerStore["append"]>[0]): LedgerEntry {
 		const entry = this.store.append(draft);
 		this.absorb(entry);
+		this.queueNotify();
 		return entry;
+	}
+
+	private queueNotify(): void {
+		if (this.notifyQueued || this.listeners.size === 0) return;
+		this.notifyQueued = true;
+		queueMicrotask(() => {
+			this.notifyQueued = false;
+			for (const listener of [...this.listeners]) {
+				try {
+					listener();
+				} catch {
+					// A listener's failure is its own; the next append notifies the rest again.
+				}
+			}
+		});
 	}
 
 	/** Fold one entry and count it against the budgets it spends. */

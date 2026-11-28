@@ -155,8 +155,8 @@ export function costsOffPolicy(dto: unknown): string[] {
 					? fact.source === "provider"
 						? ["provider"]
 						: fact.value === 0
-							? ["target-rates", "free"]
-							: ["target-rates"]
+							? ["connection-rates", "free"]
+							: ["connection-rates"]
 					: fact.kind === "estimated"
 						? ["catalog"]
 						: ["none"];
@@ -164,7 +164,7 @@ export function costsOffPolicy(dto: unknown): string[] {
 		} else if (!fact && pricedBy && typeof pricedBy === "object") {
 			const sum = usd.fact as FactSum;
 			const counts = pricedBy as Record<string, number>;
-			const measured = (counts.provider ?? 0) + (counts["target-rates"] ?? 0) + (counts.free ?? 0);
+			const measured = (counts.provider ?? 0) + (counts["connection-rates"] ?? 0) + (counts.free ?? 0);
 			if (
 				sum.coverage.measured !== measured ||
 				sum.coverage.estimated !== (counts.catalog ?? 0) ||

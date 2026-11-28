@@ -104,10 +104,10 @@ export function wslKind(osrelease?: string): "wsl1" | "wsl2" | null {
 /**
  * Run the probe directly rather than through safe-exec: safe-exec is the seam
  * that consults this module, and the probe is a fixed argv with no model
- * input and a hard timeout. A timed-out probe says nothing about the host, so
- * callers must not cache it.
+ * input and a hard timeout. A timed-out probe is retried once and says nothing
+ * about the host, so callers must not cache it.
  */
-function probe(invocation: SandboxInvocation, input?: Buffer): { failure: string | null; timedOut: boolean } {
+function probeOnce(invocation: SandboxInvocation, input?: Buffer): { failure: string | null; timedOut: boolean } {
 	const result = spawnSync(invocation.file, invocation.args, {
 		stdio: [input === undefined ? "ignore" : "pipe", "ignore", "pipe"],
 		...(input !== undefined ? { input } : {}),
@@ -123,6 +123,11 @@ function probe(invocation: SandboxInvocation, input?: Buffer): { failure: string
 		failure: stderr.length > 0 ? stderr : `probe exited with ${result.status ?? result.signal ?? "unknown status"}`,
 		timedOut: false,
 	};
+}
+
+function probe(invocation: SandboxInvocation, input?: Buffer): { failure: string | null; timedOut: boolean } {
+	const first = probeOnce(invocation, input);
+	return first.timedOut ? probeOnce(invocation, input) : first;
 }
 
 function bwrapProbe(bwrap: string, network: boolean): SandboxInvocation {
@@ -168,7 +173,15 @@ function seccompFailure(bwrap: string): { failure: string | null; timedOut: bool
 		),
 		program,
 	);
-	return { failure: failure === null ? null : `bubblewrap did not load the seccomp filter: ${failure}`, timedOut };
+	return {
+		failure:
+			failure === null
+				? null
+				: timedOut
+					? `sandbox probe timed out: ${failure}`
+					: `bubblewrap did not load the seccomp filter: ${failure}`,
+		timedOut,
+	};
 }
 
 function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: string): Detected {
@@ -201,6 +214,19 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 		// stays on, does not lose its sandbox to it.
 		const { failure, timedOut } = probe(bwrapProbe(bwrap, true));
 		if (failure !== null) {
+			if (timedOut) {
+				return {
+					availability: {
+						available: false,
+						backend: null,
+						executable: null,
+						reason: `sandbox probe timed out: ${failure}`,
+						found: bwrap,
+						timedOut: true,
+					},
+					timedOut: true,
+				};
+			}
 			// EPERM is policy, not a broken install: bwrap's own line (often
 			// `pivot_root: Operation not permitted` in a container) does not say so.
 			const cause = /Operation not permitted/u.test(failure)
@@ -214,7 +240,7 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 					reason: `bubblewrap cannot create a sandbox here: ${failure}${cause}`,
 					found: bwrap,
 				},
-				timedOut,
+				timedOut: false,
 			};
 		}
 		const seccomp = seccompFailure(bwrap);
@@ -222,6 +248,7 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 			availability: {
 				...fullBackend("bwrap", bwrap),
 				...(seccomp.failure !== null ? { degraded: seccomp.failure } : {}),
+				...(seccomp.timedOut ? { timedOut: true } : {}),
 			},
 			timedOut: seccomp.timedOut,
 		};
@@ -252,8 +279,9 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 					available: false,
 					backend: null,
 					executable: null,
-					reason: `sandbox-exec rejected the worker profile: ${failure}`,
+					reason: timedOut ? `sandbox probe timed out: ${failure}` : `sandbox-exec rejected the worker profile: ${failure}`,
 					found: SEATBELT_EXECUTABLE,
+					...(timedOut ? { timedOut: true } : {}),
 				},
 				timedOut,
 			};
@@ -343,18 +371,37 @@ export function adoptProbedSandboxBackend(probed: ProbedSandboxBackend): boolean
 }
 
 /**
+ * Null failure when bubblewrap can also isolate the network (`--unshare-net`),
+ * which a network-off sandbox needs; else why not and whether the probe timed
+ * out. Cached like the base probe, a timeout excepted. Other backends answer null.
+ */
+export function sandboxNetworkIsolationProbe(availability: SandboxAvailability = sandboxAvailability()): {
+	failure: string | null;
+	timedOut: boolean;
+} {
+	if (!availability.available || availability.backend !== "bwrap" || availability.executable === null) {
+		return { failure: null, timedOut: false };
+	}
+	const cacheable = availability === cached;
+	if (cacheable && cachedNetIsolation !== undefined) return { failure: cachedNetIsolation, timedOut: false };
+	const { failure, timedOut } = probe(bwrapProbe(availability.executable, false));
+	const result =
+		failure === null
+			? null
+			: timedOut
+				? `sandbox probe timed out: ${failure}`
+				: `bubblewrap cannot isolate the network here: ${failure}`;
+	if (cacheable && !timedOut) cachedNetIsolation = result;
+	return { failure: result, timedOut };
+}
+
+/**
  * Null when bubblewrap can also isolate the network (`--unshare-net`), which
  * a network-off sandbox needs; else why not. Cached like the base probe, a
  * timeout excepted. Other backends answer null.
  */
 export function sandboxNetworkIsolation(availability: SandboxAvailability = sandboxAvailability()): string | null {
-	if (!availability.available || availability.backend !== "bwrap" || availability.executable === null) return null;
-	const cacheable = availability === cached;
-	if (cacheable && cachedNetIsolation !== undefined) return cachedNetIsolation;
-	const { failure, timedOut } = probe(bwrapProbe(availability.executable, false));
-	const result = failure === null ? null : `bubblewrap cannot isolate the network here: ${failure}`;
-	if (cacheable && !timedOut) cachedNetIsolation = result;
-	return result;
+	return sandboxNetworkIsolationProbe(availability).failure;
 }
 
 /**

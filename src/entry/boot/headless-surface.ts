@@ -15,6 +15,10 @@ import { unpricedRunRoutes } from "../../domains/providers/unpriced-routes.js";
 import { createRunCostCap, runCostCeilingUsd } from "../../domains/scheduling/budget.js";
 import { runHeadlessCompaction } from "../../domains/session/index.js";
 import { READ_MODEL_FOLD } from "../../domains/telemetry/index.js";
+import {
+	createCollectivesViewService,
+	resolveSessionCollectivesScope,
+} from "../../session-control/collectives-view.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult } from "../orchestrator.js";
@@ -270,6 +274,29 @@ export async function runHeadlessSurface(
 				? { verify: { ...headless.verify, credited: () => cells.creditedRunChecks } }
 				: {}),
 			...(dispatch ? { dispatch } : {}),
+			collectives: () => {
+				const sessionId = session?.current()?.id ?? chat.getSessionId();
+				if (!sessionId) return null;
+				const scope = resolveSessionCollectivesScope(pancodeStateDir(), sessionId, { role: "coord" });
+				const service = createCollectivesViewService({ hub: bus });
+				return {
+					service,
+					scope,
+					subscribeRunEnd: (listener) => {
+						const offCompleted = bus.subscribe("run.completed", (payload) => listener(payload.runId));
+						const offFailed = bus.subscribe("run.failed", (payload) => listener(payload.runId));
+						const offSettled = bus.subscribe("run.settled", (_payload, context) => listener(context?.runId ?? ""));
+						const offAborted = bus.subscribe("run.aborted", (_payload, context) => listener(context?.runId ?? ""));
+						return () => {
+							offCompleted();
+							offFailed();
+							offSettled();
+							offAborted();
+						};
+					},
+					subscribeShutdown: (listener) => bus.subscribe("shutdown.requested", () => listener()),
+				};
+			},
 			autonomyHalt: () => cells.lastAutonomyHalt,
 			readEntries: activePathEntries,
 			scratchRoots: getCurrentSettings().safety.scratchRoots,

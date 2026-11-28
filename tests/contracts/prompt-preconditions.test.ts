@@ -8,8 +8,8 @@ import { describe, it } from "node:test";
 import { parsePackagedYaml, preparsePackagedYaml } from "../../src/core/packaged-yaml.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { compile, type SessionPromptInputs } from "../../src/domains/prompts/compiler.js";
-import { type FragmentTable, type LoadedFragment, loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import { guidanceForDocs, guidanceForSettings } from "../../src/domains/prompts/runtime-guidance.js";
+import { type FragmentTable, type LoadedFragment, loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 
 function withFragments(files: Record<string, string>, run: (root: string) => void): void {
 	const root = mkdtempSync(join(tmpdir(), "pancode-prompt-preconditions-"));

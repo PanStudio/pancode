@@ -113,7 +113,7 @@ export const PANELS = {
 	},
 	interop: {
 		eyebrow: eyebrow("External coding agents", "installation-wide", "detect and answer offers"),
-		title: "Other coding agents",
+		title: "External coding agents",
 		boundary:
 			"Opening this page reads files on this machine and runs nothing. Detect again runs one bounded command per installed agent, its --version, inside a scratch home. Neither starts an agent's work or reads its sessions or history. Answering an offer records the same decision the terminal review does; accepting adds a delegation entry to your saved settings, and nothing else is wired.",
 	},

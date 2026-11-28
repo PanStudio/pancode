@@ -36,7 +36,11 @@ describe("scidata runtime", () => {
 		const root = mkdtempSync(join(tmpdir(), "scidata-offline-"));
 		const file = join(root, "data.h5");
 		writeFileSync(file, Buffer.from([0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a]));
-		const result = await createScidata({ cacheDir: join(root, "cache"), resolveAsset: unreachable }).inspectData(file);
+		const result = await createScidata({
+			cacheDir: join(root, "cache"),
+			resolveAsset: unreachable,
+			workerUrl: sourceWorkerUrl(),
+		}).inspectData(file);
 		ok(isDataRefusal(result));
 		strictEqual(result.reason, "reader-unavailable");
 		ok(result.message.includes("ENOTFOUND"), result.message);

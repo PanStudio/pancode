@@ -19,7 +19,7 @@
  * child report and listen as its parent.
  */
 
-import { findBuiltinRuntimeBootMetadata } from "../providers/runtimes/boot-manifest.js";
+import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 
 const BASE_DIRECTORY_VARS = ["TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
 

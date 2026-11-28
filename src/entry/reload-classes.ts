@@ -8,7 +8,7 @@ import { diffSettings } from "../domains/config/classify.js";
 import type { ConfigContract } from "../domains/config/contract.js";
 import type { InstalledExtension } from "../domains/extensions/types.js";
 import type { InstalledPlugin, PluginSnapshot } from "../domains/plugins/types.js";
-import { loadFragments } from "../domains/prompts/fragment-loader.js";
+import { loadFragments } from "../lib/fragments/fragment-loader.js";
 import type { ReloadClassesController, ReloadReport } from "../session-control/reload-report.js";
 import { resetDocsIndex } from "../tools/context/docs-engine.js";
 import type { McpCapabilitySource, McpDeclarationReload } from "../tools/gateway/mcp-capability-types.js";

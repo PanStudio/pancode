@@ -46,8 +46,8 @@ Update `SKILL.md` version/description and `plugin.json` consistently. Supporting
 references participate in full-tree integrity too.
 
 ```bash
-pnpm run skills:pin
-pnpm run skills:check
+pnpm run hub:skill:pin
+pnpm run hub:skill:check
 pnpm run hub:pin
 pnpm run hub:check
 ```

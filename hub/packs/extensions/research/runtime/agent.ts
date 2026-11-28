@@ -127,7 +127,7 @@ export function createServiceAgentRunner(runs: ExtensionRuns): AgentRunner {
 		const { id } = await runs.start({
 			prompt: request.prompt,
 			...(request.target !== undefined && request.model !== undefined
-				? { target: request.target, model: request.model }
+				? { connection: request.target, model: request.model }
 				: {}),
 			cwd: { worktree: request.worktree },
 			autonomy: request.autonomy,

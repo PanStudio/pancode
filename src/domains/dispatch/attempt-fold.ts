@@ -167,7 +167,16 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) {
 			pendingCapabilities.set(event.toolCallId, effectiveToolCall(event.toolName, event.args).toolName);
 		}
-		if (event.type === "pancode_steer_received") acknowledgeSteer(event.payload?.sequence);
+		if (event.type === "pancode_steer_received") {
+			acknowledgeSteer(event.payload?.sequence);
+			const sequence = event.payload?.sequence;
+			if (Number.isSafeInteger(sequence)) attempt.directives?.applied(Number(sequence));
+		}
+		if (event.type === "pancode_steer_rejected") {
+			const { sequence, reason } = event.payload ?? {};
+			if (Number.isSafeInteger(sequence))
+				attempt.directives?.rejected(Number(sequence), typeof reason === "string" ? reason : "rejected by the worker");
+		}
 		if (event.type === "pancode_repository_instructions") {
 			// The harness lacked the switch that skips its files, so it read them; any runtime may only lower the claim.
 			const context = lifecycle.projectContext;

@@ -63,7 +63,7 @@ describe("resolveEffectivePricing", () => {
 		const pricing = resolveEffectivePricing(priced, litellm, modelId);
 		deepStrictEqual(pricing, {
 			rates: { input: 1, output: 2, cacheRead: 1, cacheWrite: 0 },
-			pricedBy: "target-rates",
+			pricedBy: "connection-rates",
 		});
 		deepStrictEqual(litellm.synthesizeModel(priced, modelId, null).cost, pricing.rates);
 	});
@@ -76,7 +76,10 @@ describe("resolveEffectivePricing", () => {
 		deepStrictEqual(local.rates, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 		strictEqual(resolveEffectivePricing(target("litellm"), { id: "litellm", tier: "protocol" }, "qwen").pricedBy, "none");
 		const priced = { ...target("litellm"), pricing: { input: 1, output: 2 } };
-		strictEqual(resolveEffectivePricing(priced, { id: "litellm", tier: "protocol" }, "qwen").pricedBy, "target-rates");
+		strictEqual(
+			resolveEffectivePricing(priced, { id: "litellm", tier: "protocol" }, "qwen").pricedBy,
+			"connection-rates",
+		);
 		const zero = resolveEffectivePricing({ ...priced, pricing: { input: 0, output: 0 } }, litellm, "qwen");
 		deepStrictEqual([zero.pricedBy, zero.freeRule], ["free", "zero-rates"]);
 		// Only a local-native runtime's zero reads as local; a declared-free proxy may front a cloud model.
@@ -107,6 +110,6 @@ describe("resolveEffectivePricing", () => {
 		const free = resolveEffectivePricing({ id: "or", runtime: "openrouter" }, openrouter, "google/gemma-4-31b-it:free");
 		deepStrictEqual([free.pricedBy, free.rates?.input, free.rates?.output], ["catalog", 0, 0]);
 		const declared = resolveEffectivePricing({ ...target, pricing: { input: 0.25, output: 1 } }, inception, "mercury-3");
-		strictEqual(declared.pricedBy, "target-rates");
+		strictEqual(declared.pricedBy, "connection-rates");
 	});
 });

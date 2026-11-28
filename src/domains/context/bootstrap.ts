@@ -10,7 +10,6 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { sumFacts } from "../../core/telemetry/pricing.js";
 import { createTomlFileReader } from "../../core/toml.js";
 import { enumerateWorkspaceFilesAsync } from "../../core/workspace-files.js";
-import { FULL_PROJECT_CONTEXT_MAX_CHARS, FULL_PROJECT_CONTEXT_MAX_LINES } from "../prompts/preload.js";
 import { detectProjectType, type ProjectType } from "../session/workspace/project-type.js";
 import {
 	type AdoptionScanResult,
@@ -106,6 +105,7 @@ import {
 	serializePancodeMd,
 	tryReadPancodeMd,
 } from "./pancode-md.js";
+import { FULL_PROJECT_CONTEXT_MAX_CHARS, FULL_PROJECT_CONTEXT_MAX_LINES } from "./preload.js";
 import { indexProgressSink } from "./progress.js";
 import {
 	type BootstrapGenerationState,

@@ -17,13 +17,13 @@ import { createTaskNudgeRegistration } from "../../src/domains/middleware/task-n
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import { compile, sessionCanUseSkills } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import { assessFinishContract } from "../../src/domains/safety/finish-contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { buildHandoffReadLedger } from "../../src/domains/session/handoff.js";
 import { foldSessionArtifacts } from "../../src/domains/session/session-artifacts.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { createTurnMiddleware } from "../../src/session-control/turn-middleware.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";

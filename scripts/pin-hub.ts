@@ -294,7 +294,7 @@ if (!skillResult.ok) {
 		if (skillResult.indexDrift) {
 			process.stderr.write(`pin-skills: ${skillResult.indexPath} does not match the catalog\n`);
 		}
-		process.stderr.write("pin-skills: run `pnpm run skills:pin` or `pnpm run hub:pin` and commit the result\n");
+		process.stderr.write("pin-skills: run `pnpm run hub:skill:pin` or `pnpm run hub:pin` and commit the result\n");
 	}
 	process.exit(1);
 }

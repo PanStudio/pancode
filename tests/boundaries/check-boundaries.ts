@@ -792,10 +792,7 @@ const FUNCTION_LINE_CEILING = 500;
  * by where it sits: `<iife>`, `<withLock callback>` for an argument to `withLock(...)`, else `<anonymous>`; a name
  * repeated in one file takes `[2]`, `[3]` in source order.
  */
-const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
-	["src/tools/gateway/index.ts#createGatewayTool", 857],
-	["src/tools/gateway/mcp-capabilities.ts#createMcpCapabilitySource", 1673],
-]);
+const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([]);
 
 function memberNameText(name: ts.PropertyName | ts.BindingName, tree: ts.SourceFile): string {
 	return ts.isIdentifier(name) ||
@@ -1279,6 +1276,11 @@ const STAGE0_SEAMS: ReadonlyArray<Stage0Seam> = [
 	{
 		module: "src/session-control/watchdog-run.ts",
 		reason: "the Stage 1 composition root wires watchdog review into the complete interactive application.",
+	},
+	{
+		module: "src/session-control/collectives-view.ts",
+		reason:
+			"the one agentives view contract for TUI, headless, CLI and ACP (spec §8); reads only through domains/agentives/index.ts and stays off the Stage 0 instant-shell closure.",
 	},
 ];
 

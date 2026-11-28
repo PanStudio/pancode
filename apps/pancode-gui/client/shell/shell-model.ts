@@ -377,7 +377,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	},
 	{
 		id: "safety",
-		label: "Safety",
+		label: "Safety and limits",
 		path: "/settings/safety",
 		icon: "shield",
 		group: "settings",
@@ -393,7 +393,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	},
 	{
 		id: "all",
-		label: "All settings",
+		label: "Advanced",
 		path: "/settings/advanced",
 		icon: "sliders",
 		group: "settings",

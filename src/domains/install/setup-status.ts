@@ -54,7 +54,7 @@ export type Missing =
 
 /** A route PanCode found that the user has not chosen yet. `target` is the draft entry choosing it would save. */
 export interface Candidate<TargetDraft = unknown> {
-	source: "env-key" | "stored-login" | "configured-target" | "local-server" | "project";
+	source: "env-key" | "stored-login" | "configured-connection" | "local-server" | "project";
 	label: string;
 	target: TargetDraft;
 	model?: string;

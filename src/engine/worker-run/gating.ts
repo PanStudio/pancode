@@ -163,8 +163,10 @@ export function createWorkerGating(scope: WorkerRunScope) {
 		input.agentLedger === undefined
 			? undefined
 			: {
+					scope: () => input.agentLedger?.scope() ?? null,
 					read: () => input.agentLedger?.read() ?? null,
-					post: (body) => input.agentLedger?.post(body, scope.runFlow ?? undefined) ?? { ok: false, reason: "no-ledger" },
+					post: (proposal) =>
+						input.agentLedger?.post(proposal, scope.runFlow ?? undefined) ?? { ok: false, reason: "no-ledger" },
 				},
 		observations.recall,
 		input.taskGit !== undefined

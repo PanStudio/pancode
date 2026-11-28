@@ -10,6 +10,7 @@ import type { AgentsContract } from "../../src/domains/agents/index.js";
 import { createAgentsDomainModule } from "../../src/domains/agents/module.js";
 import { ConfigDomainModule } from "../../src/domains/config/module.js";
 import { createContextDomainModule } from "../../src/domains/context/module.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
 import { HubDomainModule } from "../../src/domains/hub/module.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
@@ -57,10 +58,10 @@ describe("external-agent settings reach the session prompt cache", { concurrency
 			ProvidersDomainModule,
 			TelemetryDomainModule,
 			SessionDomainModule,
-			createContextDomainModule({ noContextFiles: true }),
+			createContextDomainModule({ memoryCount: () => 0, noContextFiles: true }),
 			createMiddlewareDomain().module,
 			InteropDomainModule,
-			createPromptsDomainModule({ noContextFiles: true }),
+			createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		]);
 		try {
 			const config = loaded.getContract("config");

@@ -11,7 +11,7 @@ import {
 	SESSION_PROMPT_SECTION_ORDER,
 	type SessionPromptInputs,
 } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 
 /**
  * The compiled main prompt is a cache prefix: every backend PanCode targets

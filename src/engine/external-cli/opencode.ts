@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { opencodeCliMode, referencedOpenCodeCredentials } from "../../core/runtimes/external-cli-policy.js";
 import { asRecord } from "../../core/type-guards.js";
-import {
-	opencodeCliMode,
-	referencedOpenCodeCredentials,
-} from "../../domains/providers/runtimes/external-cli-policy.js";
 import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { zeroUsage } from "../types.js";
 import type { WorkerRunInput } from "../worker-run-types.js";

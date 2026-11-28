@@ -160,7 +160,7 @@ export async function detectChatRoutes(
 	for (const runtime of runtimes) {
 		const env = runtime.credentialsEnvVar;
 		const model = curatedModel(runtime);
-		if (runtime.auth !== "api-key" || !env || !process.env[env]?.trim() || runtime.gatewayUrl) continue;
+		if (runtime.auth !== "api-key" || !env || !process.env[env]?.trim() || runtime.requiredUrl) continue;
 		const target = buildDescriptor(runtime, deriveTargetId(runtime.id, settings.connections), {
 			...(model ? { model } : {}),
 			apiKeyEnv: env,
@@ -171,7 +171,7 @@ export async function detectChatRoutes(
 		const provider = runtime.oauthProviderId ?? runtime.id;
 		const credential = auth.get(provider);
 		const model = curatedModel(runtime);
-		if (!credential || runtime.gatewayUrl || (runtime.auth !== "api-key" && runtime.auth !== "oauth")) continue;
+		if (!credential || runtime.requiredUrl || (runtime.auth !== "api-key" && runtime.auth !== "oauth")) continue;
 		if ((credential.type === "oauth") !== (runtime.auth === "oauth")) continue;
 		const target = buildDescriptor(runtime, deriveTargetId(runtime.id, settings.connections), {
 			...(model ? { model } : {}),
@@ -221,7 +221,7 @@ export async function detectChatRoutes(
 
 /** A broken saved chat choice remains the user's choice; the fallback lives in the boot snapshot. */
 const CANDIDATE_RANK: Record<Candidate["source"], number> = {
-	"configured-target": 0,
+	"configured-connection": 0,
 	project: 1,
 	"stored-login": 2,
 	"env-key": 3,
@@ -229,7 +229,7 @@ const CANDIDATE_RANK: Record<Candidate["source"], number> = {
 };
 
 function candidateSource(route: DetectedChatRoute): Candidate["source"] {
-	if (route.source.startsWith("settings (")) return "configured-target";
+	if (route.source.startsWith("settings (")) return "configured-connection";
 	if (route.source === route.runtime.credentialsEnvVar) return "env-key";
 	if (route.target.url !== undefined && route.source === route.target.url) return "local-server";
 	return "stored-login";

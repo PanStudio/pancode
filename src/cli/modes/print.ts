@@ -47,6 +47,7 @@ import {
 	settleDispatchedRuns,
 	settledRunEnvelopes,
 	settledRunUsage,
+	settleHeadlessCollectives,
 } from "./headless-dispatched-runs.js";
 import { createHeadlessJsonStream } from "./headless-json-stream.js";
 import { formatHeadlessObservedLine, observeHeadlessRun } from "./headless-observed.js";
@@ -471,13 +472,24 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		unsubscribeUnscripted?.();
 		unsubscribe();
 	}
-	// Detached workers outlive the turn but not the process, so wait for them
-	// while a deadline can still fire.
+	// Detached workers and owned collectives outlive the turn but not the process, so wait for them via the
+	// event-driven collectives view + terminal run events while a deadline can still fire (R34).
+	const collectivesWait = options.collectives?.() ?? null;
 	const settlement: DispatchedRunsSettlement = options.dispatch
 		? await settleDispatchedRuns(options.dispatch, runId, () => termination.isShuttingDown(), {
 				supersede: runResultV2Active(),
+				...(collectivesWait !== null ? { collectives: collectivesWait } : {}),
 			})
-		: { runs: [], live: [], undelivered: [], canceled: [], superseded: [] };
+		: {
+				runs: [],
+				live: [],
+				undelivered: [],
+				canceled: [],
+				superseded: [],
+				...(collectivesWait !== null
+					? { collectives: await settleHeadlessCollectives(collectivesWait, () => termination.isShuttingDown()) }
+					: {}),
+			};
 	const settledIds = runResultV2Active() ? settlement.runs.map((run) => run.id) : [];
 	noteDispatchRunsV2(
 		settlement.runs.map(projectDispatchedRunOutcome),

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // `pnpm run typecheck:compare`: runs the reference compiler (TypeScript 7
-// `tsc`, behind `pnpm run typecheck:tsc`) and the default one (`tsrs --fast`,
+// `tsc -p tsconfig.tests.json`) and the default one (`tsrs --fast`,
 // behind `pnpm run typecheck`) over the same project and compares their
 // diagnostics as sorted sets. Release preparation runs this instead of
 // `typecheck`, so the gate stays tsc's verdict and any divergence in the port

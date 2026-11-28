@@ -93,7 +93,7 @@ export class CopilotClient {
 	assert.deepEqual(
 		candidates.map((candidate) => [candidate.source, candidate.label]),
 		[
-			["configured-target", "settings (mine)"],
+			["configured-connection", "settings (mine)"],
 			["stored-login", "PanCode stored login (openai-codex)"],
 			["env-key", "ANTHROPIC_API_KEY"],
 			["local-server", "http://127.0.0.1:1234"],
