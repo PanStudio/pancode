@@ -53,8 +53,7 @@ import { PERMISSION_WITHDRAW_METHOD, type PermissionDecision } from "../../contr
 import { SnapshotList, SnapshotOutcome, SnapshotPlan } from "../../contracts/rewind.js";
 import type { SetConfigOption } from "../../contracts/session-config.js";
 import { applySessionDelta, boundedText, emptySession } from "../../contracts/session-projection.js";
-import { BudgetBlock, MemoryCapture } from "../../contracts/session-telemetry.js";
-import { Provenance, type SessionDelta, type SessionSnapshot, TurnDetails, Usage } from "../../contracts/sessions.js";
+import type { SessionDelta, SessionSnapshot } from "../../contracts/sessions.js";
 import {
 	CommandCatalog,
 	type CommandRequest,
@@ -73,18 +72,15 @@ import {
 	SteerResult,
 } from "../../contracts/steering.js";
 import { TelemetryQuota, TelemetryUpdate } from "../../contracts/telemetry.js";
-import { isTranscriptNoticeKey, TRANSCRIPT_NOTICE_KIND } from "../../contracts/transcript-notice.js";
 import { SessionUsage } from "../../contracts/usage.js";
 import type { AcpSafeSettingsPatch as SafeSettingsPatch } from "../../contracts/wire.js";
 import {
-	ACP_AGENT_META_KEY,
 	ACP_ARTIFACTS_LIST_METHOD,
 	ACP_ARTIFACTS_READ_METHOD,
 	ACP_ASIDE_ASK_METHOD,
 	ACP_ASIDE_CANCEL_METHOD,
 	ACP_ASIDE_DRAFT_METHOD,
 	ACP_BOARD_METHOD,
-	ACP_BUDGET_META_KEY,
 	ACP_COLLECTIVES_DELTAS_METHOD,
 	ACP_COLLECTIVES_FOLLOW_METHOD,
 	ACP_COLLECTIVES_SNAPSHOT_METHOD,
@@ -105,12 +101,9 @@ import {
 	ACP_HANDOFF_COMMIT_METHOD,
 	ACP_HANDOFF_PREPARE_METHOD,
 	ACP_HUB_RELOAD_METHOD,
-	ACP_MEMORY_CAPTURE_META_KEY,
 	ACP_MEMORY_PROPOSE_METHOD,
-	ACP_NOTICE_META_KEY,
 	ACP_QUEUE_CHANGED_NOTIFICATION,
 	ACP_READOUTS_NOTIFICATION,
-	ACP_REPLAY_META_KEY,
 	ACP_SESSION_CANCEL_METHOD,
 	ACP_SESSION_FORK_METHOD,
 	ACP_SESSION_INTERRUPT_METHOD,
@@ -125,8 +118,6 @@ import {
 	ACP_SETTINGS_PATCH_SAFE_METHOD,
 	ACP_TELEMETRY_UPDATE_NOTIFICATION,
 	ACP_TRUNCATED_META_KEY,
-	ACP_TURN_META_KEY,
-	ACP_USAGE_META_KEY,
 	AcpConnectionList,
 	AcpReadoutsNotification,
 	type AcpAutonomyLevelSchema as AutonomyLevel,
@@ -157,10 +148,10 @@ import { Elicitations } from "./elicitations.js";
 import { EventFault, fleetEvent } from "./fleet-events.js";
 import { Interviews } from "./interviews.js";
 import { Permissions, type PermissionTimers } from "./permissions.js";
-import { projectConfigOptions } from "./session-config.js";
 import { projectSessionOverview, SessionWorkers } from "./session-overview.js";
 import { jobChanged, liveJobs, seedJobs } from "./supervisor/job-projection.js";
-import { beginRebase, branching, moveTo, resetTimeline, settleMove } from "./supervisor/timeline.js";
+import { update } from "./supervisor/session-update.js";
+import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
 import {
 	admit,
 	begin,
@@ -171,20 +162,7 @@ import {
 	runningTurns,
 	turnFailure,
 } from "./supervisor/turn-slots.js";
-import {
-	projectTelemetryValue,
-	sessionInfoTitle,
-	sessionResultTelemetry,
-	sessionUpdateTelemetry,
-} from "./telemetry.js";
-import { projectToolCall } from "./tool-content.js";
-
-/** A time a ledger recorded, as the replay carried it; anything that is not a readable instant is no time at all. */
-function recordedInstant(value: unknown): string | null {
-	if (typeof value !== "string" || value.length > 64) return null;
-	const ms = Date.parse(value);
-	return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
-}
+import { sessionResultTelemetry } from "./telemetry.js";
 
 /** A branch change reads and replays a whole session, which a long one makes slow. */
 const BRANCH_TIMEOUT_MS = 60_000;
@@ -627,7 +605,7 @@ export class Supervisor {
 			});
 			transport.onNotification("session/update", (params) => {
 				try {
-					this.update(owned, params);
+					update(this, owned, params);
 				} catch (error) {
 					const kind = record(record(params).update).sessionUpdate;
 					this.dropFrame(
@@ -808,7 +786,7 @@ export class Supervisor {
 			failTurn(this, entry, new AppProblem("upstream_acp", "Too many unreadable updates from PanCode in one turn."));
 	}
 	/** Keeps the task's newest 32 distinct notice texts. */
-	private notice(entry: Entry, value: string) {
+	notice(entry: Entry, value: string) {
 		const text = boundedText(value, 16384).trim();
 		const notices = this.snapshot(entry.id).telemetry?.notices ?? [];
 		if (text && !notices.includes(text))
@@ -820,186 +798,6 @@ export class Supervisor {
 					telemetry: { notices: [...notices, text].slice(-32) },
 				},
 			});
-	}
-	private update(entry: Entry, value: unknown) {
-		const params = record(value),
-			update = record(params.update),
-			meta = record(params._meta);
-		const metadataUpdate =
-			update.sessionUpdate === "usage_update" ||
-			update.sessionUpdate === "plan" ||
-			update.sessionUpdate === "current_mode_update" ||
-			update.sessionUpdate === "config_option_update" ||
-			update.sessionUpdate === "session_info_update" ||
-			update.sessionUpdate === "available_commands_update";
-		// session/new can send metadata before its response binds the server's ID.
-		if (metadataUpdate && !entry.bound && params.sessionId !== entry.id) return;
-		if (entry.rebase?.mode === "move" && !entry.rebase.moved && params.sessionId !== entry.id)
-			moveTo(this, entry, params.sessionId);
-		if (params.sessionId !== entry.id)
-			throw new FrameFault("foreign session", "ACP update has a different session identity.");
-		if (entry.rebase?.mode === "switch" && !entry.rebase.reset) resetTimeline(this, entry);
-		if (update.sessionUpdate === "current_mode_update") {
-			const autonomy = entry.client.modeUpdate(entry.id, update.currentModeId);
-			this.publish({
-				type: "session.telemetry",
-				payload: { resource: entry.id, revision: this.revision(entry.id), telemetry: { autonomy } },
-			});
-		}
-		// Startup notices arrive as session metadata, not reply text (`src/acp/server.ts`).
-		const sessionNotice = record(record(update._meta)[ACP_NOTICE_META_KEY]);
-		if (update.sessionUpdate === "session_info_update" && typeof sessionNotice.text === "string")
-			this.notice(entry, sessionNotice.text);
-		// A rename from another client of this session, or by the engine itself. A title equal to the held label is a
-		// repeat or an echo and publishes nothing.
-		const title = sessionInfoTitle(update);
-		if (title !== undefined && title !== (this.snapshot(entry.id).label ?? null))
-			this.publish({
-				type: "session.labelled",
-				payload: { resource: entry.id, revision: this.revision(entry.id), label: title },
-			});
-		// The list itself is read on demand; the counter only tells a client its copy is stale.
-		if (update.sessionUpdate === "available_commands_update")
-			this.publish({
-				type: "session.telemetry",
-				payload: {
-					resource: entry.id,
-					revision: this.revision(entry.id),
-					telemetry: { commandsRevision: (this.snapshot(entry.id).telemetry?.commandsRevision ?? 0) + 1 },
-				},
-			});
-		const telemetry = sessionUpdateTelemetry(update);
-		if (telemetry)
-			this.publish({
-				type: "session.telemetry",
-				payload: { resource: entry.id, revision: this.revision(entry.id), telemetry },
-			});
-		if (update.sessionUpdate === "config_option_update") {
-			const options = projectConfigOptions(update.configOptions);
-			if (options === undefined) throw new AppProblem("upstream_acp", "PanCode omitted session configuration.");
-			const connection = record(meta[ACP_SESSION_META_KEY]).connection;
-			const config = {
-				...entry.client.config,
-				options,
-				...(connection === null || (typeof connection === "string" && connection.length <= 128) ? { connection } : {}),
-			};
-			entry.client.config = config;
-			this.publish({
-				type: "session.configured",
-				payload: { resource: entry.id, revision: this.revision(entry.id), config },
-			});
-		}
-		if (metadataUpdate || entry.resuming) return;
-		const replayMeta = record(meta[ACP_REPLAY_META_KEY]);
-		const replay = replayMeta.turn;
-		if (typeof replay === "number" && Number.isInteger(replay) && replay > 0 && replay !== entry.replay) {
-			if (entry.turnId) finishReplay(this, entry);
-			entry.replay = replay;
-			entry.replayStopReason =
-				typeof replayMeta.stopReason === "string" &&
-				["end_turn", "cancelled", "error", "refusal", "max_tokens", "max_turn_requests"].includes(replayMeta.stopReason)
-					? replayMeta.stopReason
-					: "end_turn";
-			const startedAt = recordedInstant(replayMeta.startedAt);
-			const finishedAt = startedAt === null ? null : recordedInstant(replayMeta.finishedAt);
-			if (finishedAt !== null) entry.replayFinishedAt = finishedAt;
-			begin(this, entry, "", "replay", `replay-${replay}`, 0, 0, false, startedAt);
-		}
-		if (entry.replay !== null && meta[ACP_TURN_META_KEY] !== undefined) {
-			const details = Value.Clean(TurnDetails, { ...record(meta[ACP_TURN_META_KEY]) });
-			if (Value.Check(TurnDetails, details)) entry.replayDetails = details;
-		}
-		if (entry.replay !== null && meta[ACP_USAGE_META_KEY] !== undefined) {
-			const usage = Value.Clean(Usage, meta[ACP_USAGE_META_KEY]);
-			if (Value.Check(Usage, usage)) entry.replayUsage = usage;
-		}
-		if (!entry.turnId) throw new FrameFault("no active turn", "ACP update arrived without a turn.");
-		const origin = entry.replay === null ? ("live" as const) : ("replay" as const);
-		const attribution = meta[ACP_AGENT_META_KEY];
-		const projected = attribution === undefined ? undefined : Value.Clean(Provenance, attribution);
-		if (projected !== undefined && !Value.Check(Provenance, projected))
-			throw new FrameFault("attribution", "ACP agent attribution is invalid.");
-		const provenance = projected;
-		const common = {
-			resource: entry.id,
-			revision: this.revision(entry.id),
-			turnId: entry.turnId,
-			origin,
-			...(provenance ? { provenance } : {}),
-		};
-		const kind = update.sessionUpdate;
-		if (kind === "agent_message_chunk" || kind === "agent_thought_chunk" || kind === "user_message_chunk") {
-			const content = record(update.content);
-			if (content.type !== "text" || typeof content.text !== "string")
-				throw new FrameFault("non-text chunk", "ACP message is not a text chunk.");
-			if (kind === "agent_message_chunk" && meta[ACP_NOTICE_META_KEY] !== undefined) {
-				// A yolo continuation is part of the turn it continues, so it stands in that turn's transcript.
-				if (isTranscriptNoticeKey(record(meta[ACP_NOTICE_META_KEY]).key)) {
-					this.publish({
-						type: "turn.tool",
-						payload: {
-							resource: entry.id,
-							revision: this.revision(entry.id),
-							item: {
-								id: `${entry.turnId}:notice:${randomUUID()}`,
-								turnId: entry.turnId,
-								sequence: 0,
-								kind: "notice",
-								toolKind: TRANSCRIPT_NOTICE_KIND,
-								text: boundedText(content.text, 16384).trim(),
-								status: "completed",
-								origin,
-							},
-						},
-					});
-					return;
-				}
-				this.notice(entry, content.text);
-				// A ceiling stop also stands as state until the turn moves again, so the
-				// banner can offer the raise while the request is parked (#424).
-				if (meta[ACP_BUDGET_META_KEY] !== undefined) {
-					const { version: _version, ...block } = record(meta[ACP_BUDGET_META_KEY]);
-					const budget = projectTelemetryValue(BudgetBlock, block);
-					this.publish({
-						type: "session.telemetry",
-						payload: { resource: entry.id, revision: this.revision(entry.id), telemetry: { budget } },
-					});
-				}
-				// An operator memory capture stands as the session's latest chip until the next one (or its own action).
-				if (meta[ACP_MEMORY_CAPTURE_META_KEY] !== undefined) {
-					const memoryCapture = projectTelemetryValue(MemoryCapture, record(meta[ACP_MEMORY_CAPTURE_META_KEY]));
-					this.publish({
-						type: "session.telemetry",
-						payload: { resource: entry.id, revision: this.revision(entry.id), telemetry: { memoryCapture } },
-					});
-				}
-				return;
-			}
-			this.publish({
-				type: kind === "agent_message_chunk" ? "turn.text" : kind === "agent_thought_chunk" ? "turn.thought" : "turn.user",
-				payload: { ...common, text: boundedText(content.text, 16384) },
-			});
-			return;
-		}
-		if (kind === "tool_call" || kind === "tool_call_update") {
-			if (typeof update.toolCallId !== "string" || update.toolCallId.length > 128)
-				throw new AppProblem("upstream_acp", "ACP tool identity is invalid.");
-			const previous = this.snapshot(entry.id).timeline.find(
-				(item) => item.turnId === entry.turnId && item.toolCallId === update.toolCallId,
-			);
-			const item = projectToolCall(update, update.toolCallId, meta, previous, entry.turnId, origin, provenance);
-			this.publish({ type: "turn.tool", payload: { resource: entry.id, revision: this.revision(entry.id), item } });
-			return;
-		}
-		// A `sessionUpdate` kind this build does not know is a newer engine, not a
-		// broken one: the spec's union grows, and the day it does, throwing here
-		// would take `failTurn` -> `retireDetached` and kill a live session's
-		// child mid-turn over a frame the UI would not have drawn anyway. Drop it
-		// and say so. Note the sharp line: a MALFORMED frame of a kind this method
-		// does handle (a chunk that is not text, a tool call with no id) still
-		// throws above, because there continuing means projecting something no
-		// contract describes.
-		console.error(`[pancode:gui] dropped an unrecognized ACP sessionUpdate kind on session ${entry.id}`);
 	}
 	active(id: string) {
 		const entry = this.entries.get(id);
