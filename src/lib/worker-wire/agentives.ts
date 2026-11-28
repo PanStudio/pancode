@@ -203,6 +203,14 @@ const HOST_BODIES = {
 		outcome: Type.Enum(["succeeded", "failed", "canceled", "partial"] as const),
 		manifest: Digest,
 	}),
+	"collective.detach": Body("collective.detach", {
+		batchId: Type.Optional(Text(128)),
+		session: Type.Optional(Text(128)),
+		cwd: Type.Optional(Text(400)),
+		runs: Type.Optional(
+			Type.Array(Type.Object({ runId: Text(128), assignmentId: Text(128), agentId: Text(200) }, Strict), { maxItems: 64 }),
+		),
+	}),
 	"collective.collect": Body("collective.collect", { session: Text(128) }),
 	"collective.told": Body("collective.told", {}),
 };

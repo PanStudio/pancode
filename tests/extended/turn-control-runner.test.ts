@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { DetachedBatchRecord } from "../../src/domains/dispatch/batch-store.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
+import type { DetachedBatchRecord } from "../../src/domains/dispatch/detached-batches.js";
 import type { TurnControlRunnerDeps } from "../../src/session-control/turn-control-runner.js";
 import { createTurnControlRunner } from "../../src/session-control/turn-control-runner.js";
 
