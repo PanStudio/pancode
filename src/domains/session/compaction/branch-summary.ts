@@ -93,16 +93,10 @@ function stringifyPreview(value: unknown): string {
 
 // Payload shapes are read through `message-projection.ts`, the one reader the
 // observation source shares: a string, `{ text }`, or `{ content: [...] }`.
-
-function assistantThinkingText(entry: MessageEntry): string {
-	const payload = entry.payload;
-	const explicit = payloadObject(payload)?.thinking;
-	if (typeof explicit === "string" && explicit.length > 0) return explicit;
-	return contentBlocks(payload)
-		.filter((block) => block.type === "thinking" && typeof block.thinking === "string")
-		.map((block) => block.thinking as string)
-		.join("\n");
-}
+// Assistant thinking blocks are intentionally excluded from compaction and
+// branch summaries: reasoning text is high-volume internal scratchpad that
+// inflates compaction prompts without adding decisions absent from visible
+// replies and tool calls.
 
 function assistantToolCalls(entry: MessageEntry): ReadonlyArray<Record<string, unknown>> {
 	return contentBlocks(entry.payload).filter((block) => block.type === "toolCall");
@@ -204,9 +198,7 @@ export function serializeConversation(
 					parts.push(`[User]: ${clipMessage(text, messageMax)}`);
 					break;
 				case "assistant": {
-					const thinking = assistantThinkingText(entry).trim();
 					const calls = assistantToolCallsText(entry, messageMax).trim();
-					if (thinking.length > 0) parts.push(`[Assistant thinking]: ${clipMessage(thinking, messageMax)}`);
 					if (text.length > 0) parts.push(`[Assistant]: ${clipMessage(text, messageMax)}`);
 					if (calls.length > 0) parts.push(`[Assistant tool calls]: ${calls}`);
 					break;

@@ -44,6 +44,10 @@ export function createEditorInterrupt(
 	};
 
 	const interruptFromEditor = (explicitText?: string, entry?: QueuedChatMessage): void => {
+		if (explicitText === undefined && deps.editor.confirmAutocomplete?.() === "applied") {
+			deps.ui.requestRender();
+			return;
+		}
 		const streaming = deps.chat.isStreaming();
 		const snapshot = captureDraft();
 		let text = (explicitText ?? deps.editor.getTextForSubmit()).trim();
