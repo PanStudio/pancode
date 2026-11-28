@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import {
 	closeCollective,
 	foldLedger,
+	hostLedger,
 	openPeerCollective,
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
@@ -15,12 +16,20 @@ import {
 	renderAgentLedger,
 	renderAgentLedgerSection,
 } from "../../src/domains/dispatch/agent-ledger.js";
-import { endAttemptSeat, joinAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
+import {
+	endAttemptSeat,
+	followSeat,
+	joinAttemptSeat,
+	proposeFromSeat,
+	seatAttempt,
+} from "../../src/domains/dispatch/attempt-ledger.js";
 import { finishRunResult, settleFinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import type { LedgerDeliverySelect } from "../../src/domains/dispatch/worker-channel/ledger-pager.js";
 import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
+import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -206,6 +215,85 @@ test("projection survives run-row resume and renders an empty board and worker s
 		const hiddenEnd = foldLedger(readLedgerSource("board-restricted").entries).collectives[0]?.attempts[0]?.end;
 		assert.equal(hiddenEnd?.outcome, report.outcome);
 		assert.equal(hiddenEnd?.preview, undefined);
+	} finally {
+		env.restore();
+	}
+});
+
+test("a joined seat is handed the messages addressed to it after its join, once each, and none without peer data", async () => {
+	const env = await isolatePancodeEnv("pancode-ledger-peer-data-");
+	try {
+		const peers = await openPeerCollective({
+			ledger: "peer-data",
+			origin: "test",
+			tasks: [
+				{ title: "a", brief: "a" },
+				{ title: "b", brief: "b" },
+			],
+		});
+		const seats = await Promise.all(
+			peers.tasks.map((task) => seatAttempt({ id: "peer-data", collective: peers.collective, task })),
+		);
+		const [a, b] = seats;
+		assert.ok(a && b);
+		const ledger = await hostLedger("peer-data");
+		const message = (to: string, text: string) => ({
+			collective: peers.collective,
+			to: [to],
+			body: { kind: "message" as const, text },
+		});
+		assert.ok(ledger.propose({ principal: "main" }, message(a.member, "before the join")).ok);
+		const capabilities = {
+			hostFacts: true,
+			readBoard: true,
+			propose: true,
+			peerData: true,
+			directive: true,
+			abort: true,
+		};
+		for (const [seat, run] of [
+			[a, "run-a"],
+			[b, "run-b"],
+		] as const) {
+			joinAttemptSeat(seat, {
+				agent: "scout",
+				role: "explorer",
+				run,
+				node: "local",
+				route: { target: "t", model: "m" },
+				capabilities,
+			});
+		}
+		assert.ok("id" in proposeFromSeat(b, message(a.member, "after the join"), undefined, env.dir));
+		assert.ok(ledger.propose({ principal: "main" }, message(b.member, "for the other seat")).ok);
+		let source: LedgerPageSource | undefined;
+		let select: LedgerDeliverySelect | undefined;
+		const stop = followSeat(
+			a,
+			{
+				attach: (bound, deliver) => {
+					source = bound;
+					select = deliver;
+				},
+				wake: () => true,
+			},
+			() => true,
+			true,
+		);
+		assert.ok(source && select);
+		const page = source(0);
+		assert.deepEqual(
+			select(page.entries).map((delivery) => [delivery.from, delivery.text]),
+			[[b.member, "after the join"]],
+		);
+		assert.deepEqual(select(page.entries), []);
+		stop();
+		followSeat(
+			b,
+			{ attach: (_bound, deliver) => assert.equal(deliver, undefined), wake: () => true },
+			() => true,
+			false,
+		)();
 	} finally {
 		env.restore();
 	}

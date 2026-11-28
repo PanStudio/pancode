@@ -138,7 +138,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			};
 			const subscribeBoard = (): (() => void) | null => {
 				const link = capabilities.readBoard ? (attempt.worker.ledger?.() ?? null) : null;
-				return link === null ? null : followSeat(seat, link, flowAdmits);
+				return link === null ? null : followSeat(seat, link, flowAdmits, capabilities.peerData);
 			};
 			if (heldFollower) {
 				subscribeHeldBoard = () => {
