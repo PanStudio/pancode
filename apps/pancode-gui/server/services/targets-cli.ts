@@ -43,7 +43,7 @@ async function readTargets(client: AcpClient): Promise<CliTargets> {
 	if (!Value.Check(AcpTargetList, raw))
 		throw new AppProblem("upstream_acp", "PanCode returned an invalid connection inventory.");
 	const result = {
-		targets: raw.targets.map((target) => ({
+		targets: raw.connections.map((target) => ({
 			id: target.id,
 			runtime: target.runtime,
 			url: target.url ?? null,
@@ -121,9 +121,9 @@ export class TargetsService {
 									throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
 								const probe = Value.Clean(
 									AcpTargetProbe,
-									await client.request(ACP_TARGETS_PROBE_METHOD, { targetId: id }, 60_000),
+									await client.request(ACP_TARGETS_PROBE_METHOD, { connectionId: id }, 60_000),
 								);
-								if (!Value.Check(AcpTargetProbe, probe) || probe.targetId !== id)
+								if (!Value.Check(AcpTargetProbe, probe) || probe.connectionId !== id)
 									throw new AppProblem("upstream_acp", "PanCode returned an invalid connection probe.");
 								return { probe, targets: await readTargets(client) };
 							},
