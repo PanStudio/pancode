@@ -22,6 +22,14 @@ import {
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { attestedToolSignature, createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { toolSignatureOf } from "../../src/lib/worker-wire/protocol.js";
+import { registerAllTools } from "../../src/tools/bootstrap.js";
+import { createGatewayTool } from "../../src/tools/gateway/index.js";
+import { registerHarnessExtensionTools } from "../../src/tools/harness-extensions.js";
+import { applyToolProfile } from "../../src/tools/profiles.js";
+import { createRegistry } from "../../src/tools/registry.js";
+import { makeDispatchBundle } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { trustProjectPackages } from "../harness/project-trust.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
@@ -34,15 +42,6 @@ afterEach(() => {
 	isolatedEnv?.restore();
 	isolatedEnv = null;
 });
-
-import { registerAllTools } from "../../src/tools/bootstrap.js";
-import { createGatewayTool } from "../../src/tools/gateway/index.js";
-import { registerHarnessExtensionTools } from "../../src/tools/harness-extensions.js";
-import { applyToolProfile } from "../../src/tools/profiles.js";
-import { createRegistry } from "../../src/tools/registry.js";
-import { makeDispatchBundle } from "../harness/dispatch.js";
-import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { trustProjectPackages } from "../harness/project-trust.js";
 
 const roots: string[] = [];
 const envBefore = { ...process.env };

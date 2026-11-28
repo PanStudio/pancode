@@ -20,6 +20,16 @@ import { mergeOperatorNamedChecks, operatorNamedChecks } from "../../src/domains
 import { scoutReadWorkspace } from "../../src/domains/dispatch/scout-workspace.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { streamSimple } from "../../src/engine/ai.js";
+import type { EngineModel } from "../../src/engine/types.js";
+import { createDispatchTool } from "../../src/tools/dispatch.js";
+import { dispatchRequestsFromArgs } from "../../src/tools/dispatch-arguments.js";
+import {
+	buildDispatchParameters,
+	type DispatchSchemaComposition,
+	dispatchSchemaCompositionFor,
+	FULL_DISPATCH_SCHEMA_COMPOSITION,
+} from "../../src/tools/dispatch-schema.js";
+import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
@@ -32,17 +42,6 @@ afterEach(() => {
 	isolatedEnv?.restore();
 	isolatedEnv = null;
 });
-
-import type { EngineModel } from "../../src/engine/types.js";
-import { createDispatchTool } from "../../src/tools/dispatch.js";
-import { dispatchRequestsFromArgs } from "../../src/tools/dispatch-arguments.js";
-import {
-	buildDispatchParameters,
-	type DispatchSchemaComposition,
-	dispatchSchemaCompositionFor,
-	FULL_DISPATCH_SCHEMA_COMPOSITION,
-} from "../../src/tools/dispatch-schema.js";
-import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 
 type Schema = { properties: Record<string, Record<string, unknown>> };
 

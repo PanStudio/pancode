@@ -44,6 +44,8 @@ import {
 	windowsArgument,
 } from "../server/launcher/service-model.js";
 import { findLocalServer } from "../server/local-server.js";
+import { serverOptions } from "../server/options.js";
+import { autoOpenBrowser, type controlService, serviceCommand } from "../server/process-policy.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
 
@@ -55,8 +57,6 @@ afterEach(() => {
 	isolatedEnv?.restore();
 	isolatedEnv = null;
 });
-import { serverOptions } from "../server/options.js";
-import { autoOpenBrowser, type controlService, serviceCommand } from "../server/process-policy.js";
 
 const launch = {
 	node: process.execPath,

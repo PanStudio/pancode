@@ -23,6 +23,8 @@ import type { ConnectionDescriptor } from "../../src/domains/providers/types/con
 import { ensurePiAiRegistered } from "../../src/engine/ai.js";
 import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
 import type { EngineModel } from "../../src/engine/types.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { closeServer, readRequestBody, startOpenAICompatFixture } from "../harness/openai-compat-fixture.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
@@ -35,9 +37,6 @@ afterEach(() => {
 	isolatedEnv?.restore();
 	isolatedEnv = null;
 });
-
-import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { closeServer, readRequestBody, startOpenAICompatFixture } from "../harness/openai-compat-fixture.js";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const CLI = join(ROOT, "dist", "cli", "index.js");

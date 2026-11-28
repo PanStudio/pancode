@@ -42,6 +42,8 @@ import { stdioPeer } from "../harness/acp-fake-transport.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { writeSettledRun } from "../harness/settled-run.js";
+import { readModelOf, telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 
 let isolated: IsolatedPancodeEnv | undefined;
 beforeEach(async () => {
@@ -51,9 +53,6 @@ afterEach(() => {
 	isolated?.restore();
 	isolated = undefined;
 });
-
-import { writeSettledRun } from "../harness/settled-run.js";
-import { readModelOf, telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 
 function fixture(
 	entries: ReadonlyArray<SessionEntry> = [],
