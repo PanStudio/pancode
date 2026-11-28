@@ -12,9 +12,15 @@
  *
  * Reads scan agent ledgers through the barrel (`src/domains/agentives/index.ts`); callers filter ownership via
  * `ownership.ts` before surfacing or collecting.
+ *
+ * Append rights follow session ownership (agentives spec 7.2, D16): while another live process owns the batch's
+ * session, its ledger is that process's, and a write from here would fence its writer. A fork collecting then gets the
+ * results without the durable mark, so the batch stays uncollected for its owner, who is still nudged and may collect it
+ * again; that one fork collect is not deduplicated.
  */
 
 import { randomBytes } from "node:crypto";
+import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import type { CollectiveView } from "../agentives/index.js";
 import {
 	collectCollective,
@@ -68,8 +74,7 @@ export interface RegisterDetachedBatchInput {
 	runs: ReadonlyArray<DetachedBatchRun>;
 	sessionId: string | null;
 	cwd?: string;
-	board?: LedgerBoardRef;
-	/** Existing collective opened for this dispatch (`peers` or `serialized`); opened here when omitted. */
+	/** Existing collective opened for this dispatch (`peers` or `serialized`); a `serialized` one is opened here when omitted. */
 	collective?: LedgerBoardRef;
 }
 
@@ -175,8 +180,13 @@ function locateDetachedBatch(
 	return null;
 }
 
+/** Another live process owns the batch's session, and so its ledger (spec 7.2, D16). */
+function ownedElsewhere(record: DetachedBatchRecord): boolean {
+	return record.sessionId !== null && registeredLiveOwner(record.sessionId) !== null;
+}
+
 export async function registerDetachedBatch(input: RegisterDetachedBatchInput): Promise<DetachedBatchRecord> {
-	let target = input.collective ?? input.board ?? null;
+	let target = input.collective ?? null;
 	if (target === null) {
 		const ledgerId =
 			input.sessionId !== null && input.sessionId.length > 0
@@ -187,7 +197,7 @@ export async function registerDetachedBatch(input: RegisterDetachedBatchInput): 
 			origin: input.runs.length > 1 ? "dispatch detached batch" : "dispatch detached",
 			tasks: input.runs.map((run) => ({ title: run.agentId, brief: run.assignmentId })),
 			policy: {
-				form: input.board !== undefined ? "peers" : "serialized",
+				form: "serialized",
 				audience: "all",
 				carry: "none",
 				failure: "continue",
@@ -231,14 +241,15 @@ export function getDetachedBatch(batchId: string): DetachedBatchRecord | null {
 
 /**
  * Idempotent: an already-collected batch keeps its original collection time and collector. A later collect by the
- * dispatching session itself counts as that session having learned who collected it first (`collective.told`).
+ * dispatching session itself counts as that session having learned who collected it first (`collective.told`). Null,
+ * with nothing written, while another live process owns the batch's session.
  */
 export async function markDetachedBatchCollected(
 	batchId: string,
 	collectorSessionId?: string | null,
 ): Promise<DetachedBatchRecord | null> {
 	const located = locateDetachedBatch(batchId);
-	if (located === null) return null;
+	if (located === null || ownedElsewhere(located.record)) return null;
 	const view = await collectCollective(located.ledger, located.collective, collectorSessionId);
 	return view === undefined ? null : projectDetachedBatch(located.ledger, view);
 }
@@ -246,6 +257,6 @@ export async function markDetachedBatchCollected(
 /** Records `collective.told` once the dispatching session learned another session collected the batch. */
 export async function markDetachedBatchOwnerTold(batchId: string): Promise<void> {
 	const located = locateDetachedBatch(batchId);
-	if (located === null) return;
+	if (located === null || ownedElsewhere(located.record)) return;
 	await tellCollectiveOwner(located.ledger, located.collective);
 }
