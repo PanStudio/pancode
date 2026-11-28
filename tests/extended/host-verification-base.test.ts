@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, it } from "node:test";
+import { afterEach, beforeEach, it } from "node:test";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { hostVerificationSandbox } from "../../src/core/sandbox/host-verification-sandbox.js";
 import { pancodeConfigPath } from "../../src/core/xdg.js";
@@ -16,8 +16,20 @@ import {
 	runHostVerification,
 } from "../../src/domains/dispatch/host-verification.js";
 import { judgedFileSha256, readJudgedFile } from "../../src/tools/verify/scripts.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 process.env.PANCODE_VERIFICATION_SLOT_DIR = mkdtempSync(join(tmpdir(), "pancode-verification-slot-"));
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-host-verification-base-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 type ResolvedCheck = NonNullable<DispatchRequest["resolvedVerification"]>[number];
 

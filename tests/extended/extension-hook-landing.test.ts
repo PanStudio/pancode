@@ -3,7 +3,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type TestContext, test } from "node:test";
+import { afterEach, beforeEach, type TestContext, test } from "node:test";
 import type { ExtensionHookEvent } from "@pancode/sdk/extension";
 import { Type } from "typebox";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -20,15 +20,28 @@ import { createMcpCapabilitySource } from "../../src/tools/gateway/mcp-capabilit
 import type { McpCapabilitySource } from "../../src/tools/gateway/mcp-capability-types.js";
 import { readTool } from "../../src/tools/read.js";
 import { createRegistry } from "../../src/tools/registry.js";
-import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
+import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+const pendingCleanups: Array<() => Promise<void> | void> = [];
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-hook-landing-");
+});
+afterEach(async () => {
+	while (pendingCleanups.length > 0) {
+		await pendingCleanups.pop()?.();
+	}
+	isolated?.restore();
+	isolated = undefined;
+});
 
 /** A registry whose awaited phase runs one installed extension's before_tool hook, recording what it was sent. */
 async function hookedRegistry(t: TestContext, tools: string[], onHook?: () => void) {
-	const env = await isolatePancodeEnv("pancode-hook-landing-");
-	const source = path.join(env.dir, "source");
-	const workspace = path.join(env.dir, "workspace");
+	ok(isolated);
+	const source = path.join(isolated.dir, "source");
+	const workspace = path.join(isolated.dir, "workspace");
 	mkdirSync(source);
 	mkdirSync(path.join(workspace, "real", "sub"), { recursive: true });
 	writeFileSync(
@@ -52,7 +65,6 @@ async function hookedRegistry(t: TestContext, tools: string[], onHook?: () => vo
 	process.chdir(workspace);
 	t.after(() => {
 		process.chdir(previous);
-		env.restore();
 	});
 	const events: ExtensionHookEvent[] = [];
 	const bridge = createExtensionRuntimeHookBridge();
@@ -154,9 +166,7 @@ test("a tool hook can name the MCP tools it cannot list by name", async (t) => {
 });
 
 /** A dispatch tool over a stub dispatch domain that never spawns a worker. */
-async function admissionOnlyDispatchTool(t: TestContext) {
-	isolateDispatchState();
-	t.after(() => restoreDispatchState());
+async function admissionOnlyDispatchTool() {
 	const context = dispatchStubContext();
 	const agents = context.getContract("agents");
 	ok(agents);
@@ -166,7 +176,7 @@ async function admissionOnlyDispatchTool(t: TestContext) {
 		},
 	});
 	await bundle.extension.start();
-	t.after(() => bundle.extension.stop?.());
+	pendingCleanups.push(() => bundle.extension.stop?.());
 	const tool = createDispatchTool({
 		dispatch: bundle.contract,
 		getAgentSpecs: () => agents.listSpecs(),
@@ -225,7 +235,7 @@ test("a server family hook keeps the gateway's ownership when mcp.yaml changes m
 test("a dispatch hook is told the workers admission parsed, their directories and where their roots land", async (t) => {
 	const { workspace } = await hookedRegistry(t, ["dispatch"]);
 	symlinkSync(path.join(workspace, "real", "sub"), path.join(workspace, "linked"), "dir");
-	const tool = await admissionOnlyDispatchTool(t);
+	const tool = await admissionOnlyDispatchTool();
 	const prepared = tool.prepareAdmissionArguments?.({
 		tasks: JSON.stringify([{ task: "Fix the off-by-one in counter.js" }]),
 		agent: " coder ",
@@ -259,7 +269,7 @@ test("a dispatch hook is told the workers admission parsed, their directories an
 
 test("a review dispatch's landing names the reviewer the loop starts, not only the builder", async (t) => {
 	const { workspace } = await hookedRegistry(t, ["dispatch"]);
-	const tool = await admissionOnlyDispatchTool(t);
+	const tool = await admissionOnlyDispatchTool();
 	const prepared = tool.prepareAdmissionArguments?.({
 		tasks: JSON.stringify([{ task: "Fix the off-by-one in counter.js" }]),
 		agent: "coder",
@@ -298,7 +308,7 @@ test("a review dispatch's landing names the reviewer the loop starts, not only t
 
 test("a dispatch naming a read-only recipe lands that worker read-only", async (t) => {
 	await hookedRegistry(t, ["dispatch"]);
-	const tool = await admissionOnlyDispatchTool(t);
+	const tool = await admissionOnlyDispatchTool();
 	const prepared = tool.prepareAdmissionArguments?.({
 		tasks: JSON.stringify([{ task: "Map where counter.js is used" }]),
 		agent: "scout",

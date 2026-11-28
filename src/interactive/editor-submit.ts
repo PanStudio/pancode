@@ -78,6 +78,8 @@ export interface EditorSubmitEditor {
 	/** Literal text that came back from the queue, which the next command must not append to. */
 	setRestoredText?(text: string): void;
 	setText(text: string): void;
+	/** Confirm an open autocomplete menu before an Alt+S interrupt sends a partial draft. */
+	confirmAutocomplete?(): "none" | "applied" | "submit";
 	/** The worker a just-submitted line was addressed to from Fleet Runs, when `target` is that hidden address. */
 	sentSteerAgent?(target: string): string | null;
 	addToHistory(text: string): void;

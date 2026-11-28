@@ -83,6 +83,7 @@ export {
 	fuzzyMatch,
 	getCapabilities,
 	getKeybindings,
+	getSelectPageIndex,
 	Image,
 	Input,
 	isKeyRelease,

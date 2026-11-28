@@ -1179,6 +1179,69 @@ export class PancodeEditor extends Editor {
 		);
 	}
 
+	/**
+	 * Confirm the highlighted autocomplete suggestion through pi-tui's `Editor.confirmAutocomplete()`
+	 * while preserving PanCode's arming, staleness, disabled-row, and `runsBare` command-row rules.
+	 */
+	override confirmAutocomplete(): "none" | "applied" | "submit" {
+		const armed = this.syncSuggestionArming();
+		if (!armed) {
+			if (super.isShowingAutocomplete()) {
+				this.suggestionEngine().cancelAutocomplete?.();
+				this.autocompleteDockOpen = false;
+			}
+			return "none";
+		}
+		if (this.suggestionsAreStale()) {
+			this.suggestionEngine().cancelAutocomplete?.();
+			this.autocompleteDockOpen = false;
+			return "none";
+		}
+		if (this.isShowingAutocomplete() && this.selectedSuggestion()?.disabledReason) {
+			// A row that refuses keeps the list and the reason under it. Closing would strand a partial `/co` on the composer.
+			return "applied";
+		}
+		if (!this.isShowingAutocomplete()) return "none";
+		const textBefore = this.getText();
+		const selected = this.selectedSuggestion();
+		this.autocompleteDockOpen = false;
+		const outcome = super.confirmAutocomplete();
+		if (outcome === "none") return "none";
+		this.revision += 1;
+		const textAfter = this.getText();
+		this.pastedBangOffsets = remapPastedBangOffsets(textBefore, textAfter, this.pastedBangOffsets, false);
+		if (textAfter !== textBefore) this.restoredDraft = false;
+		// A command row that runs bare is the one row Enter runs: `/con` Enter opens the context view.
+		// A bare `/` typed no command, so its first row is not a choice: Enter only completes it.
+		// SlashAutocompleteProvider returns command prefixes without the leading `/` (e.g. "con"), so
+		// pi-tui's super.confirmAutocomplete() returns "applied" for those rows; check runsCommandRow
+		// directly rather than gating on outcome === "submit".
+		const typedCommand = /^\/(\S*)/u.exec(textBefore.trimStart())?.[1] ?? "";
+		const runsCommandRow = selected?.kind === "command" && selected.runsBare === true && typedCommand.length > 0;
+		if (runsCommandRow) return "submit";
+		if (outcome === "submit") {
+			this.onChange?.(textAfter);
+		}
+		// A slash row that left the line as typed (`/model claude-sonnet-5.5` typed in full) has nothing for
+		// the operator to confirm, so the same Enter submits instead of being swallowed by the list.
+		if (textBefore.trimStart().startsWith("/") && textAfter === textBefore && !this.isShowingAutocomplete()) {
+			return "submit";
+		}
+		if (textAfter !== textBefore) this.reopenAfterCompletion();
+		return "applied";
+	}
+
+	private reopenAfterCompletion(): void {
+		if (cursorEndsDirectoryPath(this)) {
+			// Directory rows are submenus on the same provider. Re-open immediately
+			// after acceptance so ↑/↓ continues in the child tree without requiring
+			// a second Tab. Pi's provider request remains the only completion path.
+			super.handleInput("\t");
+		} else if (cursorAwaitsSlashArgument(this)) {
+			this.reopenSuggestions(true);
+		}
+	}
+
 	/** Paste is always literal; a later deliberate key submits it. */
 	override handleInput(data: string): void {
 		this.revision += 1;
@@ -1195,8 +1258,14 @@ export class PancodeEditor extends Editor {
 		const pasteMutation = this.bracketedPasteActive || openedPaste;
 		const textBeforeInput = this.getText();
 		const keybindings = getKeybindings();
-		const armed = this.syncSuggestionArming();
 		this.autoOpenPending = false;
+		if (super.isShowingAutocomplete() && keybindings.matches(data, "tui.select.confirm")) {
+			if (this.confirmAutocomplete() === "applied") {
+				if (this.parkedDraft !== null && this.getText().length === 0) this.setText("");
+				return;
+			}
+		}
+		const armed = this.syncSuggestionArming();
 		if (!armed && super.isShowingAutocomplete()) {
 			const moves = (["tui.select.up", "tui.select.down", "tui.select.pageUp", "tui.select.pageDown"] as const).some(
 				(action) => keybindings.matches(data, action),
@@ -1207,31 +1276,21 @@ export class PancodeEditor extends Editor {
 				return;
 			}
 			if (keybindings.matches(data, "tui.input.tab")) this.suggestionArmed = true;
-			else if (keybindings.matches(data, "tui.select.confirm")) {
-				// Nothing is selected, so Enter submits the line as typed.
-				this.suggestionEngine().cancelAutocomplete?.();
-				this.autocompleteDockOpen = false;
-			}
 		}
-		const acceptsSuggestion =
-			keybindings.matches(data, "tui.input.tab") || keybindings.matches(data, "tui.select.confirm");
-		if (acceptsSuggestion && this.suggestionsAreStale()) {
-			// Enter then submits the line as typed and Tab asks again, instead of applying a row to text it was not built for.
+		const acceptsTab = keybindings.matches(data, "tui.input.tab");
+		if (acceptsTab && this.suggestionsAreStale()) {
 			this.suggestionEngine().cancelAutocomplete?.();
 			this.autocompleteDockOpen = false;
-			if (keybindings.matches(data, "tui.input.tab") && this.getText().trimStart().startsWith("/")) {
+			if (this.getText().trimStart().startsWith("/")) {
 				this.reopenSuggestions();
 				return;
 			}
-		} else if (acceptsSuggestion && this.isShowingAutocomplete() && this.selectedSuggestion()?.disabledReason) {
+		} else if (acceptsTab && this.isShowingAutocomplete() && this.selectedSuggestion()?.disabledReason) {
 			// A row that refuses keeps the list and the reason under it. Closing would strand a partial `/co` on the composer.
 			return;
 		} else this.suggestionsAreStale();
 		const killsText = KILL_ACTIONS.some((action) => keybindings.matches(data, action));
-		const closesSuggestions =
-			keybindings.matches(data, "tui.select.cancel") ||
-			keybindings.matches(data, "tui.input.tab") ||
-			keybindings.matches(data, "tui.select.confirm");
+		const closesSuggestions = keybindings.matches(data, "tui.select.cancel") || acceptsTab;
 		if (closesSuggestions) this.autocompleteDockOpen = false;
 		// Pi expands and trims the buffer immediately before onSubmit. Envelope a
 		// pasted bang draft for that synchronous handoff so the Bash parser can
@@ -1245,38 +1304,12 @@ export class PancodeEditor extends Editor {
 			super.handleInput(data);
 			return;
 		}
-		const completingDirectory =
-			this.isShowingAutocomplete() &&
-			(keybindings.matches(data, "tui.input.tab") || keybindings.matches(data, "tui.select.confirm"));
-		const textBeforeCompletion = completingDirectory ? this.getText() : "";
-		// Enter on a slash suggestion only completes it. Pi's Enter also submits when the completed
-		// token begins with "/", which would run `/export /tmp/x` from a path row before the operator
-		// confirmed it, so the row is accepted through the Tab route and the line waits for Enter.
-		const slashRow =
-			completingDirectory && keybindings.matches(data, "tui.select.confirm") && this.getText().trimStart().startsWith("/")
-				? this.selectedSuggestion()
-				: null;
-		const completesSlashRow = slashRow !== null;
-		// A command row that runs bare is the one row Enter runs: `/con` Enter opens the context view.
-		// A bare `/` typed no command, so its first row is not a choice: Enter only completes it.
-		const typedCommand = /^\/(\S*)/u.exec(textBeforeCompletion.trimStart())?.[1] ?? "";
-		const runsCommandRow = slashRow?.kind === "command" && slashRow.runsBare === true && typedCommand.length > 0;
-		super.handleInput(completesSlashRow ? "\t" : data);
-		// A row that left the line as typed (`/model claude-sonnet-5.5` typed in full) has nothing for
-		// the operator to confirm, so the same Enter submits instead of being swallowed by the list.
-		const submitsUnchanged =
-			completesSlashRow && (runsCommandRow || (this.getText() === textBeforeCompletion && !this.isShowingAutocomplete()));
-		if (submitsUnchanged) super.handleInput(data);
+		const completingTab = this.isShowingAutocomplete() && acceptsTab;
+		const textBeforeCompletion = completingTab ? this.getText() : "";
+		super.handleInput(data);
 		if (killsText) this.followSuggestionsAfterKill(textBeforeInput);
-		if (completingDirectory && !submitsUnchanged && this.getText() !== textBeforeCompletion) {
-			if (cursorEndsDirectoryPath(this)) {
-				// Directory rows are submenus on the same provider. Re-open immediately
-				// after acceptance so ↑/↓ continues in the child tree without requiring
-				// a second Tab. Pi's provider request remains the only completion path.
-				super.handleInput("\t");
-			} else if (cursorAwaitsSlashArgument(this)) {
-				this.reopenSuggestions(true);
-			}
+		if (completingTab && this.getText() !== textBeforeCompletion) {
+			this.reopenAfterCompletion();
 		} else if (data === " " && !pasteMutation && !super.isShowingAutocomplete() && cursorAwaitsSlashArgument(this)) {
 			// A space after a command or subcommand asks what comes next.
 			this.reopenSuggestions(true);

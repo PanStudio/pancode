@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, notStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
 import { createStdioTransport } from "../../src/acp/transport.js";
-import { makeScratchHome } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-acp-session-close-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 test("ACP transport close waits for an admitted context command to settle", async () => {
 	const handlers = new Map<string, (params: unknown) => unknown>();

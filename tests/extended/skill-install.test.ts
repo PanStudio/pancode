@@ -4,16 +4,26 @@ import { match, ok, strictEqual } from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { isSkillActivation, skillActivationFromToolDetails } from "../../src/core/skill-activation.js";
 import { normalizedSkillHash } from "../../src/domains/hub/skills/content-hash.js";
 import { loadSkills, parsePendingSkillRequests } from "../../src/domains/hub/skills/loader.js";
 import { createPendingSkillToolPolicy } from "../../src/session-control/chat-loop/messages.js";
 import { createContextTool } from "../../src/tools/context/index.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-skill-install-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function scratchRoot(): string {
 	const root = mkdtempSync(join(tmpdir(), "pancode-skill-contract-"));
@@ -114,72 +124,69 @@ describe("skill install and activation boundary", () => {
 	});
 
 	it("separates context-prime installation, explicit-path availability, suggestion and slash activation", async () => {
-		const isolated = await isolatePancodeEnv("pancode-prime-stages-");
-		try {
-			const project = join(isolated.dir, "project");
-			mkdirSync(project);
-			// Keep source and installed discovery independent inside the scratch project.
-			const source = join(isolated.dir, "source", "context-prime");
-			cpSync(join(process.cwd(), "hub", "packs", "skills", "context", "context-prime"), source, { recursive: true });
-			strictEqual(
-				loadSkills({ cwd: project, home: isolated.dir }).items.some((skill) => skill.name === "context-prime"),
-				false,
-			);
-			const destination = join(project, ".pancode", "skills", "context-prime");
-			cpSync(source, destination, { recursive: true });
-			const installed = { path: join(destination, "SKILL.md") };
-			strictEqual(
-				normalizedSkillHash(readFileSync(installed.path, "utf8")),
-				normalizedSkillHash(readFileSync(join(source, "SKILL.md"), "utf8")),
-			);
-			ok(existsSync(installed.path));
-			ok(loadSkills({ cwd: project, home: isolated.dir }).items.some((skill) => skill.name === "context-prime"));
+		const isolated = isolatedEnv;
+		ok(isolated);
+		const project = join(isolated.dir, "project");
+		mkdirSync(project);
+		// Keep source and installed discovery independent inside the scratch project.
+		const source = join(isolated.dir, "source", "context-prime");
+		cpSync(join(process.cwd(), "hub", "packs", "skills", "context", "context-prime"), source, { recursive: true });
+		strictEqual(
+			loadSkills({ cwd: project, home: isolated.dir }).items.some((skill) => skill.name === "context-prime"),
+			false,
+		);
+		const destination = join(project, ".pancode", "skills", "context-prime");
+		cpSync(source, destination, { recursive: true });
+		const installed = { path: join(destination, "SKILL.md") };
+		strictEqual(
+			normalizedSkillHash(readFileSync(installed.path, "utf8")),
+			normalizedSkillHash(readFileSync(join(source, "SKILL.md"), "utf8")),
+		);
+		ok(existsSync(installed.path));
+		ok(loadSkills({ cwd: project, home: isolated.dir }).items.some((skill) => skill.name === "context-prime"));
 
-			// The --skill entry wiring supplies explicitSkillPaths; that exposes the
-			// skill at cli scope but does not create an operator activation request.
-			const loaderOptions = { disableDiscovery: true, explicitSkillPaths: [installed.path] } as const;
-			const list = loadSkills({ cwd: project, ...loaderOptions });
-			strictEqual(list.items.length, 1);
-			strictEqual(list.items[0]?.scope, "cli");
-			strictEqual(list.items[0]?.source, "path");
-			const context = createContextTool({
-				getCwd: () => project,
-				getSkillLoaderOptions: () => loaderOptions,
-				skillMarketplace: false,
-			});
-			const listing = await context.run({ scope: "skills" });
-			strictEqual(listing.kind, "ok");
-			if (listing.kind === "ok") {
-				match(listing.output, /Explicitly supplied session skills \(not installed packages\):/u);
-				match(listing.output, /session availability does not mean PanCode installed or copied them/u);
-				match(listing.output, /Other-agent skill folders are discovery-only\. Explicitly import into PanCode before use/u);
-				match(listing.output, /context-prime \(source: path; scope: cli; file:/u);
-				match(listing.output, /Suggested skill: \/skill <name>/u);
-				ok(!listing.output.includes("# Context Prime"), "listing must not activate or expose the workflow body");
-			}
-			const denied = await context.run({ scope: "skills", name: "context-prime" });
-			strictEqual(denied.kind, "error");
-			if (denied.kind === "error") match(denied.message, /only the operator can activate a skill/u);
+		// The --skill entry wiring supplies explicitSkillPaths; that exposes the
+		// skill at cli scope but does not create an operator activation request.
+		const loaderOptions = { disableDiscovery: true, explicitSkillPaths: [installed.path] } as const;
+		const list = loadSkills({ cwd: project, ...loaderOptions });
+		strictEqual(list.items.length, 1);
+		strictEqual(list.items[0]?.scope, "cli");
+		strictEqual(list.items[0]?.source, "path");
+		const context = createContextTool({
+			getCwd: () => project,
+			getSkillLoaderOptions: () => loaderOptions,
+			skillMarketplace: false,
+		});
+		const listing = await context.run({ scope: "skills" });
+		strictEqual(listing.kind, "ok");
+		if (listing.kind === "ok") {
+			match(listing.output, /Explicitly supplied session skills \(not installed packages\):/u);
+			match(listing.output, /session availability does not mean PanCode installed or copied them/u);
+			match(listing.output, /Other-agent skill folders are discovery-only\. Explicitly import into PanCode before use/u);
+			match(listing.output, /context-prime \(source: path; scope: cli; file:/u);
+			match(listing.output, /Suggested skill: \/skill <name>/u);
+			ok(!listing.output.includes("# Context Prime"), "listing must not activate or expose the workflow body");
+		}
+		const denied = await context.run({ scope: "skills", name: "context-prime" });
+		strictEqual(denied.kind, "error");
+		if (denied.kind === "error") match(denied.message, /only the operator can activate a skill/u);
 
-			const pending = parsePendingSkillRequests(
-				"/skill context-prime Give only a brief orientation of this scratch repository; no implementation is requested.",
-				list,
-				{ cwd: project },
-			);
-			const pendingSkillPolicy = createPendingSkillToolPolicy(pending.pendingSkillRequests);
-			ok(pendingSkillPolicy);
-			const activated = await context.run({ scope: "skills", name: "context-prime" }, { pendingSkillPolicy });
-			strictEqual(activated.kind, "ok");
-			if (activated.kind === "ok") {
-				match(activated.output, /# Context Prime/u);
-				match(activated.output, /source: slash-command/u);
-				const activation = skillActivationFromToolDetails(activated.details, "orientation-turn");
-				ok(activation);
-				strictEqual(activation.name, "context-prime");
-				strictEqual(activation.filePath, installed.path);
-			}
-		} finally {
-			isolated.restore();
+		const pending = parsePendingSkillRequests(
+			"/skill context-prime Give only a brief orientation of this scratch repository; no implementation is requested.",
+			list,
+			{ cwd: project },
+		);
+		const pendingSkillPolicy = createPendingSkillToolPolicy(pending.pendingSkillRequests);
+		ok(pendingSkillPolicy);
+		const activated = await context.run({ scope: "skills", name: "context-prime" }, { pendingSkillPolicy });
+		strictEqual(activated.kind, "ok");
+		if (activated.kind === "ok") {
+			match(activated.output, /# Context Prime/u);
+			match(activated.output, /source: slash-command/u);
+			const activation = skillActivationFromToolDetails(activated.details, "orientation-turn");
+			ok(activation);
+			strictEqual(activation.name, "context-prime");
+			strictEqual(activation.filePath, installed.path);
 		}
 	});
 

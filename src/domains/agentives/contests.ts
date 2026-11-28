@@ -6,18 +6,18 @@
  * blinding (judges and reviewers never receive a ledger binding or candidate entries), and records D15 isolation
  * honestly (`unenforced` whenever the OS sandbox is off or unproved, never "sealed").
  */
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
 import type { CollectiveView } from "./fold.js";
-import { hostLedger, releaseHostLedger } from "./host.js";
-import type { AgentLedger } from "./ledger.js";
+import type { AgentLedger, HostEntryDraft } from "./ledger.js";
+import { hostLedger, releaseHostLedger } from "./writer-registry.js";
 
 export type ContestIsolation = "enforced" | "unenforced";
-export type AttemptOutcome = BodyOf<"attempt.end">["outcome"];
-export type NoRunReason = NonNullable<BodyOf<"attempt.end">["noRun"]>;
-export type CloseOutcome = BodyOf<"collective.close">["outcome"];
+type AttemptOutcome = BodyOf<"attempt.end">["outcome"];
+type NoRunReason = NonNullable<BodyOf<"attempt.end">["noRun"]>;
+type CloseOutcome = BodyOf<"collective.close">["outcome"];
 
-export interface SandboxIsolationReceipt {
+interface SandboxIsolationReceipt {
 	readonly mode: string;
 	readonly backend: string | null;
 	readonly available?: boolean | null;
@@ -26,10 +26,6 @@ export interface SandboxIsolationReceipt {
 
 const HEX_64 = /^[0-9a-f]{64}$/;
 const INVALID_LEDGER_CHARS = /[^A-Za-z0-9._-]+/g;
-
-function sha256Hex(value: string): string {
-	return createHash("sha256").update(value).digest("hex");
-}
 
 function toDigest(value: string | undefined, fallback: string): string {
 	if (value !== undefined) {
@@ -143,7 +139,7 @@ function defaultMemberCapabilities(peerData: boolean): BodyOf<"member.join">["ca
 	};
 }
 
-export interface MemberJoinInput {
+interface MemberJoinInput {
 	run: string;
 	agent: string;
 	role?: string;
@@ -152,7 +148,7 @@ export interface MemberJoinInput {
 	model?: string;
 }
 
-export interface AttemptEndInput {
+interface AttemptEndInput {
 	outcome: AttemptOutcome;
 	run?: string;
 	noRun?: NoRunReason;
@@ -161,7 +157,7 @@ export interface AttemptEndInput {
 	settlement?: string;
 }
 
-export interface ContestBoardOptions {
+interface ContestBoardOptions {
 	ledgerId: string;
 	root?: string | undefined;
 	origin: string;
@@ -197,22 +193,109 @@ export interface ContestBoard {
 	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
 }
 
-/** Open a `competitors` / `slot` collective for `dispatch(compete)`. Returns null if the store cannot open. */
-export async function openContestBoard(options: ContestBoardOptions): Promise<ContestBoard | null> {
+/** The `member.join` a board records for one of its seats. */
+function memberJoinBody(
+	member: string,
+	attempt: string,
+	join: MemberJoinInput,
+	defaults: { agent: string; role: string; peerData: boolean },
+): BodyOf<"member.join"> {
+	return {
+		kind: "member.join",
+		member,
+		attempt,
+		agent: clampText(join.agent, 200, defaults.agent),
+		role: clampText(join.role ?? defaults.role, 64, defaults.role),
+		run: clampText(join.run, 128, attempt),
+		node: clampText(join.node ?? "local", 128, "local"),
+		route: {
+			connection: clampText(join.connection ?? "default", 200, "default"),
+			model: clampText(join.model ?? "default", 200, "default"),
+		},
+		capabilities: defaultMemberCapabilities(defaults.peerData),
+	};
+}
+
+function attemptEndBody(member: string, attempt: string, end: AttemptEndInput): BodyOf<"attempt.end"> {
+	return {
+		kind: "attempt.end",
+		member,
+		attempt,
+		...(end.run ? { run: clampText(end.run, 128, attempt) } : { noRun: end.noRun ?? "cancelled-before-spawn" }),
+		outcome: end.outcome,
+		...(end.settlement ? { settlement: toDigest(end.settlement, attempt) } : {}),
+		...(end.evidence ? { evidence: clampText(end.evidence, 400, end.outcome) } : {}),
+		...(end.preview ? { preview: clampText(end.preview, 1000, "") } : {}),
+	};
+}
+
+/** What every board shares: its collective on the host writer, a refusal-tolerant append, the render and the close. */
+interface Board {
+	readonly ledger: AgentLedger;
+	readonly ledgerId: string;
+	readonly collective: string;
+	readonly tasks: string[];
+	record(draft: Omit<HostEntryDraft, "collective">): string | null;
+	renderBoard(isolationOverride?: ContestIsolation): string | null;
+	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
+}
+
+/**
+ * Open a collective and its initial tasks on the host writer. Null, with the writer released, when the store cannot
+ * open or refuses the collective.
+ */
+async function openBoard(
+	options: { ledgerId: string; root?: string | undefined },
+	taskCount: number,
+	open: BodyOf<"collective.open">,
+	add: (tasks: readonly string[]) => BodyOf<"graph.revise">["add"],
+): Promise<Board | null> {
 	const ledgerId = normalizeLedgerId(options.ledgerId);
+	const root = options.root || undefined;
 	let ledger: AgentLedger;
 	try {
-		ledger = await hostLedger(ledgerId, options.root || undefined);
+		ledger = await hostLedger(ledgerId, root);
 	} catch {
 		return null;
 	}
-
 	const collective = ledger.nextCollectiveId();
-	const task = ledger.nextTaskIds(1)[0] ?? "t1";
-	const workers = Math.max(1, options.candidateCount);
-	const opened = safeRecord(ledger, {
+	const tasks = ledger.nextTaskIds(taskCount);
+	const record = (draft: Omit<HostEntryDraft, "collective">): string | null =>
+		safeRecord(ledger, { collective, ...draft });
+	if (record({ body: open }) === null) {
+		await releaseHostLedger(ledgerId, root).catch(() => {});
+		return null;
+	}
+	record({ body: { kind: "graph.revise", add: add(tasks), revise: [], cancel: [], rewire: [] } });
+	let closed = false;
+	return {
+		ledger,
+		ledgerId,
 		collective,
-		body: {
+		tasks,
+		record,
+		renderBoard(isolationOverride) {
+			const snap = ledger.snapshot({ role: "coord" });
+			const view = snap.state.collectives.find((c) => c.id === collective);
+			return view ? renderCollectiveBoard(view, isolationOverride) : null;
+		},
+		async close(outcome, manifestSeed) {
+			if (!closed) {
+				closed = true;
+				record({ body: { kind: "collective.close", outcome, manifest: toDigest(undefined, manifestSeed) } });
+			}
+			await releaseHostLedger(ledgerId, root).catch(() => {});
+		},
+	};
+}
+
+/** Open a `competitors` / `slot` collective for `dispatch(compete)`. Returns null if the store cannot open. */
+export async function openContestBoard(options: ContestBoardOptions): Promise<ContestBoard | null> {
+	const workers = Math.max(1, options.candidateCount);
+	const board = await openBoard(
+		options,
+		1,
+		{
 			kind: "collective.open",
 			form: "competitors",
 			audience: "slot",
@@ -224,34 +307,23 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 			...(options.plan ? { plan: toDigest(options.plan, options.origin) } : {}),
 			isolation: options.isolation,
 		},
-	});
-	if (opened === null) {
-		await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
-		return null;
-	}
-	safeRecord(ledger, {
-		collective,
-		body: {
-			kind: "graph.revise",
-			add: [
-				{
-					task,
-					def: {
-						title: clampText(options.title, 200, "contest"),
-						dependsOn: [],
-						writes: clampPaths(options.writes),
-						brief: toDigest(undefined, options.brief),
-					},
+		([task]) => [
+			{
+				task: task ?? "t1",
+				def: {
+					title: clampText(options.title, 200, "contest"),
+					dependsOn: [],
+					writes: clampPaths(options.writes),
+					brief: toDigest(undefined, options.brief),
 				},
-			],
-			revise: [],
-			cancel: [],
-			rewire: [],
-		},
-	});
-
-	let closed = false;
+			},
+		],
+	);
+	if (board === null) return null;
+	const { ledger, ledgerId, collective, record } = board;
+	const task = board.tasks[0] ?? "t1";
 	const seatForSlot = (slot: number): string => `m${Math.max(1, Math.floor(slot))}`;
+	const join = { agent: "candidate", role: "candidate", peerData: false };
 
 	return {
 		ledger,
@@ -267,52 +339,17 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 		},
 		assignCandidate(slot) {
 			const attempt = `a${slot}`;
-			const id = safeRecord(ledger, {
-				collective,
-				task,
-				body: { kind: "task.assign", member: seatForSlot(slot), attempt, slot },
-			});
+			const id = record({ task, body: { kind: "task.assign", member: seatForSlot(slot), attempt, slot } });
 			return id === null ? null : attempt;
 		},
-		joinCandidate(slot, attempt, join) {
-			return safeRecord(ledger, {
-				collective,
-				task,
-				body: {
-					kind: "member.join",
-					member: seatForSlot(slot),
-					attempt,
-					agent: clampText(join.agent, 200, "candidate"),
-					role: clampText(join.role ?? "candidate", 64, "candidate"),
-					run: clampText(join.run, 128, attempt),
-					node: clampText(join.node ?? "local", 128, "local"),
-					route: {
-						connection: clampText(join.connection ?? "default", 200, "default"),
-						model: clampText(join.model ?? "default", 200, "default"),
-					},
-					capabilities: defaultMemberCapabilities(false),
-				},
-			});
+		joinCandidate(slot, attempt, input) {
+			return record({ task, body: memberJoinBody(seatForSlot(slot), attempt, input, join) });
 		},
 		endCandidate(slot, attempt, end) {
-			return safeRecord(ledger, {
-				collective,
-				task,
-				body: {
-					kind: "attempt.end",
-					member: seatForSlot(slot),
-					attempt,
-					...(end.run ? { run: clampText(end.run, 128, attempt) } : { noRun: end.noRun ?? "cancelled-before-spawn" }),
-					outcome: end.outcome,
-					...(end.settlement ? { settlement: toDigest(end.settlement, attempt) } : {}),
-					...(end.evidence ? { evidence: clampText(end.evidence, 400, end.outcome) } : {}),
-					...(end.preview ? { preview: clampText(end.preview, 1000, "") } : {}),
-				},
-			});
+			return record({ task, body: attemptEndBody(seatForSlot(slot), attempt, end) });
 		},
 		recordVerdict(input) {
-			return safeRecord(ledger, {
-				collective,
+			return record({
 				task,
 				body: {
 					kind: "verdict",
@@ -325,36 +362,14 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 			});
 		},
 		recordDecision(verdictEntryId, act, author) {
-			return safeRecord(ledger, {
-				collective,
-				refs: [verdictEntryId],
-				...(author ? { author } : {}),
-				body: { kind: "decision", act },
-			});
+			return record({ refs: [verdictEntryId], ...(author ? { author } : {}), body: { kind: "decision", act } });
 		},
-		renderBoard(isolationOverride) {
-			const snap = ledger.snapshot({ role: "coord" });
-			const view = snap.state.collectives.find((c) => c.id === collective);
-			return view ? renderCollectiveBoard(view, isolationOverride) : null;
-		},
-		async close(outcome, manifestSeed) {
-			if (!closed) {
-				closed = true;
-				safeRecord(ledger, {
-					collective,
-					body: {
-						kind: "collective.close",
-						outcome,
-						manifest: toDigest(undefined, manifestSeed),
-					},
-				});
-			}
-			await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
-		},
+		renderBoard: board.renderBoard,
+		close: board.close,
 	};
 }
 
-export interface CouncilBoardOptions {
+interface CouncilBoardOptions {
 	ledgerId: string;
 	root?: string;
 	origin: string;
@@ -387,21 +402,12 @@ export interface CouncilBoard {
 
 /** Open a `peers` / `round` collective for `dispatch(council)`. Returns null if the store cannot open. */
 export async function openCouncilBoard(options: CouncilBoardOptions): Promise<CouncilBoard | null> {
-	const ledgerId = normalizeLedgerId(options.ledgerId);
-	let ledger: AgentLedger;
-	try {
-		ledger = await hostLedger(ledgerId, options.root || undefined);
-	} catch {
-		return null;
-	}
-
-	const collective = ledger.nextCollectiveId();
-	const rounds = Math.max(1, options.rounds);
-	const tasks = ledger.nextTaskIds(rounds);
 	const workers = Math.max(1, options.rosterSize);
-	const opened = safeRecord(ledger, {
-		collective,
-		body: {
+	const briefDigest = toDigest(undefined, options.brief);
+	const board = await openBoard(
+		options,
+		Math.max(1, options.rounds),
+		{
 			kind: "collective.open",
 			form: "peers",
 			audience: "round",
@@ -412,17 +418,8 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 			origin: clampText(options.origin, 200, "council"),
 			isolation: options.isolation,
 		},
-	});
-	if (opened === null) {
-		await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
-		return null;
-	}
-	const briefDigest = toDigest(undefined, options.brief);
-	safeRecord(ledger, {
-		collective,
-		body: {
-			kind: "graph.revise",
-			add: tasks.map((task, idx) => {
+		(tasks) =>
+			tasks.map((task, idx) => {
 				const prev = idx > 0 ? tasks[idx - 1] : undefined;
 				return {
 					task,
@@ -434,16 +431,13 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 					},
 				};
 			}),
-			revise: [],
-			cancel: [],
-			rewire: [],
-		},
-	});
-
-	let closed = false;
+	);
+	if (board === null) return null;
+	const { ledger, ledgerId, collective, tasks, record } = board;
 	const seatForIndex = (seatIndex: number): string => `m${Math.max(1, seatIndex + 1)}`;
 	const taskForRound = (round: number): string =>
 		tasks[Math.max(0, Math.min(tasks.length - 1, round - 1))] ?? tasks[0] ?? "t1";
+	const join = { agent: "member", role: "council", peerData: true };
 
 	return {
 		ledger,
@@ -454,52 +448,20 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 		seatForIndex,
 		assignSeat(round, seatIndex) {
 			const attempt = `r${round}a${seatIndex + 1}`;
-			const id = safeRecord(ledger, {
-				collective,
+			const id = record({
 				task: taskForRound(round),
 				body: { kind: "task.assign", member: seatForIndex(seatIndex), attempt },
 			});
 			return id === null ? null : attempt;
 		},
-		joinSeat(round, seatIndex, attempt, join) {
-			return safeRecord(ledger, {
-				collective,
-				task: taskForRound(round),
-				body: {
-					kind: "member.join",
-					member: seatForIndex(seatIndex),
-					attempt,
-					agent: clampText(join.agent, 200, "member"),
-					role: clampText(join.role ?? "council", 64, "council"),
-					run: clampText(join.run, 128, attempt),
-					node: clampText(join.node ?? "local", 128, "local"),
-					route: {
-						connection: clampText(join.connection ?? "default", 200, "default"),
-						model: clampText(join.model ?? "default", 200, "default"),
-					},
-					capabilities: defaultMemberCapabilities(true),
-				},
-			});
+		joinSeat(round, seatIndex, attempt, input) {
+			return record({ task: taskForRound(round), body: memberJoinBody(seatForIndex(seatIndex), attempt, input, join) });
 		},
 		endSeat(round, seatIndex, attempt, end) {
-			return safeRecord(ledger, {
-				collective,
-				task: taskForRound(round),
-				body: {
-					kind: "attempt.end",
-					member: seatForIndex(seatIndex),
-					attempt,
-					...(end.run ? { run: clampText(end.run, 128, attempt) } : { noRun: end.noRun ?? "cancelled-before-spawn" }),
-					outcome: end.outcome,
-					...(end.settlement ? { settlement: toDigest(end.settlement, attempt) } : {}),
-					...(end.evidence ? { evidence: clampText(end.evidence, 400, end.outcome) } : {}),
-					...(end.preview ? { preview: clampText(end.preview, 1000, "") } : {}),
-				},
-			});
+			return record({ task: taskForRound(round), body: attemptEndBody(seatForIndex(seatIndex), attempt, end) });
 		},
 		recordBarrier(round, presentSeats, missingSeats) {
-			return safeRecord(ledger, {
-				collective,
+			return record({
 				body: {
 					kind: "round.barrier",
 					round,
@@ -511,29 +473,12 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 				},
 			});
 		},
-		renderBoard(isolationOverride) {
-			const snap = ledger.snapshot({ role: "coord" });
-			const view = snap.state.collectives.find((c) => c.id === collective);
-			return view ? renderCollectiveBoard(view, isolationOverride) : null;
-		},
-		async close(outcome, manifestSeed) {
-			if (!closed) {
-				closed = true;
-				safeRecord(ledger, {
-					collective,
-					body: {
-						kind: "collective.close",
-						outcome,
-						manifest: toDigest(undefined, manifestSeed),
-					},
-				});
-			}
-			await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
-		},
+		renderBoard: board.renderBoard,
+		close: board.close,
 	};
 }
 
-export interface ReviewBoardOptions {
+interface ReviewBoardOptions {
 	ledgerId: string;
 	root?: string | undefined;
 	origin: string;
@@ -544,7 +489,7 @@ export interface ReviewBoardOptions {
 	writes?: readonly string[] | undefined;
 }
 
-export interface ReviewBoard {
+interface ReviewBoard {
 	readonly ledger: AgentLedger;
 	readonly ledgerId: string;
 	readonly collective: string;
@@ -565,20 +510,10 @@ export interface ReviewBoard {
 
 /** Open a `serialized` / `gate` collective for `dispatch(review)`. Returns null if the store cannot open. */
 export async function openReviewBoard(options: ReviewBoardOptions): Promise<ReviewBoard | null> {
-	const ledgerId = normalizeLedgerId(options.ledgerId);
-	let ledger: AgentLedger;
-	try {
-		ledger = await hostLedger(ledgerId, options.root || undefined);
-	} catch {
-		return null;
-	}
-
-	const collective = ledger.nextCollectiveId();
-	const task = ledger.nextTaskIds(1)[0] ?? "t1";
-	const seat = "m1";
-	const opened = safeRecord(ledger, {
-		collective,
-		body: {
+	const board = await openBoard(
+		options,
+		1,
+		{
 			kind: "collective.open",
 			form: "serialized",
 			audience: "all",
@@ -589,33 +524,23 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 			origin: clampText(options.origin, 200, "review"),
 			isolation: options.isolation,
 		},
-	});
-	if (opened === null) {
-		await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
-		return null;
-	}
-	safeRecord(ledger, {
-		collective,
-		body: {
-			kind: "graph.revise",
-			add: [
-				{
-					task,
-					def: {
-						title: clampText(options.title, 200, "review"),
-						dependsOn: [],
-						writes: clampPaths(options.writes),
-						brief: toDigest(undefined, options.brief),
-					},
+		([task]) => [
+			{
+				task: task ?? "t1",
+				def: {
+					title: clampText(options.title, 200, "review"),
+					dependsOn: [],
+					writes: clampPaths(options.writes),
+					brief: toDigest(undefined, options.brief),
 				},
-			],
-			revise: [],
-			cancel: [],
-			rewire: [],
-		},
-	});
-
-	let closed = false;
+			},
+		],
+	);
+	if (board === null) return null;
+	const { ledger, ledgerId, collective, record } = board;
+	const task = board.tasks[0] ?? "t1";
+	const seat = "m1";
+	const join = { agent: "builder", role: "builder", peerData: true };
 
 	return {
 		ledger,
@@ -625,52 +550,17 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 		seat,
 		assignCycle(cycle) {
 			const attempt = `a${cycle}`;
-			const id = safeRecord(ledger, {
-				collective,
-				task,
-				body: { kind: "task.assign", member: seat, attempt },
-			});
+			const id = record({ task, body: { kind: "task.assign", member: seat, attempt } });
 			return id === null ? null : attempt;
 		},
-		joinBuilder(attempt, join) {
-			return safeRecord(ledger, {
-				collective,
-				task,
-				body: {
-					kind: "member.join",
-					member: seat,
-					attempt,
-					agent: clampText(join.agent, 200, "builder"),
-					role: clampText(join.role ?? "builder", 64, "builder"),
-					run: clampText(join.run, 128, attempt),
-					node: clampText(join.node ?? "local", 128, "local"),
-					route: {
-						connection: clampText(join.connection ?? "default", 200, "default"),
-						model: clampText(join.model ?? "default", 200, "default"),
-					},
-					capabilities: defaultMemberCapabilities(true),
-				},
-			});
+		joinBuilder(attempt, input) {
+			return record({ task, body: memberJoinBody(seat, attempt, input, join) });
 		},
 		endBuilder(attempt, end) {
-			return safeRecord(ledger, {
-				collective,
-				task,
-				body: {
-					kind: "attempt.end",
-					member: seat,
-					attempt,
-					...(end.run ? { run: clampText(end.run, 128, attempt) } : { noRun: end.noRun ?? "cancelled-before-spawn" }),
-					outcome: end.outcome,
-					...(end.settlement ? { settlement: toDigest(end.settlement, attempt) } : {}),
-					...(end.evidence ? { evidence: clampText(end.evidence, 400, end.outcome) } : {}),
-					...(end.preview ? { preview: clampText(end.preview, 1000, "") } : {}),
-				},
-			});
+			return record({ task, body: attemptEndBody(seat, attempt, end) });
 		},
 		recordVerdict(input) {
-			return safeRecord(ledger, {
-				collective,
+			return record({
 				task,
 				body: {
 					kind: "verdict",
@@ -681,24 +571,7 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 				},
 			});
 		},
-		renderBoard(isolationOverride) {
-			const snap = ledger.snapshot({ role: "coord" });
-			const view = snap.state.collectives.find((c) => c.id === collective);
-			return view ? renderCollectiveBoard(view, isolationOverride) : null;
-		},
-		async close(outcome, manifestSeed) {
-			if (!closed) {
-				closed = true;
-				safeRecord(ledger, {
-					collective,
-					body: {
-						kind: "collective.close",
-						outcome,
-						manifest: toDigest(undefined, manifestSeed),
-					},
-				});
-			}
-			await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
-		},
+		renderBoard: board.renderBoard,
+		close: board.close,
 	};
 }

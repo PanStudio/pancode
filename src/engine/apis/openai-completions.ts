@@ -20,6 +20,7 @@ import {
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { SseDecoder } from "@earendil-works/pi-ai/utils/sse";
 import type { BackendCompletionTimings, BackendTimingsSource } from "../../core/cache-telemetry.js";
 import {
 	liteLLMRouteFailureMessage,
@@ -141,8 +142,8 @@ interface ResponseModelIdCapture {
 	 */
 	contentFilter: boolean;
 	finishReasonObserved: boolean;
-	buffer: string;
-	decoder: TextDecoder | null;
+	/** Decodes the event stream once, so a large event costs time linear in its size. */
+	sse: SseDecoder | null;
 	/** A 2xx answer to a streaming request whose body is not an event stream (captive portal, JSON error, plain completion). */
 	nonStreamBody: { status: number; contentType: string; excerpt: string } | null;
 }
@@ -239,22 +240,19 @@ function isContentFilterErrorFrame(error: unknown): boolean {
  * remaining read of the SSE stream; `captureErrorBody` still reads a non-2xx
  * body from a clone.
  */
-function observeErrorFrameBytes(chunk: Uint8Array | undefined, capture: ResponseModelIdCapture, flush = false): void {
-	if (!capture.decoder) return;
-	capture.buffer += chunk ? capture.decoder.decode(chunk, { stream: !flush }) : capture.decoder.decode();
-	const lines = capture.buffer.split("\n");
-	capture.buffer = flush ? "" : (lines.pop() ?? "");
-	for (const line of lines) {
-		const data = line.startsWith("data:") ? line.slice("data:".length).trimStart() : "";
-		if (!data.includes('"error"')) continue;
+function observeErrorFrameBytes(chunk: Uint8Array | undefined, capture: ResponseModelIdCapture): void {
+	if (!capture.sse) return;
+	const events = chunk ? capture.sse.push(chunk) : capture.sse.end();
+	if (!chunk) capture.sse = null;
+	for (const event of events) {
+		if (!event.data.includes('"error"')) continue;
 		try {
-			const payload = JSON.parse(data) as unknown;
+			const payload = JSON.parse(event.data) as unknown;
 			if (isRecord(payload) && isContentFilterErrorFrame(payload.error)) capture.contentFilter = true;
 		} catch {
 			// A partial or vendor-specific event is pi-ai's parsing concern.
 		}
 	}
-	if (flush) capture.decoder = null;
 }
 
 const NON_STREAM_EXCERPT_BYTES = 2048;
@@ -357,7 +355,7 @@ function observeEventStream(response: Response, capture: ResponseModelIdCapture)
 			},
 			flush() {
 				capture.observed = true;
-				observeErrorFrameBytes(undefined, capture, true);
+				observeErrorFrameBytes(undefined, capture);
 			},
 		}),
 	);
@@ -393,8 +391,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 		diffusionFrames: diffusionFramesActive(model) ? [] : null,
 		contentFilter: false,
 		finishReasonObserved: false,
-		buffer: "",
-		decoder: new TextDecoder(),
+		sse: new SseDecoder(),
 		nonStreamBody: null,
 	};
 	const fetchImpl: NonNullable<StreamOptions["fetch"]> =

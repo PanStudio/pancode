@@ -6,14 +6,25 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { readCodewiki, writeCodewiki } from "../../src/domains/context/codewiki/artifact.js";
 import { buildCodewiki } from "../../src/domains/context/codewiki/indexer.js";
 import { computeFingerprint, isStale } from "../../src/domains/context/fingerprint.js";
 import { readPancodeState } from "../../src/domains/context/state.js";
 
-import { makeScratchHome } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-context-map-freshness-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const require = createRequire(import.meta.url);
 const loader = require.resolve("tsx");

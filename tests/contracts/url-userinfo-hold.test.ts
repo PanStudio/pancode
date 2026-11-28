@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { createJsonCredentialScrub } from "../../src/cli/modes/json-stream.js";
 import { formatDispatchHumanOutput } from "../../src/cli/run-output.js";
 import { combineLiveBashOutput } from "../../src/core/bash-exec.js";
@@ -54,7 +54,16 @@ import {
 } from "../../src/tools/bash.js";
 import { deterministicDiagnosticSummary } from "../../src/tools/result-disposition.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("url-userinfo-hold-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 const SEED = 0x5eed;
 const DOCUMENTS = 60;
@@ -1501,120 +1510,95 @@ function feedRows(runId: string, ...items: (string | RunEventJournalBody)[]): st
 		.join("");
 }
 
-test("a run feed releases held text only at a message that stopped on purpose", async () => {
-	const env = await isolatePancodeEnv("url-userinfo-feed-");
-	try {
-		const open = "clone https://user:ZQXJ";
-		for (const stopReason of ["stop", "toolUse"]) {
-			const end: RunEventJournalBody = { kind: "event", type: "message_end", stopReason };
-			strictEqual(feedRows(`done-${stopReason}`, "well ", open, end), `well ${open}[message_end]`);
+test("a run feed releases held text only at a message that stopped on purpose", () => {
+	const open = "clone https://user:ZQXJ";
+	for (const stopReason of ["stop", "toolUse"]) {
+		const end: RunEventJournalBody = { kind: "event", type: "message_end", stopReason };
+		strictEqual(feedRows(`done-${stopReason}`, "well ", open, end), `well ${open}[message_end]`);
+	}
+	strictEqual(
+		feedRows("dev-server", "see http://localhost:8080", MESSAGE_STOP, "next message "),
+		"see http://localhost:8080[message_end]",
+	);
+	for (const stopReason of ["length", "error", "aborted", "unknown"]) {
+		const end: RunEventJournalBody = { kind: "event", type: "message_end", stopReason };
+		strictEqual(
+			feedRows(`cut-${stopReason}`, open, end, "the next message is whole ", MESSAGE_STOP),
+			"clone https://user:[message_end]the next message is whole [message_end]",
+		);
+	}
+	const attempt: RunEventJournalBody = { kind: "event", type: "attempt_start", detail: "retry" };
+	strictEqual(
+		feedRows("retried", open, attempt, "second try ", MESSAGE_STOP),
+		"clone https://user:[attempt_start]second try [message_end]",
+	);
+	strictEqual(
+		feedRows("died", open, { kind: "result", outcome: "failed", exitCode: 1 }, { kind: "terminal", outcome: "failed" }),
+		"clone https://user:[result][terminal]",
+	);
+});
+
+test("a row arriving mid-text splits nothing and loses nothing on a completed run", () => {
+	const cases = [
+		"https://user:ZQXJZQXJ@host/repo",
+		"password: ZQXJZQXJ",
+		"password = ZQXJZQXJ",
+		"password=ZQXJZQXJ",
+		"Authorization: Bearer ZQXJZQXJ",
+	];
+	let run = 0;
+	for (const secret of cases) {
+		const text = `before words ${secret} after words here now`;
+		for (let offset = 1; offset < text.length; offset += 1) {
+			run += 1;
+			const rows = feedRows(`mid-${run}`, text.slice(0, offset), WARNING, text.slice(offset), MESSAGE_STOP);
+			const where = `offset ${offset} of ${text}`;
+			strictEqual(rows.match(SECRET_LETTERS), null, where);
+			const shown = rows.replace("[route_warning]", "").replace("[message_end]", "");
+			strictEqual(shown, redactSecretsText(text, createRedactionTally()), where);
 		}
-		strictEqual(
-			feedRows("dev-server", "see http://localhost:8080", MESSAGE_STOP, "next message "),
-			"see http://localhost:8080[message_end]",
-		);
-		for (const stopReason of ["length", "error", "aborted", "unknown"]) {
-			const end: RunEventJournalBody = { kind: "event", type: "message_end", stopReason };
-			strictEqual(
-				feedRows(`cut-${stopReason}`, open, end, "the next message is whole ", MESSAGE_STOP),
-				"clone https://user:[message_end]the next message is whole [message_end]",
-			);
-		}
-		const attempt: RunEventJournalBody = { kind: "event", type: "attempt_start", detail: "retry" };
-		strictEqual(
-			feedRows("retried", open, attempt, "second try ", MESSAGE_STOP),
-			"clone https://user:[attempt_start]second try [message_end]",
-		);
-		strictEqual(
-			feedRows("died", open, { kind: "result", outcome: "failed", exitCode: 1 }, { kind: "terminal", outcome: "failed" }),
-			"clone https://user:[result][terminal]",
-		);
-	} finally {
-		env.restore();
 	}
 });
 
-test("a row arriving mid-text splits nothing and loses nothing on a completed run", async () => {
-	const env = await isolatePancodeEnv("url-userinfo-feed-");
-	try {
-		const cases = [
-			"https://user:ZQXJZQXJ@host/repo",
-			"password: ZQXJZQXJ",
-			"password = ZQXJZQXJ",
-			"password=ZQXJZQXJ",
-			"Authorization: Bearer ZQXJZQXJ",
-		];
-		let run = 0;
-		for (const secret of cases) {
-			const text = `before words ${secret} after words here now`;
-			for (let offset = 1; offset < text.length; offset += 1) {
-				run += 1;
-				const rows = feedRows(`mid-${run}`, text.slice(0, offset), WARNING, text.slice(offset), MESSAGE_STOP);
-				const where = `offset ${offset} of ${text}`;
-				strictEqual(rows.match(SECRET_LETTERS), null, where);
-				const shown = rows.replace("[route_warning]", "").replace("[message_end]", "");
-				strictEqual(shown, redactSecretsText(text, createRedactionTally()), where);
-			}
-		}
-	} finally {
-		env.restore();
-	}
+test("the end of a text block releases the carry in order, for a runtime whose tools run inside one message", () => {
+	const tool: RunEventJournalBody = { kind: "event", type: "pancode_tool_start", tool: "bash" };
+	strictEqual(
+		feedRows("in-order", "let me check the file", tool, "it looks fine", MESSAGE_STOP),
+		"let me check the file[pancode_tool_start]it looks fine[message_end]",
+	);
 });
 
-test("the end of a text block releases the carry in order, for a runtime whose tools run inside one message", async () => {
-	const env = await isolatePancodeEnv("url-userinfo-feed-");
-	try {
-		const tool: RunEventJournalBody = { kind: "event", type: "pancode_tool_start", tool: "bash" };
-		strictEqual(
-			feedRows("in-order", "let me check the file", tool, "it looks fine", MESSAGE_STOP),
-			"let me check the file[pancode_tool_start]it looks fine[message_end]",
-		);
-	} finally {
-		env.restore();
-	}
+test("the run feed's bound never splits a password across rows and keeps what a long harmless token cannot hide", () => {
+	const long = "q".repeat(4100);
+	const rest = " words here now ";
+	const bound = feedRows("bound", `${long}https://user:ZQXJ`, "ZQXJ@host/x next", rest, MESSAGE_STOP);
+	strictEqual(bound, `${long}https://user:[redacted:url-userinfo]@host/x next words here now [message_end]`);
+	const oversized = feedRows("over", `https://user:${"Z".repeat(5000)}`, "ZQ@host/x next", rest, MESSAGE_STOP);
+	strictEqual(oversized.match(SECRET_LETTERS), null);
+	strictEqual(oversized.endsWith(`words here now [message_end]`), true);
+	const name = feedRows("name", `${long} https://user`, ":ZQXJ@host/x next", rest, MESSAGE_STOP);
+	strictEqual(name.match(SECRET_LETTERS), null);
+	const scheme = feedRows("scheme", `${long} https:/`, "/user:ZQXJ@host/x next", rest, MESSAGE_STOP);
+	strictEqual(scheme.match(SECRET_LETTERS), null);
+	const key = feedRows("key", `${long}password:`, " ZQXJ next", rest, MESSAGE_STOP);
+	strictEqual(key.match(SECRET_LETTERS), null);
+	const url = `https://example.com/${"q".repeat(5000)}`;
+	strictEqual(feedRows("plain", url, "/rest next", rest, MESSAGE_STOP), `${url}/rest next${rest}[message_end]`);
+	const cut = feedRows("message", `${long}https://user:ZQXJ`, MESSAGE_STOP, "whole next message ", MESSAGE_STOP);
+	// A message that stopped on purpose settled the URL with no `@`, with or without a bound in it, so it reads whole.
+	strictEqual(cut, `${long}https://user:ZQXJ[message_end]whole next message [message_end]`);
 });
 
-test("the run feed's bound never splits a password across rows and keeps what a long harmless token cannot hide", async () => {
-	const env = await isolatePancodeEnv("url-userinfo-feed-");
-	try {
-		const long = "q".repeat(4100);
-		const rest = " words here now ";
-		const bound = feedRows("bound", `${long}https://user:ZQXJ`, "ZQXJ@host/x next", rest, MESSAGE_STOP);
-		strictEqual(bound, `${long}https://user:[redacted:url-userinfo]@host/x next words here now [message_end]`);
-		const oversized = feedRows("over", `https://user:${"Z".repeat(5000)}`, "ZQ@host/x next", rest, MESSAGE_STOP);
-		strictEqual(oversized.match(SECRET_LETTERS), null);
-		strictEqual(oversized.endsWith(`words here now [message_end]`), true);
-		const name = feedRows("name", `${long} https://user`, ":ZQXJ@host/x next", rest, MESSAGE_STOP);
-		strictEqual(name.match(SECRET_LETTERS), null);
-		const scheme = feedRows("scheme", `${long} https:/`, "/user:ZQXJ@host/x next", rest, MESSAGE_STOP);
-		strictEqual(scheme.match(SECRET_LETTERS), null);
-		const key = feedRows("key", `${long}password:`, " ZQXJ next", rest, MESSAGE_STOP);
-		strictEqual(key.match(SECRET_LETTERS), null);
-		const url = `https://example.com/${"q".repeat(5000)}`;
-		strictEqual(feedRows("plain", url, "/rest next", rest, MESSAGE_STOP), `${url}/rest next${rest}[message_end]`);
-		const cut = feedRows("message", `${long}https://user:ZQXJ`, MESSAGE_STOP, "whole next message ", MESSAGE_STOP);
-		// A message that stopped on purpose settled the URL with no `@`, with or without a bound in it, so it reads whole.
-		strictEqual(cut, `${long}https://user:ZQXJ[message_end]whole next message [message_end]`);
-	} finally {
-		env.restore();
-	}
-});
-
-test("writer eviction keeps a run's held text and its discard", async () => {
-	const env = await isolatePancodeEnv("url-userinfo-feed-");
-	try {
-		appendRunFeed("held", { kind: "event", type: "text", detail: "see https://user:ZQ" });
-		appendRunFeed("guarded", { kind: "event", type: "text", detail: `${"q".repeat(4100)}https://user:ZQ` });
-		for (let index = 0; index < 300; index += 1) feedRows(`other-${index}`, "some words", MESSAGE_STOP);
-		const held = feedRows("held", "XJ@host/x next words", MESSAGE_STOP);
-		strictEqual(held.match(SECRET_LETTERS), null);
-		strictEqual(held, "see https://user:[redacted:url-userinfo]@host/x next words[message_end]");
-		const guarded = feedRows("guarded", "XJ@host/x next words here now ", MESSAGE_STOP);
-		strictEqual(guarded.match(SECRET_LETTERS), null);
-		strictEqual(guarded.endsWith("words here now [message_end]"), true);
-	} finally {
-		env.restore();
-	}
+test("writer eviction keeps a run's held text and its discard", () => {
+	appendRunFeed("held", { kind: "event", type: "text", detail: "see https://user:ZQ" });
+	appendRunFeed("guarded", { kind: "event", type: "text", detail: `${"q".repeat(4100)}https://user:ZQ` });
+	for (let index = 0; index < 300; index += 1) feedRows(`other-${index}`, "some words", MESSAGE_STOP);
+	const held = feedRows("held", "XJ@host/x next words", MESSAGE_STOP);
+	strictEqual(held.match(SECRET_LETTERS), null);
+	strictEqual(held, "see https://user:[redacted:url-userinfo]@host/x next words[message_end]");
+	const guarded = feedRows("guarded", "XJ@host/x next words here now ", MESSAGE_STOP);
+	strictEqual(guarded.match(SECRET_LETTERS), null);
+	strictEqual(guarded.endsWith("words here now [message_end]"), true);
 });
 
 test("a cut-off message's text on its message_end row keeps its open URL back", () => {
@@ -1685,40 +1669,35 @@ test("live command output keeps stdout's open URL back past stderr, and a finish
 	strictEqual(shown("curl https://user:ZQXJ", ""), "curl https://user:");
 });
 
-test("a worker's stream reaches the feed file held when it dies and whole when it stops", async () => {
-	const env = await isolatePancodeEnv("url-userinfo-feed-");
-	try {
-		const handlers = new Map<string, (payload: unknown) => void>();
-		const bus = {
-			subscribe(name: string, handler: (payload: unknown) => void) {
-				handlers.set(name, handler);
-				return () => {};
-			},
-			emit() {},
-		};
-		const bridge = attachRunEventJournalBridge(bus as never, { nowMs: () => 0 });
-		const progress = (runId: string, event: unknown) => handlers.get("run.progressed")?.({ runId, agentId: "a", event });
-		const end = (stopReason: string) => ({
-			type: "message_end",
-			message: { role: "assistant", content: [], usage: { input: 1, output: 1, totalTokens: 2 }, stopReason },
-		});
-		const open = "clone https://user:ZQXJ";
-		progress("stopped", { type: "text_delta", delta: open });
-		progress("stopped", end("stop"));
-		handlers.get("run.completed")?.({ runId: "stopped", agentId: "a", outcome: "completed", outcomeDetail: null });
-		progress("aborted", { type: "text_delta", delta: open });
-		progress("aborted", end("aborted"));
-		handlers.get("run.failed")?.({ runId: "aborted", agentId: "a", outcome: "failed", outcomeDetail: null });
-		progress("killed", { type: "text_delta", delta: open });
-		handlers.get("run.failed")?.({ runId: "killed", agentId: "a", outcome: "failed", outcomeDetail: null });
-		bridge.stop();
-		const text = (runId: string) => feedRows(runId).replace(/^\[open\]/u, "");
-		strictEqual(text("stopped"), `${open}[message_end][result][terminal]`);
-		strictEqual(text("aborted"), "clone https://user:[message_end][result][terminal]");
-		strictEqual(text("killed"), "clone https://user:[result][terminal]");
-	} finally {
-		env.restore();
-	}
+test("a worker's stream reaches the feed file held when it dies and whole when it stops", () => {
+	const handlers = new Map<string, (payload: unknown) => void>();
+	const bus = {
+		subscribe(name: string, handler: (payload: unknown) => void) {
+			handlers.set(name, handler);
+			return () => {};
+		},
+		emit() {},
+	};
+	const bridge = attachRunEventJournalBridge(bus as never, { nowMs: () => 0 });
+	const progress = (runId: string, event: unknown) => handlers.get("run.progressed")?.({ runId, agentId: "a", event });
+	const end = (stopReason: string) => ({
+		type: "message_end",
+		message: { role: "assistant", content: [], usage: { input: 1, output: 1, totalTokens: 2 }, stopReason },
+	});
+	const open = "clone https://user:ZQXJ";
+	progress("stopped", { type: "text_delta", delta: open });
+	progress("stopped", end("stop"));
+	handlers.get("run.completed")?.({ runId: "stopped", agentId: "a", outcome: "completed", outcomeDetail: null });
+	progress("aborted", { type: "text_delta", delta: open });
+	progress("aborted", end("aborted"));
+	handlers.get("run.failed")?.({ runId: "aborted", agentId: "a", outcome: "failed", outcomeDetail: null });
+	progress("killed", { type: "text_delta", delta: open });
+	handlers.get("run.failed")?.({ runId: "killed", agentId: "a", outcome: "failed", outcomeDetail: null });
+	bridge.stop();
+	const text = (runId: string) => feedRows(runId).replace(/^\[open\]/u, "");
+	strictEqual(text("stopped"), `${open}[message_end][result][terminal]`);
+	strictEqual(text("aborted"), "clone https://user:[message_end][result][terminal]");
+	strictEqual(text("killed"), "clone https://user:[result][terminal]");
 });
 
 test("a quoted secret that holds spaces stays hidden one-shot, in every frame and across appends", () => {

@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { LEASE_CLOCK_SKEW_MS, LEASE_HEARTBEAT_MS, LEASE_TTL_MS } from "../../src/domains/dispatch/lease-clock.js";
 import { joinWriterSet, WriterSetBusyError } from "../../src/domains/dispatch/writer-set.js";
@@ -30,6 +30,19 @@ import {
 import { createDispatchAdmissionController } from "../../src/tools/dispatch-admission.js";
 import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "../../src/tools/dispatch-plan.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
+
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-dispatch-preservation-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function git(root: string, ...args: string[]) {
 	return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -459,8 +472,6 @@ test("a two-cycle fleet loop persists independently recoverable states before re
 	const { compileExecutionPlan } = await import("../../src/domains/dispatch/execution-plan.js");
 	const { executeFleetRun } = await import("../../src/domains/dispatch/fleet-run.js");
 	const { workspaceCheckpointRef } = await import("../../src/domains/dispatch/workspace-checkpoint.js");
-	const { isolatePancodeEnv } = await import("../harness/scratch-env.js");
-	const env = await isolatePancodeEnv("pancode-loop-ref-");
 	const root = repo();
 	try {
 		const head = git(root, "rev-parse", "HEAD"),
@@ -537,7 +548,6 @@ test("a two-cycle fleet loop persists independently recoverable states before re
 		strictEqual(readFileSync(join(root, ".git", "index")).equals(index), true);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
-		await env.restore();
 	}
 });
 test("a worktree-scoped fleet runs every step in one kept task worktree that fleet land lands", async () => {
@@ -545,8 +555,6 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 	const { compileFleetExecutionPlan } = await import("../../src/domains/dispatch/fleet-plan.js");
 	const { executeFleetRun } = await import("../../src/domains/dispatch/fleet-run.js");
 	const { executeTaskLand, planTaskLand } = await import("../../src/tools/task-land.js");
-	const { isolatePancodeEnv } = await import("../harness/scratch-env.js");
-	const env = await isolatePancodeEnv("pancode-fleet-worktree-");
 	const root = repo();
 	try {
 		const playbook = parsePlaybook(
@@ -621,7 +629,6 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 		strictEqual(git(root, "branch", "--list", "pancode/task/fleet-worktree-contract"), "");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
-		await env.restore();
 	}
 });
 test("a fleet loop check runs in the sandbox host verification uses, with the workspace's secret files hidden", async (t) => {
@@ -632,8 +639,6 @@ test("a fleet loop check runs in the sandbox host verification uses, with the wo
 	}
 	const { compileExecutionPlan } = await import("../../src/domains/dispatch/execution-plan.js");
 	const { executeFleetRun } = await import("../../src/domains/dispatch/fleet-run.js");
-	const { isolatePancodeEnv } = await import("../harness/scratch-env.js");
-	const env = await isolatePancodeEnv("pancode-loop-sandbox-");
 	const root = repo();
 	try {
 		// Untracked, as a worker's or the operator's .env is: the sandbox's secret scan hides it.
@@ -705,7 +710,6 @@ test("a fleet loop check runs in the sandbox host verification uses, with the wo
 		strictEqual(outcome.cleanRun, true);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
-		await env.restore();
 	}
 });
 

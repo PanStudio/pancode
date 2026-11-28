@@ -6,7 +6,7 @@
  * ask it still shows was abandoned, and a launch cap on autonomy.
  */
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { AcpTimeoutError } from "../../src/acp/errors.js";
 import { createAcpInterviewChannel } from "../../src/acp/host-members.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
@@ -19,6 +19,16 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { writeTool } from "../../src/tools/write.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-acp-remote-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 const INTERVIEWS = { version: 1, request: "_pancode/interview/request" };
 const WORKER_PERMISSIONS = { version: 1, withdraw: "_pancode/permission/withdraw" };

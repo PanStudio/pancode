@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { residencyConnectionKey } from "../../src/core/residency-connection-key.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { lmStudioRootUrl } from "../../src/domains/providers/runtimes/common/lmstudio-http.js";
@@ -20,6 +20,18 @@ import { leasePancodeModel, pancodeOwnership, recordPancodeLoad } from "../../sr
 import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
 import { type ResidencyNotice, setResidencyNoticeSink } from "../../src/engine/apis/residency.js";
 import type { Model } from "../../src/engine/types.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-lmstudio-load-profile-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 // The load profile dynamo is meant to serve: LM Studio's GUI defaults gave 262144 and MTP draft 3.
 const PROFILE = { contextLength: 131072, parallel: 4, flashAttention: true, speculativeDraftMaxTokens: 2 };

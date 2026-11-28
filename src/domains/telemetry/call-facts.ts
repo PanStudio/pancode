@@ -380,7 +380,14 @@ export function callSettlementFromMessage(
 			: undefined;
 	return {
 		disposition: neverSent ? "never_sent" : !terminal ? "sent_unsettled" : observed ? "settled" : "settled_no_usage",
-		stop: { reason, ...((reason === "aborted" || reason === "error") && failureCode ? { failure: failureCode } : {}) },
+		stop: {
+			reason,
+			...((reason === "aborted" || reason === "error") && failureCode ? { failure: failureCode } : {}),
+			// The provider's own finish reason, e.g. OpenRouter's "stop.MALFORMED_RESPONSE" behind a mapped stop (R19).
+			...(typeof raw.rawStopReason === "string" && raw.rawStopReason.length > 0
+				? { detail: raw.rawStopReason.slice(0, 4096) }
+				: {}),
+		},
 		usage: neverSent ? null : counts,
 		pricing,
 		transport: transportFacts(raw, !neverSent),

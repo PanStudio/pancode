@@ -2,11 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { getKeybindings, setKeybindings, type Terminal, TuiMainScreen } from "../../src/engine/tui.js";
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
 import { createDispatchSteering } from "../../src/interactive/dispatch-steering.js";
 import { parseEditorSteerMention, type RunningDispatchRef } from "../../src/interactive/editor-steer.js";
 import { createEditorSubmitController, type EditorSubmitDeps } from "../../src/interactive/editor-submit.js";
 import { createFileReferenceCompletionSource } from "../../src/interactive/file-reference-completion.js";
+import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
+import { PancodeEditor } from "../../src/interactive/pancode-editor.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 
 const noop = () => {};
@@ -269,4 +273,70 @@ it("retains exact agent matching precedence over run prefixes", () => {
 	f.controller.submitEditorText("@worker keep this");
 	assert.deepEqual(f.steers, [[worker.runId, "keep this"]]);
 	assert.deepEqual(f.chat, []);
+});
+
+it("Alt+S interrupt confirms an open autocomplete menu before queueing or sending half-typed text (C36)", async () => {
+	const previous = getKeybindings();
+	createKeybindingManager(DEFAULT_SETTINGS, {});
+	try {
+		const terminal = new Proxy({ columns: 80, rows: 24 }, { get: (target, key) => Reflect.get(target, key) ?? noop });
+		const editor = new PancodeEditor(new TuiMainScreen(terminal as unknown as Terminal), {});
+		const suggest = async (lines: string[], _line: number, col: number) => {
+			const before = (lines[0] ?? "").slice(0, col);
+			if (!before.endsWith("/tmp/fi")) return null;
+			return {
+				prefix: "/tmp/fi",
+				items: [
+					{ value: "/tmp/file-a.txt", label: "file-a.txt" },
+					{ value: "/tmp/file-b.txt", label: "file-b.txt" },
+				],
+			};
+		};
+		editor.setAutocompleteProvider({
+			getSuggestions: suggest,
+			getForceFileSuggestions: suggest,
+			applyCompletion: (lines: string[], _line: number, col: number, item: { value: string }, prefix: string) => {
+				const line = lines[0] ?? "";
+				const next = `${line.slice(0, col - prefix.length)}${item.value}${line.slice(col)}`;
+				return { lines: [next], cursorLine: 0, cursorCol: col - prefix.length + item.value.length };
+			},
+		} as unknown as Parameters<PancodeEditor["setAutocompleteProvider"]>[0]);
+
+		const sent: string[] = [];
+		let renders = 0;
+		const f = fixture();
+		f.deps.editor = editor;
+		f.deps.ui = {
+			start: noop,
+			stop: noop,
+			requestRender: () => {
+				renders += 1;
+			},
+		};
+		f.deps.chat.isStreaming = () => true;
+		f.deps.chat.submit = async (text) => {
+			sent.push(text);
+		};
+		const controller = createEditorSubmitController(f.deps);
+
+		editor.setText("check /tmp/fi");
+		editor.handleInput("\t");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.equal(editor.isShowingAutocomplete(), true);
+
+		// First Alt+S confirms the menu instead of sending the half-typed draft.
+		controller.interruptFromEditor();
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(editor.getText(), "check /tmp/file-a.txt");
+		assert.equal(editor.isShowingAutocomplete(), false);
+		assert.deepEqual(sent, []);
+		assert.ok(renders > 0);
+
+		// Second Alt+S with the menu closed sends the completed draft.
+		controller.interruptFromEditor();
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(sent, ["check /tmp/file-a.txt"]);
+	} finally {
+		setKeybindings(previous);
+	}
 });

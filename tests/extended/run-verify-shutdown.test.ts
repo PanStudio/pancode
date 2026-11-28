@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { verifyChecksV2 } from "../../src/cli/modes/run-json-schema-v2.js";
 import {
 	acceptanceHostVerification,
@@ -14,9 +14,20 @@ import {
 	verifyBaseOf,
 } from "../../src/cli/modes/run-verify.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const scratch: string[] = [];
 const survivors: number[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-run-verify-shutdown-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 afterEach(() => {
 	for (const pid of survivors.splice(0)) {
