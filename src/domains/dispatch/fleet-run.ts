@@ -23,7 +23,6 @@ import { pancodeStateDir } from "../../core/xdg.js";
 import { gitCheckoutRoot } from "../../tools/task-worktree.js";
 import { normalizeLedgerId } from "../agentives/index.js";
 import { activeDecisionRefs } from "../session/decision-board.js";
-import { claimAssignmentVerdict, recordAssignmentAttempt, settleStoredAssignment } from "./assignment-store.js";
 import { fleetAdmissionRefusal } from "./capacity-lease.js";
 import { codeStepDir, commitPointSnapshot, readCommitBaseline, writeCommitBaseline } from "./code-step.js";
 import type { DispatchRequest } from "./contract.js";
@@ -34,7 +33,7 @@ import {
 	type ExecutionStepResult,
 	executePlan,
 } from "./execution-scheduler.js";
-import { createFleetEventJournal, type FleetEventJournal } from "./fleet-event-journal.js";
+import { createFleetEventJournal } from "./fleet-event-journal.js";
 import { reserveFleetMembers } from "./fleet-run/reserve.js";
 import { runFleetAgentStep } from "./fleet-run/run-agent.js";
 import { runFleetCodeStep } from "./fleet-run/run-code.js";
@@ -47,6 +46,7 @@ import {
 import { decideFleetLoop, onFleetStepSettled, spliceFleetPlan } from "./fleet-run/settle.js";
 import type {
 	ExecuteFleetRunInput,
+	FleetNoticeKind,
 	FleetRunOutcome,
 	FleetRunStepEvent,
 	FleetRunStepOutcome,
@@ -109,7 +109,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 			? { worktreeRootSetting: input.settings.fleet.worktrees.root }
 			: {}),
 		remoteEligible: (input.settings?.fleet?.nodes?.length ?? 0) > 0,
-		onNotice: (text) => input.onNotice?.(text),
+		onNotice: (text, kind) => input.onNotice?.(text, kind),
 	});
 	let recordWritten = false;
 	let completedClean = false;
@@ -135,7 +135,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 		const kept = keepFleetTaskWorktree(
 			worktree,
 			{ fleetRootId: input.fleetRootId, playbookName: input.playbookName, resumeRootId },
-			(text) => input.onNotice?.(text),
+			(text, kind) => input.onNotice?.(text, kind),
 		);
 		if (kept !== null) input.onWorktreeKept?.(kept);
 	}
@@ -174,7 +174,7 @@ async function executeFleetRunIn(input: ExecuteFleetRunInput, place: FleetRunPla
 		deadlineAt: Date.now() + (input.settings?.fleet ?? DEFAULT_SETTINGS.fleet).limits.runTimeoutMs,
 		...(input.signal !== undefined ? { signal: input.signal } : {}),
 		onQueued: (waitingOn) =>
-			input.onNotice?.(`fleet ${input.fleetRootId} queued behind ${waitingOn}; it starts when that settles`),
+			input.onNotice?.(`fleet ${input.fleetRootId} queued behind ${waitingOn}; it starts when that settles`, "progress"),
 	});
 	let emergencySeal = (): void => {};
 	const unregisterEmergency = input.registerEmergencySeal?.(() => {
@@ -227,27 +227,6 @@ async function executeFleetRunIn(input: ExecuteFleetRunInput, place: FleetRunPla
 	}
 }
 
-/**
- * A fleet's own word on its ledger row. A settle that cannot be written leaves
- * the row `running`, which startup reconciliation resolves to failed, so a lost
- * write never becomes a false success. The event journal lands first, so a
- * settled fleet's journal is on disk through its seal.
- */
-async function settleFleetAssignment(
-	events: FleetEventJournal,
-	fleetRootId: string,
-	record: FleetRunRecord,
-	cleanRun: boolean,
-): Promise<unknown> {
-	await events.flush();
-	return settleStoredAssignment(
-		fleetRootId,
-		record.steps.at(-1)?.result.terminalRunId ?? fleetRootId,
-		cleanRun ? "succeeded" : "failed",
-		"fleet",
-	).catch(() => undefined);
-}
-
 /** The live plan's steps that ran, out of those it planned, and the ones that never ran nor were found unneeded. */
 function stepCoverage(
 	steps: ReadonlyArray<{ id: string }>,
@@ -279,7 +258,7 @@ async function runFleetHoldingWorkspace(
 	const decisionRefs = activeDecisionRefs(input.getDecisionBoard?.() ?? []);
 	let livePlan = input.plan;
 	const replayed = input.resume?.replayed ?? new Map<string, ExecutionStepResult>();
-	const notice = (text: string, kind?: "gate" | "write-boundary"): void => input.onNotice?.(text, kind);
+	const notice = (text: string, kind?: FleetNoticeKind): void => input.onNotice?.(text, kind);
 	const fleetRunRecord: FleetRunRecord = {
 		version: 1,
 		id: fleetRootId,
@@ -296,14 +275,6 @@ async function runFleetHoldingWorkspace(
 		...(place.taskWorktree !== undefined ? { worktree: place.taskWorktree } : {}),
 		steps: [...replayed].map(([stepId, result]) => ({ stepId, result })),
 	};
-	// Every step of this run dispatches under `fleetRootId` as its lineage root,
-	// so every agent step also settles the assignment row of that id. One step is
-	// not the run, and letting the last one to finish write the row reported a
-	// green step of a run that aborted at step 2 of 7 as `succeeded`. The run
-	// claims the verdict here and answers for itself at the end. The claim comes
-	// before the root record exists, so a record whose owner is not alive is a
-	// run that will never append to its journal (`fleet events --follow`).
-	await claimAssignmentVerdict(fleetRootId, "fleet");
 	// The digest of the last root record bytes this run wrote, which the final
 	// journal line names.
 	let sealed = false;
@@ -366,9 +337,6 @@ async function runFleetHoldingWorkspace(
 			throw error;
 		}
 	};
-	/** File one step's terminal run id, whichever kind produced it. */
-	const fileStepAttempt = (terminalRunId: string): Promise<unknown> =>
-		recordAssignmentAttempt(fleetRootId, terminalRunId);
 	const boundaryEnforcer = createWriteBoundaryEnforcer({
 		root: workspaceRoot,
 		rootId: fleetRootId,
@@ -458,10 +426,7 @@ async function runFleetHoldingWorkspace(
 		}
 		// #231 requires the fleet to pay for every attempt while only the final
 		// receipt determines the step's verdict and evidence handed to dependents.
-		for (const receipt of member.receipts) {
-			receipts.push(receipt);
-			await fileStepAttempt(receipt.runId);
-		}
+		receipts.push(...member.receipts);
 		return member.receipt;
 	};
 	const collectMemberReceipts = async (runId: string, firstReceipt: RunResult, stepId?: string) =>
@@ -499,7 +464,6 @@ async function runFleetHoldingWorkspace(
 				result: replayedResult,
 			});
 		});
-		await fileStepAttempt(replayedResult.terminalRunId);
 	}
 	const planStep = (stepId: string) => livePlan.steps.find((entry) => entry.id === stepId);
 	const proposalMembers = new Map<string, Array<{ memberId: string; request: DispatchRequest }>>();
@@ -596,7 +560,6 @@ async function runFleetHoldingWorkspace(
 		decisionRefs,
 		dispatch,
 		events,
-		fileStepAttempt,
 		fleetRootId,
 		fleetRunRecord,
 		get independentReviewFresh() {
@@ -672,9 +635,7 @@ async function runFleetHoldingWorkspace(
 		} finally {
 			sealEvents(input.signal?.aborted === true ? "aborted" : "failed");
 		}
-		// A run the scheduler could not carry to the end never reached a verdict,
-		// and a fleet that threw is not a fleet that worked.
-		await settleFleetAssignment(events, fleetRootId, fleetRunRecord, false);
+		await events.flush();
 		throw error;
 	}
 	// A loop is judged by whether it converged, not attempt by attempt: a red
@@ -695,12 +656,10 @@ async function runFleetHoldingWorkspace(
 		await writeEndedManifest();
 		recordWritten = true;
 	} finally {
-		// The seal carries the same verdict the assignment row gets, so a fleet
-		// with a red or skipped step never seals as a success. A final record that
-		// could not be written skips the settle, and reconciliation fails the row.
+		// A fleet with a red or skipped step, or whose final record could not be written, never seals as a success.
 		sealEvents(cleanRun && recordWritten ? "succeeded" : input.signal?.aborted === true ? "aborted" : "failed");
 	}
-	await settleFleetAssignment(events, fleetRootId, fleetRunRecord, cleanRun);
+	await events.flush();
 	return {
 		rootId: fleetRootId,
 		planHash: input.plan.hash,

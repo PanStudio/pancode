@@ -44,7 +44,7 @@ export function answerView(answer: AsideAnswer): AnswerView {
 	const cut = answer.truncated ? " The answer was shortened to fit." : "";
 	return {
 		tone: answer.status === "answered" ? "success" : "neutral",
-		word: answer.status === "answered" ? "Answered" : "Stopped",
+		word: answer.status === "answered" ? "Answered" : "Canceled",
 		text: answer.text,
 		note: `Not added to the conversation.${cut}`,
 	};
@@ -84,7 +84,7 @@ export function draftsView(drafts: AsideDrafts): { summary: string; cards: Draft
 			truncated: candidate.status === "drafted" && candidate.truncated,
 		};
 	});
-	if (drafts.aborted) return { summary: "Stopped before a judgment.", cards };
+	if (drafts.aborted) return { summary: "Canceled before a judgment.", cards };
 	if (judged)
 		return {
 			summary: judged.picked

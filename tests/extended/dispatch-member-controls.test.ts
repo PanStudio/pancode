@@ -12,6 +12,7 @@ import {
 	closeCollective,
 	createDirectiveRecorder,
 	foldLedger,
+	normalizeLedgerId,
 	openPeerCollective,
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
@@ -123,7 +124,11 @@ describe("dispatch member controls", () => {
 		tune?.(settings);
 		const workers: ReturnType<typeof controlledWorker>[] = [];
 		const spawned = deferred<void>();
-		const ctx = dispatchStubContext({ settings });
+		const { concurrency } = settings.fleet;
+		const ctx = dispatchStubContext({
+			settings,
+			...(typeof concurrency === "number" ? { scheduling: { maxWorkers: () => concurrency } } : {}),
+		});
 		const bundle = makeDispatchBundle(ctx, {
 			spawnWorker: (spec) => {
 				const worker = controlledWorker();
@@ -350,7 +355,7 @@ describe("dispatch member controls", () => {
 					assignmentDeadlineAt: Date.now() + 50,
 					seat: { id: "queue-ledger", collective: peers.collective, task: peers.tasks[1] ?? "" },
 				}),
-				/worker slot/u,
+				/timed out after \d+ms waiting for a worker slot/u,
 			);
 			const [late] =
 				foldLedger(readLedgerSource("queue-ledger").entries).collectives.find((c) => c.id === peers.collective)?.attempts ??
@@ -726,10 +731,19 @@ describe("dispatch member controls", () => {
 				const envelope = f.contract.getRun(receipt.runId);
 				ok(envelope);
 			}
-			const stored = f.contract.assignments?.getStored(outcome.rootId);
-			ok(stored);
-			strictEqual(stored.status, "succeeded");
-			for (const receipt of outcome.receipts) ok(stored.attempts.includes(receipt.runId));
+			// The root's verdict is its collective's close; the failed first attempt, its retry and the planner ended on it.
+			const root = foldLedger(readLedgerSource(normalizeLedgerId(outcome.rootId)).entries).collectives.find(
+				(view) => view.policy.root === outcome.rootId,
+			);
+			strictEqual(root?.close?.outcome, "succeeded");
+			deepStrictEqual(
+				root?.attempts.map((attempt) => [attempt.end?.run, attempt.end?.outcome]),
+				[
+					[outcome.receipts[0]?.runId, "failed"],
+					[outcome.receipts[1]?.runId, "succeeded"],
+					[outcome.receipts[3]?.runId, "succeeded"],
+				],
+			);
 		} finally {
 			await f.stop();
 		}

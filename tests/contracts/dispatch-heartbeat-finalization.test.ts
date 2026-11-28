@@ -11,7 +11,6 @@ import { withStateFileLock } from "../../src/core/state-file-lock.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
 import type { DispatchCompletedPayload } from "../../src/core/telemetry/live-events.js";
-import { getStoredAssignment } from "../../src/domains/dispatch/assignment-store.js";
 import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
 import { emitSettledDispatchEvent } from "../../src/domains/dispatch/run-finish.js";
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
@@ -436,7 +435,7 @@ it("preserves session, verification and flow restrictions on post-settle live ev
 	}
 });
 
-it("startup recovery settles abandoned journals before persisting and reconciles canceled assignments", async () => {
+it("startup recovery settles abandoned journals before persisting and restores canceled runs from their journals", async () => {
 	const stateDir = process.env.PANCODE_STATE_DIR;
 	ok(stateDir);
 	const ledger = openRunRegistry({ maxRuns: 10 });
@@ -460,7 +459,7 @@ it("startup recovery settles abandoned journals before persisting and reconciles
 	abandonedJournal.feed({ kind: "open", runId: abandoned.id, agentId: "scout" }, 1_000_000);
 	await abandonedJournal.close();
 
-	// 2) Canceled run settled in its journal whose assignment was orphaned in running.
+	// 2) Canceled run settled in its journal while its row still reads running.
 	const canceled = ledger.create({
 		agentId: "scout",
 		executionRole: "explorer",
@@ -489,52 +488,6 @@ it("startup recovery settles abandoned journals before persisting and reconciles
 	await canceledJournal.close();
 	await ledger.persist();
 
-	// 3) Canceled ledger row without a journal record whose assignment was orphaned in running.
-	const rowCanceled = ledger.create({
-		agentId: "scout",
-		executionRole: "explorer",
-		task: "row-only canceled run",
-		connectionId: "t1",
-		wireModelId: "m1",
-		runtimeId: "r1",
-		runtimeKind: "http",
-		sessionId: null,
-		cwd: process.cwd(),
-	});
-	ledger.update(rowCanceled.id, {
-		status: "interrupted",
-		outcome: "canceled",
-		endedAt: new Date().toISOString(),
-		exitCode: 1,
-	});
-	await ledger.persist();
-	writeFileSync(
-		join(stateDir, "assignments.json"),
-		JSON.stringify(
-			{
-				version: 1,
-				assignments: [
-					{
-						assignmentId: canceled.id,
-						attempts: [canceled.id],
-						terminalRunId: null,
-						status: "running",
-						processOwner: { pid: 999_998, processBirthToken: "dead-owner", acquiredAt: new Date().toISOString() },
-					},
-					{
-						assignmentId: rowCanceled.id,
-						attempts: [rowCanceled.id],
-						terminalRunId: null,
-						status: "running",
-						processOwner: { pid: 999_997, processBirthToken: "dead-owner", acquiredAt: new Date().toISOString() },
-					},
-				],
-			},
-			null,
-			2,
-		),
-	);
-
 	const bundle = makeDispatchBundle(dispatchStubContext());
 	await bundle.extension.start();
 	try {
@@ -544,8 +497,6 @@ it("startup recovery settles abandoned journals before persisting and reconciles
 		strictEqual(bundle.contract.getRun(abandoned.id)?.status, "dead");
 		strictEqual(bundle.contract.getRun(canceled.id)?.status, "interrupted");
 		strictEqual(bundle.contract.getRun(canceled.id)?.outcome, "canceled");
-		strictEqual(getStoredAssignment(canceled.id)?.status, "canceled");
-		strictEqual(getStoredAssignment(rowCanceled.id)?.status, "canceled");
 	} finally {
 		await bundle.extension.stop?.();
 	}
