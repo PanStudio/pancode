@@ -412,18 +412,18 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			if (targets.length === ACP_MAX_TARGETS) break;
 		}
 		return {
-			targets,
+			connections: targets,
 			...(budgetExhausted ? { _meta: { [ACP_TRUNCATED_META_KEY]: true } } : {}),
 		};
 	});
 
 	options.transport.onRequest(ACP_TARGETS_PROBE_METHOD, async (params): Promise<AcpTargetProbe> => {
 		scope.guards.requireInitialized();
-		const request = assertParamKeys(params, new Set(["targetId"]));
-		const targetId = requireBoundedClientString(request.targetId, "targetId", ACP_MAX_TARGET_ID_BYTES);
+		const request = assertParamKeys(params, new Set(["connectionId"]));
+		const connectionId = requireBoundedClientString(request.connectionId, "connectionId", ACP_MAX_TARGET_ID_BYTES);
 		if (options.providers === undefined)
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
-		if (options.providers.getTarget(targetId) === null) {
+		if (options.providers.getTarget(connectionId) === null) {
 			throw new AcpRequestError(-32602, "connection is not configured", {
 				code: "invalid_params",
 				reason: "target-unknown",
@@ -432,9 +432,9 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		try {
 			// An operator's check asks the provider itself. A runtime that answers from its cached listing
 			// records no health, so a cached answer read as unreachable on a working target.
-			const status = await options.providers.probeTarget(targetId, { reasoning: false, fresh: true });
-			if (status === null) return { targetId, healthy: false, latencyMs: null, reason: "probe-failed" };
-			for (const session of scope.sessions.values()) if (session.target === targetId) notifyConfigOptions(session);
+			const status = await options.providers.probeTarget(connectionId, { reasoning: false, fresh: true });
+			if (status === null) return { connectionId, healthy: false, latencyMs: null, reason: "probe-failed" };
+			for (const session of scope.sessions.values()) if (session.target === connectionId) notifyConfigOptions(session);
 			const reason = safeProbeReason(options.providers, status);
 			const latencyMs =
 				typeof status.health.latencyMs === "number" &&
@@ -443,9 +443,9 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 					? Math.round(status.health.latencyMs)
 					: null;
 			const component = reason === "component-missing" ? probeMissingComponent(status) : null;
-			return { targetId, healthy: reason === null, latencyMs, reason, ...(component !== null ? { component } : {}) };
+			return { connectionId, healthy: reason === null, latencyMs, reason, ...(component !== null ? { component } : {}) };
 		} catch {
-			return { targetId, healthy: false, latencyMs: null, reason: "probe-failed" };
+			return { connectionId, healthy: false, latencyMs: null, reason: "probe-failed" };
 		}
 	});
 	return { listTargetModels, refreshThinkingOption };

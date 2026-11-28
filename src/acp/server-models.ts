@@ -45,7 +45,7 @@ export const ACP_THINKING_LEVEL_SET = new Set<ThinkingLevel>(THINKING_LEVELS);
 // prefix of whole targets/model ids.
 export const ACP_MAX_TARGET_LIST_RESULT_BYTES = 240 * 1024;
 export const ACP_EMPTY_TRUNCATED_TARGET_LIST_BYTES = utf8Bytes(
-	JSON.stringify({ targets: [], _meta: { [ACP_TRUNCATED_META_KEY]: true } }),
+	JSON.stringify({ connections: [], _meta: { [ACP_TRUNCATED_META_KEY]: true } }),
 );
 // Session summaries share the same JSON-RPC line ceiling. Keep a
 // stable newest-first prefix of whole rows and reserve 16 KiB for the envelope.

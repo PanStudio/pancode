@@ -124,7 +124,7 @@ function resolveModelRoute(
  */
 export function assignExtensionServiceModel(
 	providers: ProvidersContract,
-	input: { id: string; target: string; model: string; sessionTokens?: number; declared?: number },
+	input: { id: string; connection: string; model: string; sessionTokens?: number; declared?: number },
 	options: ExtensionListOptions = {},
 ): ExtensionMutationResult & { endpoint?: string } {
 	if (input.sessionTokens !== undefined && input.declared !== undefined && input.sessionTokens > input.declared)
@@ -139,7 +139,7 @@ export function assignExtensionServiceModel(
 	let endpoint: string;
 	let model: string;
 	try {
-		const resolved = resolveModelRoute(providers, input.target, input.model);
+		const resolved = resolveModelRoute(providers, input.connection, input.model);
 		endpoint = resolved.endpoint;
 		model = resolved.route.wireModelId;
 	} catch (error) {
@@ -148,7 +148,7 @@ export function assignExtensionServiceModel(
 	const result = assignExtensionModel(
 		input.id,
 		{
-			target: input.target,
+			connection: input.connection,
 			model,
 			endpoint,
 			...(input.sessionTokens !== undefined ? { sessionTokens: input.sessionTokens } : {}),
@@ -282,12 +282,12 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			if (!pick || pick === KEEP_UNAVAILABLE) return undefined;
 			const slash = pick.indexOf("/");
 			if (slash <= 0 || slash === pick.length - 1) throw new Error(`"${pick}" is not <connection>/<model>`);
-			const target = pick.slice(0, slash);
+			const connection = pick.slice(0, slash);
 			const model = pick.slice(slash + 1);
 			if (binding.scope === "dev") {
-				const resolved = resolveModelRoute(loaded, target, model);
+				const resolved = resolveModelRoute(loaded, connection, model);
 				const record = {
-					target,
+					connection,
 					model: resolved.route.wireModelId,
 					endpoint: resolved.endpoint,
 					assignedAt: new Date().toISOString(),
@@ -297,7 +297,7 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			}
 			const assigned = assignExtensionServiceModel(
 				loaded,
-				{ id: binding.extensionId, target, model },
+				{ id: binding.extensionId, connection, model },
 				{ cwd: binding.workspace, scope: binding.scope },
 			);
 			const error = assigned.diagnostics.find((entry) => entry.type === "error");
@@ -361,16 +361,16 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			};
 			let resolved: ReturnType<typeof resolveModelRoute>;
 			try {
-				resolved = resolveModelRoute(loaded, assigned.target, assigned.model);
+				resolved = resolveModelRoute(loaded, assigned.connection, assigned.model);
 			} catch (error) {
 				throw refuse(
-					`${assigned.target}/${assigned.model} no longer resolves (${error instanceof Error ? error.message : String(error)})`,
+					`${assigned.connection}/${assigned.model} no longer resolves (${error instanceof Error ? error.message : String(error)})`,
 				);
 			}
 			const { route, endpoint } = resolved;
 			if (route.wireModelId !== assigned.model || endpoint !== assigned.endpoint)
 				throw refuse(
-					`${assigned.target}/${assigned.model} now resolves to ${endpoint} (${route.wireModelId}), not the ${assigned.endpoint} the operator approved`,
+					`${assigned.connection}/${assigned.model} now resolves to ${endpoint} (${route.wireModelId}), not the ${assigned.endpoint} the operator approved`,
 				);
 			const kbHit = loaded.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
 			const model = route.runtime.synthesizeModel(route.target, route.wireModelId, kbHit);

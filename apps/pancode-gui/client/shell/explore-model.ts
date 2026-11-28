@@ -20,7 +20,7 @@ const GROUPS = [
 ];
 const EXTRA = [
 	{ id: "skills", label: "Skills", path: "/skills", icon: "skills" },
-	{ id: "interop", label: "Other coding agents", path: "/system/interop", icon: "system" },
+	{ id: "interop", label: "External coding agents", path: "/system/interop", icon: "system" },
 ] as const;
 const KEYWORDS: Readonly<Record<string, string>> = {
 	nodes: "ssh remote lab workstation server machine",

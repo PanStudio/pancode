@@ -4,6 +4,10 @@ export type { LedgerReader } from "./audience.js";
 export { visibleTo } from "./audience.js";
 export type { BoardEntry, BoardOptions, CorroborationState } from "./board.js";
 export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
+export type { PeerDelivery, PeerDeliveryOptions, PeerRecipient } from "./delivery.js";
+export { createPeerDelivery } from "./delivery.js";
+export type { DirectiveRecorder, DirectiveRecorderOptions } from "./directives.js";
+export { createDirectiveRecorder } from "./directives.js";
 export type {
 	AgentivesState,
 	AttemptView,

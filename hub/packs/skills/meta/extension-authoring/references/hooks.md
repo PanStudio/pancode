@@ -78,7 +78,7 @@ cannot carry a hook, so a blocking hook refuses those dispatches.
   when the stopped turn made a tool call. `outcome` is `ok`, `error` or
   `unfinished`; `args` are redacted and clipped and need `tool-args` access.
   Operator, job and peer prompts never carry it.
-- Every event carries `model` when the host knows it: `id`, `target`,
+- Every event carries `model` when the host knows it: `id`, `connection`,
   `contextWindow` (or null), `thinkingLevel`, `promptCaching` and `tier`
   (`small`, `standard`, `frontier`; the operator's `models.<id>.tier` or a
   heuristic). A worker's hooked calls carry the worker's model. Treat it as

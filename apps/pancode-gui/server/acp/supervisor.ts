@@ -1295,7 +1295,7 @@ export class Supervisor {
 		if (!Value.Check(AcpTargetList, raw))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
 		const projected = Value.Clean(SessionTargets, {
-			targets: raw.targets,
+			targets: raw.connections,
 			truncated: record(raw._meta)[ACP_TRUNCATED_META_KEY] === true,
 		});
 		if (!Value.Check(SessionTargets, projected))
@@ -1305,7 +1305,7 @@ export class Supervisor {
 	probe(id: string, targetId: string) {
 		if (!this.active(id).client.capabilities.targets?.probe)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
-		return this.projected(id, ACP_TARGETS_PROBE_METHOD, { targetId }, TargetProbe);
+		return this.projected(id, ACP_TARGETS_PROBE_METHOD, { connectionId: targetId }, TargetProbe);
 	}
 	async autonomy(id: string, level?: Static<typeof AutonomyLevel>) {
 		const autonomy = await this.active(id).client.autonomy(id, level);

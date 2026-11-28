@@ -3,7 +3,7 @@
 /**
  * Local-first skill provenance pinning.
  *
- * `hub/packs/skills/registry.yaml` (regenerated with `pnpm run skills:pin`) pins the
+ * `hub/packs/skills/registry.yaml` (regenerated with `pnpm run hub:skill:pin`) pins the
  * provenance-stripped sha256 of every marketplace skill's SKILL.md. At
  * activation time, a skill carrying marketplace provenance (`registry-id`
  * frontmatter) is compared against the pinned entry on the same normalized

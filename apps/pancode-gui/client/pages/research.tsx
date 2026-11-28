@@ -633,7 +633,7 @@ function NewCampaign({
 					Goal (optional, one line of guidance for the agent)
 					<input value={draft.goal} maxLength={2000} onChange={(event) => set({ goal: event.target.value })} />
 				</label>
-				<p className="panel-note">The agent runs at the default autonomy. Campaigns started here never use yolo.</p>
+				<p className="panel-note">The agent runs at the default autonomy. Campaigns started here never use YOLO.</p>
 			</fieldset>
 			{"problem" in outcome && draft.check && <p className="panel-note">{outcome.problem}</p>}
 			<div className="research-new__actions">
