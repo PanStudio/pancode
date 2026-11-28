@@ -27,6 +27,7 @@ import {
 	GATEWAY_RANK_MIN_LISTING,
 	type GatewayCapabilityEntry,
 	type GatewayToolContext,
+	listAdmitsServer,
 	MCP_SERVER_EVENTS_NOTE,
 	MCP_SERVER_INSTRUCTIONS_NOTE,
 	mcpLaunchOptions,
@@ -87,7 +88,7 @@ export async function runGatewayFind(
 			const admitted = declared.filter((id) => ctx.admitsServer(id, allowed)).sort();
 			return {
 				kind: "error",
-				message: `gateway: MCP server "${server}" is not on this run's admitted tool surface; none of its capabilities are admitted${admitted.length > 0 ? ` (admitted servers: ${admitted.join(", ")})` : ""}.\n${surfaceRefusal(options, (tools) => tools.some((name) => ctx.deps.mcp?.ownerIdOf(name) === server))}`,
+				message: `gateway: MCP server "${server}" is not on this run's admitted tool surface; none of its capabilities are admitted${admitted.length > 0 ? ` (admitted servers: ${admitted.join(", ")})` : ""}.\n${surfaceRefusal(options, (tools) => listAdmitsServer(tools, server, ctx.deps.mcp))}`,
 			};
 		}
 		if (!declared.includes(server)) {

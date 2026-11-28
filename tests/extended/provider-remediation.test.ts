@@ -97,11 +97,15 @@ test("Anthropic named-tool rounds retain the entire tool prefix and resume think
 	const local = applyToolRounds({ ...model, api: "openai-completions" } as EngineModel, request, undefined, [
 		{ kind: "required", toolName: "read" },
 	]);
+	// A pinned completions round keeps the full list and names the tool, so the cached tool block survives; the
+	// narrowed "required" request is the fallback for a server that refuses the object form.
+	assert.equal(local.context, request);
+	assert.deepEqual(local.options?.toolChoice, { type: "function", function: { name: "read" } });
 	assert.deepEqual(
-		local.context.tools?.map((entry) => entry.name),
+		local.fallback?.context.tools?.map((entry) => entry.name),
 		["read"],
 	);
-	assert.equal(local.options?.toolChoice, "required");
+	assert.equal(local.fallback?.options?.toolChoice, "required");
 });
 
 function anthropicResponse(): Response {
