@@ -8,7 +8,6 @@ import type {
 } from "../../core/telemetry/dto.js";
 import { parseFactRef, TELEMETRY_DTO_VERSION, TELEMETRY_TOPICS } from "../../core/telemetry/dto.js";
 import type { ClockOrigin, SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
-import type { EventPayload } from "../../core/telemetry/events.js";
 import type { CallJournalRead, PersistedTelemetry } from "./call-journal.js";
 import {
 	appendPersistedTelemetry,
@@ -16,20 +15,18 @@ import {
 	subscribePersistedTelemetry,
 } from "./call-journal.js";
 import type { TelemetryReadModel, TelemetryView } from "./contract.js";
-import { telemetryProcessId } from "./process-journal.js";
 import { attemptsTotal, continueSource, explain, prepareSource, quantityOf, turnsSum } from "./read-model.js";
 import { cacheReport } from "./read-model-cache.js";
 import { costReport, economyReport, processQuantity } from "./read-model-cost.js";
-import type { AccountQuota } from "./read-model-quota.js";
-import { foldAccountQuota } from "./read-model-quota.js";
 import { callRecords, callsReport, sessionRevision, sessionTelemetry } from "./read-model-reports.js";
 import { runEnqueued, runsReport, runTelemetry, runTelemetryAt } from "./read-model-runs.js";
 import type { JournalSource, SessionSource } from "./read-model-sources.js";
-import { journalSourceFromRead, type QuotaWindowScan, sessionAccountQuotaWindow } from "./read-model-sources.js";
+import { journalSourceFromRead, type QuotaWindowScan } from "./read-model-sources.js";
 import { timeline } from "./read-model-timeline.js";
 import { whyStopped } from "./read-model-why-stopped.js";
 import type { TelemetryScopeFiles } from "./seal.js";
-import { buildHealthState, buildQuotaState, repeatsNewestReading } from "./telemetry-live/reports.js";
+import { createProcessFollower, mergeNodeAccountQuota } from "./telemetry-live/process-follow.js";
+import { buildHealthState, buildQuotaState } from "./telemetry-live/reports.js";
 
 /**
  * The live telemetry read model (#434 §11). It never reads a journal on a render path and never folds per token:
@@ -224,17 +221,6 @@ interface Binding {
 	view?: { version: number; view: LocalView };
 	/** Settles when the seed installs, or when the binding is replaced before it does. */
 	seeded: { promise: Promise<void>; resolve: () => void };
-}
-
-/** The newest health window this process journaled, while a reader follows its process journal (#434 §14). */
-interface ProcessFollow {
-	off: () => void;
-	health: { at: string; data: EventPayload<"health.sampled"> } | null;
-	/** Quota readings by record id: this host's process journals as the seed read them, then this process's appends. */
-	quota: Map<string, TelemetryRecord>;
-	accounts: { size: number; folded: Map<string, AccountQuota> } | null;
-	/** Whether the host's earlier process journals were asked for; only a quota reader needs them. */
-	hostSeeded: boolean;
 }
 
 function owned(owner: string): Owned {
@@ -594,7 +580,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 	};
 	// A headless run or worker that never reads live telemetry never subscribes, so its appends publish nothing.
 	const activate = () => {
-		followProcess();
+		processFollower.ensure();
 		if (bound !== null && current === null) bindTo(bound);
 	};
 
@@ -603,7 +589,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		const runIds = [...node.runIds].sort();
 		const runs = runIds.map((runId) => journalOf(binding.owners.get(runOwner(runId))));
 		const journal = journalOf(node.journal);
-		mergeNodeAccountQuota(node);
+		mergeNodeAccountQuota(node, processFollower.quotaValues());
 		const cached = node.snapshot;
 		if (
 			cached &&
@@ -641,32 +627,10 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		};
 	};
 
-	const mergeNodeAccountQuota = (node: Node): boolean => {
-		const journal = node.journal;
-		// A live journal grows by pushing onto the same array; a seed merge replaces it and the scan starts over.
-		if (journal.windowScan?.records !== journal.records)
-			journal.windowScan = {
-				records: journal.records,
-				scan: { scanned: 0, from: Number.POSITIVE_INFINITY, last: undefined },
-			};
-		const window = sessionAccountQuotaWindow(journal.records, journal.windowScan.scan);
-		const records = new Map(node.accountQuota.map((record) => [record.id, record]));
-		for (const record of processFollow?.quota.values() ?? []) {
-			const at = Date.parse(record.t);
-			if (window && at >= window.from && at <= window.to) records.set(record.id, record);
-		}
-		const next = [...records.values()].filter((record) => {
-			const at = Date.parse(record.t);
-			return window && at >= window.from && at <= window.to;
-		});
-		if (next.length === node.accountQuota.length && next.every((record, index) => record === node.accountQuota[index]))
-			return false;
-		node.accountQuota = next;
-		return true;
-	};
 	const mergeAccountQuota = (binding: Binding): void => {
 		let changed = false;
-		for (const node of binding.nodes.values()) changed = mergeNodeAccountQuota(node) || changed;
+		const processQuota = processFollower.quotaValues();
+		for (const node of binding.nodes.values()) changed = mergeNodeAccountQuota(node, processQuota) || changed;
 		if (changed) {
 			binding.version += 1;
 			markDirty(["session", "timeline"]);
@@ -677,61 +641,13 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 	 * This process's own journal, followed from its persisted batches once a reader asks: health is a process fact,
 	 * so the newest window is the process's, never one session's (#434 §14).
 	 */
-	let processFollow: ProcessFollow | null = null;
-	const followProcess = (): ProcessFollow => {
-		if (processFollow) return processFollow;
-		const follow: ProcessFollow = { off: () => {}, health: null, quota: new Map(), accounts: null, hostSeeded: false };
-		follow.off = subscribePersistedTelemetry(`process:${telemetryProcessId()}`, (_owner, event) => {
-			if (event.kind !== "appended") return;
-			const read: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
-			appendPersistedTelemetry(read, event);
-			for (const { record } of read.records) {
-				if (record.k === "quota.read") {
-					// A failed poll that repeats its account's newest reading changes no view; admitting it marked the
-					// session dirty, and a surface that re-reads quota on that update polled in a closed loop.
-					if (repeatsNewestReading(follow.quota.values(), record)) continue;
-					follow.quota.set(record.id, record);
-					if (current) mergeAccountQuota(current);
-					markDirty(["quota"]);
-				} else if (record.k === "health.sampled") {
-					if (!follow.health || record.t >= follow.health.at) follow.health = { at: record.t, data: record.data };
-					markDirty(["health"]);
-				}
-			}
-		});
-		processFollow = follow;
-		return follow;
-	};
-	/**
-	 * Earlier processes on this host saw the account too; their readings are the baseline a delta needs (#434). The seed
-	 * reads every process journal this host kept, so it waits for the first quota reader: a headless run or an ACP turn
-	 * that never shows quota would otherwise read and validate the whole process history on every launch. A session's
-	 * own account readings come from its seed's journals, which `withAccountQuota` bounds to the session's window.
-	 */
-	const seedHostQuota = (follow: ProcessFollow): void => {
-		if (follow.hostSeeded) return;
-		follow.hostSeeded = true;
-		void load()
-			.then((loader) => loader.loadHostQuotaRecordsAsync?.(options.stateDir()))
-			.then((records) => {
-				if (processFollow !== follow || !records) return;
-				for (const record of records) follow.quota.set(record.id, record);
-				if (current) mergeAccountQuota(current);
-				markDirty(["quota"]);
-			})
-			.catch(() => {
-				// An unreadable process journal leaves the process's own observations, which quota() always shows.
-			});
-	};
-
-	/** Each account's newest journaled reading and its window deltas, refolded only when a reading arrived. */
-	const journaledAccounts = (): Map<string, AccountQuota> => {
-		const follow = followProcess();
-		seedHostQuota(follow);
-		if (follow.accounts?.size !== follow.quota.size)
-			follow.accounts = { size: follow.quota.size, folded: foldAccountQuota([...follow.quota.values()]) };
-		return follow.accounts.folded;
-	};
+	const processFollower = createProcessFollower({
+		loadHostQuotaRecords: async () => (await load()).loadHostQuotaRecordsAsync?.(options.stateDir()),
+		onQuotaUpdated: () => {
+			if (current) mergeAccountQuota(current);
+		},
+		markDirty,
+	});
 
 	const live = (): LocalView | null => {
 		activate();
@@ -761,8 +677,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		},
 		stop() {
 			unbind();
-			processFollow?.off();
-			processFollow = null;
+			processFollower.stop();
 			bound = null;
 			if (timer) clearTimeout(timer);
 			timer = undefined;
@@ -811,12 +726,12 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			return (await open(parsed.owner))?.explain(ref) ?? null;
 		},
 		quota(provider) {
-			return buildQuotaState(journaledAccounts(), provider);
+			return buildQuotaState(processFollower.journaledAccounts(), provider);
 		},
 		health() {
 			// Loop lag is the process's newest health.sampled: unknown until one lands, or when no sample landed in that
 			// window (#434 §14).
-			return buildHealthState(followProcess().health?.data.loopLag);
+			return buildHealthState(processFollower.loopLag());
 		},
 		subscribe(topic, listener) {
 			let set = listeners.get(topic);
