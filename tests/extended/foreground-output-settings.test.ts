@@ -6,8 +6,15 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { type LoadResult, loadDomains } from "../../src/core/domain-loader.js";
 import { createConfigDomainModule } from "../../src/domains/config/module.js";
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
-import { resolveReservedOutputTokens, setGlobalDefaultMaxOutputTokens } from "../../src/engine/apis/output-budget.js";
+import { engineMainStreamSimple } from "../../src/engine/api-registry.js";
+import {
+	anchorContextAtInputTokens,
+	LOCAL_CONTEXT_OVERFLOW_PREFIX,
+	resolveReservedOutputTokens,
+	setGlobalDefaultMaxOutputTokens,
+} from "../../src/engine/apis/output-budget.js";
 import { type ChatLoop, createChatLoop } from "../../src/session-control/chat-loop.js";
+import { startCaptureServer } from "../harness/context-capture.js";
 import { closeServer, startOpenAICompatFixture } from "../harness/openai-compat-fixture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -60,5 +67,54 @@ test("foreground requests use the effective output budget when the existing sess
 		await closeServer(fixture.server);
 		setGlobalDefaultMaxOutputTokens(0);
 		env.restore();
+	}
+});
+
+test("a Responses main turn sends the effective output budget fitted to its input, and refuses locally near full (R04)", async () => {
+	const server = await startCaptureServer(() => ({ text: "Complete." }));
+	const model = {
+		id: "gpt-6-luna",
+		name: "gpt-6-luna",
+		api: "openai-responses",
+		provider: "openai",
+		baseUrl: `${server.url}/v1`,
+		reasoning: true,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 272_000,
+		maxTokens: 128_000,
+	} as never;
+	const turn = (inputTokens: number) =>
+		engineMainStreamSimple(
+			model,
+			anchorContextAtInputTokens(
+				{
+					messages: [
+						{ role: "user", content: "Task", timestamp: 1 },
+						{ role: "assistant", content: [], stopReason: "stop", timestamp: 2, usage: {} } as never,
+						{ role: "user", content: "Next", timestamp: 3 },
+					],
+				},
+				inputTokens,
+			),
+			{ apiKey: "fixture-key", pancodeInputTokens: inputTokens } as never,
+		).result();
+	try {
+		setGlobalDefaultMaxOutputTokens(8192);
+		await turn(1_000);
+		setGlobalDefaultMaxOutputTokens(0);
+		await turn(1_000);
+		await turn(220_000);
+		// Pi's clamp would send 27,904 at 240K, below its own near-full reply: refused before any request.
+		const refused = await turn(240_000);
+		strictEqual(refused.stopReason, "error");
+		ok(refused.errorMessage?.startsWith(LOCAL_CONTEXT_OVERFLOW_PREFIX), refused.errorMessage);
+		deepStrictEqual(
+			server.requests.map((request) => request.body.max_output_tokens),
+			[8192, 128_000, 32_768],
+		);
+	} finally {
+		setGlobalDefaultMaxOutputTokens(0);
+		await server.close();
 	}
 });
