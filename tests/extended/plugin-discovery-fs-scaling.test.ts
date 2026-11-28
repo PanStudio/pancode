@@ -76,7 +76,7 @@ function agentPlugin(name: string): string {
 	scratch.push(root);
 	write(root, "skills/bound/SKILL.md", "---\nname: bound-skill\ndescription: Bound fixture skill.\n---\nRead.\n");
 	const recipe = readFileSync(resolve("src/domains/agents/builtins/researcher.md"), "utf8")
-		.replace("audience: shadow", "audience: custom")
+		.replace("audience: shadow\n", "")
 		.replace("required: [read]", "required: [read, context]")
 		.replace(
 			"optional: [web_fetch, context, ledger, git, store, data]",
