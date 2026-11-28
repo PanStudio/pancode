@@ -31,6 +31,8 @@ Serve PanCode as an Agent Client Protocol v1 agent over stdio.
   --delegate-tools NAMES   Limit the tools the session's dispatched workers may hold.
   --deny-tools NAMES       Remove these capabilities from the session's tools, also
                            from an --allow-tools list; denying all of it is refused.
+                           In these three lists a * glob names every matching tool,
+                           e.g. mcp_radius__*.
   --read-only              Hold every session to the read-only ceiling: no file
                            outside the PanCode home changes.
   auth login               Open interactive Quick Connect for terminal ACP authentication.
