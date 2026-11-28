@@ -17,7 +17,7 @@ import type { OperatorExtensions } from "../domains/extensions/operator-extensio
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import type { InteropAgentId, InteropProposal, InteropReport } from "../domains/interop/index.js";
 import type { OperatorMemoryScope } from "../domains/memory/operator-statement.js";
-import type { PanesOperations, PanesPresetId } from "../domains/mux/operations.js";
+import type { PanesOperations, PanesPresetId } from "../domains/panes/operations.js";
 import type { ProvidersContract, ResolvedModelRef } from "../domains/providers/index.js";
 import type { BundleRequest } from "../domains/report/bundle-flow.js";
 import type { ReportTextDuplicate, ReportTextHost } from "../domains/report/text-flow.js";

@@ -10,7 +10,7 @@ import type { AgentsContract } from "../domains/agents/contract.js";
 import type { AttachOperations } from "../domains/attach/host.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../domains/extensions/index.js";
-import type { PanesOperations } from "../domains/mux/operations.js";
+import type { PanesOperations } from "../domains/panes/operations.js";
 import {
 	type ProvidersContract,
 	type ResolvedThinkingCapability,

@@ -5,8 +5,8 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 import { programFindings } from "../../src/cli/doctor-programs.js";
-import { yaziProfileDir } from "../../src/domains/mux/index.js";
-import { ensureYaziProfile, inspectYaziProfile } from "../../src/domains/mux/yazi/profile.js";
+import { yaziProfileDir } from "../../src/domains/panes/index.js";
+import { ensureYaziProfile, inspectYaziProfile } from "../../src/domains/panes/yazi/profile.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 it("doctor treats an unused Yazi profile as information and repairs missing and stale profiles", async () => {

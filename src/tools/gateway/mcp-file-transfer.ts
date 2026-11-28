@@ -9,12 +9,13 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { mkdir, open, rm } from "node:fs/promises";
+import { open, rm } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { makeDirectory } from "../../core/make-directory.js";
 import { proxyForUrl } from "../../core/proxy-env.js";
 import {
 	MCP_FILE_LIMITS,
@@ -375,7 +376,7 @@ export async function saveMcpDownloads(
 	};
 	const deadline = AbortSignal.timeout(DOWNLOAD_TOTAL_MS);
 	let budget = MCP_FILE_LIMITS.downloadBytesPerResult;
-	await mkdir(dir, { recursive: true, mode: 0o700 });
+	await makeDirectory(dir, 0o700);
 	for (const [index, target] of targets.entries()) {
 		const shown = safeBaseName(target.name);
 		const label = `download ${index + 1}${shown.length > 0 ? ` (${shown})` : ""}`;

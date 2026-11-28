@@ -10,7 +10,7 @@ import {
 	inspectCurrentYaziProfile,
 	userYaziConfigDir,
 	yaziProfileDir,
-} from "../domains/mux/index.js";
+} from "../domains/panes/index.js";
 import {
 	describeResolution,
 	type ProgramStatus,

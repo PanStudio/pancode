@@ -15,7 +15,7 @@ import type { ExtensionsContract } from "../domains/extensions/contract.js";
 import type { InteropContract } from "../domains/interop/contract.js";
 import type { MemoryContract } from "../domains/memory/contract.js";
 import type { MiddlewareContract } from "../domains/middleware/contract.js";
-import type { MuxContract } from "../domains/mux/contract.js";
+import type { MuxContract } from "../domains/panes/contract.js";
 import type { PromptsContract } from "../domains/prompts/contract.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import type { ResourcesContract } from "../domains/resources/contract.js";
@@ -34,7 +34,7 @@ export interface DomainContractMap {
 	/** Declared inline by the composition root around its `MemoryRuntime`. */
 	memory: MemoryContract;
 	middleware: MiddlewareContract;
-	mux: MuxContract;
+	panes: MuxContract;
 	/** Publishes nothing; stays loaded so teardown drops cached plugin snapshots. */
 	plugins: Record<never, never>;
 	prompts: PromptsContract;

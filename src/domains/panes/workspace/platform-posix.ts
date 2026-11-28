@@ -25,6 +25,7 @@ import type { ChildProcess } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { shellQuote } from "../../../core/shell-quote.js";
 import { TERMINAL_HANDOVER_VARS } from "../../../core/terminal-background.js";
@@ -229,7 +230,7 @@ function runtimeDir(
 			const underPancode = [pancodeRoots.state, pancodeRoots.cache].some(
 				(r) => r !== undefined && candidate.startsWith(`${r}/`),
 			);
-			if (underPancode) mkdirSync(dirname(candidate), { recursive: true, mode: 0o700 });
+			if (underPancode) makeDirectorySync(dirname(candidate), 0o700);
 			ensureWritableRuntime(candidate, session, uid);
 			return candidate;
 		} catch (error) {
@@ -381,7 +382,7 @@ export function createPosixHostPlatform(options: PosixHostOptions = {}): MuxHost
 		hostLayout({ session, env }): HostLayout {
 			const owner = uid();
 			const root = posixHostRoot(stateDir(), session);
-			mkdirSync(join(stateDir(), "mux"), { recursive: true, mode: 0o700 });
+			makeDirectorySync(join(stateDir(), "mux"), 0o700);
 			ensurePrivateDir(root, owner);
 			const pancodeRoots = { state: stateDir(), ...(cacheDir ? { cache: cacheDir() } : {}) };
 			const socketPath = hostSocketPath(root, env, session, platform, owner, pancodeRoots);
@@ -389,8 +390,8 @@ export function createPosixHostPlatform(options: PosixHostOptions = {}): MuxHost
 			ensurePrivateDir(privateRuntime, owner);
 			const configHome = join(root, "config");
 			const stateHome = join(root, "state");
-			mkdirSync(join(configHome, "herdr"), { recursive: true, mode: 0o700 });
-			mkdirSync(stateHome, { recursive: true, mode: 0o700 });
+			makeDirectorySync(join(configHome, "herdr"), 0o700);
+			makeDirectorySync(stateHome, 0o700);
 			const shim = join(root, "pane-shell");
 			writeIfChanged(shim, renderPosixShellShim(platform), 0o755);
 

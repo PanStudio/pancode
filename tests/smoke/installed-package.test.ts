@@ -246,6 +246,7 @@ name: Packaged replay fixture
 description: Exercise a scripted local reasoning continuation.
 tools: {required: [read], optional: []}
 skills: []
+audience: custom
 category: research
 capabilityClass: read-only
 latencyClass: balanced

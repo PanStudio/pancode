@@ -6,10 +6,11 @@
  * verification, and the chat submissions a command hands to the chat loop.
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as delay, setImmediate as nextTurn } from "node:timers/promises";
 import { GLYPH } from "../../core/glyphs.js";
+import { makeDirectory } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import { runOperatorRecall } from "../../domains/context/working-set/operator-recall.js";
@@ -138,7 +139,7 @@ export function createSlashOperations(
 				} else {
 					body = await renderSessionHtmlAsync({ sessionId, exportedAt: exportedAt.toISOString(), ansiLines });
 				}
-				await mkdir(resolve(target, ".."), { recursive: true });
+				await makeDirectory(resolve(target, ".."));
 				// A transcript is as private as the session file it copies.
 				await writeFile(target, body, { encoding: "utf8", mode: 0o600 });
 				const fromWorkspace = relative(workspace, target);

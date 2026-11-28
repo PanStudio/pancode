@@ -19,9 +19,10 @@
  * there to spread load, never to fail or hang a verification.
  */
 
-import { lstatSync, mkdirSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 
 /** How long a check waits for the slot before it runs without it. */
@@ -63,7 +64,7 @@ function verificationSlotDir(env: NodeJS.ProcessEnv = process.env): string {
  * uids (Windows).
  */
 function ownSlotDir(dir: string): void {
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	makeDirectorySync(dir, 0o700);
 	const info = lstatSync(dir);
 	if (info.isSymbolicLink() || !info.isDirectory())
 		throw new Error(

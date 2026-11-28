@@ -26,6 +26,10 @@ export interface StdinLane {
 		frameType?: string,
 	): false;
 	reportStdoutFailure(json: string): void;
+	/** True when every written frame has been flushed to the worker's pipe. */
+	idle(): boolean;
+	/** Called each time the queue drains to empty; one listener. */
+	onIdle(listener: () => void): void;
 }
 
 export function createStdinLane(scope: WorkerChannelScope): StdinLane {
@@ -38,6 +42,7 @@ export function createStdinLane(scope: WorkerChannelScope): StdinLane {
 	 * typed channel failure rather than unbounded growth.
 	 */
 	let queuedStdinBytes = 0;
+	let idleListener: (() => void) | null = null;
 
 	function reportChannel(fact: EventPayload<"worker.channel_failed">): void {
 		try {
@@ -132,6 +137,7 @@ export function createStdinLane(scope: WorkerChannelScope): StdinLane {
 			stdin.write(line, (error) => {
 				queuedStdinBytes -= bytes;
 				if (error) failChannel(operation, error.message, "write-failed", error, written);
+				else if (queuedStdinBytes === 0) idleListener?.();
 			});
 			return true;
 		} catch (error) {
@@ -146,5 +152,13 @@ export function createStdinLane(scope: WorkerChannelScope): StdinLane {
 		}
 	};
 
-	return { send, failChannel, reportStdoutFailure };
+	return {
+		send,
+		failChannel,
+		reportStdoutFailure,
+		idle: () => queuedStdinBytes === 0,
+		onIdle(listener: () => void): void {
+			idleListener = listener;
+		},
+	};
 }

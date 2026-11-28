@@ -75,6 +75,7 @@ function recipe() {
 			description: "Checks a change.",
 			tools: { required: ["read", { anyOf: ["grep", "find"] }], optional: ["verify"] },
 			skills: [],
+			audience: "custom",
 			category: "quality",
 			capabilityClass: "verification",
 			latencyClass: "fast",
