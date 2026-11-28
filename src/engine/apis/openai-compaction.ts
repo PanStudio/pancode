@@ -19,7 +19,8 @@ import { ProviderCompactionError, providerCheckpointFromMessage } from "../../co
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
 import { isRecord } from "../../core/type-guards.js";
 import { normalizeContext } from "../context.js";
-import type { CodexConfiguration, ProviderCheckpointHandle, ProviderCompactionResult } from "../types.js";
+import type { ProviderCheckpointHandle, ProviderCompactionResult } from "../types.js";
+import { effortChangeKeepsCache } from "./cache-family.js";
 
 type Item = Record<string, unknown>;
 type CompactionOptions = {
@@ -59,6 +60,8 @@ export function withProviderCheckpoint<T extends StreamOptions | SimpleStreamOpt
 	);
 	if (!trigger && !users.some(providerCheckpointFromMessage)) return options;
 	if (model.api !== "openai-codex-responses") throw new ProviderCompactionError("native-replay-non-codex-route");
+	// Pi sends this model's effort changes as configuration_update items rather than a changed top-level effort.
+	const midConvoEffort = effortChangeKeepsCache(model);
 	let replayed: ProviderCheckpointHandle | undefined;
 	const previousEvent = options?.onProviderStreamEvent;
 	const previous = options?.onPayload;
@@ -93,7 +96,6 @@ export function withProviderCheckpoint<T extends StreamOptions | SimpleStreamOpt
 			let position = 0;
 			const input: unknown[] = [];
 			let checkpoint: ProviderCheckpoint | undefined;
-			let freshEffort: string | undefined;
 			for (const item of base.input) {
 				if (isRecord(item) && item.role === "user") {
 					const handle = providerCheckpointFromMessage(users[position++]);
@@ -110,25 +112,23 @@ export function withProviderCheckpoint<T extends StreamOptions | SimpleStreamOpt
 						if (!Array.isArray(output) || !output.some((entry) => isRecord(entry) && entry.type === "compaction"))
 							throw new Error("invalid provider checkpoint output");
 						input.push(...output);
-						freshEffort =
+						// The checkpoint's prefix was cached under its own initial effort, which the body keeps; Pi's
+						// effort for what follows, its first reply's or the request's, then applies from here on.
+						const fresh =
 							isRecord(base.reasoning) && typeof base.reasoning.effort === "string"
 								? base.reasoning.effort
 								: checkpoint.effectiveEffort;
-						if (freshEffort === checkpoint.initialEffort) freshEffort = undefined;
+						if (midConvoEffort && fresh !== checkpoint.initialEffort)
+							input.push({ type: "configuration_update", reasoning: { effort: fresh } });
 						continue;
 					}
-					if (freshEffort !== undefined) {
-						input.push({ type: "configuration_update", reasoning: { effort: freshEffort } });
-						freshEffort = undefined;
-					}
 				}
-				if (isRecord(item) && item.type === "configuration_update") freshEffort = undefined;
 				input.push(item);
 			}
 			if (trigger) input.push({ type: "compaction_trigger" });
 			const result = {
 				...base,
-				...(checkpoint && isRecord(base.reasoning)
+				...(checkpoint && midConvoEffort && isRecord(base.reasoning)
 					? { reasoning: { ...base.reasoning, effort: checkpoint.initialEffort } }
 					: {}),
 				input,
@@ -145,7 +145,7 @@ export async function compactOpenAI(input: {
 	stream: (model: Model<Api>, context: Context, options: SimpleStreamOptions) => AssistantMessageEventStream;
 	model: Model<Api>;
 	context: Context;
-	options: SimpleStreamOptions & CompactionOptions & { codexConfiguration?: CodexConfiguration };
+	options: SimpleStreamOptions & CompactionOptions;
 	onUsage?: (usage: Usage | undefined, outcome: "success" | "error" | "aborted", failure?: CallFailureRecord) => void;
 }): Promise<ProviderCompactionResult> {
 	const { model, context, options } = input;

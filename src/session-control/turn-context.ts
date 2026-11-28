@@ -220,8 +220,6 @@ export interface TurnContext {
 	): void;
 	/** Bind first-session creation after append without rereading the prepared snapshot. */
 	commitMemoryTurn(runtime: AgentRuntime): void;
-	/** The per-route request configuration a submit binds when it commits, for a run that changes route after that. */
-	syncRouteConfiguration(agentRuntime: AgentRuntime): void;
 	ensureSessionPrompt(
 		agentRuntime: AgentRuntime,
 		beforeSend?: boolean,
@@ -230,7 +228,6 @@ export interface TurnContext {
 	): Promise<CompiledSessionPrompt | null>;
 	/** Whether the runtime of a session the automatic pass could shrink still carries a prompt other than this session's compile, such as the seeded fallback. */
 	sessionPromptPending?(agentRuntime: AgentRuntime): boolean;
-	thinkingUsesConfigurationUpdate(): boolean;
 	commitSessionPosture(agentRuntime: AgentRuntime, userTurnId: string): void;
 	/**
 	 * Host-framed text the last `ensureSessionPrompt` left for the turn's
@@ -542,9 +539,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		get bindProviderCompaction() {
 			return providerReplay.bindProviderCompaction;
 		},
-		get syncCodexConfiguration() {
-			return providerReplay.syncCodexConfiguration;
-		},
 		compactionController: null,
 		disposed: false,
 		currentContextSnapshot: null,
@@ -566,7 +560,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		frozenMemorySection: null,
 		frozenRouteSources: undefined,
 		frozenRouteIdentity: "",
-		thinkingUsesConfigurationUpdate: false,
 		frozenMemorySessionId: "",
 		memoryRestoredSessionId: null,
 		sessionPromptDelta: "",
@@ -690,12 +683,9 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 
 	const usageView = createTurnContextUsage(shared);
 	const controller: TurnContext = {
-		thinkingUsesConfigurationUpdate: () => shared.thinkingUsesConfigurationUpdate,
 		notifyMemoryCommit,
 		installMemoryRestoration,
 		prepareMemoryTurn: memoryTurnMethods.prepareMemoryTurn,
-
-		syncRouteConfiguration: providerReplay.syncCodexConfiguration,
 
 		commitMemoryTurn: memoryTurnMethods.commitMemoryTurn,
 

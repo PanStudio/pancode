@@ -5,23 +5,15 @@ import { providerCheckpointFromMessage, providerFallbackDigests } from "../../co
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { supersededStageApplies } from "../../domains/context/fold/contract.js";
-import { type SessionEntry, withProviderCheckpointMeasurements } from "../../domains/session/entries.js";
-import { readPromptCompileRecords } from "../../domains/session/prompt-manifest.js";
+import { withProviderCheckpointMeasurements } from "../../domains/session/entries.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import {
-	engineCodexUserTurn,
-	setEngineCodexConfiguration,
-	setEngineCodexUserTurn,
 	setEngineProviderCheckpointObserver,
 	setEngineProviderCompactionPolicy,
 	setEngineProviderReplayFallback,
 } from "../../engine/agent.js";
-import type { CodexConfiguration } from "../../engine/types.js";
-import { extractUserText } from "../chat-loop/messages.js";
-import { codexEffortGeneration, codexEffortUpdates } from "../codex-effort.js";
 import { type MessageListDigests, withSettledHistory } from "../message-list-digest.js";
 import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.js";
-import { extractTurnText } from "../session-replay-messages.js";
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { continuationContextUpdate, oversizedResultStop, toolResultTail } from "./helpers.js";
@@ -44,7 +36,6 @@ export function createTurnContextProvider(
 		| "routeCompaction"
 		| "runAutoCompact"
 		| "state"
-		| "thinkingUsesConfigurationUpdate"
 	>,
 ) {
 	const bindProviderCompaction = (runtime: AgentRuntime): void => {
@@ -80,80 +71,6 @@ export function createTurnContextProvider(
 					: message;
 			});
 		});
-	};
-
-	// Ledger boundaries, rather than request retries, own Codex effort changes (#423).
-	const syncCodexConfiguration = (runtime: AgentRuntime): void => {
-		bindProviderCompaction(runtime);
-		const model = runtime.agent.state.model;
-		shared.thinkingUsesConfigurationUpdate = false;
-		if (model?.api !== "openai-codex-responses") {
-			setEngineCodexConfiguration(runtime.agent, undefined);
-			return;
-		}
-		const effortFor = (level: string): string => {
-			const map = model.thinkingLevelMap as Record<string, string | null> | undefined;
-			return map?.[level] ?? (level === "off" ? "none" : level);
-		};
-		const currentEffort = effortFor(runtime.runtimeResolution.effectiveThinkingLevel);
-		const entries = shared.activeEntries();
-		const generation = codexEffortGeneration(entries);
-		const start = entries.length - generation.length;
-		const baseline = generation.find((entry) => entry.kind === "thinkingLevelChange" && entry.configurationInitial);
-		let initialEffort = baseline?.kind === "thinkingLevelChange" ? baseline.effectiveEffort : undefined;
-		if (initialEffort === undefined) {
-			const meta = shared.deps.session?.current();
-			const firstCompile = start === 0 && meta ? readPromptCompileRecords(meta)[0] : undefined;
-			initialEffort = firstCompile?.thinkingLevel ? effortFor(firstCompile.thinkingLevel) : currentEffort;
-			if (meta) {
-				shared.deps.session?.appendEntry({
-					kind: "thinkingLevelChange",
-					parentTurnId: shared.state.lastTurnId,
-					thinkingLevel: runtime.runtimeResolution.effectiveThinkingLevel,
-					effectiveEffort: initialEffort,
-					configurationInitial: true,
-				});
-			}
-		}
-		const available = new Set<string>();
-		const usersByTime = new Map<number, Array<SessionEntry>>();
-		for (const entry of entries) {
-			if (entry.kind !== "message" || entry.role !== "user") continue;
-			const time = Date.parse(entry.timestamp);
-			const group = usersByTime.get(time) ?? [];
-			group.push(entry);
-			usersByTime.set(time, group);
-		}
-		// Resume/refresh already built these messages; never construct another replay (#423).
-		for (const message of runtime.agent.state.messages) {
-			if (message.role !== "user") continue;
-			const bound = engineCodexUserTurn(message);
-			if (bound) {
-				available.add(bound);
-				continue;
-			}
-			const text = extractUserText(message);
-			const entry = usersByTime.get(message.timestamp)?.find((candidate) => {
-				if (candidate.kind !== "message" || available.has(candidate.turnId)) return false;
-				const original = extractTurnText(candidate.payload);
-				return text === original;
-			});
-			if (entry) {
-				setEngineCodexUserTurn(message, entry.turnId);
-				available.add(entry.turnId);
-			}
-		}
-		// The admitted user is appended to Pi after commitMemoryTurn; message_end binds it (#423).
-		if (shared.state.activeUserTurnId) available.add(shared.state.activeUserTurnId);
-		const updates = codexEffortUpdates(
-			generation,
-			initialEffort,
-			available,
-			(entry) => entry.effectiveEffort ?? effortFor(entry.thinkingLevel),
-		);
-		const configuration: CodexConfiguration = { initialEffort, updates };
-		setEngineCodexConfiguration(runtime.agent, configuration);
-		shared.thinkingUsesConfigurationUpdate = updates.at(-1)?.position === shared.state.activeUserTurnId;
 	};
 
 	const resolveProviderReplay = async (
@@ -343,7 +260,6 @@ export function createTurnContextProvider(
 	};
 	return {
 		bindProviderCompaction,
-		syncCodexConfiguration,
 		resolveProviderReplay,
 		methods,
 	};

@@ -31,7 +31,7 @@ const panel = (bareCodeFences = false) => {
 	return view;
 };
 // The reference is the same text finished, so no streamed path draws both sides of a comparison.
-const whole = (text: string, width: number, bareCodeFences = false): string[] => {
+const whole = (text: string, width: number, bareCodeFences = false): readonly string[] => {
 	const view = panel(bareCodeFences);
 	const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
 	view.applyEvent({ type: "message_end", message } as never);
@@ -39,7 +39,7 @@ const whole = (text: string, width: number, bareCodeFences = false): string[] =>
 };
 // The stream holds its last character back until the next one shows how it joins, so a frame of `text` reads as all
 // of it but that character finished.
-const frame = (text: string, width: number, bareCodeFences = false): string[] =>
+const frame = (text: string, width: number, bareCodeFences = false): readonly string[] =>
 	whole(text.slice(0, -1), width, bareCodeFences);
 
 afterEach(() => setPaletteSkin(undefined));

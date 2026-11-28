@@ -1036,7 +1036,7 @@ for (const width of [40, 44, 60, 92, 120]) {
 			true,
 			true,
 		);
-		const footerRows = (columns: number): string[] => {
+		const footerRows = (columns: number): readonly string[] => {
 			terminal.columns = columns;
 			built.footer.refresh();
 			const rows = built.footer.view.render(columns);

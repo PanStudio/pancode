@@ -389,11 +389,12 @@ const TRANSPORT_DROP_PATTERN =
 
 /** Classify one provider error through pi-ai without leaking its message shape across the engine boundary. */
 export function isEngineRetryableAssistantError(errorMessage: string): boolean {
+	// A content filter refusal stays final even when its provider text matches a Pi transport pattern, such as
+	// Pi 1.6's "Connection closed." (#12064).
+	if (isProviderContentFilter(errorMessage)) return false;
 	const message = errorOnlyMessage(errorMessage);
 	if (piIsRetryableAssistantError(message)) return true;
-	return (
-		TRANSPORT_DROP_PATTERN.test(errorMessage) && !piIsContextOverflow(message) && !isProviderContentFilter(errorMessage)
-	);
+	return TRANSPORT_DROP_PATTERN.test(errorMessage) && !piIsContextOverflow(message);
 }
 
 export {

@@ -290,13 +290,13 @@ test("the main thread's Codex request sends the pinned prompt layer as its own i
 		return dump.payloads.at(-1) as Body;
 	};
 	const text = (item: Record<string, unknown> | undefined) =>
-		(item?.content as Array<{ text: string }> | undefined)?.map((part) => part.text).join("");
+		typeof item?.content === "string" ? item.content : undefined;
 	try {
 		const main = await send("main");
 		const side = await send("side");
 		const at = main.input.findIndex((item) => item.role === "developer" && text(item) === pinned);
 		ok(at >= 0, JSON.stringify(main.input.map((item) => item.type ?? item.role)));
-		deepStrictEqual(main.input[at + 1], { ...main.input[at], content: [{ type: "input_text", text: tail }] });
+		deepStrictEqual(main.input[at + 1], { ...main.input[at], content: tail });
 		strictEqual(`${text(main.input[at])}${text(main.input[at + 1])}`, pinned + tail, "concatenates to the prompt");
 		// Workers and side calls, and a prompt whose leading bytes are not the pinned layer, keep today's request.
 		strictEqual(text(side.input[at]), pinned + tail);
@@ -306,15 +306,14 @@ test("the main thread's Codex request sends the pinned prompt layer as its own i
 		ok(typeof main.prompt_cache_key === "string" && main.prompt_cache_key.startsWith("pancode-m-"));
 		strictEqual(side.prompt_cache_key, "session");
 		deepStrictEqual(await send("main", "0".repeat(64)), side);
-		// Without a continuation the prompt stays in instructions: the pinned part there, the rest the first input item.
+		// Pi 1.7.0 sends no top-level instructions on any transport, so a body without a continuation splits the same.
 		const stock = await send("main", hash, "sse");
-		strictEqual(stock.instructions, pinned);
-		deepStrictEqual(stock.input[0], {
-			type: "message",
-			role: "developer",
-			content: [{ type: "input_text", text: tail }],
-		});
-		strictEqual((await send("side", hash, "sse")).instructions, pinned + tail);
+		strictEqual("instructions" in stock, false);
+		deepStrictEqual(stock.input.slice(0, 2), [
+			{ role: "developer", content: pinned },
+			{ role: "developer", content: tail },
+		]);
+		deepStrictEqual((await send("side", hash, "sse")).input[0], { role: "developer", content: pinned + tail });
 	} finally {
 		if (previous === undefined) delete process.env.PANCODE_PROVIDER_DUMP_PATH;
 		else process.env.PANCODE_PROVIDER_DUMP_PATH = previous;
@@ -763,12 +762,10 @@ test("native compaction on Codex sends the pinned prompt layer as its own item, 
 		setEngineProviderCompactionPolicy(agent, () => true);
 		await compactEngineCodex(agent, { signal: abort.signal }).catch(() => undefined);
 		const dump = JSON.parse(readFileSync(path, "utf8").trim()) as {
-			payloads: Array<{ input: Array<{ role?: string; type?: string; content?: Array<{ text: string }> }> }>;
+			payloads: Array<{ input: Array<{ role?: string; type?: string; content?: unknown }> }>;
 		};
 		const body = dump.payloads.at(-1);
-		const developer = (body?.input ?? [])
-			.filter((item) => item.role === "developer")
-			.map((item) => item.content?.[0]?.text);
+		const developer = (body?.input ?? []).filter((item) => item.role === "developer").map((item) => item.content);
 		ok(developer?.includes(pinned), JSON.stringify(developer));
 		strictEqual(developer[developer.indexOf(pinned) + 1], tail);
 		ok(body?.input.some((item) => item.type === "compaction_trigger"));
