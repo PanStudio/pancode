@@ -350,7 +350,7 @@ describe("ledger tool", () => {
 					role: "builder",
 					run: "run-1",
 					node: "local",
-					route: { target: "codex-cli", model: "gpt-6-luna" },
+					route: { connection: "codex-cli", model: "gpt-6-luna" },
 					capabilities: { ...SUBPROCESS_WORKER_CAPABILITIES },
 				},
 			});

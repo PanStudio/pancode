@@ -127,7 +127,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				role: lifecycle.runRole,
 				run: envelope.id,
 				node: placed.id,
-				route: { target: lifecycle.target.target.id, model: lifecycle.target.wireModelId },
+				route: { connection: lifecycle.target.target.id, model: lifecycle.target.wireModelId },
 				capabilities,
 			});
 			// The pager starts at cursor 0, so this worker's first pages are a

@@ -148,7 +148,7 @@ export interface MemberJoinInput {
 	agent: string;
 	role?: string;
 	node?: string;
-	target?: string;
+	connection?: string;
 	model?: string;
 }
 
@@ -287,7 +287,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 					run: clampText(join.run, 128, attempt),
 					node: clampText(join.node ?? "local", 128, "local"),
 					route: {
-						target: clampText(join.target ?? "default", 200, "default"),
+						connection: clampText(join.connection ?? "default", 200, "default"),
 						model: clampText(join.model ?? "default", 200, "default"),
 					},
 					capabilities: defaultMemberCapabilities(false),
@@ -474,7 +474,7 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 					run: clampText(join.run, 128, attempt),
 					node: clampText(join.node ?? "local", 128, "local"),
 					route: {
-						target: clampText(join.target ?? "default", 200, "default"),
+						connection: clampText(join.connection ?? "default", 200, "default"),
 						model: clampText(join.model ?? "default", 200, "default"),
 					},
 					capabilities: defaultMemberCapabilities(true),
@@ -645,7 +645,7 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 					run: clampText(join.run, 128, attempt),
 					node: clampText(join.node ?? "local", 128, "local"),
 					route: {
-						target: clampText(join.target ?? "default", 200, "default"),
+						connection: clampText(join.connection ?? "default", 200, "default"),
 						model: clampText(join.model ?? "default", 200, "default"),
 					},
 					capabilities: defaultMemberCapabilities(true),

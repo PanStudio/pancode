@@ -169,7 +169,7 @@ function recordCouncilRoundOnBoard(
 			agent: run.receipt.agentId,
 			role: "council",
 			node: run.receipt.node?.id ?? "local",
-			target: run.receipt.targetId ?? "default",
+			connection: run.receipt.targetId ?? "default",
 			model: run.receipt.wireModelId ?? "default",
 		});
 		board.endSeat(round, index, attempt, {

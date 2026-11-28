@@ -176,7 +176,7 @@ test("projection survives run-row resume and renders an empty board and worker s
 			role: "explorer",
 			run: "sdk-run",
 			node: "local",
-			route: { target: "t", model: "m" },
+			route: { connection: "t", model: "m" },
 			capabilities: {
 				hostFacts: false,
 				readBoard: false,
@@ -328,7 +328,7 @@ test("two collectives on one session ledger render apart, and a backgrounded one
 			agent: "scout",
 			role: "explorer",
 			node: "local",
-			route: { target: "t", model: "m" },
+			route: { connection: "t", model: "m" },
 			capabilities: {
 				hostFacts: false,
 				readBoard: false,
@@ -414,7 +414,7 @@ test("startup recovery ends a dead host's ledger attempts with their settled run
 			agent: "scout",
 			role: "explorer",
 			node: "local",
-			route: { target: "t", model: "m" },
+			route: { connection: "t", model: "m" },
 			capabilities: {
 				hostFacts: false,
 				readBoard: false,
