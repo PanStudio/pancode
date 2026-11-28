@@ -237,12 +237,12 @@ export interface RuntimeDescriptor {
 	 */
 	externalLogin?: string;
 	/**
-	 * Set by a runtime that reaches a remote gateway whose URL the operator has
+	 * Set by a runtime that reaches a remote service whose URL the operator has
 	 * to supply. Configure then offers no localhost default and asks for this URL
 	 * by name, with an example: a local default looks usable, lets setup finish,
 	 * and leaves the target down.
 	 */
-	gatewayUrl?: {
+	requiredUrl?: {
 		/** What configure asks for, as the prompt's heading. */
 		label: string;
 		/** One real URL of the right shape. */
