@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { runBashCommand } from "../core/bash-exec.js";
-import { combineLiveBashOutput } from "../core/bash-exec.js";
 import { type ExternalEditResult, editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
-import { combineSafeOutput } from "../core/safe-exec.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { SessionContract, SessionEntry } from "../domains/session/index.js";
-import { runOperatorShellLine } from "../domains/session/operator-shell.js";
 import type { ChatLoop, QueuedChatMessage } from "../session-control/chat-loop.js";
 import type { RunIo, SlashCommand, SlashCommandDispatchResult } from "../session-control/slash-command-types.js";
 import { parseSlashCommand } from "../session-control/slash-commands.js";
@@ -21,9 +18,10 @@ import {
 	resolveSteerTarget,
 	steerDraftToken,
 } from "./editor-steer.js";
+import { createEditorBash } from "./editor-submit/bash.js";
+import type { EditorSubmitScope } from "./editor-submit/scope.js";
 import type { ShellSettlement } from "./footer/widgets.js";
 import type { ChatDraft } from "./interactive-slash-runtime.js";
-import { type BashTranscriptExecution, renderBashTranscriptExecution } from "./renderers/tool-execution.js";
 
 export const RESTORED_DRAFT_NOTICE = "Back in the composer, not sent. A / or ! command first keeps it aside.";
 
@@ -191,159 +189,15 @@ type EditorSteerSubmission = "accepted" | "rejected";
 
 /** Owns editor submission and the one local bash process attached to it. */
 export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubmitController {
-	let shuttingDown = false;
-	let activeEditorBash: AbortController | null = null;
-	/** Marks the running line's stop request, so its card says the stop went out while the process still runs (HS18). */
-	let markEditorBashStop: (() => void) | null = null;
-	let activeEditorBashSettlement: Promise<void> | null = null;
-
-	const runEditorBash = (text: string): boolean => {
-		const parsed = parseEditorBashCommand(text);
-		if (!parsed) return false;
-		if (shuttingDown) return true;
-		if (deps.chat.isStreaming()) {
-			deps.io.stderr("[bash] response in progress. Press Esc to cancel the active run before running a local command.\n");
-			return true;
-		}
-		if (activeEditorBash) {
-			deps.io.stderr("[bash] command already running. Press Esc to cancel it first.\n");
-			return true;
-		}
-		const abort = new AbortController();
-		activeEditorBash = abort;
-		deps.recordFeature?.("!");
-		let parentTurnId: string | null = null;
-		try {
-			deps.sessionTranscript.ensureSessionForLocalEntry();
-			parentTurnId = deps.session?.leafId() ?? null;
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			deps.io.stderr(`[bash] session setup failed: ${msg}\n`);
-			activeEditorBash = null;
-			return true;
-		}
-		deps.returnToLiveEdge?.();
-		const startedAt = performance.now();
-		const execution: BashTranscriptExecution = {
-			command: parsed.command,
-			output: "",
-			running: true,
-			totalBytes: 0,
-			excludeFromContext: parsed.excludeFromContext,
-		};
-		let stopRequestedAt: number | null = null;
-		markEditorBashStop = () => {
-			stopRequestedAt ??= performance.now();
-		};
-		deps.chatPanel.appendReplayBlock(
-			(width, detail, unbounded) =>
-				renderBashTranscriptExecution(
-					{
-						...execution,
-						...(execution.running ? { elapsedMs: Math.max(0, performance.now() - startedAt) } : {}),
-						...(execution.running && stopRequestedAt !== null
-							? { stopWaitMs: Math.max(0, performance.now() - stopRequestedAt) }
-							: {}),
-					},
-					width,
-					undefined,
-					{ detail, ...(unbounded ? { unbounded } : {}) },
-				),
-			() => execution.running,
-		);
-		deps.ui.requestRender();
-
-		deps.onLocalBashRunning?.(true, parsed.command);
-		let settlement!: Promise<void>;
-		settlement = (async () => {
-			try {
-				const {
-					result,
-					entry: input,
-					unlabeled,
-				} = await runOperatorShellLine({
-					command: parsed.command,
-					cwd: deps.getCwd?.() ?? process.cwd(),
-					excludeFromContext: parsed.excludeFromContext,
-					parentTurnId,
-					signal: abort.signal,
-					onUpdate: (progress) => {
-						execution.output = combineLiveBashOutput(progress);
-						execution.totalBytes = progress.outputBytes;
-						deps.ui.requestRender();
-					},
-					...(deps.labelOperatorCommand ? { label: deps.labelOperatorCommand } : {}),
-					...(deps.runBash ? { runBash: deps.runBash } : {}),
-				});
-				if (unlabeled !== null) deps.io.stderr(`[bash] output kept out of context: ${unlabeled}\n`);
-				if (deps.session?.current()) deps.beforeShellEntryRecorded?.();
-				const entry = deps.session?.current()
-					? deps.session.appendEntry(input)
-					: ({
-							...input,
-							turnId: "local-bash-preview",
-							timestamp: deps.nowIso?.() ?? new Date().toISOString(),
-						} as SessionEntry);
-				if (entry.kind === "bashExecution") {
-					deps.onLocalEntry?.(entry);
-					execution.output = entry.output;
-					execution.running = false;
-					if (stopRequestedAt !== null) execution.stopWaitMs = Math.max(0, performance.now() - stopRequestedAt);
-					execution.exitCode = entry.exitCode;
-					execution.cancelled = entry.cancelled;
-					execution.truncated = entry.truncated;
-					execution.fullOutputPath = entry.fullOutputPath;
-					// The record is masked, so a credential it hides changes its size. Only a capped run has bytes the card cannot show.
-					execution.totalBytes = entry.truncated
-						? Math.max(execution.totalBytes ?? 0, Buffer.byteLength(combineSafeOutput(result), "utf8"))
-						: Buffer.byteLength(entry.output, "utf8");
-				}
-				// `parentTurnId` was the leaf when the command started and stays the
-				// entry's anchor. The chat leaf is a different question: a prompt
-				// may have landed while the command ran, so restore the leaf the
-				// session has now, not the one captured then. Restoring the stale
-				// one would wedge every later submit on a parent that is no longer
-				// the leaf. The refresh resets the chat loop, which aborts a live
-				// turn, so a turn that started during the line finishes first.
-				const refresh = () => deps.sessionTranscript.refreshChatContextFromSession(deps.session?.leafId() ?? parentTurnId);
-				if (!deps.chat.isStreaming()) refresh();
-				else
-					void (async () => {
-						// A macrotask between checks: a stream not owned by a submit
-						// would otherwise spin on an already settled promise.
-						while (deps.chat.isStreaming()) {
-							await deps.chat.whenSettled();
-							await new Promise((resolve) => setTimeout(resolve, 50));
-						}
-						if (!shuttingDown) refresh();
-					})().catch((err) => {
-						deps.io.stderr(`[bash] context refresh failed: ${err instanceof Error ? err.message : String(err)}\n`);
-					});
-			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
-				execution.running = false;
-				execution.error = msg;
-				deps.io.stderr(`[bash] ${msg}\n`);
-			} finally {
-				deps.onLocalBashRunning?.(false, parsed.command, {
-					command: parsed.command,
-					exitCode: typeof execution.exitCode === "number" ? execution.exitCode : null,
-					cancelled: execution.cancelled === true,
-					killed: execution.cancelled === true && /^\[command terminated by SIGKILL\]$/mu.test(execution.output),
-					error: execution.error !== undefined,
-				});
-				if (activeEditorBash === abort) {
-					activeEditorBash = null;
-					markEditorBashStop = null;
-				}
-				if (activeEditorBashSettlement === settlement) activeEditorBashSettlement = null;
-				deps.ui.requestRender();
-			}
-		})();
-		activeEditorBashSettlement = settlement;
-		void settlement;
-		return true;
+	const scope: EditorSubmitScope = {
+		deps,
+		shuttingDown: false,
+		activeEditorBash: null,
+		markEditorBashStop: null,
+		activeEditorBashSettlement: null,
 	};
+
+	const { runEditorBash } = createEditorBash(scope);
 
 	const setLiteralText = (text: string): void => {
 		if (deps.editor.setLiteralText) deps.editor.setLiteralText(text);
@@ -504,7 +358,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		// An @ mention of a path, not an @agent steer: the token has a / or a dot.
 		if (/(?:^|\s)@[\w~-]*[./][\w./-]+/u.test(literalText)) deps.recordFeature?.("@");
 		if (parseEditorBashCommand(text)) {
-			if (!deps.chat.isStreaming() && !activeEditorBash) {
+			if (!deps.chat.isStreaming() && !scope.activeEditorBash) {
 				deps.editor.addToHistory(literalText);
 				deps.editor.setText("");
 			} else {
@@ -605,14 +459,14 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		const literalText = unguardPastedEditorOperator(text);
 		const trimmed = literalText.trim();
 		if (trimmed.length === 0) return;
-		if (shuttingDown) throw new Error("editor is shutting down");
+		if (scope.shuttingDown) throw new Error("editor is shutting down");
 		signal?.throwIfAborted();
 		deps.collapseLaunchpadBeforeSubmit?.();
 		if (parseEditorBashCommand(text)) {
 			while (deps.chat.isStreaming()) await awaitWithAbort(deps.chat.whenSettled(), signal);
-			while (activeEditorBashSettlement) await awaitWithAbort(activeEditorBashSettlement, signal);
+			while (scope.activeEditorBashSettlement) await awaitWithAbort(scope.activeEditorBashSettlement, signal);
 			signal?.throwIfAborted();
-			if (shuttingDown) throw new Error("editor is shutting down");
+			if (scope.shuttingDown) throw new Error("editor is shutting down");
 			deps.editor.addToHistory(literalText);
 			runEditorBash(text);
 			deps.ui.requestRender();
@@ -843,17 +697,17 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		admitCapturedText,
 		interruptFromEditor,
 		restoreQueuedFollowUpsToEditor,
-		hasActiveEditorBash: () => activeEditorBash !== null,
+		hasActiveEditorBash: () => scope.activeEditorBash !== null,
 		shutdownEditorBash: async () => {
-			shuttingDown = true;
-			activeEditorBash?.abort();
-			await activeEditorBashSettlement;
+			scope.shuttingDown = true;
+			scope.activeEditorBash?.abort();
+			await scope.activeEditorBashSettlement;
 		},
 		cancelActiveEditorBash: () => {
-			if (!activeEditorBash) return false;
+			if (!scope.activeEditorBash) return false;
 			deps.onLocalBashCancelling?.();
-			markEditorBashStop?.();
-			activeEditorBash.abort();
+			scope.markEditorBashStop?.();
+			scope.activeEditorBash.abort();
 			return true;
 		},
 	};
