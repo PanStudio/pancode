@@ -89,6 +89,7 @@ const adapters = new Set([
 	"src/domains/install/setup-status.ts",
 	"src/domains/hub/hub-inventory.ts",
 	"src/domains/hub/hub-actions.ts",
+	"src/domains/plugins/index.ts",
 	"src/domains/extensions/state.ts",
 	"src/domains/dispatch/types.ts",
 	"src/core/settings-layers.ts",
