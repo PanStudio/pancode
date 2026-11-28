@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { RetrySettings } from "../core/defaults.js";
-import { DEFAULT_RETRY_SETTINGS } from "../domains/session/retry.js";
+import type { RetrySettings } from "../../core/defaults.js";
+import { DEFAULT_RETRY_SETTINGS } from "../../domains/session/retry.js";
 
 // The compaction summary's watchdog applies the same rule, so the session domain owns it (CLI-P9).
-export { firstTokenStallLimitMs } from "../domains/session/retry.js";
+export { firstTokenStallLimitMs } from "../../domains/session/retry.js";
 
 type RawRetrySettings = Partial<RetrySettings> | null | undefined;
 

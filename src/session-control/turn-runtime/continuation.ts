@@ -20,7 +20,7 @@ import {
 	noAnswerReprompt,
 	rebaseToolMarkupReprompt,
 	type ToolMarkupRepromptBudget,
-} from "../chat-loop-messages.js";
+} from "../chat-loop/messages.js";
 import { withSettledHistory } from "../message-list-digest.js";
 import { OVERSIZED_RESULT_STOP } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";

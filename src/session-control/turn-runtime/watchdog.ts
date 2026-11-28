@@ -7,10 +7,10 @@
 
 import { performance } from "node:perf_hooks";
 import { type RetrySettings, recordFirstTokenMs, routeFirstTokenSamples } from "../../domains/session/retry.js";
-import { firstTokenStallLimitMs } from "../chat-loop-policy.js";
-import type { RunningCallWait } from "../turn-runtime-types.js";
-import { stallAbortReason } from "../turn-runtime-wait.js";
+import { firstTokenStallLimitMs } from "../chat-loop/policy.js";
 import type { AgentBuildScope } from "./scope.js";
+import type { RunningCallWait } from "./types.js";
+import { stallAbortReason } from "./wait.js";
 
 export type StallWatchdog = ReturnType<typeof createStallWatchdog>;
 

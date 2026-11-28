@@ -7,12 +7,12 @@
  */
 
 import type { AgentMessage } from "../../engine/types.js";
-import type { RetryStatusPayload } from "../../session-control/chat-loop.js";
 import {
 	classifyTurnEnding,
 	endedOnCancelledInterview,
 	endedWithFailedChange,
-} from "../../session-control/chat-loop-messages.js";
+} from "../../session-control/chat-loop/messages.js";
+import type { RetryStatusPayload } from "../../session-control/chat-loop.js";
 import type { ReplayedRunFacts } from "../chat-panel.js";
 import {
 	lastAssistantIndex,

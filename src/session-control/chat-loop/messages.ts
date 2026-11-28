@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { classifyCallFailure, readCallFailure } from "../core/call-failure.js";
-import { sha256Hex } from "../core/hash.js";
-import { messageCallsForAccounting, messageUsageForAccounting } from "../core/message-accounting.js";
-import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../core/telemetry/pricing.js";
-import type { CallSettled } from "../core/telemetry/schemas.js";
-import type { CacheReadField } from "../core/token-split.js";
-import type { EffectivePricing } from "../domains/providers/catalog.js";
-import { callSettlementFromMessage, type InterruptedUsageEstimate } from "../domains/telemetry/call-facts.js";
-import { addCallTotals, type CallTotals, emptyCallTotals } from "../domains/telemetry/folds.js";
-import type { TurnFailureRecord } from "../lib/turn-control/outcome.js";
+import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
+import { sha256Hex } from "../../core/hash.js";
+import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
+import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
+import type { CallSettled } from "../../core/telemetry/schemas.js";
+import type { CacheReadField } from "../../core/token-split.js";
+import type { EffectivePricing } from "../../domains/providers/catalog.js";
+import { callSettlementFromMessage, type InterruptedUsageEstimate } from "../../domains/telemetry/call-facts.js";
+import { addCallTotals, type CallTotals, emptyCallTotals } from "../../domains/telemetry/folds.js";
+import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
 /**
  * Pure helpers over agent messages, tool policies, and session payload
  * shaping for the chat loop. Everything here is stateless: functions take
@@ -19,13 +19,13 @@ import type { TurnFailureRecord } from "../lib/turn-control/outcome.js";
  */
 
 import { randomUUID } from "node:crypto";
-import { assistantOutputChars } from "../core/assistant-output.js";
+import { assistantOutputChars } from "../../core/assistant-output.js";
 import {
 	type BackendCacheVerdict,
 	type BackendCompletionTimings,
 	uncachedPrefillTokens,
-} from "../core/cache-telemetry.js";
-import { settingsPath } from "../core/config.js";
+} from "../../core/cache-telemetry.js";
+import { settingsPath } from "../../core/config.js";
 import {
 	addResponseModelIdObservationCount,
 	differingResponseModelId,
@@ -33,20 +33,24 @@ import {
 	type ResponseModelIdObservation,
 	type ResponseModelIdObservationCounts,
 	responseModelIdObservationFromRecord,
-} from "../core/response-model-id.js";
-import type { PendingSkillRequest, PendingSkillToolPolicy, SkillDeclaredToolPolicy } from "../core/skill-activation.js";
-import { proseAnnouncesCall, readTrailingWrittenCalls, stripDeadToolCallMarkup } from "../core/tool-call-markup.js";
-import { ToolNames } from "../core/tool-names.js";
-import { toolSpecPlacement } from "../core/tool-surface.js";
-import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
-import { asRecord } from "../core/type-guards.js";
-import { describeMissing } from "../domains/install/setup-status.js";
-import { toContextOverflowError } from "../domains/providers/errors.js";
-import type { ResolvedRuntimeTarget } from "../domains/providers/index.js";
-import { ceilChars } from "../domains/session/context-accounting.js";
-import type { AgentMessage } from "../engine/types.js";
-import type { AskUserToolPolicy, ToolRegistry } from "../tools/registry/contract.js";
-import { attachedToolSchemaBytes, attachedToolSchemasFromState } from "./prompt-cache-identity.js";
+} from "../../core/response-model-id.js";
+import type {
+	PendingSkillRequest,
+	PendingSkillToolPolicy,
+	SkillDeclaredToolPolicy,
+} from "../../core/skill-activation.js";
+import { proseAnnouncesCall, readTrailingWrittenCalls, stripDeadToolCallMarkup } from "../../core/tool-call-markup.js";
+import { ToolNames } from "../../core/tool-names.js";
+import { toolSpecPlacement } from "../../core/tool-surface.js";
+import { type TurnConstraints, turnAllowsTool } from "../../core/turn-constraints.js";
+import { asRecord } from "../../core/type-guards.js";
+import { describeMissing } from "../../domains/install/setup-status.js";
+import { toContextOverflowError } from "../../domains/providers/errors.js";
+import type { ResolvedRuntimeTarget } from "../../domains/providers/index.js";
+import { ceilChars } from "../../domains/session/context-accounting.js";
+import type { AgentMessage } from "../../engine/types.js";
+import type { AskUserToolPolicy, ToolRegistry } from "../../tools/registry/contract.js";
+import { attachedToolSchemaBytes, attachedToolSchemasFromState } from "../prompt-cache-identity.js";
 
 /** Minimal structural view of the engine agent used by state-inspection helpers. */
 export interface AgentStateView {
@@ -864,7 +868,7 @@ export function sumRunUsage(messages: ReadonlyArray<AgentMessage>): RunUsageSumm
 	return { ...summary, totals, cost: sumPricing(pricings) };
 }
 
-export type { BackendCacheVerdict } from "../core/cache-telemetry.js";
+export type { BackendCacheVerdict } from "../../core/cache-telemetry.js";
 
 function classifyCacheUsage(uncachedPrefill: number, cacheRead: number): BackendCacheVerdict {
 	if (cacheRead > 0) return uncachedPrefill >= 2000 ? "partial" : "hot";
@@ -1130,4 +1134,4 @@ export {
 	structuredRepairConstraints,
 	structuredRepairPrompt,
 	validateStructuredAnswer,
-} from "./structured-finish.js";
+} from "../structured-finish.js";

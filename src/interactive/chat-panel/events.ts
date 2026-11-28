@@ -10,8 +10,8 @@ import { assistantMessageNeverSent, assistantModelLabel } from "../../core/assis
 import { isNarrationSummary } from "../../core/narration-summary.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
 import { holdCutOffText, holdUnresolvedStrings, messageStopCompleted } from "../../lib/secrets/redaction.js";
+import { proseBeforeWrittenCalls } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
-import { proseBeforeWrittenCalls } from "../../session-control/chat-loop-messages.js";
 import type { ReplayedRunFacts } from "../chat-panel.js";
 import {
 	assistantThinkingRedacted,

@@ -21,8 +21,8 @@ import { runUsageFromCalls } from "../../src/domains/dispatch/run-call-usage.js"
 import { finishRunResult } from "../../src/domains/dispatch/run-settlement.js";
 import { CITATION_CHECK_PREFIX } from "../../src/domains/safety/citation-grounding.js";
 import { foldEconomy } from "../../src/domains/telemetry/economy-fold.js";
+import { CONTEXT_OVERFLOW_STOP_NOTICE_KEY } from "../../src/session-control/chat-loop/messages.js";
 import type { ChatLoopRunSnapshot } from "../../src/session-control/chat-loop.js";
-import { CONTEXT_OVERFLOW_STOP_NOTICE_KEY } from "../../src/session-control/chat-loop-messages.js";
 import { formatDispatchOutput } from "../../src/tools/dispatch-output.js";
 import { settleStubBuilder } from "../harness/dispatch.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";

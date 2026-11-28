@@ -822,7 +822,7 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/interactive/overlays/hub.ts#openHubOverlay", 603],
 	["src/interactive/overlays/settings-items.ts#buildSettingItems", 519],
 	["src/interactive/panes-runtime.ts#createPanesRuntime", 582],
-	["src/session-control/chat-loop-composition.ts#createChatLoopComposition", 662],
+	["src/session-control/chat-loop/composition.ts#createChatLoopComposition", 662],
 	["src/session-control/turn-context/compaction.ts#createTurnContextCompaction", 1033],
 	["src/session-control/turn-context/compaction.ts#createTurnContextCompaction.performAutoCompact", 737],
 	["src/session-control/turn-middleware.ts#createTurnMiddleware", 823],
@@ -1139,7 +1139,7 @@ const STAGE0_SEAMS: ReadonlyArray<Stage0Seam> = [
 		reason: "the Stage 1 composition root creates the chat loop; CLI event-shape imports are type-only and erase.",
 	},
 	{
-		module: "src/session-control/chat-loop-messages.ts",
+		module: "src/session-control/chat-loop/messages.ts",
 		reason:
 			"sumRunUsage, the one usage fold both the CLI modes and the TUI report from. Its value closure stays on domains and engine/ai, off the render graph.",
 	},
