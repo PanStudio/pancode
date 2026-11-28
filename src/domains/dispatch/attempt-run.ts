@@ -333,6 +333,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	const activeRun: ActiveRun = {
 		runId: envelope.id,
 		req,
+		ledgerSeat: attempt.ledgerSeat,
 		abort: () => {
 			attempt.callsAtAbort ??= [...inFlightCalls.values()];
 			abort();
