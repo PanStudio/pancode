@@ -10,7 +10,7 @@
  * writer's job, under the ledger lock.
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
@@ -53,6 +53,21 @@ export function agentivesRoot(): string {
 export function ledgerDir(ledger: string, root: string = agentivesRoot()): string {
 	if (!LEDGER_ID.test(ledger)) throw new Error(`agent ledger id ${JSON.stringify(ledger)} is not a ledger id`);
 	return join(root, ledger);
+}
+
+/** Valid ledger ids present under `root`. Missing root has none. */
+export function listLedgerIds(root: string = agentivesRoot()): string[] {
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(root, { withFileTypes: true });
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw err;
+	}
+	return entries
+		.filter((entry) => entry.isDirectory() && LEDGER_ID.test(entry.name))
+		.map((entry) => entry.name)
+		.sort();
 }
 
 export function segmentPath(dir: string, segment: number): string {

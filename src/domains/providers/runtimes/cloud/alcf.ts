@@ -168,7 +168,7 @@ const alcfRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "openai-completions",
 			provider: "alcf",
-			baseUrlForTarget: withAsIs,
+			baseUrlForConnection: withAsIs,
 		});
 		const meta = (model as Model<Api> & { pancode?: { chatTemplateKwargsUnsupported?: boolean } }).pancode;
 		if (meta) meta.chatTemplateKwargsUnsupported = true;

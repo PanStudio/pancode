@@ -11,12 +11,12 @@ import {
 	type TaskLandPlan,
 } from "../../tools/task-land.js";
 import { allowedWorktreeParents } from "../../tools/worktree-root.js";
-import { listDetachedBatches } from "./batch-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { operatorContainedYolo } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { DispatchLandOutcome, WorkerGrantView } from "./contract.js";
 import { createCrossProcessFleet, type ForeignAnswerOrigin } from "./cross-process-fleet.js";
+import { listDetachedBatches } from "./detached-batches.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createGrantBroker, type GrantRecord, type GrantState } from "./grant-broker.js";
 import { projectGrant } from "./grant-ledger.js";

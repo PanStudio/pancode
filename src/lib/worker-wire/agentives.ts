@@ -219,6 +219,14 @@ const HOST_BODIES = {
 		/** Why the outcome is not the one the attempts imply, such as an owner that died before its verdict. */
 		reason: Type.Optional(Text(400)),
 	}),
+	"collective.detach": Body("collective.detach", {
+		batchId: Type.Optional(Text(128)),
+		session: Type.Optional(Text(128)),
+		cwd: Type.Optional(Text(400)),
+		runs: Type.Optional(
+			Type.Array(Type.Object({ runId: Text(128), assignmentId: Text(128), agentId: Text(200) }, Strict), { maxItems: 64 }),
+		),
+	}),
 	"collective.collect": Body("collective.collect", { session: Text(128) }),
 	"collective.told": Body("collective.told", {}),
 };

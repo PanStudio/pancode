@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
-import type { DetachedBatchRun } from "../domains/dispatch/batch-store.js";
 import type { DispatchContract, DispatchRequest, WorkerGrantView } from "../domains/dispatch/contract.js";
+import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps, sessionLedgerId } from "./dispatch-call.js";
 import {
@@ -102,7 +102,7 @@ export async function runDetached(
 	const peers = requests.length > 1 ? await openPeerLedger(ledger, requests, "dispatch detached batch") : null;
 	const lone = peers === null ? await openSerializedLedger(ledger, requests, "dispatch detached", false) : null;
 	const ledgered = peers === null ? seatSerialized(lone, requests) : seatRequests(peers, requests);
-	const handle = await deps.dispatch.dispatchBatch(ledgered);
+	const handle = await deps.dispatch.dispatchBatch(ledgered, { detached: true });
 	const registered = deps.runEvents.registerBatch(
 		handle,
 		ledgered.map((request) => request.agentId),
@@ -116,6 +116,7 @@ export async function runDetached(
 	}));
 	registered.completion.catch(() => {});
 	const collective = peers ?? lone;
+	const batchId = collective !== null ? `${collective.ledger}/${collective.collective}` : handle.batchId;
 	if (collective !== null) closeWhenSettled(collective, registered.completion);
 	// The runs are live; make their assignment records durable before returning
 	// so an immediate collect resolves the logical assignment (and any queued
@@ -123,11 +124,12 @@ export async function runDetached(
 	await deps.dispatch.assignments?.flushWrites?.();
 	try {
 		await detached.register({
-			batchId: handle.batchId,
+			batchId,
 			runs,
 			sessionId,
 			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
 			...(peers !== null ? { board: { ledger: peers.ledger, collective: peers.collective } } : {}),
+			...(collective !== null ? { collective: { ledger: collective.ledger, collective: collective.collective } } : {}),
 		});
 	} catch (err) {
 		// The runs are already live; report the durability gap instead of
@@ -135,12 +137,12 @@ export async function runDetached(
 		const message = err instanceof Error ? err.message : String(err);
 		return {
 			kind: "error",
-			message: `dispatch: detached assignments started (batch=${handle.batchId}, assignments=${handle.assignmentIds.join(", ")}) but the durable batch record failed: ${message}`,
-			details: { mode: "detached", batchId: handle.batchId, assignmentIds: [...handle.assignmentIds] },
+			message: `dispatch: detached assignments started (batch=${batchId}, assignments=${handle.assignmentIds.join(", ")}) but the durable batch record failed: ${message}`,
+			details: { mode: "detached", batchId, assignmentIds: [...handle.assignmentIds] },
 		};
 	}
 	const lines = [
-		`dispatch (detached) batch=${handle.batchId} started ${runs.length} run(s)`,
+		`dispatch (detached) batch=${batchId} started ${runs.length} run(s)`,
 		...runs.map((run) => {
 			const withheld = deps.dispatch.getRun(run.runId)?.projection?.withheld ?? [];
 			return `- ${run.assignmentId} agent=${run.agentId}${withheld.length > 0 ? ` [withheld: ${withheld.map((entry) => entry.capability).join(", ")}]` : ""}`;
@@ -153,14 +155,14 @@ export async function runDetached(
 			? [CHECKS_WITHHELD_DETACHED]
 			: []),
 		"",
-		`Runs continue in the background. Collect results with monitor(mode="collect", batch_id="${handle.batchId}"); block on one run with monitor(mode="wait", run_id=<id>).`,
+		`Runs continue in the background. Collect results with monitor(mode="collect", batch_id="${batchId}"); block on one run with monitor(mode="wait", run_id=<id>).`,
 	];
 	return {
 		kind: "ok",
 		output: lines.join("\n"),
 		details: {
 			mode: "detached",
-			batchId: handle.batchId,
+			batchId,
 			assignmentIds: [...handle.assignmentIds],
 			runs: runs.map((run) => ({ runId: run.runId, assignmentId: run.assignmentId, agentId: run.agentId })),
 		},
@@ -227,6 +229,8 @@ export class DispatchBackgroundedError extends Error {
 		readonly board: LedgerBoardRef | null = null,
 		/** Set when the call yielded to the main agent for a worker's permission request (Phase D). */
 		readonly yielded: ReadonlyArray<WorkerGrantView> = [],
+		/** The collective (`peers` or `serialized`) the live runs already sit on. */
+		readonly collective: LedgerBoardRef | null = board,
 	) {
 		super(
 			yielded.length > 0 ? "dispatch: yielded for a worker permission request" : "dispatch: backgrounded by operator",
@@ -267,6 +271,7 @@ export async function backgroundedDispatchResult(
 			sessionId,
 			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
 			...(converted.board !== null ? { board: converted.board } : {}),
+			...(converted.collective !== null ? { collective: converted.collective } : {}),
 		});
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);

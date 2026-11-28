@@ -7,7 +7,7 @@ import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { synthLocalModel, targetRootUrl, withAsIs } from "../common/local-synth.js";
+import { connectionRootUrl, synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { ollamaModelIds } from "../common/ollama-model-ids.js";
 
 const defaultCapabilities: CapabilityFlags = {
@@ -146,7 +146,7 @@ const ollamaRuntime: RuntimeDescriptor = {
 	},
 	coldContextWindowCap: PANCODE_MIN_CONTEXT_WINDOW,
 	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = targetRootUrl(target);
+		const base = connectionRootUrl(target);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const headers = probeHeaders(target, ctx);
 		const opts = { url: `${base}/api/tags`, headers, timeoutMs: ctx.httpTimeoutMs } as const;
@@ -184,7 +184,7 @@ const ollamaRuntime: RuntimeDescriptor = {
 		return out;
 	},
 	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = targetRootUrl(target);
+		const base = connectionRootUrl(target);
 		if (!base) return [];
 		const opts = { url: `${base}/api/tags`, headers: probeHeaders(target, ctx), timeoutMs: ctx.httpTimeoutMs } as const;
 		const result = await (ctx.signal
@@ -204,7 +204,7 @@ const ollamaRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "ollama-native",
 			provider: "ollama",
-			baseUrlForTarget: withAsIs,
+			baseUrlForConnection: withAsIs,
 		});
 	},
 };
