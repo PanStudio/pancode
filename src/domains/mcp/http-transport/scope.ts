@@ -157,6 +157,7 @@ export function createSseParser(cap: number): { push(chunk: Uint8Array): Buffer[
 				const byte = bytes[index];
 				if (byte !== 0x0a && byte !== 0x0d) continue;
 				const tail = bytes.subarray(start, index);
+				if (carryBytes + tail.length > cap + 16) return "oversized";
 				const whole = carry.length === 0 ? tail : Buffer.concat([...carry, tail]);
 				carry = [];
 				carryBytes = 0;
@@ -168,10 +169,10 @@ export function createSseParser(cap: number): { push(chunk: Uint8Array): Buffer[
 				start = index + 1;
 			}
 			if (start < bytes.length) {
+				if (carryBytes + (bytes.length - start) > cap + 16) return "oversized";
 				carry.push(Buffer.from(bytes.subarray(start)));
 				carryBytes += bytes.length - start;
 			}
-			if (carryBytes > cap + 16) return "oversized";
 			return out;
 		},
 	};

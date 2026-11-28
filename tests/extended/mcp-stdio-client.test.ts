@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { parseElicitationRequest } from "../../src/domains/mcp/elicitation.js";
+import { ownRequestId } from "../../src/domains/mcp/protocol.js";
 import {
 	classifyJsonRpcMessage,
 	createLineFramer,
@@ -181,6 +182,16 @@ describe("mcp stdio protocol framing", () => {
 		match(frames[0].error.message, /exceeds 16 bytes/);
 		ok(framer.failed);
 		deepStrictEqual(framer.push(Buffer.from('{"jsonrpc":"2.0","id":1,"result":1}\n')), []);
+	});
+
+	it("maps numeric and safe decimal-string ids in ownRequestId and rejects unsafe integer strings", () => {
+		strictEqual(ownRequestId(7), 7);
+		strictEqual(ownRequestId("0"), 0);
+		strictEqual(ownRequestId("42"), 42);
+		strictEqual(ownRequestId(String(Number.MAX_SAFE_INTEGER)), Number.MAX_SAFE_INTEGER);
+		strictEqual(ownRequestId("9007199254740993"), null);
+		strictEqual(ownRequestId("9".repeat(400)), null);
+		strictEqual(ownRequestId("07"), null);
 	});
 
 	it("refuses invalid UTF-8 and invalid JSON as protocol errors", () => {
