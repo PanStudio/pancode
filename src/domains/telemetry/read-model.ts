@@ -893,7 +893,7 @@ export function runModelKey(run: Run): string {
 		run.fold.aggregate?.connection ?? run.attempts[0]?.settled?.connection ?? run.attempts[0]?.started.connection;
 	return connection ? modelKey(connection) : "unknown/unknown";
 }
-export function runTargetKey(run: Run): string {
+export function runConnectionKey(run: Run): string {
 	return (
 		run.fold.aggregate?.connection.connectionId ??
 		run.attempts[0]?.settled?.connection.connectionId ??
@@ -981,7 +981,7 @@ function runInGroup(run: Run, group: { by: FactGroup; key: string }): boolean {
 		case "model":
 			return runModelKey(run) === group.key;
 		case "connection":
-			return runTargetKey(run) === group.key;
+			return runConnectionKey(run) === group.key;
 		case "session":
 			return run.sessionId === group.key;
 		case "turn":

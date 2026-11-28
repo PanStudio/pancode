@@ -143,25 +143,22 @@ function emptyFleetTotals() {
 
 /**
  * The fleet roots with no end time whose owning process is alive (`fleet list`'s `running`), each with the steps its
- * journal shows dispatched and not settled. Records that all ended answer before the project scope or the assignment
- * store loads.
+ * journal shows dispatched and not settled. Records that all ended answer before the project scope or the owner
+ * records load.
  */
 async function runningRoots(all: boolean): Promise<RunningRootRow[]> {
 	const { listFleetRuns } = await import("../domains/dispatch/state.js");
 	const open = listFleetRuns().filter((record) => record.endedAt === null);
 	if (open.length === 0) return [];
-	const [{ fleetInspectionScope }, { assignmentProcessOwnerAlive, getStoredAssignment }, { fleetRootInFlightSteps }] =
-		await Promise.all([
-			import("./fleet-project-scope.js"),
-			import("../domains/dispatch/assignment-store.js"),
-			import("../domains/dispatch/fleet-event-journal.js"),
-		]);
+	const [{ fleetInspectionScope }, { liveFleetRoot }, { fleetRootInFlightSteps }] = await Promise.all([
+		import("./fleet-project-scope.js"),
+		import("../domains/dispatch/fleet-root-record.js"),
+		import("../domains/dispatch/fleet-event-journal.js"),
+	]);
 	const scope = fleetInspectionScope(all);
 	return open
 		.filter((record) => {
-			if (!scope.seesRoot(record)) return false;
-			const assignment = getStoredAssignment(record.id);
-			return assignment?.status === "running" && assignmentProcessOwnerAlive(assignment);
+			return scope.seesRoot(record) && liveFleetRoot(record.id) !== null;
 		})
 		.map((record) => ({
 			rootId: record.id,

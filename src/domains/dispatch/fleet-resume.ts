@@ -3,9 +3,9 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Playbook } from "../agents/playbook.js";
-import { assignmentProcessOwnerAlive, getStoredAssignment } from "./assignment-store.js";
 import { type ExecutionPlan, executionPlanIdentityHash } from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
+import { liveFleetRoot } from "./fleet-root-record.js";
 import type { FleetRunRecord } from "./state.js";
 
 export interface FleetResumeStepDiff {
@@ -104,15 +104,9 @@ export function planFleetResume(
 	}
 	// A root still executing would race its own resume over one workspace. A
 	// null endedAt alone is not that proof: a crashed root never stamps it, and
-	// resuming after a crash is the point. Only a live process lease is.
-	const assignment = getStoredAssignment(record.id);
-	if (
-		assignment?.status === "running" &&
-		assignment.processOwner !== undefined &&
-		assignmentProcessOwnerAlive(assignment)
-	) {
-		return { ok: false, reason: "running", pid: assignment.processOwner.pid };
-	}
+	// resuming after a crash is the point. Only a live owner is.
+	const owner = liveFleetRoot(record.id);
+	if (owner !== null) return { ok: false, reason: "running", pid: owner.pid };
 	if (sortedVars(record.vars) !== sortedVars(vars)) return { ok: false, reason: "vars" };
 	// Endpoint limits and the foreground count are bound into `hash` at route
 	// preflight, so a busier endpoint must not read as a changed plan.

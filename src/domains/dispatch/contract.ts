@@ -27,8 +27,8 @@ import type {
 } from "../safety/worker-permit.js";
 import type { AssignmentId, DispatchAssignment } from "./assignment.js";
 import type { DurableAssignmentRecord } from "./assignment-store.js";
-import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./batch-store.js";
 import type { BreakerState } from "./connection-breaker.js";
+import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./detached-batches.js";
 import type { DispatchResultSummaryAllowance, ExecutionRole } from "./execution-role.js";
 import type { GrantState } from "./grant-broker.js";
 import type { LiveCollectiveRegistry } from "./live-collectives.js";
@@ -421,7 +421,7 @@ export interface AbortReason {
 }
 
 /**
- * Detached-batch grouping and collection state, persisted in `batches.json` so a barrier collect works after session
+ * Detached-batch grouping and collection state, projected from the agent ledger so a barrier collect works after session
  * exit and completion nudges stay suppressed once a batch is collected.
  */
 export interface DetachedBatchesContract {

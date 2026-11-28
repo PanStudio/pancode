@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { DetachedBatchRecord } from "../../src/domains/dispatch/batch-store.js";
+import type { DetachedBatchRecord } from "../../src/domains/dispatch/detached-batches.js";
 import { dispatchOwnership } from "../../src/domains/dispatch/ownership.js";
 import { renderCollectedBlock } from "../../src/lib/turn-control/index.js";
 import type { MonitorToolDeps } from "../../src/tools/monitor.js";

@@ -9,7 +9,8 @@ import {
 	pendingGraphProposals,
 	skipTasks,
 } from "../agentives/index.js";
-import { endAttemptSeat, failAttemptSeat, seatAttempt } from "./attempt-ledger.js";
+import { endAttemptSeat, failAttemptSeat, joinAttemptSeat, seatAttempt } from "./attempt-ledger.js";
+import { newCodeRunId } from "./code-step.js";
 import type { DispatchRequest } from "./contract.js";
 import type { DelegationPlan } from "./delegation-plan.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -140,6 +141,8 @@ export interface ExecutionSchedulerAdapter {
 	replayed?: ReadonlyMap<string, ExecutionStepResult>;
 	/** The ledger the plan's collective sits on (spec D1): its session's, or the fleet root's when it has none. */
 	ledgerId?: string;
+	/** The fleet root the plan runs, and the root it resumes, which its collective names so either id finds it. */
+	fleetRoot?: { id: string; resumedFrom: string | null };
 	preflight(step: ExecutionPlanAgentStep): ExecutionPlanAdmission;
 	reserve(plan: ExecutionPlan, admissions: ReadonlyArray<ExecutionPlanAdmission>): { ownerId: string };
 	run(
@@ -166,6 +169,8 @@ export interface ExecutionSchedulerAdapter {
 		handoffs: ReadonlyArray<ExecutionHandoff>,
 		signal: AbortSignal,
 		priorResults: ReadonlyMap<string, ExecutionStepResult>,
+		/** The step's run id, minted before it runs so its seat names the run while it is in flight. */
+		runId: string,
 	): Promise<ExecutionStepResult>;
 	/**
 	 * Decide whether an agent verification resolved its loop. Required only for
@@ -305,7 +310,7 @@ async function openPlanLedger(
 	plan: ExecutionPlan,
 	agentSteps: ReadonlyArray<ExecutionPlanAgentStep>,
 	replayed: ReadonlyMap<string, ExecutionStepResult>,
-	ledgerId: string | undefined,
+	{ ledgerId, fleetRoot }: Pick<ExecutionSchedulerAdapter, "ledgerId" | "fleetRoot">,
 ): Promise<PlanLedger | undefined> {
 	const steps = plan.steps.filter((step) =>
 		step.kind === "agent" ? agentSteps.includes(step) : !replayed.has(step.id),
@@ -316,6 +321,17 @@ async function openPlanLedger(
 	const input = {
 		ledger: ledgerId ?? `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`,
 		origin: `plan ${plan.hash.slice(0, 12)}`,
+		...(fleetRoot === undefined ? {} : { root: fleetRoot.id }),
+		...(fleetRoot?.resumedFrom == null
+			? {}
+			: {
+					resumes: {
+						root: fleetRoot.resumedFrom,
+						replayed: [...replayed].flatMap(([step, result]) =>
+							result.terminalRunId.length > 0 ? [{ step, run: result.terminalRunId }] : [],
+						),
+					},
+				}),
 		tasks: steps.map((step) => ({
 			title: `${step.id}: ${step.kind === "code" ? step.commandId : step.agentId}`,
 			brief: step.kind === "code" ? [step.commandId, ...(step.args ?? [])].join(" ") : step.task,
@@ -382,9 +398,27 @@ async function runCodeStepWithSeat(
 	if (runCode === undefined) throw new Error(`execution plan: no runner for code step '${step.id}'`);
 	const ref = planTask(ledger, step.id);
 	const seat = ref === undefined ? null : await seatAttempt(ref, false);
+	const runId = newCodeRunId();
+	// A code step has no worker: its seat joins as the command it runs, so recovery after its owner dies can name the run.
+	if (seat !== null)
+		joinAttemptSeat(seat, {
+			agent: `code ${step.commandId}`,
+			role: "code",
+			run: runId,
+			node: "local",
+			route: { target: "code", model: step.commandId },
+			capabilities: {
+				hostFacts: false,
+				readBoard: false,
+				propose: false,
+				peerData: false,
+				directive: false,
+				abort: false,
+			},
+		});
 	let result: ExecutionStepResult;
 	try {
-		result = await runCode(step, handoffs, codeAbort.signal, run.results);
+		result = await runCode(step, handoffs, codeAbort.signal, run.results, runId);
 	} catch (error) {
 		failAttemptSeat(seat, error, codeAbort.signal.aborted);
 		throw error;
@@ -681,7 +715,7 @@ export async function executePlan(
 	};
 
 	try {
-		ledger = await openPlanLedger(run.plan, agentSteps, replayed, adapter.ledgerId);
+		ledger = await openPlanLedger(run.plan, agentSteps, replayed, adapter);
 		if (ledger !== undefined) {
 			const readOnlyPlan =
 				adapter.readOnlyPlan ??

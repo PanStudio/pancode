@@ -37,9 +37,21 @@ const RAW_TOOL_KEYS = [
 	"pattern",
 ];
 const PROFILE_FLAGS = new Set(["--gemini-dir", "--gemini_dir", "--app-data-dir", "--app_data_dir"]);
-/** agy's own JSON-RPC code and text for a session request made before sign-in (probed on 1.5.13). */
+/** agy's own JSON-RPC code and text for a session request made before sign-in (probed on 1.5.13 and 1.5.19). */
 const AUTH_REQUIRED_CODE = -32000;
 const AUTH_REQUIRED_TEXT = /\bauthentication required\b/iu;
+/** agy's answer to `authenticate` with no sign-in and no display to open a browser on (probed on 1.5.19). */
+const NO_BROWSER_CODE = -32603;
+const NO_BROWSER_TEXT = /^No browser is available here\b/u;
+/** agy's own Google sign-in, the one method PanCode asks for; the entry's `env` picks any other. */
+const OAUTH_PERSONAL = "oauth-personal";
+/** Entry `env` keys that hand agy a credential of its own (API key, Vertex), so PanCode leaves the method to agy. */
+const CREDENTIAL_ENV_KEYS = [
+	"GEMINI_API_KEY",
+	"GOOGLE_API_KEY",
+	"GOOGLE_APPLICATION_CREDENTIALS",
+	"GOOGLE_GENAI_USE_VERTEXAI",
+];
 const MAX_QUESTION_CHARS = 2_000;
 const MAX_CHOICES = 16;
 const MAX_CHOICE_CHARS = 200;
@@ -68,6 +80,10 @@ export interface AntigravityQuestion {
 interface AntigravitySidebandOutcome {
 	/** The latest quota exhaustion recorded since the last read; the turn failed on it. */
 	usageLimit?: AcpUsageLimit;
+	/** Google wants the account verified before it serves again; the turn failed on it and is never retried. */
+	validationRequired?: { message: string; verificationUrl?: string };
+	/** An upstream API error the turn ended on (agy recorded no step after it), as text PanCode wrote. */
+	apiError?: { message: string; httpStatus: number; retryAfterMs?: number };
 	/** Set once the session recorded an error that poisons it; it stays set for this session. */
 	nonResumable?: { reason: "INVALID_THINKING_SIGNATURE" };
 }
@@ -78,6 +94,14 @@ export interface AntigravityShims {
 	readonly transportHooks: Required<Pick<StdioTransportOptions, "transformStdout" | "transformSessionUpdate">>;
 	/** Throws unless the peer reports a version at or above 1.5.1; records what it advertised. */
 	admit(init: AcpInitializeResponse): void;
+	/**
+	 * The ACP `authenticate` request agy's own Google sign-in takes before a session opens, or null: when agy did not
+	 * advertise `oauth-personal`, or the entry's `env` hands it a credential of its own. agy answers it from its own
+	 * stored sign-in; PanCode never reads or passes a credential.
+	 */
+	authenticate(): { methodId: string } | null;
+	/** The quota limit a `refusal` stop reason means: agy maps only the provider's QUOTA_EXHAUSTED to it. */
+	refusalLimit(): AcpUsageLimit;
 	/** `session/new` params; the system prompt rides `_meta` when agy advertises the append capability. */
 	sessionNew(
 		cwd: string,
@@ -96,7 +120,7 @@ export interface AntigravityShims {
 	 * usage is the sum of every response's counts.
 	 */
 	settleTurn(settled: ReadonlyArray<AcpPromptResponse>): AcpPromptResponse;
-	/** The typed sign-in failure for agy's `Authentication required`, or the error unchanged. */
+	/** The typed sign-in failure for agy's `Authentication required` or `No browser is available here`, or the error unchanged. */
 	authFailure(error: unknown): unknown;
 	/** Whether a mid-turn steer goes out as another `session/prompt`. */
 	steersByPrompt(): boolean;
@@ -121,10 +145,10 @@ export interface AntigravityShims {
 	toolRequest(params: unknown): unknown;
 }
 
-/** `major.minor.patch` with any prerelease or build suffix ignored; null when the text is not a version. */
+/** `major.minor.patch` (some builds prefix `agy_acp_server_`) with any suffix ignored; null when it is not a version. */
 function parseVersion(value: unknown): Version | null {
 	if (typeof value !== "string") return null;
-	const match = /^v?(\d+)\.(\d+)\.(\d+)/u.exec(value.trim());
+	const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/u.exec(value.trim());
 	if (match === null) return null;
 	return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
@@ -292,9 +316,13 @@ export function createAntigravityShims(input: {
 	launchArgs: ReadonlyArray<string>;
 	toolGovernance: DelegationToolGovernance;
 	profileDir?: string;
+	/** Keys the entry's own `env` declares. */
+	entryEnv?: ReadonlyArray<string>;
 }): AntigravityShims {
 	let appendsSystemPrompt = false;
 	let promptSteering = false;
+	let signsInWithGoogle = false;
+	const ownCredential = CREDENTIAL_ENV_KEYS.some((key) => input.entryEnv?.includes(key) === true);
 	// Per session: the last step read (null once its history is unknown, so nothing is reported) and the sticky marker.
 	const sidebandSessions = new Map<
 		string,
@@ -321,7 +349,16 @@ export function createAntigravityShims(input: {
 			const caps = init.agentCapabilities;
 			const meta = isRecord(caps) && isRecord(caps._meta) ? caps._meta.antigravity : undefined;
 			appendsSystemPrompt = isRecord(meta) && isRecord(meta.systemPrompt) && meta.systemPrompt.append === true;
+			signsInWithGoogle =
+				Array.isArray(init.authMethods) &&
+				init.authMethods.some((method) => isRecord(method) && method.id === OAUTH_PERSONAL);
 		},
+		authenticate: () => (signsInWithGoogle && !ownCredential ? { methodId: OAUTH_PERSONAL } : null),
+		refusalLimit: () => ({
+			cause: "usage_limit_reached",
+			reason: "QUOTA_EXHAUSTED",
+			message: "Antigravity quota exhausted; agy refused the turn",
+		}),
 		sessionNew(cwd, systemPrompt) {
 			const params: Record<string, unknown> = { cwd, mcpServers: [] };
 			const text = systemPrompt?.trim() ?? "";
@@ -378,9 +415,16 @@ export function createAntigravityShims(input: {
 		authFailure(error) {
 			if (!(error instanceof AcpProtocolError) || !isRecord(error.data)) return error;
 			const { code, message } = error.data;
-			if (code !== AUTH_REQUIRED_CODE || typeof message !== "string" || !AUTH_REQUIRED_TEXT.test(message)) return error;
+			if (typeof message !== "string") return error;
+			const answer =
+				code === AUTH_REQUIRED_CODE && AUTH_REQUIRED_TEXT.test(message)
+					? "Authentication required"
+					: code === NO_BROWSER_CODE && NO_BROWSER_TEXT.test(message)
+						? "that it has no sign-in and no browser to open"
+						: null;
+			if (answer === null) return error;
 			return new AcpAuthRequiredError(
-				`Antigravity CLI answered Authentication required for this profile; sign in once in a terminal with: ${loginCommand}`,
+				`Antigravity CLI answered ${answer} for this profile; sign in once in a terminal with: ${loginCommand}`,
 				loginCommand,
 			);
 		},
@@ -438,12 +482,29 @@ export function createAntigravityShims(input: {
 			if (profileDir === undefined || state === undefined || state.cursor === null)
 				return state?.nonResumable !== undefined ? { nonResumable: state.nonResumable } : {};
 			let usageLimit: AcpUsageLimit | undefined;
+			let validationRequired: AntigravitySidebandOutcome["validationRequired"];
+			let apiError: AntigravitySidebandOutcome["apiError"];
 			let cursor = state.cursor;
 			let drained = false;
 			for (let page = 0; page < MAX_SIDEBAND_PAGES && !drained; page++) {
 				const read = readAntigravitySideband({ profileDir, sessionId, afterIdx: cursor });
 				for (const signal of read.signals) {
 					if (signal.kind === "usage-limit") usageLimit = usageLimitOf(signal);
+					else if (signal.kind === "validation-required")
+						validationRequired = {
+							message: signal.message,
+							...(signal.verificationUrl !== undefined ? { verificationUrl: signal.verificationUrl } : {}),
+						};
+					else if (signal.kind === "api-error")
+						// agy retries some API errors itself; only one it recorded nothing after ended the turn.
+						apiError =
+							signal.idx === read.lastStep
+								? {
+										message: signal.message,
+										httpStatus: signal.httpStatus,
+										...(signal.retryAfterMs !== undefined ? { retryAfterMs: signal.retryAfterMs } : {}),
+									}
+								: undefined;
 					else state.nonResumable = { reason: signal.reason };
 				}
 				// A cursor that did not move means nothing is left to read (or nothing could be).
@@ -458,6 +519,8 @@ export function createAntigravityShims(input: {
 			state.cursor = cursor;
 			return {
 				...(usageLimit !== undefined ? { usageLimit } : {}),
+				...(validationRequired !== undefined ? { validationRequired } : {}),
+				...(apiError !== undefined ? { apiError } : {}),
 				...(state.nonResumable !== undefined ? { nonResumable: state.nonResumable } : {}),
 			};
 		},

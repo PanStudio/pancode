@@ -16,12 +16,12 @@
  */
 
 import { setTimeout as delay } from "node:timers/promises";
-import { assignmentProcessOwnerAlive, getStoredAssignment } from "../domains/dispatch/assignment-store.js";
 import {
 	type FleetEventLine,
 	fleetEventJournalPath,
 	readFleetEventJournal,
 } from "../domains/dispatch/fleet-event-journal.js";
+import { liveFleetRoot } from "../domains/dispatch/fleet-root-record.js";
 import { readFleetRun } from "../domains/dispatch/state.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
 
@@ -68,10 +68,10 @@ const PROCESS_IO: FleetEventsIo = {
 
 /**
  * Why a followed journal can never be sealed, or null while the fleet can
- * still append to it. The fleet claims its assignment row before writing its
- * root record and appends the seal right after the final record write, so a
- * record that is gone, a record with `endedAt` set, or a row naming no live
- * process means no seal is coming: the run crashed, its journal was turned off,
+ * still append to it. The fleet writes its owner record before its root record
+ * and appends the seal right after the final record write, so a record that is
+ * gone, a record with `endedAt` set, or an owner record with no live owner
+ * means no seal is coming: the run crashed, its journal was turned off,
  * or the root predates the journal.
  */
 function followDeadEnd(rootId: string, journalExists: boolean): string | null {
@@ -79,8 +79,7 @@ function followDeadEnd(rootId: string, journalExists: boolean): string | null {
 	if (record === null) return `there is no root record for ${rootId}`;
 	const unsealed = journalExists ? "its event journal is not sealed" : "it has no event journal";
 	if (record.endedAt !== null) return `${rootId} ended at ${record.endedAt} and ${unsealed}`;
-	const assignment = getStoredAssignment(rootId);
-	if (assignment?.status !== "running" || !assignmentProcessOwnerAlive(assignment)) {
+	if (liveFleetRoot(rootId) === null) {
 		return `the process running ${rootId} is gone and ${unsealed}`;
 	}
 	return null;

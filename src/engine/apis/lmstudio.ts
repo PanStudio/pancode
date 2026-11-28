@@ -57,7 +57,7 @@ function metadata(model: Model<Api>): NonNullable<LmStudioModelMetadata["pancode
 	return (model as Model<Api> & LmStudioModelMetadata).pancode;
 }
 
-function targetForModel(model: Model<"openai-completions">): ConnectionDescriptor | null {
+function connectionForModel(model: Model<"openai-completions">): ConnectionDescriptor | null {
 	const info = metadata(model);
 	if (info?.runtimeId !== "lmstudio" || !model.baseUrl) return null;
 	const load = effectiveLmStudioLoad(info.lmstudio, model.id);
@@ -342,7 +342,7 @@ async function ensureLmStudioResidencyUnlocked(
 	model: Model<"openai-completions">,
 	options: LmStudioResidencyOptions = {},
 ): Promise<LmStudioResidency> {
-	const target = targetForModel(model);
+	const target = connectionForModel(model);
 	if (!target) return unleased(model.id);
 	const info = metadata(model);
 	if (!info) return unleased(model.id);
@@ -852,7 +852,7 @@ export async function listLmStudioResidentModels(
 	model: Model<"openai-completions">,
 	options: { apiKey?: string; signal?: AbortSignal } = {},
 ): Promise<ResidentModelInfo[]> {
-	const target = targetForModel(model);
+	const target = connectionForModel(model);
 	if (!target) throw new Error("no LM Studio connection for model");
 	const catalog = await listLmStudioModels(target, {
 		credentialsPresent: new Set<string>(),

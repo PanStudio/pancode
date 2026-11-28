@@ -20,6 +20,7 @@ import { readJsonObjectFile } from "../../core/json-file.js";
 import { type OwnerIdentity, ownerIdentity, ownerState } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { readFleetRun } from "./state.js";
 
 export const FLEET_ROOT_PREFIX = "fleet-";
 
@@ -32,6 +33,8 @@ export interface FleetRootRecord {
 	pid: number;
 	host: string;
 	owner: OwnerIdentity;
+	/** The session whose ledger records the root's collective; null for a root that records on its own. */
+	session?: string | null;
 	/** What the owner last wrote; `orphaned` is never stored, it is read from a `running` record whose owner is gone. */
 	state: "running" | "sealed";
 	startedAt: string;
@@ -76,7 +79,12 @@ function writeRecord(record: FleetRootRecord): void {
 }
 
 /** Claim `rootId` for this process. Synchronous, so it lands before the caller admits anything. */
-export function writeFleetRootRecord(input: { rootId: string; playbook: string; cwd: string }): FleetRootRecord {
+export function writeFleetRootRecord(input: {
+	rootId: string;
+	playbook: string;
+	cwd: string;
+	session?: string | null;
+}): FleetRootRecord {
 	const owner = ownerIdentity();
 	const record: FleetRootRecord = {
 		version: 1,
@@ -86,6 +94,7 @@ export function writeFleetRootRecord(input: { rootId: string; playbook: string; 
 		pid: owner.pid,
 		host: owner.host,
 		owner,
+		session: input.session ?? null,
 		state: "running",
 		startedAt: new Date().toISOString(),
 		sealedAt: null,
@@ -120,6 +129,54 @@ export function readFleetResult(rootId: string): Record<string, unknown> | null 
 	return readJsonObjectFile(resultPath(rootId));
 }
 
+/**
+ * A fleet result for a root that has none persisted: its owner is gone, or a wait gave up while it runs. The plan
+ * hash is the one the root's run record bound, which fleet_started and fleet list carry; null only when the owner
+ * stopped before it wrote that record.
+ */
+export function unsettledFleetDocument(
+	record: FleetRootRecord,
+	exitCode: number,
+	completion: { state: "stopped" | "accepted"; stopReason: string | null },
+	cause: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		type: "fleet_end",
+		schemaVersion: 1,
+		rootId: record.rootId,
+		playbook: record.playbook,
+		planHash: readFleetRun(record.rootId)?.planHash ?? null,
+		exitCode,
+		completion,
+		// Nothing sealed, so there is no verdict to report.
+		verdict: null,
+		usage: null,
+		cost: null,
+		causes: [cause],
+		limits: null,
+	};
+}
+
+export function ownerGoneFleetDocument(record: FleetRootRecord): Record<string, unknown> {
+	return unsettledFleetDocument(
+		record,
+		1,
+		{ state: "stopped", stopReason: "owner_gone" },
+		{
+			code: "owner_gone",
+			pid: record.pid,
+			host: record.host,
+			message: "the owning process exited before the root sealed",
+		},
+	);
+}
+
+/** The root's owner record while its owner may still be driving it: not sealed and not provably gone. */
+export function liveFleetRoot(rootId: string): FleetRootRecord | null {
+	const record = readFleetRootRecord(rootId);
+	return record !== null && fleetRootState(record, readFleetResult(rootId) !== null) === "running" ? record : null;
+}
+
 /** A root with a persisted result is sealed; a running record whose owner is provably gone is orphaned. */
 export function fleetRootState(record: FleetRootRecord, hasResult: boolean): FleetRootState {
 	if (hasResult || record.state === "sealed") return "sealed";
@@ -135,6 +192,11 @@ function idsIn(dir: string): string[] {
 	} catch {
 		return [];
 	}
+}
+
+/** Every root a process claimed, sealed or not. */
+export function listFleetRootRecords(): FleetRootRecord[] {
+	return idsIn(join(fleetRunsDir(), "owners")).flatMap((id) => readFleetRootRecord(id) ?? []);
 }
 
 /** Every root id this host knows: those with a root record and those with only a plan record. */
