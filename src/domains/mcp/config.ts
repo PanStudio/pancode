@@ -37,7 +37,7 @@ import { pancodeConfigDir } from "../../core/xdg.js";
 import { bundledPluginCatalog, listInstalledPlugins, pluginDataDir } from "../plugins/index.js";
 import { isLoopbackHost } from "./files.js";
 import { parsePassedVariables } from "./passed-environment.js";
-import { mcpCredentialKeyRefusal, mcpDeclaredHeaderRefusal, mcpRemoteEndpoint } from "./remote.js";
+import { mcpCredentialKeyRefusal, mcpDeclaredHeaderRefusal, mcpRemoteEndpoint, mcpWellKnownIssuer } from "./remote.js";
 import type { McpTrustActionClass } from "./trust.js";
 
 export const MCP_CONFIG_VERSION = 1;
@@ -124,17 +124,19 @@ export type McpServerScope = "user" | "project" | "plugin";
  * How PanCode signs in to a remote server that declares no headers, all
  * optional: a client the operator registered with one authorization server
  * (its secret, if any, kept in the credential store for that issuer), the
- * scopes to request along with the server's challenge, and the loopback port the
- * browser returns to.
+ * authorization server metadata to use when the server advertises a wrong
+ * authorization server or none, the scopes to request along with the server's
+ * challenge, and the loopback port the browser returns to.
  */
 export interface McpOAuthSettings {
 	issuer?: string;
 	clientId?: string;
+	authServerMetadataUrl?: string;
 	scopes?: string[];
 	redirectPort?: number;
 }
 
-const OAUTH_FIELDS = new Set(["issuer", "clientId", "scopes", "redirectPort"]);
+const OAUTH_FIELDS = new Set(["issuer", "clientId", "authServerMetadataUrl", "scopes", "redirectPort"]);
 
 /**
  * How a tool uses a top-level call argument that names a path. PanCode
@@ -418,6 +420,9 @@ export function mcpServerDigest(
 									clientId: fields.oauth.clientId ?? null,
 									scopes: fields.oauth.scopes ?? null,
 									redirectPort: fields.oauth.redirectPort ?? null,
+									...(fields.oauth.authServerMetadataUrl !== undefined
+										? { authServerMetadataUrl: fields.oauth.authServerMetadataUrl }
+										: {}),
 								},
 							}
 						: {}),
@@ -824,6 +829,21 @@ function validateOAuth(value: unknown, location: string): McpOAuthSettings | Err
 			return new Error(`${location}.issuer ${typeof endpoint === "string" ? endpoint : "must not carry a query"}`);
 		}
 		settings.issuer = value.issuer;
+	}
+	if (value.authServerMetadataUrl !== undefined) {
+		const raw = value.authServerMetadataUrl;
+		if (typeof raw !== "string" || utf8Bytes(raw) > MCP_CONFIG_CAPS.urlBytes) {
+			return new Error(`${location}.authServerMetadataUrl must be the authorization server metadata URL`);
+		}
+		const endpoint = mcpRemoteEndpoint(raw);
+		if (typeof endpoint === "string") return new Error(`${location}.authServerMetadataUrl ${endpoint}`);
+		const published = mcpWellKnownIssuer(endpoint);
+		if (published !== null && settings.issuer !== undefined && settings.issuer.replace(/\/+$/u, "") !== published) {
+			return new Error(
+				`${location}.issuer ${settings.issuer} is not ${published}, the issuer ${location}.authServerMetadataUrl is published for (RFC 8414 3.3)`,
+			);
+		}
+		settings.authServerMetadataUrl = endpoint.href;
 	}
 	if (value.clientId !== undefined) {
 		if (typeof value.clientId !== "string" || !/^[\x21-\x7e]{1,256}$/u.test(value.clientId)) {

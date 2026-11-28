@@ -22,6 +22,7 @@ import {
 	mcpAuthorizationCode,
 	mcpOAuthGrantFor,
 	mcpOAuthScopes,
+	parseMcpConfigText,
 	parseWwwAuthenticate,
 	storeMcpOAuthGrant,
 } from "../../src/domains/mcp/index.js";
@@ -427,6 +428,63 @@ describe("sign-in", () => {
 		await signIn();
 		strictEqual(authorizations[1]?.searchParams.get("scope"), "mcp:read mcp:write");
 		strictEqual(seen.filter((entry) => entry.url === `${AS}/register`).length, 1, "the registration is reused");
+	});
+
+	it("signs in through a pinned authServerMetadataUrl, held to the issuer its well-known URL is built from", async () => {
+		const pinned = `${AS}/.well-known/oauth-authorization-server`;
+		let advertised: Response | null = prm(ENDPOINT, { authorization_servers: ["https://wrong.example"] });
+		let metadata = asMetadata();
+		const authorizations: URL[] = [];
+		const { fetch, seen } = fakeFetch([
+			at(ENDPOINT, () => json({}, 401, { "www-authenticate": `Bearer scope="mcp:read"` })),
+			(request) => (request.url === `${RS}/.well-known/oauth-protected-resource/mcp` ? advertised?.clone() : undefined),
+			at(pinned, () => metadata.clone()),
+			at(`${AS}/register`, () => json({ client_id: "dcr-client", token_endpoint_auth_method: "none" }, 201)),
+			at(`${AS}/token`, () => json({ access_token: "a", token_type: "bearer", expires_in: 60 })),
+		]);
+		const signIn = () =>
+			mcpOAuthLogin(
+				{ id: "docs", url: ENDPOINT, oauth: { authServerMetadataUrl: pinned, redirectPort: 0 } },
+				{
+					notice: () => {},
+					storage: memoryStorage(),
+					fetch,
+					openBrowser: (url) => {
+						authorizations.push(new URL(url));
+						return true;
+					},
+					pasted: async () => {
+						const state = authorizations.at(-1)?.searchParams.get("state");
+						return `http://127.0.0.1/callback?code=the-code&state=${state}&iss=${encodeURIComponent(AS)}`;
+					},
+				},
+			);
+
+		strictEqual((await signIn()).kind, "signed-in");
+		strictEqual(authorizations[0]?.origin, AS);
+		ok(!seen.some((entry) => entry.url.startsWith("https://wrong.example")), "the advertised server is never asked");
+
+		advertised = null;
+		strictEqual((await signIn()).kind, "signed-in", "a server that publishes no protected resource metadata");
+		strictEqual(authorizations[1]?.searchParams.get("resource"), ENDPOINT);
+
+		metadata = asMetadata({ issuer: "https://other.example" });
+		await rejects(signIn(), /names issuer "https:\/\/other\.example", which is not https:\/\/as\.example/u);
+
+		const declared = (oauth: string) =>
+			parseMcpConfigText(`version: 1\nservers:\n  - id: docs\n    url: ${ENDPOINT}\n    oauth: ${oauth}\n`, {
+				scope: "user",
+				path: "/config/mcp.yaml",
+				root: "/config",
+			});
+		match(
+			declared(`{ issuer: "https://other.example", authServerMetadataUrl: "${pinned}" }`).diagnostics[0]?.message ?? "",
+			/oauth\.issuer https:\/\/other\.example is not https:\/\/as\.example/u,
+		);
+		match(
+			declared(`{ authServerMetadataUrl: "http://as.example/meta" }`).diagnostics[0]?.message ?? "",
+			/authServerMetadataUrl must use https/u,
+		);
 	});
 
 	it("parses multi-challenge WWW-Authenticate, rejects loopback SSRF/fragments/duplicates, accepts null registration_endpoint, and encodes Basic per RFC 6749", async () => {
