@@ -920,7 +920,7 @@ it("a Gemini call is observed at fetch: its open response marks the first byte a
 	const providers = {
 		list: () => [
 			{
-				target,
+				connection: target,
 				runtime: googleRuntime,
 				available: true,
 				capabilities,

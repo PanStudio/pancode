@@ -261,7 +261,7 @@ test("an OAuth rejection refreshes the sent token once, then retries or ends wit
 				runtimeId: "openai-codex",
 				lastProviderStatus: 401,
 				lastAuthResolution: { providerId: "openai-codex", source: "stored-oauth", apiKey: "stale" },
-				runtimeResolution: { target: { id: "codex" }, runtime: { id: "openai-codex" } },
+				runtimeResolution: { connection: { id: "codex" }, runtime: { id: "openai-codex" } },
 				agent: {
 					state,
 					async continue() {
@@ -355,7 +355,7 @@ test("a retried request is recorded recovered when it answers, not when the rest
 		};
 		const runtime = {
 			runtimeId: "litellm",
-			runtimeResolution: { target: { id: "gw" }, runtime: { id: "litellm" } },
+			runtimeResolution: { connection: { id: "gw" }, runtime: { id: "litellm" } },
 			agent: {
 				state,
 				subscribe(listener: Listener) {

@@ -32,7 +32,7 @@ test("chat model resolution excludes worker runtimes and prefers the active elig
 	const subscription = status("claude-sub", "anthropic-max", "http");
 	const connections = [worker, subscription];
 	const providers = { list: () => connections } as unknown as ProvidersContract;
-	const expected = { target: subscription.connection.id, model };
+	const expected = { connection: subscription.connection.id, model };
 	strictEqual(resolveModelReference(model, providers).ref?.connection, worker.connection.id);
 	deepStrictEqual(resolveModelReference(model, providers, { use: "chat" }), { ref: expected });
 	deepStrictEqual(resolveModelReference(model, providers, { use: "chat", preferTarget: worker.connection.id }), {
@@ -49,7 +49,7 @@ test("chat model resolution excludes worker runtimes and prefers the active elig
 		use: "chat",
 		preferTarget: active.connection.id,
 	});
-	deepStrictEqual(preferred.ref, { target: active.connection.id, model, thinkingLevel: "high" });
+	deepStrictEqual(preferred.ref, { connection: active.connection.id, model, thinkingLevel: "high" });
 	match(preferred.warning ?? "", /active-sub\/claude-opus-5-5 and claude-sub\/claude-opus-5-5; using active-sub/u);
 
 	subscription.connection.wireModels = [`${model}-extended`];
@@ -59,7 +59,7 @@ test("chat model resolution excludes worker runtimes and prefers the active elig
 	strictEqual(exactWorker.ref, null);
 	match(exactWorker.error ?? "", /connection claude-sdk-worker.*chat needs a loaded HTTP runtime/u);
 	deepStrictEqual(resolveModelReference(`${model}*`, providers, { use: "chat" }).ref, {
-		target: subscription.connection.id,
+		connection: subscription.connection.id,
 		model: `${model}-extended`,
 	});
 
@@ -114,10 +114,10 @@ test("an id a Copilot target does not list resolves only when named on that targ
 	const onlyLocal = { list: () => [local] } as unknown as ProvidersContract;
 
 	const qualified = resolveModelReference("cp/gemini-3.8-flash:low", both, { use: "chat" });
-	deepStrictEqual(qualified.ref, { target: "cp", model: "gemini-3.8-flash", thinkingLevel: "low" });
+	deepStrictEqual(qualified.ref, { connection: "cp", model: "gemini-3.8-flash", thinkingLevel: "low" });
 	match(qualified.warning ?? "", /cp does not list "gemini-3\.8-flash"; sending it as typed/u);
 	deepStrictEqual(resolveModelReference("gemini-3.8-flash", onlyCopilot, { use: "chat" }).ref, {
-		target: "cp",
+		connection: "cp",
 		model: "gemini-3.8-flash",
 	});
 
@@ -134,6 +134,6 @@ test("an id a Copilot target does not list resolves only when named on that targ
 	}
 	strictEqual(resolveModelReference("gemini-*", onlyCopilot, { use: "chat" }).ref, null);
 	deepStrictEqual(resolveModelReference("luna", onlyCopilot, { use: "chat" }), {
-		ref: { target: "cp", model: "gpt-6-luna" },
+		ref: { connection: "cp", model: "gpt-6-luna" },
 	});
 });

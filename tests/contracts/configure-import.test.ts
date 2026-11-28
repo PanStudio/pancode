@@ -42,7 +42,7 @@ test("a setup file accepts targets and defaults, and refuses a secret or a trust
 	const parsed = parseSetupFile(LAB);
 	assert.ok(parsed.ok);
 	assert.equal(parsed.file.connections[0]?.auth?.apiKeyEnvVar, "LAB_API_KEY");
-	assert.deepEqual(parsed.file.chat, { target: "lab" });
+	assert.deepEqual(parsed.file.chat, { connection: "lab" });
 
 	const refused = parseSetupFile(`connections:
   - id: lab
