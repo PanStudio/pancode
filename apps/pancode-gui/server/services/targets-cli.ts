@@ -190,7 +190,7 @@ export class TargetsService {
 			models: models.slice(0, 2000).map((value) => {
 				const row = object(value);
 				return {
-					target: text(row.targetId),
+					connection: text(row.connectionId),
 					runtime: text(row.runtimeId),
 					id: optionalText(row.modelId),
 					capabilities: text(row.caps),
@@ -203,7 +203,7 @@ export class TargetsService {
 				const row = object(value);
 				return {
 					name: text(row.name),
-					target: optionalText(row.target),
+					connection: optionalText(row.connection),
 					runtime: optionalText(row.runtime),
 					model: optionalText(row.model),
 					thinkingLevel: text(row.thinkingLevel),
@@ -216,7 +216,7 @@ export class TargetsService {
 					: (() => {
 							const row = object(profileList.default);
 							return {
-								target: text(row.target),
+								connection: text(row.connection),
 								runtime: optionalText(row.runtime),
 								model: optionalText(row.model),
 								thinkingLevel: text(row.thinkingLevel),
@@ -228,7 +228,7 @@ export class TargetsService {
 				return {
 					agentId: text(row.agentId),
 					profile: text(row.profile),
-					target: optionalText(row.target),
+					connection: optionalText(row.connection),
 					model: optionalText(row.model),
 					resolved: row.warning === null,
 				};

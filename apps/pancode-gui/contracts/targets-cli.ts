@@ -52,7 +52,7 @@ export const Routing = Type.Object(
 		models: Type.Array(
 			Type.Object(
 				{
-					target: text,
+					connection: text,
 					runtime: text,
 					id: nullable,
 					capabilities: text,
@@ -68,7 +68,7 @@ export const Routing = Type.Object(
 			Type.Object(
 				{
 					name: text,
-					target: nullable,
+					connection: nullable,
 					runtime: nullable,
 					model: nullable,
 					thinkingLevel: text,
@@ -82,7 +82,7 @@ export const Routing = Type.Object(
 		default: Type.Union([
 			Type.Object(
 				{
-					target: text,
+					connection: text,
 					runtime: nullable,
 					model: nullable,
 					thinkingLevel: text,
@@ -93,7 +93,10 @@ export const Routing = Type.Object(
 			Type.Null(),
 		]),
 		bindings: Type.Array(
-			Type.Object({ agentId: text, profile: text, target: nullable, model: nullable, resolved: Type.Boolean() }, closed),
+			Type.Object(
+				{ agentId: text, profile: text, connection: nullable, model: nullable, resolved: Type.Boolean() },
+				closed,
+			),
 			{ maxItems: 2000 },
 		),
 		truncated: Type.Boolean(),

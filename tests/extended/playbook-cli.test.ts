@@ -193,6 +193,18 @@ describe("playbook CLI variables", () => {
 		recordProjectSurfaceTrust(root, "settings", captureProjectSurface(root, "settings").contentHash as string);
 		const trusted = captured(() => runPlaybookValidate(["routed"]));
 		strictEqual(trusted.code, 0, `${trusted.stdout}${trusted.stderr}`);
+		const graph = captured(() =>
+			runPlaybookGraph(["routed", "--json"], (step) => ({
+				targetId: step.connection ?? "unrouted",
+				wireModelId: "fixture",
+				nodeId: "local",
+			})),
+		);
+		strictEqual(graph.code, 0, `${graph.stdout}${graph.stderr}`);
+		deepStrictEqual(
+			(JSON.parse(graph.stdout) as { waves: Array<{ steps: Array<{ route: unknown }> }> }).waves[0]?.steps[0]?.route,
+			{ connectionId: "project-route", model: "fixture", nodeId: "local" },
+		);
 	});
 	it("refuses shadow agents during playbook validation", () => {
 		const path = join(root, ".pancode", "playbooks", "stage.md");
