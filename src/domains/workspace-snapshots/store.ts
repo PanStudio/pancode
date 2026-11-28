@@ -1,39 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { randomBytes } from "node:crypto";
-import {
-	closeSync,
-	existsSync,
-	lstatSync,
-	openSync,
-	readdirSync,
-	readFileSync,
-	rmdirSync,
-	rmSync,
-	statSync,
-	unlinkSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { copyGitIndex } from "../../core/git-index-copy.js";
-import { makeDirectorySync } from "../../core/make-directory.js";
-import { isStrictDescendant } from "../../core/path-containment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { recordedSessionIds } from "../../engine/session.js";
-import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
+import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, SnapshotUnavailableError } from "./git.js";
 import {
 	pinIdentity,
-	pinnedBranchNames,
 	type RefState,
 	type RefsAtRisk,
 	type RewindRef,
 	readRefState,
-	rewindRefs,
 	type SnapshotPin,
 	STASH_PIN_LIMIT,
 	snapshotPins,
 	unpinnedRefs,
 } from "./pins.js";
+import { applyRewind, placePins, planRewind } from "./rewind.js";
+import { compactPrivateObjects, objectsCall, type Repository, type StagingContext, stageWorkspace } from "./staging.js";
 
 /**
  * Workspace snapshots: the recoverability layer under autonomy. A snapshot is
@@ -183,44 +168,6 @@ interface SnapshotLog {
 	snapshots: WorkspaceSnapshotRecord[];
 }
 
-interface Repository {
-	root: string;
-	commonDir: string;
-	/** The operator's own index, read only to seed the private one. */
-	realIndex: string;
-}
-
-/**
- * Automatic preservation runs no repository-configured command: no hooks, no
- * fsmonitor, and no clean, smudge or process filter (the same stance as the
- * dispatch workspace checkpoint). A filtered file is stored and restored as
- * the bytes in the work tree. Read once a minute per repository.
- */
-const PLUMBING_CONFIG_TTL_MS = 60_000;
-const plumbingConfigCache = new Map<string, { at: number; config: string[] }>();
-
-async function plumbingConfig(repo: Repository, deadline: number): Promise<string[]> {
-	const cached = plumbingConfigCache.get(repo.commonDir);
-	const now = performance.now();
-	if (cached !== undefined && now - cached.at < PLUMBING_CONFIG_TTL_MS && now >= cached.at) return cached.config;
-	const keys = splitNul(
-		(
-			await runGit(["config", "--null", "--name-only", "--list"], {
-				cwd: repo.root,
-				deadline,
-				allowExit: [1],
-			})
-		).stdout,
-	);
-	const config = ["core.hooksPath=/dev/null", "core.fsmonitor=false"];
-	for (const key of keys) {
-		if (/^filter\..*\.(?:clean|smudge|process|required)$/u.test(key))
-			config.push(`${key}=${key.endsWith(".required") ? "false" : ""}`);
-	}
-	plumbingConfigCache.set(repo.commonDir, { at: now, config });
-	return config;
-}
-
 /** Where sessions whose ids cannot name a ref keep their snapshot state. */
 const INVALID_SESSION_DIR = "invalid";
 
@@ -339,43 +286,6 @@ async function resolveRepository(cwd: string, deadline: number): Promise<Reposit
 	return { root: path.resolve(root), commonDir: path.resolve(cwd, commonDir), realIndex: path.resolve(cwd, realIndex) };
 }
 
-/** True when anything, of any type, is at `rel` under `root`. */
-function occupied(root: string, rel: string): boolean {
-	try {
-		lstatSync(path.join(root, rel));
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/** A path Git reported, held to the work tree it came from. */
-function insideRoot(root: string, rel: string): string {
-	const abs = path.resolve(root, rel);
-	if (!isStrictDescendant(abs, root)) throw new SnapshotUnavailableError(`path ${rel} is outside the work tree`);
-	return abs;
-}
-
-/**
- * Whether a file can be created in `dir`. Asked of the filesystem by trying,
- * since a read-only bind mount and Landlock both refuse the write itself
- * while `access(2)` may still answer yes.
- */
-function canCreateIn(dir: string): boolean {
-	const probe = path.join(dir, `.pancode-probe-${process.pid}-${randomBytes(6).toString("hex")}`);
-	try {
-		closeSync(openSync(probe, "wx"));
-	} catch {
-		return false;
-	}
-	try {
-		unlinkSync(probe);
-	} catch {
-		// Left behind only if the directory changed under us; Git ignores it.
-	}
-	return true;
-}
-
 async function deleteRefs(cwd: string, refs: ReadonlyArray<string>, deadline: number, gitDir?: string): Promise<void> {
 	if (refs.length === 0) return;
 	await runGit([...(gitDir !== undefined ? [`--git-dir=${gitDir}`] : []), "update-ref", "--stdin"], {
@@ -407,163 +317,12 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 	const dir = path.join(snapshotsRoot(stateDir), idProblem === null ? sessionId : INVALID_SESSION_DIR);
 	const indexFile = path.join(dir, "index");
 	const privateObjects = path.join(dir, "objects");
+	const staging: StagingContext = { dir, indexFile, privateObjects, maxUntrackedBytes, keep };
 
-	/**
-	 * A call that reads or writes snapshot objects. Once this session holds a
-	 * private object directory every such call uses it, with the repository's
-	 * objects as an alternate, so earlier snapshots in the repository stay readable.
-	 */
-	const objects = (repo: Repository, call: GitCall): GitCall =>
-		existsSync(privateObjects)
-			? {
-					...call,
-					env: {
-						...call.env,
-						GIT_OBJECT_DIRECTORY: privateObjects,
-						GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(repo.commonDir, "objects"),
-					},
-				}
-			: call;
+	const objects = (repo: Repository, call: GitCall): GitCall => objectsCall(privateObjects, repo, call);
 
-	/**
-	 * Retention for the private object store, which no `git gc` reaches. Each
-	 * private snapshot adds a pack and loose objects, so once the store holds more
-	 * packs than the session keeps snapshots it is rewritten as one pack of what
-	 * the retained private snapshots reach, and everything else is deleted. Runs
-	 * under the session lock right after a commit of the private index's tree,
-	 * so every object the index names is in the new pack.
-	 */
-	const compactPrivateObjects = async (
-		repo: Repository,
-		retained: ReadonlyArray<WorkspaceSnapshotRecord>,
-		deadline: number,
-	): Promise<void> => {
-		const packDir = path.join(privateObjects, "pack");
-		const packs = readdirSync(packDir).filter((name) => /^pack-[0-9a-f]+\.pack$/u.test(name));
-		if (packs.length <= keep) return;
-		const commits = [...new Set(retained.filter((record) => record.ref === undefined).map((record) => record.commit))];
-		if (commits.length === 0) return;
-		const written = (
-			await runGit(
-				["pack-objects", "-q", "--revs", path.join(packDir, "pack")],
-				objects(repo, { cwd: repo.root, deadline, input: `${commits.join("\n")}\n` }),
-			)
-		).stdout.trim();
-		if (!/^[0-9a-f]{40,64}$/u.test(written)) throw new SnapshotUnavailableError("git pack-objects returned no pack");
-		for (const name of readdirSync(packDir)) {
-			if (/^pack-[0-9a-f]+\.[a-z]+$/u.test(name) && !name.startsWith(`pack-${written}.`))
-				rmSync(path.join(packDir, name), { force: true });
-		}
-		for (const name of readdirSync(privateObjects)) {
-			if (/^[0-9a-f]{2}$/u.test(name)) rmSync(path.join(privateObjects, name), { recursive: true, force: true });
-		}
-	};
-
-	/**
-	 * Copy the operator's index so the first snapshot inherits its stat cache instead of rehashing every file,
-	 * keeping its racily clean entries racy so a same-size edit in the index's second is still captured.
-	 */
-	const seedIndex = async (repo: Repository, deadline: number): Promise<"copy" | "head" | "empty"> => {
-		try {
-			copyGitIndex(repo.realIndex, indexFile);
-			return "copy";
-		} catch {
-			// No index yet (a fresh repository): fall back to HEAD's tree.
-		}
-		return seedFromHead(repo, deadline);
-	};
-
-	const seedFromHead = async (repo: Repository, deadline: number): Promise<"head" | "empty"> => {
-		rmSync(indexFile, { force: true });
-		const head = await runGit(["rev-parse", "--verify", "-q", "HEAD^{tree}"], {
-			cwd: repo.root,
-			deadline,
-			allowExit: [1, 128],
-		});
-		const tree = head.stdout.trim();
-		if (head.exitCode !== 0 || tree.length === 0) return "empty";
-		await runGit(["read-tree", tree], objects(repo, { cwd: repo.root, deadline, indexFile }));
-		return "head";
-	};
-
-	/**
-	 * Bring the private index level with the work tree and write its tree. The
-	 * untracked listing reads the operator's index, so "untracked" means what
-	 * the operator sees as untracked; `.gitignore` is respected by both Git
-	 * passes. Oversized untracked files and nested repositories are excluded
-	 * before Git reads them, then dropped from the private index in case an
-	 * earlier snapshot carried them.
-	 */
-	const stageWorkspace = async (
-		repo: Repository,
-		deadline: number,
-	): Promise<{ tree: string; skipped: SnapshotSkip[] }> => {
-		makeDirectorySync(dir);
-		// Every staging decides where objects go, so a preview in a read-only
-		// repository works before any snapshot has switched the session over.
-		if (
-			!existsSync(privateObjects) &&
-			!(canCreateIn(path.join(repo.commonDir, "objects")) && canCreateIn(path.join(repo.commonDir, "refs")))
-		)
-			makeDirectorySync(privateObjects);
-		// Only this session writes its private index, under the session lock, so
-		// a lock file is what a killed Git left behind.
-		rmSync(`${indexFile}.lock`, { force: true });
-		const seed = existsSync(indexFile) ? "existing" : await seedIndex(repo, deadline);
-		const config = await plumbingConfig(repo, deadline);
-		const others = splitNul(
-			(await runGit(["ls-files", "-z", "--others", "--exclude-standard"], { cwd: repo.root, deadline, config })).stdout,
-		);
-		const skipped: SnapshotSkip[] = [];
-		for (const rel of others) {
-			if (rel.endsWith("/")) {
-				skipped.push({ path: rel.slice(0, -1), why: "nested-repository" });
-				continue;
-			}
-			try {
-				const stat = lstatSync(path.join(repo.root, rel));
-				if (stat.isFile() && stat.size > maxUntrackedBytes) skipped.push({ path: rel, why: "too-large", bytes: stat.size });
-			} catch {
-				// Deleted since the listing; `git add -A` sees the same absence.
-			}
-		}
-		const addSpecs = [".", ...skipped.map((skip) => `:(exclude,literal)${skip.path}`)].join("\0");
-		const add = () =>
-			runGit(
-				["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
-				objects(repo, {
-					cwd: repo.root,
-					deadline,
-					indexFile,
-					config,
-					input: `${addSpecs}\0`,
-				}),
-			);
-		try {
-			await add();
-		} catch (error) {
-			// A copied index Git cannot use here (a split index, an extension this
-			// Git does not know) is replaced by HEAD's tree and tried once more.
-			if (seed !== "copy") throw error;
-			await seedFromHead(repo, deadline);
-			await add();
-		}
-		if (skipped.length > 0) {
-			await runGit(
-				["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"],
-				objects(repo, {
-					cwd: repo.root,
-					deadline,
-					indexFile,
-					config,
-					input: `${skipped.map((skip) => `:(literal)${skip.path}`).join("\0")}\0`,
-				}),
-			);
-		}
-		const tree = (await runGit(["write-tree"], objects(repo, { cwd: repo.root, deadline, indexFile }))).stdout.trim();
-		if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new SnapshotUnavailableError("git write-tree returned no tree");
-		return { tree, skipped };
-	};
+	const stage = (repo: Repository, deadline: number): Promise<{ tree: string; skipped: SnapshotSkip[] }> =>
+		stageWorkspace(staging, repo, deadline);
 
 	const snapshotLocked = async (
 		request: WorkspaceSnapshotRequest,
@@ -578,7 +337,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		// Refs are read beside staging: neither touches the other's state, and a
 		// failed read costs only the pins, never the snapshot or the call.
 		const [staged, refs] = await Promise.all([
-			stageWorkspace(repo, deadline),
+			stage(repo, deadline),
 			readRefState(repo.root, deadline, request.refs?.branches ?? []).then(
 				(state): { state: RefState | null; note: string | null } => ({
 					state,
@@ -641,7 +400,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			// prune once nothing there reaches them, so each private snapshot copies
 			// what earlier private snapshots do not already hold into its own pack.
 			const held = (log?.snapshots ?? []).filter((old) => old.ref === undefined).map((old) => `^${old.commit}`);
-			makeDirectorySync(path.join(privateObjects, "pack"));
+			mkdirSync(path.join(privateObjects, "pack"), { recursive: true });
 			await runGit(
 				["pack-objects", "-q", "--revs", path.join(privateObjects, "pack", "pack")],
 				objects(repo, { cwd: repo.root, deadline, input: `${[commit, ...held].join("\n")}\n` }),
@@ -701,7 +460,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		}
 		if (isPrivate && dropped.some((old) => old.ref === undefined)) {
 			try {
-				await compactPrivateObjects(repo, [...snapshots, ...(protect !== undefined ? [protect] : [])], deadline);
+				await compactPrivateObjects(staging, repo, [...snapshots, ...(protect !== undefined ? [protect] : [])], deadline);
 			} catch {
 				// Retention is best effort; the next compaction or the age prune removes what is left.
 			}
@@ -709,175 +468,10 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		return { record, reused: false, pinNote, unpinned: unpinnedRefs(request.refs, heldState, pinsAt(n), pins) };
 	};
 
-	/**
-	 * What a rewind to `target` changes in a work tree whose current content is
-	 * `current`. Both trees come from the same staging, so a path in neither is
-	 * something staging leaves out: an ignored file, an oversized untracked file
-	 * or a nested repository, and a rewind never touches those.
-	 */
-	const planRewind = async (
-		repo: Repository,
-		target: WorkspaceSnapshotRecord,
-		current: string,
-		deadline: number,
-	): Promise<Omit<RewindPlan, "refs">> => {
-		const diff = parseRawDiff(
-			(
-				await runGit(
-					["diff-tree", "-r", "-z", "--no-renames", target.tree, current],
-					objects(repo, { cwd: repo.root, deadline }),
-				)
-			).stdout,
-		);
-		let restore: string[] = [];
-		let remove: string[] = [];
-		const kept: RewindKept[] = [];
-		for (const entry of diff) {
-			if (entry.fromMode === GITLINK_MODE || entry.toMode === GITLINK_MODE) {
-				kept.push({ path: entry.path, why: "nested repository" });
-			} else if (entry.status === "A") {
-				remove.push(entry.path);
-			} else if (
-				entry.status === "D" &&
-				occupied(repo.root, entry.path) &&
-				!lstatSync(insideRoot(repo.root, entry.path)).isDirectory()
-			) {
-				kept.push({ path: entry.path, why: "an ignored or untracked file is in the way" });
-			} else {
-				restore.push(entry.path);
-			}
-		}
-		// The private index can still carry a file an earlier snapshot took before
-		// it was ignored. Git answers for the operator's view: tracked files are
-		// never reported, so only ignored untracked files are held back.
-		const candidates = [...remove, ...restore.filter((rel) => occupied(repo.root, rel))];
-		if (candidates.length > 0) {
-			const ignored = new Set(
-				splitNul(
-					(
-						await runGit(["check-ignore", "-z", "--stdin"], {
-							cwd: repo.root,
-							deadline,
-							input: `${candidates.join("\0")}\0`,
-							allowExit: [1],
-						})
-					).stdout,
-				),
-			);
-			const keepIgnored = (rel: string): boolean => {
-				if (!ignored.has(rel) || !occupied(repo.root, rel)) return true;
-				kept.push({ path: rel, why: "ignored by .gitignore" });
-				return false;
-			};
-			restore = restore.filter(keepIgnored);
-			remove = remove.filter(keepIgnored);
-		}
-		// Audit finding 2: inspect replacement directories before deleting their
-		// children, or planning can then refuse to restore the original file.
-		const removable = new Set(remove);
-		const outsideRemoval = (rel: string): string | null => {
-			try {
-				const stat = lstatSync(insideRoot(repo.root, rel));
-				if (!stat.isDirectory()) return removable.has(rel) ? null : rel;
-				for (const name of readdirSync(insideRoot(repo.root, rel))) {
-					const blocker = outsideRemoval(`${rel}/${name}`);
-					if (blocker !== null) return blocker;
-				}
-				return null;
-			} catch {
-				return rel;
-			}
-		};
-		const blocked = kept.map((entry) => entry.path);
-		for (const rel of restore) {
-			if (!occupied(repo.root, rel) || !lstatSync(insideRoot(repo.root, rel)).isDirectory()) continue;
-			const blocker = outsideRemoval(rel);
-			if (blocker === null) continue;
-			blocked.push(rel);
-			kept.push({ path: rel, why: `directory contains ${blocker} outside the rewind removal plan` });
-		}
-		return {
-			n: target.n,
-			restore: restore.filter((rel) => !blocked.includes(rel)),
-			remove: remove.filter((rel) => !blocked.some((parent) => rel.startsWith(`${parent}/`))),
-			kept,
-		};
-	};
-
-	/** The target's pins placed against the refs as they stand; unreadable refs leave each pin `unknown`. */
-	const placePins = async (repo: Repository, target: WorkspaceSnapshotRecord, deadline: number) => {
-		const pins = target.pins ?? [];
-		if (pins.length === 0) return [];
-		let now: RefState | null = null;
-		try {
-			now = await readRefState(repo.root, deadline, pinnedBranchNames(pins));
-		} catch {
-			// The preview still lists every pin and the command that recreates it.
-		}
-		return rewindRefs(pins, now);
-	};
-
 	const findRecord = (n: number): WorkspaceSnapshotRecord => {
 		const record = readLog(dir)?.snapshots.find((candidate) => candidate.n === n);
 		if (record === undefined) throw new SnapshotUnavailableError(`snapshot ${n} is not in this session`);
 		return record;
-	};
-
-	/** Why `rel` cannot be written without destroying something the snapshot does not hold, or null. */
-	const writeBlocker = (root: string, rel: string): string | null => {
-		let cursor = root;
-		for (const part of rel.split("/").slice(0, -1)) {
-			cursor = path.join(cursor, part);
-			let stat: ReturnType<typeof lstatSync>;
-			try {
-				stat = lstatSync(cursor);
-			} catch {
-				return null;
-			}
-			if (stat.isSymbolicLink()) return "a parent directory is a symbolic link";
-			if (!stat.isDirectory()) return "a file outside the snapshot is in the way";
-		}
-		try {
-			if (lstatSync(path.join(root, rel)).isDirectory()) {
-				const pruneEmpty = (abs: string): void => {
-					for (const name of readdirSync(abs)) {
-						const child = path.join(abs, name);
-						if (lstatSync(child).isDirectory()) pruneEmpty(child);
-					}
-					rmdirSync(abs);
-				};
-				try {
-					pruneEmpty(insideRoot(root, rel));
-				} catch {
-					return "a directory is in the way";
-				}
-			}
-		} catch {
-			// Nothing there: Git creates it.
-		}
-		return null;
-	};
-
-	const removeFile = (root: string, rel: string): void => {
-		const abs = insideRoot(root, rel);
-		let stat: ReturnType<typeof lstatSync>;
-		try {
-			stat = lstatSync(abs);
-		} catch {
-			return;
-		}
-		if (stat.isDirectory()) throw new Error("is a directory");
-		unlinkSync(abs);
-		let parent = path.dirname(abs);
-		while (parent !== root && parent.startsWith(`${root}${path.sep}`)) {
-			try {
-				rmdirSync(parent);
-			} catch {
-				// Not empty, or not ours to remove: stop pruning here.
-				break;
-			}
-			parent = path.dirname(parent);
-		}
 	};
 
 	const restoreLocked = async (n: number): Promise<RewindOutcome> => {
@@ -891,54 +485,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		try {
 			const deadline = performance.now() + timeoutMs;
 			const repo = await resolveRepository(cwd, deadline);
-			const plan = await planRewind(repo, target, pre.tree, deadline);
-			for (const rel of [...plan.remove, ...plan.restore]) insideRoot(repo.root, rel);
-			const removed: string[] = [];
-			const failed: RewindKept[] = [];
-			// Removals first, so a file the snapshot holds as a directory (or the
-			// reverse) has its place cleared before Git writes.
-			for (const rel of plan.remove) {
-				try {
-					removeFile(repo.root, rel);
-					removed.push(rel);
-				} catch (error) {
-					failed.push({ path: rel, why: errorText(error) });
-				}
-			}
-			const writable: string[] = [];
-			for (const rel of plan.restore) {
-				const blocker = writeBlocker(repo.root, rel);
-				if (blocker === null) writable.push(rel);
-				else plan.kept.push({ path: rel, why: blocker });
-			}
-			if (writable.length > 0) {
-				// A throwaway index holding the snapshot tree lets checkout-index write
-				// exactly these paths with their modes, links and filters.
-				const scratchIndex = path.join(dir, "rewind-index");
-				rmSync(scratchIndex, { force: true });
-				rmSync(`${scratchIndex}.lock`, { force: true });
-				try {
-					const config = await plumbingConfig(repo, deadline);
-					await runGit(
-						["read-tree", target.tree],
-						objects(repo, { cwd: repo.root, deadline, indexFile: scratchIndex, config }),
-					);
-					await runGit(
-						["checkout-index", "-f", "-z", "--stdin"],
-						objects(repo, {
-							cwd: repo.root,
-							deadline,
-							indexFile: scratchIndex,
-							config,
-							input: `${writable.join("\0")}\0`,
-						}),
-					);
-				} finally {
-					rmSync(scratchIndex, { force: true });
-				}
-			}
-			const refs = await placePins(repo, target, deadline);
-			return { kind: "restored", n, preRewind: pre, restored: writable, removed, kept: plan.kept, failed, refs };
+			return await applyRewind({ dir, privateObjects, repo, target, pre, deadline });
 		} catch (error) {
 			return { kind: "failed", reason: errorText(error), preRewind: pre };
 		}
@@ -980,7 +527,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 					if (records.length === 0) return { kind: "counts" as const, counts: new Map<number, number>() };
 					const deadline = performance.now() + timeoutMs;
 					const repo = await resolveRepository(cwd, deadline);
-					const current = (await stageWorkspace(repo, deadline)).tree;
+					const current = (await stage(repo, deadline)).tree;
 					const out = await runGit(
 						["diff-tree", "--stdin", "-r", "-z", "--no-renames"],
 						objects(repo, {
@@ -1008,8 +555,8 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 					const target = findRecord(n);
 					const deadline = performance.now() + timeoutMs;
 					const repo = await resolveRepository(cwd, deadline);
-					const current = (await stageWorkspace(repo, deadline)).tree;
-					const plan = await planRewind(repo, target, current, deadline);
+					const current = (await stage(repo, deadline)).tree;
+					const plan = await planRewind(privateObjects, repo, target, current, deadline);
 					return { kind: "plan" as const, plan: { ...plan, refs: await placePins(repo, target, deadline) } };
 				});
 			} catch (error) {

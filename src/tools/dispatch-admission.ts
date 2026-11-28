@@ -1,92 +1,43 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { relative, resolve } from "node:path";
-import { relativePathEscapes } from "../core/path-containment.js";
+import { resolve } from "node:path";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { isReadOnlyExplorer } from "../domains/agents/spec.js";
-import { selectWorkerContext } from "../domains/context/worker/select.js";
 import type {
 	DispatchDerivedGrants,
 	DispatchPlanTaskResolution,
 	DispatchRequest,
 } from "../domains/dispatch/contract.js";
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
-import {
-	agentRoleFactsResolver,
-	councilJudgeAgentId,
-	gateDeciderAgentId,
-	reviewerGateSeat,
-	withRunRole,
-} from "../domains/dispatch/execution-role.js";
-import {
-	COUNCIL_JUDGE_PROMPT,
-	COUNCIL_MAX_MEMBERS,
-	COUNCIL_MIN_MEMBERS,
-	councilBallotContract,
-	councilSeatDownReason,
-	councilTooFewLiveSeats,
-	JUDGE_GATE_PROMPT,
-	renderCouncilVoteMemberTask,
-} from "../domains/dispatch/gate-role-prompts.js";
-import { narrowDispatchIntentToReadOnly, normalizeDispatchIntent } from "../domains/dispatch/intent.js";
-import { renderDispatchReviewerTask } from "../domains/dispatch/intent-requirements.js";
+import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
+import { normalizeDispatchIntent } from "../domains/dispatch/intent.js";
 import { operatorNamedChecks } from "../domains/dispatch/operator-checks.js";
 import { approvedRouteCandidates } from "../domains/dispatch/route-approval.js";
 import { candidateForecastLines } from "../domains/dispatch/route-policy.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
-import { planCardLimitsUnderTimeout } from "../domains/dispatch/run-limits.js";
 import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
+import { prepareStrippedArguments, type StrippedArgumentScope } from "./dispatch-admission/prepare.js";
 import {
-	confineGrantOnlyWriters,
-	overlappingWriteRootsWarning,
-	writerSetConflict,
-} from "../domains/dispatch/writer-set.js";
-import {
-	councilVoterPersona,
 	dispatchRequestsFromArgs,
 	maxOutputBytesArg,
 	prepareDispatchArguments,
-	stringArg,
 	timeoutMsArg,
 } from "./dispatch-arguments.js";
-import {
-	admitDependencyPlan,
-	type DependencyPlanAdmission,
-	deepFreeze,
-	dependencyTaskRefs,
-	sealDependencyPlan,
-} from "./dispatch-dependency-plan.js";
+import { type DependencyPlanAdmission, deepFreeze } from "./dispatch-dependency-plan.js";
 import { derivedGrantsNarrow, dispatchInputChangesOnlyIntent, dispatchRewriteNarrows } from "./dispatch-narrowing.js";
-import { normalizeDispatchAdmission } from "./dispatch-normalize.js";
 import {
 	DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT,
 	type DispatchPlanView,
 	describeDispatchPlan,
-	dispatchPlanTopology,
 	RESOLVED_DISPATCH_PLAN_ARGUMENT,
 	type ResolvedDispatchPlanArtifact,
 	resolvedDispatchPlanFromArgs,
-	withCompeteCandidateRoute,
 	withResolvedDispatchPlan,
 } from "./dispatch-plan.js";
-import { admitPlaybookCall } from "./dispatch-playbook.js";
-import { unknownDispatchFieldRefusal } from "./dispatch-schema.js";
-import {
-	loadVerifiedScoutSource,
-	prepareScoutContinuation,
-	scoutContinuationRefFromArgs,
-} from "./dispatch-scout-admission.js";
-import type {
-	DispatchCompeteSettings,
-	DispatchCouncilSettings,
-	DispatchExecutionSnapshot,
-	DispatchMode,
-	DispatchReviewSettings,
-	DispatchToolDeps,
-} from "./dispatch-types.js";
+import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
 import type { HostEffectCall } from "./registry/contract.js";
-import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "./task-worktree.js";
+import { gitCheckoutRoot } from "./task-worktree.js";
 import { runnableChecksAtRoot } from "./verify/resolve.js";
 import { judgedFileSha256, readJudgedFile } from "./verify/scripts.js";
 
@@ -114,192 +65,7 @@ export interface DispatchAdmissionController {
 	rewriteNarrows(original: Record<string, unknown>, rewritten: Record<string, unknown>): boolean;
 }
 
-type ResolvedPlanTask = ResolvedDispatchPlanArtifact["tasks"][number];
-
-const REVIEW_MAX_CYCLES_DEFAULT = 2;
-const REVIEW_MAX_CYCLES_LIMIT = 4;
-const REVIEW_SINGLE_TASK_MESSAGE =
-	"dispatch: review supports exactly one task; run the fan-out without review, then dispatch one integration task with review to gate the combined result";
-const COMPETE_SINGLE_TASK_MESSAGE = "dispatch: compete requires exactly one task";
-const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge and cannot combine with review";
-const COMPETE_MIN_CANDIDATES = 2;
-const COMPETE_MAX_CANDIDATES = 4;
-const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
-
-function councilSettingsFromArgs(
-	args: Record<string, unknown>,
-	deps: DispatchToolDeps,
-): { ok: true; council: DispatchCouncilSettings } | { ok: false; message: string } {
-	const rosterName = stringArg(args, "roster");
-	const hasMembers = Object.hasOwn(args, "members");
-	if ((rosterName === undefined) === !hasMembers) {
-		return { ok: false, message: "dispatch: council requires exactly one of roster or members" };
-	}
-	let members: DispatchCouncilSettings["members"];
-	if (rosterName !== undefined) {
-		const roster = deps.getWorkerRosters?.()[rosterName];
-		if (roster === undefined) return { ok: false, message: `council_roster_unknown: ${rosterName}` };
-		// A roster member names its connection and thinking level by their settings
-		// keys; the council member carries them as `target` and `thinking`.
-		members = roster.members.map((member) => {
-			const { thinkingLevel, connection, ...rest } = member as typeof member & { thinkingLevel?: string };
-			return {
-				...rest,
-				target: connection,
-				...(rest.thinking === undefined && thinkingLevel ? { thinking: thinkingLevel } : {}),
-			};
-		});
-	} else {
-		if (!Array.isArray(args.members)) return { ok: false, message: "council_members_out_of_range" };
-		members = [];
-		for (const raw of args.members) {
-			if (!isRecord(raw)) return { ok: false, message: "council_members_out_of_range" };
-			const label = stringArg(raw, "label");
-			const target = stringArg(raw, "connection");
-			if (label === undefined || target === undefined || !COUNCIL_LABEL.test(label)) {
-				return { ok: false, message: "council_members_out_of_range" };
-			}
-			const model = stringArg(raw, "model");
-			const thinking = stringArg(raw, "thinking");
-			const agent = stringArg(raw, "agent");
-			members.push({
-				label,
-				target,
-				...(model ? { model } : {}),
-				...(thinking ? { thinking } : {}),
-				...(agent ? { agent } : {}),
-			});
-		}
-	}
-	if (members.length < COUNCIL_MIN_MEMBERS || members.length > COUNCIL_MAX_MEMBERS) {
-		return { ok: false, message: "council_members_out_of_range" };
-	}
-	const labels = new Set<string>();
-	const known = new Set(deps.getAgentSpecs().map((spec) => spec.id));
-	for (const member of members) {
-		if (labels.has(member.label)) return { ok: false, message: `council_member_label_duplicate: ${member.label}` };
-		labels.add(member.label);
-		if (member.agent !== undefined && (member.agent === "auto" || (known.size > 0 && !known.has(member.agent)))) {
-			return {
-				ok: false,
-				message: `council_member_agent_unknown: ${member.label}: '${member.agent}' (installed agents: ${[...known].sort().join(", ")})`,
-			};
-		}
-	}
-	const synthesis = args.synthesis === undefined ? "none" : args.synthesis;
-	if (synthesis !== "none" && synthesis !== "judge" && synthesis !== "vote") {
-		return { ok: false, message: "dispatch: synthesis must be none, judge, or vote" };
-	}
-	if (args.judge !== undefined && synthesis !== "judge") {
-		return { ok: false, message: "council_synthesis_requires_judge_settings" };
-	}
-	const rounds = args.rounds === undefined ? 1 : args.rounds;
-	if (!Number.isInteger(rounds) || Number(rounds) < 1 || Number(rounds) > 3) {
-		return { ok: false, message: "dispatch: rounds must be an integer 1..3" };
-	}
-	const deadline = args.member_deadline_ms;
-	if (deadline !== undefined && (typeof deadline !== "number" || !Number.isInteger(deadline) || deadline < 1)) {
-		return { ok: false, message: "dispatch: member_deadline_ms must be a positive integer" };
-	}
-	const judge = isRecord(args.judge)
-		? Object.fromEntries(
-				["agent", "model", "connection", "node"].flatMap((key) => {
-					const value = stringArg(args.judge as Record<string, unknown>, key);
-					return value === undefined ? [] : [[key === "connection" ? "target" : key, value]];
-				}),
-			)
-		: undefined;
-	return {
-		ok: true,
-		council: {
-			members,
-			synthesis,
-			rounds: Number(rounds),
-			...(deadline !== undefined ? { memberDeadlineMs: deadline } : {}),
-			...(judge ? { judge } : {}),
-		},
-	};
-}
-
-function reviewSettingsFromArgs(
-	args: Record<string, unknown>,
-): { ok: true; review: DispatchReviewSettings | undefined } | { ok: false; message: string } {
-	const raw = args.review;
-	if (raw === undefined || raw === false) return { ok: true, review: undefined };
-	const record = raw === true ? {} : isRecord(raw) ? raw : null;
-	if (record === null) return { ok: false, message: "dispatch: review must be true or an options object" };
-	const review: DispatchReviewSettings = { maxCycles: REVIEW_MAX_CYCLES_DEFAULT };
-	const reviewer = stringArg(record, "reviewer", "agent");
-	if (reviewer) review.reviewer = reviewer;
-	if (record.max_cycles !== undefined) {
-		const cycles = record.max_cycles;
-		if (typeof cycles !== "number" || !Number.isInteger(cycles) || cycles < 1 || cycles > REVIEW_MAX_CYCLES_LIMIT) {
-			return { ok: false, message: `dispatch: review.max_cycles must be an integer 1..${REVIEW_MAX_CYCLES_LIMIT}` };
-		}
-		review.maxCycles = cycles;
-	}
-	const node = stringArg(record, "node");
-	if (node) review.node = node;
-	const model = stringArg(record, "model");
-	if (model) review.model = model;
-	const target = stringArg(record, "connection");
-	if (target) review.target = target;
-	return { ok: true, review };
-}
-
-function competeSettingsFromArgs(args: Record<string, unknown>):
-	| { ok: true; compete: DispatchCompeteSettings }
-	| {
-			ok: false;
-			message: string;
-	  } {
-	let candidates = COMPETE_MIN_CANDIDATES;
-	let candidateRoutes: Array<{ target?: string; model?: string }> | undefined;
-	const candidatesMessage = `dispatch: candidates must be an integer ${COMPETE_MIN_CANDIDATES}..${COMPETE_MAX_CANDIDATES} or a list of ${COMPETE_MIN_CANDIDATES}..${COMPETE_MAX_CANDIDATES} {connection, model} entries`;
-	if (Array.isArray(args.candidates)) {
-		if (args.candidates.length < COMPETE_MIN_CANDIDATES || args.candidates.length > COMPETE_MAX_CANDIDATES) {
-			return { ok: false, message: candidatesMessage };
-		}
-		candidateRoutes = [];
-		for (const entry of args.candidates) {
-			if (
-				!isRecord(entry) ||
-				Object.keys(entry).some((key) => key !== "connection" && key !== "model") ||
-				Object.values(entry).some((value) => typeof value !== "string")
-			) {
-				return { ok: false, message: candidatesMessage };
-			}
-			const target = stringArg(entry, "connection");
-			const model = stringArg(entry, "model");
-			candidateRoutes.push({
-				...(target !== undefined ? { target } : {}),
-				...(model !== undefined ? { model } : {}),
-			});
-		}
-		candidates = candidateRoutes.length;
-	} else if (args.candidates !== undefined) {
-		if (
-			typeof args.candidates !== "number" ||
-			!Number.isInteger(args.candidates) ||
-			args.candidates < COMPETE_MIN_CANDIDATES ||
-			args.candidates > COMPETE_MAX_CANDIDATES
-		) {
-			return { ok: false, message: candidatesMessage };
-		}
-		candidates = args.candidates;
-	}
-	if (args.judge !== undefined && !isRecord(args.judge)) {
-		return { ok: false, message: "dispatch: judge must be an options object" };
-	}
-	const routes = candidateRoutes !== undefined ? { candidateRoutes } : {};
-	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...routes } };
-	const judge: { agent?: string; model?: string; target?: string; node?: string } = {};
-	for (const key of ["agent", "model", "connection", "node"] as const) {
-		const value = stringArg(args.judge, key);
-		if (value !== undefined) judge[key === "connection" ? "target" : key] = value;
-	}
-	return { ok: true, compete: { candidates, ...routes, judge } };
-}
+export type ResolvedPlanTask = ResolvedDispatchPlanArtifact["tasks"][number];
 
 function worktreeDestination(root: string | null): { worktreeDestination?: string } {
 	return root === null ? {} : { worktreeDestination: root };
@@ -328,31 +94,6 @@ function announceDotWriteRoot(deps: DispatchToolDeps, rawIntent: unknown): void 
 	});
 }
 
-/** Dispatch calls already warned about overlapping write roots, so preview and run warn once. */
-const overlapNoticed = new WeakSet<object>();
-
-/**
- * Parallel tasks may declare overlapping write roots when each runs in its own
- * worktree; admission starts them, but their merges can collide. Say which.
- */
-function announceOverlappingWriteRoots(
-	deps: DispatchToolDeps,
-	key: object,
-	requests: ReadonlyArray<DispatchRequest>,
-	positions?: ReadonlyArray<number>,
-): void {
-	if (deps.bus === undefined || overlapNoticed.has(key)) return;
-	const isolated = requests.flatMap((request, index) => (request.worktree === true ? [index] : []));
-	if (isolated.length < 2) return;
-	const message = overlappingWriteRootsWarning(
-		isolated.map((index) => requests[index] as DispatchRequest),
-		isolated.map((index) => positions?.[index] ?? index + 1),
-	);
-	if (message === null) return;
-	overlapNoticed.add(key);
-	deps.bus.emit("run.scope_notice_raised", { code: "write_roots_overlap", level: "warning", message });
-}
-
 /**
  * Text of the operator's latest message in the model-visible history, the
  * turn issuing this dispatch. Empty when no parent conversation is available.
@@ -378,19 +119,6 @@ function operatorTurnText(deps: DispatchToolDeps): string {
 			.join("\n");
 	}
 	return "";
-}
-
-/** `dispatch land`: Land lands on the session's own checkout, never a path the model names. */
-function admitLandCall(
-	admission: Pick<DependencyPlanAdmission, "deps" | "markPrepared" | "trustExecution" | "fail">,
-	args: Record<string, unknown>,
-): Record<string, unknown> {
-	if (typeof args.land !== "string" || args.land.trim().length === 0) {
-		return admission.fail(args, "dispatch: land must name a kept task branch: a run id or pancode/task/<run id>");
-	}
-	const { deps } = admission;
-	const cwd = deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
-	return admission.trustExecution(admission.markPrepared(args), { kind: "land", ref: args.land.trim(), cwd });
 }
 
 export function createDispatchAdmissionController(deps: DispatchToolDeps): DispatchAdmissionController {
@@ -754,443 +482,29 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		dispatchExecutionSnapshot,
 		fail: preparationFailure,
 	};
+	const preparation: StrippedArgumentScope = {
+		deps,
+		dependencyPlans,
+		roleFacts,
+		parseRequests,
+		shapeRejection,
+		trustExecution,
+		markPrepared,
+		preparationFailure,
+		resolvedCostCeiling,
+		dispatchExecutionSnapshot,
+		resolveTask,
+		markReservedPlan,
+		get reservedWaveNotice() {
+			return reservedWaveNotice;
+		},
+	};
 	const prepareAdmissionArguments = (rawArgs: Record<string, unknown>): Record<string, unknown> => {
 		const args = stripUntrustedPlanFields(rawArgs);
 		const input = deepFreeze(structuredClone(args));
-		const prepared = prepareStrippedArguments(args);
+		const prepared = prepareStrippedArguments(preparation, args);
 		preparedInputs.set(prepared, input);
 		return prepared;
-	};
-
-	const prepareStrippedArguments = (args: Record<string, unknown>): Record<string, unknown> => {
-		const unknownField = unknownDispatchFieldRefusal(args, deps.getSchemaComposition?.());
-		if (unknownField !== null) return shapeRejection(args, unknownField);
-		if (args.list === true) return trustExecution(markPrepared(args), { kind: "list" });
-		if (args.land !== undefined) return admitLandCall(dependencyPlans, args);
-		const playbook = admitPlaybookCall(dependencyPlans, args);
-		if (playbook !== null) return playbook;
-		const continuation = scoutContinuationRefFromArgs(args);
-		if (!continuation.ok) return preparationFailure(args, continuation.message);
-		if (continuation.ref !== null) {
-			try {
-				const source = loadVerifiedScoutSource({
-					ref: continuation.ref,
-					dispatch: deps.dispatch,
-					agentSpecs: deps.getAgentSpecs(),
-				});
-				const prepared = prepareScoutContinuation({
-					source,
-					authorization: deps.getAutonomy?.() === "yolo" ? "yolo-policy" : "operator-plan-approval",
-					planAgentSelection: deps.dispatch.planAgentSelection,
-					costCeilingUsd: resolvedCostCeiling(),
-				});
-				return sealDependencyPlan(dependencyPlans, args, prepared);
-			} catch (error) {
-				return preparationFailure(args, error);
-			}
-		}
-		if (args.apply_winner !== undefined) {
-			if (!isRecord(args.apply_winner)) {
-				return shapeRejection(args, "dispatch: apply_winner must be an options object");
-			}
-			const branch = stringArg(args.apply_winner, "branch");
-			const match = branch
-				? /^(?:pancode|pancode)\/compete\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([1-9]\d*)$/.exec(branch)
-				: null;
-			if (branch === undefined) return shapeRejection(args, "dispatch: apply_winner.branch is required");
-			if (match === null) {
-				return shapeRejection(args, "dispatch: apply_winner.branch must be a pancode/compete/<group>/<n> branch");
-			}
-			try {
-				const cwd = resolve(stringArg(args.apply_winner, "cwd") ?? process.cwd());
-				return trustExecution(
-					markPrepared(
-						withResolvedDispatchPlan(args, {
-							version: 3,
-							topology: "compete",
-							source: null,
-							maxWorkers: null,
-							onFailure: null,
-							tasks: [],
-							costCeilingUsd: resolvedCostCeiling(),
-							deadlineMs: null,
-							confirmation: { branch, group: match[1] ?? "", index: Number.parseInt(match[2] ?? "", 10), cwd },
-						}),
-					),
-					{ kind: "apply-winner", branch, cwd },
-				);
-			} catch (error) {
-				return preparationFailure(args, error);
-			}
-		}
-		const parsed = parseRequests(args);
-		if (!parsed.ok) return shapeRejection(args, parsed.message);
-		try {
-			const inheriting = parsed.requests.filter((request) => request.context && request.context.mode !== "isolated");
-			if (inheriting.length > 0) {
-				const source = deps.captureWorkerContext?.();
-				if (!source) throw new Error("worker context: no active parent conversation is available");
-				for (const request of inheriting) {
-					const policy = request.context;
-					if (!policy || policy.mode === "isolated") continue;
-					request.contextSeed = selectWorkerContext(
-						source,
-						policy,
-						request.intent
-							? [...request.intent.readRoots, ...request.intent.relevantPaths, ...request.intent.writeRoots]
-							: [],
-					);
-				}
-			}
-		} catch (error) {
-			return preparationFailure(args, error);
-		}
-		const dependency = dependencyTaskRefs(args);
-		if (!dependency.ok) return shapeRejection(args, dependency.message);
-		if (dependency.refs !== null) return admitDependencyPlan(dependencyPlans, args, parsed, dependency.refs);
-		if (
-			args.mode !== undefined &&
-			!["parallel", "sequential", "pipeline", "compete", "council"].includes(String(args.mode))
-		) {
-			return shapeRejection(
-				args,
-				`dispatch: mode must be parallel, sequential, pipeline, compete, or council; got '${String(args.mode)}'`,
-			);
-		}
-		const mode: DispatchMode =
-			args.mode === "sequential"
-				? "sequential"
-				: args.mode === "pipeline"
-					? "pipeline"
-					: args.mode === "compete"
-						? "compete"
-						: args.mode === "council"
-							? "council"
-							: "parallel";
-		if (args.writers !== undefined && args.writers !== 1) {
-			return shapeRejection(args, "dispatch: writers must be 1 when present");
-		}
-		if (args.writers === 1 && mode !== "parallel") {
-			return shapeRejection(args, "dispatch: writers is supported only for parallel dispatch");
-		}
-		// A detached batch launches every task at once and never reads writers,
-		// so accepting both would silently drop the serialization asked for.
-		if (args.writers === 1 && args.detach === true) {
-			return shapeRejection(
-				args,
-				"dispatch: writers: 1 cannot combine with detach: true; a detached batch starts every task at once. Dispatch serialized writers attached, or detach writers that use worktree: true or disjoint intent.write_roots.",
-			);
-		}
-		const notices = normalizeDispatchAdmission({
-			args,
-			requests: parsed.requests,
-			positions: parsed.positions,
-			mode,
-			specs: deps.getAgentSpecs(),
-		});
-		if (mode === "parallel" && args.writers !== 1) {
-			const specs = deps.getAgentSpecs();
-			const conflict = writerSetConflict(parsed.requests, specs);
-			if (conflict !== null && !confineGrantOnlyWriters(parsed.requests, specs)) return shapeRejection(args, conflict);
-			announceOverlappingWriteRoots(deps, args, parsed.requests, parsed.positions);
-		}
-		const parentCheckout = gitCheckoutRoot(process.cwd());
-		for (const request of parsed.requests) {
-			if (request.worktree !== true) continue;
-			if (mode === "compete") return shapeRejection(args, "worktree_compete_incompatible");
-			if (parentCheckout === null) return shapeRejection(args, "worktree_non_git_checkout");
-			if (gitHeadIsUnborn(parentCheckout)) return shapeRejection(args, WORKTREE_UNBORN_HEAD_MESSAGE);
-			const spec = deps.getAgentSpecs().find((candidate) => candidate.id === request.agentId);
-			if (spec?.capabilityClass === "read-only") return shapeRejection(args, "worktree_read_only_agent");
-			if (request.cwd !== undefined) {
-				const requested = resolve(request.cwd);
-				const rel = relative(parentCheckout, requested);
-				if (relativePathEscapes(rel)) {
-					return shapeRejection(args, "worktree_cwd_outside_checkout");
-				}
-			}
-		}
-		const reviewResult = reviewSettingsFromArgs(args);
-		if (!reviewResult.ok) return shapeRejection(args, reviewResult.message);
-		if (reviewResult.review !== undefined) {
-			if (mode === "compete") return shapeRejection(args, COMPETE_NO_REVIEW_MESSAGE);
-			if (mode !== "parallel") return shapeRejection(args, `dispatch: review does not combine with mode=${mode}`);
-			if (parsed.requests.length !== 1 || parsed.requests[0] === undefined) {
-				return shapeRejection(args, REVIEW_SINGLE_TASK_MESSAGE);
-			}
-		}
-		if (mode === "compete" && (parsed.requests.length !== 1 || parsed.requests[0] === undefined)) {
-			return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
-		}
-		const competeResult = mode === "compete" ? competeSettingsFromArgs(args) : undefined;
-		if (competeResult !== undefined && !competeResult.ok) return shapeRejection(args, competeResult.message);
-		const councilResult = mode === "council" ? councilSettingsFromArgs(args, deps) : undefined;
-		if (councilResult !== undefined && !councilResult.ok) return shapeRejection(args, councilResult.message);
-		if (mode === "council") {
-			if (parsed.requests.length !== 1 || parsed.requests[0] === undefined) {
-				return shapeRejection(args, "dispatch: council requires exactly one task");
-			}
-			if (reviewResult.review !== undefined) return shapeRejection(args, "dispatch: council cannot combine with review");
-			if ((parsed.requests[0].resolvedVerification?.length ?? 0) > 0) {
-				return shapeRejection(args, "council_verification_unsupported");
-			}
-		}
-		// A detach the runner cannot honour is refused here, with the runner's own words, so normalize notices
-		// describing rewrites of a request that never runs are dropped with it (CLI-P34).
-		if (args.detach === true) {
-			if (mode !== "parallel") return shapeRejection(args, `dispatch: detach only supports parallel mode; got '${mode}'`);
-			if (reviewResult.review !== undefined) {
-				return shapeRejection(args, "dispatch: detach cannot combine with a review gate; run gated dispatch attached");
-			}
-		}
-		const snapshotFields = {
-			requests: parsed.requests,
-			positions: parsed.positions,
-			...(parsed.rejectedTasks.length > 0 ? { rejectedTasks: parsed.rejectedTasks } : {}),
-			...(notices.length > 0 ? { notices } : {}),
-			mode,
-			review: reviewResult.review,
-			compete: competeResult?.ok === true ? competeResult.compete : undefined,
-			council: councilResult?.ok === true ? councilResult.council : undefined,
-		};
-		if (
-			parsed.requests.some((request) => request.externalReadRoot !== undefined) &&
-			(mode !== "parallel" || args.review !== undefined)
-		)
-			return shapeRejection(
-				args,
-				"external_read_mode_unsupported: Outside Scouts require independent parallel tasks without review.",
-			);
-		if (deps.dispatch.preview === undefined) {
-			const marked = markPrepared(args);
-			return trustExecution(marked, dispatchExecutionSnapshot(marked, snapshotFields));
-		}
-		try {
-			const tasks: ResolvedDispatchPlanArtifact["tasks"] = [];
-			if (reviewResult.review !== undefined) {
-				const base = parsed.requests[0];
-				if (base === undefined) return shapeRejection(args, REVIEW_SINGLE_TASK_MESSAGE);
-				const seat = reviewerGateSeat(reviewResult.review.reviewer, deps.getAgentSpecs());
-				for (let cycle = 1; cycle <= reviewResult.review.maxCycles; cycle += 1) {
-					const subject = { runId: `plan-builder-${cycle}`, digest: null };
-					tasks.push(
-						resolveTask(
-							withRunRole({ ...base, gate: { role: "builder", group: "plan-preview", cycle } }, roleFacts),
-							"builder",
-							cycle,
-						),
-					);
-					tasks.push(
-						resolveTask(
-							{
-								agentId: seat.agentId,
-								...(base.budget === undefined ? {} : { budget: base.budget }),
-								...(base.record === undefined ? {} : { record: base.record }),
-								executionRole: "reviewer",
-								task: renderDispatchReviewerTask(base.task, subject.runId, cycle, base.intent),
-								systemPrompt: seat.systemPrompt,
-								readOnly: true,
-								gate: { role: "reviewer", group: "plan-preview", cycle, subjects: [subject] },
-								...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-								...(reviewResult.review.node !== undefined ? { node: reviewResult.review.node } : {}),
-								...(reviewResult.review.model !== undefined ? { model: reviewResult.review.model } : {}),
-								...(reviewResult.review.target !== undefined ? { target: reviewResult.review.target } : {}),
-							},
-							"reviewer",
-							cycle,
-						),
-					);
-				}
-			} else if (mode === "compete") {
-				const compete = competeResult?.ok === true ? competeResult.compete : undefined;
-				if (compete === undefined) throw new Error("dispatch: compete admission settings are unavailable");
-				const base = parsed.requests[0];
-				if (base === undefined) return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
-				const subjects: Array<{ runId: string; digest: null }> = [];
-				for (let candidate = 1; candidate <= compete.candidates; candidate += 1) {
-					subjects.push({ runId: `plan-candidate-${candidate}`, digest: null });
-					tasks.push(
-						resolveTask(
-							withRunRole(
-								{
-									...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
-									gate: { role: "candidate", group: "plan-preview", cycle: candidate },
-								},
-								roleFacts,
-							),
-							"candidate",
-							candidate,
-						),
-					);
-				}
-				tasks.push(
-					resolveTask(
-						{
-							agentId: gateDeciderAgentId(compete.judge?.agent),
-							...(base.budget === undefined ? {} : { budget: base.budget }),
-							...(base.record === undefined ? {} : { record: base.record }),
-							executionRole: "judge",
-							task: `Plan-time capability check for the ${compete.candidates}-candidate judge.`,
-							systemPrompt: JUDGE_GATE_PROMPT,
-							readOnly: true,
-							gate: { role: "judge", group: "plan-preview", cycle: 1, subjects },
-							...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-							...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
-							...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
-							...(compete.judge?.target !== undefined ? { target: compete.judge.target } : {}),
-						},
-						"judge",
-						1,
-					),
-				);
-			} else if (mode === "council") {
-				const council = councilResult?.ok === true ? councilResult.council : undefined;
-				const base = parsed.requests[0];
-				if (council === undefined || base === undefined)
-					throw new Error("dispatch: council admission settings are unavailable");
-				const subjects: Array<{ runId: string; digest: null }> = [];
-				// A seat whose target is down in round 1 sits out every round as a failed seat (FL-4).
-				const downSeats: Array<{ label: string; reason: string }> = [];
-				for (let round = 1; round <= council.rounds; round += 1) {
-					for (const [index, member] of council.members.entries()) {
-						if (downSeats.some((seat) => seat.label === member.label)) continue;
-						const memberRequest: DispatchRequest = {
-							...base,
-							...(member.agent !== undefined ? { agentId: member.agent } : {}),
-							executionRole: "seat",
-							readOnly: true,
-							toolProfile: "council-read-only",
-							// A member inherits the caller's declared scope but never its
-							// write authority: the same trees arrive as read roots, so the
-							// declaration stays enforceable against a read-only run instead of
-							// claiming a write scope nothing can grant.
-							...(base.intent === undefined ? {} : { intent: narrowDispatchIntentToReadOnly(base.intent) }),
-							// The runner reuses this composed task from the resolved plan, so
-							// the approval artifact the plan hash binds shows the operator the
-							// exact ballot the member is asked to cast.
-							...(council.synthesis === "vote"
-								? {
-										task: renderCouncilVoteMemberTask(base.task),
-										resultContractOverride: councilBallotContract(base.task),
-										...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
-									}
-								: {}),
-							target: member.target,
-							...(member.model ? { model: member.model } : {}),
-							...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
-							gate: { role: "member", group: "plan-preview", cycle: round },
-						};
-						let task: ResolvedPlanTask;
-						try {
-							task = resolveTask(memberRequest, "member", (round - 1) * council.members.length + index + 1);
-						} catch (error) {
-							const reason = round === 1 ? councilSeatDownReason(error) : null;
-							if (reason === null) throw error;
-							downSeats.push({ label: member.label, reason });
-							continue;
-						}
-						if (task.node !== "local" || task.nodeKind !== "local") {
-							return shapeRejection(args, `council_member_remote_node: ${member.label}`);
-						}
-						task.council = {
-							label: member.label,
-							...(member.color ? { color: member.color } : {}),
-							round,
-							rounds: council.rounds,
-							synthesis: council.synthesis,
-						};
-						if (round === council.rounds) subjects.push({ runId: `plan-member-${member.label}`, digest: null });
-						tasks.push(task);
-					}
-					if (round === 1 && council.members.length - downSeats.length < COUNCIL_MIN_MEMBERS) {
-						return shapeRejection(args, councilTooFewLiveSeats(council.members.length, downSeats));
-					}
-				}
-				if (downSeats.length > 0) snapshotFields.council = { ...council, downSeats };
-				if (council.synthesis === "judge") {
-					const judgeRequest: DispatchRequest = {
-						agentId: councilJudgeAgentId(council.judge?.agent, base.agentId),
-						...(base.budget === undefined ? {} : { budget: base.budget }),
-						...(base.record === undefined ? {} : { record: base.record }),
-						executionRole: "judge",
-						task: "Plan-time capability check for council synthesis.",
-						systemPrompt: COUNCIL_JUDGE_PROMPT,
-						readOnly: true,
-						toolProfile: "council-read-only",
-						gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
-						...(council.judge?.node ? { node: council.judge.node } : {}),
-						...(council.judge?.model ? { model: council.judge.model } : {}),
-						...(council.judge?.target ? { target: council.judge.target } : {}),
-					};
-					const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
-					if (judgeTask.node !== "local" || judgeTask.nodeKind !== "local") {
-						return shapeRejection(args, "council_member_remote_node: judge");
-					}
-					judgeTask.council = {
-						label: "synthesis",
-						round: council.rounds,
-						rounds: council.rounds,
-						synthesis: council.synthesis,
-					};
-					tasks.push(judgeTask);
-				}
-			} else {
-				for (const [index, request] of parsed.requests.entries())
-					tasks.push(resolveTask(request, "task", parsed.positions[index] ?? index + 1));
-			}
-			// The preview cannot see the call's timeout_ms, the only timer that stops a whole run (M6).
-			const callTimeoutMs = timeoutMsArg(args);
-			if (callTimeoutMs !== undefined)
-				for (const task of tasks)
-					if (task.limits !== undefined) task.limits = planCardLimitsUnderTimeout(task.limits, callTimeoutMs);
-
-			// Scope has already been resolved on tasks. Rendering the raw call here
-			// would discard its typed intent and run legacy prose inference again.
-			const topology = dispatchPlanTopology(args);
-			const planScale =
-				tasks.length > 1 ||
-				topology === "compete" ||
-				tasks.some((task) => task.node !== "local" || task.failover === "approved");
-			if (!planScale) {
-				const marked = parsed.requests.some((request) => request.intent !== undefined || request.contextSeed !== undefined)
-					? markPrepared(
-							withResolvedDispatchPlan(args, {
-								version: 3,
-								topology,
-								source: null,
-								maxWorkers: null,
-								onFailure: null,
-								tasks,
-								costCeilingUsd: resolvedCostCeiling(),
-								deadlineMs: null,
-							}),
-						)
-					: markPrepared(args);
-				return trustExecution(marked, dispatchExecutionSnapshot(marked, snapshotFields));
-			}
-			const marked = markReservedPlan(args, {
-				version: 3,
-				topology,
-				source: null,
-				maxWorkers: null,
-				onFailure: null,
-				tasks,
-				costCeilingUsd: resolvedCostCeiling(),
-				deadlineMs: null,
-			});
-			const waveNotice = reservedWaveNotice;
-			return trustExecution(
-				marked,
-				dispatchExecutionSnapshot(
-					marked,
-					waveNotice === null
-						? snapshotFields
-						: { ...snapshotFields, notices: [...(snapshotFields.notices ?? []), waveNotice] },
-				),
-			);
-		} catch (error) {
-			return preparationFailure(args, error);
-		}
 	};
 
 	const prepareArguments = (args: Record<string, unknown>): Record<string, unknown> =>
