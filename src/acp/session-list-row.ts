@@ -7,7 +7,7 @@
 
 import type { SessionMeta } from "../domains/session/contract.js";
 import { safeConfiguredIdentifier, safeIso, safeStoredIdentifier, safeStoredString } from "./server-bounds.js";
-import { ACP_MAX_MODEL_ID_BYTES, ACP_MAX_TARGET_ID_BYTES } from "./types.js";
+import { ACP_MAX_CONNECTION_ID_BYTES, ACP_MAX_MODEL_ID_BYTES } from "./types.js";
 
 export const ACP_MAX_SESSION_ID_BYTES = 128;
 export const ACP_MAX_LABEL_BYTES = 256;
@@ -37,7 +37,7 @@ export function sessionListFields(meta: SessionMeta): SessionListFields {
 		...(label.length > 0 ? { name: label } : {}),
 		createdAt: safeIso(meta.createdAt),
 		endedAt: meta.endedAt === null ? null : safeIso(meta.endedAt),
-		connection: safeConfiguredIdentifier(meta.currentConnection ?? meta.connection, ACP_MAX_TARGET_ID_BYTES),
+		connection: safeConfiguredIdentifier(meta.currentConnection ?? meta.connection, ACP_MAX_CONNECTION_ID_BYTES),
 		model: safeConfiguredIdentifier(meta.currentModel ?? meta.model, ACP_MAX_MODEL_ID_BYTES),
 		...(meta.firstMessagePreview !== undefined
 			? { firstMessagePreview: safeStoredString(meta.firstMessagePreview, ACP_MAX_LABEL_BYTES) }

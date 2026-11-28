@@ -72,8 +72,16 @@ function eligiblePath(path: string): boolean {
 	);
 }
 
-const TARGET_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const TARGET_FIELDS = new Set(["runtime", "url", "defaultModel", "wireModels", "modelRouter", "capabilities", "auth"]);
+const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+const CONNECTION_FIELDS = new Set([
+	"runtime",
+	"url",
+	"defaultModel",
+	"wireModels",
+	"modelRouter",
+	"capabilities",
+	"auth",
+]);
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/u;
 const SECRET_QUERY = /key|token|secret|password|passwd|sig|auth/iu;
 
@@ -222,7 +230,7 @@ function connectionIdOf(saved: PancodeSettings, path: string): { id: string } | 
 	if (!path.startsWith("connections.")) return null;
 	const id = path.slice("connections.".length);
 	if (saved.connections.some((target) => target.id === id)) return { id };
-	if (TARGET_PATH.test(path)) return { id };
+	if (CONNECTION_PATH.test(path)) return { id };
 	return {
 		error: `path ${JSON.stringify(path)} names no connection; use connections.<id> with a JSON object value, for example connections.gw with {"url":"http://host:4000/v1"}`,
 	};
@@ -281,7 +289,7 @@ function mergeConnection(
 		return { error: "a connections.<id> value is a JSON object" };
 	}
 	const fields = patch as Record<string, unknown>;
-	const refused = Object.keys(fields).filter((key) => !TARGET_FIELDS.has(key));
+	const refused = Object.keys(fields).filter((key) => !CONNECTION_FIELDS.has(key));
 	if (refused.length > 0) {
 		return {
 			error: `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`,

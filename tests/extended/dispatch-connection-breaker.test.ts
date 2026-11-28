@@ -7,7 +7,7 @@ import { validateSettings } from "../../src/core/settings-validate.js";
 import {
 	type ConnectionBreaker,
 	createConnectionBreaker,
-	MAX_TARGET_BREAKER_COOLDOWN_MS,
+	MAX_CONNECTION_BREAKER_COOLDOWN_MS,
 } from "../../src/domains/dispatch/connection-breaker.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
@@ -125,7 +125,7 @@ describe("dispatch target breaker", () => {
 			cooldown = block.remainingMs;
 			seen.push(cooldown);
 		}
-		deepStrictEqual(seen, [120_000, 240_000, MAX_TARGET_BREAKER_COOLDOWN_MS, MAX_TARGET_BREAKER_COOLDOWN_MS]);
+		deepStrictEqual(seen, [120_000, 240_000, MAX_CONNECTION_BREAKER_COOLDOWN_MS, MAX_CONNECTION_BREAKER_COOLDOWN_MS]);
 	});
 
 	it("closes and resets the backoff when the probe succeeds", () => {

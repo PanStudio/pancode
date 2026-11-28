@@ -14,10 +14,11 @@ import { requireBoundedClientString, safeStoredIdentifier, utf8Bytes } from "./s
 import { assertParamKeys } from "./server-guards.js";
 import type { AcpSafeConnectionProjection } from "./server-models.js";
 import {
-	ACP_EMPTY_TRUNCATED_TARGET_LIST_BYTES,
-	ACP_MAX_TARGET_LIST_RESULT_BYTES,
+	ACP_EMPTY_TRUNCATED_CONNECTION_LIST_BYTES,
+	ACP_MAX_CONNECTION_LIST_RESULT_BYTES,
 	ACP_THINKING_LEVEL_SET,
 	configOptions,
+	connectionModelCandidates,
 	listedLive,
 	modelNotDeclared,
 	modelSelectionErrorText,
@@ -26,7 +27,6 @@ import {
 	safeProbeReason,
 	safeSettingsProjection,
 	sessionThinking,
-	targetModelCandidates,
 } from "./server-models.js";
 import type { PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
@@ -35,9 +35,9 @@ import { trustResultMeta } from "./trust-notice.js";
 import {
 	ACP_CONNECTIONS_LIST_METHOD,
 	ACP_CONNECTIONS_PROBE_METHOD,
+	ACP_MAX_CONNECTION_ID_BYTES,
+	ACP_MAX_CONNECTIONS,
 	ACP_MAX_MODEL_ID_BYTES,
-	ACP_MAX_TARGET_ID_BYTES,
-	ACP_MAX_TARGETS,
 	ACP_SESSION_META_KEY,
 	ACP_SESSION_SET_MODEL_METHOD,
 	ACP_SESSION_TRUST_METHOD,
@@ -199,7 +199,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				const status = options.providers.list().find((item) => item.target.id === target);
 				if (!target || !status)
 					throw new AcpRequestError(-32602, "connection is not available", { code: "invalid_params" });
-				const models = targetModelCandidates(status);
+				const models = connectionModelCandidates(status);
 				const defaultModel =
 					safeStoredIdentifier(status.target.defaultModel, ACP_MAX_MODEL_ID_BYTES) ??
 					safeStoredIdentifier(status.runtime?.defaultModel, ACP_MAX_MODEL_ID_BYTES) ??
@@ -306,7 +306,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						patch[key] = null;
 						break;
 					}
-					const target = requireBoundedClientString(value, key, ACP_MAX_TARGET_ID_BYTES);
+					const target = requireBoundedClientString(value, key, ACP_MAX_CONNECTION_ID_BYTES);
 					if (options.providers?.getConnection(target) === null || options.providers === undefined) {
 						throw new AcpRequestError(-32602, "connection is not configured", {
 							code: "invalid_params",
@@ -371,14 +371,14 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		// Budget incrementally from the exact JSON representation. Re-serializing
 		// the growing full result for every one of up to 4,096 model ids turns a
 		// bounded config list into avoidable quadratic work.
-		let budgetBytes = ACP_EMPTY_TRUNCATED_TARGET_LIST_BYTES;
+		let budgetBytes = ACP_EMPTY_TRUNCATED_CONNECTION_LIST_BYTES;
 		for (const status of options.providers.list()) {
 			const projected = safeConnectionProjection(status);
 			if (projected === null) continue;
 			const bounded: AcpSafeConnectionProjection = { ...projected, models: [] };
 			let boundedBytes = utf8Bytes(JSON.stringify(bounded));
 			const targetSeparatorBytes = targets.length > 0 ? 1 : 0;
-			if (budgetBytes + targetSeparatorBytes + boundedBytes > ACP_MAX_TARGET_LIST_RESULT_BYTES) {
+			if (budgetBytes + targetSeparatorBytes + boundedBytes > ACP_MAX_CONNECTION_LIST_RESULT_BYTES) {
 				budgetExhausted = true;
 				break;
 			}
@@ -398,7 +398,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				};
 				const candidate = { ...bounded, models: candidateModels, thinkingLevels };
 				const candidateBytes = utf8Bytes(JSON.stringify(candidate));
-				if (budgetBytes + candidateBytes - boundedBytes > ACP_MAX_TARGET_LIST_RESULT_BYTES) {
+				if (budgetBytes + candidateBytes - boundedBytes > ACP_MAX_CONNECTION_LIST_RESULT_BYTES) {
 					budgetExhausted = true;
 					bounded.modelsTruncated = true;
 					break;
@@ -409,7 +409,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				boundedBytes = candidateBytes;
 			}
 			if (budgetExhausted) break;
-			if (targets.length === ACP_MAX_TARGETS) break;
+			if (targets.length === ACP_MAX_CONNECTIONS) break;
 		}
 		return {
 			connections: targets,
@@ -420,7 +420,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	options.transport.onRequest(ACP_CONNECTIONS_PROBE_METHOD, async (params): Promise<AcpConnectionProbe> => {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["connectionId"]));
-		const connectionId = requireBoundedClientString(request.connectionId, "connectionId", ACP_MAX_TARGET_ID_BYTES);
+		const connectionId = requireBoundedClientString(request.connectionId, "connectionId", ACP_MAX_CONNECTION_ID_BYTES);
 		if (options.providers === undefined)
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		if (options.providers.getConnection(connectionId) === null) {
