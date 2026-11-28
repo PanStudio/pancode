@@ -83,7 +83,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		}
 		const resolution = scope.localRuntime.runtimeResolution;
 		const key = JSON.stringify([
-			scope.localRuntime.targetId,
+			scope.localRuntime.connectionId,
 			request?.model.api ?? scope.localRuntime.agent.state.model.api,
 			scope.localRuntime.wireModelId,
 		]);
@@ -216,7 +216,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			const resolution = scope.localRuntime.runtimeResolution;
 			const { rates } = resolveEffectivePricing(resolution.target, resolution.runtime, resolution.wireModelId);
 			if (unreported && capped && rates) interrupted = { ...unreported, usd: calculatePricingCostUsd(rates, unreported) };
-			const quota = quotaReadingFromMessage(message, scope.localRuntime.runtimeId, scope.localRuntime.targetId);
+			const quota = quotaReadingFromMessage(message, scope.localRuntime.runtimeId, scope.localRuntime.connectionId);
 			const settlement = withCachePhysics(
 				callSettlementFromMessage(
 					message,
@@ -244,7 +244,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 				!scope.rt.unreportedUsageSessions.has(deps.sessionOrigin?.()?.id ?? "")
 			) {
 				scope.rt.unreportedUsageSessions.add(deps.sessionOrigin?.()?.id ?? "");
-				deps.emitNotice(unreportedUsageNotice(scope.localRuntime.targetId), "warning");
+				deps.emitNotice(unreportedUsageNotice(scope.localRuntime.connectionId), "warning");
 			}
 			recordSettledCall(facts, lease?.context);
 			if (quota && facts) journalAccountQuota(quota);
@@ -311,7 +311,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			{
 				...(objects && Object.keys(objects).length > 0 ? { objects } : {}),
 				connection: {
-					connectionId: scope.localRuntime.targetId,
+					connectionId: scope.localRuntime.connectionId,
 					runtimeId: scope.localRuntime.runtimeId,
 					api: scope.localRuntime.agent.state.model.api,
 					requestedModel: scope.localRuntime.wireModelId,
@@ -396,7 +396,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		else if (harnessCause === undefined || harnessCause === "route_moved")
 			Object.assign(message, {
 				failureRoute: {
-					connectionId: scope.localRuntime.targetId,
+					connectionId: scope.localRuntime.connectionId,
 					...(scope.localRuntime.runtimeResolution.target.url !== undefined
 						? { url: scope.localRuntime.runtimeResolution.target.url }
 						: {}),

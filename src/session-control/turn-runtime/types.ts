@@ -129,7 +129,7 @@ export interface TurnRuntimeDeps {
 	 * Asked on every request, after ownership and before budget, so a target
 	 * whose endpoint changed is judged on what it is now.
 	 */
-	admitFlow?: (destination: { targetId: string; runtimeId: string; wireModelId: string }) => string | null;
+	admitFlow?: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	emit: (event: AgentEvent | AssistantDeltaEvent) => void;
 	emitNotice: (text: string, level?: ChatNoticeEvent["level"], key?: string) => void;
 	/** Transport advisories belong in the footer, separate from conversation. */

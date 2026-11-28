@@ -243,7 +243,7 @@ describe("native worker MCP capabilities", () => {
 				readOnly: capabilityClass === "read-only",
 				writeRoots: [],
 				mode: "deny",
-				runtime: { id: "openai", targetId: "t", enforcement, trustedUnmediated: false },
+				runtime: { id: "openai", connectionId: "t", enforcement, trustedUnmediated: false },
 				mcp,
 			});
 		const permit = permitFor("read-only", attestation);
@@ -401,7 +401,7 @@ describe("native worker MCP capabilities", () => {
 				readOnly: true,
 				writeRoots: [],
 				mode: "deny",
-				runtime: { id: "openai", targetId: "t", enforcement, trustedUnmediated: false },
+				runtime: { id: "openai", connectionId: "t", enforcement, trustedUnmediated: false },
 				mcp: attestation,
 			});
 		deepStrictEqual(permitFor([ToolNames.Context]).ceiling.mcp?.skills, attestation.skills);

@@ -152,7 +152,7 @@ export interface ProvidersContract {
 	 * Surfaces local-server reasoning capability that is per loaded model and
 	 * cannot be inferred from runtime defaults alone.
 	 */
-	getDetectedReasoning(targetId: string, modelId: string): boolean | null;
+	getDetectedReasoning(connectionId: string, modelId: string): boolean | null;
 
 	/**
 	 * Return cached positive reasoning evidence unless `active: true` explicitly
@@ -160,7 +160,7 @@ export interface ProvidersContract {
 	 * errors and responses without reasoning are inconclusive, never false.
 	 */
 	probeReasoningForModel(
-		targetId: string,
+		connectionId: string,
 		modelId: string,
 		options?: { active?: boolean; signal?: AbortSignal },
 	): Promise<boolean | null>;

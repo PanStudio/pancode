@@ -40,7 +40,7 @@ export interface SessionFacts {
 	name?: string | null;
 	target: string | null;
 	/** Raw route fields for boundary-aware fitting in the compact footer. */
-	targetId?: string | null;
+	connectionId?: string | null;
 	modelId?: string | null;
 	/**
 	 * Ctrl+G armed the portable leader and is waiting for the next key. Shown

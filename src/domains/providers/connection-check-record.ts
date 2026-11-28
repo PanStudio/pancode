@@ -29,8 +29,8 @@ export interface ConnectionCheckRecord {
 
 type Identity = Pick<ConnectionDescriptor, "id" | "runtime" | "url">;
 
-function checkPath(targetId: string, cacheDir: string): string {
-	return join(cacheDir, "provider-connection-checks", `${sha256Hex(targetId).slice(0, 24)}.json`);
+function checkPath(connectionId: string, cacheDir: string): string {
+	return join(cacheDir, "provider-connection-checks", `${sha256Hex(connectionId).slice(0, 24)}.json`);
 }
 
 /** Best effort: a failed write leaves the target unchecked, which is what it was. */

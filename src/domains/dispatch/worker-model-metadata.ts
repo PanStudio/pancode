@@ -13,7 +13,7 @@ import { PROVIDER_PROBE_TIMEOUT_MS, type ProvidersContract } from "../providers/
  */
 export async function prepareWorkerModelListing(
 	providers: ProvidersContract,
-	selectTargetId: () => string | null,
+	selectConnectionId: () => string | null,
 	deadlineAt: number,
 	signal?: AbortSignal,
 	now: () => number = Date.now,
@@ -27,23 +27,28 @@ export async function prepareWorkerModelListing(
 				Object.keys(status.probeModelCapabilities ?? {}).length === 0,
 		);
 	if (!cold) return;
-	const targetId = selectTargetId();
+	const connectionId = selectConnectionId();
 	const remainingMs = deadlineAt - now();
-	if (targetId === null || remainingMs <= 0) return;
-	await prepareListedModelCapabilities(providers, targetId, Math.min(remainingMs, PROVIDER_PROBE_TIMEOUT_MS), signal);
+	if (connectionId === null || remainingMs <= 0) return;
+	await prepareListedModelCapabilities(
+		providers,
+		connectionId,
+		Math.min(remainingMs, PROVIDER_PROBE_TIMEOUT_MS),
+		signal,
+	);
 	signal?.throwIfAborted();
 }
 
 /** Preparation owns its wait; a late HTTP body cannot start an expired worker. */
 export async function prepareWorkerModelMetadata(
 	providers: ProvidersContract,
-	targetId: string,
+	connectionId: string,
 	deadlineAt: number,
 	signal?: AbortSignal,
 	now: () => number = Date.now,
 ): Promise<void> {
 	signal?.throwIfAborted();
-	const status = providers.list().find((entry) => entry.target.id === targetId);
+	const status = providers.list().find((entry) => entry.target.id === connectionId);
 	if (status?.target.runtime !== "litellm" || status.health.lastCheckAt !== null) return;
 	const remainingMs = deadlineAt - now();
 	const deadlineError = new Error("dispatch: admission deadline expired during worker model metadata preparation");
@@ -61,7 +66,10 @@ export async function prepareWorkerModelMetadata(
 	try {
 		// The provider also fences publication after each await. Promise.race
 		// observes the probe's eventual rejection if an HTTP body settles late.
-		await Promise.race([providers.probeConnection(targetId, { reasoning: false, signal: controller.signal }), aborted]);
+		await Promise.race([
+			providers.probeConnection(connectionId, { reasoning: false, signal: controller.signal }),
+			aborted,
+		]);
 		controller.signal.throwIfAborted();
 		if (now() >= deadlineAt) throw deadlineError;
 	} finally {

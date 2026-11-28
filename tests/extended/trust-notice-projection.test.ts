@@ -33,7 +33,7 @@ for (const audience of ["internal", "shadow"] as const)
 			agentId: "context-bootstrap",
 			agentAudience: audience,
 			requestOrigin: audience === "shadow" ? ("agent" as const) : ("internal" as const),
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "model",
 			runtimeId: "openai-compat",
 			runtimeKind: "http" as const,

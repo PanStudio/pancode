@@ -43,11 +43,11 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 
 	const readTarget = (route?: { target: string; model: string }): ChatLoopConnection | null => {
 		const settings = deps.getSettings();
-		const targetId = (route?.target ?? settings.chat.connection)?.trim();
+		const connectionId = (route?.target ?? settings.chat.connection)?.trim();
 		const wireModelId = (route?.model ?? settings.chat.model)?.trim();
-		if (!targetId || !wireModelId) return null;
+		if (!connectionId || !wireModelId) return null;
 		const resolved = resolveRuntimeConnection(deps.providers, {
-			targetId,
+			connectionId,
 			wireModelId,
 			requestedThinkingLevel: settings.chat.thinkingLevel ?? "off",
 			use: "orchestrator",
@@ -63,7 +63,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		}
 		for (const entry of resolved.diagnostics) {
 			if (entry.code !== "chat-template-kwargs-undeliverable") continue;
-			const key = `${targetId}|${wireModelId}|${entry.code}`;
+			const key = `${connectionId}|${wireModelId}|${entry.code}`;
 			if (announcedResolutionWarnings.has(key)) continue;
 			announcedResolutionWarnings.add(key);
 			deps.emitFooterNotice(
@@ -81,7 +81,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			resolved.diagnostics.filter((entry) => entry.code !== "chat-template-kwargs-undeliverable"),
 			resolved.target.modelRuntime.thinking.notice,
 		)) {
-			const key = `${targetId}|${wireModelId}|${message}`;
+			const key = `${connectionId}|${wireModelId}|${message}`;
 			if (announcedResolutionWarnings.has(key)) continue;
 			announcedResolutionWarnings.add(key);
 			deps.emitNotice(`[PanCode] ${message}`, "info", routeStatus.has(message) ? HOST_STATUS_NOTICE_KEY : undefined);
@@ -116,14 +116,14 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	const ensureLiveCapabilitiesForSelectedModel = async (options?: { silent?: boolean }): Promise<void> => {
 		if (rt.disposed) return;
 		const settings = deps.getSettings();
-		const targetId = settings.chat.connection?.trim();
+		const connectionId = settings.chat.connection?.trim();
 		const wireModelId = settings.chat.model?.trim();
-		if (!targetId || !wireModelId) return;
-		const target = deps.providers.getConnection(targetId);
+		if (!connectionId || !wireModelId) return;
+		const target = deps.providers.getConnection(connectionId);
 		if (!target) return;
 		const runtimeDesc = deps.providers.getRuntime(target.runtime);
 		if (!runtimeDesc || (runtimeDesc.tier === "cloud" && typeof runtimeDesc.probeServingWindows !== "function")) return;
-		const key = JSON.stringify([targetId, wireModelId, target]);
+		const key = JSON.stringify([connectionId, wireModelId, target]);
 		const inFlight = targetProbesInFlight.get(key);
 		if (inFlight) {
 			await inFlight;
@@ -135,7 +135,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		const probe = (async (): Promise<void> => {
 			let status: Awaited<ReturnType<ProvidersContract["probeConnection"]>> = null;
 			try {
-				status = await deps.providers.probeConnection(targetId);
+				status = await deps.providers.probeConnection(connectionId);
 			} catch {
 				// Unexpected provider-contract failures retry after the TTL.
 			}
@@ -143,14 +143,14 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			// Any probe's word counts for the rail, including the silent one that spends the TTL before a submit.
 			const probed = modelResidencyForStatus(status, wireModelId);
 			rt.coldAtProbe =
-				probed === "absent" || probed === "loading" ? { targetId, modelId: wireModelId, state: probed } : null;
-			if (!options?.silent) announceColdModel(status, targetId, wireModelId);
+				probed === "absent" || probed === "loading" ? { connectionId, modelId: wireModelId, state: probed } : null;
+			if (!options?.silent) announceColdModel(status, connectionId, wireModelId);
 			// A passive refresh must update the attached model and footer budget too;
 			// the provider status alone is otherwise invisible until the next submit.
 			if (
 				state.runtime &&
 				!state.streaming &&
-				deps.getSettings().chat.connection === targetId &&
+				deps.getSettings().chat.connection === connectionId &&
 				deps.getSettings().chat.model === wireModelId
 			) {
 				rt.ensureRuntime({ silent: true });
@@ -172,24 +172,24 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	 */
 	const settledModelOffers = new Set<string>();
 	const modelOfferRefusal = async (
-		targetId: string,
+		connectionId: string,
 		modelId: string,
 		signal: AbortSignal | undefined,
 	): Promise<ModelRouteRefusal | null> => {
-		const key = JSON.stringify([targetId, modelId]);
+		const key = JSON.stringify([connectionId, modelId]);
 		if (settledModelOffers.has(key)) return null;
 		const held = modelOfferForStatus(
-			deps.providers.list().find((status) => status.target.id === targetId),
+			deps.providers.list().find((status) => status.target.id === connectionId),
 			modelId,
 		);
-		const runtime = deps.providers.getRuntime(deps.providers.getConnection(targetId)?.runtime ?? "");
+		const runtime = deps.providers.getRuntime(deps.providers.getConnection(connectionId)?.runtime ?? "");
 		if (held.kind === "offered" || !modelRouteGuarded(runtime) || !runtime || !runtimeListsModelsLive(runtime)) {
 			settledModelOffers.add(key);
 			return null;
 		}
 		let live: ConnectionStatus | null = null;
 		try {
-			live = await deps.providers.probeConnection(targetId, { fresh: true, ...(signal ? { signal } : {}) });
+			live = await deps.providers.probeConnection(connectionId, { fresh: true, ...(signal ? { signal } : {}) });
 		} catch {
 			// No answer is no evidence: the request goes as it would have.
 		}
@@ -198,17 +198,17 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			settledModelOffers.add(key);
 			return null;
 		}
-		return { code: "model_unavailable", target: targetId, requested: modelId, available: offer.available };
+		return { code: "model_unavailable", target: connectionId, requested: modelId, available: offer.available };
 	};
 
 	/** One notice per target+model+state, so a repeated probe stays quiet. */
 	const announcedColdModels = new Set<string>();
 	const announceColdModel = (
 		status: Awaited<ReturnType<ProvidersContract["probeConnection"]>>,
-		targetId: string,
+		connectionId: string,
 		wireModelId: string,
 	): void => {
-		const notice = coldModelNotice(status, targetId, wireModelId);
+		const notice = coldModelNotice(status, connectionId, wireModelId);
 		if (!notice) return;
 		if (announcedColdModels.has(notice.key)) return;
 		announcedColdModels.add(notice.key);
@@ -232,11 +232,11 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 				if (
 					reasoning !== null &&
 					state.runtime &&
-					state.runtime.targetId === target.target.id &&
+					state.runtime.connectionId === target.target.id &&
 					state.runtime.wireModelId === target.wireModelId
 				) {
 					const refreshed = resolveRuntimeConnection(deps.providers, {
-						targetId: target.target.id,
+						connectionId: target.target.id,
 						wireModelId: target.wireModelId,
 						requestedThinkingLevel: deps.getSettings().chat.thinkingLevel ?? "off",
 						use: "orchestrator",
@@ -295,7 +295,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		// Between turns another target gets a new agent. Mid-turn the submit and the ladder hold this one, and nothing it
 		// keeps is the route's own: Pi reads model, thinking, tools and messages from state at each run, and the closures
 		// above read the route through `localRuntime`.
-		const crossed = runtime.targetId !== target.target.id || runtime.runtimeId !== target.runtime.id;
+		const crossed = runtime.connectionId !== target.target.id || runtime.runtimeId !== target.runtime.id;
 		const nextModel = synthesizeModel(target);
 		if (crossed) {
 			rt.cleanupSessionResources(runtime.agent.sessionId);
@@ -305,7 +305,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		}
 		runtime.agent.state.model = nextModel;
 		runtime.agent.state.thinkingLevel = target.runtimeResolution.effectiveThinkingLevel;
-		runtime.targetId = target.target.id;
+		runtime.connectionId = target.target.id;
 		runtime.runtimeId = target.runtime.id;
 		runtime.wireModelId = target.wireModelId;
 		runtime.runtimeResolution = target.runtimeResolution;

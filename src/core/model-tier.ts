@@ -95,7 +95,7 @@ export interface ModelRunInfo {
 }
 
 interface ModelRunFacts {
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	effectiveThinkingLevel: ThinkingLevel;
 	modelTier?: ModelTier;
@@ -105,7 +105,7 @@ interface ModelRunFacts {
 function modelRunInfo(facts: ModelRunFacts, contextWindow: number): ModelRunInfo {
 	return {
 		id: facts.wireModelId,
-		connection: facts.targetId,
+		connection: facts.connectionId,
 		contextWindow: contextWindow > 0 ? contextWindow : null,
 		thinkingLevel: facts.effectiveThinkingLevel,
 		promptCaching: facts.promptCaching ?? true,

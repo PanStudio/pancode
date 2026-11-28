@@ -110,7 +110,7 @@ export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
 	const { name, target, runtime, model, host } = input;
 	const profile = PROFILES["llm-structured"];
 	const destination: EngineDestination = {
-		targetId: target.id,
+		connectionId: target.id,
 		runtimeId: runtime.id,
 		wireModelId: model ?? target.defaultModel ?? null,
 		...(target.url !== undefined ? { url: target.url } : {}),
@@ -136,7 +136,7 @@ export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
 					? createHttpChannel({ engine: name, target, runtime, model: wireModel, baseUrl, host, signal: request.signal })
 					: createOneShotChannel({
 							engine: name,
-							targetId: destination.targetId,
+							connectionId: destination.connectionId,
 							model: wireModel,
 							port: input.oneShot as OneShotPort,
 							signal: request.signal,

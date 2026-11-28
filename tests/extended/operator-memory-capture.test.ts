@@ -233,7 +233,7 @@ describe("operator memory hot keywords", () => {
 				turnId: null,
 				sessionAuthority: "remember-session",
 				cwd: run.cwd,
-				targetId: "fixture",
+				connectionId: "fixture",
 				runtimeId: "fixture",
 				modelId: "fixture",
 				taskText: "rename the logger module",

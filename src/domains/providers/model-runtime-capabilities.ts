@@ -91,7 +91,7 @@ function resolveRecoveredReasoningField(
 }
 
 export interface ResolvedModelRuntimeCapabilities {
-	targetId: string | null;
+	connectionId: string | null;
 	runtimeId: string;
 	apiFamily: RuntimeApiFamily | string | null;
 	modelId: string;
@@ -104,7 +104,7 @@ export interface ResolvedModelRuntimeCapabilities {
 }
 
 export interface ResolveRuntimeCapabilitiesInput {
-	targetId?: string | null;
+	connectionId?: string | null;
 	runtimeId: string;
 	apiFamily?: RuntimeApiFamily | string | null;
 	modelId: string;
@@ -142,7 +142,7 @@ function capabilityHints(input: {
 
 interface PancodeRuntimeMetadata {
 	pancode?: {
-		targetId?: string;
+		connectionId?: string;
 		runtimeId?: string;
 		lifecycle?: "user-managed" | "pancode-managed";
 		modelRouter?: boolean;
@@ -703,7 +703,7 @@ export function resolveModelRuntimeCapabilities(
 	const parser = resolveResponseParser(input, family);
 	const thinking = resolveThinkingCapability(input, quirks, parser);
 	const result: ResolvedModelRuntimeCapabilities = {
-		targetId: input.targetId ?? null,
+		connectionId: input.connectionId ?? null,
 		runtimeId: input.runtimeId,
 		apiFamily: input.apiFamily ?? null,
 		modelId: input.modelId,
@@ -741,7 +741,7 @@ function resolveModelRuntimeCapabilitiesForStatus(
 	});
 	const runtimeId = status.runtime?.id ?? status.target.runtime;
 	return resolveModelRuntimeCapabilities({
-		targetId: status.target.id,
+		connectionId: status.target.id,
 		runtimeId,
 		apiFamily: status.runtime?.apiFamily ?? null,
 		modelId,
@@ -777,11 +777,11 @@ export function thinkingEffectNote(thinking: {
 
 export function resolveModelRuntimeCapabilitiesForProviders(
 	providers: ProvidersContract,
-	targetId: string | null | undefined,
+	connectionId: string | null | undefined,
 	wireModelId: string | null | undefined,
 	configuredThinkingLevel?: ThinkingLevel,
 ): ResolvedModelRuntimeCapabilities | null {
-	const id = targetId?.trim();
+	const id = connectionId?.trim();
 	if (!id) return null;
 	const status = providers.list().find((entry) => entry.target.id === id);
 	if (!status) return null;
@@ -868,7 +868,7 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 	const metadata = runtimeModel.pancode;
 	const caps = capabilitiesFromModel(model as Model<Api> & PancodeRuntimeMetadata);
 	return resolveModelRuntimeCapabilities({
-		targetId: metadata?.targetId ?? null,
+		connectionId: metadata?.connectionId ?? null,
 		runtimeId: metadata?.runtimeId ?? model.provider,
 		apiFamily: model.api,
 		modelId: model.id,
@@ -899,7 +899,7 @@ export function resolveConnectionRuntimeCapabilities(
 ): ResolvedModelRuntimeCapabilities {
 	const kbHit = knowledgeBase?.lookup(wireModelId, runtime.id) ?? null;
 	return resolveModelRuntimeCapabilities({
-		targetId: target.id,
+		connectionId: target.id,
 		runtimeId: runtime.id,
 		apiFamily: runtime.apiFamily,
 		modelId: wireModelId,

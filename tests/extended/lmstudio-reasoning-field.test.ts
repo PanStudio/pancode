@@ -51,7 +51,7 @@ function model(server: OpenAICompatFixture): Model<"openai-completions"> {
 		maxTokens: 32768,
 		compat: { thinkingFormat: "harmony" },
 		pancode: {
-			targetId: "dynamo",
+			connectionId: "dynamo",
 			runtimeId: "lmstudio",
 			family: "openai-gpt-oss",
 			chatTemplateKwargsUnsupported: true,

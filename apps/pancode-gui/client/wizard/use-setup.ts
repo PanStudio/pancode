@@ -29,7 +29,7 @@ export interface SetupSession {
 	readonly busy: boolean;
 	/** The last request failed before the child could answer. */
 	readonly error: string | null;
-	start(targetId?: string): void;
+	start(connectionId?: string): void;
 	answer(answer: SetupAnswer): void;
 	cancel(): void;
 	/** Forget an ended run so the next start is a fresh one. */

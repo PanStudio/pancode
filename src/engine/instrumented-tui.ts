@@ -338,8 +338,7 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
  * fullscreen TUI keeps button-motion tracking: clicks, wheel, drags and selections.
  * pi-tui's own check, plus Herdr, which sets none of the variables it reads.
  */
-function multiplexed(): boolean {
-	const env = process.env;
+export function multiplexed(env: NodeJS.ProcessEnv = process.env): boolean {
 	const term = env.TERM?.toLowerCase() ?? "";
 	return (
 		env.TMUX !== undefined ||

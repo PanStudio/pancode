@@ -48,7 +48,7 @@ function model(
 		contextWindow: 8192,
 		maxTokens: 1024,
 		compat: { thinkingFormat: "qwen-chat-template" },
-		pancode: { targetId: "fixture", runtimeId: provider, ...pancode },
+		pancode: { connectionId: "fixture", runtimeId: provider, ...pancode },
 	} as unknown as Model<"openai-completions">;
 }
 

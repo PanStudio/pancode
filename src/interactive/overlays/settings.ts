@@ -1468,9 +1468,9 @@ function settingsFileResolver(cwd: string): (origin: SettingValueOrigin) => stri
 
 export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): SettingsOverlayHandle {
 	let wizard: OverlayHandle | null = null;
-	const launchWizard = (targetId?: string, byUrl = false): void => {
-		const target = targetId ? deps.getSettings().connections.find((entry) => entry.id === targetId) : undefined;
-		if (targetId && !target) return;
+	const launchWizard = (connectionId?: string, byUrl = false): void => {
+		const target = connectionId ? deps.getSettings().connections.find((entry) => entry.id === connectionId) : undefined;
+		if (connectionId && !target) return;
 		wizard?.hide();
 		const options: ConnectionWizardOptions = target
 			? { mode: "edit", target: structuredClone(target) }
@@ -1491,10 +1491,10 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 	const removedTargetCredential = (plan: SettingsChangePlan): string | null => {
 		const auth = deps.providers?.auth;
 		if (!auth || !plan.rowId.startsWith("connections.") || plan.selectedValue !== "remove") return null;
-		const targetId = plan.rowId.slice("connections.".length);
-		const removed = plan.original.connections.find((target) => target.id === targetId);
+		const connectionId = plan.rowId.slice("connections.".length);
+		const removed = plan.original.connections.find((target) => target.id === connectionId);
 		const remaining = deps.getSettings().connections;
-		if (!removed || remaining.some((target) => target.id === targetId)) return null;
+		if (!removed || remaining.some((target) => target.id === connectionId)) return null;
 		return applyConnectionCredentialPlan(
 			planConnectionCredentialRemoval(removed as ConnectionDescriptor, remaining, getRuntimeRegistry().list()),
 			{
@@ -1513,17 +1513,17 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 			if (deps.commitSetting) deps.commitSetting("fleet.nodes", next, "global");
 			else deps.writeSettings(next);
 		},
-		editTarget: (targetId) => launchWizard(targetId),
+		editTarget: (connectionId) => launchWizard(connectionId),
 		requestRefresh: () => refreshRows(),
-		getTargetOperation: (targetId) => {
+		getTargetOperation: (connectionId) => {
 			const keyboardOwningOperation = targetOperations.entries().next().value as
 				| [string, { operation: "connect" | "probe"; token: object }]
 				| undefined;
-			return keyboardOwningOperation?.[0] === targetId ? keyboardOwningOperation[1].operation : null;
+			return keyboardOwningOperation?.[0] === connectionId ? keyboardOwningOperation[1].operation : null;
 		},
-		onTargetOperationChange: (targetId, operation, operationToken) => {
-			if (operation) targetOperations.set(targetId, { operation, token: operationToken });
-			else if (targetOperations.get(targetId)?.token === operationToken) targetOperations.delete(targetId);
+		onTargetOperationChange: (connectionId, operation, operationToken) => {
+			if (operation) targetOperations.set(connectionId, { operation, token: operationToken });
+			else if (targetOperations.get(connectionId)?.token === operationToken) targetOperations.delete(connectionId);
 		},
 	};
 	if (deps.providers) buildOptions.providers = deps.providers;

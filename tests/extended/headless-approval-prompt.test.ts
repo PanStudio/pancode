@@ -21,7 +21,7 @@ describe("headless flag threading into the compiled session inputs", () => {
 	async function capturedInputs(headless: boolean | undefined): Promise<SessionPromptInputs | undefined> {
 		let captured: SessionPromptInputs | undefined;
 		const runtime = {
-			targetId: "target",
+			connectionId: "target",
 			runtimeId: "runtime",
 			wireModelId: "model",
 			runtimeResolution: {

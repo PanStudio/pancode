@@ -82,7 +82,7 @@ function toRow(
 		...(entry.requestOrigin !== undefined ? { requestOrigin: entry.rootRequestOrigin ?? entry.requestOrigin } : {}),
 		runtimeKind: entry.runtimeKind ?? "http",
 		runtimeId: entry.runtimeId ?? "-",
-		targetId: entry.targetId ?? "-",
+		connectionId: entry.connectionId ?? "-",
 		wireModelId: entry.modelId ?? "-",
 		...(entry.endpoint !== undefined ? { endpoint: { ...entry.endpoint } } : {}),
 		...(entry.taskSummary !== undefined ? { taskSummary: fleetNodeTaskBrief(entry.taskSummary) } : {}),
@@ -202,7 +202,7 @@ function fleetPlanRow(plan: FleetPlanRunView, now: number): DispatchBoardRow {
 		requestOrigin: plan.origin === "model" ? "agent" : "user",
 		runtimeKind: "http",
 		runtimeId: "fleet",
-		targetId: "",
+		connectionId: "",
 		wireModelId: "",
 		taskSummary: planProgressText(plan),
 		status: FLEET_PLAN_ROW_STATUS[plan.state],
@@ -326,7 +326,7 @@ export function createDispatchBoardStore(
 					...row,
 					telemetry: view?.run(run.runId) ?? null,
 					...(row.status === "running"
-						? { routeFirstOutput: routeFirstOutput(view, row.targetId, row.wireModelId, "worker") }
+						? { routeFirstOutput: routeFirstOutput(view, row.connectionId, row.wireModelId, "worker") }
 						: {}),
 				};
 			})

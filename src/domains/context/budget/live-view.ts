@@ -105,7 +105,7 @@ export interface LiveBudgetView {
 	/** Ledger leaf the next append parents under. Diagnostic; never the advisory anchor. */
 	activeLeafTurnId: string | null;
 	activeUserTurnId: string | null;
-	targetId: string | null;
+	connectionId: string | null;
 	runtimeId: string | null;
 	modelId: string | null;
 	modelApi: string | null;
@@ -166,7 +166,7 @@ export interface LiveBudgetInput {
 	activeLeafTurnId: string | null;
 	activeUserTurnId: string | null;
 	capturedSnapshotId: string | null;
-	targetId: string | null;
+	connectionId: string | null;
 	runtimeId: string | null;
 	modelId: string | null;
 	modelApi: string | null;
@@ -264,7 +264,7 @@ function materialFingerprint(input: LiveBudgetInput): string {
 			input.sessionId,
 			input.branchAnchorTurnId,
 			input.navigationEpoch,
-			input.targetId,
+			input.connectionId,
 			input.runtimeId,
 			input.modelId,
 			input.modelApi,
@@ -321,7 +321,7 @@ function pressureFacts(input: LiveBudgetInput): PressureFacts {
 		pendingRequestOverheadTokens: 0,
 		reduction: input.reduction,
 		contextIdentity: {
-			targetId: input.targetId,
+			connectionId: input.connectionId,
 			modelId: input.modelId,
 			promptFingerprint: input.promptFingerprint,
 			toolSignature: input.toolSignature,
@@ -371,7 +371,7 @@ export function createLiveBudgetProducer(): LiveBudgetProducer {
 				branchAnchorTurnId: input.branchAnchorTurnId,
 				activeLeafTurnId: input.activeLeafTurnId,
 				activeUserTurnId: input.activeUserTurnId,
-				targetId: input.targetId,
+				connectionId: input.connectionId,
 				runtimeId: input.runtimeId,
 				modelId: input.modelId,
 				modelApi: input.modelApi,

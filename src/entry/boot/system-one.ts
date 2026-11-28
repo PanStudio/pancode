@@ -85,7 +85,7 @@ export function buildBootSystemOne(input: BootSystemOneInput) {
 		flowCheck: (request) => {
 			const reason = flowLedger.admitDestination(
 				resolveModelDestination({
-					targetId: request.destination.targetId,
+					connectionId: request.destination.connectionId,
 					runtimeId: request.destination.runtimeId,
 					url: request.destination.url ?? null,
 					model: request.destination.wireModelId,

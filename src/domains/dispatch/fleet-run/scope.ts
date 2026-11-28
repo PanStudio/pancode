@@ -32,12 +32,12 @@ export function assertApprovedStepRoute(
 	const approved = approvedRoutes?.get(stepId);
 	if (approved === undefined) return;
 	if (
-		resolution.targetId !== approved.targetId ||
+		resolution.connectionId !== approved.connectionId ||
 		resolution.wireModelId !== approved.wireModelId ||
 		resolution.node.id !== approved.nodeId
 	) {
 		throw new Error(
-			`fleet step '${stepId}' route drifted from the approved card (approved=${approved.targetId}/${approved.wireModelId}@${approved.nodeId} current=${resolution.targetId}/${resolution.wireModelId}@${resolution.node.id})`,
+			`fleet step '${stepId}' route drifted from the approved card (approved=${approved.connectionId}/${approved.wireModelId}@${approved.nodeId} current=${resolution.connectionId}/${resolution.wireModelId}@${resolution.node.id})`,
 		);
 	}
 }

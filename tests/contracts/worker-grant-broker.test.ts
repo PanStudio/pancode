@@ -616,7 +616,7 @@ describe("cross-process grant records (M11)", () => {
 		ownerBus.emit("run.started", {
 			runId: "run-x",
 			agentId: "coder",
-			targetId: "t",
+			connectionId: "t",
 			wireModelId: "m",
 			runtimeId: "r",
 			runtimeKind: "subprocess",

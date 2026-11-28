@@ -50,6 +50,7 @@ export function createAppInput(scope: ApplicationScope) {
 		yaziBridge,
 		detachYaziBridge,
 		agentProgress,
+		programStatus,
 		terminalColors,
 		loopJobs,
 		attachController,
@@ -311,6 +312,7 @@ export function createAppInput(scope: ApplicationScope) {
 				devSession?.dispose();
 				void operatorExtensions?.dispose();
 				loopJobs?.dispose();
+				programStatus.dispose();
 				terminalColors.dispose();
 				detachYaziBridge?.();
 				yaziBridge?.dispose();

@@ -41,7 +41,7 @@ try {
 	for (const index of [1, 2]) {
 		for (const record of telemetryCall(sessionId, {
 			turnId: `turn-${index}`,
-			targetId: "fixture-target",
+			connectionId: "fixture-target",
 			at: base.timestamp,
 			usage: { input: 7, output: 5, cacheRead: 10, cacheWrite: 0, reasoning: 2 },
 			usd: 0.01,

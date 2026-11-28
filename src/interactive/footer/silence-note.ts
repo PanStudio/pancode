@@ -58,12 +58,12 @@ function routeFold(view: TelemetryView, role: "main" | "worker"): ReadonlyMap<st
  */
 export function routeFirstOutput(
 	view: TelemetryView | null | undefined,
-	targetId: string | null | undefined,
+	connectionId: string | null | undefined,
 	modelId: string | null | undefined,
 	role: "main" | "worker" = "main",
 ): RouteFirstOutput | null {
-	if (!view || view.seeding || !targetId || !modelId) return null;
-	return routeFold(view, role).get(`${targetId}\0${modelId}`) ?? null;
+	if (!view || view.seeding || !connectionId || !modelId) return null;
+	return routeFold(view, role).get(`${connectionId}\0${modelId}`) ?? null;
 }
 
 /** `10m`, not the counter form `10m00s`: a limit reads as a round figure, and an age never lands exactly on one for long. */

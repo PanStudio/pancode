@@ -55,7 +55,7 @@ it("fleet and orchestrator flags change only their named roles", () => {
 it("a fleet target flag selects only fleet, using that target's default model", () => {
 	const value = settings();
 	const before = structuredClone(value);
-	useConnectionInSettings(value, "blade-gateway", { workerTargetId: "worker-node" });
+	useConnectionInSettings(value, "blade-gateway", { workerConnectionId: "worker-node" });
 	deepStrictEqual(value.chat, before.chat);
 	deepStrictEqual(value.context, before.context);
 	deepStrictEqual(value.fleet.default, { ...before.fleet.default, connection: "worker-node", model: "worker/default" });
@@ -90,14 +90,14 @@ it("a fleet-scoped call refuses --model that neither fleet nor chat would use", 
 		() =>
 			useConnectionInSettings(value, "blade-gateway", {
 				model: "chat-wanted",
-				workerTargetId: "worker-node",
+				workerConnectionId: "worker-node",
 				workerModel: "fleet-model",
 			}),
 		ConnectionUseRefusal,
 	);
 	deepStrictEqual(value, before);
 	// --fleet-connection naming this same connection with no --fleet-model does use --model.
-	useConnectionInSettings(value, "worker-node", { model: "shared", workerTargetId: "worker-node" });
+	useConnectionInSettings(value, "worker-node", { model: "shared", workerConnectionId: "worker-node" });
 	deepStrictEqual(value.fleet.default, { ...before.fleet.default, connection: "worker-node", model: "shared" });
 	deepStrictEqual(value.chat, before.chat);
 });
@@ -121,6 +121,6 @@ it("missing targets leave all role settings unchanged", () => {
 	const value = settings();
 	const before = structuredClone(value);
 	strictEqual(useConnectionInSettings(value, "missing"), null);
-	strictEqual(useConnectionInSettings(value, "blade-gateway", { workerTargetId: "missing" }), null);
+	strictEqual(useConnectionInSettings(value, "blade-gateway", { workerConnectionId: "missing" }), null);
 	deepStrictEqual(value, before);
 });

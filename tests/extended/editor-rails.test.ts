@@ -151,7 +151,7 @@ test("dispatchWaitRuns counts active shadow scouts dispatched by the main turn (
 		requestOrigin,
 		runtimeKind: "http",
 		runtimeId: "native",
-		targetId: "copilot",
+		connectionId: "copilot",
 		wireModelId: "gpt-6-luna",
 		status,
 		elapsedMs: 2_500,

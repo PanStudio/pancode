@@ -99,18 +99,18 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	const listeners = new Set<(status: AgentStatus) => void>();
 	const unsubscribes: Array<() => void> = [];
 
-	const currentTarget = (): { targetId: string; modelId: string } => {
+	const currentTarget = (): { connectionId: string; modelId: string } => {
 		const settings = deps.getSettings?.();
 		return {
-			targetId: settings?.chat?.connection ?? "",
+			connectionId: settings?.chat?.connection ?? "",
 			modelId: settings?.chat?.model ?? "",
 		};
 	};
 
 	const isLocalRuntime = (): boolean => {
-		const targetId = currentTarget().targetId;
-		if (!targetId) return false;
-		const entry = deps.providers.list().find((candidate) => candidate.target.id === targetId);
+		const connectionId = currentTarget().connectionId;
+		if (!connectionId) return false;
+		const entry = deps.providers.list().find((candidate) => candidate.target.id === connectionId);
 		return entry?.runtime?.tier === "local-native";
 	};
 
@@ -183,7 +183,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			now: at,
 			localRuntime: isLocalRuntime(),
 			modelId: target.modelId,
-			targetId: target.targetId,
+			connectionId: target.connectionId,
 			runId: deps.chat.getSessionId(),
 			modelRequest: deps.chat.modelRequest?.() ?? null,
 		});

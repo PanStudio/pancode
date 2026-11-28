@@ -76,7 +76,7 @@ export interface TurnPreparationSnapshot {
 const IDLE_TURN_PREPARATION: TurnPreparationSnapshot = { phase: "idle", since: 0, stage: null };
 
 export interface HarnessRouteFacts {
-	readonly targetId: string | null;
+	readonly connectionId: string | null;
 	readonly modelId: string | null;
 	/** Effective model id, falling back to the target's default model. */
 	readonly effectiveModelId: string | null;
@@ -101,7 +101,7 @@ export interface HarnessThinkingFacts {
 }
 
 export interface HarnessRouteReadinessData {
-	readonly targetId: string;
+	readonly connectionId: string;
 	readonly available: boolean;
 	readonly reason: string;
 	readonly health: ConnectionHealthStatus;
@@ -300,9 +300,9 @@ export interface HarnessFactsProducers {
 	getActiveEggs?: () => readonly string[];
 	getActiveSkillSurface?: () => ReadonlyArray<string>;
 	getAutonomyStatus?: () => AutonomyStatus | null;
-	hasReasoningRoute?: (targetId: string | null | undefined, modelId: string | null | undefined) => boolean;
+	hasReasoningRoute?: (connectionId: string | null | undefined, modelId: string | null | undefined) => boolean;
 	hasDeliveredThinkingNote?: (
-		targetId: string | null | undefined,
+		connectionId: string | null | undefined,
 		modelId: string | null | undefined,
 		level: string,
 	) => boolean;
@@ -319,7 +319,7 @@ export interface HarnessFactsSource {
 	revision(branchFallback?: string | null): number;
 	tier(): OutputStyle;
 	/** Fast O(1) route ids without capability or runtime lookups. */
-	modelIdentity(): { readonly targetId: string | undefined; readonly modelId: string | undefined };
+	modelIdentity(): { readonly connectionId: string | undefined; readonly modelId: string | undefined };
 	autonomyMode(): string;
 	yoloConfinement(): string;
 	agentStatus(): AgentStatus;
@@ -353,13 +353,13 @@ export interface HarnessFactsSource {
 
 function routeTier(
 	providers: ProvidersContract,
-	targetId: string | null | undefined,
+	connectionId: string | null | undefined,
 	targetStatus: ConnectionStatus | null = null,
 ): RuntimeTier | undefined {
 	if (targetStatus?.runtime?.tier !== undefined) return targetStatus.runtime.tier;
-	if (!targetId || typeof providers.getConnection !== "function" || typeof providers.getRuntime !== "function")
+	if (!connectionId || typeof providers.getConnection !== "function" || typeof providers.getRuntime !== "function")
 		return undefined;
-	const target = providers.getConnection(targetId);
+	const target = providers.getConnection(connectionId);
 	return target ? providers.getRuntime(target.runtime)?.tier : undefined;
 }
 
@@ -484,7 +484,7 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 	return (
 		prev.tier === next.tier &&
 		sameRecord(prev.retrySettings, next.retrySettings) &&
-		prev.route.targetId === next.route.targetId &&
+		prev.route.connectionId === next.route.connectionId &&
 		prev.route.modelId === next.route.modelId &&
 		prev.route.effectiveModelId === next.route.effectiveModelId &&
 		prev.route.runtimeId === next.route.runtimeId &&
@@ -566,7 +566,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	let currentRevision = 0;
 	let cached: HarnessFactsSnapshot | null = null;
 	let cachedThinking: {
-		targetId: string | undefined;
+		connectionId: string | undefined;
 		modelId: string | undefined;
 		asked: string;
 		targetStatus: ConnectionStatus | null;
@@ -578,25 +578,25 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	} | null = null;
 
 	const currentTargetStatus = (settings: Readonly<PancodeSettings> | undefined): ConnectionStatus | null => {
-		const targetId = settings?.chat?.connection;
-		if (!targetId) return null;
-		return producers.providers.list().find((candidate) => candidate.target.id === targetId) ?? null;
+		const connectionId = settings?.chat?.connection;
+		if (!connectionId) return null;
+		return producers.providers.list().find((candidate) => candidate.target.id === connectionId) ?? null;
 	};
 
 	const computeThinking = (
 		settings: Readonly<PancodeSettings> | undefined,
 		targetStatus: ConnectionStatus | null,
 	): HarnessThinkingFacts => {
-		const targetId = settings?.chat?.connection ?? undefined;
+		const connectionId = settings?.chat?.connection ?? undefined;
 		const modelId = settings?.chat?.model ?? undefined;
 		const asked = settings?.chat?.thinkingLevel ?? "off";
-		const hasReasoning = producers.hasReasoningRoute?.(targetId, modelId) === true;
-		const delivered = producers.hasDeliveredThinkingNote?.(targetId, modelId, asked) === true;
+		const hasReasoning = producers.hasReasoningRoute?.(connectionId, modelId) === true;
+		const delivered = producers.hasDeliveredThinkingNote?.(connectionId, modelId, asked) === true;
 		const healthStatus = targetStatus?.health?.status;
 		const discoveredSource = targetStatus?.discoveredModelsSource;
 		if (
 			cachedThinking !== null &&
-			cachedThinking.targetId === targetId &&
+			cachedThinking.connectionId === connectionId &&
 			cachedThinking.modelId === modelId &&
 			cachedThinking.asked === asked &&
 			cachedThinking.targetStatus === targetStatus &&
@@ -607,7 +607,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		) {
 			return cachedThinking.value;
 		}
-		const runtime = resolveModelRuntimeCapabilitiesForProviders(producers.providers, targetId, modelId, asked);
+		const runtime = resolveModelRuntimeCapabilitiesForProviders(producers.providers, connectionId, modelId, asked);
 		const capability = runtime?.thinking ?? null;
 		const alwaysThinks = capability?.mechanism === "none" && hasReasoning;
 		const unprobed = !alwaysThinks && asked !== "off" && healthStatus === "unknown" && discoveredSource !== "runtime";
@@ -621,7 +621,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			noteDelivered: delivered,
 		};
 		cachedThinking = {
-			targetId,
+			connectionId,
 			modelId,
 			asked,
 			targetStatus,
@@ -636,10 +636,10 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 
 	const tier = (): OutputStyle => producers.getSettings?.().interface.outputDetail ?? presentationTier();
 
-	const modelIdentity = (): { readonly targetId: string | undefined; readonly modelId: string | undefined } => {
+	const modelIdentity = (): { readonly connectionId: string | undefined; readonly modelId: string | undefined } => {
 		const chat = producers.getSettings?.().chat;
 		const modelId = chat?.model ?? currentTargetStatus(producers.getSettings?.())?.target.defaultModel ?? undefined;
-		return { targetId: chat?.connection ?? undefined, modelId };
+		return { connectionId: chat?.connection ?? undefined, modelId };
 	};
 
 	const autonomyMode = (): string => producers.getSettings?.().safety.autonomy ?? "default";
@@ -691,15 +691,15 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	const route = (): HarnessRouteFacts => {
 		const settings = producers.getSettings?.();
 		const targetStatus = currentTargetStatus(settings);
-		const targetId = settings?.chat?.connection ?? null;
+		const connectionId = settings?.chat?.connection ?? null;
 		const modelId = settings?.chat?.model ?? null;
 		const effectiveModelId = modelId ?? targetStatus?.target.defaultModel ?? null;
 		return {
-			targetId,
+			connectionId,
 			modelId,
 			effectiveModelId,
 			runtimeId: targetStatus?.runtime?.id ?? null,
-			runtimeTier: routeTier(producers.providers, targetId, targetStatus),
+			runtimeTier: routeTier(producers.providers, connectionId, targetStatus),
 			wireModelId: effectiveModelId,
 			targetStatus,
 		};
@@ -788,10 +788,10 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		const target = currentTargetStatus(settings);
 		if (!target || target.health === undefined || typeof target.reason !== "string") return null;
 		const last = producers.getLastTurnSummary?.() ?? null;
-		const onRoute = last !== null && last.targetId === chat.connection && last.modelId === chat.model;
+		const onRoute = last !== null && last.connectionId === chat.connection && last.modelId === chat.model;
 		const missing = missingFromConnectionStatus(target);
 		return {
-			targetId: chat.connection,
+			connectionId: chat.connection,
 			available: target.available,
 			reason: target.reason,
 			health: target.health.status,

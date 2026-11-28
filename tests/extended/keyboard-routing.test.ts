@@ -438,7 +438,7 @@ it("Alt+O cycles the tier from the plan review card and the card redraws at the 
 						agentId: "scout",
 						scope: "readonly",
 						writes: [],
-						route: { targetId: "blade", wireModelId: "dynamo/qwopus", nodeId: "local" },
+						route: { connectionId: "blade", wireModelId: "dynamo/qwopus", nodeId: "local" },
 					},
 				],
 			},

@@ -54,7 +54,7 @@ export interface TurnRuntimeScope {
 	readonly middlewareToolChoice: TurnRuntimeDeps["middlewareToolChoice"];
 	disposed: boolean;
 	/** The last probe's word on the selected model when it was not serving, until the target answers a request on it. */
-	coldAtProbe: { targetId: string; modelId: string; state: "absent" | "loading" } | null;
+	coldAtProbe: { connectionId: string; modelId: string; state: "absent" | "loading" } | null;
 	// A target id/model names the selection, not its current URL, auth, pricing
 	// or cache policy. Keep the constructed descriptor identity across calls.
 	runtimeTargetSettings: string | null;
@@ -78,7 +78,7 @@ export interface TurnRuntimeScope {
 	readonly ensureRuntime: TurnRuntime["ensureRuntime"];
 	readonly readTarget: (route?: { target: string; model: string }) => ChatLoopConnection | null;
 	readonly modelOfferRefusal: (
-		targetId: string,
+		connectionId: string,
 		modelId: string,
 		signal: AbortSignal | undefined,
 	) => Promise<ModelRouteRefusal | null>;

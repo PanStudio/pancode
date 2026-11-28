@@ -18,6 +18,7 @@ import { createInteractiveDesktopNotifications } from "../footer/notifications.j
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { pressFilesKey } from "../interactive-dock-keys.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
+import { createProgramStatusReport } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
 import { createStaleBuildNotice } from "../stale-build.js";
@@ -235,6 +236,11 @@ export function createAppPresentation(scope: ApplicationScope) {
 		tui.requestRender();
 	};
 	const agentProgress = createAgentProgress(terminal);
+	const programStatus = createProgramStatusReport({
+		bus: deps.bus,
+		terminal,
+		sessionName: () => deps.session?.current()?.name,
+	});
 	const terminalColors = followTerminalColors(tui);
 	// Only the interactive surface asks a diffusion provider for whole-response
 	// frames; it is the one consumer that can show noise settling into text.
@@ -294,6 +300,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		yaziBridge,
 		detachYaziBridge,
 		agentProgress,
+		programStatus,
 		terminalColors,
 		staleBuildNotice,
 		desktopNotifications,

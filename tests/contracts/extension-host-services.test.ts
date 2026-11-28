@@ -620,7 +620,7 @@ test("the noninteractive host completes and puts the same as the attended one", 
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
 		sessionId: () => "headless-session",
-		targetId: () => "fixture",
+		connectionId: () => "fixture",
 		notify: (line) => notices.push(line),
 		services: { providers },
 	});

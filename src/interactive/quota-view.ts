@@ -288,11 +288,11 @@ const SUBSCRIPTION_RUNTIME_PROVIDER: Readonly<Record<string, string>> = {
  */
 export function linkedQuotaAccounts(
 	providers: QuotaProviders,
-	scope: { runtimeIds?: readonly string[]; targetIds?: readonly string[]; node?: string | undefined },
+	scope: { runtimeIds?: readonly string[]; connectionIds?: readonly string[]; node?: string | undefined },
 ): QuotaProviders {
 	if (scope.node && scope.node !== "local") return [];
 	const owners = new Set((scope.runtimeIds ?? []).flatMap((id) => SUBSCRIPTION_RUNTIME_PROVIDER[id] ?? []));
-	const targets = new Set(scope.targetIds ?? []);
+	const targets = new Set(scope.connectionIds ?? []);
 	return providers.filter(
 		(account) =>
 			owners.has(account.provider) ||
@@ -408,7 +408,7 @@ function recordedStatus(run: RunTelemetryV1): DispatchStatusPresentation {
 function recordedRoute({ run, enqueued }: RecordedWorkerRun): string {
 	const route = run.settled?.route ?? enqueued;
 	if (!route) return "Route not recorded";
-	const connectionId = "connectionId" in route ? route.connectionId : route.targetId;
+	const connectionId = route.connectionId;
 	const node = run.settled ? run.settled.node?.id : enqueued?.node;
 	return `${connectionId} / ${route.wireModelId}${node && node !== "local" ? ` ${GLYPH.sep} ${node}` : ""}`;
 }

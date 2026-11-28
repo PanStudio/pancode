@@ -188,7 +188,7 @@ export function renderPhaseSegment(
 		}
 		if (readiness?.health === "down") {
 			return truncateToWidth(
-				`${theme.fg("error", GLYPH.error)} ${theme.fg("error", `cannot reach ${clean(readiness.targetId)}`)}`,
+				`${theme.fg("error", GLYPH.error)} ${theme.fg("error", `cannot reach ${clean(readiness.connectionId)}`)}`,
 				Math.max(1, room),
 				GLYPH.ellipsis,
 				false,
@@ -388,7 +388,7 @@ function renderModelSegment(
 	maxModelCells: number,
 ): string {
 	const model = state.session.modelId ? clean(state.session.modelId) : null;
-	const target = state.session.targetId ? clean(state.session.targetId) : null;
+	const target = state.session.connectionId ? clean(state.session.connectionId) : null;
 	const rawId = model ?? clean(state.session.target ?? "not configured");
 	const fittedModel = elideModelId(rawId, maxModelCells);
 	const paintedModel = theme.style("activeModelIdentity", fittedModel, { bold: true });
@@ -893,7 +893,7 @@ export function footerRateSpeed(state: FooterDashboardRenderState): string | nul
 	const settled =
 		newest !== null &&
 		state.context.budget?.historical !== true &&
-		newest.targetId === (state.session.targetId ?? newest.targetId) &&
+		newest.connectionId === (state.session.connectionId ?? newest.connectionId) &&
 		newest.modelId === (state.session.modelId ?? newest.modelId)
 			? newest
 			: null;

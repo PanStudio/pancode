@@ -134,7 +134,7 @@ function reportLaneFallback(conversation: string, lane: number, error: unknown, 
 	emitLaneFallbackNotice({
 		kind: "cache-lane-fallback",
 		level: "info",
-		targetId: model.provider,
+		connectionId: model.provider,
 		runtimeId: model.provider,
 		model: model.id,
 		message: `Prompt cache routing for this conversation uses an in-process cache lane: ${why}. A concurrent session on this install may share its cache routing id and read less of its own cache.`,

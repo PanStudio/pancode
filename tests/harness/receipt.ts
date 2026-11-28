@@ -98,7 +98,7 @@ export function fixtureReceiptDraft(envelope: RunEnvelope): RunResultDraft {
 		agentId: envelope.agentId,
 		executionRole: "builder",
 		task: envelope.task,
-		targetId: envelope.connectionId,
+		connectionId: envelope.connectionId,
 		wireModelId: envelope.wireModelId,
 		runtimeId: envelope.runtimeId,
 		runtimeKind: envelope.runtimeKind,

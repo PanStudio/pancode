@@ -770,7 +770,7 @@ describe("production compaction controls", () => {
 		const state = createTurnState("off");
 		state.activeUserTurnId = saved.entries[0]?.turnId ?? null;
 		const runtime = {
-			targetId: "chat-target",
+			connectionId: "chat-target",
 			runtimeId: "fixture",
 			wireModelId: "chat",
 			runtimeResolution: {
@@ -955,7 +955,7 @@ describe("production compaction controls", () => {
 		const state = createTurnState("off");
 		state.activeUserTurnId = saved.entries[0]?.turnId ?? null;
 		const runtime = {
-			targetId: "chat-target",
+			connectionId: "chat-target",
 			runtimeId: "fixture",
 			wireModelId: "chat",
 			runtimeResolution: {
@@ -1053,7 +1053,7 @@ describe("production compaction controls", () => {
 	) {
 		const state = createTurnState("off");
 		const runtime = {
-			targetId: "chat-target",
+			connectionId: "chat-target",
 			runtimeId: "fixture",
 			wireModelId: "chat",
 			runtimeResolution: {
@@ -1201,7 +1201,7 @@ describe("production compaction controls", () => {
 		// run as overflow recovery at that trigger, through the same request-budget cut.
 		f.settings.context.compaction.threshold = 13_786 / 40_000;
 		const runtime = {
-			targetId: "chat-target",
+			connectionId: "chat-target",
 			runtimeId: "fixture",
 			wireModelId: "chat",
 			runtimeResolution: {
@@ -1370,7 +1370,7 @@ describe("production compaction controls", () => {
 		};
 		// The bt-18 route: a reasoning chat route with no output cap configured, an 8K static prefix, a 40K window.
 		const runtime = {
-			targetId: "chat-target",
+			connectionId: "chat-target",
 			runtimeId: "fixture",
 			wireModelId: "chat",
 			runtimeResolution: {
@@ -2741,7 +2741,7 @@ describe("production compaction controls", () => {
 				emitNotice: (text) => notices.push(text),
 			});
 			const runtime = {
-				targetId: "chat-target",
+				connectionId: "chat-target",
 				runtimeId: "fixture",
 				wireModelId: "chat",
 				runtimeResolution: {

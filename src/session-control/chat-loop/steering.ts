@@ -103,7 +103,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 	type TriageModel = Omit<SideCallAuth, "apiKey"> & {
 		model: EngineModel;
 		target: AgentRuntime["runtimeResolution"]["target"];
-		targetId: string;
+		connectionId: string;
 		runtimeId: string;
 		wireModelId: string;
 		pricedBy: AgentRuntime["runtimeResolution"]["pricedBy"];
@@ -120,12 +120,12 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 	 */
 	const triageThinkingLevel = (
 		level: ThinkingLevel,
-		targetId: string,
+		connectionId: string,
 		wireModelId: string,
 		model: EngineModel,
 	): ThinkingLevel => {
 		const resolved = resolveRuntimeConnection(deps.providers, {
-			targetId,
+			connectionId,
 			wireModelId,
 			requestedThinkingLevel: level,
 			requireTools: false,
@@ -154,7 +154,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			return {
 				model: runtime.agent.state.model,
 				target: resolution.target,
-				targetId: runtime.targetId,
+				connectionId: runtime.connectionId,
 				runtimeId: resolution.runtime.id,
 				wireModelId: runtime.wireModelId,
 				...pricingBasisFields(resolution),
@@ -163,14 +163,14 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 				...sideAuth,
 				thinkingLevel: triageThinkingLevel(
 					triage.thinkingLevel,
-					runtime.targetId,
+					runtime.connectionId,
 					runtime.wireModelId,
 					runtime.agent.state.model,
 				),
 			};
 		}
 		const resolved = resolveRuntimeConnection(deps.providers, {
-			targetId: triage.connection,
+			connectionId: triage.connection,
 			wireModelId: triage.model,
 			requestedThinkingLevel: "off",
 			requireTools: false,
@@ -191,14 +191,14 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		return {
 			model,
 			target: route.target,
-			targetId: route.targetId,
+			connectionId: route.connectionId,
 			runtimeId: route.runtimeId,
 			wireModelId: route.wireModelId,
 			...pricingBasisFields(route),
 			rates: resolveEffectivePricing(route.target, route.runtime, route.wireModelId).rates,
 			apiKey: sideAuth.apiKey,
 			...sideAuth,
-			thinkingLevel: triageThinkingLevel(triage.thinkingLevel, route.targetId, route.wireModelId, model),
+			thinkingLevel: triageThinkingLevel(triage.thinkingLevel, route.connectionId, route.wireModelId, model),
 		};
 	};
 
@@ -240,7 +240,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			const resolved = await resolveTriageModel(controller.signal);
 			if (resolved === null) return;
 			const destination = {
-				targetId: resolved.targetId,
+				connectionId: resolved.connectionId,
 				runtimeId: resolved.runtimeId,
 				wireModelId: resolved.wireModelId,
 			};

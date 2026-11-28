@@ -304,7 +304,7 @@ export interface SafetyJudgeSeat {
 
 /** One tool-free completion, as System One's one-shot port asks it. */
 export type SafetyJudgeCompletion = (request: {
-	targetId: string;
+	connectionId: string;
 	model: string | null;
 	system: string;
 	user: string;
@@ -335,7 +335,7 @@ export interface SafetyJudgeNote {
  * the signal aborts the moment the verdict lands, so the reading adds no wait.
  */
 export type SafetyJudgeScreen = (request: {
-	targetId: string;
+	connectionId: string;
 	model: string | null;
 	toolCallId?: string;
 	signal: AbortSignal;
@@ -465,8 +465,8 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 				record({ ...base, ...prompted, verdict: "none", latencyMs, noVerdict: cause });
 				return { kind: "park", cause, gateReason: noVerdictReason(cause, detail), build, latencyMs };
 			};
-			const targetId = config.target;
-			if (targetId === null) return noVerdict("no-route", "no judge connection and no chat route");
+			const connectionId = config.target;
+			if (connectionId === null) return noVerdict("no-route", "no judge connection and no chat route");
 			const consult = async (): Promise<SafetyJudgeOutcome> => {
 				const call: ClassifierCall = {
 					tool: subject.tool,
@@ -534,7 +534,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					try {
 						void deps
 							.screen({
-								targetId,
+								connectionId,
 								model: config.model,
 								...(subject.toolCallId !== undefined ? { toolCallId: subject.toolCallId } : {}),
 								signal: screening.signal,
@@ -560,7 +560,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					aborted.catch(() => undefined);
 					const answer = await Promise.race([
 						deps.complete({
-							targetId,
+							connectionId,
 							model: config.model,
 							system,
 							user,

@@ -129,7 +129,7 @@ function recordCandidateBoardSettlement(
 			agent: run.receipt.agentId,
 			role: "candidate",
 			node: run.receipt.node?.id ?? "local",
-			connection: run.receipt.targetId ?? "default",
+			connection: run.receipt.connectionId ?? "default",
 			model: run.receipt.wireModelId ?? "default",
 		});
 		board.endCandidate(worktree.index, attempt, {

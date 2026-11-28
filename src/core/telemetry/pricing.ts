@@ -265,8 +265,8 @@ export function noCallRunUsageFacts(): RunUsageFacts {
 /** What a capped route's calls that report no usage are charged by: their request-size estimate at its rates. */
 const UNREPORTED_USAGE_SPEND = "reported no token usage; its spend is estimated from request size";
 
-export function unreportedUsageNotice(targetId: string): string {
-	return `${targetId} ${UNREPORTED_USAGE_SPEND}`;
+export function unreportedUsageNotice(connectionId: string): string {
+	return `${connectionId} ${UNREPORTED_USAGE_SPEND}`;
 }
 
 /** Whether a notice is the one `unreportedUsageNotice` wrote. */

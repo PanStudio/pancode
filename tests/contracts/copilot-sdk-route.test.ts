@@ -1202,7 +1202,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 	};
 	const resolve = (providers: ProvidersContract, use: "orchestrator" | "dispatch") => {
 		const resolved = resolveRuntimeConnection(providers, {
-			targetId: target.id,
+			connectionId: target.id,
 			wireModelId: "worker-levels",
 			requestedThinkingLevel: "medium",
 			use,
@@ -1745,7 +1745,7 @@ test("a side call leaves one spare session, and the next side call of its config
 			signal,
 			runtimeId: "copilot-sdk",
 			beforeRequest: async () => {
-				account = await admit({ targetId: "copilot", model: "fake-model", signal });
+				account = await admit({ connectionId: "copilot", model: "fake-model", signal });
 				return account.withContext ? { withContext: account.withContext } : undefined;
 			},
 			onUsage: (usage, observation) => account?.(usage, observation),

@@ -74,7 +74,7 @@ describe("live budget producer", () => {
 			activeLeafTurnId: "leaf-1",
 			activeUserTurnId: "u1",
 			capturedSnapshotId: "snap-1",
-			targetId: "dynamo",
+			connectionId: "dynamo",
 			runtimeId: "openai-compat",
 			modelId: "qwen",
 			modelApi: "openai-completions",
@@ -303,7 +303,7 @@ describe("live budget adapter", () => {
 		settings.context.workingSet.target = 0.6;
 		settings.chat.maxOutputTokens = MODEL_MAX_TOKENS;
 		const runtime = {
-			targetId: "dynamo",
+			connectionId: "dynamo",
 			runtimeId: "openai-compat",
 			wireModelId: "qwen",
 			runtimeResolution: {
@@ -598,7 +598,7 @@ describe("live budget adapter", () => {
 		for (const change of ["target", "projection"] as const) {
 			const f = reconciledFixture();
 			strictEqual(f.context.refreshLiveBudget().inputSource, "anchored-plus-estimated-tail");
-			if (change === "target") f.runtime.targetId = "mini";
+			if (change === "target") f.runtime.connectionId = "mini";
 			if (change === "projection") f.runtime.agent.state.messages = [assistant("replayed")];
 			const view = f.context.refreshLiveBudget();
 			strictEqual(view.anchoredInputTokens, null, `${change} must invalidate the anchor`);

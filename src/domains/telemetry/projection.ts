@@ -327,7 +327,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		delete summary.trust;
 		delete summary.resultContract;
 		if (typeof id.agentId === "string" && id.agentId.length > 0) summary.agentId = id.agentId;
-		if (typeof id.targetId === "string" && id.targetId.length > 0) summary.targetId = id.targetId;
+		if (typeof id.connectionId === "string" && id.connectionId.length > 0) summary.connectionId = id.connectionId;
 		if (typeof id.wireModelId === "string" && id.wireModelId.length > 0) summary.modelId = id.wireModelId;
 		if (typeof id.runtimeId === "string" && id.runtimeId.length > 0) summary.runtimeId = id.runtimeId;
 		summary.runtimeKind = parseRuntimeKind(id.runtimeKind ?? summary.runtimeKind);

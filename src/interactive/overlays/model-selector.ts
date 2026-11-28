@@ -221,7 +221,7 @@ function renderModelOverlayLines(input: {
 }
 
 interface ModelRefreshActions {
-	selected?: (targetId: string) => Promise<ModelItemsResult>;
+	selected?: (connectionId: string) => Promise<ModelItemsResult>;
 	all?: () => Promise<ModelItemsResult>;
 	requestRender?: () => void;
 }
@@ -548,8 +548,8 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		deps.onToggleFavorite ? (ref, favorite) => deps.onToggleFavorite?.(ref, favorite) : undefined,
 		() => deps.onClose(),
 		{
-			selected: async (targetId) => {
-				await deps.providers.probeConnection(targetId);
+			selected: async (connectionId) => {
+				await deps.providers.probeConnection(connectionId);
 				return build({ reloadCatalog: true });
 			},
 			all: async () => {

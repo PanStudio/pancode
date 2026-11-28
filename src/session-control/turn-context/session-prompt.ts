@@ -117,7 +117,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 				(agentRuntime.agent.state.model?.compat as { supportsMidConvoSystemMessages?: boolean } | undefined)
 					?.supportsMidConvoSystemMessages === true);
 		const routeKey = sha256Json([
-			agentRuntime.targetId,
+			agentRuntime.connectionId,
 			agentRuntime.runtimeId,
 			agentRuntime.wireModelId,
 			attachedToolSchemasFromState(agentRuntime.agent.state.tools),
@@ -206,7 +206,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		// Only the bound session ceiling shapes compiled guidance; prompt and
 		// template scope arrives in the current turn reminder (#423).
 		const standingConstraints = deps.standingTurnConstraints?.();
-		const routeIdentity = JSON.stringify([agentRuntime.targetId, agentRuntime.runtimeId, agentRuntime.wireModelId]);
+		const routeIdentity = JSON.stringify([agentRuntime.connectionId, agentRuntime.runtimeId, agentRuntime.wireModelId]);
 		if (
 			shared.frozenRouteIdentity !== routeIdentity ||
 			(shared.frozenMemorySessionId !== "" && shared.frozenMemorySessionId !== sessionId)
@@ -223,7 +223,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			...(deps.getReadySkillCount ? { readySkillCount: deps.getReadySkillCount() } : {}),
 			demo: deps.interactiveGuidance === true && settings.interface.demo,
 			...(deps.interactiveGuidance === true ? { terminal: true } : {}),
-			provider: agentRuntime.targetId,
+			provider: agentRuntime.connectionId,
 			// Only the Copilot runtime is carried, so every other session keeps its prompt key.
 			...(agentRuntime.runtimeId === "copilot-sdk" ? { runtime: agentRuntime.runtimeId } : {}),
 			model: agentRuntime.wireModelId,
@@ -271,7 +271,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 					turnId: shared.memoryTurn?.id ?? null,
 					sessionAuthority: shared.memoryTurn?.sessionAuthority ?? JSON.stringify([shared.memoryAuthorityEpoch, sessionId]),
 					cwd,
-					targetId: agentRuntime.targetId,
+					connectionId: agentRuntime.connectionId,
 					runtimeId: agentRuntime.runtimeId,
 					modelId: agentRuntime.wireModelId,
 					taskText: shared.memoryTurn?.taskText ?? "",
@@ -317,7 +317,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		const promptInputEpoch = prompts.inputEpoch();
 		const promptKey = (inputs: SessionPromptInputs): string =>
 			mainPromptCacheIdentity({
-				targetId: agentRuntime.targetId,
+				connectionId: agentRuntime.connectionId,
 				runtimeId: agentRuntime.runtimeId,
 				wireModelId: agentRuntime.wireModelId,
 				autonomy: compiledAutonomy,

@@ -193,7 +193,7 @@ export interface SideQuestionResult {
 
 /** Where an out-of-turn round was sent, and who the provider says answered it. */
 export interface OutOfTurnRoute {
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	reportedModel?: string;
 }
@@ -201,9 +201,9 @@ export interface OutOfTurnRoute {
 /** `target/model`, plus the provider's own claim when it names a different model than was asked for. */
 export function outOfTurnRouteLabel(route: OutOfTurnRoute): string {
 	// A gateway's model id often already starts with the target, and naming it twice says nothing more.
-	const asked = route.wireModelId.startsWith(`${route.targetId}/`)
+	const asked = route.wireModelId.startsWith(`${route.connectionId}/`)
 		? route.wireModelId
-		: `${route.targetId}/${route.wireModelId}`;
+		: `${route.connectionId}/${route.wireModelId}`;
 	return route.reportedModel !== undefined && route.reportedModel !== route.wireModelId
 		? `${asked} (provider reports ${route.reportedModel})`
 		: asked;

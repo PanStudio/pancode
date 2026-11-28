@@ -51,7 +51,7 @@ test("share hands the most recent finished operator run to the model, from the r
 		attempt: 0,
 		requestOrigin: "user",
 		agentId: "verifier",
-		targetId: "mini",
+		connectionId: "mini",
 		wireModelId: "gemma",
 		runtimeId: "openai",
 		runtimeKind: "http",

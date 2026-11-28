@@ -88,7 +88,7 @@ export interface BootAutonomyCells {
 
 /** What buildBootAutonomy reads from the names bootOrchestrator built before it. */
 export interface BootAutonomyInput {
-	admitModelFlow: (destination: { targetId: string; runtimeId: string; wireModelId: string }) => string | null;
+	admitModelFlow: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	bus: TelemetryHub;
 	capabilityGate: CapabilityGate;
 	config: ConfigContract | undefined;

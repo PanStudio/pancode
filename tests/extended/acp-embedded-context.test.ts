@@ -157,7 +157,7 @@ function recordedUserEntries(submits: ReadonlyArray<{ text: string; display?: { 
 	});
 	persistence.appendThinkingLevelChangeEntry = () => {};
 	const runtime = {
-		targetId: "t",
+		connectionId: "t",
 		wireModelId: "m",
 		agent: {},
 		runtimeResolution: { requestedThinkingLevel: "off", modelRuntime: { thinking: {} }, effectiveThinkingLevel: "off" },

@@ -98,7 +98,7 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 				label: planned.label,
 				state: result === undefined ? "pending" : result.succeeded ? "passed" : "failed",
 				...(detail !== undefined ? { detail } : {}),
-				...(run !== null ? { route: { targetId: run.connectionId, model: run.wireModelId } } : {}),
+				...(run !== null ? { route: { connectionId: run.connectionId, model: run.wireModelId } } : {}),
 			},
 		];
 	});
