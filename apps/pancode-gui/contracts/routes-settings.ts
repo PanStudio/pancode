@@ -9,7 +9,7 @@ import { routes as runtimeRoutes } from "./runtime-routes.js";
 import { ConfigGraph, SettingsReport } from "./settings.js";
 import { SettingsControls, SettingWrite, SettingWritten } from "./settings-controls.js";
 
-const targetParams = Type.Object({ connectionId: Id }, { additionalProperties: false });
+const connectionParams = Type.Object({ connectionId: Id }, { additionalProperties: false });
 /** Settings are the user layer alone until a workspace is named; then that project's layers apply too. */
 const settingsScope = Type.Object({ workspace: Type.Optional(Id) }, { additionalProperties: false });
 /** Targets, routing, settings and the config graph. */
@@ -70,28 +70,28 @@ export const settingsRoutes = {
 	}),
 	userTargetsProbe: defineRoute({
 		...post,
-		params: targetParams,
+		params: connectionParams,
 		response: Accepted,
 		summary: "Probe a user-level connection with no workspace open",
 		...runtimeRoutes.userTargetsProbe,
 	}),
 	userTargetsUse: defineRoute({
 		...post,
-		params: targetParams,
+		params: connectionParams,
 		response: Accepted,
 		summary: "Use a connection for chat and fleet with no workspace open",
 		...runtimeRoutes.userTargetsUse,
 	}),
 	userTargetsRemove: defineRoute({
 		...post,
-		params: targetParams,
+		params: connectionParams,
 		response: Accepted,
 		summary: "Remove a user-level connection with no workspace open",
 		...runtimeRoutes.userTargetsRemove,
 	}),
 	userTargetsSignOut: defineRoute({
 		...post,
-		params: targetParams,
+		params: connectionParams,
 		response: Accepted,
 		summary: "Remove the stored credential for a connection with no workspace open",
 		...runtimeRoutes.userTargetsSignOut,

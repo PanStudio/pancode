@@ -22,12 +22,12 @@ const MODEL_COL_GUTTER = 1;
 const CONTEXT_COL_WIDTH = 7;
 const CAPS_COL_WIDTH = 5;
 const STATE_COL_WIDTH = 8;
-const TARGET_COL_WIDTH_NARROW = 8;
-const TARGET_COL_WIDTH_WIDE = 12;
+const CONNECTION_COL_WIDTH_NARROW = 8;
+const CONNECTION_COL_WIDTH_WIDE = 12;
 const RUNTIME_COL_WIDTH_NARROW = 10;
 const RUNTIME_COL_WIDTH_MEDIUM = 14;
 const RUNTIME_COL_WIDTH_WIDE = 18;
-const TARGET_COL_WIDTH_MAX = 24;
+const CONNECTION_COL_WIDTH_MAX = 24;
 const RUNTIME_COL_WIDTH_MAX = 28;
 const SELECTED_PREFIX_WIDTH = 4;
 
@@ -56,7 +56,7 @@ function modelLayout(
 	const fixed = columnLayout(
 		width,
 		hasState,
-		width >= 92 ? TARGET_COL_WIDTH_WIDE : TARGET_COL_WIDTH_NARROW,
+		width >= 92 ? CONNECTION_COL_WIDTH_WIDE : CONNECTION_COL_WIDTH_NARROW,
 		width >= 96 ? RUNTIME_COL_WIDTH_WIDE : width >= 78 ? RUNTIME_COL_WIDTH_MEDIUM : RUNTIME_COL_WIDTH_NARROW,
 	);
 	if (content === undefined) return fixed;
@@ -66,7 +66,7 @@ function modelLayout(
 	const fitted = columnLayout(
 		width,
 		hasState,
-		Math.min(content.target, TARGET_COL_WIDTH_MAX),
+		Math.min(content.target, CONNECTION_COL_WIDTH_MAX),
 		Math.min(content.runtime, RUNTIME_COL_WIDTH_MAX),
 	);
 	const idsWhole = fitted.modelWidth - MODEL_COL_GUTTER >= Math.max(MODEL_MIN_WIDTH, content.model);
