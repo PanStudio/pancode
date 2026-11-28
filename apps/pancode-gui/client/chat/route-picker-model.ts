@@ -6,7 +6,7 @@ import type {
 	AcpSafeSettingsPatch as SafeSettingsPatch,
 } from "../../contracts/wire.js";
 import { formatTime } from "../api/clock.js";
-import { ACP_TARGET_MODEL_LIMIT, catalogMayBeCut, type ModelOption } from "../pages/model-picker-model.js";
+import { ACP_CONNECTION_MODEL_LIMIT, catalogMayBeCut, type ModelOption } from "../pages/model-picker-model.js";
 
 export type RouteScope = "conversation" | "every-project";
 export type RouteDraft = { target: string; model: string; thinking: string };
@@ -174,7 +174,7 @@ export function catalogNote(input: {
 	if (input.asking) return `Asking ${target} for its models…`;
 	const cut =
 		models !== null && catalogMayBeCut(models)
-			? ` PanCode lists at most ${ACP_TARGET_MODEL_LIMIT} models per connection.`
+			? ` PanCode lists at most ${ACP_CONNECTION_MODEL_LIMIT} models per connection.`
 			: "";
 	const count = models === null ? "" : ` ${models.length} ${models.length === 1 ? "model" : "models"}.`;
 	if (answer?.healthy)

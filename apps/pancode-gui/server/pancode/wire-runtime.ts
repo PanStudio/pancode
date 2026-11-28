@@ -5,9 +5,9 @@ export { ACP_MAX_JOBS } from "../../../../src/acp/runtime.js";
 
 // The modules that own these numbers also build TypeBox schemas at load, which no browser chunk should carry.
 // They are restated here; tests/contracts.test.ts holds each equal to its source.
-export const ACP_TARGET_MODEL_LIMIT = 64;
+export const ACP_CONNECTION_MODEL_LIMIT = 64;
 
-export const MODEL_TARGET_PATHS: Readonly<Record<string, string>> = {
+export const MODEL_CONNECTION_PATHS: Readonly<Record<string, string>> = {
 	"chat.model": "chat.connection",
 	"fleet.default.model": "fleet.default.connection",
 	"context.memory.model": "context.memory.connection",

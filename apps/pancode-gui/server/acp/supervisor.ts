@@ -100,6 +100,8 @@ import {
 	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 	ACP_COMMANDS_INVOKE_METHOD,
 	ACP_COMMANDS_LIST_METHOD,
+	ACP_CONNECTIONS_LIST_METHOD,
+	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_CONTEXT_LEDGER_METHOD,
 	ACP_DECISION_SUPERSEDE_METHOD,
 	ACP_DISPATCH_STEER_METHOD,
@@ -131,16 +133,14 @@ import {
 	ACP_SESSION_TREE_METHOD,
 	ACP_SETTINGS_GET_SAFE_METHOD,
 	ACP_SETTINGS_PATCH_SAFE_METHOD,
-	ACP_TARGETS_LIST_METHOD,
-	ACP_TARGETS_PROBE_METHOD,
 	ACP_TELEMETRY_UPDATE_NOTIFICATION,
 	ACP_TRUNCATED_META_KEY,
 	ACP_TURN_META_KEY,
 	ACP_USAGE_META_KEY,
+	AcpConnectionList,
 	type AcpJob,
 	AcpJobList,
 	AcpReadoutsNotification,
-	AcpTargetList,
 	type AcpAutonomyLevelSchema as AutonomyLevel,
 	AcpSafeSettings as SafeSettings,
 } from "../../contracts/wire.js";
@@ -1313,8 +1313,8 @@ export class Supervisor {
 		const client = this.active(id).client;
 		if (!client.capabilities.targets?.list)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection inventory.");
-		const raw = Value.Clean(AcpTargetList, await client.request(ACP_TARGETS_LIST_METHOD, {}));
-		if (!Value.Check(AcpTargetList, raw))
+		const raw = Value.Clean(AcpConnectionList, await client.request(ACP_CONNECTIONS_LIST_METHOD, {}));
+		if (!Value.Check(AcpConnectionList, raw))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
 		const projected = Value.Clean(SessionConnections, {
 			targets: raw.connections,
@@ -1327,7 +1327,7 @@ export class Supervisor {
 	probe(id: string, targetId: string) {
 		if (!this.active(id).client.capabilities.targets?.probe)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
-		return this.projected(id, ACP_TARGETS_PROBE_METHOD, { connectionId: targetId }, ConnectionProbe);
+		return this.projected(id, ACP_CONNECTIONS_PROBE_METHOD, { connectionId: targetId }, ConnectionProbe);
 	}
 	async autonomy(id: string, level?: Static<typeof AutonomyLevel>) {
 		const autonomy = await this.active(id).client.autonomy(id, level);

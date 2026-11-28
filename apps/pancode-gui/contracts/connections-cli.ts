@@ -3,7 +3,7 @@
 import { type Static, Type } from "typebox";
 import { Id } from "./common.js";
 import { SettingsOrigin, SettingsReport } from "./settings.js";
-import { AcpTargetProbe as ConnectionProbe } from "./wire.js";
+import { AcpConnectionProbe as ConnectionProbe } from "./wire.js";
 
 const closed = { additionalProperties: false };
 const text = Type.String({ maxLength: 256 });
