@@ -635,7 +635,7 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		"node",
 		"nodeKind",
 		"nodeHost",
-		"target",
+		"connection",
 		"role",
 		"council",
 		"position",
@@ -667,7 +667,7 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		"model",
 		"node",
 		"nodeKind",
-		"target",
+		"connection",
 		"routingIntent",
 		"failover",
 		"routeApproval",
@@ -816,7 +816,7 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 	} else if (value.allowedCandidates !== undefined) {
 		return false;
 	}
-	return [value.agent, value.task, value.model, value.node, value.target].every(
+	return [value.agent, value.task, value.model, value.node, value.connection].every(
 		(candidate) => typeof candidate === "string" && candidate.trim().length > 0,
 	);
 }
