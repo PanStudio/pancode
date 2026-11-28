@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { canonicalizePath } from "../../../core/path-canonical.js";
+import { ToolNames } from "../../../core/tool-names.js";
+import type { Classification, ClassifierCall } from "../action-classifier.js";
+import { cleansIgnoredFiles, SNAPSHOT_RECOVERABLE_GIT_PATTERNS } from "../containment.js";
+import { CONFIRMED_POSTURE } from "../contract.js";
+import type { DamageControlMatch } from "../damage-control.js";
+import type { evaluateBashPolicy } from "../policy-bash-net.js";
+import { hidesShellContent } from "../policy-bash-paths.js";
+import type { ResortedDamageControl } from "../policy-damage-resort.js";
+import {
+	containedShellCall,
+	DEFAULT_RESORTED_REASON,
+	effectiveClassification,
+	isHardMatch,
+	matchingSourcedRules,
+	OPERATOR_ONLY_ASKS,
+	snapshotRecoverableRule,
+} from "../policy-damage-resort.js";
+import type { DeferredAsk, SafetyPolicyDecision } from "../policy-engine.js";
+import { gateDecision } from "./decisions.js";
+import type { DefaultResort, PolicyEngineScope } from "./scope.js";
+
+/** Rule id of an unrecognized bash command admitted inside a write-confined worker sandbox (row 371, M-49). */
+export const WORKER_SANDBOX_CONTAINED_RULE_ID = "worker-sandbox-contained";
+
+export function createEngineResort(scope: PolicyEngineScope) {
+	const { cwd, workerSandboxContained, sourcedRules } = scope;
+	/**
+	 * What the operator's default makes of the damage-control rules a call
+	 * matched (Phase 2c). A hit the workspace snapshot taken right before the
+	 * call can undo yields; every other former hard block is deferred as an ask
+	 * for the safety judge; an authored ask rule no snapshot undoes keeps its
+	 * ask rail.
+	 */
+	const resortDamageControl = (
+		scans: ReadonlyArray<string>,
+		raw: Classification,
+		command: string | null,
+		resort: DefaultResort,
+	): ResortedDamageControl => {
+		const hits = scans.length > 0 ? matchingSourcedRules(scans, sourcedRules) : [];
+		const undoes = (entry: { match: DamageControlMatch; pattern: RegExp }): boolean =>
+			resort.snapshots &&
+			snapshotRecoverableRule(entry.match.ruleId, entry.pattern, scans, command, resort.scratchRoots, cwd);
+		const yielded = hits.filter(undoes);
+		const hard = hits.filter((entry) => isHardMatch(entry.match) && !undoes(entry));
+		const soft = hits.filter((entry) => !isHardMatch(entry.match) && !undoes(entry));
+		const patternDestructive = raw.actionClass === "git_destructive";
+		const patternUndone =
+			patternDestructive &&
+			resort.snapshots &&
+			raw.reasons.every((reason) => SNAPSHOT_RECOVERABLE_GIT_PATTERNS.has(reason)) &&
+			!cleansIgnoredFiles(command ?? "");
+		const first = hard[0];
+		let ask: DeferredAsk | null = null;
+		if (first !== undefined) {
+			ask = {
+				ruleId: first.match.ruleId,
+				reasonCode: `damage-control:${first.match.ruleId}`,
+				reasons: [...raw.reasons, ...hard.map((entry) => entry.match.reason), DEFAULT_RESORTED_REASON],
+				match: first.match,
+				policySource: first.source,
+			};
+		} else if (patternDestructive && !patternUndone && soft.length === 0) {
+			ask = {
+				reasonCode: "classification:git_destructive",
+				reasons: [...raw.reasons, DEFAULT_RESORTED_REASON],
+				policySource: "damage-control:base",
+			};
+		}
+		const askRule = soft[0] === undefined ? null : { match: soft[0].match, source: soft[0].source };
+		const ruling = first ?? askRule;
+		// A hit the snapshot undoes does not lend the call its class, and a
+		// recoverable discard runs as the command it is.
+		const classification =
+			ruling !== null
+				? effectiveClassification(raw, ruling.match)
+				: patternUndone
+					? { actionClass: "execute" as const, reasons: [...raw.reasons, "snapshot-recoverable"] }
+					: raw;
+		const recoverable = yielded[0];
+		return {
+			classification,
+			ask,
+			askRule,
+			recoverable: recoverable !== undefined ? { match: recoverable.match } : patternUndone ? { match: null } : null,
+		};
+	};
+
+	/**
+	 * A command bash passed but did not recognize, run where this worker's OS sandbox confines its writes, takes the verdict
+	 * main bash's sandbox gives it at default (row 371 for hidden content, M-49 for any other): it passed every other rail,
+	 * so autonomy admits it as contained. A call main bash's sandbox would not hold (`unsandboxed: true`, outward) still
+	 * meets the worker's permission routing, as does every call of a worker with no such sandbox.
+	 */
+	const workerContainedUnrecognized = (
+		bash: ReturnType<typeof evaluateBashPolicy>,
+		call: ClassifierCall,
+		classification: Classification,
+		command: string | null,
+		posture: string | undefined,
+	): ReturnType<typeof evaluateBashPolicy> => {
+		if (!workerSandboxContained || command === null || posture === CONFIRMED_POSTURE) return bash;
+		if (bash.kind !== "allow" || bash.execRecognition !== "unrecognized") return bash;
+		if (call.tool !== ToolNames.Bash || !containedShellCall(call, classification, null)) return bash;
+		return {
+			...bash,
+			ruleId: WORKER_SANDBOX_CONTAINED_RULE_ID,
+			reasonCode: WORKER_SANDBOX_CONTAINED_RULE_ID,
+			reasons: [
+				hidesShellContent(command, posture)
+					? "its variables, script or interpreter source hide which paths it touches, and this worker's OS sandbox confines its writes to the worker's own roots, as main bash's sandbox does at default"
+					: "it is outside the no-prompt set, and this worker's OS sandbox confines its writes to the worker's own roots, as main bash's sandbox does at default",
+				...bash.reasons,
+			],
+			execRecognition: "recognized",
+		};
+	};
+
+	/**
+	 * Settles a decision of the operator's default (Phase 2c): a hard block
+	 * stands; a deferred former block asks unless an operator-only ask already
+	 * holds the call; a contained call carries the sandbox it runs in; a call
+	 * whose discards or deletes only the snapshot taken before it undoes says
+	 * so, and the registry refuses it when that snapshot cannot be taken.
+	 */
+	const settleDefault = (
+		decision: SafetyPolicyDecision,
+		base: Pick<SafetyPolicyDecision, "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command">,
+		deferred: DeferredAsk | null,
+		resort: DefaultResort,
+		recoverable: boolean,
+	): SafetyPolicyDecision => {
+		if (decision.kind === "block") return decision;
+		let out = decision;
+		const operatorOnly = out.kind === "ask" && out.ruleId !== undefined && OPERATOR_ONLY_ASKS.has(out.ruleId);
+		// An operator's approval of this exact call already answered the deferred ask.
+		if (deferred !== null && base.posture !== CONFIRMED_POSTURE && !operatorOnly) {
+			out = gateDecision("ask", base, deferred);
+		} else if (deferred !== null) {
+			out = { ...out, reasons: [...out.reasons, ...deferred.reasons] };
+		}
+		if (resort.contained) {
+			out = {
+				...out,
+				shellSandbox: {
+					workspace: canonicalizePath(cwd) ?? cwd,
+					scratchRoots: resort.scratchRoots,
+					...(resort.readOnly === true ? { readOnly: true as const } : {}),
+				},
+			};
+		}
+		if (recoverable && resort.snapshots) out = { ...out, recoverable: true };
+		return out;
+	};
+
+	return { resortDamageControl, workerContainedUnrecognized, settleDefault };
+}
