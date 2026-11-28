@@ -39,7 +39,6 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/evidence -> src/domains/agents", 2],
 		["src/domains/evidence -> src/domains/session", 5],
 		["src/domains/evidence -> src/domains/telemetry", 6],
-		["src/domains/extensions -> src/domains/dispatch", 1],
 		["src/domains/extensions -> src/domains/install", 1],
 		["src/domains/extensions -> src/domains/providers", 4],
 		["src/domains/extensions -> src/domains/safety", 1],
@@ -99,7 +98,6 @@ export const LAYER_EXEMPTIONS: {
 	]),
 	dependsOn: new Map([
 		["context -> prompts", 4],
-		["extensions -> dispatch", 1],
 		["extensions -> plugins", 1],
 		["extensions -> providers", 5],
 		["extensions -> telemetry", 2],
