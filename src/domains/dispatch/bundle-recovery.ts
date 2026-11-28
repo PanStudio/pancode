@@ -16,7 +16,7 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { recoverAbandonedRuns } from "./orphan-recovery.js";
 import { assignmentStatusForOutcome } from "./outcome.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
-import type { Ledger } from "./state.js";
+import type { RunRegistry } from "./state.js";
 
 export function createStartupRecovery(rt: DispatchRuntime) {
 	const { options } = rt;
@@ -31,7 +31,7 @@ export function createStartupRecovery(rt: DispatchRuntime) {
 		await startupRecovery;
 	}
 
-	async function recoverStartupRuns(runLedger: Ledger): Promise<void> {
+	async function recoverStartupRuns(runLedger: RunRegistry): Promise<void> {
 		// The ledger was read before the first frame; a sibling may have settled
 		// a run since, and a scan or reconcile against that stale copy would
 		// settle the run, or the assignment it answers, as abandoned. A ledger
@@ -118,7 +118,7 @@ export function createStartupRecovery(rt: DispatchRuntime) {
 	}
 
 	/** Boot starts its worktree recovery after the first frame; the scan follows it, so abandoned rows observe the workers it terminated. */
-	function beginStartupRecovery(runLedger: Ledger): Promise<void> {
+	function beginStartupRecovery(runLedger: RunRegistry): Promise<void> {
 		const bootRecovery = options?.bootRecovery;
 		startupRecovery = bootRecovery
 			? bootRecovery.settled.then(() => recoverStartupRuns(runLedger))

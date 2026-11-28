@@ -49,7 +49,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		envelope,
 		finalizing,
 		finishContractEntries,
-		ledgerRef,
+		runRegistryRef,
 		lifecycle,
 		placed,
 		remoteReturn,
@@ -232,7 +232,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	activeRun.sealing = true;
 	if (attempt.runJournal === undefined) throw new Error(`run ${envelope.id} has no run journal to settle in`);
 	const receipt = await settleRunResult(
-		ledgerRef,
+		runRegistryRef,
 		envelope.id,
 		sealRouteDecision(receiptDraft, attempt.routeObservation.decision),
 		ledgerPatch,
@@ -325,7 +325,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		complete: toolTelemetryComplete && observedRunEffects.writeRecordComplete,
 		downgrades,
 	});
-	await ledgerRef.persist();
+	await runRegistryRef.persist();
 	if (worktreeReceipt?.applied === true && req.taskWorktree !== undefined) {
 		try {
 			if (remoteReturn && attempt.remoteImport) await cleanupFleetChangeReturn(remoteReturn, attempt.remoteImport);

@@ -29,7 +29,7 @@ import {
 import type { TelemetrySessionLease } from "../../domains/telemetry/session-journals.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { type AttemptReceipt, carriedCheckpoints } from "../attempt-receipt.js";
-import { backendCacheVerdict, extractText, type TerminalAssistantFailure } from "../chat-loop-messages.js";
+import { backendCacheVerdict, extractText, type TerminalAssistantFailure } from "../chat-loop/messages.js";
 import type { ExpectedColdReason } from "../turn-context.js";
 import type { AgentBuildScope } from "./scope.js";
 

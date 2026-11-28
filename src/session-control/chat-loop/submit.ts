@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { commitSubmittedTurn } from "./chat-loop/submit-commit.js";
-import { fitSubmittedTurn } from "./chat-loop/submit-fit.js";
-import { prepareSubmittedTurn } from "./chat-loop/submit-prepare.js";
-import { runSubmittedTurn } from "./chat-loop/submit-run.js";
-import { settleSubmittedTurn } from "./chat-loop/submit-settle.js";
-import { submitWhileStreaming } from "./chat-loop/submit-streaming.js";
-import type { SubmitTurn } from "./chat-loop/submit-turn.js";
-import type { ChatLoop, ChatSubmitOptions } from "./chat-loop.js";
-import type { ChatLoopScope } from "./chat-loop-scope.js";
-import type { ChatLoopSubmitState } from "./turn-state.js";
-import { isWorkerShareNote } from "./worker-share.js";
+import type { ChatLoop, ChatSubmitOptions } from "../chat-loop.js";
+import type { ChatLoopSubmitState } from "../turn-state.js";
+import { isWorkerShareNote } from "../worker-share.js";
+import type { ChatLoopScope } from "./scope.js";
+import { commitSubmittedTurn } from "./submit-commit.js";
+import { fitSubmittedTurn } from "./submit-fit.js";
+import { prepareSubmittedTurn } from "./submit-prepare.js";
+import { runSubmittedTurn } from "./submit-run.js";
+import { settleSubmittedTurn } from "./submit-settle.js";
+import { submitWhileStreaming } from "./submit-streaming.js";
+import type { SubmitTurn } from "./submit-turn.js";
 
 /** The chat loop's `submit`: runs one submitted turn from admission to settlement. */
 export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitState): ChatLoop["submit"] {

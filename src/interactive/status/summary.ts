@@ -7,7 +7,7 @@ import {
 	classifyTurnEnding,
 	endedOnCancelledInterview,
 	sumRunUsage,
-} from "../../session-control/chat-loop-messages.js";
+} from "../../session-control/chat-loop/messages.js";
 import type {
 	RunTally,
 	TurnFailureFacts,

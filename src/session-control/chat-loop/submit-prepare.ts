@@ -25,6 +25,10 @@ import { scopedCapabilityShapes, scopeShapesDelta } from "../../tools/gateway/sc
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import { visionObservationText } from "../../tools/vision-sidecar.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
+import type { AwaitedTurnStart } from "../turn-middleware.js";
+import { TurnAdmissionError } from "../turn-runtime.js";
+import type { AgentRuntime, ChatLoopRunSnapshot, ChatLoopSubmitState } from "../turn-state.js";
+import { isWorkerShareNote } from "../worker-share.js";
 import {
 	createAskUserToolPolicy,
 	createPendingSkillToolPolicy,
@@ -33,12 +37,8 @@ import {
 	pendingSkillRequestPreamble,
 	rebaseToolMarkupReprompt,
 	toolSignatureFromState,
-} from "../chat-loop-messages.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
-import type { AwaitedTurnStart } from "../turn-middleware.js";
-import { TurnAdmissionError } from "../turn-runtime.js";
-import type { AgentRuntime, ChatLoopRunSnapshot, ChatLoopSubmitState } from "../turn-state.js";
-import { isWorkerShareNote } from "../worker-share.js";
+} from "./messages.js";
+import type { ChatLoopScope } from "./scope.js";
 import type { SubmitTurn } from "./submit-turn.js";
 
 /** What `submit` hands its preparation: the submitted text and the submit's admission. */

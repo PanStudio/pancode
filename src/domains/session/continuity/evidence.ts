@@ -47,7 +47,7 @@ export interface ContinuityEvidenceInput {
  * Classify one assistant response for acknowledgement.
  *
  * `success` is affirmative, not a default. The producer
- * (`interactive/chat-loop-messages.ts:assistantSessionPayload`) writes
+ * (`session-control/chat-loop/messages.ts:assistantSessionPayload`) writes
  * `stopReason` **only** for a terminal failure, so a successful turn carries no
  * stop reason at all and demanding a canonical success value would reject every
  * real success. What can be required is everything else: no failure marker, no

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { AsyncLocalStorage } from "node:async_hooks";
-import type { PendingSkillRequest, PendingSkillToolPolicy, SkillSurfaceChange } from "../core/skill-activation.js";
-import type { TurnConstraints } from "../core/turn-constraints.js";
-import type { MiddlewareToolChoiceControl } from "../domains/middleware/index.js";
-import type { createConversationEggs } from "../domains/session/easter-eggs.js";
-import type { RetrySettings } from "../domains/session/retry.js";
-import type { EngineAgentHandle, EngineAgentOptions } from "../engine/agent.js";
-import type { TurnFailureRecord } from "../lib/turn-control/outcome.js";
-import type { HeadlessObservationPool } from "../tools/observation.js";
-import type { AskUserToolPolicy, ToolInvokeOptions } from "../tools/registry/contract.js";
+import type { PendingSkillRequest, PendingSkillToolPolicy, SkillSurfaceChange } from "../../core/skill-activation.js";
+import type { TurnConstraints } from "../../core/turn-constraints.js";
+import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
+import type { createConversationEggs } from "../../domains/session/easter-eggs.js";
+import type { RetrySettings } from "../../domains/session/retry.js";
+import type { EngineAgentHandle, EngineAgentOptions } from "../../engine/agent.js";
+import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
+import type { HeadlessObservationPool } from "../../tools/observation.js";
+import type { AskUserToolPolicy, ToolInvokeOptions } from "../../tools/registry/contract.js";
 import type {
 	ChatCancelOptions,
 	ChatLoop,
@@ -17,15 +17,15 @@ import type {
 	ChatNoticeEvent,
 	CreateChatLoopDeps,
 	StepPipelineEnd,
-} from "./chat-loop.js";
-import type { createChatLoopBus } from "./chat-loop-bus.js";
-import type { createChatLoopComposition } from "./chat-loop-composition.js";
-import type { createChatLoopStateMachine } from "./chat-loop-state-machine.js";
-import type { createChatLoopSteering } from "./chat-loop-steering.js";
-import type { NoticeSource } from "./notice-source.js";
-import type { SubmitEvidence } from "./run-evidence.js";
-import type { TurnControlRunner } from "./turn-control-runner.js";
-import type { AgentRuntime, TurnPreparationPhase, TurnPreparationStep } from "./turn-state.js";
+} from "../chat-loop.js";
+import type { NoticeSource } from "../notice-source.js";
+import type { SubmitEvidence } from "../run-evidence.js";
+import type { TurnControlRunner } from "../turn-control-runner.js";
+import type { AgentRuntime, TurnPreparationPhase, TurnPreparationStep } from "../turn-state.js";
+import type { createChatLoopBus } from "./bus.js";
+import type { createChatLoopComposition } from "./composition.js";
+import type { createChatLoopStateMachine } from "./state-machine.js";
+import type { createChatLoopSteering } from "./steering.js";
 
 type ChatLoopComposition = ReturnType<typeof createChatLoopComposition>;
 type ChatLoopBus = ReturnType<typeof createChatLoopBus>;

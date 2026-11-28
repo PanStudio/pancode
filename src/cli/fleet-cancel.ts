@@ -42,7 +42,8 @@ import {
 } from "../domains/dispatch/fleet-root-record.js";
 import { isOpenRunRow, sealRowFromSettledRun } from "../domains/dispatch/orphan-recovery.js";
 import { runStatusForOutcome } from "../domains/dispatch/outcome.js";
-import { type Ledger, openLedger } from "../domains/dispatch/state.js";
+import type { RunRegistry } from "../domains/dispatch/state.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
@@ -188,7 +189,7 @@ function workerIdentity(pid: number, row: RunEnvelope): "same" | "recycled" | "u
 	return startedAt <= lastSeen + START_TIME_TOLERANCE_MS ? "same" : "recycled";
 }
 
-async function waitForOwnerSeal(ledger: Ledger, runId: string, waitMs: number): Promise<RunEnvelope | null> {
+async function waitForOwnerSeal(ledger: RunRegistry, runId: string, waitMs: number): Promise<RunEnvelope | null> {
 	const deadline = performance.now() + waitMs;
 	while (performance.now() < deadline) {
 		await sleep(POLL_MS);
@@ -200,7 +201,7 @@ async function waitForOwnerSeal(ledger: Ledger, runId: string, waitMs: number): 
 }
 
 async function cancelOrphan(
-	ledger: Ledger,
+	ledger: RunRegistry,
 	row: RunEnvelope,
 	record: DurableAssignmentRecord | null,
 	reason: string | null,
@@ -296,7 +297,7 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 		return EXIT_CODES.notStarted;
 	}
 	ensurePancodeState();
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	const row = ledger.get(runId);
 	if (row === null) return refuse(CANCEL_PATH, `unknown run '${runId}'`, json, "not_found");
 	// Idempotent, as a sealed root is: the run is already where a cancel would take it, so nothing is requested.

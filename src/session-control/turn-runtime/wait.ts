@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { endpointCapacityHolders } from "../domains/dispatch/index.js";
+import { endpointCapacityHolders } from "../../domains/dispatch/index.js";
 import {
 	canonicalEndpointKey,
 	endpointCapacityFor,
@@ -9,9 +9,9 @@ import {
 	modelResidencyForStatus,
 	type ProvidersContract,
 	type TargetStatus,
-} from "../domains/providers/index.js";
-import type { ModelRequestSlots } from "./status-types.js";
-import type { ChatLoopTarget, PreInvocationStage } from "./turn-state.js";
+} from "../../domains/providers/index.js";
+import type { ModelRequestSlots } from "../status-types.js";
+import type { ChatLoopTarget, PreInvocationStage } from "../turn-state.js";
 
 const PRE_INVOCATION_STAGE_LABEL: Readonly<Record<PreInvocationStage, string>> = {
 	transform: "request transform",
