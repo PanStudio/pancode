@@ -104,5 +104,11 @@ export function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env): 
 					: ["xdg-open", [href]];
 	if (!opener) return false;
 	const [command, args] = opener;
-	return launchDetached(command, args, { source: env, passThrough: OPENER_SESSION_ENV });
+	// On POSIX/WSL, run browser openers from / so deep Linux directories cannot
+	// exceed Windows MAX_PATH when wslview or xdg-open invokes Windows interop.
+	return launchDetached(command, args, {
+		source: env,
+		passThrough: OPENER_SESSION_ENV,
+		...(platform !== "win32" ? { cwd: "/" } : {}),
+	});
 }

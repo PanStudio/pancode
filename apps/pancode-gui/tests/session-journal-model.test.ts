@@ -83,6 +83,49 @@ describe("session-journal-model", () => {
 		assert.deepEqual(view.notes, ["Worker stops: run_7 (rate limited).", "Autonomy halted (judge) · 2 open decisions."]);
 	});
 
+	it("says why the last turn stopped in words, not the wire's stop reason", () => {
+		const report = (stopReason: NonNullable<WhyStoppedDto["lastTurn"]>["stopReason"]): WhyStoppedDto => ({
+			v: 1,
+			foldVersion: 1,
+			generatedAt: "2026-04-18T18:00:00.000Z",
+			kind: "why-stopped",
+			sessionId: "s1",
+			state: "turn-completed",
+			lastTurn: {
+				at: "2026-04-18T17:59:00.000Z",
+				turnId: "t1",
+				stopReason,
+				cause: null,
+				stage: null,
+				retries: 0,
+				callIds: [],
+			},
+			lastCalls: [],
+			causes: [],
+			waits: [],
+			cache: { rePrefilled: q(0, "0"), breakUsd: q(0, "$0") },
+			roundTrips: { rounds: q(0, "0"), tax: q(0, "0") },
+			spend: { tokens: q(0, "0"), usd: q(0, "$0") },
+			budget: [],
+			quota: [],
+			autonomy: { halt: null, ended: null, openDecisions: 0, kinds: [] },
+			findings: [],
+		});
+		assert.deepEqual(
+			(["stop", "toolUse", "length", "error", "aborted", "unknown"] as const).map(
+				(reason) => projectWhyStopped(report(reason)).headline,
+			),
+			[
+				"Last turn stopped: answer complete",
+				"Last turn stopped: tool call requested",
+				"Last turn stopped: output limit reached",
+				"Last turn stopped: error",
+				"Last turn stopped: canceled",
+				"Last turn stopped: reason not recorded",
+			],
+		);
+	});
+
 	it("orders calls newest first with explainable token, cost, and timing fields", () => {
 		const baseCall = (callId: string, startedAt: string, disposition: CallsReportDto["calls"][number]["disposition"]) =>
 			({
@@ -103,7 +146,7 @@ describe("session-journal-model", () => {
 				roundKind: "user",
 				toolChoice: "auto",
 				disposition,
-				stop: disposition === "incomplete" ? { reason: "error", failure: "rate_limited" } : { reason: "end_turn" },
+				stop: disposition === "incomplete" ? { reason: "error", failure: "rate_limited" } : { reason: "toolUse" },
 				usage: null,
 				usd: q(0.01, "$0.01", "own:s1#usd"),
 				pricedBy: "provider",
@@ -167,6 +210,7 @@ describe("session-journal-model", () => {
 		assert.equal(rows[0]?.tone, "fail");
 		assert.equal(rows[1]?.tone, "success");
 		assert.equal(rows[0]?.title, "main · anthropic / claude-sonnet-4");
+		assert.equal(rows[1]?.details.find((d) => d.label === "Stop")?.value, "tool call requested");
 	});
 
 	it("projects cost breakdown rows with explainable calls, tokens, and USD", () => {

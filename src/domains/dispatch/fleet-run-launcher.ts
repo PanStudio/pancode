@@ -28,6 +28,7 @@ import { executeFleetRun } from "./fleet-run.js";
 import type { FleetRunPreview, FleetRunPreviewRoute } from "./fleet-run-preview.js";
 import type {
 	ExecuteFleetRunInput,
+	FleetNoticeKind,
 	FleetRunAgentAccess,
 	FleetRunOutcome,
 	FleetRunStepEvent,
@@ -57,7 +58,7 @@ export interface FleetRunObserver {
 	readonly stepDispatched?: (rootId: string, event: FleetRunStepEvent) => void;
 	readonly stepSettled?: (rootId: string, outcome: FleetRunStepOutcome) => void;
 	/** Runner notices, and a fleet result the root could not persist (no kind). */
-	readonly notice?: (text: string, kind?: "gate" | "write-boundary") => void;
+	readonly notice?: (text: string, kind?: FleetNoticeKind) => void;
 }
 
 /** What a surface that shows the session's runs sees of one of them, through to its sealed settlement. */
@@ -440,7 +441,7 @@ function joinedObserver(observers: ReadonlyArray<FleetRunObserver>): FleetRunObs
 		},
 		...(observers.some((observer) => observer.notice !== undefined)
 			? {
-					notice: (text: string, kind?: "gate" | "write-boundary") => {
+					notice: (text: string, kind?: FleetNoticeKind) => {
 						for (const observer of observers) observer.notice?.(text, kind);
 					},
 				}

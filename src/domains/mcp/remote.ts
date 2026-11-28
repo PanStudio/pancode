@@ -64,6 +64,22 @@ export function mcpRemoteEndpoint(raw: string): URL | string {
 	return url;
 }
 
+/**
+ * The issuer an authorization server metadata URL at a well-known path was
+ * built from (RFC 8414 3.1, OpenID Connect Discovery 4), without a trailing
+ * slash; null for any other path.
+ */
+export function mcpWellKnownIssuer(url: URL): string | null {
+	const path = url.pathname;
+	for (const name of ["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"]) {
+		if (path === name || path.startsWith(`${name}/`)) {
+			return `${url.origin}${path.slice(name.length)}`.replace(/\/+$/u, "");
+		}
+	}
+	const suffix = "/.well-known/openid-configuration";
+	return path.endsWith(suffix) ? `${url.origin}${path.slice(0, -suffix.length)}`.replace(/\/+$/u, "") : null;
+}
+
 /** `scheme://host[:port]`, the unit a header credential is bound to and an era is cached for. */
 export function mcpOriginOf(url: URL | string): string {
 	return (typeof url === "string" ? new URL(url) : url).origin;

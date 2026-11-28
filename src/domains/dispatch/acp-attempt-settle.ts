@@ -525,14 +525,11 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			}
 		}
 	})().then(delegation.resolveFinal, delegation.rejectFinal);
-	rt.runs.active.set(envelope.id, activeRun);
-	rt.capacity.stopIfCapacityLost(envelope.id, launch.lease.leaseId);
-	rt.heartbeat.watchAssignmentDeadline(activeRun);
 	// The handle goes out once the running row is durable, as it did with the
 	// sync writer: a sibling session's steer reads ownership from runs.json,
 	// and without the row it fell through to the assignment and let a foreign
 	// cancel through (#428).
-	await runningRowPersisted;
+	await rt.runs.activateRun(activeRun, launch.lease.leaseId, runningRowPersisted);
 
 	return {
 		runId: envelope.id,

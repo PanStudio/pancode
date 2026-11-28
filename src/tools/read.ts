@@ -13,7 +13,6 @@ import { relativePathEscapes } from "../core/path-containment.js";
 import { packedSourceDirectory, readPackedSource } from "../core/source-pack.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
-import { acceptsImageInput } from "../domains/providers/image-input.js";
 import { ceilChars } from "../domains/session/context-accounting.js";
 import type { DocsHeadingState } from "./docs-headings.js";
 import { docsHeading } from "./docs-headings.js";
@@ -704,7 +703,27 @@ async function readTail(handle: FileHandle, request: ReadRequest, plan: ReadPlan
 	}
 	const decoded = decodeWindow(window, windowStart + skipped, pathArg, file);
 	if (typeof decoded !== "string") return decoded;
-	const sourceTruncation = truncateTail(decoded, { maxBytes: cap, maxLines: tail });
+	let sourceTruncation = truncateTail(decoded, { maxBytes: cap, maxLines: tail });
+	// truncateTail keeps a partial oversized line ahead of trailing blank lines for
+	// stream callers like bash (pi #12350). read's line pagination must drop that
+	// partial line before numbering and before the lastLinePartial block below: that
+	// block assumes the final line itself exceeded cap and replaces the whole body
+	// with `[partial line suffix] ` on totalLines, whereas here the trailing blank
+	// lines are complete source lines whose line numbers and shownCount stay exact.
+	const dropPartialLeadingLine = (res: TruncationResult): TruncationResult => {
+		if (!res.lastLinePartial || res.outputLines <= 1) return res;
+		const newline = res.content.indexOf("\n");
+		if (newline === -1) return res;
+		const rest = res.content.slice(newline + 1);
+		return {
+			...res,
+			content: rest,
+			outputLines: res.outputLines - 1,
+			outputBytes: Buffer.byteLength(rest, "utf-8"),
+			lastLinePartial: false,
+		};
+	};
+	sourceTruncation = dropPartialLeadingLine(sourceTruncation);
 	let truncation = sourceTruncation;
 	if (numbered && totalLines !== null) {
 		const numberedContent = numberSourceLines(
@@ -712,7 +731,7 @@ async function readTail(handle: FileHandle, request: ReadRequest, plan: ReadPlan
 			totalLines - sourceTruncation.outputLines + 1,
 			sourceTruncation.outputLines,
 		);
-		truncation = truncateTail(numberedContent, { maxBytes: cap, maxLines: tail });
+		truncation = dropPartialLeadingLine(truncateTail(numberedContent, { maxBytes: cap, maxLines: tail }));
 	}
 	if (sourceTruncation.lastLinePartial || truncation.lastLinePartial) {
 		// Never return a tail fragment with a lost or fabricated complete
@@ -764,14 +783,6 @@ async function readImage(
 		return {
 			kind: "error",
 			message: `read: image too large (${file.bytes}B > 20MB); images are decoded whole. Downscale it first, for example with run_script and an image library.`,
-			details: { file },
-		};
-	}
-	if (!acceptsImageInput({ vision: options?.supportsImages })) {
-		return {
-			kind: "error",
-			message:
-				"IMAGE_INPUT_UNSUPPORTED: the routed model does not support image input. Choose a vision-capable model to inspect this file.",
 			details: { file },
 		};
 	}

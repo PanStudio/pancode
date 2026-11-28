@@ -48,7 +48,7 @@ function installHumanStdoutHandler(command: string, subArgs: ReadonlyArray<strin
 	});
 }
 
-import { markPancodeAgentProcess } from "../core/agent-environment.js";
+import { dropInheritedTerminalHandles, markPancodeAgentProcess } from "../core/agent-environment.js";
 import { pancodeProcessTitle } from "../core/build-info.js";
 
 // Pi and other agent-aware developer tools use this generic marker to
@@ -56,6 +56,8 @@ import { pancodeProcessTitle } from "../core/build-info.js";
 // Set it unconditionally so every child inherits the actual spawning agent.
 // The inherited value is kept for lifecycle receipts before it is overwritten.
 markPancodeAgentProcess();
+// Before anything spawns: no child may sign a terminal resume record for this tab.
+dropInheritedTerminalHandles();
 
 // Only argument parsing and boot tracing load statically. Every subcommand is
 // imported dynamically through the command registry (see `dispatch`), so a bare `pancode`
@@ -110,7 +112,8 @@ Project and hub:
 Interactive options:
   --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --demo|--no-demo  --with-panes
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
-  --connection <id>  --model <ref>  --api-key <key>  --skill <path>  --no-skills  --no-context-files, -nc
+  --connection <id>  --model <ref>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
+  --no-context-files, -nc
 
 Run 'pancode <command> --help' for one command, 'pancode --help --all' for every command path.
 `;
@@ -218,6 +221,7 @@ interface CliBootOptions {
 	apiKey?: string;
 	noContextFiles?: boolean;
 	noSkills?: boolean;
+	noMcp?: boolean;
 	skillPaths?: string[];
 	panes?: "with";
 }
@@ -282,6 +286,7 @@ async function main(argv: string[]): Promise<number> {
 		apiKey,
 		noContextFiles,
 		noSkills,
+		noMcp,
 		skillPaths,
 		panes,
 		demo,
@@ -323,6 +328,7 @@ async function main(argv: string[]): Promise<number> {
 		...(apiKey === undefined ? {} : { apiKey }),
 		...(noContextFiles ? { noContextFiles: true } : {}),
 		...(noSkills ? { noSkills: true } : {}),
+		...(noMcp ? { noMcp: true } : {}),
 		...(skillPaths.length > 0 ? { skillPaths } : {}),
 		...(panes === undefined ? {} : { panes }),
 	};

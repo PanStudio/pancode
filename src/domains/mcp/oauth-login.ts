@@ -19,12 +19,16 @@ import {
 	discoverMcpAuthorizationServer,
 	discoverMcpProtectedResource,
 	exchangeMcpAuthorizationCode,
+	fetchMcpAuthorizationServer,
 	MCP_OAUTH_DEFAULT_REDIRECT_PORT,
 	type McpAuthChallenge,
+	type McpAuthorizationServer,
 	type McpOAuthClient,
 	McpOAuthError,
+	type McpProtectedResource,
 	mcpAuthorizationCode,
 	mcpAuthorizationUrl,
+	mcpCanonicalResource,
 	mcpOAuthRedirectUri,
 	mcpOAuthScopes,
 	mcpOAuthState,
@@ -173,25 +177,36 @@ export async function mcpOAuthLogin(
 	let servers: Server[] = [];
 	try {
 		const challenge = await probeChallenge(server.url, fetchFn, signal);
-		let resource: Awaited<ReturnType<typeof discoverMcpProtectedResource>>;
+		const pinned = server.oauth?.authServerMetadataUrl;
+		let resource: McpProtectedResource | null;
 		try {
 			resource = await discoverMcpProtectedResource(server.url, challenge, fetchFn, signal);
 		} catch (error) {
-			if (challenge === null && error instanceof McpOAuthError) {
+			if (!(error instanceof McpOAuthError) || (pinned === undefined && challenge !== null)) throw error;
+			if (pinned === undefined) {
 				return {
 					kind: "not-needed",
 					detail: `mcp server ${server.id} at ${new URL(server.url).origin} asked for no sign-in and publishes no protected resource metadata; PanCode connects to it without credentials`,
 				};
 			}
-			throw error;
+			resource = null;
 		}
-		const issuer = server.oauth?.issuer ?? resource.authorizationServers[0];
-		if (issuer === undefined || !resource.authorizationServers.includes(issuer)) {
-			throw new McpOAuthError(
-				`oauth.issuer ${issuer} is not one of the authorization servers ${resource.resource} names (${resource.authorizationServers.join(", ")})`,
-			);
+		// A pinned authorization server stands in for the one the server advertises, which may be wrong or missing.
+		let as: McpAuthorizationServer;
+		if (pinned !== undefined) {
+			as = await fetchMcpAuthorizationServer(pinned, server.oauth?.issuer, fetchFn, signal);
+		} else {
+			const advertised = resource?.authorizationServers ?? [];
+			const wanted = server.oauth?.issuer ?? advertised[0];
+			if (wanted === undefined || !advertised.includes(wanted)) {
+				throw new McpOAuthError(
+					`oauth.issuer ${wanted} is not one of the authorization servers ${resource?.resource} names (${advertised.join(", ")})`,
+				);
+			}
+			as = await discoverMcpAuthorizationServer(wanted, fetchFn, signal);
 		}
-		const as = await discoverMcpAuthorizationServer(issuer, fetchFn, signal);
+		const issuer = as.issuer;
+		const resourceId = resource?.resource ?? mcpCanonicalResource(server.url);
 		const port = server.oauth?.redirectPort ?? MCP_OAUTH_DEFAULT_REDIRECT_PORT;
 		const redirectUri = mcpOAuthRedirectUri(port);
 
@@ -247,7 +262,7 @@ export async function mcpOAuthLogin(
 		const scopes = mcpOAuthScopes({
 			...(server.oauth?.scopes !== undefined ? { configured: server.oauth.scopes } : {}),
 			challenge,
-			resource,
+			resource: resource ?? {},
 			server: as,
 			...(prior !== undefined && prior.issuer === issuer ? { previous: [...prior.requested, ...prior.challenged] } : {}),
 		});
@@ -257,7 +272,7 @@ export async function mcpOAuthLogin(
 			redirectUri,
 			codeChallenge: pkce.challenge,
 			state,
-			resource: resource.resource,
+			resource: resourceId,
 			scopes,
 		});
 		const opened = (io.openBrowser ?? openPlatformBrowser)(authorizeUrl);
@@ -293,7 +308,7 @@ export async function mcpOAuthLogin(
 				code: outcome.code,
 				verifier: pkce.verifier,
 				redirectUri,
-				resource: resource.resource,
+				resource: resourceId,
 			},
 			fetchFn,
 			signal,
@@ -302,7 +317,7 @@ export async function mcpOAuthLogin(
 		const grant: Omit<McpOAuthGrant, "grantId"> = {
 			serverId: server.id,
 			issuer,
-			resource: resource.resource,
+			resource: resourceId,
 			tokenEndpoint: as.tokenEndpoint,
 			client: {
 				clientId: client.clientId,
@@ -321,7 +336,7 @@ export async function mcpOAuthLogin(
 		return {
 			kind: "signed-in",
 			issuer,
-			resource: resource.resource,
+			resource: resourceId,
 			requested: scopes,
 			...(tokens.scope !== undefined ? { granted: tokens.scope } : {}),
 			client: clientKind,

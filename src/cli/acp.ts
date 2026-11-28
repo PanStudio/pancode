@@ -31,6 +31,8 @@ Serve PanCode as an Agent Client Protocol v1 agent over stdio.
   --delegate-tools NAMES   Limit the tools the session's dispatched workers may hold.
   --deny-tools NAMES       Remove these capabilities from the session's tools, also
                            from an --allow-tools list; denying all of it is refused.
+                           In these three lists a * glob names every matching tool,
+                           e.g. mcp_radius__*.
   --read-only              Hold every session to the read-only ceiling: no file
                            outside the PanCode home changes.
   auth login               Open interactive Quick Connect for terminal ACP authentication.
@@ -113,7 +115,13 @@ function resolveAcpCwd(value: string): string {
 
 export async function runAcpCommand(
 	args: ReadonlyArray<string>,
-	options: { apiKey?: string; noContextFiles?: boolean; noSkills?: boolean; skillPaths?: ReadonlyArray<string> } = {},
+	options: {
+		apiKey?: string;
+		noContextFiles?: boolean;
+		noSkills?: boolean;
+		noMcp?: boolean;
+		skillPaths?: ReadonlyArray<string>;
+	} = {},
 ): Promise<number> {
 	const terminalAuth = args.at(-2) === "auth" && args.at(-1) === "login";
 	if (args.includes("--help") || args.includes("-h")) {
@@ -203,6 +211,7 @@ export async function runAcpCommand(
 						...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
 						...(options.noContextFiles ? { noContextFiles: true } : {}),
 						...(options.noSkills ? { noSkills: true } : {}),
+						...(options.noMcp ? { noMcp: true } : {}),
 						...(options.skillPaths && options.skillPaths.length > 0 ? { skillPaths: options.skillPaths } : {}),
 						...(flags.toolLimits === undefined && !flags.readOnly
 							? {}

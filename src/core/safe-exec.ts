@@ -461,6 +461,8 @@ interface LaunchDetachedOptions {
 	source?: NodeJS.ProcessEnv;
 	/** Further variables passed by name, such as the display session a browser needs. */
 	passThrough?: ReadonlyArray<string>;
+	/** Working directory for the detached child. */
+	cwd?: string;
 }
 
 /**
@@ -482,7 +484,12 @@ export function launchDetached(
 		if (value !== undefined) extra[key] = value;
 	}
 	try {
-		const child = spawn(file, [...args], { env: buildSafeToolEnv(extra, source), stdio: "ignore", detached: true });
+		const child = spawn(file, [...args], {
+			env: buildSafeToolEnv(extra, source),
+			stdio: "ignore",
+			detached: true,
+			...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+		});
 		child.on("error", () => {
 			// Best effort only: the caller prints what it launched for.
 		});

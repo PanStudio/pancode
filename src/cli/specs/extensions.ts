@@ -4,6 +4,6 @@ import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["extensions"],
-	summary: "install, list, enable, disable, or remove extension packages",
+	summary: "install, list, enable, disable, or remove extension packs",
 	hidden: false,
 });

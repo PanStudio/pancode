@@ -6,6 +6,7 @@ import { join, relative, resolve } from "node:path";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { ToolNames } from "../core/tool-names.js";
 import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { acceptsImageInput } from "../domains/providers/image-input.js";
@@ -345,7 +346,7 @@ function shapeTailOverflow(
 	const offloadPath = writeToolOffload(text, context, offloadMaxBytes);
 	const startLine = truncation.totalLines - truncation.outputLines + 1;
 	const scope = truncation.lastLinePartial
-		? `last ${formatSize(truncation.outputBytes)} of line ${truncation.totalLines} (line is large)`
+		? `last ${formatSize(truncation.outputBytes)} of line ${startLine} (line is large)`
 		: `lines ${startLine}-${truncation.totalLines} of ${truncation.totalLines}`;
 	const location =
 		offloadPath === null
@@ -676,13 +677,13 @@ export function shapeToolResult(
 			: maxBytes;
 	const images: NonNullable<typeof result.images> = [];
 	let imageBytes = 0;
+	// Keep bounded read images in session history even on non-vision models so
+	// engine/agent.ts omitImageBlocks projects them per request and switching to
+	// a vision model later sees the original image (pi #11750).
+	const retainImages = spec.name === ToolNames.Read || acceptsImageInput({ vision: context?.supportsImages });
 	for (const image of result.images) {
 		const bytes = byteLength(image.data);
-		if (
-			acceptsImageInput({ vision: context?.supportsImages }) &&
-			disposition?.context.mode !== "metadata-only" &&
-			bytes + imageBytes < imageMaxBytes - 512
-		) {
+		if (retainImages && disposition?.context.mode !== "metadata-only" && bytes + imageBytes < imageMaxBytes - 512) {
 			images.push(image);
 			imageBytes += bytes;
 		}

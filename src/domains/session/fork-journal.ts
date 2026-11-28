@@ -89,7 +89,7 @@ export function readSessionCallJournalSync(
 				const at = Date.parse(parent.parentTurnAt);
 				if (!Number.isFinite(at)) throw new Error("invalid fork boundary timestamp");
 				const inherited = read(telemetrySessionDirectory(stateDir, parent.parentSessionId), Math.min(cutoff, at));
-				local.records.push(...inherited.records);
+				for (const entry of inherited.records) local.records.push(entry);
 				local.skipped += inherited.skipped + (inherited.records.length === 0 ? 1 : 0);
 				local.damaged += inherited.damaged;
 			} catch {

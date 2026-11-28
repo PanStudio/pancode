@@ -20,6 +20,17 @@ export function markPancodeAgentProcess(env: NodeJS.ProcessEnv = process.env): v
 	env.AI_AGENT = AI_AGENT_NAME;
 }
 
+/**
+ * Handles a terminal gives the program in its tab, which name that tab and nothing PanCode starts. PanCode does not
+ * speak OSC 7577 (program resume), so it drops the token at boot: a worker, a tool command, yazi, or the pane host
+ * and every pane in it would otherwise inherit it and could sign a resume record for a tab that runs something else.
+ */
+const TERMINAL_HANDLE_VARS = ["OSC7577_TOKEN"] as const;
+
+export function dropInheritedTerminalHandles(env: NodeJS.ProcessEnv = process.env): void {
+	for (const name of TERMINAL_HANDLE_VARS) Reflect.deleteProperty(env, name);
+}
+
 /** True when the environment this process started in already named PanCode, which means a PanCode session ran the command. */
 export function startedUnderPancodeAgent(env: NodeJS.ProcessEnv = process.env): boolean {
 	return (inherited ? inherited.value : env.AI_AGENT) === AI_AGENT_NAME;

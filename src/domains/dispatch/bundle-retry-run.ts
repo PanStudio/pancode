@@ -247,7 +247,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			}
 			const handle = await dispatchRetryAcrossAlternates(run, retryReq, nextRoute, moveReason);
 			// Cancellation can arrive while retry admission is awaiting a handle.
-			if (rt.control.canceledControlRoots.has(rt.control.controlRootsByAttempt.get(run.runId) ?? run.lineage.rootRunId)) {
+			if (rt.control.canceledControlRoots.has(rt.control.controlRootOf(run.runId, run.lineage.rootRunId))) {
 				rt.contract.contract.abort(handle.runId);
 			}
 			// The assignment folds every attempt into one stream with a reset marker.

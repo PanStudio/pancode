@@ -39,6 +39,7 @@ Flags:
                             --allow-tools list (denying all of it is exit 2); without --delegate-tools workers lose them too
   --no-delegate             forbid main-agent dispatch for this task and its continuations
   --delegate-tools <names>  tools dispatched workers may hold, independent of --allow-tools; none gives workers no tools
+                            in these three lists a * glob names every matching tool, e.g. mcp_radius__*
   --temperature <N>         one-run sampler override for supported local/OpenAI-compatible runtimes
   --top-p <N>               one-run nucleus sampling override (0..1)
   --top-k <N>               one-run top-k override

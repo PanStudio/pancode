@@ -19,12 +19,26 @@
 import type { BranchSummaryEntry } from "../../domains/session/entries.js";
 import { Markdown, type MarkdownTheme, wrapTextWithAnsi } from "../../engine/tui.js";
 import { markdownTheme, pancodeTheme, screenTitle } from "../theme/index.js";
+import { createMermaidMarkdownTransform } from "./mermaid.js";
 
 const LABEL = "branch summary";
 const BODY_INDENT = "  ";
 
 const theme = pancodeTheme();
 const BRANCH_SUMMARY_THEME: MarkdownTheme = markdownTheme(theme);
+const summaryMermaidTransform = createMermaidMarkdownTransform(theme);
+const SUMMARY_MARKDOWN_OPTIONS = {
+	transform: (source: string, width: number) =>
+		/mermaid/iu.test(source) ? summaryMermaidTransform(source, width) : source,
+} as const;
+
+export function renderSummaryMarkdown(
+	markdown: string,
+	width: number,
+	mdTheme: MarkdownTheme = BRANCH_SUMMARY_THEME,
+): string[] {
+	return [...new Markdown(markdown, 0, 0, mdTheme, undefined, SUMMARY_MARKDOWN_OPTIONS).render(Math.max(1, width))];
+}
 
 export interface RenderBranchSummaryOptions {
 	/** Override the default markdown theme. Falls back to the branch-summary theme above. */
@@ -75,9 +89,8 @@ export function renderBranchSummaryEntry(
 	}
 
 	const bodyWidth = Math.max(1, width - BODY_INDENT.length);
-	const theme = options.theme ?? BRANCH_SUMMARY_THEME;
-	const md = new Markdown(summary, 0, 0, theme);
-	for (const line of md.render(bodyWidth)) {
+	const mdTheme = options.theme ?? BRANCH_SUMMARY_THEME;
+	for (const line of renderSummaryMarkdown(summary, bodyWidth, mdTheme)) {
 		// Markdown right-pads each line to `bodyWidth` so background colors
 		// extend edge-to-edge. Trim the trailing pad before applying the
 		// indent so the visible width stays within the pane.

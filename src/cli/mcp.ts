@@ -103,8 +103,10 @@ OAuth sign-in:
   scope the last login already asked for is not asked for again. An optional
   oauth block on the declaration sets issuer and clientId for a client
   registered with that authorization server (login --client-secret stores its
-  secret for that issuer), scopes to request with the server's challenge, and
-  redirectPort. logout removes the server's sign-in and the dynamic client
+  secret for that issuer), authServerMetadataUrl for a server that advertises
+  a wrong authorization server or none (its metadata must name the issuer its
+  well-known URL is built from), scopes to request with the server's
+  challenge, and redirectPort. logout removes the server's sign-in and the dynamic client
   registration it used, unless another server's sign-in still uses it.
 
 Path arguments:
