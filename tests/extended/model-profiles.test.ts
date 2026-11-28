@@ -29,6 +29,9 @@ import {
 import litellmRuntime from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { extractLocalModelQuirks } from "../../src/domains/providers/types/local-model-quirks.js";
 import {
+	anchorContextAtInputTokens,
+	answerOutputCap,
+	outputBudgetShortfall,
 	remainingContextMaxTokens,
 	resolveReservedOutputTokens,
 	setGlobalDefaultMaxOutputTokens,
@@ -483,4 +486,46 @@ it("a __proto__ key in the user profile file merges nothing and leaves the profi
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+it("admits a near-full request exactly when Pi's clamp still sends a usable reply (R04)", () => {
+	const at = (inputTokens: number) => ({
+		context: anchorContextAtInputTokens(
+			{
+				messages: [
+					{ role: "user" as const, content: "Task", timestamp: 1 },
+					{ role: "assistant" as const, content: [], stopReason: "stop" as const, timestamp: 2, usage: {} } as never,
+				],
+			},
+			inputTokens,
+		),
+		options: { pancodeInputTokens: inputTokens },
+	});
+	const shortfall = (model: { api: string; contextWindow: number; maxTokens: number }, inputTokens: number) => {
+		const { context, options } = at(inputTokens);
+		return outputBudgetShortfall(model as never, context, options);
+	};
+	setGlobalDefaultMaxOutputTokens(0);
+	// gpt-6-luna: Pi sends 32,800 at 208K and 32,768 from 220K on; a W/8 floor (34,000) refused all three.
+	const codex = { api: "openai-codex-responses", contextWindow: 272_000, maxTokens: 128_000 };
+	for (const inputTokens of [208_000, 220_000, 233_000])
+		strictEqual(shortfall(codex, inputTokens), null, `${inputTokens}`);
+	ok(shortfall(codex, 240_000), "a request Pi would cut below its near-full reply is still refused");
+	// A 1M chat-completions window put the floor at 131,072, where Pi's clamp sends at most 32,768.
+	strictEqual(shortfall({ api: "openai-completions", contextWindow: 1_048_576, maxTokens: 131_072 }, 900_000), null);
+});
+
+it("an answer cap on a Responses route adds room for the reasoning level the wire is sent (R04)", () => {
+	const luna = {
+		api: "openai-codex-responses",
+		reasoning: true,
+		maxTokens: 128_000,
+		thinkingLevelMap: { off: "none", minimal: "low" },
+	} as never;
+	strictEqual(answerOutputCap(luna, "high", 2_048), 2_048 + 16_384);
+	strictEqual(answerOutputCap(luna, "minimal", 2_048), 2_048 + 2_048, "minimal reaches the wire as low");
+	strictEqual(answerOutputCap(luna, "off", 2_048), 2_048);
+	strictEqual(answerOutputCap({ ...(luna as object), maxTokens: 4_096 } as never, "high", 2_048), 4_096);
+	strictEqual(answerOutputCap({ ...(luna as object), reasoning: false } as never, "high", 2_048), 2_048);
+	strictEqual(answerOutputCap({ ...(luna as object), api: "anthropic-messages" } as never, "high", 2_048), 2_048);
 });

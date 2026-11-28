@@ -7,6 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
@@ -29,7 +30,10 @@ import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 // worktree dispatch must verify the task worktree, not the source checkout.
 
 beforeEach(async () => isolateDispatchState());
-afterEach(() => restoreDispatchState());
+afterEach(async () => {
+	await stopSisterRepositoryRefreshes();
+	restoreDispatchState();
+});
 
 function project(checks: ReadonlyArray<{ id: string; command: string[] }>): string {
 	const stateDir = process.env.PANCODE_STATE_DIR;

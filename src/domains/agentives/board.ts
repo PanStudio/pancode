@@ -32,7 +32,7 @@ export interface BoardOptions {
 	roster?: { self: string; entries: ReadonlyArray<BoardEntry> };
 }
 
-export type CorroborationState = "corroborated" | "uncorroborated" | "ungrounded lead";
+type CorroborationState = "corroborated" | "uncorroborated" | "ungrounded lead";
 
 function oneLine(value: string): string {
 	return value.replace(/\s+/gu, " ").trim();

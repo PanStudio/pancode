@@ -89,24 +89,28 @@ OAuth sign-in:
   A remote server that declares no headers and answers 401 with a Bearer
   challenge reads as needs-auth until login signs in to it with OAuth 2.1:
   PanCode reads its protected resource metadata and authorization server
-  metadata, registers itself with that server when it allows (or uses the
-  client an oauth block names), and opens the sign-in in a browser with PKCE
-  S256 and the server's resource indicator. The browser returns to
-  http://127.0.0.1:33418/callback (oauth.redirectPort moves it); without a
-  local browser login prints the URL and takes the URL the browser landed on,
-  pasted at the terminal. A response from another issuer is refused before
-  its code is used. The token is stored in the credential store for that
-  server, issuer and resource, sent only as Authorization: Bearer within the
-  resource, and renewed with its refresh token when it expires; a session or
-  worker never starts a sign-in. A server that asks for more scope (403
-  insufficient_scope) reads as needs-auth, and the next login asks for it too;
-  scope the last login already asked for is not asked for again. An optional
-  oauth block on the declaration sets issuer and clientId for a client
-  registered with that authorization server (login --client-secret stores its
-  secret for that issuer), authServerMetadataUrl for a server that advertises
-  a wrong authorization server or none (its metadata must name the issuer its
-  well-known URL is built from), scopes to request with the server's
-  challenge, and redirectPort. logout removes the server's sign-in and the dynamic client
+  metadata, uses the client an oauth block names, else presents PanCode's
+  client metadata document (https://pancode.dev/oauth/client.json) where that
+  server accepts one and returns the RFC 9207 iss parameter and the document
+  lists the redirect URI, else registers itself with that server when it
+  allows, and opens the sign-in in a browser with PKCE S256 and the server's
+  resource indicator. The browser returns to http://127.0.0.1:33418/callback
+  (oauth.redirectPort moves it); without a local browser login prints the URL
+  and takes the URL the browser landed on, pasted at the terminal. A response
+  from another issuer is refused before its code is used. The token is stored
+  in the credential store for that server, issuer and resource, sent only as
+  Authorization: Bearer within the resource, and renewed with its refresh
+  token when it expires; a session or worker never starts a sign-in. A server
+  that asks for more scope (403 insufficient_scope) reads as needs-auth, and
+  the next login asks for it too; scope the last login already asked for is
+  not asked for again. An optional oauth block on the declaration sets issuer
+  and clientId for a client registered with that authorization server (login
+  --client-secret stores its secret for that issuer), authServerMetadataUrl
+  for a server that advertises a wrong authorization server or none (its
+  metadata must name the issuer its well-known URL is built from), scopes to
+  request with the server's challenge, redirectPort, and clientRegistration:
+  auto (the default), cimd to require the metadata document, or dcr to always
+  register. logout removes the server's sign-in and the dynamic client
   registration it used, unless another server's sign-in still uses it.
 
 Path arguments:

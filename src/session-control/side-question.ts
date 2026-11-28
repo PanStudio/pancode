@@ -39,6 +39,7 @@ import {
 import { normalizeTokenUsage } from "../core/token-split.js";
 import { mainStreamSimple, streamSimple } from "../engine/ai.js";
 import { readDiffusionFrame } from "../engine/apis/diffusion-frames.js";
+import { answerOutputCap } from "../engine/apis/output-budget.js";
 import { stripDeadToolCallMarkup } from "../engine/loop-guard.js";
 import type { AgentMessage, EngineModel, Usage } from "../engine/types.js";
 
@@ -439,7 +440,8 @@ async function runRound(
 		});
 		input.signal?.throwIfAborted();
 		const options: Record<string, unknown> = {
-			maxTokens: input.maxTokens ?? SIDE_QUESTION_MAX_TOKENS,
+			// A round's cap sizes its answer; a Responses route adds the room its reasoning spends from the same cap.
+			maxTokens: answerOutputCap(input.model, input.thinkingLevel, input.maxTokens ?? SIDE_QUESTION_MAX_TOKENS),
 			fetch: tracking.fetch,
 		};
 		if (input.apiKey !== undefined) options.apiKey = input.apiKey;

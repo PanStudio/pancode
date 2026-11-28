@@ -163,10 +163,18 @@ export async function runDependencyPlan<T, S>(input: {
 				const nextRequest: DispatchRequest = {
 					...existing.request,
 					task: change.task ?? step.task,
-					...(change.writes !== undefined && existing.request.intent !== undefined
-						? { intent: withDispatchIntentWriteRoots(existing.request.intent, change.writes) }
-						: {}),
 				};
+				if (change.writes !== undefined) {
+					if (existing.request.intent !== undefined) {
+						nextRequest.intent = withDispatchIntentWriteRoots(existing.request.intent, change.writes);
+					}
+					if (change.writes.length > 0) {
+						nextRequest.writeRoots = [...change.writes];
+					} else {
+						delete nextRequest.writeRoots;
+						nextRequest.readOnly = true;
+					}
+				}
 				byStep.set(step.id, { ...existing, request: nextRequest });
 			},
 			preflight(step) {
@@ -216,7 +224,7 @@ export async function runDependencyPlan<T, S>(input: {
 					}),
 				};
 			},
-			cancel: (assignmentId) => input.dispatch.abort(assignmentId),
+			cancel: (assignmentId, reason) => input.dispatch.abort(assignmentId, reason),
 			release: (ownerId) => input.dispatch.reservations?.release(ownerId),
 			releaseUnconsumed: (ownerId) => input.dispatch.reservations?.rollbackUnconsumed(ownerId),
 		},

@@ -3,7 +3,7 @@
 
 import { existsSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { Type } from "typebox";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import { packedSourceDirectory, packedSourcePathsUnder } from "../core/source-pack.js";
@@ -74,10 +74,7 @@ export function buildFdArgs(
 	let effectivePattern = normalizeFindPattern(pattern, platform);
 	if (effectivePattern.includes("/")) {
 		args.push("--full-path");
-		const isAbs =
-			effectivePattern.startsWith("/") ||
-			(platform === "win32" && /^[A-Za-z]:\//.test(effectivePattern)) ||
-			isAbsolute(effectivePattern);
+		const isAbs = effectivePattern.startsWith("/") || (platform === "win32" && /^[A-Za-z]:\//.test(effectivePattern));
 		if (!isAbs) {
 			const ignoreCase = effectivePattern === effectivePattern.toLowerCase();
 			const root = platform === "win32" ? searchPath.replaceAll("\\", "/") : searchPath;

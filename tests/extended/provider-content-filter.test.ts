@@ -39,6 +39,22 @@ function serverErrorResponse(): Response {
 	});
 }
 
+/** A 4 MiB content delta in 1 KiB chunks, then the content filter frame (#12224 shape: one large event). */
+function largeEventThenFilterResponse(): Response {
+	const delta = { choices: [{ index: 0, delta: { content: "x".repeat(4 * 1024 * 1024) } }] };
+	const frame = { error: { message: REFUSAL, type: "content_filter_error", param: null, code: "content_filter" } };
+	const bytes = new TextEncoder().encode(`data: ${JSON.stringify(delta)}\n\ndata: ${JSON.stringify(frame)}\n\n`);
+	let offset = 0;
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (offset >= bytes.length) return controller.close();
+			controller.enqueue(bytes.subarray(offset, offset + 1024));
+			offset += 1024;
+		},
+	});
+	return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
 function mercury(): Model<"openai-completions"> {
 	return inceptionRuntime.synthesizeModel(
 		{ id: "inception", runtime: "inception", defaultModel: "mercury-2.5" },
@@ -82,6 +98,13 @@ describe("provider content filter", () => {
 
 	it("leaves any other in-stream error frame as the provider wrote it", async () => {
 		strictEqual(await terminalError(serverErrorResponse), "upstream worker crashed");
+	});
+
+	it("reads a large event in chunks, still finding the filter frame after it", async () => {
+		strictEqual(
+			await terminalError(largeEventThenFilterResponse),
+			`provider content filter refused the response (content_filter): ${REFUSAL}`,
+		);
 	});
 
 	it("recognizes both the rewritten frame and pi's content_filter finish reason", () => {

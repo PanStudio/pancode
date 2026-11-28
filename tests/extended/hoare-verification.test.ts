@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { verifierVerdict } from "../../src/cli/run-output.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import {
@@ -73,9 +73,14 @@ function workspace(): string {
 	return root;
 }
 
+beforeEach(async () => {
+	await isolateDispatchState();
+});
+
 afterEach(() => {
 	process.chdir(originalCwd);
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	restoreDispatchState();
 });
 
 function report(status: HoareObligation["status"] = "mechanized", assurance: HoareAssurance = "mechanized") {
@@ -377,7 +382,6 @@ describe("Hoare contract honesty", () => {
 	});
 
 	it("seals only grounded machine claims and enforces restrictive dispatch despite permissive settings", async () => {
-		await isolateDispatchState();
 		const root = workspace();
 		try {
 			for (const scenario of ["unobserved", "unknown", "observed"] as const) {
@@ -453,7 +457,6 @@ describe("Hoare contract honesty", () => {
 			}
 		} finally {
 			process.chdir(originalCwd);
-			restoreDispatchState();
 		}
 	});
 });

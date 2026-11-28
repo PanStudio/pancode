@@ -109,7 +109,7 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 			}
 		}
 
-		const qualitySteps = [80, 85, 70, 55, 40];
+		const qualitySteps = [80, 70, 55, 40];
 		let currentWidth = targetWidth;
 		let currentHeight = targetHeight;
 

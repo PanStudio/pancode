@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { ForeignApprovalChangedPayload } from "../../src/core/telemetry/live-events.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
@@ -38,7 +38,16 @@ import {
 import { WORKER_EXIT_PERMISSION_REQUIRED } from "../../src/lib/worker-wire/spec-contract.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
 import { fixtureEnvelope } from "../harness/receipt.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-worker-grant-broker-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 /**
  * Phase D live grants (operator-approved test item 6): a decision is bound to
@@ -362,11 +371,12 @@ async function runGrantWorker(
 	onRequest: (frame: WorkerGrantRequestFrame, handle: WorkerRunHandle) => void,
 	overrides: Partial<WorkerRunInput> = {},
 ) {
-	const env = await isolatePancodeEnv("pancode-worker-grant-");
+	ok(isolated);
+	const workDir = mkdtempSync(join(isolated.dir, "worker-"));
 	const previousCwd = process.cwd();
-	process.chdir(env.dir);
-	writeFileSync(join(env.dir, "mark.sh"), '#!/bin/sh\nprintf "x\\n" >> count.txt\n');
-	chmodSync(join(env.dir, "mark.sh"), 0o755);
+	process.chdir(workDir);
+	writeFileSync(join(workDir, "mark.sh"), '#!/bin/sh\nprintf "x\\n" >> count.txt\n');
+	chmodSync(join(workDir, "mark.sh"), 0o755);
 	const events: WorkerEvent[] = [];
 	const frames: WorkerGrantRequestFrame[] = [];
 	let requests = 0;
@@ -411,7 +421,7 @@ async function runGrantWorker(
 				allowedTools: ["bash"],
 				budget: { mode: "advisory", toolCalls: 18, synthesis: true, hardCap: 150 },
 				noSkills: true,
-				cwd: env.dir,
+				cwd: workDir,
 				onPermission: "escalate",
 				permitAllowance: { git: "inspect", asks: "main", approvalAuthority: "main" },
 				escalation: { timeoutMs: 15_000, fallback: "deny", grant: { attemptToken: TOKEN, attempt: 0 } },
@@ -425,7 +435,7 @@ async function runGrantWorker(
 			(event) => events.push(event),
 		);
 		const result = await worker.promise;
-		const countFile = join(env.dir, "count.txt");
+		const countFile = join(workDir, "count.txt");
 		const count = existsSync(countFile) ? readFileSync(countFile, "utf8") : "";
 		return { result, events, frames, count };
 	} finally {
@@ -433,7 +443,6 @@ async function runGrantWorker(
 		await worker?.promise;
 		await closeServer(server);
 		process.chdir(previousCwd);
-		env.restore();
 	}
 }
 
@@ -645,11 +654,11 @@ describe("cross-process grant records (M11)", () => {
 		return { state, ownerBus, owner, viewer, applied, changes, ask, answerPath, dispose };
 	}
 
-	it("carries a held ask to a second process through its run directory, applies only a bound answer, and withdraws a dead owner's ask", async () => {
-		const env = await isolatePancodeEnv("pancode-cross-grant-");
+	it("carries a held ask to a second process through its run directory, applies only a bound answer, and withdraws a dead owner's ask", () => {
+		ok(isolated);
+		const stateDir = pancodeStateDir();
+		const pair = crossProcessPair(stateDir, isolated.dir);
 		try {
-			const stateDir = pancodeStateDir();
-			const pair = crossProcessPair(stateDir, env.dir);
 			pair.ask("grant-1");
 			const record = JSON.parse(readFileSync(join(stateDir, "runs", "run-x", "grants", "grant-1.json"), "utf8"));
 			deepStrictEqual(
@@ -682,16 +691,15 @@ describe("cross-process grant records (M11)", () => {
 			pair.viewer.poll();
 			strictEqual(pair.changes[3]?.kind === "resolved" ? pair.changes[3].resolved.decidedBy : null, "revoked");
 			strictEqual(pair.viewer.answerForeign("run-x", "grant-2", "approve"), false);
-			pair.dispose();
 		} finally {
-			env.restore();
+			pair.dispose();
 		}
 	});
 
-	it("names the process that answered when the owner applies a cross-process answer", async () => {
-		const env = await isolatePancodeEnv("pancode-cross-origin-");
+	it("names the process that answered when the owner applies a cross-process answer", () => {
+		ok(isolated);
+		const pair = crossProcessPair(pancodeStateDir(), isolated.dir);
 		try {
-			const pair = crossProcessPair(pancodeStateDir(), env.dir);
 			pair.ask("grant-1");
 			pair.viewer.poll();
 			ok(pair.viewer.answerForeign("run-x", "grant-1", "deny"));
@@ -700,17 +708,16 @@ describe("cross-process grant records (M11)", () => {
 				pair.applied.map((entry) => [entry.decision, entry.answeredBy]),
 				[["deny", { pid: viewerSelf.pid, host }]],
 			);
-			pair.dispose();
 		} finally {
-			env.restore();
+			pair.dispose();
 		}
 	});
 
-	it("takes an answer through a private name, applies one written after a take, and drops one left when the owner answered first", async () => {
-		const env = await isolatePancodeEnv("pancode-cross-take-");
+	it("takes an answer through a private name, applies one written after a take, and drops one left when the owner answered first", () => {
+		ok(isolated);
+		const stateDir = pancodeStateDir();
+		const pair = crossProcessPair(stateDir, isolated.dir);
 		try {
-			const stateDir = pancodeStateDir();
-			const pair = crossProcessPair(stateDir, env.dir);
 			pair.ask("grant-2");
 			pair.viewer.poll();
 			// The owner's own card answers first; the viewer's answer lands after and must never apply.
@@ -739,17 +746,16 @@ describe("cross-process grant records (M11)", () => {
 				grants.filter((name) => !/^grant-\d\.json$/u.test(name)),
 				[],
 			);
-			pair.dispose();
 		} finally {
-			env.restore();
+			pair.dispose();
 		}
 	});
 
-	it("keeps a refused answer's ask pending under a fresh nonce and shows it again with the refusal", async () => {
-		const env = await isolatePancodeEnv("pancode-cross-refuse-");
+	it("keeps a refused answer's ask pending under a fresh nonce and shows it again with the refusal", () => {
+		ok(isolated);
+		const stateDir = pancodeStateDir();
+		const pair = crossProcessPair(stateDir, isolated.dir);
 		try {
-			const stateDir = pancodeStateDir();
-			const pair = crossProcessPair(stateDir, env.dir);
 			pair.ask("grant-1");
 			pair.viewer.poll();
 			ok(pair.viewer.answerForeign("run-x", "grant-1", "approve"));
@@ -771,9 +777,8 @@ describe("cross-process grant records (M11)", () => {
 				pair.applied.map((entry) => entry.requestId),
 				["grant-1"],
 			);
-			pair.dispose();
 		} finally {
-			env.restore();
+			pair.dispose();
 		}
 	});
 });

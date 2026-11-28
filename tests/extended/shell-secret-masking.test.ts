@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { doesNotMatch, ok, strictEqual } from "node:assert/strict";
-import { afterEach, it } from "node:test";
+import { afterEach, beforeEach, it } from "node:test";
 import { rememberResolvedSecret } from "../../src/core/sandbox/env-scrub.js";
 import { runOperatorShellLine } from "../../src/domains/session/operator-shell.js";
 import { CommandOutputMask } from "../../src/lib/output-mask/output-mask.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-shell-secret-masking-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 /**
  * Known credential values never reach a captured shell result: a credential

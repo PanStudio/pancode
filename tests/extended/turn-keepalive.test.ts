@@ -3,13 +3,16 @@
 /** Hosted prompt-cache keepalive (#423): which routes refresh, when, and when the turn's wait is not PanCode's. */
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { zstdDecompressSync } from "node:zlib";
 import type { PendingTelemetry } from "../../src/core/telemetry/producer.js";
 import { registerTelemetrySink } from "../../src/core/telemetry/producer.js";
+import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex.js";
 import {
 	type CacheKeepaliveReply,
 	type CacheKeepaliveRequest,
 	cacheKeepaliveOptions,
 	cacheKeepaliveRoute,
+	replayCacheKeepalive,
 } from "../../src/engine/cache-keepalive.js";
 import type { EngineModel } from "../../src/engine/types.js";
 import {
@@ -94,6 +97,13 @@ function harness(overrides: Partial<TurnKeepaliveDeps> = {}) {
 	return { keepalive, refreshes, advance, follow };
 }
 
+/** A Codex SSE request body as sent: Pi zstd-compresses it where Node can. */
+function codexBody(init: RequestInit | undefined): unknown {
+	const raw = Buffer.from(init?.body as Uint8Array);
+	const zstd = new Headers(init?.headers).get("content-encoding") === "zstd";
+	return JSON.parse((zstd ? zstdDecompressSync(raw) : raw).toString("utf8"));
+}
+
 test("routes refresh only where the output is capped and the cache lifetime is known", () => {
 	deepStrictEqual(cacheKeepaliveRoute(request(claude)), { ok: true, ttlMs: 300_000, delayMs: 270_000, outputTokens: 1 });
 	const responses = cacheKeepaliveRoute(request(model("openai-responses")));
@@ -140,21 +150,40 @@ test("a turn awaiting an attached dispatch refreshes its prefix before each expi
 	ok(last && last.spentUsd + last.warmUsd <= last.missUsd);
 });
 
-test("a Codex refresh carries max_output_tokens on the body after the turn's own payload edits", async () => {
-	const codex = model("openai-codex-responses");
+test("a Codex refresh sends its 16-token cap as max_output_tokens after the turn's own payload edits", async () => {
+	const codex = openaiCodex.synthesizeModel(
+		{ id: "fixture", runtime: "openai-codex", url: "https://codex.invalid/backend-api" },
+		"gpt-6-luna",
+		null,
+	);
+	const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" } }));
+	const bodies: Array<Record<string, unknown>> = [];
+	const fetch = async (_url: unknown, init?: RequestInit) => {
+		bodies.push(codexBody(init) as Record<string, unknown>);
+		const response = { id: "resp_1", status: "completed", output: [], usage: { input_tokens: 10, output_tokens: 1 } };
+		const events = [{ type: "response.completed", response }];
+		return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+			status: 200,
+			headers: { "content-type": "text/event-stream" },
+		});
+	};
 	const turn: CacheKeepaliveRequest = {
 		model: codex,
-		context: { messages: [] },
-		options: { onPayload: async (payload) => ({ ...(payload as object), tool_choice: "auto" }) },
+		context: { systemPrompt: "# Identity", messages: [{ role: "user", content: "Task", timestamp: 1 }] },
+		options: {
+			apiKey: `e30.${claims.toString("base64url")}.signature`,
+			transport: "sse",
+			fetch,
+			onPayload: async (payload: unknown) => ({ ...(payload as object), tool_choice: "auto" }),
+		} as never,
 	};
-	const options = cacheKeepaliveOptions(turn, 16, new AbortController().signal);
-	strictEqual(options.maxRetries, 0);
-	deepStrictEqual(await options.onPayload?.({ input: [] }, codex), {
-		input: [],
-		tool_choice: "auto",
-		max_output_tokens: 16,
-	});
-	strictEqual(cacheKeepaliveOptions(request(claude), 1, new AbortController().signal).onPayload, undefined);
+	const route = cacheKeepaliveRoute(turn);
+	if (!route.ok) throw new Error(route.reason);
+	strictEqual(route.outputTokens, 16);
+	strictEqual(cacheKeepaliveOptions(turn, route.outputTokens, new AbortController().signal).maxRetries, 0);
+	await replayCacheKeepalive(turn, route.outputTokens, new AbortController().signal);
+	strictEqual(bodies[0]?.max_output_tokens, 16);
+	strictEqual(bodies[0]?.tool_choice, "auto");
 });
 
 test("the keepalive stands down without a known lifetime, for cheap prefixes, settled turns and waits a person owns", async () => {

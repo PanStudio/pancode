@@ -107,6 +107,8 @@ test("a worker in a task worktree receives the source checkout's untracked handb
 	} finally {
 		process.chdir(previous);
 		await bundle.extension.stop?.();
+		await stopCompiledHandbookRefreshes();
+		await stopSisterRepositoryRefreshes();
 		env.restore();
 	}
 });
@@ -302,6 +304,7 @@ test("a repository without a handbook gets one compiled off the prompt path from
 			JSON.stringify(written),
 		);
 	} finally {
+		await stopCompiledHandbookRefreshes();
 		env.restore();
 	}
 });
@@ -350,6 +353,7 @@ test("an empty repository compiles no handbook and says nothing about one", asyn
 		const hints = await sessionStartHints(repo, attended);
 		ok(!hints.some(({ text }) => text.includes("No project handbook")), JSON.stringify(hints));
 	} finally {
+		await stopCompiledHandbookRefreshes();
 		env.restore();
 	}
 });
@@ -516,6 +520,7 @@ test("a scout in a sister repository gets that repository's rules, filtered by t
 		deepEqual(treeListing(two), before);
 	} finally {
 		await harness.stop();
+		await stopSisterRepositoryRefreshes();
 		env.restore();
 	}
 });
@@ -557,6 +562,7 @@ test("the repository owning a run's cwd decides sister rules: a nested clone is 
 	} finally {
 		process.chdir(previous);
 		await harness.stop();
+		await stopSisterRepositoryRefreshes();
 		env.restore();
 	}
 });
@@ -602,6 +608,7 @@ test("a task whose paths span two repositories is refused with the split instruc
 		ok(message.includes("Use one repository per task; all declared paths must stay inside it."), message);
 		ok(message.includes("dispatch one task per repository"), message);
 	} finally {
+		await stopSisterRepositoryRefreshes();
 		env.restore();
 	}
 });
@@ -653,6 +660,7 @@ test("the main session reading a sister repository gets its invariants once, lab
 		);
 		deepEqual(read(join(two, "src", "index.ts"), "s3"), []);
 	} finally {
+		await stopSisterRepositoryRefreshes();
 		env.restore();
 	}
 });

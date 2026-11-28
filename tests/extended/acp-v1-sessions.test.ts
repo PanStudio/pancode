@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { acpUsageSums } from "../../src/acp/adapter.js";
@@ -41,9 +41,18 @@ import { budgetAlertNotice } from "../../src/interactive/bus-notices.js";
 import { stdioPeer } from "../harness/acp-fake-transport.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { writeSettledRun } from "../harness/settled-run.js";
 import { readModelOf, telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-acp-v1-sessions-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 function fixture(
 	entries: ReadonlyArray<SessionEntry> = [],
@@ -288,7 +297,6 @@ test("ACP session/new carries the models block under _meta and _pancode/session/
 });
 
 test("ACP re-sends the thinking option once the live probe finds the reasoning a cold cache lacked", async () => {
-	const env = await isolatePancodeEnv("pancode-acp-thinking-probe-");
 	const stub = createServer((req, res) => {
 		const path = (req.url ?? "").split("?")[0] ?? "";
 		const body = path.endsWith("/model/info")
@@ -391,7 +399,6 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 		await done;
 		await providers.extension.stop?.();
 		await new Promise((resolve) => stub.close(resolve));
-		env.restore();
 	}
 });
 

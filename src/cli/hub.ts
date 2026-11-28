@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { changelogSections } from "../core/changelog.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { GLYPH } from "../core/glyphs.js";
 import { discoveryScore } from "../core/harness-discovery.js";
@@ -245,7 +246,13 @@ function updateLabel(update: HubCopyUpdate): string {
 }
 
 /** Existing JSON fields stay where old callers expect them; plan and apply are additive. */
-function lifecycleJson(operation: HubOperation, plan: HubActionPlan, apply: HubApplyResult, ok: boolean) {
+function lifecycleJson(
+	operation: HubOperation,
+	plan: HubActionPlan,
+	apply: HubApplyResult,
+	ok: boolean,
+	changelog: string | null,
+) {
 	const target = plan.steps.at(-1);
 	const last = apply.outcomes.at(-1);
 	const failure = apply.outcomes.find((item) => item.status === "failed" && item.error);
@@ -266,6 +273,7 @@ function lifecycleJson(operation: HubOperation, plan: HubActionPlan, apply: HubA
 			id: target?.identity.name,
 			path: target?.destination,
 			...(target?.source ? { sha256: target.source.sha256 } : {}),
+			...(operation === "update" ? { changelog } : {}),
 		};
 	if (operation === "remove")
 		return {
@@ -474,14 +482,17 @@ interface HubCommandOptions {
 	catalog?: string;
 }
 
-/** One reviewed plan and its outcome lines; the caller decides what follows them. */
+/**
+ * One reviewed plan and its outcome lines; the caller decides what follows them. A committed update also
+ * returns its pack's CHANGELOG.md sections newer than the version it replaced, up to the one it wrote.
+ */
 function runLifecycleStep(
 	operation: HubOperation,
 	ref: string,
 	scope: PluginScope | undefined,
 	parsed: Parsed,
 	options: HubCommandOptions,
-): { plan: HubActionPlan; apply: HubApplyResult; ok: boolean } {
+): { plan: HubActionPlan; apply: HubApplyResult; ok: boolean; changelog: string | null } {
 	const plan = planHubAction({
 		operation,
 		ref,
@@ -494,6 +505,24 @@ function runLifecycleStep(
 	if (!parsed.json) printStepReviews(plan);
 	const apply = applyHubAction(plan, { dryRun: parsed.dryRun });
 	const ok = apply.failed === 0 && (apply.dryRun || plan.applicable);
+	const target = plan.steps.at(-1);
+	const written = apply.outcomes.find(
+		(outcome) =>
+			outcome.status === "committed" &&
+			outcome.identity.ref === target?.identity.ref &&
+			outcome.identity.scope === target.identity.scope,
+	);
+	const from = target?.versions?.from;
+	const to = target?.versions?.to;
+	const file = written?.destination && path.join(written.destination, "CHANGELOG.md");
+	const sections =
+		operation === "update" && file && from && to && existsSync(file) && statSync(file).isFile()
+			? changelogSections(readFileSync(file, "utf8"), { from, to })
+			: [];
+	const changelog =
+		sections.length > 0
+			? sections.map((section) => [section.heading, ...section.lines].join("\n").trim()).join("\n\n")
+			: null;
 	if (!parsed.json) {
 		for (const outcome of apply.outcomes) {
 			const step = plan.steps.find(
@@ -519,8 +548,12 @@ function runLifecycleStep(
 				printError(`${operation} ${where} failed: ${message}${next ? `; ${next}` : ""}`);
 			}
 		}
+		if (changelog !== null && target)
+			process.stdout.write(
+				`what changed in ${target.identity.ref} (${target.identity.scope}) since ${from}:\n${changelog}\n`,
+			);
 	}
-	return { plan, apply, ok };
+	return { plan, apply, ok, changelog };
 }
 
 /** The planner's "plan with requirements" is surface-neutral; on the CLI that plan is one flag away. */
@@ -565,13 +598,20 @@ function updateEveryCopy(parsed: Parsed, options: HubCommandOptions, emit: (valu
 	}).copies.filter((copy) => copy.update && (!parsed.scope || copy.scope === parsed.scope));
 	const outdated = copies.filter((copy) => copy.kind !== "extension");
 	const extensions = copies.filter((copy) => copy.kind === "extension");
-	const results: Array<{ ref: string; scope: PluginScope; ok: boolean; error?: string; apply?: HubApplyResult }> = [];
+	const results: Array<{
+		ref: string;
+		scope: PluginScope;
+		ok: boolean;
+		error?: string;
+		apply?: HubApplyResult;
+		changelog?: string | null;
+	}> = [];
 	let last: HubApplyResult | undefined;
 	for (const copy of outdated) {
 		try {
-			const { apply, ok } = runLifecycleStep("update", copy.ref, copy.scope, parsed, options);
+			const { apply, ok, changelog } = runLifecycleStep("update", copy.ref, copy.scope, parsed, options);
 			if (apply.committed) last = apply;
-			results.push({ ref: copy.ref, scope: copy.scope, ok, apply });
+			results.push({ ref: copy.ref, scope: copy.scope, ok, apply, changelog });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			if (!parsed.json) printError(`update ${copy.ref} (${copy.scope}) failed: ${message}`);
@@ -1037,14 +1077,14 @@ async function executeHubCommand(
 		}
 		if (HUB_OPERATIONS.includes(parsed.command as HubOperation)) {
 			const operation = parsed.command as HubOperation;
-			const { plan, apply, ok } = runLifecycleStep(operation, ref, parsed.scope, parsed, options);
+			const { plan, apply, ok, changelog } = runLifecycleStep(operation, ref, parsed.scope, parsed, options);
 			const binaries = apply.dryRun
 				? []
 				: await syncHubPackBinaries(apply, options.cwd, (message) => {
 						if (!parsed.json) process.stderr.write(`${message}\n`);
 					});
 			for (const failure of binaries) printError(`a pinned program did not download: ${failure}`);
-			if (parsed.json) emit(lifecycleJson(operation, plan, apply, ok));
+			if (parsed.json) emit(lifecycleJson(operation, plan, apply, ok, changelog));
 			else printRefreshNote(apply);
 			return ok && binaries.length === 0 ? 0 : 1;
 		}

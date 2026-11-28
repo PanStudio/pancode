@@ -933,6 +933,7 @@ export function assistantSessionPayload(
 		"model",
 		"responseModel",
 		"responseId",
+		"rawStopReason",
 		"providerThinkingLevel",
 		"gatewayRouting",
 		"diagnostics",

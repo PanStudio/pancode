@@ -30,7 +30,7 @@ import {
 	seedOpenAICompatToolOrchestrator,
 	startOpenAICompatFixture,
 } from "../harness/openai-compat-fixture.js";
-import { scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
 // The 0.7.0 read-only contract: no file outside PanCode's home changes. PanCode still
 // writes its own home, so a read-only run keeps its session. The test
@@ -45,6 +45,7 @@ const sentinel = join(root, "sentinel");
 const runTmp = join(root, "tmp");
 const entry = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
 let fixture: OpenAICompatFixture;
+let isolatedEnv: IsolatedPancodeEnv | null = null;
 /** The tool call the fixture answers a main-agent turn with; null replies with text. */
 let mainToolCall: OpenAICompatToolCallScript | null = null;
 /** The tool results the main agent sent back, newest last. */
@@ -54,6 +55,7 @@ let workerToolCall: OpenAICompatToolCallScript | null = null;
 const workerResults: string[] = [];
 
 before(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-read-only-user-files-env-");
 	fixture = await startOpenAICompatFixture("done", {
 		toolCall: (request) => {
 			// Only a read-only worker's conversation carries the dispatch read-only section.
@@ -88,6 +90,8 @@ before(async () => {
 after(async () => {
 	await closeServer(fixture.server);
 	rmSync(root, { recursive: true, force: true });
+	isolatedEnv?.restore();
+	isolatedEnv = null;
 });
 
 function lastToolResult(request: Record<string, unknown>): string | null {

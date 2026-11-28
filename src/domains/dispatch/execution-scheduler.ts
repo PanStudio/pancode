@@ -11,7 +11,7 @@ import {
 } from "../agentives/index.js";
 import { endAttemptSeat, failAttemptSeat, joinAttemptSeat, seatAttempt } from "./attempt-ledger.js";
 import { newCodeRunId } from "./code-step.js";
-import type { DispatchRequest } from "./contract.js";
+import type { AbortReason, DispatchRequest } from "./contract.js";
 import type { DelegationPlan } from "./delegation-plan.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { ExecutionHandoff } from "./execution-handoff.js";
@@ -194,7 +194,7 @@ export interface ExecutionSchedulerAdapter {
 	 * output to a dependent as though it had passed.
 	 */
 	verifyWriteBoundary?(window: string, stepIds: ReadonlyArray<string>): Promise<ExecutionWriteBoundaryOutcome>;
-	cancel(assignmentId: string): void;
+	cancel(assignmentId: string, reason?: AbortReason): void;
 	/** Wait for owned continuations, including retry admission, before release. */
 	drainMember?(assignmentId: string): Promise<void>;
 	release(ownerId: string): void;
@@ -213,6 +213,8 @@ export interface ExecutionSchedulerAdapter {
 	ownerSessionId?: string | null;
 	/** Whether the initial plan was approved under read-only exemption. */
 	readOnlyPlan?: boolean;
+	/** Optional initial ledger `writes` roots for steps without scheduler-enforced boundary verification. */
+	initialStepWrites?(step: ExecutionPlanStep): ReadonlyArray<string> | undefined;
 	/** Called once the collective and its live edit handle are open, before the first wave launches. */
 	onCollectiveOpened?(handle: LiveCollectiveHandle): void;
 	/** Register a dynamically added step's dispatch request before preflight/reserve. */
@@ -312,7 +314,11 @@ async function openPlanLedger(
 	plan: ExecutionPlan,
 	agentSteps: ReadonlyArray<ExecutionPlanAgentStep>,
 	replayed: ReadonlyMap<string, ExecutionStepResult>,
-	{ ledgerId, fleetRoot }: Pick<ExecutionSchedulerAdapter, "ledgerId" | "fleetRoot">,
+	{
+		ledgerId,
+		fleetRoot,
+		initialStepWrites,
+	}: Pick<ExecutionSchedulerAdapter, "ledgerId" | "fleetRoot" | "initialStepWrites">,
 ): Promise<PlanLedger | undefined> {
 	const steps = plan.steps.filter((step) =>
 		step.kind === "agent" ? agentSteps.includes(step) : !replayed.has(step.id),
@@ -334,15 +340,23 @@ async function openPlanLedger(
 						),
 					},
 				}),
-		tasks: steps.map((step) => ({
-			title: `${step.id}: ${step.kind === "code" ? step.commandId : step.agentId}`,
-			brief: step.kind === "code" ? [step.commandId, ...(step.args ?? [])].join(" ") : step.task,
-			...(step.writes === undefined ? {} : { writes: [...step.writes] }),
-			dependsOn: step.dependencies.flatMap((id) => {
-				const at = index.get(id);
-				return at === undefined ? [] : [at];
-			}),
-		})),
+		tasks: steps.map((step) => {
+			const resolvedWrites =
+				step.writes !== undefined
+					? [...step.writes]
+					: step.kind === "agent"
+						? (initialStepWrites?.(step) ?? (step.scope === "workspace" ? ["."] : undefined))
+						: undefined;
+			return {
+				title: `${step.id}: ${step.kind === "code" ? step.commandId : step.agentId}`,
+				brief: step.kind === "code" ? [step.commandId, ...(step.args ?? [])].join(" ") : step.task,
+				...(resolvedWrites === undefined ? {} : { writes: [...resolvedWrites] }),
+				dependsOn: step.dependencies.flatMap((id) => {
+					const at = index.get(id);
+					return at === undefined ? [] : [at];
+				}),
+			};
+		}),
 	};
 	try {
 		const opened = board
@@ -568,12 +582,13 @@ async function cleanupExecutionRun(options: {
 	}
 }
 
-export async function executePlan(
-	initialPlan: ExecutionPlan,
-	adapter: ExecutionSchedulerAdapter,
-	signal?: AbortSignal,
-): Promise<ExecutionPlanResult> {
-	const run: SchedulerRun = {
+const LIVE_EDIT_CANCEL: AbortReason = {
+	cause: "steer",
+	detail: "canceled through live graph edit by the dispatching session",
+};
+
+function createSchedulerRun(initialPlan: ExecutionPlan, adapter: ExecutionSchedulerAdapter): SchedulerRun {
+	return {
 		plan: initialPlan,
 		adapter,
 		replayed: adapter.replayed ?? new Map<string, ExecutionStepResult>(),
@@ -593,6 +608,14 @@ export async function executePlan(
 		completedAt: new Map(),
 		lastMutationSeq: 0,
 	};
+}
+
+export async function executePlan(
+	initialPlan: ExecutionPlan,
+	adapter: ExecutionSchedulerAdapter,
+	signal?: AbortSignal,
+): Promise<ExecutionPlanResult> {
+	const run = createSchedulerRun(initialPlan, adapter);
 	const { replayed, stepsById, results, skipped, unneeded, needsDecision, canceledSteps } = run;
 	const { attemptsRun, repairsRun, writeBoundaries } = run;
 	const agentSteps = schedulableAgentSteps(run.plan, adapter, replayed);
@@ -614,11 +637,11 @@ export async function executePlan(
 	// aborted through this signal, which the runner turns into a process-group
 	// kill on the whole command tree.
 	const codeAbort = new AbortController();
-	const cancelOne = (owned: { assignmentId: string | null; canceled: boolean }): void => {
+	const cancelOne = (owned: { assignmentId: string | null; canceled: boolean }, reason?: AbortReason): void => {
 		if (owned.assignmentId === null || owned.canceled) return;
 		owned.canceled = true;
 		try {
-			adapter.cancel(owned.assignmentId);
+			adapter.cancel(owned.assignmentId, reason);
 		} catch (error) {
 			cleanupErrors.push(error);
 		}
@@ -737,7 +760,7 @@ export async function executePlan(
 				restartingSteps,
 				cancelRunning: (stepId) => {
 					const owned = running.get(stepId);
-					if (owned !== undefined) cancelOne(owned);
+					if (owned !== undefined) cancelOne(owned, LIVE_EDIT_CANCEL);
 				},
 			});
 			adapter.collectives?.register(liveController.handle);
@@ -867,8 +890,10 @@ export async function executePlan(
 									},
 								);
 								terminals.push(Promise.allSettled([terminal]));
-								if (stopped || signal?.aborted || editedCancelledSteps.has(step.id) || restartingSteps.has(step.id)) {
+								if (stopped || signal?.aborted) {
 									cancelOne(owned);
+								} else if (editedCancelledSteps.has(step.id) || restartingSteps.has(step.id)) {
+									cancelOne(owned, LIVE_EDIT_CANCEL);
 								}
 							} catch (error) {
 								running.delete(step.id);

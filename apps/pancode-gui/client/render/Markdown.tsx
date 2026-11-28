@@ -896,6 +896,14 @@ export const MarkdownContent = memo(function MarkdownContent({
 
 const NO_TOKENS: readonly MarkdownToken[] = [];
 
+function scrollingAncestor(element: HTMLElement): HTMLElement | null {
+	for (let node = element.parentElement; node !== null; node = node.parentElement) {
+		const { overflowY } = getComputedStyle(node);
+		if (overflowY === "auto" || overflowY === "scroll") return node;
+	}
+	return null;
+}
+
 /**
  * A table wider than its column scrolls inside this wrapper. A scrolling region has to take focus
  * so the keyboard can move it, but a table that fits should not add a Tab stop, so focus and the
@@ -909,11 +917,24 @@ function TableViewport({ children, action }: { children: ReactNode; action: Reac
 		if (!element) return;
 		const measure = () => setScrolls(element.scrollWidth > element.clientWidth + 1);
 		measure();
-		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-		if (observer !== null) {
+		if (typeof ResizeObserver !== "undefined") {
+			const observer = new ResizeObserver(measure);
 			observer.observe(element);
 			if (element.firstElementChild) observer.observe(element.firstElementChild);
-			return () => observer.disconnect();
+			// A settled turn off screen skips layout (content-visibility), so the table hears nothing when the
+			// transcript narrows. The scroller it sits in is never skipped; only its width bears on the table.
+			const viewport = scrollingAncestor(element);
+			let width: number | undefined;
+			const column = new ResizeObserver(([entry]) => {
+				if (entry === undefined || entry.contentRect.width === width) return;
+				width = entry.contentRect.width;
+				measure();
+			});
+			if (viewport) column.observe(viewport);
+			return () => {
+				observer.disconnect();
+				column.disconnect();
+			};
 		}
 		// A browser without ResizeObserver can still render and keyboard-scroll wide tables.
 		window.addEventListener("resize", measure);
