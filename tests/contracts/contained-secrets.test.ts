@@ -4,7 +4,7 @@ import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runBashCommand } from "../../src/core/bash-exec.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
@@ -17,14 +17,18 @@ import {
 } from "../../src/core/sandbox/env-scrub.js";
 import { mainSandboxPolicy, planMainSandboxSpawn } from "../../src/core/sandbox/main-session.js";
 import { withMountAliases } from "../../src/core/sandbox/mount-aliases.js";
-import { discoverSecretMasks } from "../../src/core/sandbox/secret-files.js";
+import { discoverSecretMasks, isSecretPath } from "../../src/core/sandbox/secret-files.js";
 import { signalSandboxPayload } from "../../src/core/sandbox/signal.js";
 import { workerSandboxMasks } from "../../src/core/sandbox/worker-process.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import { workerSecretPaths } from "../../src/lib/secrets/secret-paths.js";
+import {
+	HOME_SECRET_RELATIVE_PATHS,
+	WORKSPACE_SECRET_PATHS,
+	workerSecretPaths,
+} from "../../src/lib/secrets/secret-paths.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
@@ -354,6 +358,31 @@ test("a scratch root's flat cache directory of 25,000 files is read whole and th
 		"run-a/config/credentials.json",
 		"run-b/config/credentials.json",
 	]);
+});
+
+test("a walked root masks every listed secret path, at its top and nested, as isSecretPath judges it", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-names-")));
+	const created: Array<{ relative: string; directory: boolean }> = [];
+	for (const [index, entry] of [...WORKSPACE_SECRET_PATHS, ...HOME_SECRET_RELATIVE_PATHS].entries()) {
+		const directory = entry.endsWith("/");
+		const name = entry.replace(/\/+$/u, "").replaceAll("*", "x");
+		for (const relative of [`e${index}/${name}`, `e${index}/nested/${name}`]) {
+			const absolute = join(root, relative);
+			mkdirSync(directory ? absolute : dirname(absolute), { recursive: true });
+			if (!directory) writeFileSync(absolute, `${FAKE_PRIVATE_KEY}_authToken=fake\n`);
+			created.push({ relative, directory });
+		}
+	}
+
+	const scan = discoverSecretMasks({ workspaceRoots: [root] });
+	strictEqual(scan.capped, false);
+	const masked = (absolute: string): boolean =>
+		scan.masks.some((mask) => absolute === mask.path || absolute.startsWith(`${mask.path}/`));
+	for (const { relative, directory } of created) {
+		const absolute = join(root, relative);
+		strictEqual(isSecretPath(relative, absolute, directory), true, relative);
+		strictEqual(masked(absolute), true, relative);
+	}
 });
 
 test("a workspace scan is reused past 10 s while the git index is unchanged, and redone once it changes", () => {
