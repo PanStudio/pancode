@@ -22,7 +22,7 @@ import { seedForkCallJournal } from "../../src/domains/telemetry/call-journal.js
 import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createTurnControlRunner } from "../../src/session-control/turn-control-runner.js";
-import { DispatchArtifactProvider } from "../../src/session-control/view-artifacts.js";
+import { DispatchArtifactProvider } from "../../src/session-control/view-artifacts/dispatch-results.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { loadVerifiedScoutSource } from "../../src/tools/dispatch-scout-admission.js";
 import { createRegistry } from "../../src/tools/registry.js";

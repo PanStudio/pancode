@@ -7,11 +7,11 @@ import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
 import { getKeybindings, Input, setKeybindings, stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
 import { ViewOverlayView } from "../../src/interactive/view/view-overlay.js";
-import {
-	type ArtifactProviderDeps,
-	type ViewArtifact,
-	type ViewArtifactLoadResult,
-	WorkspaceArtifactProvider,
+import { WorkspaceArtifactProvider } from "../../src/session-control/view-artifacts/workspace-files.js";
+import type {
+	ArtifactProviderDeps,
+	ViewArtifact,
+	ViewArtifactLoadResult,
 } from "../../src/session-control/view-artifacts.js";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));

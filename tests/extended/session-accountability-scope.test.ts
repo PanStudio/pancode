@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
-import { AccountabilityArtifactProvider } from "../../src/session-control/view-artifacts.js";
+import { AccountabilityArtifactProvider } from "../../src/session-control/view-artifacts/accountability.js";
 import { fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 import { writeSettledRun } from "../harness/settled-run.js";
