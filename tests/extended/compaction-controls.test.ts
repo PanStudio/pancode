@@ -3330,4 +3330,54 @@ describe("compaction trigger output reservation", () => {
 			"an unknown window keeps the summary reserve unbounded",
 		);
 	});
+
+	it("under 52,428 a capped route's automatic trigger sits below its fit line, and from 52,428 nothing moves (ctx F2)", async () => {
+		const { effectiveCompactionThreshold } = await import("../../src/domains/session/compaction/auto.js");
+		const { fitOutputReserve, foldTriggerReserve } = await import("../../src/domains/context/fold/pressure.js");
+		const { admissibleOutputReserve, requestOutputReserve } = await import("../../src/engine/apis/output-budget.js");
+		const { summaryOutputReserve } = await import("../../src/domains/session/compaction/summary-output.js");
+		// A local non-reasoning route with a small output limit: its turn reserve (the limit plus Pi's margin) is no more
+		// than the admissible one, so it fits at the turn reserve and the old trigger was the fit line itself; the
+		// post-tool guard took the overflow path at every fold (ctx A2 lens: 40,960 forced 5 of 5).
+		const table: Array<[window: number, maxTokens: number, trigger: number]> = [
+			[24_576, 2_048, 15_974], // was 18,432, the fit line
+			[30_720, 2_048, 21_504], // was 24,576
+			[40_960, 4_096, 28_672], // was 32,768
+			[52_428, 8_192, 41_779], // from 52,428 unchanged, fit line included
+			[131_072, 8_192, 104_858],
+		];
+		for (const [window, maxTokens, expected] of table) {
+			const model = {
+				provider: "f2",
+				baseUrl: "http://f2.invalid",
+				id: "f2",
+				api: "openai-completions",
+				maxTokens,
+				reasoning: false,
+			};
+			const turnReserve = requestOutputReserve(model as never, maxTokens, window, 0);
+			const fitReserve = fitOutputReserve({
+				window,
+				turnReserve,
+				admissibleReserve: admissibleOutputReserve(window, model.api),
+				hardReserve: false,
+			});
+			const base = {
+				window,
+				summaryReserve: () => summaryOutputReserve(model as never, { summaryOnChatRoute: true }),
+				turnReserve: () => turnReserve,
+			};
+			const withFit = foldTriggerReserve({ ...base, fit: { triggerWindow: window, fitReserve: () => fitReserve } });
+			// Rounded: the fraction round-trips through a float.
+			const trigger = Math.round(effectiveCompactionThreshold(0.8, window, withFit) * window);
+			strictEqual(trigger, expected, `${window}: trigger`);
+			if (window < 52_428)
+				strictEqual(
+					window - fitReserve - trigger,
+					Math.ceil(window / 10),
+					`${window}: a tenth of the window under the fit line`,
+				);
+			else strictEqual(withFit, foldTriggerReserve(base), `${window}: the reserve is byte-identical`);
+		}
+	});
 });
