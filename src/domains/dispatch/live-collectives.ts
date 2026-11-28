@@ -66,7 +66,7 @@ export type LiveGraphEditResult =
 	  }
 	| { ok: false; reason: string };
 
-export interface LiveCollectiveSnapshot {
+interface LiveCollectiveSnapshot {
 	collectiveId: string;
 	ledgerId: string;
 	plan: ExecutionPlan;

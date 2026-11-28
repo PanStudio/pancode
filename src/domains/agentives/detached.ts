@@ -14,7 +14,7 @@ import { heldLedger, hostLedger, readCollective, releaseHostLedger } from "./wri
 /** Marker written in `collective.collect.session` when a sessionless process (e.g. `pancode fleet`) collects. */
 export const SESSIONLESS_COLLECTOR = "(sessionless)";
 
-export type DetachCollectiveInput = Omit<BodyOf<"collective.detach">, "kind">;
+type DetachCollectiveInput = Omit<BodyOf<"collective.detach">, "kind">;
 
 async function withCollectiveWrite<T>(ledgerId: string, action: (ledger: AgentLedger) => T, root?: string): Promise<T> {
 	for (let attempt = 0; attempt < 2; attempt += 1) {

@@ -19,7 +19,7 @@ import { heldLedger, hostLedger, readCollective, releaseHostLedger } from "./wri
 
 const GRAPH_EDIT_MAX_TASKS = 64;
 
-export interface PeerTask {
+interface PeerTask {
 	title: string;
 	/** The task's brief text; the ledger keeps its digest, the run record keeps the text. */
 	brief: string;
@@ -35,7 +35,7 @@ export interface PeerCollective {
 	tasks: string[];
 }
 
-export interface OpenPeerCollectiveInput {
+interface OpenPeerCollectiveInput {
 	ledger: string;
 	/** Who opened it, for the record: a tool call, a plan, a detached batch. */
 	origin: string;
@@ -59,7 +59,7 @@ type CollectivePolicy = Pick<BodyOf<"collective.open">, "form" | "audience" | "c
 	workers: number;
 };
 
-export interface OpenCollectiveInput extends OpenPeerCollectiveInput {
+interface OpenCollectiveInput extends OpenPeerCollectiveInput {
 	policy: CollectivePolicy;
 }
 
@@ -177,7 +177,7 @@ export function endSeat(ledger: AgentLedger, collective: string, end: AttemptEnd
 }
 
 /** Where a run's grants go: the seat its run registry row names (spec 7.1, locator). */
-export interface LedgerSeat {
+interface LedgerSeat {
 	ledger: string;
 	collective: string;
 	member: string;
@@ -267,7 +267,7 @@ function completionManifest(view: CollectiveView): string {
 }
 
 /** An outcome the closer decides, overriding the one the attempts imply, with why. */
-export type CloseVerdict = Pick<BodyOf<"collective.close">, "outcome"> & { reason: string };
+type CloseVerdict = Pick<BodyOf<"collective.close">, "outcome"> & { reason: string };
 
 /**
  * Close a collective once its work settled, ending any attempt that never reported as abandoned. Closing an already

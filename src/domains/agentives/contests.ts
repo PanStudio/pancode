@@ -13,11 +13,11 @@ import type { AgentLedger, HostEntryDraft } from "./ledger.js";
 import { hostLedger, releaseHostLedger } from "./writer-registry.js";
 
 export type ContestIsolation = "enforced" | "unenforced";
-export type AttemptOutcome = BodyOf<"attempt.end">["outcome"];
-export type NoRunReason = NonNullable<BodyOf<"attempt.end">["noRun"]>;
-export type CloseOutcome = BodyOf<"collective.close">["outcome"];
+type AttemptOutcome = BodyOf<"attempt.end">["outcome"];
+type NoRunReason = NonNullable<BodyOf<"attempt.end">["noRun"]>;
+type CloseOutcome = BodyOf<"collective.close">["outcome"];
 
-export interface SandboxIsolationReceipt {
+interface SandboxIsolationReceipt {
 	readonly mode: string;
 	readonly backend: string | null;
 	readonly available?: boolean | null;
@@ -139,7 +139,7 @@ function defaultMemberCapabilities(peerData: boolean): BodyOf<"member.join">["ca
 	};
 }
 
-export interface MemberJoinInput {
+interface MemberJoinInput {
 	run: string;
 	agent: string;
 	role?: string;
@@ -148,7 +148,7 @@ export interface MemberJoinInput {
 	model?: string;
 }
 
-export interface AttemptEndInput {
+interface AttemptEndInput {
 	outcome: AttemptOutcome;
 	run?: string;
 	noRun?: NoRunReason;
@@ -157,7 +157,7 @@ export interface AttemptEndInput {
 	settlement?: string;
 }
 
-export interface ContestBoardOptions {
+interface ContestBoardOptions {
 	ledgerId: string;
 	root?: string | undefined;
 	origin: string;
@@ -369,7 +369,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 	};
 }
 
-export interface CouncilBoardOptions {
+interface CouncilBoardOptions {
 	ledgerId: string;
 	root?: string;
 	origin: string;
@@ -478,7 +478,7 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 	};
 }
 
-export interface ReviewBoardOptions {
+interface ReviewBoardOptions {
 	ledgerId: string;
 	root?: string | undefined;
 	origin: string;
@@ -489,7 +489,7 @@ export interface ReviewBoardOptions {
 	writes?: readonly string[] | undefined;
 }
 
-export interface ReviewBoard {
+interface ReviewBoard {
 	readonly ledger: AgentLedger;
 	readonly ledgerId: string;
 	readonly collective: string;

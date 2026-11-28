@@ -52,7 +52,7 @@ function subjectOf(body: LedgerBody): string | null {
 	}
 }
 
-export interface AudienceInput {
+interface AudienceInput {
 	policy: AudiencePolicy;
 	/** The round in progress: one past the last `round.barrier` of the collective. */
 	round: number;

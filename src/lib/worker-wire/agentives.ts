@@ -40,8 +40,7 @@ const Strict = { additionalProperties: false } as const;
 const Audience = Type.String({ pattern: "^(coord|all|slot:m[1-9][0-9]*|round:[1-9][0-9]*:m[1-9][0-9]*)$" });
 export type LedgerAudience = "coord" | "all" | `slot:${string}` | `round:${number}:${string}`;
 
-export const LEDGER_PRINCIPALS = ["host", "main", "operator", "member", "acp-client"] as const;
-export type LedgerPrincipal = (typeof LEDGER_PRINCIPALS)[number];
+const LEDGER_PRINCIPALS = ["host", "main", "operator", "member", "acp-client"] as const;
 
 const Author = Type.Object(
 	{
@@ -100,12 +99,12 @@ const Settle = Type.Union([
 	),
 ]);
 
-export const COLLECTIVE_FORMS = ["peers", "competitors", "serialized"] as const;
-export const AUDIENCE_POLICIES = ["all", "slot", "round"] as const;
+const COLLECTIVE_FORMS = ["peers", "competitors", "serialized"] as const;
+const AUDIENCE_POLICIES = ["all", "slot", "round"] as const;
 export type AudiencePolicy = (typeof AUDIENCE_POLICIES)[number];
-export const ATTEMPT_OUTCOMES = [...RUN_OUTCOMES, "abandoned"] as const;
-export const GRANT_STATES = ["pending", "authorized", "denied", "expired", "revoked", "completed", "failed"] as const;
-export const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"] as const;
+const ATTEMPT_OUTCOMES = [...RUN_OUTCOMES, "abandoned"] as const;
+const GRANT_STATES = ["pending", "authorized", "denied", "expired", "revoked", "completed", "failed"] as const;
+const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"] as const;
 
 /** Appended by the host only; each records what its named authority decided (spec 2.3). */
 const HOST_BODIES = {
@@ -236,8 +235,7 @@ export type ProposedBody = BodiesOf<typeof PROPOSED_BODIES>;
 export type HostBody = BodiesOf<typeof HOST_BODIES>;
 export type LedgerBody = ProposedBody | HostBody;
 export type LedgerKind = LedgerBody["kind"];
-export type ProposedKind = ProposedBody["kind"];
-export type HostKind = HostBody["kind"];
+type ProposedKind = ProposedBody["kind"];
 export type BodyOf<K extends LedgerKind> = Extract<LedgerBody, { kind: K }>;
 export type CollectiveOpenBody = BodyOf<"collective.open">;
 export type LedgerTaskDef = Static<typeof TaskDef>;
@@ -261,7 +259,7 @@ const Proposal = Type.Object(
 );
 export type LedgerProposal = Omit<Static<typeof Proposal>, "body"> & { body: ProposedBody };
 
-export type LedgerParse<T> = { ok: true; value: T } | { ok: false; reason: string };
+type LedgerParse<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 /**
  * The first schema error as one line a weak model can act on: where, what it accepts, and what was sent (a string's

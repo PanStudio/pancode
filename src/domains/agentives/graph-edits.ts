@@ -11,7 +11,7 @@ import type { CollectiveView, GraphProposalView } from "./fold.js";
 import { AgentLedgerError } from "./store.js";
 import { hostLedger } from "./writer-registry.js";
 
-export interface ReviseGraphInput {
+interface ReviseGraphInput {
 	ledger: string;
 	collective: string;
 	add?: ReadonlyArray<{
@@ -37,7 +37,7 @@ export interface ReviseGraphInput {
 	plan?: string;
 }
 
-export type ReviseGraphResult =
+type ReviseGraphResult =
 	| { ok: true; entry: LedgerEntry; addedTasks: ReadonlyArray<string>; view: CollectiveView }
 	| { ok: false; reason: string };
 

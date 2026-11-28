@@ -32,9 +32,9 @@ import type { LedgerCursor, LedgerDeltas, LedgerSnapshot, LedgerViewEntry } from
 import { deltas, snapshot, viewEntry } from "./view.js";
 
 /** Discretionary bytes one recipient's inbox may hold, per collective. */
-export const LEDGER_INBOX_MAX_BYTES = 64 * 1024;
+const LEDGER_INBOX_MAX_BYTES = 64 * 1024;
 /** Discretionary bytes one collective may hold. */
-export const LEDGER_COLLECTIVE_MAX_BYTES = 1024 * 1024;
+const LEDGER_COLLECTIVE_MAX_BYTES = 1024 * 1024;
 
 /** How a proposal arrived; it, not the payload, names the principal (spec 4). */
 export type LedgerIngress =
@@ -42,9 +42,7 @@ export type LedgerIngress =
 	| { principal: "main" | "operator" }
 	| { principal: "acp-client" };
 
-export type LedgerAdmission =
-	| { ok: true; entry: LedgerViewEntry }
-	| { ok: false; code: LedgerRefusalCode; reason: string };
+type LedgerAdmission = { ok: true; entry: LedgerViewEntry } | { ok: false; code: LedgerRefusalCode; reason: string };
 
 function refuse(code: LedgerRefusalCode, reason: string): Extract<LedgerAdmission, { ok: false }> {
 	return { ok: false, code, reason };

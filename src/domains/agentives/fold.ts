@@ -111,7 +111,7 @@ export interface StopView {
 	target: string;
 	reason: string;
 }
-export interface DetachedCollectiveView {
+interface DetachedCollectiveView {
 	at: string;
 	batchId?: string;
 	session?: string;
