@@ -1061,4 +1061,34 @@ describe("execution scheduler lifecycle", () => {
 		strictEqual(attempt?.end?.settlement, digest);
 		ok(collective?.close);
 	});
+
+	it("joins a code seat under its run before the step runs, and a resumed root's collective names what it replayed", async () => {
+		const f = fixture();
+		f.adapter.ledgerId = "session-code-join";
+		f.adapter.fleetRoot = { id: "fleet-new1", resumedFrom: "fleet-old1" };
+		f.adapter.replayed = new Map([["a", result("a")]]);
+		let inFlight: string | undefined;
+		f.adapter.runCode = async (s, _handoffs, _signal, _prior, runId) => {
+			const live = foldLedger(readLedgerSource("session-code-join").entries).collectives.at(-1);
+			inFlight = live?.attempts.find((attempt) => attempt.joined && attempt.end === undefined)?.run;
+			return { ...result(s.id), terminalRunId: runId };
+		};
+		await executePlan(
+			compileExecutionPlan({
+				topology: "parallel",
+				rootTask: "code join",
+				maxWorkers: 1,
+				onFailure: "continue",
+				steps: [step("a"), { kind: "code", id: "check", commandId: "test", scope: "readonly", dependencies: ["a"] }],
+			}),
+			f.adapter,
+		);
+		const collective = foldLedger(readLedgerSource("session-code-join").entries).collectives.at(-1);
+		ok(inFlight?.startsWith("code-"));
+		strictEqual(collective?.attempts.at(-1)?.end?.run, inFlight);
+		deepStrictEqual(
+			[collective?.policy.root, collective?.policy.resumes],
+			["fleet-new1", { root: "fleet-old1", replayed: [{ step: "a", run: "run-a" }] }],
+		);
+	});
 });

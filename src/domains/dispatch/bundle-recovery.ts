@@ -13,7 +13,7 @@ import { reconcileOrphanAssignments } from "./assignment-reconcile.js";
 import { assignmentProcessOwnerAlive, listStoredAssignments, settleStoredAssignment } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { endRecoveredAttempts } from "./ledger-recovery.js";
+import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
 import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { assignmentStatusForOutcome } from "./outcome.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
@@ -72,9 +72,15 @@ export function createStartupRecovery(rt: DispatchRuntime) {
 			);
 			// Their ledger attempts end once each run's record has landed, citing it.
 			void rt.runs.trackDurableWrite(
-				Promise.all(sealing).then(() =>
-					endRecoveredAttempts(runLedger, [...seated, ...recovery.unsealed.map(({ runId }) => runId)], pancodeStateDir()),
-				),
+				Promise.all(sealing)
+					.then(() =>
+						endRecoveredAttempts(runLedger, [...seated, ...recovery.unsealed.map(({ runId }) => runId)], pancodeStateDir()),
+					)
+					.then(() => sealOrphanedFleetRoots(runLedger, pancodeStateDir()))
+					.then((sealed) => {
+						if (sealed > 0 && process.env.PANCODE_INTERACTIVE !== "1")
+							process.stderr.write(`[dispatch] fleet recovery: sealed=${sealed} orphaned root(s)\n`);
+					}),
 			);
 			if (recovery.abandoned > 0 || recovery.sealed > 0) {
 				await runLedger.persist();

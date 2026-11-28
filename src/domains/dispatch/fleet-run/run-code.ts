@@ -9,7 +9,6 @@ import {
 	type CodeStepRunInput,
 	codeStepDir,
 	commitPointSnapshot,
-	newCodeRunId,
 	preflightCodeStep,
 	runCodeStep,
 	workspaceChangedPaths,
@@ -30,6 +29,7 @@ export async function runFleetCodeStep(
 	_handoffs: ReadonlyArray<ExecutionHandoff>,
 	signal: AbortSignal,
 	priorResults: ReadonlyMap<string, ExecutionStepResult>,
+	codeRunId: string,
 ): Promise<ExecutionStepResult> {
 	const {
 		refuseCanceledAdmission,
@@ -96,7 +96,6 @@ export async function runFleetCodeStep(
 			}
 		}
 	}
-	const codeRunId = newCodeRunId();
 	// A loop check or gate executes what the workers before it wrote, so it runs
 	// where host verification runs a check; an action or commit step is the
 	// operator's own command and runs as before.

@@ -42,6 +42,8 @@ export interface AttemptView {
 	rev?: number;
 	slot?: number;
 	run?: string;
+	/** The id the attempt was queued under before its run existed. */
+	alias?: string;
 	joined: boolean;
 	end?: Omit<BodyOf<"attempt.end">, "kind" | "member" | "attempt"> & { entry: string };
 }
@@ -308,6 +310,7 @@ function joinMember(acc: CollectiveAcc, { body }: { body: BodyOf<"member.join"> 
 	const attempt = attemptOf(acc, attemptId, member);
 	attempt.joined = true;
 	attempt.run = join.run;
+	if (join.alias !== undefined) attempt.alias = join.alias;
 	seat(acc, member).join = join;
 }
 

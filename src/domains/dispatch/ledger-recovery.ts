@@ -1,9 +1,26 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
-import { closeCollective, endSeat, hostLedger, releaseHostLedger } from "../agentives/index.js";
+import {
+	type AgentLedger,
+	type CollectiveView,
+	closeCollective,
+	endSeat,
+	hostLedger,
+	ledgerDir,
+	normalizeLedgerId,
+	releaseHostLedger,
+} from "../agentives/index.js";
 import { readSettledRun } from "../telemetry/index.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import {
+	fleetRootState,
+	listFleetRootRecords,
+	ownerGoneFleetDocument,
+	readFleetResult,
+	writeFleetResult,
+} from "./fleet-root-record.js";
 import { isOpenRunRow } from "./orphan-recovery.js";
 import type { RunRegistry } from "./state.js";
 
@@ -39,26 +56,77 @@ export async function endRecoveredAttempts(
 			const ledger = await hostLedger(ledgerId);
 			const view = ledger.collective(collective);
 			const closable = view !== undefined && view.close === undefined && ledger.state === "open";
-			let live = false;
-			for (const attempt of closable ? view.attempts : []) {
-				if (attempt.end !== undefined || attempt.run === undefined) continue;
-				const row = runs.get(attempt.run) ?? undefined;
-				if (row !== undefined && isOpenRunRow(row)) {
-					live = true;
-					continue;
-				}
-				const settled = readSettledRun(stateDir, attempt.run)?.settled;
-				endSeat(ledger, collective, {
-					member: attempt.member,
-					attempt: attempt.id,
-					run: attempt.run,
-					outcome: settled?.outcome ?? row?.outcome ?? "abandoned",
-					...(settled !== undefined && SETTLEMENT_DIGEST.test(settled.digest) ? { settlement: settled.digest } : {}),
-				});
-			}
+			const live = closable && endSettledAttempts(ledger, view, runs, stateDir);
 			await (closable && !live ? closeCollective(ledgerId, collective) : releaseHostLedger(ledgerId));
 		} catch (error) {
 			reportDispatchDiagnostic(`end the recovered attempts on agent ledger ${ledgerId}`, error);
 		}
 	}
+}
+
+/**
+ * End each open attempt on a collective whose run is no longer open, with that run's settled outcome, or abandoned when
+ * none landed. Returns whether any attempt's run is still open.
+ */
+function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: RunRegistry, stateDir: string): boolean {
+	let live = false;
+	for (const attempt of view.attempts) {
+		if (attempt.end !== undefined || attempt.run === undefined) continue;
+		const row = runs.get(attempt.run) ?? undefined;
+		if (row !== undefined && isOpenRunRow(row)) {
+			live = true;
+			continue;
+		}
+		const settled = readSettledRun(stateDir, attempt.run)?.settled;
+		endSeat(ledger, view.id, {
+			member: attempt.member,
+			attempt: attempt.id,
+			run: attempt.run,
+			outcome: settled?.outcome ?? row?.outcome ?? "abandoned",
+			...(settled !== undefined && SETTLEMENT_DIGEST.test(settled.digest) ? { settlement: settled.digest } : {}),
+		});
+	}
+	return live;
+}
+
+/**
+ * Seal every fleet root whose owner died before its verdict: its collective closes failed, saying so, and its root
+ * record seals with the owner-gone result `fleet wait` prints. Nothing else would, since only the owner seals a root.
+ * A collective with a run still open, or on a session another live process holds, stays open for that process.
+ */
+export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string): Promise<number> {
+	let sealed = 0;
+	for (const record of listFleetRootRecords()) {
+		if (fleetRootState(record, readFleetResult(record.rootId) !== null) !== "orphaned") continue;
+		const session = record.session ?? null;
+		const ledgerId = normalizeLedgerId(session ?? record.rootId);
+		if ((session === null || registeredLiveOwner(session) === null) && existsSync(ledgerDir(ledgerId))) {
+			try {
+				const ledger = await hostLedger(ledgerId);
+				const views = ledger.source.entries.flatMap((entry) => {
+					const view = entry.body.kind === "collective.open" ? ledger.collective(entry.collective) : undefined;
+					return view?.policy.root === record.rootId && view.close === undefined ? [view] : [];
+				});
+				let closed = false;
+				for (const view of ledger.state === "open" ? views : []) {
+					if (endSettledAttempts(ledger, view, runs, stateDir)) continue;
+					await closeCollective(ledgerId, view.id, false, {
+						outcome: "failed",
+						reason: `owner pid ${record.pid} on ${record.host} exited before fleet root ${record.rootId} reached a verdict`,
+					});
+					closed = true;
+				}
+				if (!closed) await releaseHostLedger(ledgerId);
+			} catch (error) {
+				reportDispatchDiagnostic(`close the orphaned fleet root ${record.rootId} on agent ledger ${ledgerId}`, error);
+			}
+		}
+		try {
+			writeFleetResult(record.rootId, ownerGoneFleetDocument(record));
+			sealed += 1;
+		} catch (error) {
+			reportDispatchDiagnostic(`seal the orphaned fleet root ${record.rootId}`, error);
+		}
+	}
+	return sealed;
 }

@@ -643,9 +643,11 @@ async function runFleetHoldingWorkspace(
 			},
 			reserve: (reservedPlan, admissions) => reserveFleetMembers(fleet, reservedPlan, admissions),
 			ledgerId: normalizeLedgerId(dispatchOwnerOf(dispatch).sessionId ?? fleetRootId),
+			fleetRoot: { id: fleetRootId, resumedFrom: input.resume?.record.id ?? null },
 			run: (step, handoffs, reservation, place, signal) =>
 				runFleetAgentStep(fleet, step, handoffs, reservation, place, signal),
-			runCode: (step, handoffs, signal, priorResults) => runFleetCodeStep(fleet, step, handoffs, signal, priorResults),
+			runCode: (step, handoffs, signal, priorResults, runId) =>
+				runFleetCodeStep(fleet, step, handoffs, signal, priorResults, runId),
 			decideLoop: (decision) => decideFleetLoop(fleet, decision),
 			beginWriteBoundary: (window, stepIds) => boundaryEnforcer.begin(window, stepIds),
 			verifyWriteBoundary: (window, stepIds) => boundaryEnforcer.verify(window, stepIds),
