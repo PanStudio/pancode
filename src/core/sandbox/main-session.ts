@@ -5,7 +5,6 @@ import {
 	chmodSync,
 	existsSync,
 	lstatSync,
-	mkdirSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
@@ -17,6 +16,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
+import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, relativePathEscapes } from "../path-containment.js";
 import { renderCount } from "../telemetry/render.js";
@@ -1115,7 +1115,7 @@ function planMainSandboxLaunch(
 		...(policy.readOnly === true ? policy.writableRoots : []),
 	]) {
 		try {
-			mkdirSync(dir, { recursive: true });
+			makeDirectorySync(dir);
 		} catch (error) {
 			return {
 				kind: "refused",

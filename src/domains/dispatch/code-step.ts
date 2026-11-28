@@ -16,7 +16,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
 import type { CommitAttributionEvidence } from "../../core/commit-attribution.js";
@@ -28,6 +28,7 @@ import {
 } from "../../core/git-commit-attribution.js";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import {
 	createProcessGroupCleanup,
@@ -803,7 +804,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 	const artifactPaths: string[] = [];
 	if (input.artifactDir !== undefined) {
 		const artifactPath = join(input.artifactDir, `${input.stepId}.log`);
-		mkdirSync(input.artifactDir, { recursive: true, mode: 0o700 });
+		makeDirectorySync(input.artifactDir, 0o700);
 		chmodSync(input.artifactDir, 0o700);
 		safeResourceWrite(
 			artifactPath,

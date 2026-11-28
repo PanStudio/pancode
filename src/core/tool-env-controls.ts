@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -9,6 +8,7 @@ import {
 	YOLO_CONFINEMENT_PIN_ENV,
 	yoloConfinementPinned,
 } from "../lib/autonomy/autonomy.js";
+import { makeDirectorySync } from "./make-directory.js";
 
 /**
  * Names the autonomy a `pancode` started from a tool command may take at most, so a delegated run never gets more
@@ -61,7 +61,7 @@ function toolTmuxDir(): string | null {
 	if (privateTmuxDir !== undefined) return privateTmuxDir;
 	const dir = path.join(tmpdir(), `pancode-tool-tmux-${process.getuid?.() ?? "user"}`);
 	try {
-		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		makeDirectorySync(dir, 0o700);
 		privateTmuxDir = dir;
 	} catch {
 		privateTmuxDir = null;

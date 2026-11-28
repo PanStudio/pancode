@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { runBashCommand } from "../../core/bash-exec.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import type { RunHostVerification, RunHostVerificationCheck } from "../../domains/dispatch/types.js";
 import type { SessionVerifier } from "../../domains/safety/finish-contract.js";
 import type { RunJsonVerifyResult } from "./run-json-schema.js";
@@ -93,7 +94,7 @@ async function compareFailuresWithBase(
 		return;
 	}
 	try {
-		mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
+		makeDirectorySync(scratchDir, 0o700);
 		const scratch = mkdtempSync(join(scratchDir, "verify-"));
 		const checks: RunHostVerificationCheck[] = failed
 			.filter((result) => !result.timedOut)

@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, unlinkSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { copyGitIndex } from "../../core/git-index-copy.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { type GitCall, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
 import type { SnapshotSkip, WorkspaceSnapshotRecord } from "./store.js";
 
@@ -171,14 +172,14 @@ export async function stageWorkspace(
 	repo: Repository,
 	deadline: number,
 ): Promise<{ tree: string; skipped: SnapshotSkip[] }> {
-	mkdirSync(ctx.dir, { recursive: true });
+	makeDirectorySync(ctx.dir);
 	// Every staging decides where objects go, so a preview in a read-only
 	// repository works before any snapshot has switched the session over.
 	if (
 		!existsSync(ctx.privateObjects) &&
 		!(canCreateIn(path.join(repo.commonDir, "objects")) && canCreateIn(path.join(repo.commonDir, "refs")))
 	)
-		mkdirSync(ctx.privateObjects, { recursive: true });
+		makeDirectorySync(ctx.privateObjects);
 	// Only this session writes its private index, under the session lock, so
 	// a lock file is what a killed Git left behind.
 	rmSync(`${ctx.indexFile}.lock`, { force: true });

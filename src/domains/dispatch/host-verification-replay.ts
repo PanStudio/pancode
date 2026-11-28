@@ -3,7 +3,6 @@
 import { randomUUID } from "node:crypto";
 import {
 	existsSync,
-	mkdirSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
@@ -14,6 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { gitExecFileSync, gitVia } from "../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import { OUTPUT_TAIL_BYTES } from "./host-verification-runner.js";
@@ -114,7 +114,7 @@ export function readBaseReplay(stateDir: string, key: string): BaseReplay | unde
 export function storeBaseReplay(stateDir: string, key: string, replay: BaseReplay): void {
 	const target = baseReplayPath(stateDir, key);
 	const dir = dirname(target);
-	mkdirSync(dir, { recursive: true });
+	makeDirectorySync(dir);
 	const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
 	writeFileSync(
 		temporary,

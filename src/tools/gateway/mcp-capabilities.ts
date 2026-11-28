@@ -3,6 +3,7 @@
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { TSchema } from "typebox";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { neutralizeFraming, neutralizeFramingValue } from "../../core/reminder-framing.js";
 import type { DynamicToolName } from "../../core/tool-names.js";
 import { isMcpResourceCapability, mcpToolName } from "../../core/tool-names.js";
@@ -226,7 +227,7 @@ function preparePluginDataDir(declaration: GatewayMcpServer): void {
 	if (declaration.plugin === undefined || declaration.command === undefined) return;
 	const { dataDir, id } = declaration.plugin;
 	try {
-		mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+		makeDirectorySync(dataDir, 0o700);
 		if (declaration.cwdRoot !== dataDir || declaration.cwd === undefined || declaration.cwd === dataDir) return;
 		const relative = path.relative(dataDir, declaration.cwd);
 		if (relative.length === 0 || relative.startsWith("..") || path.isAbsolute(relative)) return;

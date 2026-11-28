@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { makeDirectory } from "../pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../process-policy.js";
 import type { LaunchPaths } from "./desktop-entry.js";
 import { missing, sha256Hex } from "./fs-util.js";
@@ -288,8 +289,8 @@ export async function installWindowsLauncher(directory: string, launch: LaunchPa
 	const launchKey = sha256Hex(`${target}\n${menuArgs}\n${startupArgs}`);
 	const menu = join(windowsToWsl(programs), menuName),
 		boot = join(windowsToWsl(startup), startupName);
-	await mkdir(dirname(menu), { recursive: true });
-	await mkdir(dirname(boot), { recursive: true });
+	await makeDirectory(dirname(menu));
+	await makeDirectory(dirname(boot));
 	if (!existing)
 		for (const path of [menu, boot])
 			if ((await bytes(path)) !== null)
@@ -298,7 +299,7 @@ export async function installWindowsLauncher(directory: string, launch: LaunchPa
 				);
 	if (!launch.icon) throw new Error("The app icon path is required for the Windows launcher.");
 	const icon = join(windowsToWsl(windowsDirectory), iconName);
-	await mkdir(dirname(icon), { recursive: true });
+	await makeDirectory(dirname(icon));
 	await publish(icon, icoFromPng(await readFile(launch.icon)));
 	const openScript = join(dirname(icon), "open.ps1"),
 		startScript = join(dirname(icon), "start.ps1");

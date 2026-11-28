@@ -3,7 +3,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { access, mkdir, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { access, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -31,6 +31,7 @@ import {
 } from "./launcher/window-focus.js";
 import {
 	createStdioTransport,
+	makeDirectory,
 	processAlive,
 	processBirthToken,
 	processIsZombie,
@@ -535,7 +536,7 @@ async function controlLaunchd(action: ServiceAction, label: string, unitFile: st
 	// launchd reads only the copy in LaunchAgents, so enable puts it there and reload refreshes one already there.
 	if (action === "enable" || (action === "reload" && agent === "stale" && owned !== null)) {
 		if (owned === null) throw new Error("The background service definition is missing.");
-		await mkdir(dirname(agentFile), { recursive: true });
+		await makeDirectory(dirname(agentFile));
 		await writeFile(agentFile, owned, { mode: 0o644 });
 	}
 	for (const call of launchdCalls(action, label, agentFile, uid)) {

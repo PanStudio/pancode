@@ -6,7 +6,7 @@
  * frames for the extension to page through, and ends every run the request that started it no longer waits on.
  */
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type {
 	ExtensionRunCommandRequest,
@@ -17,6 +17,7 @@ import type {
 	ExtensionRunRequest,
 	ExtensionWorkPlace,
 } from "@pancode/sdk/extension";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { canonicalizeRawPath } from "../../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { runAnswersRefusal } from "../../../core/run-answers-file.js";
@@ -306,14 +307,14 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 		if (stat !== undefined && !stat.isDirectory())
 			throw new ExtensionRunError("invalid", `${label}: home ${home} is not a directory`);
 		// The home holds sessions and memory of a run that may have seen secrets in the fixture: owner only.
-		mkdirSync(canonical, { recursive: true, mode: 0o700 });
+		makeDirectorySync(canonical, 0o700);
 		if (process.platform !== "win32" && !homes.writeRoots.includes(canonical)) chmodSync(canonical, 0o700);
 		for (const role of ["data", "state", "cache"]) {
 			const dir = join(canonical, role);
 			const roleStat = lstatSync(dir, { throwIfNoEntry: false });
 			if (roleStat !== undefined && !roleStat.isDirectory())
 				throw new ExtensionRunError("invalid", `${label}: home ${dir} is not a plain directory`);
-			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			makeDirectorySync(dir, 0o700);
 			if (process.platform !== "win32") chmodSync(dir, 0o700);
 		}
 		return { dir: canonical, env: homes.env(canonical) };

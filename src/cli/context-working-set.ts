@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { DEFAULT_WORKING_SET_SETTINGS, WORKING_SET_PROFILE_IDS, type WorkingSetProfileId } from "../core/defaults.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
+import { makeDirectory } from "../core/make-directory.js";
 import { assertSafeId } from "../core/safe-id.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
@@ -300,7 +301,7 @@ function exactCommandLine(): string[] {
 
 async function writeOutput(path: string, contents: string): Promise<string> {
 	const output = resolve(path);
-	await mkdir(dirname(output), { recursive: true });
+	await makeDirectory(dirname(output));
 	await writeFile(output, contents, "utf8");
 	return output;
 }

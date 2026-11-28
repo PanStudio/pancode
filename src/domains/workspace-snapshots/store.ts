@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { recordedSessionIds } from "../../engine/session.js";
 import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, SnapshotUnavailableError } from "./git.js";
@@ -400,7 +401,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			// prune once nothing there reaches them, so each private snapshot copies
 			// what earlier private snapshots do not already hold into its own pack.
 			const held = (log?.snapshots ?? []).filter((old) => old.ref === undefined).map((old) => `^${old.commit}`);
-			mkdirSync(path.join(privateObjects, "pack"), { recursive: true });
+			makeDirectorySync(path.join(privateObjects, "pack"));
 			await runGit(
 				["pack-objects", "-q", "--revs", path.join(privateObjects, "pack", "pack")],
 				objects(repo, { cwd: repo.root, deadline, input: `${[commit, ...held].join("\n")}\n` }),

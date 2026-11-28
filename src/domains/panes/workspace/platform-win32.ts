@@ -20,8 +20,8 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import type { HostLayout, MuxHostPlatform } from "./platform.js";
 
@@ -181,7 +181,7 @@ export function createWin32HostPlatform(options: Win32HostOptions = {}): MuxHost
 	return {
 		hostLayout({ session, env }): HostLayout {
 			const root = join(stateDir(), "mux", session.replace(/^pancode-/u, ""));
-			mkdirSync(root, { recursive: true });
+			makeDirectorySync(root);
 			const configPath = join(root, "config.toml");
 			const sessionDir = pushPath(pushPath(win32HerdrConfigDir(env), "sessions"), session);
 			return {

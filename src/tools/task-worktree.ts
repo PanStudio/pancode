@@ -5,7 +5,6 @@ import {
 	closeSync,
 	existsSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readFileSync,
 	readlinkSync,
@@ -19,6 +18,7 @@ import { stripAuthoredTrailers } from "../core/commit-message.js";
 import { sha256Hex } from "../core/hash.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
@@ -250,11 +250,11 @@ export function createTaskWorktree(
 	const parent = worktreeParent ?? claimParent;
 	const path = join(parent, runId);
 	const branch = `pancode/task/${runId}`;
-	mkdirSync(claimParent, { recursive: true });
+	makeDirectorySync(claimParent);
 	excludeProjectWorktreesFromStatus(canonical);
 	// Off the project root the directory may sit on a filesystem other users
 	// share (/dev/shm), so it is ours alone.
-	mkdirSync(parent, { recursive: true, mode: 0o700 });
+	makeDirectorySync(parent, 0o700);
 	if (!isCanonicalWorktreePathInside(parent, path))
 		throw new Error(`task worktree path escapes its parent for run ${runId}`);
 	// Bound checkout parallelism for off-disk tasks: fleet workers already compete for CPUs.
