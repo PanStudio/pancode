@@ -843,6 +843,7 @@ describe("dispatch quality presentation", () => {
 				strictEqual(status.kind, "ok", JSON.stringify(status));
 				ok(status.output.includes(wording), status.output);
 				match(status.output, /outcome=succeeded/u);
+				match(status.output, /^connection=\S+ model=/mu);
 				deepStrictEqual(status.details?.trust, trust);
 				const collected = await monitor.run({ mode: "collect", run_ids: [envelope.id] }, { sessionId });
 				strictEqual(collected.kind, "ok");
