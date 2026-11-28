@@ -200,12 +200,18 @@ describe("ledger tool", () => {
 			[{ action: "post", kind: "review", passed: true, evidence: "x" }, /a review requires target/],
 			[{ action: "post", kind: "review", target: "e1", evidence: "x" }, /a review requires passed/],
 			[{ action: "post", kind: "review", target: "e1", passed: true }, /a review requires evidence/],
-			[{ action: "post", kind: "review", target: "latest", passed: true, evidence: "x" }, /proposal refs\.0 /],
+			[
+				{ action: "post", kind: "review", target: "latest", passed: true, evidence: "x" },
+				/proposal refs\.0 must match pattern "\^e\[1-9\]\[0-9\]\*\$"; got 'latest'$/,
+			],
 			[{ action: "post", kind: "claim", scope: ["src"], intent: "i".repeat(201) }, /claim intent .*; got 201$/],
 			[{ action: "post", kind: "finding", claim: "c".repeat(401) }, /finding claim .*; got 401$/],
 			[{ action: "post", kind: "release" }, /a release requires target/],
 			[{ action: "post", kind: "graph.propose" }, /a graph.propose requires tasks/],
-			[{ action: "post", kind: "message", text: "x", to: ["m1", "peer"] }, /proposal to\.1 /],
+			[
+				{ action: "post", kind: "message", text: "x", to: ["m1", "beta"] },
+				/proposal to\.1 must be 'main' or must match pattern "\^m\[1-9\]\[0-9\]\*\$"; got 'beta'$/,
+			],
 		];
 		for (const [args, expected] of cases) match(errorMessage(await f.call(args)), expected, JSON.stringify(args));
 		deepStrictEqual(f.frames, []);
