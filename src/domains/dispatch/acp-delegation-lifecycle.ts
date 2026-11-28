@@ -149,8 +149,8 @@ export function resolveAcpDelegationLifecycle(
 			`dispatch: delegation admission refused: ACP delegation agent '${agentId}' runs its own route and cannot honour ${nativeRouting.join(" or ")}; drop the flag or dispatch a native agent`,
 		);
 	}
+	const spec = req.agentId ? agents.getSpec(req.agentId) : null;
 	if (req.agentId) {
-		const spec = agents.getSpec(req.agentId);
 		if (spec && (spec.audience === "shadow" || spec.audience === "internal")) {
 			throw new Error(`dispatch: shadow or internal agent '${req.agentId}' cannot run on external ACP agent '${agentId}'`);
 		}
@@ -171,7 +171,7 @@ export function resolveAcpDelegationLifecycle(
 	const toolGovernance = configured.toolGovernance ?? "pancode-policy";
 	// A peer asks only about the calls it chooses to, under every governance,
 	// so no ACP peer can keep a read-only run from changing user files.
-	if (req.readOnly === true) {
+	if (req.readOnly === true || spec?.capabilityClass === "read-only") {
 		throw new Error(
 			`dispatch: ACP delegation agent '${agentId}' cannot run read-only work: a peer's permission requests cover only the calls it chooses to ask about, so PanCode cannot keep it from changing user files; choose a native, claude-sdk or codex-cli connection`,
 		);

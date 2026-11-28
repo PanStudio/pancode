@@ -71,8 +71,7 @@ function installKey(): Buffer | null {
 
 /**
  * The pool pseudonym of one stable billing identity, or undefined without an identity or an install key. The identity
- * is the provider's account or billing entity (a ChatGPT account, an Anthropic organization, a Cloud Code project, a
- * GitHub account),
+ * is the provider's account or billing entity (a ChatGPT account, an Anthropic organization, a GitHub account),
  * never a credential: a rotating token would split one pool into many.
  */
 export function accountPseudonym(namespace: BillingNamespace, identity: string | null | undefined): string | undefined {

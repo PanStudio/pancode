@@ -125,7 +125,7 @@ type ToolCallFloodAssessment = { kind: "ok" } | { kind: "flooding"; toolName: st
 /**
  * Judge the first `completeBlocks` content blocks of a streamed message, the ones whose arguments are final. A call
  * that still carries `partialJson` is streaming its arguments (the copilot-sdk adapter keeps a call's streamed input
- * there until it parses) and waits: its arguments are judged once final, by the time its message lands (row 385).
+ * there until it parses) and waits: its arguments are judged once final, by the time its message lands.
  */
 export function assessToolCallFlood(message: unknown, completeBlocks: number): ToolCallFloodAssessment {
 	const content = (message as { content?: unknown } | null | undefined)?.content;
