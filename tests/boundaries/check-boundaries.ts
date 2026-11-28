@@ -796,7 +796,6 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/cli/modes/print.ts#runHeadlessMainAgent", 851],
 	["src/domains/dispatch/fleet-run.ts#runFleetHoldingWorkspace", 1023],
 	["src/domains/mcp/http-transport.ts#createMcpHttpTransport", 642],
-	["src/domains/mux/contract.ts#createMuxRuntime", 734],
 	["src/domains/mux/socket-client.ts#createMuxClient", 553],
 	["src/domains/safety/policy-engine.ts#createSafetyPolicyEngine", 1709],
 	["src/domains/scheduling/job-controller.ts#createJobController", 979],

@@ -22,18 +22,18 @@
  */
 
 import type { DomainContract } from "../../core/domain-loader.js";
-import { processAlive } from "../../core/process-identity.js";
 import type { MuxDetection } from "./detect.js";
-import {
-	createDockController,
-	type DockController,
-	type DockSlot,
-	type DockState,
-	PARKING_TAB_LABEL,
-	planUtilityPlacement,
-} from "./dock-controller.js";
-import { createPaneRegistry, type MuxPaneRegistry, paneRecord } from "./pane-registry.js";
+import { createDockController, type DockController, type DockSlot, type DockState } from "./dock-controller.js";
+import { createPaneRegistry, type MuxPaneRegistry } from "./pane-registry.js";
 import { muxSupportsMethod } from "./protocol.js";
+import {
+	METADATA_SOURCE,
+	type MuxOpenUtilityPaneRequest,
+	type MuxPaneOpenFailure,
+	type MuxRuntimeContext,
+} from "./runtime/context.js";
+import { createDockAndAdoptOps } from "./runtime/docks-and-adopt.js";
+import { openUtilityPaneImpl } from "./runtime/open-utility.js";
 import type {
 	MuxClient,
 	MuxSubscription,
@@ -52,66 +52,13 @@ import {
 	type MuxPaneRef,
 	type MuxSelfReport,
 } from "./types.js";
-import { win32PaneLaunch } from "./workspace/platform-win32.js";
 
-/** Metadata source for everything PanCode's pane layer writes. */
-const METADATA_SOURCE = "pancode:mux";
+export type { MuxOpenUtilityPaneRequest, MuxPaneOpenFailure };
+
 /** Agent-authority source for PanCode's own hosting pane, per SA-3. */
 const SELF_AGENT_SOURCE = "pancode:coder";
-/** Token every PanCode-created pane carries so orphans are findable. */
-const OWNER_TOKEN_KEY = "pancode_owner";
-const OWNER_TOKEN_VALUE = "pancode:mux";
-/** herdr caps a metadata token value at 80 characters. */
-const TOKEN_VALUE_MAX = 80;
 /** How long `available()` stays false after a transport failure before probing again. */
 const DEGRADE_COOLDOWN_MS = 5_000;
-
-export type MuxPaneOpenFailure =
-	| { source: "mux"; kind: MuxError["kind"]; wireCode: string | null; method: string | null; message: string }
-	| { source: "local"; message: string };
-
-export interface MuxOpenUtilityPaneRequest {
-	/** Request-scoped diagnostics; the pane-or-null best-effort result is unchanged. */
-	onFailure?: (failure: MuxPaneOpenFailure) => void;
-	argv: ReadonlyArray<string>;
-	cwd: string;
-	label: string;
-	/** Operator-facing pane title. Omitted when the caller wants the shell default. */
-	title?: string;
-	purpose?: MuxPanePurpose;
-	/** Opaque file identity (at most 80 characters), persisted for dock adoption. */
-	dockKey?: string;
-	/**
-	 * `right` (the default) splits the anchor only while PanCode keeps 60 columns, else stacks the pane under the
-	 * dock column, else refuses through `onRefused`; `down` takes rows, never columns, and always splits the anchor.
-	 */
-	direction?: "right" | "down";
-	/** A placement refusal, said to the operator: the pane would leave PanCode under its column floor. */
-	onRefused?: (reason: string) => void;
-	env?: Readonly<Record<string, string>>;
-	/**
-	 * Free text appended as the last argument. It travels in the pane's
-	 * environment, never typed through the shell's line editor, so it may hold
-	 * newlines and control characters.
-	 */
-	textArg?: string;
-	/**
-	 * Absolute path the pane's stdout is redirected into. Full-screen programs
-	 * such as Yazi reopen `/dev/tty` (`CONOUT$` on Windows) for their interface
-	 * when stdout is not a tty.
-	 */
-	stdoutPath?: string;
-	/**
-	 * Managed placement: the pane becomes this slot's dock, split from the
-	 * anchor with the slot's direction and sized to `share` of the axis
-	 * (clamped, cell-floored). Requires the layout tier (protocol 17); below
-	 * the floor the request degrades to a plain split and `direction` applies.
-	 * `hidden` creates the pane in the session's parking tab instead, so the
-	 * layout does not change until `showDock`. `minCells` raises the slot's
-	 * cell floor for this pane, for a program that draws nothing useful below it.
-	 */
-	dock?: { slot: DockSlot; share?: number; hidden?: boolean; minCells?: number };
-}
 
 export interface MuxNotifyRequest {
 	title: string;
@@ -265,47 +212,6 @@ export interface MuxRuntime {
 	registry: MuxPaneRegistry;
 }
 
-/**
- * Single-quoting that reads the same under POSIX shells and fish: `'` and `\`
- * are escaped outside the quotes, since fish treats `\` as an escape inside them.
- */
-function shellQuote(argv: ReadonlyArray<string>): string {
-	return argv.map((arg) => `'${arg.replace(/['\\]/gu, (char) => `'\\${char}'`)}'`).join(" ");
-}
-
-/** The pane variable carrying `textArg`; it must not end in PATH, which fish splits on colons. */
-const PANE_TEXT_ARG = "PANCODE_PANE_ARG";
-
-/**
- * Text typed into a pane shell goes through its line editor first, which acts
- * on control characters (Ctrl+U erases the line, a newline submits it) before
- * any quoting applies.
- */
-function refuseControlBytes(values: ReadonlyArray<string>): void {
-	for (const value of values) {
-		if ([...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)) {
-			throw new Error(`pane argument contains a control character: ${JSON.stringify(value)}`);
-		}
-	}
-}
-
-function token(value: string | undefined | null): string | null {
-	if (typeof value !== "string" || value.length === 0) return null;
-	return value.length > TOKEN_VALUE_MAX ? value.slice(0, TOKEN_VALUE_MAX) : value;
-}
-
-function hasOwnedPaneToken(tokens: Readonly<Record<string, string>>): boolean {
-	return tokens[OWNER_TOKEN_KEY] === OWNER_TOKEN_VALUE;
-}
-
-/** A dock request's optional share and row floor, passed on only when set. */
-function dockSizing(dock: NonNullable<MuxOpenUtilityPaneRequest["dock"]>): { share?: number; minCells?: number } {
-	return {
-		...(dock.share === undefined ? {} : { share: dock.share }),
-		...(dock.minCells === undefined ? {} : { minCells: dock.minCells }),
-	};
-}
-
 export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const { detection, client } = options;
 	const log = options.log ?? ((): void => undefined);
@@ -378,38 +284,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		}
 	};
 
-	const tagOwner = async (
-		live: MuxClient,
-		paneId: string,
-		tokens: Readonly<Record<string, string | null>>,
-		title?: string,
-	): Promise<void> => {
-		await live.paneReportMetadata({
-			paneId,
-			source: METADATA_SOURCE,
-			...(title === undefined ? {} : { title }),
-			tokens: {
-				[OWNER_TOKEN_KEY]: OWNER_TOKEN_VALUE,
-				...tokens,
-			},
-		});
-	};
-
-	const failureFrom = (error: unknown): MuxPaneOpenFailure =>
-		error instanceof MuxError
-			? { source: "mux", kind: error.kind, wireCode: error.wireCode, method: error.method, message: error.message }
-			: { source: "local", message: error instanceof Error ? error.message : String(error) };
-
-	const reporter =
-		(onFailure: ((failure: MuxPaneOpenFailure) => void) | undefined) =>
-		(failure: MuxPaneOpenFailure): void => {
-			try {
-				onFailure?.(failure);
-			} catch {
-				// Diagnostics must not break the best-effort contract.
-			}
-		};
-
 	/**
 	 * Carries a registry record to the pane's post-move identity. Idempotent: the
 	 * `pane.moved` push and the move's own response both land here, in either order.
@@ -418,6 +292,40 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		const held = registry.forget(previousPaneId) ?? registry.byPaneId(ref.paneId);
 		if (held) registry.record({ ...held, ref: { ...ref, workspaceId: ref.workspaceId || held.ref.workspaceId } });
 	};
+
+	const closePane = async (paneId: string): Promise<boolean> => {
+		// The ownership rule, restated for the operator-facing path: `/panes
+		// close` addresses panes by id and must refuse anything the registry
+		// does not hold.
+		if (!registry.owns(paneId)) return false;
+		return await attempt(
+			"closePane",
+			async (live) => {
+				await live.paneClose(paneId);
+				registry.forget(paneId);
+				// Dock state must fall with the registry entry, not ride on the async
+				// pane.closed push: if the event subscription failed at start(), no
+				// push ever comes, and a slot pointing at a dead pane makes every
+				// later dock open return the corpse.
+				docks?.notePaneGone(paneId);
+				return true;
+			},
+			false,
+		);
+	};
+
+	const runtimeCtx: MuxRuntimeContext = {
+		detection,
+		log,
+		now,
+		registry,
+		anchorPaneId,
+		docks,
+		failedUtilityPanes,
+		attempt,
+		followMove,
+	};
+	const dockAndAdoptOps = createDockAndAdoptOps(runtimeCtx, closePane);
 
 	const onEvent = (event: MuxEvent): void => {
 		if (event.kind === "layout.updated") {
@@ -460,175 +368,11 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			return detection;
 		},
 
-		async openUtilityPane(request: MuxOpenUtilityPaneRequest): Promise<MuxPaneRef | null> {
-			const report = reporter(request.onFailure);
-			// Idempotence for docks: a slot that already has a pane answers with it.
-			const dockSlot = request.dock?.slot;
-			if (dockSlot && docks) {
-				const existing = docks.stateFor(dockSlot);
-				const held = existing ? registry.byPaneId(existing.paneId) : null;
-				if (held) return held.ref;
-			}
-			return await attempt(
-				"openUtilityPane",
-				async (live) => {
-					for (const paneId of failedUtilityPanes) {
-						await live.paneClose(paneId);
-						failedUtilityPanes.delete(paneId);
-					}
-					// herdr's pane shell on Windows is PowerShell, which has no `exec`;
-					// the command rides in the new pane's environment instead.
-					const win32Launch =
-						process.platform === "win32"
-							? win32PaneLaunch(
-									request.textArg === undefined ? request.argv : [...request.argv, request.textArg],
-									request.stdoutPath,
-								)
-							: null;
-					if (!win32Launch) refuseControlBytes([...request.argv, ...(request.stdoutPath ? [request.stdoutPath] : [])]);
-					const textEnv = !win32Launch && request.textArg !== undefined ? { [PANE_TEXT_ARG]: request.textArg } : null;
-					const env = win32Launch
-						? { ...request.env, ...win32Launch.env }
-						: textEnv
-							? { ...request.env, ...textEnv }
-							: request.env;
-					let ref: MuxPaneRef;
-					if (request.dock && docks) {
-						const placed = await docks.open(request.dock.slot, {
-							onRefused: (message) => report({ source: "local", message }),
-							...dockSizing(request.dock),
-							...(request.dock.hidden ? { hidden: true } : {}),
-							cwd: request.cwd,
-							...(env ? { env } : {}),
-						});
-						// A refusal (anchor too small) is an answer, not a failure.
-						if (placed === null) return null;
-						ref = placed;
-					} else {
-						const anchor = anchorPaneId ?? (await live.paneCurrent()).paneId;
-						let split: { direction: "right" | "down"; targetPaneId: string } = {
-							direction: request.direction ?? "right",
-							targetPaneId: anchor,
-						};
-						if (split.direction === "right") {
-							// The 60-column floor sits beside the dock's own anchor-size refusal: decided from live geometry,
-							// before any split reaches the wire. No anchor rect means no width to judge, so the split goes ahead.
-							const geometry = await live.paneLayout(anchor);
-							const anchorRect = geometry.panes.find((pane) => pane.paneId === anchor)?.rect;
-							if (anchorRect) {
-								const placed = planUtilityPlacement(
-									{ paneId: anchor, width: anchorRect.width },
-									docks?.columnPaneId(geometry) ?? null,
-									request.label,
-								);
-								if ("refused" in placed) {
-									log("info", `mux ${request.label} pane refused: ${placed.refused}`);
-									report({ source: "local", message: placed.refused });
-									try {
-										request.onRefused?.(placed.refused);
-									} catch {
-										// The refusal is the answer; a throwing listener does not turn it into a failure.
-									}
-									return null;
-								}
-								split = placed;
-							}
-						}
-						const pane = await live.paneSplit({
-							direction: split.direction,
-							targetPaneId: split.targetPaneId,
-							cwd: request.cwd,
-							focus: false,
-							...(env ? { env } : {}),
-						});
-						ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
-					}
-					const purpose = request.purpose ?? "utility";
-					registry.record(
-						paneRecord(ref, {
-							purpose,
-							label: request.label,
-							openedAt: now(),
-							...(request.dockKey === undefined ? {} : { dockKey: request.dockKey }),
-						}),
-					);
-					try {
-						const title = request.title;
-						const titleSupported = title !== undefined && muxSupportsMethod(detection.server, "pane.rename");
-						if (titleSupported) {
-							try {
-								await live.paneRename(ref.paneId, title);
-							} catch {
-								// Presentation is optional. A server that advertises the floor but
-								// lacks or refuses rename must not strand an otherwise healthy pane.
-							}
-						}
-						// The `role` token is what adoptPane finds again after a restart.
-						await tagOwner(
-							live,
-							ref.paneId,
-							{
-								role: token(purpose),
-								...(request.dockKey === undefined ? {} : { dock_key: token(request.dockKey) }),
-								// The pid lets a later session tell a parked orphan from a live session's dock.
-								...(request.dock ? { dock: token(request.dock.slot), pid: token(String(process.pid)) } : {}),
-							},
-							titleSupported ? title : undefined,
-						);
-						if (win32Launch) {
-							// PowerShell submits a line on carriage return; a line feed only
-							// opens a continuation prompt.
-							await live.paneSendText(ref.paneId, `${win32Launch.line}\r`);
-						} else if (request.argv.length > 0) {
-							// herdr has no argv parameter on pane.split, so the command goes in
-							// through the pane's shell. `exec` replaces the shell so the pane
-							// exits with the program and emits pane.exited for reconciliation.
-							// The leading space keeps the line out of the operator's shell history
-							// under fish, and under bash and zsh with ignorespace.
-							const redirect = request.stdoutPath ? ` > ${shellQuote([request.stdoutPath])}` : "";
-							// `"$VAR"` expands to one word, unparsed, in POSIX shells and fish alike.
-							const text = textEnv ? ` "$${PANE_TEXT_ARG}"` : "";
-							await live.paneSendText(ref.paneId, ` exec ${shellQuote(request.argv)}${text}${redirect}\n`);
-						}
-						return ref;
-					} catch (error) {
-						try {
-							await live.paneClose(ref.paneId);
-						} catch (cleanupError) {
-							// Retry rollback on the next open or shutdown, never publish a failed pane as ready.
-							failedUtilityPanes.add(ref.paneId);
-							log("debug", `mux utility rollback failed: ${String(cleanupError)}`);
-						}
-						registry.forget(ref.paneId);
-						docks?.notePaneGone(ref.paneId);
-						throw error;
-					}
-				},
-				null,
-				(error) => report(failureFrom(error)),
-			);
+		openUtilityPane(request: MuxOpenUtilityPaneRequest): Promise<MuxPaneRef | null> {
+			return openUtilityPaneImpl(runtimeCtx, request);
 		},
 
-		async closePane(paneId: string): Promise<boolean> {
-			// The ownership rule, restated for the operator-facing path: `/panes
-			// close` addresses panes by id and must refuse anything the registry
-			// does not hold.
-			if (!registry.owns(paneId)) return false;
-			return await attempt(
-				"closePane",
-				async (live) => {
-					await live.paneClose(paneId);
-					registry.forget(paneId);
-					// Dock state must fall with the registry entry, not ride on the async
-					// pane.closed push: if the event subscription failed at start(), no
-					// push ever comes, and a slot pointing at a dead pane makes every
-					// later dock open return the corpse.
-					docks?.notePaneGone(paneId);
-					return true;
-				},
-				false,
-			);
-		},
+		closePane,
 
 		// The methods below are how the model drives a peer it handed off to.
 		// They carry the same ownership rule as `closePane`: a pane the registry
@@ -711,49 +455,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			}
 		},
 
-		async adoptPane(request: { purpose: MuxPanePurpose; label: string; dock?: DockSlot }): Promise<MuxPaneRef | null> {
-			const existing = registry.byPurpose(request.purpose);
-			if (existing) return existing.ref;
-			return await attempt(
-				"adoptPane",
-				async (live) => {
-					const snapshot = await live.snapshot();
-					for (const pane of snapshot.panes) {
-						if (!hasOwnedPaneToken(pane.tokens)) continue;
-						if (pane.tokens.role !== request.purpose) continue;
-						if (registry.owns(pane.paneId)) continue;
-						// Another workspace's pane belongs to another session's screen;
-						// adopting it would retarget a surface the operator cannot see.
-						if (detection.self.workspaceId !== null && pane.workspaceId !== detection.self.workspaceId) continue;
-						// A dock whose recorded owner still runs is that session's dock, not a survivor:
-						// adopting it would let this session close or hide it.
-						const owner = Number(pane.tokens.pid);
-						if (Number.isInteger(owner) && owner > 0 && owner !== process.pid && processAlive(owner)) continue;
-						const ref: MuxPaneRef = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
-						registry.record(
-							paneRecord(ref, {
-								purpose: request.purpose,
-								label: request.label,
-								openedAt: now(),
-								adopted: true,
-								...(pane.tokens.dock_key ? { dockKey: pane.tokens.dock_key } : {}),
-							}),
-						);
-						// Crash recovery for a dock: the surviving pane takes the slot back so
-						// geometry management resumes instead of a second dock opening.
-						if (request.dock && docks) {
-							// A survivor outside PanCode's own tab was parked by the session that died.
-							const parked = detection.self.tabId !== null && ref.tabId !== detection.self.tabId;
-							docks.adopt(request.dock, ref, { hidden: parked });
-						}
-						log("info", `mux adopted a ${request.purpose} pane left open by a previous session`);
-						return ref;
-					}
-					return null;
-				},
-				null,
-			);
-		},
+		adoptPane: dockAndAdoptOps.adoptPane,
 
 		async focusPane(paneId: string): Promise<boolean> {
 			// Ownership first: focusing the user's own panes stays off the table
@@ -808,84 +510,12 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			);
 		},
 
-		docks(): ReadonlyArray<DockState> {
-			return docks?.states() ?? [];
-		},
-
-		dockVisibility(slot: DockSlot): "visible" | "hidden" | "closed" {
-			const state = docks?.stateFor(slot);
-			if (!state) return "closed";
-			return state.hidden ? "hidden" : "visible";
-		},
-
-		async hideDock(slot: DockSlot, hideOptions = {}): Promise<boolean> {
-			const before = docks?.stateFor(slot);
-			if (!docks || !before) return false;
-			if (before.hidden) return true;
-			if (!muxSupportsMethod(detection.server, "pane.move")) return false;
-			const report = reporter(hideOptions.onFailure);
-			return await attempt(
-				"hideDock",
-				async () => {
-					const hidden = await docks.hide(slot);
-					const after = docks.stateFor(slot);
-					if (after) followMove(before.paneId, { paneId: after.paneId, tabId: after.tabId, workspaceId: "" });
-					if (!hidden) report({ source: "local", message: `the pane host did not move the ${slot} dock out of the layout` });
-					return hidden;
-				},
-				false,
-				(error) => report(failureFrom(error)),
-			);
-		},
-
-		async showDock(slot: DockSlot, showOptions = {}): Promise<MuxPaneRef | null> {
-			const before = docks?.stateFor(slot);
-			if (!docks || !before) return null;
-			if (!before.hidden) return { paneId: before.paneId, tabId: before.tabId, workspaceId: "" };
-			if (!muxSupportsMethod(detection.server, "pane.move")) return null;
-			const report = reporter(showOptions.onFailure);
-			return await attempt(
-				"showDock",
-				async () => {
-					const ref = await docks.show(slot, { onRefused: (message) => report({ source: "local", message }) });
-					if (ref !== null) followMove(before.paneId, ref);
-					return ref;
-				},
-				null,
-				(error) => report(failureFrom(error)),
-			);
-		},
-
-		async closeDock(slot: DockSlot): Promise<boolean> {
-			const state = docks?.stateFor(slot);
-			if (!state) return false;
-			return await contract.closePane(state.paneId);
-		},
-
-		async reapParkedOrphans(): Promise<number> {
-			return await attempt(
-				"reapParkedOrphans",
-				async (live) => {
-					const snapshot = await live.snapshot();
-					const parkedTabs = new Set(
-						snapshot.tabs
-							.filter((tab) => tab.label === PARKING_TAB_LABEL && tab.workspaceId === detection.self.workspaceId)
-							.map((tab) => tab.tabId),
-					);
-					let reaped = 0;
-					for (const pane of snapshot.panes) {
-						if (!parkedTabs.has(pane.tabId) || !hasOwnedPaneToken(pane.tokens) || registry.owns(pane.paneId)) continue;
-						const owner = Number(pane.tokens.pid);
-						if (!pane.tokens.dock || !Number.isInteger(owner) || owner <= 0 || processAlive(owner)) continue;
-						await live.paneClose(pane.paneId).catch(() => undefined);
-						reaped += 1;
-					}
-					if (reaped > 0) log("info", `mux closed ${reaped} parked dock(s) left behind by a PanCode process that exited`);
-					return reaped;
-				},
-				0,
-			);
-		},
+		docks: dockAndAdoptOps.docks,
+		dockVisibility: dockAndAdoptOps.dockVisibility,
+		hideDock: dockAndAdoptOps.hideDock,
+		showDock: dockAndAdoptOps.showDock,
+		closeDock: dockAndAdoptOps.closeDock,
+		reapParkedOrphans: dockAndAdoptOps.reapParkedOrphans,
 
 		async notify(request: MuxNotifyRequest): Promise<void> {
 			if (!muxSupportsMethod(detection.server, "notification.show")) {
