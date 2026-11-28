@@ -10,7 +10,7 @@ import {
 	latestSkillContextState,
 } from "../../session/index.js";
 import { openCallScope } from "../../telemetry/index.js";
-import { addCompactionUsage, captureSkillContext } from "./compact.js";
+import { addCompactionUsage } from "./compact.js";
 import {
 	conversationMessages,
 	extractFileOps,
@@ -19,6 +19,7 @@ import {
 	nativeSkipReason,
 	operatorMessageText,
 } from "./ledger-extract.js";
+import { captureSkillContext } from "./skill-context.js";
 import type { CompactInput, CompactionCallObservation, CompactResult, FoldScope } from "./types.js";
 
 /** The provider-native checkpoint attempt: its result, or undefined with the fallback reason left on `fold`. */
