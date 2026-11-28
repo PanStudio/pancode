@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	type BashCommandProgress,
 	type BashProgressScheduler,
@@ -19,6 +19,18 @@ import { runCommandVector } from "../../src/core/safe-exec.js";
 import { setRunDeadline } from "../../src/core/termination-phase.js";
 import { win32TaskkillSpec } from "../../src/core/win32-taskkill.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-bash-exec-settlement-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 class DeterministicScheduler implements BashProgressScheduler {
 	#nowMs = 0;

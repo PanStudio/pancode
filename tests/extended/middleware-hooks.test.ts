@@ -5,7 +5,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { Type } from "typebox";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { validPayload } from "../../src/core/telemetry/events.js";
@@ -61,7 +61,16 @@ import { createRegistry } from "../../src/tools/registry.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { middlewareOwner } from "../harness/middleware-owner.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-middleware-hooks-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 function registration(
 	id: string,
@@ -468,7 +477,8 @@ describe("middleware hook boundary", () => {
 			// The chat loop settles what a submit held before its turn lease flushes the journal, and what a turn's requests
 			// carried when the turn ends without its turn_end hook (a throw before any reply) or the conversation resets mid-turn.
 			const loopSession = "md12-chat-loop";
-			const scratchEnv = await isolatePancodeEnv("pancode-md12-loop-");
+			const scratchEnv = isolated;
+			ok(scratchEnv);
 			const loopCollector = createTurnOutcomeCollector();
 			let lockAtStart = false;
 			const loopMiddleware = createMiddlewareBundle({
@@ -638,7 +648,6 @@ describe("middleware hook boundary", () => {
 				loop.dispose();
 				await loop.whenSettled();
 				await journals.closeAll();
-				scratchEnv.restore();
 			}
 		} finally {
 			detach();

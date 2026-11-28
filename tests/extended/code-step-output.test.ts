@@ -18,7 +18,7 @@ import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, it, mock } from "node:test";
+import { afterEach, beforeEach, it, mock } from "node:test";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { mainSandboxPolicy } from "../../src/core/sandbox/main-session.js";
 import { parseCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
@@ -38,8 +38,19 @@ import {
 	writeCommitBaseline,
 } from "../../src/domains/dispatch/code-step.js";
 import { resolveTestFileChecks } from "../../src/domains/dispatch/verify-test-files.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-code-step-output-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 afterEach(() => {
 	mock.restoreAll();

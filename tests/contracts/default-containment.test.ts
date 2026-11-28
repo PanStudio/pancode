@@ -17,7 +17,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { isSameOrDescendant } from "../../src/core/path-containment.js";
@@ -72,7 +72,16 @@ import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 import { writeTool } from "../../src/tools/write.js";
 import { loopSafety } from "../harness/loop-guard.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-default-containment-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 function workspace(prefix: string): string {
 	return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -188,9 +197,7 @@ test("a verify check that runs a command is contained at default like bash; list
 	deepStrictEqual(session.reviewed, []);
 });
 
-test("every browser op is contained at default like bash; a host beyond loopback asks before the page reaches it", async (t) => {
-	const home = await isolatePancodeEnv("pancode-contained-browser-home-");
-	t.after(() => home.restore());
+test("every browser op is contained at default like bash; a host beyond loopback asks before the page reaches it", async () => {
 	// A provisioned component, so only the host rule can ask.
 	const pkg = join(componentInstallDir("browser", PLAYWRIGHT_CORE_VERSION), "node_modules", "playwright-core");
 	mkdirSync(pkg, { recursive: true });
@@ -230,9 +237,7 @@ test("every browser op is contained at default like bash; a host beyond loopback
 	]);
 });
 
-test("a browser host granted beyond loopback lasts for its session: another session, or a switch back, asks again", async (t) => {
-	const home = await isolatePancodeEnv("pancode-contained-browser-grant-");
-	t.after(() => home.restore());
+test("a browser host granted beyond loopback lasts for its session: another session, or a switch back, asks again", async () => {
 	const pkg = join(componentInstallDir("browser", PLAYWRIGHT_CORE_VERSION), "node_modules", "playwright-core");
 	mkdirSync(pkg, { recursive: true });
 	writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "playwright-core", main: "index.js" }));
@@ -277,9 +282,7 @@ test("a browser host granted beyond loopback lasts for its session: another sess
 	);
 });
 
-test("a browser attach asks once per CDP endpoint per session, whatever spelling names it", async (t) => {
-	const home = await isolatePancodeEnv("pancode-contained-browser-attach-");
-	t.after(() => home.restore());
+test("a browser attach asks once per CDP endpoint per session, whatever spelling names it", async () => {
 	const pkg = join(componentInstallDir("browser", PLAYWRIGHT_CORE_VERSION), "node_modules", "playwright-core");
 	mkdirSync(pkg, { recursive: true });
 	writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "playwright-core", main: "index.js" }));
@@ -331,8 +334,6 @@ test("a browser attach asks once per CDP endpoint per session, whatever spelling
 });
 
 test("a browser page reaches loopback and granted hosts only: every redirect hop is checked and only http(s) loads", async (t) => {
-	const home = await isolatePancodeEnv("pancode-browser-reach-home-");
-	t.after(() => home.restore());
 	// A real Chromium: the operator's installed component, read-only, named by PANCODE_OPERATOR_COMPONENTS_DIR.
 	if (resolveBrowserComponent() === null) {
 		t.skip("no browser component: set PANCODE_OPERATOR_COMPONENTS_DIR to an installed components directory");
@@ -681,9 +682,7 @@ test("a force push asks at default instead of being refused, and the floor still
 	strictEqual(floor.kind === "deny" && floor.decision.policy?.reasonCode, "yolo-floor:rm-home-or-root");
 });
 
-test("reads of PanCode's credential store are floor at default and at yolo", async (t) => {
-	const home = await isolatePancodeEnv("pancode-contained-credentials-");
-	t.after(() => home.restore());
+test("reads of PanCode's credential store are floor at default and at yolo", () => {
 	const store = join(pancodeConfigDir(), "credentials.yaml");
 	mkdirSync(pancodeConfigDir(), { recursive: true });
 	writeFileSync(store, "openai: x\n");

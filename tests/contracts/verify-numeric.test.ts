@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { loadProjectVerifierCatalog, parseProjectVerifierCatalogText } from "../../src/tools/verify/catalog.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
@@ -26,8 +26,15 @@ import {
 	runProjectCheck,
 } from "../../src/tools/verify/scripts.js";
 import { isolateNpmCache } from "../harness/npm-scratch.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 isolateNpmCache();
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-verify-numeric-env-");
+});
 
 /** A report with its text provenance removed, for comparing verdicts judged from differently labeled inputs. */
 function verdictOf(report: unknown): unknown {
@@ -52,6 +59,8 @@ function workspace(files: Record<string, string>): string {
 afterEach(() => {
 	process.chdir(originalCwd);
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	isolatedEnv?.restore();
+	isolatedEnv = null;
 });
 
 /** A node one-liner that prints the payload on stdout, as a catalog argv vector. */

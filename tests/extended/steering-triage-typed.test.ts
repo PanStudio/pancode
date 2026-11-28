@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
@@ -32,7 +32,18 @@ import {
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { startGatewayThinkingFixture } from "../harness/gateway-thinking-fixture.js";
 import { readRunJournal } from "../harness/run-journal.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-steering-triage-typed-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const MASS: EngineCapabilities = {
 	semantics: new Set(["boolean", "exclusive", "ordinal", "independent"]),
@@ -358,7 +369,6 @@ for (const [level, enableThinking] of [
 	test(`chat.steering.triage.thinkingLevel ${level} reaches the side-model triage request (cw-1)`, {
 		timeout: 20_000,
 	}, async () => {
-		const env = await isolatePancodeEnv("triage-thinking-");
 		const fixture = await startGatewayThinkingFixture(undefined, "local/gemma-4-26b-a4b-it", undefined, "{}");
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat.prewarm = false;
@@ -423,7 +433,6 @@ for (const [level, enableThinking] of [
 			await loop.whenSettled();
 			await bundle.extension.stop?.();
 			await fixture.close();
-			env.restore();
 		}
 	});
 }
@@ -431,7 +440,8 @@ for (const [level, enableThinking] of [
 test("a steer triage reads as a stop redirects a headless run to answer it; only a real cancel ends it canceled (bt-41)", {
 	timeout: 20_000,
 }, async () => {
-	const env = await isolatePancodeEnv("triage-stop-");
+	const env = isolatedEnv;
+	ok(env);
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	settings.chat.steering.triage.enabled = true;
@@ -545,6 +555,5 @@ test("a steer triage reads as a stop redirects a headless run to answer it; only
 		process.stderr.write = errWrite;
 		loop.dispose();
 		await loop.whenSettled();
-		env.restore();
 	}
 });

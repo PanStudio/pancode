@@ -68,7 +68,7 @@ import type { ToolInvokeOptions } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { createRunScriptTool, runScriptSafetyProjection } from "../../src/tools/run-script.js";
 import { writeTool } from "../../src/tools/write.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
 const OPERATOR_YOLO: OperatorYoloScope = { scratchRoots: [] };
 
@@ -208,7 +208,12 @@ test("execution telemetry distinguishes risky YOLO auto-approval from Default an
 
 // An outward line stays inside until the login profile's PATH is known.
 before(async () => {
-	await bashSecretValues();
+	const warmup = await isolatePancodeEnv("pancode-true-yolo-warmup-");
+	try {
+		await bashSecretValues();
+	} finally {
+		warmup.restore();
+	}
 });
 
 function workspace(prefix: string): string {
@@ -326,7 +331,9 @@ test("the operator's scope reaches the net for the main principal at yolo and fo
 	deepStrictEqual(seen[4], { scratchRoots: [], scriptSandbox: "unsandboxed", worker: true });
 });
 
-test("yolo runs bash from a cwd outside the workspace; default and worker yolo keep the block", async () => {
+test("yolo runs bash from a cwd outside the workspace; default and worker yolo keep the block", async (t) => {
+	const home = await isolatePancodeEnv("pancode-yolo-cwd-home-");
+	t.after(() => home.restore());
 	const cwd = workspace("pancode-yolo-cwd-");
 	const outside = workspace("pancode-yolo-cwd-outside-");
 	const call = { tool: ToolNames.Bash, args: { command: "make bench", cwd: outside } };
@@ -1261,7 +1268,7 @@ test("a bare sourced name resolves on the PATH bash commands run with, from the 
 	);
 	const out = execFileSync(process.execPath, ["--import", "tsx", probe], {
 		cwd: root,
-		env: { ...process.env, HOME: home },
+		env: { ...process.env, ...scratchPancodeEnvVars(home), HOME: home },
 		encoding: "utf8",
 	});
 	deepStrictEqual(JSON.parse(out), [
@@ -1846,6 +1853,8 @@ test("under a required sandbox a simple outward command whose argv names a plant
 });
 
 test("under a required sandbox an outward line stays inside while PATH holds a writable directory or is not known", async (t) => {
+	const home = await isolatePancodeEnv("pancode-yolo-outward-path-home-");
+	t.after(() => home.restore());
 	const { cwd } = requiredWorkspace(t, "pancode-yolo-outward-path-");
 	const scratch = realpathSync(tmpdir());
 	const places = (searchPath: string | null): OutwardPlaces => ({
@@ -2206,6 +2215,8 @@ test("under a required sandbox git's own discovery decides: a bare layout or a w
 });
 
 test("a bash cwd of ~ is judged as the home directory bash runs in, by the outward rule and the yolo floor", async (t) => {
+	const home = await isolatePancodeEnv("pancode-yolo-tilde-env-");
+	t.after(() => home.restore());
 	const { cwd, sandboxOf } = requiredWorkspace(t, "pancode-yolo-tilde-cwd-");
 	const fakeHome = workspace("pancode-yolo-tilde-home-");
 	mkdirSync(join(fakeHome, "repo", ".git"), { recursive: true });
@@ -2554,6 +2565,8 @@ test("a yolo script run through bash commits in the workspace repository and its
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
 		return;
 	}
+	const home = await isolatePancodeEnv("pancode-yolo-script-git-home-");
+	t.after(() => home.restore());
 	const cwd = workspace("pancode-yolo-script-git-");
 	const cache = join(cwd, "..", `${basename(cwd)}-cache`);
 	mkdirSync(cache);

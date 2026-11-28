@@ -4,9 +4,20 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-imported-skill-allowed-tools-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 // An imported Claude skill speaks Claude's tool names: `Bash(git status:*)`
 // grants a scoped shell there and named no PanCode tool here, so the skill's
@@ -40,12 +51,12 @@ test("an imported skill's Bash(...) entry maps to bash while a native skill reso
 });
 
 test("space-delimited scoped tools normalize foreign entries and warn for native scopes", async () => {
-	const env = await isolatePancodeEnv();
+	const dir = mkdtempSync(join(tmpdir(), "pancode-imported-skill-space-"));
 	try {
 		for (const name of ["foreign", "native"]) {
-			mkdirSync(join(env.dir, name));
+			mkdirSync(join(dir, name));
 			writeFileSync(
-				join(env.dir, name, "SKILL.md"),
+				join(dir, name, "SKILL.md"),
 				`---
 name: ${name}
 description: Tool fixture
@@ -57,14 +68,14 @@ Read the change.
 		}
 		const result = loadSkills({
 			roots: [
-				{ path: join(env.dir, "foreign"), scope: "package", trusted: true, foreign: true },
-				{ path: join(env.dir, "native"), scope: "project", trusted: true },
+				{ path: join(dir, "foreign"), scope: "package", trusted: true, foreign: true },
+				{ path: join(dir, "native"), scope: "project", trusted: true },
 			],
 		});
 		assert.deepEqual(result.items.find((s) => s.name === "foreign")?.allowedTools, ["read", "write", "bash"]);
 		assert.deepEqual(result.items.find((s) => s.name === "native")?.allowedTools, ["read", "write"]);
 		assert.ok(result.diagnostics.some((d) => d.type === "warning" && /bash/i.test(d.message)));
 	} finally {
-		env.restore();
+		rmSync(dir, { recursive: true, force: true });
 	}
 });

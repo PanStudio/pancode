@@ -45,9 +45,20 @@ import { HUB_TABS } from "../../src/interactive/overlays/hub-tabs.js";
 import { createSlashCommandAutocompleteProvider } from "../../src/interactive/slash-autocomplete.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 let root: string;
 let previousConfig: string | undefined;
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-plugin-hub-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 let previousCwd: string;
 function bundle(name = "fixture", version = "1.0.0"): string {
 	const location = path.join(root, "sources", name);

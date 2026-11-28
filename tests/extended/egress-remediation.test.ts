@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { doesNotMatch, match, strictEqual } from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { runBashCommand } from "../../src/core/bash-exec.js";
 import { classify } from "../../src/domains/safety/action-classifier.js";
 import { AUTONOMY_LEVELS, mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { networkToolsDisabled } from "../../src/tools/network-policy.js";
 import { webFetchTool } from "../../src/tools/web-fetch.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-egress-remediation-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 test("write-shaped fetches cannot use the read-only rail", () => {
 	for (const args of [{ method: "POST" }, { method: "GET", body: "" }]) {

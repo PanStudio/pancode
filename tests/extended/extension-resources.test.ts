@@ -20,7 +20,7 @@ import {
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { evaluatePancodeCompatibility } from "../../src/domains/extensions/compatibility.js";
 import {
 	discoverExtensionPackages,
@@ -45,8 +45,19 @@ import {
 	writeShareArchive,
 } from "../../src/domains/share/archive.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-extension-resources-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function scratch(): string {
 	const root = mkdtempSync(join(tmpdir(), "pancode-extension-resources-"));
