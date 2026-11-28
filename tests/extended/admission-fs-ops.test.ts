@@ -30,6 +30,9 @@ const { invokeRegisteredTool } = await import("../../src/tools/agent-tools.js");
  * parent is the config root the settings.yaml guard already resolved in this
  * call, so the walk costs one realpath. It cost two while approvals sat in the
  * state root, a component nothing else in the call resolves (14b48ce59).
+ * `resolvePublishTarget` creates the parent through bounded `makeDirectory`
+ * (42536752a), which confirms an existing directory with one `stat` after
+ * `mkdir` returns `EEXIST` (+1 `fs/promises.stat` over recursive `mkdir`).
  */
 const ANCHOR = "<<E0:admission>>";
 const LINE = "the quick brown fox jumps over the lazy dog, ";
@@ -39,7 +42,7 @@ const CASES = [
 	{
 		id: "edit of a 1 KB file near its head",
 		tool: ToolNames.Edit,
-		expected: 40,
+		expected: 41,
 		seed: (root: string) => writeFileSync(join(root, "data", "target.txt"), `${ANCHOR}${KB_TEXT}`),
 		args: { path: "data/target.txt", edits: [{ oldText: ANCHOR, newText: "<<R0:admission>>" }] },
 		check: (root: string) => readFileSync(join(root, "data", "target.txt"), "utf8").startsWith("<<R0:admission>>"),
@@ -47,7 +50,7 @@ const CASES = [
 	{
 		id: "write creating a 1 KB file in an existing directory",
 		tool: ToolNames.Write,
-		expected: 48,
+		expected: 49,
 		seed: () => {},
 		args: { path: "data/new.txt", content: KB_TEXT },
 		check: (root: string) => readFileSync(join(root, "data", "new.txt"), "utf8") === KB_TEXT,
