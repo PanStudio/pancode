@@ -22,7 +22,7 @@ import {
 	resolvePancodeDirs,
 	runningBuildId,
 } from "./pancode/http-shims.js";
-import { autoOpenBrowser, focusAppWindow, openApp, openBrowser } from "./process-policy.js";
+import { autoOpenBrowser, focusAppWindow, isSshSession, openApp } from "./process-policy.js";
 import { relaunchWindow } from "./relaunch-model.js";
 import { ArenaService } from "./services/arena.js";
 import { CliRunner } from "./services/cli-runner.js";
@@ -108,7 +108,7 @@ export async function main(args = process.argv.slice(2)) {
 		return;
 	}
 	const values = serverOptions(args);
-	const open = values.open === "always" || (values.open === "auto" && autoOpenBrowser());
+	const open = !isSshSession(process.env) && (values.open === "always" || (values.open === "auto" && autoOpenBrowser()));
 	// True when the launcher focused the window it owns instead of opening the link.
 	const openLink = (href: string, reuse = false) =>
 		openApp(href, process.env, undefined, reuse).then(
@@ -333,9 +333,9 @@ export async function main(args = process.argv.slice(2)) {
 				);
 		}
 		if (open)
-			void openBrowser(launchUrl()).catch(() => {
-				console.error("[pancode:gui] Could not open the browser. Open the printed URL manually.");
-				void log.write("Could not open the browser; server remains available.").catch(fail);
+			void openApp(launchUrl()).catch(() => {
+				console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
+				void log.write("Could not open PanCode; server remains available.").catch(fail);
 			});
 	});
 	const listen = () => {

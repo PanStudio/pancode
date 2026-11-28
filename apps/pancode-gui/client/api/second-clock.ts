@@ -38,5 +38,10 @@ const idle = () => () => {};
 
 /** The shared skew-corrected second while `active`; an inactive caller holds the last value and costs nothing. */
 export function useSharedSecond(active: boolean): number {
+	// Refresh an idle clock once at the moment a live stretch starts so the first render never reads an old second.
+	if (active && timer === null) {
+		const now = clock.now();
+		if (now - current >= 1000) current = now;
+	}
 	return useSyncExternalStore(active ? subscribeSecond : idle, currentSecond, currentSecond);
 }
