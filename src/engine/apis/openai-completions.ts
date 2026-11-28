@@ -142,8 +142,6 @@ interface ResponseModelIdCapture {
 	 */
 	contentFilter: boolean;
 	finishReasonObserved: boolean;
-	/** Decodes the event stream once, so a large event costs time linear in its size. */
-	sse: SseDecoder | null;
 	/** A 2xx answer to a streaming request whose body is not an event stream (captive portal, JSON error, plain completion). */
 	nonStreamBody: { status: number; contentType: string; excerpt: string } | null;
 }
@@ -240,10 +238,8 @@ function isContentFilterErrorFrame(error: unknown): boolean {
  * remaining read of the SSE stream; `captureErrorBody` still reads a non-2xx
  * body from a clone.
  */
-function observeErrorFrameBytes(chunk: Uint8Array | undefined, capture: ResponseModelIdCapture): void {
-	if (!capture.sse) return;
-	const events = chunk ? capture.sse.push(chunk) : capture.sse.end();
-	if (!chunk) capture.sse = null;
+function observeErrorFrameBytes(chunk: Uint8Array | undefined, sse: SseDecoder, capture: ResponseModelIdCapture): void {
+	const events = chunk ? sse.push(chunk) : sse.end();
 	for (const event of events) {
 		if (!event.data.includes('"error"')) continue;
 		try {
@@ -346,16 +342,18 @@ async function captureResponseModelId(
 }
 
 function observeEventStream(response: Response, capture: ResponseModelIdCapture): Response {
+	// Each HTTP response owns its own decoder so a retry inside one capture starts clean (R20).
+	const sse = new SseDecoder();
 	const body = (response.body as ReadableStream<Uint8Array>).pipeThrough(
 		new TransformStream<Uint8Array, Uint8Array>({
 			transform(chunk, controller) {
 				capture.observed = true;
-				observeErrorFrameBytes(chunk, capture);
+				observeErrorFrameBytes(chunk, sse, capture);
 				controller.enqueue(chunk);
 			},
 			flush() {
 				capture.observed = true;
-				observeErrorFrameBytes(undefined, capture);
+				observeErrorFrameBytes(undefined, sse, capture);
 			},
 		}),
 	);
@@ -391,7 +389,6 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 		diffusionFrames: diffusionFramesActive(model) ? [] : null,
 		contentFilter: false,
 		finishReasonObserved: false,
-		sse: new SseDecoder(),
 		nonStreamBody: null,
 	};
 	const fetchImpl: NonNullable<StreamOptions["fetch"]> =

@@ -730,8 +730,22 @@ it("Anthropic's dropped thinking reads in its own noun, and turn-boundary reason
 	const boundary = [
 		{
 			type: "openai_input_transformations",
-			details: { transformations: [{ type: "turn_boundary", id: "rs_9", action: "removed", reason: "turn_boundary" }] },
+			details: { transformations: [{ type: "reasoning", id: "rs_9", action: "removed", reason: "turn_boundary" }] },
 		},
 	];
 	strictEqual(newReasoningDrops(boundary, []), undefined);
+
+	// A previously seen diagnostic of one provider kind must not mask a fresh drop of another kind.
+	const openaiPrior = [
+		{
+			type: "openai_input_transformations",
+			details: { transformations: [{ type: "reasoning", id: "rs_1", action: "removed", reason: "prefix_mismatch" }] },
+		},
+	];
+	const mixed = [...openaiPrior, ...thinking("messages.2.content.0")];
+	const mixedDrop = newReasoningDrops(mixed, [openaiPrior]);
+	strictEqual(
+		mixedDrop && reasoningDropNotice(mixedDrop),
+		"Anthropic dropped 1 earlier thinking block from this request (signature_invalid); the model answered without it.",
+	);
 });

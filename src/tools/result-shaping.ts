@@ -517,6 +517,8 @@ function shapeTextToolResultBody(
 	let displayedText = resultText(displayed);
 	let displayedBytes = byteLength(displayedText);
 	let offloadPath = existingOffloadPath(displayed.details);
+	const existingOffloadError = detailsRecord(displayed.details, "resultSize")?.offloadError;
+	let offloadError = typeof existingOffloadError === "string" ? existingOffloadError : undefined;
 	const projectionInput = {
 		text: capturedText,
 		kind: result.kind,
@@ -525,6 +527,7 @@ function shapeTextToolResultBody(
 		capturedBytes,
 		displayedBytes,
 		offloadPath,
+		...(offloadError === undefined ? {} : { offloadError }),
 		followUpHint: followUpHint(spec),
 	};
 	// Project first, then decide on retrieval. A projection that already carries
@@ -532,8 +535,7 @@ function shapeTextToolResultBody(
 	// scratch artifact and must not claim truncation; anything that genuinely
 	// omits content earns one offload and the honest omission facts with it.
 	let projection = projectToolResultContext(projectionInput);
-	const existingOffloadError = detailsRecord(displayed.details, "resultSize")?.offloadError;
-	if (offloadPath === null && typeof existingOffloadError !== "string" && projection.truncated) {
+	if (offloadPath === null && offloadError === undefined && projection.truncated) {
 		const offload = writeToolOffloadWithError(
 			capturedText,
 			context,
@@ -559,6 +561,7 @@ function shapeTextToolResultBody(
 				offloadPath,
 			});
 		} else {
+			offloadError = offload.error;
 			const current = detailsRecord(displayed.details, "resultSize") ?? {};
 			displayed = {
 				...displayed,
@@ -570,9 +573,14 @@ function shapeTextToolResultBody(
 					policy: typeof current.policy === "string" ? current.policy : "disposition",
 					followUpHint: typeof current.followUpHint === "string" ? current.followUpHint : followUpHint(spec),
 					...current,
-					offloadError: offload.error,
+					offloadError,
 				}),
 			};
+			projection = projectToolResultContext({
+				...projectionInput,
+				details: displayed.details,
+				offloadError,
+			});
 		}
 	}
 	const metadata: ToolResultDispositionMetadata = {
@@ -604,7 +612,9 @@ function shapeTextToolResultBody(
 			? {
 					retrieval:
 						offloadPath === null
-							? followUpHint(spec)
+							? offloadError === undefined
+								? followUpHint(spec)
+								: `${followUpHint(spec)} Could not save full output: ${offloadError}.`
 							: `read ${offloadPath} with offset and limit to retrieve omitted content`,
 				}
 			: {}),
