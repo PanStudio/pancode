@@ -657,7 +657,7 @@ describe("skill tool surface lifetime", () => {
 			]);
 
 			// Each change reads as one `§` row and never also as the notice text.
-			const surfaceRows = (lines: string[]) => {
+			const surfaceRows = (lines: readonly string[]) => {
 				const plain = lines.map(stripTerminalSequences);
 				ok(!plain.some((line) => /Skill activated|surface cleared:/u.test(line)), plain.join("\n"));
 				return plain.filter((line) => line.startsWith("§ "));

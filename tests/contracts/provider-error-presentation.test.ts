@@ -16,7 +16,7 @@ import type { TurnPersistence } from "../../src/session-control/turn-persistence
 import { createTurnRecovery, type RetryStatusPayload } from "../../src/session-control/turn-recovery.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
 
-const plain = (rows: string[]) => stripVTControlCharacters(rows.join("\n"));
+const plain = (rows: readonly string[]) => stripVTControlCharacters(rows.join("\n"));
 function failure(errorMessage: string): Extract<ChatLoopEvent, { type: "message_end" }> {
 	return {
 		type: "message_end",

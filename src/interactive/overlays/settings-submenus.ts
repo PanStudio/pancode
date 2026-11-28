@@ -249,7 +249,7 @@ export class SubmenuWrapper implements Component, RowBudgetedBody, SubmenuSurfac
 		const budget = (rows: number): void => {
 			if (isRowBudgeted(child)) child.setBodyRows(rows);
 		};
-		const style = (lines: string[]): string[] =>
+		const style = (lines: readonly string[]): string[] =>
 			lines.map((line) => theme.base(child instanceof Input ? "inputText" : "menuOption", line));
 		budget(0);
 		if (this.rows <= 0)
