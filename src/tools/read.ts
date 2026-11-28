@@ -703,7 +703,24 @@ async function readTail(handle: FileHandle, request: ReadRequest, plan: ReadPlan
 	}
 	const decoded = decodeWindow(window, windowStart + skipped, pathArg, file);
 	if (typeof decoded !== "string") return decoded;
-	const sourceTruncation = truncateTail(decoded, { maxBytes: cap, maxLines: tail });
+	let sourceTruncation = truncateTail(decoded, { maxBytes: cap, maxLines: tail });
+	// truncateTail keeps a partial oversized line ahead of trailing blank lines for
+	// stream callers like bash (C76); read's line pagination keeps only the complete
+	// trailing lines when any exist so line numbers and shownCount stay exact.
+	const dropPartialLeadingLine = (res: TruncationResult): TruncationResult => {
+		if (!res.lastLinePartial || res.outputLines <= 1) return res;
+		const newline = res.content.indexOf("\n");
+		if (newline === -1) return res;
+		const rest = res.content.slice(newline + 1);
+		return {
+			...res,
+			content: rest,
+			outputLines: res.outputLines - 1,
+			outputBytes: Buffer.byteLength(rest, "utf-8"),
+			lastLinePartial: false,
+		};
+	};
+	sourceTruncation = dropPartialLeadingLine(sourceTruncation);
 	let truncation = sourceTruncation;
 	if (numbered && totalLines !== null) {
 		const numberedContent = numberSourceLines(
@@ -711,7 +728,7 @@ async function readTail(handle: FileHandle, request: ReadRequest, plan: ReadPlan
 			totalLines - sourceTruncation.outputLines + 1,
 			sourceTruncation.outputLines,
 		);
-		truncation = truncateTail(numberedContent, { maxBytes: cap, maxLines: tail });
+		truncation = dropPartialLeadingLine(truncateTail(numberedContent, { maxBytes: cap, maxLines: tail }));
 	}
 	if (sourceTruncation.lastLinePartial || truncation.lastLinePartial) {
 		// Never return a tail fragment with a lost or fabricated complete
