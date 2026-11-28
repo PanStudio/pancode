@@ -183,7 +183,7 @@ describe("worker boundary", () => {
 			settingsFingerprint: "settings-digest",
 			runtimeId: "openai",
 			wireModelId: "gpt-5",
-			target: { id: "frontier", url: "https://api.example/v1/" },
+			connection: { id: "frontier", url: "https://api.example/v1/" },
 			envelope: { tools: { direct: ["read", "verify"], gateway: [] } },
 		};
 		const approved = approvedIdentityForSpec(workerSpec);
@@ -450,7 +450,7 @@ const bulkFixtureSpec = {
 	specVersion: 1,
 	settingsFingerprint: "b".repeat(64),
 	runtimeId: "fixture",
-	target: { id: "fixture", url: "http://127.0.0.1:1" },
+	connection: { id: "fixture", url: "http://127.0.0.1:1" },
 	wireModelId: "fixture",
 	envelope: { tools: { direct: [], gateway: [] }, write: { mode: "none", roots: [], commandsBounded: false } },
 } as unknown as WorkerSpec;
@@ -895,7 +895,7 @@ describe("worker admission", () => {
 			specVersion: 1,
 			settingsFingerprint: "a".repeat(64),
 			runtimeId: "fixture",
-			target: { id: "fixture", url: "http://127.0.0.1:1" },
+			connection: { id: "fixture", url: "http://127.0.0.1:1" },
 			wireModelId: "fixture",
 			envelope: { tools: { direct: [], gateway: [] } },
 		} as unknown as WorkerSpec;

@@ -236,7 +236,7 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 				lines.push(
 					...wrapViewerValue(
 						`  ${member.id} [${state}] `,
-						`agent=${sanitizeBounded(member.join.agent, 80)} role=${sanitizeBounded(member.join.role, 40)} run=${member.join.run} node=${sanitizeBounded(member.join.node, 60)} route=${sanitizeBounded(member.join.route.target, 60)}/${sanitizeBounded(member.join.route.model, 80)}`,
+						`agent=${sanitizeBounded(member.join.agent, 80)} role=${sanitizeBounded(member.join.role, 40)} run=${member.join.run} node=${sanitizeBounded(member.join.node, 60)} route=${sanitizeBounded(member.join.route.connection, 60)}/${sanitizeBounded(member.join.route.model, 80)}`,
 						columns,
 					),
 				);

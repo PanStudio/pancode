@@ -213,7 +213,7 @@ describe("ledger tool", () => {
 				role: "builder",
 				run: `run-${member}`,
 				node: "local",
-				route: { target: "t", model: "m" },
+				route: { connection: "t", model: "m" },
 				capabilities: { hostFacts: true, readBoard: true, propose: true, peerData: true, directive: true, abort: true },
 			});
 		f.port.acceptPage(
@@ -403,7 +403,7 @@ describe("ledger tool", () => {
 					role: "builder",
 					run: "run-1",
 					node: "local",
-					route: { target: "codex-cli", model: "gpt-6-luna" },
+					route: { connection: "codex-cli", model: "gpt-6-luna" },
 					capabilities: { ...SUBPROCESS_WORKER_CAPABILITIES },
 				},
 			});

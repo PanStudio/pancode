@@ -75,7 +75,11 @@ for (const scenario of scenarios) {
 					agentId: "output-settings-fixture",
 					systemPrompt: "Reply Complete.",
 					task: "Finish.",
-					target: { id: "fixture", runtime: "litellm", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+					connection: {
+						id: "fixture",
+						runtime: "litellm",
+						url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+					},
 					runtime: litellm,
 					wireModelId: "dynamo/qwen3.8-27b",
 					apiKey: "fixture",

@@ -58,6 +58,7 @@ import {
 	validateFundingPool,
 } from "./settings-validate-connection.js";
 import {
+	dropConflictingDelegationRoles,
 	type ExternalAgent,
 	type FleetNodeConfig,
 	normalizeCycleSet,
@@ -1460,6 +1461,7 @@ function validateIntegrations(issues: Issues, value: unknown, settings: PancodeS
 								),
 							)
 							.filter((entry): entry is ExternalAgent => entry !== null);
+						dropConflictingDelegationRoles(issues, settings.integrations.externalAgents.entries);
 					}
 				}
 			}

@@ -195,9 +195,17 @@ export function enterAutonomousCommitScope(): () => void {
 	};
 }
 
+/**
+ * Whether no person is driving the work that runs now: a headless or worker
+ * process, or a scheduled job's machine turn. Independent of `commitAuthor`.
+ */
+export function autonomousExecutionActive(): boolean {
+	return autonomousProcess || autonomousScopes > 0;
+}
+
 /** Who authors commits a seam spawns now: PanCode for autonomous work under `auto`, else the human. */
 function autonomousCommitAuthor(source: NodeJS.ProcessEnv = process.env): GitCommitAuthor {
-	return (autonomousProcess || autonomousScopes > 0) && gitCommitAuthorSetting(source) === "auto" ? "pancode" : "human";
+	return autonomousExecutionActive() && gitCommitAuthorSetting(source) === "auto" ? "pancode" : "human";
 }
 
 /** Whether `env` names an author the operator or the command chose, which always wins over PanCode. */

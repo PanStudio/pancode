@@ -80,17 +80,18 @@ test("broad fleet questions expose live routing in one lookup without disclosing
 		{ id: "blade", runtime: "litellm", url: "https://PRIVATE_ENDPOINT", auth: { apiKeyEnvVar: "PRIVATE_KEY" } },
 	];
 	const tool = createContextTool({ getSettings: () => settings });
-	const result = await tool.run({ scope: "settings", query: "fleet nodes targets models shadow agents dispatch" });
+	const result = await tool.run({ scope: "settings", query: "fleet nodes connections models shadow agents dispatch" });
 	assert.equal(result.kind, "ok");
 	if (result.kind !== "ok") return;
 	assert.match(result.output, /mini\/worker/);
 	assert.match(result.output, /litellm/);
 	assert.doesNotMatch(result.output, /PRIVATE_/);
-	const snapshot = settingsAwareness(settings, "fleet nodes targets models shadow agents dispatch");
+	const snapshot = settingsAwareness(settings, "fleet nodes connections models shadow agents dispatch");
 	assert.ok(snapshot.rows.length > 0);
 	assert.equal(snapshot.routing.fleetDefault.model, "mini/worker");
 	assert.equal(snapshot.routing.agentProfiles.researcher, "research");
 	assert.equal(snapshot.routing.profiles.research?.model, "research-model");
+	assert.deepEqual(snapshot.routing.connections, [{ id: "blade", runtime: "litellm", defaultModel: null }]);
 	settings.fleet.default.model = "changed-live";
 	assert.equal(settingsAwareness(settings, "unmatched-query").routing.fleetDefault.model, "changed-live");
 	settings.fleet.default.model = null;

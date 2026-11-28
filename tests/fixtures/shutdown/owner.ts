@@ -60,7 +60,7 @@ if (mode === "editor") {
 			specVersion: 3,
 			settingsFingerprint: "fixture",
 			runtimeId: "fixture",
-			target: { id: "fixture", url: "http://127.0.0.1:1" },
+			connection: { id: "fixture", url: "http://127.0.0.1:1" },
 			wireModelId: "fixture",
 			allowedTools: [],
 			envelope: { tools: { direct: [], gateway: [] } },

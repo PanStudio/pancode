@@ -459,7 +459,7 @@ export function fleetRouteResolver(
 				...(step.ledger !== undefined ? { ledger: step.ledger } : {}),
 				...(turnConstraints !== undefined ? { turnConstraints } : {}),
 				...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-				...(step.connection !== undefined ? { target: step.connection } : {}),
+				...(step.connection !== undefined ? { connection: step.connection } : {}),
 				...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 			},
 			roleFacts,

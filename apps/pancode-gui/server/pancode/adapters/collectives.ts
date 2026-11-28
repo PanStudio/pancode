@@ -56,7 +56,7 @@ function projectCollective(item: ScopedCollectiveView): ScopedCollective {
 					? {
 							join: {
 								...join,
-								route: { connection: join.route.target, model: join.route.model },
+								route: { connection: join.route.connection, model: join.route.model },
 							},
 						}
 					: {}),

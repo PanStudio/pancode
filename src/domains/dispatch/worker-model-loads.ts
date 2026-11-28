@@ -34,7 +34,7 @@ export interface WorkerModelLoadRoute {
  * to this host.
  */
 export function adoptWorkerModelLoad(load: WorkerModelLoad, route: WorkerModelLoadRoute): boolean {
-	if (load.targetId !== route.target.id || load.modelId !== route.wireModelId) return false;
+	if (load.connectionId !== route.target.id || load.modelId !== route.wireModelId) return false;
 	let baseUrl: string | undefined;
 	let headers: Record<string, string> = {};
 	try {

@@ -24,7 +24,7 @@ export function routeBoundaryRejections(
 	const rejections: Record<string, string> = {};
 	if (
 		exact &&
-		((request.target !== undefined && request.target !== tuple.targetId) ||
+		((request.connection !== undefined && request.connection !== tuple.targetId) ||
 			(request.model !== undefined && request.model !== tuple.modelId) ||
 			(request.node !== undefined && request.node !== tuple.nodeId))
 	) {
@@ -36,7 +36,7 @@ export function routeBoundaryRejections(
 		!(request.allowedCandidates ?? []).some(
 			(candidate) =>
 				candidate.agentId === tuple.agentId &&
-				candidate.target === tuple.targetId &&
+				candidate.connection === tuple.targetId &&
 				candidate.model === tuple.modelId &&
 				candidate.node === tuple.nodeId,
 		)

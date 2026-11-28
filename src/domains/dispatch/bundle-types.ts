@@ -281,8 +281,8 @@ export interface ProbeClaim {
 
 /** The next route a refused retry moves to, given the routes refused so far, or null when none is left. */
 export type NextRetryRoute = (
-	refused: ReadonlyArray<{ target: string; model: string }>,
-) => { target: string; model: string; agentId?: string; node?: string } | null;
+	refused: ReadonlyArray<{ connection: string; model: string }>,
+) => { connection: string; model: string; agentId?: string; node?: string } | null;
 
 export type PeerPromptComposition = Pick<
 	DispatchLifecycleStage,

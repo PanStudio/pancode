@@ -154,7 +154,7 @@ test("snapshot, paged deltas, run lifecycle join, and epoch-change resync over C
 			role: "builder",
 			run: "run-1",
 			node: "local",
-			route: { target: "default", model: "test-model" },
+			route: { connection: "default", model: "test-model" },
 			capabilities: TEST_CAPS,
 		}),
 		makeEntry(
@@ -523,7 +523,7 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 			role: "builder",
 			run: "r1",
 			node: "local",
-			route: { target: "claude-sdk", model: "claude-sonnet-4-6" },
+			route: { connection: "claude-sdk", model: "claude-sonnet-4-6" },
 			capabilities: { hostFacts: true, readBoard: true, propose: true, peerData: false, directive: true, abort: true },
 		}),
 		makeEntry(3, "c1", {
@@ -534,7 +534,7 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 			role: "builder",
 			run: "r2",
 			node: "local",
-			route: { target: "codex-cli", model: "gpt-6-luna" },
+			route: { connection: "codex-cli", model: "gpt-6-luna" },
 			capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: false, abort: true },
 		}),
 		makeEntry(4, "c1", {
@@ -545,7 +545,7 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 			role: "builder",
 			run: "r3",
 			node: "local",
-			route: { target: "antigravity", model: "gemini-3.8-pro" },
+			route: { connection: "antigravity", model: "gemini-3.8-pro" },
 			capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: true, abort: true },
 		}),
 	]);

@@ -116,6 +116,8 @@ it("binds recording into approval plans and returns the manifest reference from 
 		const artifact = resolvedDispatchPlanFromArgs(prepared);
 		ok(artifact?.tasks[0], JSON.stringify(prepared));
 		equal(artifact.tasks[0].record, true);
+		ok(artifact.tasks[0].connection.length > 0);
+		equal(Object.hasOwn(artifact.tasks[0], "target"), false);
 		const view = tool.describeDispatchPlan?.(prepared);
 		ok(view);
 		match(view.text, /record=true/);

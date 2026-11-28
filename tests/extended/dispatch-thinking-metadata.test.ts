@@ -96,7 +96,7 @@ async function setup(beforeMetadata?: () => Promise<void>) {
 			agentId: "oracle",
 			executionRole: "explorer" as const,
 			task: "Compute 17 times 19.",
-			target: "worker",
+			connection: "worker",
 			model: fixture.modelId,
 			thinkingLevel: "off" as const,
 			cwd: env.dir,
@@ -118,7 +118,7 @@ test("cold worker freezes discovered gateway controls before the actual engine r
 		const spec = f.specs[0];
 		ok(spec);
 		strictEqual(f.fixture.paths.filter((path) => path === "/v1/model/info").length, 1);
-		strictEqual(spec.target.id, "worker");
+		strictEqual(spec.connection.id, "worker");
 		strictEqual(spec.wireModelId, f.fixture.modelId);
 		strictEqual(spec.thinkingLevel, "off");
 		const input = { ...spec, allowedTools: workerSpecToolNames(spec), runtime: litellm, cwd: f.env.dir };
@@ -150,7 +150,7 @@ test("the approved tool route still admits after cold metadata and releases its 
 		ok("message" in result && /fixture captured worker launch/u.test(result.message), JSON.stringify(result));
 		strictEqual(f.specs.length, 1, "approved cold route must reach the worker boundary");
 		strictEqual(f.specs[0]?.thinkingLevel, "off");
-		strictEqual(f.specs[0]?.target.id, "worker");
+		strictEqual(f.specs[0]?.connection.id, "worker");
 		strictEqual(f.probes.length, 1);
 		strictEqual(f.owners.length, 1);
 		strictEqual(f.dispatch.reservations?.get(f.owners[0] ?? "")?.status, "rolled_back");

@@ -19,6 +19,7 @@ import { createCrossProcessFleet, type ForeignAnswerOrigin } from "./cross-proce
 import { listDetachedBatches } from "./detached-batches.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createGrantBroker, type GrantRecord, type GrantState } from "./grant-broker.js";
+import { projectGrant } from "./grant-ledger.js";
 import {
 	askLandCard,
 	askMergeCard,
@@ -356,7 +357,10 @@ export function createGrantDesk(rt: DispatchRuntime) {
 				cause,
 			);
 		},
-		onChange: (record, previous) => publishGrantChange(record, previous),
+		onChange: (record, previous) => {
+			projectGrant(record, (runId) => rt.runs.ledger?.get(runId)?.ledgerLocator);
+			publishGrantChange(record, previous);
+		},
 	});
 	// Cross-process fleet state (M11): run-directory records for this process's runs and asks, and, where a person can
 	// answer, the live runs and held asks of other PanCode processes on this state directory.

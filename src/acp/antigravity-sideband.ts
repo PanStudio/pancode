@@ -254,13 +254,14 @@ function textDurationMs(text: string, pattern: RegExp): number | undefined {
 	return goDurationMs(pattern.exec(text)?.[1]);
 }
 
-/** An https URL on a Google host, bounded; anything else is dropped rather than shown. */
+/** An https URL on a Google host with no userinfo, bounded; anything else is dropped rather than shown. */
 function googleUrl(value: unknown): string | undefined {
 	if (typeof value !== "string" || value.length > MAX_URL_CHARS) return undefined;
 	try {
 		const url = new URL(value);
 		const host = url.hostname.toLowerCase();
-		return url.protocol === "https:" && (host === "google.com" || host.endsWith(".google.com")) ? url.href : undefined;
+		if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return undefined;
+		return host === "google.com" || host.endsWith(".google.com") ? url.href : undefined;
 	} catch {
 		return undefined;
 	}

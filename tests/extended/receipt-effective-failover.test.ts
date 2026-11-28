@@ -18,15 +18,15 @@ test("an unpinned request is governed by automatic failover", () => {
 });
 
 test("a target or node pin seals the tuple with none", () => {
-	strictEqual(effectiveFailoverMode({ target: "mini" }), "none");
+	strictEqual(effectiveFailoverMode({ connection: "mini" }), "none");
 	strictEqual(effectiveFailoverMode({ node: "blade" }), "none");
-	strictEqual(effectiveFailoverMode({ target: "mini", node: "blade" }), "none");
+	strictEqual(effectiveFailoverMode({ connection: "mini", node: "blade" }), "none");
 });
 
 test("an explicit request failover wins over the pin default", () => {
 	strictEqual(effectiveFailoverMode({ failover: "approved" }), "approved");
 	strictEqual(effectiveFailoverMode({ failover: "none" }), "none");
-	strictEqual(effectiveFailoverMode({ failover: "approved", target: "mini" }), "approved");
+	strictEqual(effectiveFailoverMode({ failover: "approved", connection: "mini" }), "approved");
 });
 
 // The contradiction BT-010 reported, stated directly: the intent a request

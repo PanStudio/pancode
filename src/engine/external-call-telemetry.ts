@@ -160,7 +160,7 @@ function peerCharge(input: WorkerRunInput, pricing: Pricing): ProviderCharge | n
 
 function externalConnection(input: WorkerRunInput) {
 	return {
-		connectionId: input.target.id,
+		connectionId: input.connection.id,
 		runtimeId: input.runtime.id,
 		api: input.runtime.id,
 		requestedModel: input.wireModelId,
@@ -170,7 +170,7 @@ function externalConnection(input: WorkerRunInput) {
 
 /** The rule that makes the target's route price free: declared free, or every declared rate zero. */
 function freeRouteRule(input: WorkerRunInput): "declared" | "zero-rates" | null {
-	const rates = input.target.pricing;
+	const rates = input.connection.pricing;
 	if (!rates) return null;
 	if (rates === "free") return "declared";
 	return [rates.input, rates.output, rates.cacheRead ?? 0, rates.cacheWrite ?? 0].every((rate) => rate === 0)
@@ -194,8 +194,8 @@ function priceExternalUsage(input: WorkerRunInput, facts: ExternalUsageFacts, mi
 				freeRule,
 			},
 		};
-	if (facts.pricing.usd.kind !== "unknown" || !input.target.pricing) return facts;
-	const rates = input.target.pricing;
+	if (facts.pricing.usd.kind !== "unknown" || !input.connection.pricing) return facts;
+	const rates = input.connection.pricing;
 	if (rates === "free" || mixedModels) return facts;
 	// An unpriced cache read bills at the input price, as resolveEffectivePricing does.
 	const effective = {

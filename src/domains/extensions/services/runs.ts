@@ -396,7 +396,7 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 			];
 			const policy = place.envPolicy ?? deps.envPolicy;
 			const env = {
-				...runEnv(deps.sourceEnv, policy, run.connection ?? policy.defaultTarget ?? null),
+				...runEnv(deps.sourceEnv, policy, run.connection ?? policy.defaultConnection ?? null),
 				...deps.launch.env,
 				...home?.env,
 				[EXTENSION_RUN_DEPTH_ENV]: childDepth(),
