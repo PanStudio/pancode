@@ -6,7 +6,7 @@ import { openAcpRun } from "./acp-attempt-run.js";
 import { settleAcpRun } from "./acp-attempt-settle.js";
 import { spawnAcpPeer } from "./acp-attempt-spawn.js";
 import type { AcpDelegationState } from "./acp-attempt-state.js";
-import { failAttemptSeat, seatAttempt } from "./attempt-ledger.js";
+import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
@@ -31,7 +31,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 	}> {
 		// Filled phase by phase; each phase reads only what an earlier one set.
 		const delegation = {} as AcpDelegationState;
-		delegation.ledgerSeat = req.ledger === undefined ? null : await seatAttempt(req.ledger);
+		delegation.ledgerSeat = await seatRequest(req);
 		let running: Awaited<ReturnType<typeof openDelegation>>;
 		try {
 			running = await openDelegation(

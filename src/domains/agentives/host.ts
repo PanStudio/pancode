@@ -78,6 +78,8 @@ export interface PeerTask {
 	/** The task's brief text; the ledger keeps its digest, the run record keeps the text. */
 	brief: string;
 	writes?: ReadonlyArray<string>;
+	/** Indexes of earlier tasks in the same open that this one takes its input from. */
+	dependsOn?: ReadonlyArray<number>;
 }
 
 export interface PeerCollective {
@@ -104,23 +106,42 @@ function oneLine(value: string, max: number): string {
 	return clipped.length > 0 ? clipped : "untitled";
 }
 
+type CollectivePolicy = Pick<BodyOf<"collective.open">, "form" | "audience" | "carry" | "failure" | "settle"> & {
+	/** How many members run at once. */
+	workers: number;
+};
+
+export interface OpenCollectiveInput extends OpenPeerCollectiveInput {
+	policy: CollectivePolicy;
+}
+
 /**
  * Open one peers collective: everyone reads everything, a failed member does not stop the rest, and the collective
  * settles when every task has. Its tasks are added with no edges, because peers run at the same time.
  */
-export async function openPeerCollective(input: OpenPeerCollectiveInput): Promise<PeerCollective> {
+export function openPeerCollective(input: OpenPeerCollectiveInput): Promise<PeerCollective> {
+	const workers = Math.max(1, input.tasks.length);
+	return openCollective({
+		...input,
+		tasks: input.tasks.map(({ dependsOn: _, ...task }) => task),
+		policy: { form: "peers", audience: "all", carry: "none", failure: "continue", settle: { kind: "all" }, workers },
+	});
+}
+
+/**
+ * Open one collective and its initial graph. The host records every form this way; only a peers collective's members
+ * read the board, so a serialized or competing form's facts stay with the host and the operator (spec 13 F1).
+ */
+export async function openCollective(input: OpenCollectiveInput): Promise<PeerCollective> {
 	const ledger = await hostLedger(input.ledger);
 	const collective = ledger.nextCollectiveId();
-	const workers = Math.max(1, input.tasks.length);
+	const { workers: requested, ...policy } = input.policy;
+	const workers = Math.max(1, requested);
 	ledger.record({
 		collective,
 		body: {
 			kind: "collective.open",
-			form: "peers",
-			audience: "all",
-			carry: "none",
-			failure: "continue",
-			settle: { kind: "all" },
+			...policy,
 			limits: { workers, writers: Math.min(workers, Math.max(0, input.writers ?? workers)) },
 			origin: oneLine(input.origin, 200),
 			...(input.plan === undefined ? {} : { plan: input.plan }),
@@ -131,7 +152,7 @@ export async function openPeerCollective(input: OpenPeerCollectiveInput): Promis
 	const add = input.tasks.map((task, index) => {
 		const def: LedgerTaskDef = {
 			title: oneLine(task.title, 200),
-			dependsOn: [],
+			dependsOn: (task.dependsOn ?? []).flatMap((at) => (at < index && ids[at] !== undefined ? [ids[at]] : [])),
 			writes: (task.writes ?? []).slice(0, 8).map((path) => oneLine(path, 200)),
 			brief: sha256Hex(task.brief),
 		};
@@ -190,6 +211,23 @@ export function endSeat(ledger: AgentLedger, collective: string, end: AttemptEnd
 	if (view === undefined || view.close !== undefined) return;
 	if (view.attempts.some((attempt) => attempt.id === end.attempt && attempt.end !== undefined)) return;
 	ledger.record({ collective, body: { kind: "attempt.end", ...end } });
+}
+
+/** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */
+export function skipTasks(
+	ledgerId: string,
+	collective: string,
+	tasks: ReadonlyArray<string>,
+	reason: BodyOf<"task.skip">["reason"],
+): void {
+	const ledger = heldLedger(ledgerId);
+	const view = ledger?.collective(collective);
+	if (ledger === undefined || view === undefined || view.close !== undefined) return;
+	for (const task of tasks) {
+		const state = view.tasks.find((candidate) => candidate.id === task)?.state;
+		if (state === "pending" || state === "ready")
+			ledger.record({ collective, task, body: { kind: "task.skip", reason } });
+	}
 }
 
 function closeOutcome(view: CollectiveView, canceled: boolean): BodyOf<"collective.close">["outcome"] {

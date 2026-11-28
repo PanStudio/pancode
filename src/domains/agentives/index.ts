@@ -4,8 +4,6 @@ export type { LedgerReader } from "./audience.js";
 export { visibleTo } from "./audience.js";
 export type { BoardEntry, BoardOptions, CorroborationState } from "./board.js";
 export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
-export type { CapabilityInput, MemberCapabilities } from "./capabilities.js";
-export { capabilityRow } from "./capabilities.js";
 export type { PeerDelivery, PeerDeliveryOptions, PeerRecipient } from "./delivery.js";
 export { createPeerDelivery } from "./delivery.js";
 export type { DirectiveRecorder, DirectiveRecorderOptions } from "./directives.js";
@@ -32,6 +30,7 @@ export { foldLedger } from "./fold.js";
 export type {
 	AttemptEnd,
 	LedgerSeatRef,
+	OpenCollectiveInput,
 	OpenPeerCollectiveInput,
 	PeerCollective,
 	PeerTask,
@@ -46,10 +45,12 @@ export {
 	hostLedger,
 	joinSeat,
 	memberPageSource,
+	openCollective,
 	openCollectives,
 	openPeerCollective,
 	readLedgerSource,
 	releaseHostLedger,
+	skipTasks,
 } from "./host.js";
 export type { HostEntryDraft, LedgerAdmission, LedgerIngress } from "./ledger.js";
 export { AgentLedger, LEDGER_COLLECTIVE_MAX_BYTES, LEDGER_INBOX_MAX_BYTES } from "./ledger.js";

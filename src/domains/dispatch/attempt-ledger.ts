@@ -17,6 +17,7 @@ import {
 	visibleEntries,
 } from "../agentives/index.js";
 import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
+import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { RunResult } from "./types.js";
 
@@ -30,6 +31,8 @@ export interface AttemptLedgerSeat {
 	readonly ref: LedgerSeatRef;
 	readonly member: string;
 	readonly attempt: string;
+	/** The member reads and posts to the board; false for a seat whose facts only the host records. */
+	readonly board: boolean;
 	ingress: LedgerIngress | null;
 	run: string | null;
 }
@@ -37,15 +40,21 @@ export interface AttemptLedgerSeat {
 export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
 
 /** Assign the attempt its seat. A ledger that cannot be opened leaves the run without one rather than failing it. */
-export async function seatAttempt(ref: LedgerSeatRef): Promise<AttemptLedgerSeat | null> {
+export async function seatAttempt(ref: LedgerSeatRef, board = true): Promise<AttemptLedgerSeat | null> {
 	try {
 		const ledger = await hostLedger(ref.id);
 		const { member, attempt } = assignSeat(ledger, ref);
-		return { ledger, ref, member, attempt, ingress: null, run: null };
+		return { ledger, ref, member, attempt, board, ingress: null, run: null };
 	} catch (error) {
 		reportDispatchDiagnostic(`seat run on agent ledger ${ref.id}`, error);
 		return null;
 	}
+}
+
+/** The request's seat: a peer seat with a board, or a host-recorded seat without one. */
+export function seatRequest(req: Pick<DispatchRequest, "ledger" | "seat">): Promise<AttemptLedgerSeat | null> {
+	if (req.ledger !== undefined) return seatAttempt(req.ledger);
+	return req.seat === undefined ? Promise.resolve(null) : seatAttempt(req.seat, false);
 }
 
 /** Record the seat's run; from here its proposals are admitted. */
@@ -70,6 +79,7 @@ export function proposeFromSeat(
 	flow: FlowRestrictionSet | undefined,
 	projectCwd: string,
 ): LedgerProposalAnswer {
+	if (!seat.board) return { refusal: "invalid", reason: "this run's collective has no shared board" };
 	if (seat.ingress === null) return { refusal: "invalid", reason: "the run has not joined its collective yet" };
 	const admitted = seat.ledger.propose(seat.ingress, proposal, flow);
 	if (!admitted.ok) return { refusal: admitted.code, reason: admitted.reason };
@@ -113,6 +123,7 @@ export function followSeat(
 	link: { attach(source: ReturnType<typeof memberPageSource>): void; wake(): void },
 	flowAdmits: (set: FlowRestrictionSet) => boolean,
 ): () => void {
+	if (!seat.board) return () => {};
 	link.attach(
 		memberPageSource(seat.ledger, {
 			role: "member",
