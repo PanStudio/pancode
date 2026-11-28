@@ -54,5 +54,5 @@ export {
 	runResultWireFacts,
 } from "./run-result-facts.js";
 export type { FleetRunRecord } from "./state.js";
-export { type FleetStepVerdict, fleetStepOfRun, openLedger, readFleetRun } from "./state.js";
+export { type FleetStepVerdict, fleetStepOfRun, openRunRegistry, readFleetRun } from "./state.js";
 export { WriterSetBusyError } from "./writer-set.js";

@@ -40,9 +40,9 @@ async function visibleRuns(sessionId: string | undefined): Promise<{
 	cwd(runId: string): string | null;
 }> {
 	const ownership = dispatchOwnership(dispatchOwnerOf({}, sessionId));
-	const { openLedger } = await import("../domains/dispatch/state.js");
+	const { openRunRegistry } = await import("../domains/dispatch/state.js");
 	const rows = new Map(
-		openLedger()
+		openRunRegistry()
 			.list()
 			.map((row) => [row.id, row] as const),
 	);

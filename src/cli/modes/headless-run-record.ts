@@ -20,7 +20,7 @@ import {
 } from "../../domains/dispatch/run-findings.js";
 import { finishRunResult } from "../../domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../domains/dispatch/run-telemetry.js";
-import { type CreateRunInput, openLedger } from "../../domains/dispatch/state.js";
+import { type CreateRunInput, openRunRegistry } from "../../domains/dispatch/state.js";
 import type {
 	RunEnvelope,
 	RunKind,
@@ -151,7 +151,7 @@ export async function openRunningMainAgentRow(
 ): Promise<void> {
 	const snapshot = chat.lastRunSnapshot?.();
 	if (!snapshot || !isMainAgentRunKind(snapshot.runtimeKind)) return;
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	if (ledger.get(runId) !== null) return;
 	ledger.create(mainAgentRow(runId, task, snapshot, snapshot.sessionId ?? chat.getSessionId()));
 	ledger.update(runId, { status: "running", startedAt, pid: process.pid, heartbeatAt: new Date().toISOString() });
@@ -194,7 +194,7 @@ export async function recordHeadlessMainAgentRun(input: {
 	const outcomeDetail = input.terminal.outcomeDetail ?? input.terminal.failureMessage;
 	const outcomeCode = outcome === "failed" ? snapshot.outcomeCode : undefined;
 	const sessionId = snapshot.sessionId ?? input.chat.getSessionId();
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	// The row the run opened as running when its route was known is the one it settles (C-13).
 	const envelope = ledger.get(input.runId) ?? ledger.create(mainAgentRow(input.runId, input.task, snapshot, sessionId));
 	const lineage = {

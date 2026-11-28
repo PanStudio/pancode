@@ -19,13 +19,14 @@ import { defaultRoutingIntent } from "./routing-intent.js";
 import { createRunResultQuality } from "./run-findings.js";
 import { settleRunResult } from "./run-settlement.js";
 import { openRunTelemetry } from "./run-telemetry.js";
-import { type Ledger, newRunId } from "./state.js";
+import type { RunRegistry } from "./state.js";
+import { newRunId } from "./state.js";
 import type { DispatchRequestOrigin, RunEnvelope, RunResult } from "./types.js";
 
 /** What sealing a council synthesis reads from the dispatch bundle; createDispatchBundle passes its own. */
 export interface CouncilSynthesisScope {
 	context: DomainContext;
-	requireLedger: () => Ledger;
+	requireLedger: () => RunRegistry;
 	collectReproducibility: typeof collectReproducibilityMetadata;
 	sinklessRunContext: (runId: string, sessionId: string | null | undefined) => TelemetryContext;
 }

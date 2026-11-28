@@ -78,7 +78,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 		identity,
 		inFlightTools,
 		launch,
-		ledgerRef,
+		runRegistryRef,
 		lifecycle,
 		lineage,
 		outputCapture,
@@ -267,7 +267,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			const result = await acp.promise;
 			// The peer session is what a later continue_run reopens, so the ledger row keeps it with the peer's verdict.
 			if (result.delegation.acpSessionId !== null)
-				ledgerRef.update(envelope.id, {
+				runRegistryRef.update(envelope.id, {
 					acpSession: {
 						sessionId: result.delegation.acpSessionId,
 						...(result.delegation.nonResumable !== undefined ? { nonResumable: result.delegation.nonResumable } : {}),
@@ -293,7 +293,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			const endedAt = new Date().toISOString();
 			timing.endedAt = endedAt;
 			recordRunTimingBestEffort(
-				() => ledgerRef.update(envelope.id, { timing: { ...timing } }),
+				() => runRegistryRef.update(envelope.id, { timing: { ...timing } }),
 				(error) => reportDispatchDiagnostic(`record final timing for run ${envelope.id}`, error),
 			);
 			const evidence: RunTerminationEvidence = {
@@ -441,14 +441,14 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			activeRun.sealing = true;
 			if (runJournal === undefined) throw new Error(`run ${envelope.id} has no run journal to settle in`);
 			const receipt = await settleRunResult(
-				ledgerRef,
+				runRegistryRef,
 				envelope.id,
 				sealRouteDecision(receiptDraft, routeDecision),
 				ledgerPatch,
 				runJournal,
 				{ terminal, processExitCode: result.exitCode, frameType: null, usage: callUsage?.snapshot()?.facts },
 			);
-			await ledgerRef.persist();
+			await runRegistryRef.persist();
 			if (worktreeReceipt?.applied !== true && req.taskWorktree !== undefined) {
 				try {
 					// A canceled run that never produced work leaves nothing to keep.
@@ -486,7 +486,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			await rt.runs.failFinalization(
 				finalizing,
 				{
-					ledger: ledgerRef,
+					ledger: runRegistryRef,
 					envelope,
 					runJournal,
 					terminal: delegation.resolvedTerminal,

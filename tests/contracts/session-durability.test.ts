@@ -34,7 +34,7 @@ import {
 	sealTerminalRunJournal,
 	settleOrphanedRunJournal,
 } from "../../src/domains/dispatch/run-telemetry.js";
-import { openLedger } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import {
 	appendTurn,
 	persistSessionMeta,
@@ -243,7 +243,7 @@ describe("session durability boundary", () => {
 	});
 
 	it("closes an abandoned run deterministically during restart recovery", async () => {
-		const ledger = openLedger({ maxRuns: 10 });
+		const ledger = openRunRegistry({ maxRuns: 10 });
 		const run = ledger.create({
 			agentId: "coder",
 			executionRole: "builder",
@@ -265,7 +265,7 @@ describe("session durability boundary", () => {
 		journal.feed({ kind: "open", runId: run.id, agentId: "coder" }, 1_000_000);
 		await journal.close();
 
-		const reopened = openLedger({ maxRuns: 10 });
+		const reopened = openRunRegistry({ maxRuns: 10 });
 		const recovered = recoverAbandonedRuns(reopened);
 		strictEqual(recovered.abandoned, 1);
 		strictEqual(reopened.get(run.id)?.status, "dead");
@@ -281,7 +281,7 @@ describe("session durability boundary", () => {
 	});
 
 	it("gives a terminal run whose run.settled never landed the correcting record its row states, heard once on disk", async () => {
-		const ledger = openLedger({ maxRuns: 10 });
+		const ledger = openRunRegistry({ maxRuns: 10 });
 		const run = ledger.create({
 			agentId: "coder",
 			executionRole: "builder",
@@ -303,7 +303,7 @@ describe("session durability boundary", () => {
 		journal.feed({ kind: "open", runId: run.id, agentId: "coder" }, 1_000_000);
 		await journal.close();
 
-		const recovered = recoverAbandonedRuns(openLedger({ maxRuns: 10 }), { journalUnsealed: () => true });
+		const recovered = recoverAbandonedRuns(openRunRegistry({ maxRuns: 10 }), { journalUnsealed: () => true });
 		const [unsealed] = recovered.unsealed;
 		strictEqual(unsealed?.runId, run.id);
 		ok(unsealed?.settlement);
@@ -327,7 +327,7 @@ describe("session durability boundary", () => {
 	});
 
 	it("closes an abandoned run at its journal's call fold, a call it never settled unknown (FL-24)", async () => {
-		const ledger = openLedger({ maxRuns: 10 });
+		const ledger = openRunRegistry({ maxRuns: 10 });
 		const run = ledger.create({
 			agentId: "coder",
 			executionRole: "builder",
@@ -380,7 +380,7 @@ describe("session durability boundary", () => {
 		journal.feed({ kind: "open", runId: run.id, agentId: "coder" }, 1_000_000);
 		await journal.close();
 
-		const reopened = openLedger({ maxRuns: 10 });
+		const reopened = openRunRegistry({ maxRuns: 10 });
 		const recovered = recoverAbandonedRuns(reopened);
 		strictEqual(recovered.abandoned, 1);
 		const row = reopened.get(run.id);
