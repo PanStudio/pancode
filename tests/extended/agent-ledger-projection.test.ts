@@ -299,6 +299,40 @@ test("a joined seat is handed the messages addressed to it after its join, once 
 	}
 });
 
+test("a retried attempt keeps its task's seat once the earlier attempt ended, and a concurrent one takes a new seat", async () => {
+	const env = await isolatePancodeEnv("pancode-ledger-retry-seat-");
+	try {
+		const peers = await openPeerCollective({ ledger: "retry", origin: "test", tasks: [{ title: "a", brief: "a" }] });
+		const ref = { id: "retry", collective: peers.collective, task: peers.tasks[0] ?? "" };
+		const first = await seatAttempt(ref);
+		assert.ok(first);
+		const live = await seatAttempt(ref);
+		assert.notEqual(live?.member, first.member);
+		const capabilities = {
+			hostFacts: false,
+			readBoard: false,
+			propose: false,
+			peerData: false,
+			directive: false,
+			abort: false,
+		};
+		joinAttemptSeat(first, {
+			agent: "coder",
+			role: "builder",
+			run: "run-1",
+			node: "local",
+			route: { target: "t", model: "m" },
+			capabilities,
+		});
+		endAttemptSeat(first, { ...projection().receipt, outcome: "failed" }, false);
+		const retry = await seatAttempt(ref);
+		assert.equal(retry?.member, first.member);
+		assert.notEqual(retry?.attempt, first.attempt);
+	} finally {
+		env.restore();
+	}
+});
+
 test("members of one board batch share their prompt prefix, so the stagger holds the rest behind the first", async () => {
 	await isolateDispatchState();
 	const spawned: Array<{ leaderDone: boolean; finish: () => void }> = [];
