@@ -473,4 +473,14 @@ it("Enter on a Tab path menu or slash-argument menu completes without submitting
 	await openTab("/comp");
 	editor.handleInput("\r");
 	assert.deepEqual(submitted, ["/compact"]);
+
+	// Real SlashAutocompleteProvider omits the leading "/" from command prefixes (e.g. "con");
+	// Enter on a runsBare command row like /context still runs immediately.
+	editor.setAutocompleteProvider(createSlashCommandAutocompleteProvider({ fdPath: null }));
+	editor.setText("");
+	for (const key of "/con") editor.handleInput(key);
+	await settle();
+	assert.equal(editor.isShowingAutocomplete(), true, "/con");
+	editor.handleInput("\r");
+	assert.deepEqual(submitted, ["/compact", "/context"]);
 });

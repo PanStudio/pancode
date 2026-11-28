@@ -1213,13 +1213,14 @@ export class PancodeEditor extends Editor {
 		if (textAfter !== textBefore) this.restoredDraft = false;
 		// A command row that runs bare is the one row Enter runs: `/con` Enter opens the context view.
 		// A bare `/` typed no command, so its first row is not a choice: Enter only completes it.
+		// SlashAutocompleteProvider returns command prefixes without the leading `/` (e.g. "con"), so
+		// pi-tui's super.confirmAutocomplete() returns "applied" for those rows; check runsCommandRow
+		// directly rather than gating on outcome === "submit".
 		const typedCommand = /^\/(\S*)/u.exec(textBefore.trimStart())?.[1] ?? "";
 		const runsCommandRow = selected?.kind === "command" && selected.runsBare === true && typedCommand.length > 0;
+		if (runsCommandRow) return "submit";
 		if (outcome === "submit") {
-			if (runsCommandRow) return "submit";
 			this.onChange?.(textAfter);
-			if (textAfter !== textBefore) this.reopenAfterCompletion();
-			return "applied";
 		}
 		// A slash row that left the line as typed (`/model claude-sonnet-5.5` typed in full) has nothing for
 		// the operator to confirm, so the same Enter submits instead of being swallowed by the list.
