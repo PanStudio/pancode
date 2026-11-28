@@ -371,6 +371,167 @@ function planSeat(ledger: PlanLedger | undefined, stepId: string): PlanSeat {
 	return ledger?.board === true ? { ledger: ref } : { seat: ref };
 }
 
+async function runCodeStepWithSeat(
+	run: SchedulerRun,
+	ledger: PlanLedger | undefined,
+	step: ExecutionPlanCodeStep,
+	handoffs: ReadonlyArray<ExecutionHandoff>,
+	codeAbort: AbortController,
+): Promise<ExecutionStepResult> {
+	const runCode = run.adapter.runCode;
+	if (runCode === undefined) throw new Error(`execution plan: no runner for code step '${step.id}'`);
+	const ref = planTask(ledger, step.id);
+	const seat = ref === undefined ? null : await seatAttempt(ref, false);
+	let result: ExecutionStepResult;
+	try {
+		result = await runCode(step, handoffs, codeAbort.signal, run.results);
+	} catch (error) {
+		failAttemptSeat(seat, error, codeAbort.signal.aborted);
+		throw error;
+	}
+	const canceled = codeAbort.signal.aborted;
+	if (canceled) {
+		run.canceledSteps.add(step.id);
+		result = {
+			...result,
+			succeeded: false,
+			failureReason: result.failureReason ?? "execution plan cancelled this step",
+		};
+	}
+	if (seat !== null) {
+		if (result.terminalRunId.length > 0) seat.run = result.terminalRunId;
+		const succeeded = result.succeeded && result.integrityValid;
+		endAttemptSeat(
+			seat,
+			{
+				outcome: canceled ? "canceled" : succeeded ? "succeeded" : "failed",
+				outcomeDetail: result.failureReason ?? `code step ${step.id} passed`,
+				digest: result.runDigest,
+			},
+			false,
+		);
+	}
+	return result;
+}
+
+/**
+ * Scheduler-enforced staleness. A green verification measured the workspace
+ * as it stood; a workspace step that finishes afterwards makes that green a
+ * statement about a tree nobody has now. Before any dependent may treat the
+ * verification as satisfied, the verification runs again.
+ */
+async function revalidateWaveVerifications(
+	run: SchedulerRun,
+	ledger: PlanLedger | undefined,
+	wave: ReadonlyArray<string>,
+	codeAbort: AbortController,
+	revalidations: Map<string, number>,
+	revalidated: string[],
+	isStopped: () => boolean,
+	onStop: () => void,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	const candidates = new Set<string>();
+	for (const id of wave) {
+		const step = run.stepsById.get(id);
+		if (step === undefined || run.unneeded.has(id) || run.skipped.has(id)) continue;
+		for (const ancestor of executionPlanAncestors(run.plan, id)) {
+			const source = run.stepsById.get(ancestor);
+			if (source?.kind !== "code" || source.verification !== true) continue;
+			const result = run.results.get(ancestor);
+			if (result === undefined || !result.succeeded || !result.integrityValid) continue;
+			if ((run.completedAt.get(ancestor) ?? 0) >= run.lastMutationSeq) continue;
+			candidates.add(ancestor);
+		}
+	}
+	let halt = false;
+	for (const id of [...candidates].sort()) {
+		if (isStopped() || signal?.aborted) return true;
+		const step = run.stepsById.get(id);
+		if (step?.kind !== "code") continue;
+		// Revalidation runs at most once per verification per wave, and a plan
+		// has finitely many waves, so the chain is bounded by the plan's own
+		// shape. A fixed cap of 3 aborted any fleet with more than three
+		// workspace waves after a loop, a declared plan, not an undeclared loop.
+		const spent = revalidations.get(id) ?? 0;
+		revalidations.set(id, spent + 1);
+		revalidated.push(id);
+		const window = `revalidate-${id}-${spent + 1}`;
+		const enforced = openBoundary(run, window, [step]);
+		const ran = await runCodeStepWithSeat(run, ledger, step, handoffsFor(run, step), codeAbort);
+		const [checked] = await closeBoundary(run, window, enforced, [{ step, result: ran }]);
+		const result = checked?.result ?? ran;
+		recordCompletion(run, step, result);
+		// A revalidation is a settle of its step like any other, so the record
+		// and every surface reading it hold the verdict the dependents will see.
+		await run.adapter.onStepSettled?.(step, result);
+		const loop = loopOf(run, step);
+		if (step.loop?.role === "check") {
+			run.checkPassed.set(step.id, result.succeeded && result.integrityValid);
+			if (loop !== null) run.attemptsRun.set(loop.id, (run.attemptsRun.get(loop.id) ?? 0) + 1);
+		}
+		// A revalidation that comes back red is terminal: the loop that
+		// produced the original green has no attempts left to spend on it.
+		if (!result.succeeded || !result.integrityValid) {
+			if (run.plan.onFailure === "stop") {
+				onStop();
+				codeAbort.abort();
+				halt = true;
+			}
+		}
+	}
+	return halt;
+}
+
+async function cleanupExecutionRun(options: {
+	adapter: ExecutionSchedulerAdapter;
+	memberIds: Set<string>;
+	reservationOwners: Set<string>;
+	stopped: boolean;
+	signal: AbortSignal | undefined;
+	ledger: PlanLedger | undefined;
+	liveController: LiveCollectiveController | undefined;
+	cleanupErrors: unknown[];
+}): Promise<void> {
+	const { adapter, memberIds, reservationOwners, stopped, signal, ledger, liveController, cleanupErrors } = options;
+	for (const id of memberIds) {
+		try {
+			await adapter.drainMember?.(id);
+			adapter.collectives?.unbindRun(id);
+		} catch (error) {
+			cleanupErrors.push(error);
+		}
+	}
+
+	// Every started launch and terminal is settled before capacity or the
+	// shared ledger is released, including late handles after cancellation.
+	for (const ownerId of reservationOwners) {
+		if (stopped || signal?.aborted) {
+			try {
+				adapter.releaseUnconsumed(ownerId);
+			} catch (error) {
+				cleanupErrors.push(error);
+			}
+		}
+		try {
+			adapter.release(ownerId);
+		} catch (error) {
+			cleanupErrors.push(error);
+		}
+	}
+	if (ledger !== undefined) {
+		if (liveController !== undefined) {
+			await liveController.markClosing();
+			adapter.collectives?.unregister(ledger.collective, ledger.ledger);
+		}
+		try {
+			await closeCollective(ledger.ledger, ledger.collective, signal?.aborted === true);
+		} catch (error) {
+			cleanupErrors.push(error);
+		}
+	}
+}
+
 export async function executePlan(
 	initialPlan: ExecutionPlan,
 	adapter: ExecutionSchedulerAdapter,
@@ -397,7 +558,7 @@ export async function executePlan(
 		lastMutationSeq: 0,
 	};
 	const { replayed, stepsById, results, skipped, unneeded, needsDecision, canceledSteps } = run;
-	const { attemptsRun, repairsRun, writeBoundaries, completedAt, checkPassed } = run;
+	const { attemptsRun, repairsRun, writeBoundaries } = run;
 	const agentSteps = schedulableAgentSteps(run.plan, adapter, replayed);
 	// Resolve every hard admission fact before reservation or spawn. Code steps
 	// are outside admission entirely: they reserve nothing and spawn no worker.
@@ -432,106 +593,6 @@ export async function executePlan(
 		for (const owned of running.values()) cancelOne(owned);
 	};
 	signal?.addEventListener("abort", cancelOwned, { once: true });
-
-	const runCodeStepNode = async (
-		step: ExecutionPlanCodeStep,
-		handoffs: ReadonlyArray<ExecutionHandoff>,
-	): Promise<ExecutionStepResult> => {
-		const runCode = adapter.runCode;
-		if (runCode === undefined) throw new Error(`execution plan: no runner for code step '${step.id}'`);
-		const ref = planTask(ledger, step.id);
-		const seat = ref === undefined ? null : await seatAttempt(ref, false);
-		let result: ExecutionStepResult;
-		try {
-			result = await runCode(step, handoffs, codeAbort.signal, results);
-		} catch (error) {
-			failAttemptSeat(seat, error, codeAbort.signal.aborted);
-			throw error;
-		}
-		const canceled = codeAbort.signal.aborted;
-		if (canceled) {
-			canceledSteps.add(step.id);
-			result = {
-				...result,
-				succeeded: false,
-				failureReason: result.failureReason ?? "execution plan cancelled this step",
-			};
-		}
-		if (seat !== null) {
-			if (result.terminalRunId.length > 0) seat.run = result.terminalRunId;
-			const succeeded = result.succeeded && result.integrityValid;
-			endAttemptSeat(
-				seat,
-				{
-					outcome: canceled ? "canceled" : succeeded ? "succeeded" : "failed",
-					outcomeDetail: result.failureReason ?? `code step ${step.id} passed`,
-					digest: result.runDigest,
-				},
-				false,
-			);
-		}
-		return result;
-	};
-
-	/**
-	 * Scheduler-enforced staleness. A green verification measured the workspace
-	 * as it stood; a workspace step that finishes afterwards makes that green a
-	 * statement about a tree nobody has now. Before any dependent may treat the
-	 * verification as satisfied, the verification runs again.
-	 */
-	const revalidateFor = async (wave: ReadonlyArray<string>): Promise<boolean> => {
-		const candidates = new Set<string>();
-		for (const id of wave) {
-			const step = stepsById.get(id);
-			if (step === undefined || unneeded.has(id) || skipped.has(id)) continue;
-			for (const ancestor of executionPlanAncestors(run.plan, id)) {
-				const source = stepsById.get(ancestor);
-				if (source?.kind !== "code" || source.verification !== true) continue;
-				const result = results.get(ancestor);
-				if (result === undefined || !result.succeeded || !result.integrityValid) continue;
-				if ((completedAt.get(ancestor) ?? 0) >= run.lastMutationSeq) continue;
-				candidates.add(ancestor);
-			}
-		}
-		let halt = false;
-		for (const id of [...candidates].sort()) {
-			if (stopped || signal?.aborted) return true;
-			const step = stepsById.get(id);
-			if (step?.kind !== "code") continue;
-			// Revalidation runs at most once per verification per wave, and a plan
-			// has finitely many waves, so the chain is bounded by the plan's own
-			// shape. A fixed cap of 3 aborted any fleet with more than three
-			// workspace waves after a loop, a declared plan, not an undeclared loop.
-			const spent = revalidations.get(id) ?? 0;
-			revalidations.set(id, spent + 1);
-			revalidated.push(id);
-			const window = `revalidate-${id}-${spent + 1}`;
-			const enforced = openBoundary(run, window, [step]);
-			const ran = await runCodeStepNode(step, handoffsFor(run, step));
-			const [checked] = await closeBoundary(run, window, enforced, [{ step, result: ran }]);
-			const result = checked?.result ?? ran;
-			recordCompletion(run, step, result);
-			// A revalidation is a settle of its step like any other, so the record
-			// and every surface reading it hold the verdict the dependents will see.
-			await adapter.onStepSettled?.(step, result);
-			const loop = loopOf(run, step);
-			if (step.loop?.role === "check") {
-				checkPassed.set(step.id, result.succeeded && result.integrityValid);
-				if (loop !== null) attemptsRun.set(loop.id, (attemptsRun.get(loop.id) ?? 0) + 1);
-			}
-			// A revalidation that comes back red is terminal: the loop that
-			// produced the original green has no attempts left to spend on it.
-			if (!result.succeeded || !result.integrityValid) {
-				if (run.plan.onFailure === "stop") {
-					stopped = true;
-					codeAbort.abort();
-
-					halt = true;
-				}
-			}
-		}
-		return halt;
-	};
 
 	let ledger: PlanLedger | undefined;
 	let liveController: LiveCollectiveController | undefined;
@@ -658,7 +719,23 @@ export async function executePlan(
 				const wave = run.plan.waves[waveIndex];
 				if (wave === undefined) break;
 				if (stopped || signal?.aborted) break;
-				if (await revalidateFor(wave)) break;
+				if (
+					await revalidateWaveVerifications(
+						run,
+						ledger,
+						wave,
+						codeAbort,
+						revalidations,
+						revalidated,
+						() => stopped,
+						() => {
+							stopped = true;
+						},
+						signal,
+					)
+				) {
+					break;
+				}
 				const admitted: Array<{ step: ExecutionPlanStep; handoffs: ExecutionHandoff[] }> = [];
 				for (const id of wave) {
 					const step = stepsById.get(id);
@@ -771,7 +848,7 @@ export async function executePlan(
 							? []
 							: codeWork.map(async ({ step, handoffs }) => {
 									try {
-										const result = await runCodeStepNode(step, handoffs);
+										const result = await runCodeStepWithSeat(run, ledger, step, handoffs, codeAbort);
 										onSettled(step, result);
 										return { step: step as ExecutionPlanStep, result };
 									} catch (error) {
@@ -933,42 +1010,16 @@ export async function executePlan(
 		cancelOwned();
 	} finally {
 		signal?.removeEventListener("abort", cancelOwned);
-		for (const id of memberIds) {
-			try {
-				await adapter.drainMember?.(id);
-				adapter.collectives?.unbindRun(id);
-			} catch (error) {
-				cleanupErrors.push(error);
-			}
-		}
-
-		// Every started launch and terminal is settled before capacity or the
-		// shared ledger is released, including late handles after cancellation.
-		for (const ownerId of reservationOwners) {
-			if (stopped || signal?.aborted) {
-				try {
-					adapter.releaseUnconsumed(ownerId);
-				} catch (error) {
-					cleanupErrors.push(error);
-				}
-			}
-			try {
-				adapter.release(ownerId);
-			} catch (error) {
-				cleanupErrors.push(error);
-			}
-		}
-		if (ledger !== undefined) {
-			if (liveController !== undefined) {
-				await liveController.markClosing();
-				adapter.collectives?.unregister(ledger.collective, ledger.ledger);
-			}
-			try {
-				await closeCollective(ledger.ledger, ledger.collective, signal?.aborted === true);
-			} catch (error) {
-				cleanupErrors.push(error);
-			}
-		}
+		await cleanupExecutionRun({
+			adapter,
+			memberIds,
+			reservationOwners,
+			stopped,
+			signal,
+			ledger,
+			liveController,
+			cleanupErrors,
+		});
 	}
 	if (cleanupErrors.length > 0) {
 		throw new AggregateError(
