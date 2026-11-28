@@ -1657,4 +1657,65 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			scratch.restore();
 		}
 	});
+	it("an attached plan with no one to decide a member's graph.propose lapses it at close instead of failing", async () => {
+		const scratch = await isolatePancodeEnv("pancode-r3-attached-propose-");
+		try {
+			const ledgerId = "r3-attached-propose";
+			const plan = compileExecutionPlan({
+				topology: "fleet",
+				rootTask: "attached plan with a member proposal",
+				maxWorkers: 2,
+				onFailure: "stop",
+				steps: [makeStep("a"), makeStep("b")],
+			});
+			const adapter: ExecutionSchedulerAdapter = {
+				ledgerId,
+				collectives: createLiveCollectiveRegistry(),
+				beginWriteBoundary: async () => "snap-attached",
+				verifyWriteBoundary: async (window) => ({ window, violated: false, failedStepIds: [], detail: "ok" }),
+				preflight: (step) => ({ step, costUpperBoundUsd: 0.01, nodeId: "local" }),
+				reserve: () => ({ ownerId: "res-1" }),
+				async run(step, _handoffs, _reservation, place) {
+					const ref = must(place.ledger ?? place.seat, "plan seat");
+					const held = must(heldLedger(ref.id));
+					const seat = assignSeat(held, ref);
+					const runId = `run-${step.id}`;
+					held.record({ collective: ref.collective, task: ref.task, body: joinBody(seat.member, seat.attempt, runId) });
+					if (step.id === "a") {
+						const posted = held.propose(
+							{ principal: "member", collective: ref.collective, member: seat.member, attempt: seat.attempt, run: runId },
+							{
+								collective: ref.collective,
+								body: {
+									kind: "graph.propose",
+									tasks: [{ key: "extra", title: "one more look", dependsOn: [], writes: [] }],
+								},
+							},
+						);
+						assert.equal(posted.ok, true, posted.ok ? "" : posted.reason);
+					}
+					held.record({
+						collective: ref.collective,
+						task: ref.task,
+						body: { kind: "attempt.end", member: seat.member, attempt: seat.attempt, run: runId, outcome: "succeeded" },
+					});
+					return { assignmentId: runId, result: Promise.resolve(stepResult(step.id, `done-${step.id}`)) };
+				},
+				cancel() {},
+				release() {},
+				releaseUnconsumed() {},
+			};
+
+			const outcome = await executePlan(plan, adapter);
+			assert.equal(outcome.results.get("a")?.succeeded, true);
+			const col = must(foldLedger((await readLedgerSource(ledgerId)).entries).collectives[0]);
+			assert.equal(col.status, "closed");
+			assert.equal(col.close?.outcome, "succeeded");
+			const proposal = must(col.board.proposals[0]);
+			assert.equal(proposal.status, "refused");
+			assert.match(proposal.reason ?? "", /closed before main decided/);
+		} finally {
+			scratch.restore();
+		}
+	});
 });
