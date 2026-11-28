@@ -490,12 +490,17 @@ describe("sign-in", () => {
 	it("presents PanCode's client metadata document only where it is published for the redirect URI, per oauth.clientRegistration", async () => {
 		const documentUrl = "https://pancode.dev/oauth/0/client.json";
 		let document: Response | null = json({ client_id: documentUrl, redirect_uris: ["http://127.0.0.1:0/callback"] });
+		let iss = true;
 		const authorizations: URL[] = [];
 		const { fetch, seen } = fakeFetch([
 			at(ENDPOINT, () => json({}, 401, { "www-authenticate": `Bearer resource_metadata="${RS}/meta", scope="mcp:read"` })),
 			at(`${RS}/meta`, () => prm(ENDPOINT)),
 			at(`${AS}/.well-known/oauth-authorization-server`, () =>
-				asMetadata({ client_id_metadata_document_supported: true, token_endpoint_auth_methods_supported: ["none"] }),
+				asMetadata({
+					client_id_metadata_document_supported: true,
+					token_endpoint_auth_methods_supported: ["none"],
+					authorization_response_iss_parameter_supported: iss,
+				}),
 			),
 			(request) => (request.url === documentUrl ? (document?.clone() ?? json({}, 404)) : undefined),
 			at(`${AS}/register`, () => json({ client_id: "dcr-client", token_endpoint_auth_method: "none" }, 201)),
@@ -526,6 +531,14 @@ describe("sign-in", () => {
 		strictEqual(asked(`${AS}/register`), 0, "a published document needs no registration");
 		strictEqual(await signIn("dcr"), "dcr-client");
 		strictEqual(asked(documentUrl), 1, "dcr never reads the document");
+
+		iss = false;
+		strictEqual(await signIn(), "dcr-client", "a shared client id needs RFC 9207 iss to tell servers' responses apart");
+		await rejects(
+			signIn("cimd"),
+			/oauth\.clientRegistration is cimd for docs, but .* does not return the RFC 9207 iss parameter/u,
+		);
+		iss = true;
 
 		document = json({ client_id: documentUrl, redirect_uris: ["http://127.0.0.1:33418/callback"] });
 		strictEqual(await signIn("auto"), "dcr-client", "a document without this redirect URI falls back to registration");

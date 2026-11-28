@@ -527,7 +527,8 @@ export function mcpOAuthRedirectUri(port: number): string {
 
 /**
  * PanCode's Client ID Metadata Document for sign-ins returning to `port`, as the client to present, or why
- * it cannot be used: an authorization server must accept documents from public clients, and the document
+ * it cannot be used: an authorization server must accept documents from public clients and return the RFC 9207
+ * `iss` parameter (every server shares this client id, so only `iss` tells their responses apart), and the document
  * must be published, name itself as the client and list the exact redirect URI.
  */
 export async function pancodeClientMetadataDocument(
@@ -538,6 +539,9 @@ export async function pancodeClientMetadataDocument(
 ): Promise<{ client: McpOAuthClient } | { unusable: string }> {
 	if (!server.clientIdMetadataDocumentSupported || !server.tokenEndpointAuthMethods?.includes("none")) {
 		return { unusable: `${server.issuer} does not accept Client ID Metadata Documents from public clients` };
+	}
+	if (!server.issParameterSupported) {
+		return { unusable: `${server.issuer} does not return the RFC 9207 iss parameter, which a shared client id needs` };
 	}
 	const url =
 		port === MCP_OAUTH_DEFAULT_REDIRECT_PORT
