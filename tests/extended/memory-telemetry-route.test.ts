@@ -49,13 +49,13 @@ test("a step journals the resolved route, call references and its owning context
 		},
 	});
 	try {
-		const route = { targetId: "zbook-lemonade", modelId: "Gemma-4-26B-A4B-it-MTP-GGUF" };
+		const route = { connectionId: "zbook-lemonade", modelId: "Gemma-4-26B-A4B-it-MTP-GGUF" };
 		const call = { sessionId: "original", repoIdentity: "repo", callId: newCallId(), attemptId: newAttemptId() };
 		createTaskMemoryTelemetrySink().record({ ...STEP, route, calls: [call] });
 		const row = records[0];
 		ok(row?.kind === "memory.step_decided");
 		deepStrictEqual(row.ctx, { sessionId: "original", agent: { role: "memory", id: "original" } });
-		deepStrictEqual(row.data.route, { connectionId: route.targetId, modelId: route.modelId });
+		deepStrictEqual(row.data.route, { connectionId: route.connectionId, modelId: route.modelId });
 		deepStrictEqual(row.data.calls, [{ callId: call.callId, attemptId: call.attemptId }]);
 		strictEqual(validPayload(row.kind, row.data), true);
 	} finally {

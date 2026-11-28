@@ -91,7 +91,7 @@ export function createAppProjection(scope: ApplicationScope) {
 				turnObservations?.turnEnd({
 					...turnUsage.current(),
 					modelId: summary.modelId,
-					targetId: summary.targetId,
+					connectionId: summary.connectionId,
 					stopReason: summary.stopReason,
 				});
 		},

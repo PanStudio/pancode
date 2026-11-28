@@ -14,6 +14,7 @@ import type {
 	TuiRenderObserver,
 } from "../engine/tui.js";
 import { InstrumentedTuiAltScreen, InstrumentedTuiMainScreen, ProcessTerminal } from "../engine/tui.js";
+import { applyProgramStatusPolicy } from "./program-status.js";
 import {
 	createRenderTrace,
 	type RenderTrace,
@@ -392,6 +393,7 @@ export function createProcessInteractiveShell(
 				options.testing?.createTerminal ??
 				(() => {
 					applyEscapeTimeoutDefault();
+					applyProgramStatusPolicy();
 					return new ProcessTerminal();
 				}),
 			createTui: (terminal) => {

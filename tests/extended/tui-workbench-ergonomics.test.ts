@@ -61,7 +61,7 @@ function boardRow(id: string): DispatchBoardRow {
 		agentId: `scout-${id}`,
 		runtimeKind: "http",
 		runtimeId: "native",
-		targetId: "blade-gateway",
+		connectionId: "blade-gateway",
 		wireModelId: "mini/qwopus3.8-27b-q6",
 		status: "enqueued",
 		elapsedMs: 1000,
@@ -136,7 +136,7 @@ for (const width of widths) {
 
 	test(`footer keeps workspace, phase and model identity bounded at ${width} columns`, () => {
 		const snapshot = footerState();
-		snapshot.session.targetId = "blade";
+		snapshot.session.connectionId = "blade";
 		snapshot.session.modelId = "dynamo/qwopus";
 		snapshot.workspace.cwd = `/tmp/${"very-long-parent/".repeat(5)}研究-worktree`;
 		snapshot.agent.statusText = "Needs approval";
@@ -317,7 +317,7 @@ test("the board offers [c] collectives only once the session has a collective", 
 for (const width of widths) {
 	test(`idle footer stays bounded and names live workers at ${width} columns`, () => {
 		const snapshot = footerState();
-		snapshot.session.targetId = "blade";
+		snapshot.session.connectionId = "blade";
 		snapshot.session.modelId = "dynamo/qwopus";
 		snapshot.workspace.cwd = `/tmp/${"parent/".repeat(15)}worktree`;
 		snapshot.agent.statusText = "Ready";

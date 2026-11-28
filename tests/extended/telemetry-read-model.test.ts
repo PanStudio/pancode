@@ -101,14 +101,14 @@ test("model and target rows split a worker's actual routes, including token fiel
 	const worker = [
 		...telemetryCall(source.sessionId, {
 			role: "worker",
-			targetId: "alpha",
+			connectionId: "alpha",
 			model: "one",
 			usage: { input: 100, cacheRead: 300, output: 20 },
 			usd: 0.1,
 		}),
 		...telemetryCall(source.sessionId, {
 			role: "worker",
-			targetId: "beta",
+			connectionId: "beta",
 			model: "two",
 			usage: { input: 200, output: 30 },
 			usd: 0.2,

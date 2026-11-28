@@ -125,11 +125,11 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 	};
 	// A subscription target has no chat wire, so a check reaches it the way a session's engine does.
 	const oneShot: OneShotPort = async (request) => {
-		const target = getConnection(request.targetId);
+		const target = getConnection(request.connectionId);
 		const runtime = target === null ? null : getRuntime(target.runtime);
 		const wireModelId = request.model ?? target?.defaultModel ?? null;
 		if (target === null || runtime === null || wireModelId === null) {
-			throw new Error(`connection '${request.targetId}' names no model to ask`);
+			throw new Error(`connection '${request.connectionId}' names no model to ask`);
 		}
 		const result = await runOutOfTurnRound({
 			model: runtime.synthesizeModel(target, wireModelId, null),

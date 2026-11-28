@@ -37,7 +37,7 @@ const ROUTE: RouteCandidate = {
 	agentId: "coder",
 	specFingerprint: sha256Hex("spec"),
 	executionRole: "builder",
-	targetId: "local",
+	connectionId: "local",
 	modelId: "model-a",
 	runtimeId: "openai",
 	nodeId: "local",

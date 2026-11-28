@@ -51,8 +51,14 @@ function context(model: EngineModel) {
 }
 
 /** The body Pi's own serializer builds for one round; the payload hook throws before any network I/O. */
-async function wire(model: EngineModel, rounds: ToolRound[], apiKey: string, targetId?: string) {
-	const controlled = applyToolRounds(model, context(model), { apiKey, sessionId: "pinned-fixture" }, rounds, targetId);
+async function wire(model: EngineModel, rounds: ToolRound[], apiKey: string, connectionId?: string) {
+	const controlled = applyToolRounds(
+		model,
+		context(model),
+		{ apiKey, sessionId: "pinned-fixture" },
+		rounds,
+		connectionId,
+	);
 	let body: Record<string, unknown> = {};
 	await engineStreamSimple(model, controlled.context, {
 		...controlled.options,
@@ -114,7 +120,7 @@ test("codex: a rejected named choice falls back to auto over the same full tool 
 	const codex = routes[0];
 	ok(codex);
 	const { model, apiKey } = codex;
-	const targetId = "pinned-reject";
+	const connectionId = "pinned-reject";
 	const sent: unknown[] = [];
 	const reply = (stopReason: "stop" | "error", errorMessage?: string) => ({
 		role: "assistant" as const,
@@ -128,7 +134,7 @@ test("codex: a rejected named choice falls back to auto over the same full tool 
 		timestamp: 4,
 	});
 	const rejection = "400 Tool choice 'function' must be specified with 'tools' parameter.";
-	const controlled = applyToolRounds(model, context(model), { apiKey }, [pinned], targetId);
+	const controlled = applyToolRounds(model, context(model), { apiKey }, [pinned], connectionId);
 	const result = await streamToolRound(
 		model,
 		controlled,
@@ -144,13 +150,13 @@ test("codex: a rejected named choice falls back to auto over the same full tool 
 			events.end(message);
 			return events;
 		},
-		targetId,
+		connectionId,
 	).result();
 	strictEqual(result.stopReason, "stop");
 	deepStrictEqual(sent, [{ type: "function", name: "extension_desk__next_step" }, "auto"]);
 	// The rejection is remembered, so the next pinned round starts on auto and still keeps every tool.
-	const plain = await wire(model, [], apiKey, targetId);
-	const after = await wire(model, [pinned], apiKey, targetId);
+	const plain = await wire(model, [], apiKey, connectionId);
+	const after = await wire(model, [pinned], apiKey, connectionId);
 	strictEqual(after.body.tool_choice, "auto");
 	strictEqual(prefix(after.body), prefix(plain.body));
 	deepStrictEqual([after.record?.choice, after.record?.downgradeReason], ["auto", rejection]);
@@ -160,17 +166,17 @@ test("completions: a terminal handoff names its tool over the full list and narr
 	const env = await isolatePancodeEnv("pancode-completions-handoff-");
 	t.after(() => env.restore());
 	const model = catalog("openrouter", "google/gemini-2.5-flash");
-	const targetId = "completions-handoff";
+	const connectionId = "completions-handoff";
 	const handoff: ToolRound = { ...pinned, handoff: true };
 	const named = { type: "function", function: { name: "extension_desk__next_step" } };
-	const plain = await wire(model, [], "fixture", targetId);
-	const first = await wire(model, [handoff], "fixture", targetId);
+	const plain = await wire(model, [], "fixture", connectionId);
+	const first = await wire(model, [handoff], "fixture", connectionId);
 	strictEqual(JSON.stringify(first.body.tools), JSON.stringify(plain.body.tools));
 	deepStrictEqual(first.body.tool_choice, named);
 	strictEqual(first.body.parallel_tool_calls, false);
 	const sent: unknown[] = [];
 	const rejection = "400 Invalid tool_choice type: 'object'. Supported string values: none, auto, required";
-	const controlled = applyToolRounds(model, context(model), { apiKey: "fixture" }, [handoff], targetId);
+	const controlled = applyToolRounds(model, context(model), { apiKey: "fixture" }, [handoff], connectionId);
 	const result = await streamToolRound(
 		model,
 		controlled,
@@ -196,7 +202,7 @@ test("completions: a terminal handoff names its tool over the full list and narr
 			events.end(message);
 			return events;
 		},
-		targetId,
+		connectionId,
 	).result();
 	strictEqual(result.stopReason, "stop");
 	deepStrictEqual(sent, [
@@ -204,7 +210,7 @@ test("completions: a terminal handoff names its tool over the full list and narr
 		["required", ["extension_desk__next_step"]],
 	]);
 	// The rejection is remembered: later handoffs on the route narrow from the start, as before row 158.
-	const after = await wire(model, [handoff], "fixture", targetId);
+	const after = await wire(model, [handoff], "fixture", connectionId);
 	deepStrictEqual(
 		(after.body.tools as Array<{ function: { name: string } }>).map((entry) => entry.function.name),
 		["extension_desk__next_step"],
@@ -218,7 +224,7 @@ test("completions: a terminal handoff names its tool over the full list and narr
 		const { engineModels } = await import(${JSON.stringify(new URL("../../src/engine/models.ts", import.meta.url).href)});
 		const model = engineModels.getModel("openrouter", "google/gemini-2.5-flash");
 		const context = { messages: [], tools: ["read", "extension_desk__next_step"].map((name) => ({ name, description: name, parameters: {} })) };
-		const controlled = applyToolRounds(model, context, {}, [${JSON.stringify(handoff)}], ${JSON.stringify(targetId)});
+		const controlled = applyToolRounds(model, context, {}, [${JSON.stringify(handoff)}], ${JSON.stringify(connectionId)});
 		process.stdout.write(JSON.stringify([controlled.options?.toolChoice, controlled.context.tools.map((entry) => entry.name), controlled.toolRounds[0].downgradeReason, controlled.fallback === undefined]));
 	`;
 	const { stdout } = await promisify(execFile)(

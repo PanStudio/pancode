@@ -283,7 +283,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				agentId: req.agentId,
 				specFingerprint:
 					delegationRecipe !== null ? agentSpecFingerprint(normalizeAgentSpec(delegationRecipe)) : ACP_SPEC_FINGERPRINT,
-				targetId: `delegation:${lifecycle.agentConfig.id}`,
+				connectionId: `delegation:${lifecycle.agentConfig.id}`,
 				wireModelId: withoutDelegationStandInModel(req, lifecycle.agentConfig.id).model ?? lifecycle.agentConfig.id,
 				runtimeId: "acp",
 				node: previewNode({ ...req, node: "local" }).node,
@@ -365,7 +365,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const resolution: DispatchPlanTaskResolution = {
 			agentId: req.agentId,
 			specFingerprint: agentSpecFingerprint(agentSpec),
-			targetId: target.target.id,
+			connectionId: target.target.id,
 			wireModelId: target.wireModelId,
 			runtimeId: target.runtime.id,
 			...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),

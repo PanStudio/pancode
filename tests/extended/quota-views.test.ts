@@ -138,7 +138,7 @@ test("worker quota joins only known local credential owners and does not claim a
 		agentId: "researcher",
 		runtimeKind: "http",
 		runtimeId: "anthropic-max",
-		targetId: "max",
+		connectionId: "max",
 		wireModelId: "claude-opus",
 		status: "running",
 		elapsedMs: 1000,
@@ -170,7 +170,7 @@ test("after a resume the Workers tab shows the board's earlier-session runs with
 		agentId: "reviewer",
 		runtimeKind: "subprocess",
 		runtimeId: "copilot-sdk",
-		targetId: "copilot",
+		connectionId: "copilot",
 		wireModelId: "gpt-6-luna",
 		taskSummary: "Reply with the single word alpha.",
 		status: "failed",
@@ -340,8 +340,8 @@ test("the receipt leads with the binding window, keeps sub-cent digits and leave
 	match(unread.text, /Weekly use unknown · reset unknown$/);
 	// A quota account links by the calls' runtime, whatever the target is called; a remote node's links none.
 	const cli = quotaRows([{ ...account, providerId: "codex-cli" }]);
-	strictEqual(linkedQuotaAccounts(cli, { targetIds: ["my-codex"] }).length, 0);
-	strictEqual(linkedQuotaAccounts(cli, { runtimeIds: ["codex-cli"], targetIds: ["my-codex"] }).length, 1);
+	strictEqual(linkedQuotaAccounts(cli, { connectionIds: ["my-codex"] }).length, 0);
+	strictEqual(linkedQuotaAccounts(cli, { runtimeIds: ["codex-cli"], connectionIds: ["my-codex"] }).length, 1);
 	strictEqual(linkedQuotaAccounts(cli, { runtimeIds: ["codex-cli"], node: "gpu-box" }).length, 0);
 	// The seat debit the runtime reported wins over the listing estimate, and the evidence says whose word it is.
 	const seat = foldEconomy([

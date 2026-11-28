@@ -115,7 +115,7 @@ const UNRESOLVED_ROUTE = "route unresolved";
 function stepRoute(step: FleetRunPreviewStep, width?: number): string {
 	if (step.replayed === true || step.kind === "code") return "";
 	if (step.route === undefined) return UNRESOLVED_ROUTE;
-	return formatConnectionLabel(step.route.targetId, step.route.wireModelId, width === undefined ? {} : { width });
+	return formatConnectionLabel(step.route.connectionId, step.route.wireModelId, width === undefined ? {} : { width });
 }
 
 /** A step's task as one line: the agent's compiled task, the command's argv, or the replay. */
@@ -143,7 +143,7 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 	const route =
 		step.route === undefined
 			? UNRESOLVED_ROUTE
-			: formatConnectionLabel(step.route.targetId, step.route.wireModelId, { abbreviate: false });
+			: formatConnectionLabel(step.route.connectionId, step.route.wireModelId, { abbreviate: false });
 	const node = step.route === undefined ? "" : `${sep()}node ${step.route.nodeId}`;
 	const declaredRoute =
 		step.connection !== undefined

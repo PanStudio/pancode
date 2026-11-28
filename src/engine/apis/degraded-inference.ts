@@ -115,7 +115,7 @@ function startDegradedInferenceWatchdog(options: DegradedInferenceOptions): Degr
 }
 
 export interface WatchDegradedInferenceOptions {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	model: string;
 	signal?: AbortSignal;
@@ -210,10 +210,10 @@ export function createDegradedInferenceStream(options: WatchDegradedInferenceOpt
 			emitDegradedNotice({
 				kind: "degraded",
 				level: "warning",
-				targetId: options.targetId,
+				connectionId: options.connectionId,
 				runtimeId: options.runtimeId,
 				model: options.model,
-				message: `'${options.model}' on '${options.targetId}' has generated ${report.tokens} tokens in ${seconds}s (${rate} tok/s); inference is running far below GPU speed, which is what a spill to CPU looks like. ${residentLine} Unload a co-resident model or lower the context window.`,
+				message: `'${options.model}' on '${options.connectionId}' has generated ${report.tokens} tokens in ${seconds}s (${rate} tok/s); inference is running far below GPU speed, which is what a spill to CPU looks like. ${residentLine} Unload a co-resident model or lower the context window.`,
 				detail: {
 					tokens: report.tokens,
 					elapsedMs: report.elapsedMs,

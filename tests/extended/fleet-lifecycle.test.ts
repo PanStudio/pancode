@@ -286,7 +286,13 @@ describe("fleet lifecycle boundary", () => {
 
 	it("seals the shared-connection correlation dimension as connection and refuses a target-keyed one", async () => {
 		scratch = await newScratchPancodeHome("pancode-gate-correlation-");
-		const facts = { agentId: "coder", targetId: "local-a", wireModelId: "gpt-6-luna", runtimeId: "pi", nodeId: "local" };
+		const facts = {
+			agentId: "coder",
+			connectionId: "local-a",
+			wireModelId: "gpt-6-luna",
+			runtimeId: "pi",
+			nodeId: "local",
+		};
 		const shared = gateRouteCorrelation(facts, { ...facts, agentId: "verifier", wireModelId: "claude-opus-5-5" });
 		strictEqual(shared.connection, true);
 		ok(shared.dimensions.includes("connection"));

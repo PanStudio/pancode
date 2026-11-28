@@ -300,7 +300,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 			if (!event || typeof event !== "object" || typeof event.message !== "string" || typeof event.kind !== "string") {
 				return;
 			}
-			deps.notify(event.level, event.message, `runtime-notice:${event.kind}:${event.targetId}`);
+			deps.notify(event.level, event.message, `runtime-notice:${event.kind}:${event.connectionId}`);
 			deps.refreshFooter();
 			deps.requestRender();
 		}),

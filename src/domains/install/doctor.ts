@@ -1022,7 +1022,7 @@ export async function runDoctorFleetChecks(
 		const targets = record.targets
 			.map(
 				(fact) =>
-					`${fact.targetId}: network=${fact.reachable}, listingAccess=${fact.authentication ?? "unknown"}, model=${fact.modelAvailable}, runtime=${fact.runtimeCompatible}`,
+					`${fact.connectionId}: network=${fact.reachable}, listingAccess=${fact.authentication ?? "unknown"}, model=${fact.modelAvailable}, runtime=${fact.runtimeCompatible}`,
 			)
 			.join("; ");
 		// Native workers are refused on a node with no sandbox (or no network isolation unless their egress is open)

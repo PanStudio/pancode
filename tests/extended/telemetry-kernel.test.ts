@@ -744,7 +744,7 @@ test("declared target rates price the counts of a runtime that computed no cost,
 			} as unknown as TelemetryContract,
 		});
 		const side = async (raw: Record<string, unknown>) => {
-			(await admit({ targetId: "side", model: "m", signal: new AbortController().signal }))(sideQuestionUsage(raw), {
+			(await admit({ connectionId: "side", model: "m", signal: new AbortController().signal }))(sideQuestionUsage(raw), {
 				callOutcome: "success",
 			});
 			return settled.at(-1)?.pricing;

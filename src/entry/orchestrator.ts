@@ -120,12 +120,12 @@ function bannerConfigurationLine(): string {
 	}
 	// A dangling chat target normalizes to null in the schema, so a deleted
 	// target arrives here as no target at all rather than as a name to report.
-	const targetId = settings.chat?.connection;
-	if (!targetId) {
+	const connectionId = settings.chat?.connection;
+	if (!connectionId) {
 		return chalk.yellow("no model connection configured. Run `pancode configure` to add one.");
 	}
 	const model = settings.chat?.model;
-	return chalk.dim(`connection ${targetId}${model ? ` · model ${model}` : " · no default model"}`);
+	return chalk.dim(`connection ${connectionId}${model ? ` · model ${model}` : " · no default model"}`);
 }
 
 function buildBanner(): string {
@@ -167,12 +167,12 @@ function printJsonSessionHeader(
  */
 function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmRequestAdmission): OneShotPort {
 	return async (request) => {
-		const target = providers.getConnection(request.targetId);
+		const target = providers.getConnection(request.connectionId);
 		const wireModelId = request.model ?? target?.defaultModel ?? null;
 		if (target === null || wireModelId === null) {
-			throw new Error(`connection '${request.targetId}' names no model to ask`);
+			throw new Error(`connection '${request.connectionId}' names no model to ask`);
 		}
-		const { model, refined } = prepareBackgroundMemoryModel(providers, request.targetId, wireModelId);
+		const { model, refined } = prepareBackgroundMemoryModel(providers, request.connectionId, wireModelId);
 		const sideAuth = await resolveSideCallAuth(
 			providers.auth,
 			refined.target,
@@ -195,7 +195,7 @@ function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmR
 			beforeRequest: async () => {
 				recordUsage = await admitRequest({
 					...(request.engine !== undefined ? { engine: request.engine } : {}),
-					targetId: request.targetId,
+					connectionId: request.connectionId,
 					model: wireModelId,
 					signal: request.signal,
 				});

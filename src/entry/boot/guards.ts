@@ -129,14 +129,14 @@ export function buildBootGuards(input: BootGuardsInput) {
 
 	termination.onDrain(watchCopilotStreamQuota());
 	termination.onDrain(
-		onAnthropicQuotaChange((targetId, snapshot) => {
+		onAnthropicQuotaChange((connectionId, snapshot) => {
 			const notice = anthropicQuotaNotice(snapshot);
 			if (notice !== null)
 				emitQuotaNotice(
 					{
 						kind: "stress",
 						...notice,
-						targetId,
+						connectionId,
 						runtimeId: "anthropic-max",
 						model: "",
 					},

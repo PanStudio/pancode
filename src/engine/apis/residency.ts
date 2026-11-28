@@ -232,7 +232,7 @@ function isWorkerLoaded(targetKey: string, entry: ResidentModelInfo): boolean {
 /** One model a request loaded and pinned, as a runtime reports it. */
 export interface PancodeModelLoad {
 	runtimeId: string;
-	targetId: string;
+	connectionId: string;
 	modelId: string;
 	aliasIds: string[];
 }
@@ -429,7 +429,7 @@ interface ResidentClassified extends ResidentModelInfo {
 }
 
 interface ResidencyFacts {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	keepModelId: string;
 	resident: ReadonlyArray<ResidentClassified>;
@@ -476,7 +476,7 @@ function makeNotice(
 	const notice: ReconcilerNotice = {
 		kind,
 		level,
-		targetId: facts.targetId,
+		connectionId: facts.connectionId,
 		runtimeId: facts.runtimeId,
 		model: facts.keepModelId,
 		message,
@@ -501,7 +501,7 @@ function evictionNotice(facts: ResidencyFacts, entry: ResidentClassified): Recon
 			"swap",
 			"warning",
 			// State first, consequence second, so a hint row that cuts the line still says what happened and why.
-			`unloading ${entry.modelId} from ${facts.targetId} to fit ${facts.keepModelId}, since every slot is taken; settings still use it as ${describeRole(entry.role)}, so its next use reloads it.`,
+			`unloading ${entry.modelId} from ${facts.connectionId} to fit ${facts.keepModelId}, since every slot is taken; settings still use it as ${describeRole(entry.role)}, so its next use reloads it.`,
 			{ swappedOut: entry.modelId, configProtected: true, ...(entry.role ? { role: entry.role } : {}) },
 		);
 	}
@@ -509,7 +509,7 @@ function evictionNotice(facts: ResidencyFacts, entry: ResidentClassified): Recon
 		facts,
 		"about-to-evict",
 		"info",
-		`unloading ${entry.modelId}, which PanCode loaded, from ${facts.targetId} to fit ${facts.keepModelId}.`,
+		`unloading ${entry.modelId}, which PanCode loaded, from ${facts.connectionId} to fit ${facts.keepModelId}.`,
 		entry.sizeVramBytes !== undefined ? { freedVramBytes: entry.sizeVramBytes } : undefined,
 	);
 }
@@ -538,7 +538,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 				facts,
 				"stress",
 				"warning",
-				`context length ${facts.contextLength} exceeds ${facts.keepModelId}'s ${facts.modelMaxContext}-token limit on '${facts.targetId}'; lower the context window to avoid a truncated or split load.`,
+				`context length ${facts.contextLength} exceeds ${facts.keepModelId}'s ${facts.modelMaxContext}-token limit on '${facts.connectionId}'; lower the context window to avoid a truncated or split load.`,
 				{ requestedContext: facts.contextLength, modelMaxContext: facts.modelMaxContext },
 			),
 		);
@@ -553,7 +553,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 					facts,
 					"stress",
 					"warning",
-					`model '${entry.modelId}' on '${facts.targetId}' is split across CPU and GPU (${gib(entry.sizeVramBytes)} of ${gib(entry.sizeBytes)} on GPU); expect slow generation.`,
+					`model '${entry.modelId}' on '${facts.connectionId}' is split across CPU and GPU (${gib(entry.sizeVramBytes)} of ${gib(entry.sizeBytes)} on GPU); expect slow generation.`,
 					{ residentVramBytes: entry.sizeVramBytes, residentTotalBytes: entry.sizeBytes },
 				),
 			);
@@ -577,7 +577,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 						facts,
 						"stress",
 						"warning",
-						`'${facts.targetId}' holds ${facts.resident.length} models (${names} alongside '${facts.keepModelId}') above its ${facts.capacity}-instance capacity; unload one or raise the server's limit.`,
+						`'${facts.connectionId}' holds ${facts.resident.length} models (${names} alongside '${facts.keepModelId}') above its ${facts.capacity}-instance capacity; unload one or raise the server's limit.`,
 						{ residentCount: facts.resident.length, maxInstances: facts.capacity },
 					),
 				);
@@ -587,7 +587,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 						facts,
 						"co-resident",
 						"info",
-						`'${facts.targetId}' serves '${facts.keepModelId}' alongside ${names}. PanCode leaves co-resident models loaded; keep the setup only while weights and KV caches fit in GPU memory.`,
+						`'${facts.connectionId}' serves '${facts.keepModelId}' alongside ${names}. PanCode leaves co-resident models loaded; keep the setup only while weights and KV caches fit in GPU memory.`,
 						facts.capacity !== undefined
 							? { residentCount: facts.resident.length, maxInstances: facts.capacity }
 							: { residentCount: facts.resident.length },
@@ -634,7 +634,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 					facts,
 					"will-not-fit",
 					"error",
-					`cannot load '${facts.keepModelId}' on '${facts.targetId}': router capacity is unknown while other models are resident. Restore capacity inspection or load the model on the server.`,
+					`cannot load '${facts.keepModelId}' on '${facts.connectionId}': router capacity is unknown while other models are resident. Restore capacity inspection or load the model on the server.`,
 				),
 			);
 			return { decision: "decline", evict: [], fallbackEvict: [], keepResident, notices };
@@ -657,7 +657,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 						facts,
 						"will-not-fit",
 						"error",
-						`cannot load pinned '${facts.keepModelId}' on '${facts.targetId}': it would evict ${names} that settings still reference, and a pinned model is never evicted, so the configured model could not return. Unload one manually, unpin '${facts.keepModelId}' on the server, or raise the server's max instances.`,
+						`cannot load pinned '${facts.keepModelId}' on '${facts.connectionId}': it would evict ${names} that settings still reference, and a pinned model is never evicted, so the configured model could not return. Unload one manually, unpin '${facts.keepModelId}' on the server, or raise the server's max instances.`,
 						{
 							residentCount: facts.resident.length,
 							maxInstances: facts.capacity,
@@ -674,7 +674,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 						facts,
 						"will-not-fit",
 						"error",
-						`cannot load '${facts.keepModelId}' on '${facts.targetId}': the server holds ${facts.capacity} ${facts.capacity === 1 ? "model" : "models"} at a time, and PanCode may not unload ${unloadBlockers(others, candidates)}. Unload one on the server or raise its max instances.`,
+						`cannot load '${facts.keepModelId}' on '${facts.connectionId}': the server holds ${facts.capacity} ${facts.capacity === 1 ? "model" : "models"} at a time, and PanCode may not unload ${unloadBlockers(others, candidates)}. Unload one on the server or raise its max instances.`,
 						{ residentCount: facts.resident.length, maxInstances: facts.capacity },
 					),
 				);
@@ -687,7 +687,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 					facts,
 					"co-resident",
 					"info",
-					`loading '${facts.keepModelId}' alongside ${others.map((entry) => entry.modelId).join(", ")} on '${facts.targetId}' (${facts.resident.length + 1}/${facts.capacity} instances).`,
+					`loading '${facts.keepModelId}' alongside ${others.map((entry) => entry.modelId).join(", ")} on '${facts.connectionId}' (${facts.resident.length + 1}/${facts.capacity} instances).`,
 					{ residentCount: facts.resident.length + 1, maxInstances: facts.capacity },
 				),
 			);
@@ -709,7 +709,7 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
 export interface ResidencyAdapter {
 	/** Stable per-server key for the PanCode-loaded registry, TTL cache, and lock file. */
 	targetKey: string;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	keepModelId: string;
 	/** False when the env or explicit target lifecycle opt-out asks PanCode to only observe. */
@@ -796,7 +796,7 @@ async function restoreEvictedModels(
 			restored.push(entry.modelId);
 			emitResidencyMutation({
 				targetKey: adapter.targetKey,
-				targetId: adapter.targetId,
+				connectionId: adapter.connectionId,
 				runtimeId: adapter.runtimeId,
 				model: entry.modelId,
 				operation: "load",
@@ -809,10 +809,10 @@ async function restoreEvictedModels(
 		emitReconcilerNotice({
 			kind: "swap",
 			level: "warning",
-			targetId: adapter.targetId,
+			connectionId: adapter.connectionId,
 			runtimeId: adapter.runtimeId,
 			model: adapter.keepModelId,
-			message: `loading '${adapter.keepModelId}' on '${adapter.targetId}' failed (${reason}); restored ${restored.map((id) => `'${id}'`).join(", ")} so the connection keeps serving.`,
+			message: `loading '${adapter.keepModelId}' on '${adapter.connectionId}' failed (${reason}); restored ${restored.map((id) => `'${id}'`).join(", ")} so the connection keeps serving.`,
 			detail: { restored: restored.join(", ") },
 		});
 	}
@@ -820,10 +820,10 @@ async function restoreEvictedModels(
 		emitReconcilerNotice({
 			kind: "will-not-fit",
 			level: "error",
-			targetId: adapter.targetId,
+			connectionId: adapter.connectionId,
 			runtimeId: adapter.runtimeId,
 			model: adapter.keepModelId,
-			message: `loading '${adapter.keepModelId}' on '${adapter.targetId}' failed (${reason}) and ${failed.map((id) => `'${id}'`).join(", ")} could not be restored; the connection may now serve nothing. Reload it on the server.`,
+			message: `loading '${adapter.keepModelId}' on '${adapter.connectionId}' failed (${reason}) and ${failed.map((id) => `'${id}'`).join(", ")} could not be restored; the connection may now serve nothing. Reload it on the server.`,
 			detail: { unrestored: failed.join(", ") },
 		});
 	}
@@ -933,7 +933,7 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 	});
 
 	const facts: ResidencyFacts = {
-		targetId: adapter.targetId,
+		connectionId: adapter.connectionId,
 		runtimeId: adapter.runtimeId,
 		keepModelId: adapter.keepModelId,
 		resident: classified,
@@ -962,7 +962,7 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 			const notice: ReconcilerNotice = {
 				kind: "will-not-fit",
 				level: "error",
-				targetId: adapter.targetId,
+				connectionId: adapter.connectionId,
 				runtimeId: adapter.runtimeId,
 				model: adapter.keepModelId,
 				message: error.message,
@@ -992,7 +992,7 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 					evicted.push(entry);
 					emitResidencyMutation({
 						targetKey: adapter.targetKey,
-						targetId: adapter.targetId,
+						connectionId: adapter.connectionId,
 						runtimeId: adapter.runtimeId,
 						model: entry.modelId,
 						operation: "evict",
@@ -1003,7 +1003,7 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 				if (!plan.keepResident) {
 					emitResidencyMutation({
 						targetKey: adapter.targetKey,
-						targetId: adapter.targetId,
+						connectionId: adapter.connectionId,
 						runtimeId: adapter.runtimeId,
 						model: adapter.keepModelId,
 						operation: "load",

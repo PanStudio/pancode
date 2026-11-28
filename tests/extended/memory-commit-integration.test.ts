@@ -66,7 +66,7 @@ test("a pre-commit background completion loses content authority while its same-
 		text:
 			'<operations>[{"op":"save_knowledge","content":"Stale pre-compaction inference."}]</operations><no_intervention/>',
 		usage: {
-			targetId: "fixture",
+			connectionId: "fixture",
 			attributedModelId: "fixture",
 			input: { kind: "measured", value: 10, source: "provider" },
 			output: { kind: "measured", value: 2, source: "provider" },
@@ -116,7 +116,7 @@ function restorationProcess(session: SessionContract, bank: TaskMemoryBank, budg
 	const state = createTurnState("off");
 	state.lastTurnId = "a1";
 	const runtime = {
-		targetId: "target",
+		connectionId: "target",
 		runtimeId: "openai-compat",
 		wireModelId: "model",
 		runtimeResolution: {

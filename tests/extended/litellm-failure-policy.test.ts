@@ -64,7 +64,7 @@ describe("LiteLLM interactive failure policy", () => {
 		});
 		const runtime = {
 			runtimeId: "litellm",
-			targetId: "blade",
+			connectionId: "blade",
 			wireModelId: "dynamo/qwen3.8-27b",
 			agent: {
 				continue: async () => {

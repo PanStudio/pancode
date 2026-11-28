@@ -94,7 +94,7 @@ export interface TurnSummary {
 	modelId: string;
 	/** Direct response model-id observation for the last API call in the turn. */
 	responseModelIdObservation: ResponseModelIdObservation;
-	targetId: string;
+	connectionId: string;
 	toolCount: number;
 	toolErrorCount: number;
 	stopReason: TurnStopReason;

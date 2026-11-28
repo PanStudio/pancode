@@ -91,7 +91,7 @@ export interface CompactionFlowAdmission {
 	headless?: boolean;
 	getCeilingUsd?: () => number;
 	/** Information-flow admission of the summarizer request; the block reason or null. */
-	admitFlow?: (destination: { targetId: string; runtimeId: string; wireModelId: string }) => string | null;
+	admitFlow?: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	memory?: MemoryRuntime;
 }
 
@@ -108,7 +108,7 @@ export interface CompactionResolution extends SideCallAuth {
 	freeRule?: ResolvedRuntimeConnection["freeRule"];
 	/** The summarizer route's rates, so its target-rates calls are priced from their settled counts (#434). */
 	rates?: EffectivePricing["rates"];
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	/** The summarizer route's tier, which sets its first-token stall window (CLI-P9). */
 	runtimeTier?: RuntimeTier;
@@ -131,7 +131,7 @@ async function resolveCompactionModel(
 	signal?: AbortSignal,
 ): Promise<CompactionResolution | null> {
 	const override = settings.context.compaction.model;
-	let targetId = settings.chat.connection;
+	let connectionId = settings.chat.connection;
 	let wireModelId = settings.chat.model;
 	if (override !== undefined && override !== null) {
 		let selected: ReturnType<typeof resolveModelReference>;
@@ -145,19 +145,19 @@ async function resolveCompactionModel(
 				"context.compaction.model must match exactly one chat-eligible configured model; set a unique connection/model reference on a loaded HTTP connection with chat enabled",
 			);
 		}
-		targetId = selected.ref.target;
+		connectionId = selected.ref.target;
 		wireModelId = selected.ref.model;
 	}
-	if (!targetId || !wireModelId) return null;
-	await prepareBackgroundModelMetadata(providers, targetId, signal);
-	const status = providers.list().find((entry) => entry.target.id === targetId);
+	if (!connectionId || !wireModelId) return null;
+	await prepareBackgroundModelMetadata(providers, connectionId, signal);
+	const status = providers.list().find((entry) => entry.target.id === connectionId);
 	if (!status?.available) {
 		throw new Error(
 			"context.compaction.model connection is unavailable; check the selected connection with pancode connections",
 		);
 	}
 	const resolved = resolveRuntimeConnection(providers, {
-		targetId,
+		connectionId,
 		wireModelId,
 		use: "orchestrator",
 		requestedThinkingLevel: "off",
@@ -208,7 +208,7 @@ async function resolveCompactionModel(
 		model,
 		...pricingBasisFields(route),
 		rates: resolveEffectivePricing(route.target, route.runtime, route.wireModelId).rates,
-		targetId: route.targetId,
+		connectionId: route.connectionId,
 		runtimeId: route.runtime.id,
 		...(route.runtime.tier !== undefined ? { runtimeTier: route.runtime.tier } : {}),
 		wireModelId: route.wireModelId,
@@ -315,7 +315,7 @@ export async function runCompactionFlow(
 		// A compaction summary is a full streamed request against its resolved target.
 		// The whole transcript goes to it, so the session's restrictions decide first.
 		const flowViolation = admission?.admitFlow?.({
-			targetId: resolved.targetId,
+			connectionId: resolved.connectionId,
 			runtimeId: resolved.runtimeId,
 			wireModelId: resolved.wireModelId,
 		});
@@ -354,7 +354,7 @@ export async function runCompactionFlow(
 								acquire: telemetry.acquireTelemetrySession,
 								role: "compaction",
 								...(budget?.chargeTurnId !== undefined ? { turnId: budget.chargeTurnId } : {}),
-								targetId: resolved.targetId,
+								connectionId: resolved.connectionId,
 								runtimeId: resolved.runtimeId,
 								...pricingBasisFields(resolved),
 								...(resolved.rates !== undefined ? { rates: resolved.rates } : {}),
@@ -450,7 +450,7 @@ export async function runCompactionFlow(
 			return result;
 		}
 		if (result.usage) {
-			result.usage = { ...result.usage, connectionId: resolved.targetId, modelId: resolved.wireModelId };
+			result.usage = { ...result.usage, connectionId: resolved.connectionId, modelId: resolved.wireModelId };
 		}
 
 		// Refold before publishing the carry. The projection above was resolved
@@ -472,7 +472,7 @@ export async function runCompactionFlow(
 		if (result.usage)
 			result.usage = {
 				...result.usage,
-				connectionId: resolved.targetId,
+				connectionId: resolved.connectionId,
 				modelId: resolved.wireModelId,
 			};
 		const entry: Omit<CompactionSummaryEntry, "timestamp"> = {

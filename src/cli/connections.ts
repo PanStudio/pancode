@@ -108,7 +108,7 @@ const VALID_THINKING = new Set<WorkerThinkingLevel>(THINKING_LEVELS);
 
 interface WorkerProfileArgs {
 	name: string;
-	targetId: string;
+	connectionId: string;
 	model?: string;
 	thinkingLevel?: WorkerThinkingLevel;
 }
@@ -314,7 +314,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		...(parsed.model !== undefined ? { model: parsed.model } : {}),
 		...(parsed.orchestratorModel !== undefined ? { orchestratorModel: parsed.orchestratorModel } : {}),
 		...(parsed.workerModel !== undefined ? { workerModel: parsed.workerModel } : {}),
-		...(parsed.workerTarget !== undefined ? { workerTargetId: parsed.workerTarget } : {}),
+		...(parsed.workerTarget !== undefined ? { workerConnectionId: parsed.workerTarget } : {}),
 		...(parsed.backgroundModel !== undefined ? { backgroundModel: parsed.backgroundModel } : {}),
 	};
 	const refusal = unusedSharedModelReason(parsed.id, options);
@@ -428,9 +428,9 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 
 function parseWorkerArgs(args: ReadonlyArray<string>): WorkerProfileArgs | null {
 	const name = args[0];
-	const targetId = args[1];
-	if (!name || !targetId) return null;
-	const parsed: WorkerProfileArgs = { name, targetId };
+	const connectionId = args[1];
+	if (!name || !connectionId) return null;
+	const parsed: WorkerProfileArgs = { name, connectionId };
 	for (let i = 2; i < args.length; i += 1) {
 		const arg = args[i];
 		const need = (): string => {
@@ -497,12 +497,12 @@ function parseProfileBindArgs(args: ReadonlyArray<string>): ProfileBindArgs | nu
 
 function resolveDispatchProfileConnection(
 	settings: PancodeSettings,
-	targetId: string,
+	connectionId: string,
 	role = "fleet profile connection",
 ): { target: PancodeSettings["connections"][number] } | { exitCode: number } {
-	const target = settings.connections.find((entry) => entry.id === targetId);
+	const target = settings.connections.find((entry) => entry.id === connectionId);
 	if (!target) {
-		printError(`no connection with id ${targetId}`);
+		printError(`no connection with id ${connectionId}`);
 		return { exitCode: 2 };
 	}
 	const registry = getRuntimeRegistry();
@@ -539,7 +539,7 @@ function runProfileSet(
 	}
 	ensurePancodeState();
 	const settings = readSettings();
-	const resolved = resolveDispatchProfileConnection(settings, parsed.targetId);
+	const resolved = resolveDispatchProfileConnection(settings, parsed.connectionId);
 	if ("exitCode" in resolved) return resolved.exitCode;
 	const { target } = resolved;
 	updateSettings((fresh) => {

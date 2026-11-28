@@ -211,7 +211,7 @@ async function main(): Promise<number> {
 	setModelLoadReportSink((load) => {
 		emitControlFrame({
 			kind: "model_loaded",
-			load: { connectionId: load.targetId, modelId: load.modelId, aliasIds: load.aliasIds },
+			load: { connectionId: load.connectionId, modelId: load.modelId, aliasIds: load.aliasIds },
 		});
 	});
 	const demux = createWorkerStdinDemux();

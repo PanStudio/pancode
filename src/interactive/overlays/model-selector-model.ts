@@ -227,7 +227,7 @@ function resolveOverlayRuntimeConnection(input: {
 	requestedThinkingLevel?: ThinkingLevel;
 }): OverlayRuntimeResolution {
 	const resolution = resolveRuntimeConnection(providersWithStatusFallback(input.providers, input.status), {
-		targetId: input.status.target.id,
+		connectionId: input.status.target.id,
 		wireModelId: input.wireModelId,
 		requestedThinkingLevel: input.requestedThinkingLevel ?? "off",
 		use: "orchestrator",
@@ -332,7 +332,7 @@ function buildSummary(rows: ReadonlyArray<ModelRow>, targets: number, activeRef:
  * row per candidate wire model (see `modelsForConnection`). Targets without
  * a resolvable wire model still render a single "no-model" row so users can
  * see the target exists and why it is not selectable. Scope stars come from
- * `settings.chat.modelPicker.cycleSet`: both plain `targetId` and `targetId/wireModelId` refs
+ * `settings.chat.modelPicker.cycleSet`: both plain `connectionId` and `connectionId/wireModelId` refs
  * match so a user can pin either granularity.
  */
 export function buildModelItems(deps: {

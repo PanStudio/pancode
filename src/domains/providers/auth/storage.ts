@@ -101,7 +101,7 @@ export interface AuthConnection {
 	 * (e.g. the auth-selector list of connectable providers) because those do
 	 * not belong to a specific target.
 	 */
-	targetId?: string;
+	connectionId?: string;
 	explicitEnvVar?: string;
 	/** Variable the target itself names (`auth.apiKeyEnvVar`); when set it outranks the runtime-wide stored key. */
 	targetEnvVar?: string;
@@ -282,7 +282,7 @@ function connectionEnvApiKey(envVar: string | undefined): { envVar: string; apiK
  * refusal naming the variable, so no request goes to that URL and no other remedy (a stored key, a sign-in) is
  * offered: nothing else is ever sent there.
  */
-function projectKeyResolution(providerId: string, envVar: string, targetId: string): AuthResolution {
+function projectKeyResolution(providerId: string, envVar: string, connectionId: string): AuthResolution {
 	const env = connectionEnvApiKey(envVar);
 	return env
 		? {
@@ -298,7 +298,7 @@ function projectKeyResolution(providerId: string, envVar: string, targetId: stri
 				available: false,
 				credentialType: null,
 				source: "none",
-				detail: unsetKeyVariableSentence(targetId, envVar),
+				detail: unsetKeyVariableSentence(connectionId, envVar),
 				refused: true,
 			};
 }
@@ -335,7 +335,7 @@ export function resolveAuthConnection(target: ConnectionDescriptor, runtime: Run
 	const providerId = connectionCredentialKey(target, runtime);
 	const authConnection: AuthConnection = {
 		providerId,
-		targetId: target.id,
+		connectionId: target.id,
 		runtimeAuth: runtime.auth,
 		...(runtime.auth === "api-key" && !target.auth?.oauthProfile ? { requiredCredentialType: "api_key" as const } : {}),
 	};
@@ -570,23 +570,23 @@ export class AuthStorage {
 	}
 
 	/**
-	 * Install a process-lifetime API key override scoped to a specific target.
-	 * Overrides are keyed by `targetId` (not providerId) so two targets
+	 * Install a process-lifetime API key override scoped to a specific connection.
+	 * Overrides are keyed by `connectionId` (not providerId) so two connections
 	 * sharing a runtime do not share the override. `pancode --api-key <key>`
-	 * applies only to the active target, not every target on that provider.
+	 * applies only to the active connection, not every connection on that provider.
 	 */
-	setRuntimeOverride(targetId: string, apiKey: string): void {
-		if (targetId.length === 0) {
-			throw new Error("auth.setRuntimeOverride: empty targetId");
+	setRuntimeOverride(connectionId: string, apiKey: string): void {
+		if (connectionId.length === 0) {
+			throw new Error("auth.setRuntimeOverride: empty connectionId");
 		}
 		const resolved = normalizeStoredApiKeyRef(apiKey);
-		if (!resolved) throw new Error(`auth.setRuntimeOverride: empty key for connection=${targetId}`);
-		this.runtimeOverrides.set(targetId, resolved);
+		if (!resolved) throw new Error(`auth.setRuntimeOverride: empty key for connection=${connectionId}`);
+		this.runtimeOverrides.set(connectionId, resolved);
 	}
 
-	clearRuntimeOverride(targetId: string): void {
-		if (targetId.length === 0) return;
-		this.runtimeOverrides.delete(targetId);
+	clearRuntimeOverride(connectionId: string): void {
+		if (connectionId.length === 0) return;
+		this.runtimeOverrides.delete(connectionId);
 	}
 
 	setFallbackResolver(resolver: (providerId: string) => string | undefined): void {
@@ -595,10 +595,10 @@ export class AuthStorage {
 
 	status(
 		providerId: string,
-		opts?: { targetId?: string; explicitEnvVar?: string; targetEnvVar?: string; includeFallback?: boolean },
+		opts?: { connectionId?: string; explicitEnvVar?: string; targetEnvVar?: string; includeFallback?: boolean },
 	): AuthStatus {
 		this.reload();
-		if (opts?.targetId && this.runtimeOverrides.has(opts.targetId)) {
+		if (opts?.connectionId && this.runtimeOverrides.has(opts.connectionId)) {
 			return {
 				providerId,
 				available: true,
@@ -688,12 +688,12 @@ export class AuthStorage {
 	}
 
 	private refusedFor(target: AuthConnection): AuthStatus | null {
-		if (target.targetId && this.runtimeOverrides.has(target.targetId)) return null;
+		if (target.connectionId && this.runtimeOverrides.has(target.connectionId)) return null;
 		if (target.projectKeyEnvVar) {
 			const { apiKey: _key, ...status } = projectKeyResolution(
 				target.providerId,
 				target.projectKeyEnvVar,
-				target.targetId ?? target.providerId,
+				target.connectionId ?? target.providerId,
 			);
 			return status;
 		}
@@ -711,11 +711,11 @@ export class AuthStorage {
 	statusForConnection(target: AuthConnection, opts?: { includeFallback?: boolean }): AuthStatus {
 		const refused = this.refusedFor(target);
 		if (refused) return refused;
-		const args: { targetId?: string; explicitEnvVar?: string; targetEnvVar?: string; includeFallback?: boolean } = {};
+		const args: { connectionId?: string; explicitEnvVar?: string; targetEnvVar?: string; includeFallback?: boolean } = {};
 		if (opts?.includeFallback !== undefined) args.includeFallback = opts.includeFallback;
 		if (target.explicitEnvVar) args.explicitEnvVar = target.explicitEnvVar;
 		if (target.targetEnvVar) args.targetEnvVar = target.targetEnvVar;
-		if (target.targetId) args.targetId = target.targetId;
+		if (target.connectionId) args.connectionId = target.connectionId;
 		return this.forAuthTarget(target, this.status(target.providerId, args));
 	}
 
@@ -894,7 +894,7 @@ export class AuthStorage {
 	async resolveApiKey(
 		providerId: string,
 		opts?: {
-			targetId?: string;
+			connectionId?: string;
 			explicitEnvVar?: string;
 			targetEnvVar?: string;
 			includeFallback?: boolean;
@@ -908,7 +908,7 @@ export class AuthStorage {
 	private async resolveApiKeyUnremembered(
 		providerId: string,
 		opts?: {
-			targetId?: string;
+			connectionId?: string;
 			explicitEnvVar?: string;
 			targetEnvVar?: string;
 			includeFallback?: boolean;
@@ -917,8 +917,8 @@ export class AuthStorage {
 		},
 	): Promise<AuthResolution> {
 		this.reload();
-		if (opts?.targetId) {
-			const override = this.runtimeOverrides.get(opts.targetId);
+		if (opts?.connectionId) {
+			const override = this.runtimeOverrides.get(opts.connectionId);
 			if (override) {
 				return {
 					providerId,
@@ -1088,9 +1088,9 @@ export class AuthStorage {
 		target: AuthConnection,
 		opts?: { includeFallback?: boolean; signal?: AbortSignal; rejectedApiKey?: string; refresh?: false },
 	): Promise<AuthResolution> {
-		if (target.projectKeyEnvVar && !(target.targetId && this.runtimeOverrides.has(target.targetId))) {
+		if (target.projectKeyEnvVar && !(target.connectionId && this.runtimeOverrides.has(target.connectionId))) {
 			return remembered(
-				projectKeyResolution(target.providerId, target.projectKeyEnvVar, target.targetId ?? target.providerId),
+				projectKeyResolution(target.providerId, target.projectKeyEnvVar, target.connectionId ?? target.providerId),
 			);
 		}
 		const refused = this.refusedFor(target);
@@ -1102,7 +1102,7 @@ export class AuthStorage {
 			);
 		}
 		const args: {
-			targetId?: string;
+			connectionId?: string;
 			explicitEnvVar?: string;
 			targetEnvVar?: string;
 			includeFallback?: boolean;
@@ -1114,7 +1114,7 @@ export class AuthStorage {
 		if (opts?.refresh === false) args.refresh = false;
 		if (target.explicitEnvVar) args.explicitEnvVar = target.explicitEnvVar;
 		if (target.targetEnvVar) args.targetEnvVar = target.targetEnvVar;
-		if (target.targetId) args.targetId = target.targetId;
+		if (target.connectionId) args.connectionId = target.connectionId;
 		return this.forAuthTarget(target, await this.resolveApiKey(target.providerId, args));
 	}
 

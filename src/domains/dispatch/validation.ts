@@ -157,7 +157,7 @@ export interface JobSpec {
 	/** Who asked for the work a failover attempt continues. Display only: policy reads requestOrigin. */
 	rootRequestOrigin?: DispatchRequestOrigin;
 	/** The route this request moved off and why, for the notice its start event carries. */
-	routeMove?: { fromTargetId: string; fromModelId: string; reason: string };
+	routeMove?: { fromConnectionId: string; fromModelId: string; reason: string };
 	/**
 	 * Threaded output from the previous pipeline step. Set only by the dispatch
 	 * tool's pipeline mode; step 1 and all non-pipeline runs omit it. The text
@@ -547,11 +547,11 @@ export function validateJobSpec(spec: unknown): Validated {
 		if (
 			typeof move !== "object" ||
 			move === null ||
-			typeof move.fromTargetId !== "string" ||
+			typeof move.fromConnectionId !== "string" ||
 			typeof move.fromModelId !== "string" ||
 			typeof move.reason !== "string"
 		) {
-			errors.push("routeMove must name fromTargetId, fromModelId and reason as strings");
+			errors.push("routeMove must name fromConnectionId, fromModelId and reason as strings");
 		}
 	}
 

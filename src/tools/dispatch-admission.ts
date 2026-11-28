@@ -371,7 +371,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 						...worktreeDestination(gitCheckoutRoot(resolve(request.cwd ?? process.cwd()))),
 					}
 				: {}),
-			connection: resolution.targetId,
+			connection: resolution.connectionId,
 			model: resolution.wireModelId,
 			node: resolution.node.id,
 			nodeKind: resolution.node.kind,

@@ -77,7 +77,7 @@ function oracleHost(options: { refusePinned?: boolean; profiles?: Record<string,
 				finalPromise: Promise.resolve({
 					runId: `oracle-${requests.length}`,
 					outcome: "succeeded",
-					targetId: request.connection ?? "gw",
+					connectionId: request.connection ?? "gw",
 					wireModelId: model,
 					output: { text: JSON.stringify(ANSWER), state: "final", truncated: false },
 				}),

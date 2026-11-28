@@ -37,21 +37,6 @@ function dispatchIdentity(row: ReturnType<typeof readDispatchHistory>["rows"][nu
 		rootRunId: row.lineage?.rootRunId ?? null,
 	});
 }
-function projectCouncils(raw: ReturnType<typeof runHistoryCouncils>) {
-	return {
-		...raw,
-		councils: raw.councils.map((council) => ({
-			...council,
-			members: council.members.map(({ targetId, ...rest }) => ({ ...rest, connectionId: targetId })),
-			synthesis: {
-				...council.synthesis,
-				judge: council.synthesis.judge
-					? (({ targetId, ...rest }) => ({ ...rest, connectionId: targetId }))(council.synthesis.judge)
-					: null,
-			},
-		})),
-	};
-}
 function dispatchSummary(row: ReturnType<typeof readDispatchHistory>["rows"][number]): DispatchRun {
 	const { telemetry, evidence } = readRunInspection(row.id);
 	return checked(DispatchRun, { ...dispatchIdentity(row), telemetry, evidence });
@@ -96,7 +81,7 @@ export function readFleet(input: FleetRequest): unknown {
 		const page = artifactPage(rows, input.limit, input.cursor);
 		return { ...page, items: page.items.map(dispatchSummary), present: ledger.present };
 	}
-	if (input.kind === "councils") return checked(Councils, projectCouncils(runHistoryCouncils(rows)));
+	if (input.kind === "councils") return checked(Councils, runHistoryCouncils(rows));
 	if (input.kind === "dispatch") {
 		const row = rows.find((row) => row.id === input.id);
 		if (!row) throw new AppProblem("not_found", "Dispatch run was not found.");
@@ -113,9 +98,7 @@ export function readFleet(input: FleetRequest): unknown {
 			.map((row) => row.council?.group)
 			.filter(Boolean),
 	);
-	const councils = projectCouncils(
-		runHistoryCouncils(rows.filter((row) => row.council && groups.has(row.council.group))),
-	);
+	const councils = runHistoryCouncils(rows.filter((row) => row.council && groups.has(row.council.group)));
 	const gates = runHistoryGates();
 	return checked(FleetRootDetail, {
 		run,

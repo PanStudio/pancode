@@ -19,7 +19,7 @@ import { shortenPath } from "./install-presenter.js";
 import { credentialFileProtection } from "./shared.js";
 
 /** The credential source the screen opens on, which is the one that is usually right. */
-function defaultCredentialSource(runtime: RuntimeDescriptor, targetId: string): CredentialSource {
+function defaultCredentialSource(runtime: RuntimeDescriptor, connectionId: string): CredentialSource {
 	const status = openAuthStorage().statusForConnection(resolveRuntimeAuthConnection(runtime), {
 		includeFallback: false,
 	});
@@ -30,7 +30,7 @@ function defaultCredentialSource(runtime: RuntimeDescriptor, targetId: string): 
 	// shell environment variables. The screen states the storage properties and
 	// keeps the environment-variable option available for managed deployments.
 	// A local server that needs no key still opens on No key.
-	return connectionRequiresAuth({ id: targetId, runtime: runtime.id }, runtime) ? "stored" : "skip";
+	return connectionRequiresAuth({ id: connectionId, runtime: runtime.id }, runtime) ? "stored" : "skip";
 }
 
 /**
@@ -209,7 +209,7 @@ export const CREDENTIAL_STEP: Step = {
 				hint: "only for servers that accept unauthenticated requests",
 			},
 		];
-		const fallback = defaultCredentialSource(runtime, answers.targetId ?? runtime.id);
+		const fallback = defaultCredentialSource(runtime, answers.connectionId ?? runtime.id);
 		// The server just refused a request without a key, so No key is the one answer known to be wrong.
 		const current = answers.credential ?? (answers.keyRequested && fallback === "skip" ? "stored" : fallback);
 		const initial = Math.max(

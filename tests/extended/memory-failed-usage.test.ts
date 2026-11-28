@@ -173,11 +173,11 @@ for (const ending of ["error", "aborted", "stop", "no-usage"] as const) {
 				undefined,
 				true,
 				undefined,
-				(targetId) => ({
+				(connectionId) => ({
 					origin: session.current() ?? origin,
 					acquire: journals.acquire,
 					role: "memory",
-					targetId,
+					connectionId,
 					runtimeId: "openai-compat",
 					pricedBy: "none",
 					onSettled: (facts) => {
@@ -321,7 +321,7 @@ for (const unavailable of ["available", "down", "missing-model", "missing-creden
 		if (unavailable === "unloaded") status.discoveredModelStates = { "memory-model": { state: "unloaded" } };
 		const route = createBackgroundMemoryModelClient(providers, settings, 1000, null);
 		assert.ok(route);
-		assert.equal(route.targetId, unavailable === "available" ? "memory" : "chat");
+		assert.equal(route.connectionId, unavailable === "available" ? "memory" : "chat");
 		if (unavailable === "missing-credential")
 			assert.match(route.fallbackReason ?? "", /No API key for provider: litellm/);
 		if (unavailable === "down") assert.match(route.fallbackReason ?? "", /endpoint unreachable/);
@@ -336,7 +336,7 @@ for (const unavailable of ["available", "down", "missing-model", "missing-creden
 		settings.context.memory.model = null;
 		const chatRoute = createBackgroundMemoryModelClient(providers, settings, 1000, null);
 		assert.ok(chatRoute, "unset memory route uses the chat route");
-		assert.equal(chatRoute.targetId, "chat");
+		assert.equal(chatRoute.connectionId, "chat");
 		assert.equal(chatRoute.wireModelId, "chat-model");
 	});
 }
@@ -486,7 +486,7 @@ test("production runtime fallback calls chat once and keeps failed and fallback 
 		telemetry: {
 			record: (row) => {
 				reasons.push(row.reason);
-				routes.push(row.route === undefined ? undefined : `${row.route.targetId}/${row.route.modelId}`);
+				routes.push(row.route === undefined ? undefined : `${row.route.connectionId}/${row.route.modelId}`);
 			},
 		},
 	});
@@ -500,7 +500,7 @@ test("production runtime fallback calls chat once and keeps failed and fallback 
 	assert.equal(bank.snapshot().knowledge.length, 1);
 	assert.match(notices[0] ?? "", /chat fallback chat\/chat-model/);
 	assert.match(notices[0] ?? "", /dedicated transport unavailable/);
-	assert.equal(result.usage?.targetId, "chat", "final result does not merge provider identities");
+	assert.equal(result.usage?.connectionId, "chat", "final result does not merge provider identities");
 	assert.equal(callbacks.getFallbackModelClient(), null, "a fallback never falls back again");
 });
 
@@ -586,7 +586,7 @@ test("fallback shares the original deadline and cancellation discards its late c
 	assert.equal(fallbackSignal.aborted, true);
 	registration.reset();
 	const known: TaskMemoryStepUsage = {
-		targetId: "chat",
+		connectionId: "chat",
 		attributedModelId: "chat-model",
 		input: { kind: "measured", value: 7, source: "provider" },
 		output: { kind: "measured", value: 3, source: "provider" },
@@ -608,7 +608,7 @@ test("a failed fallback capacity read preserves the dedicated call's result and 
 	let choosingFallback = false;
 	let fallbackCalls = 0;
 	const known: TaskMemoryStepUsage = {
-		targetId: "dedicated",
+		connectionId: "dedicated",
 		attributedModelId: "memory",
 		input: { kind: "measured", value: 7, source: "provider" },
 		output: { kind: "measured", value: 3, source: "provider" },
@@ -704,7 +704,7 @@ test("the history guardian retains an explicit missing-usage observation in its 
 				complete: async () => ({
 					text: '<operations>[{"op":"save_lesson","content":"The earlier test command failed."}]</operations>',
 					usage: {
-						targetId: "history-target",
+						connectionId: "history-target",
 						attributedModelId: "history-model",
 						input: { kind: "unknown", reason: "provider-omitted" },
 						output: { kind: "unknown", reason: "provider-omitted" },

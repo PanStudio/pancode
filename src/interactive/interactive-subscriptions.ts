@@ -262,9 +262,9 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		const move = payload.routeMove;
 		if (move === undefined || isContextOperationRun(payload, deps.agentTraits)) return;
 		// The target says where a run went; the model only tells a move inside one target apart.
-		const sameTarget = move.fromTargetId === payload.targetId;
-		const from = sameTarget ? `${move.fromTargetId}/${move.fromModelId}` : move.fromTargetId;
-		const to = sameTarget ? `${payload.targetId}/${payload.wireModelId}` : payload.targetId;
+		const sameTarget = move.fromConnectionId === payload.connectionId;
+		const from = sameTarget ? `${move.fromConnectionId}/${move.fromModelId}` : move.fromConnectionId;
+		const to = sameTarget ? `${payload.connectionId}/${payload.wireModelId}` : payload.connectionId;
 		deps.notify(
 			"warning",
 			sanitizeCallTargetText(`${payload.agentId} moved from ${from} to ${to}: ${move.reason}`),

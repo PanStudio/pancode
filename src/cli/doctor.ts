@@ -503,12 +503,12 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	if (verdict.kind === "ineligible-runtime") {
 		return broken(`cannot run: ${describeVerdict(verdict)} Run \`pancode configure\` to choose a chat connection.`);
 	}
-	const targetId = settings.chat.connection ?? "";
+	const connectionId = settings.chat.connection ?? "";
 	const model = settings.chat.model?.trim();
-	if (!model) return broken(`cannot run yet: ${describeMissing({ kind: "model", target: targetId }).sentence}`);
-	const route = `connection '${targetId}', model '${model}'`;
+	if (!model) return broken(`cannot run yet: ${describeMissing({ kind: "model", target: connectionId }).sentence}`);
+	const route = `connection '${connectionId}', model '${model}'`;
 	if (verdict.kind === "missing-credential") {
-		const missing = firstMissing(settings) ?? { kind: "credential", target: targetId, provider: verdict.store };
+		const missing = firstMissing(settings) ?? { kind: "credential", target: connectionId, provider: verdict.store };
 		// A key variable a project target names is fixed in the shell or in that project file, never by configure.
 		const targetsOrigin = settingsSourceFor(layered.sources, "connections");
 		const projectFile =
@@ -521,15 +521,18 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	}
 	const failing = connectionRows.filter(
 		(row) =>
-			(row.name === `connection ${targetId}` || row.name === `model ${targetId}`) && (!row.ok || row.level === "warn"),
+			(row.name === `connection ${connectionId}` || row.name === `model ${connectionId}`) &&
+			(!row.ok || row.level === "warn"),
 	);
-	const url = settings.connections.find((entry) => entry.id === targetId)?.url;
+	const url = settings.connections.find((entry) => entry.id === connectionId)?.url;
 	const unanswered = failing
-		.map((row) => (row.name === `connection ${targetId}` ? /was not verified: (.+?)\. /u.exec(row.detail)?.[1] : null))
+		.map((row) =>
+			row.name === `connection ${connectionId}` ? /was not verified: (.+?)\. /u.exec(row.detail)?.[1] : null,
+		)
 		.find((detail) => detail != null && !/\b40[13]\b|auth|credential|key/iu.test(detail));
 	if (url !== undefined && unanswered != null) {
 		return broken(
-			`${route}; ${describeMissing({ kind: "unreachable", target: targetId, url, detail: unanswered }).sentence}`,
+			`${route}; ${describeMissing({ kind: "unreachable", target: connectionId, url, detail: unanswered }).sentence}`,
 		);
 	}
 	if (failing.length > 0) {
@@ -537,7 +540,7 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 		const detail = `${route}; configured, but ${checks} below did not pass`;
 		return failing.some((row) => !row.ok) ? broken(detail) : warn(detail);
 	}
-	const connection = connectionRows.find((row) => row.name === `connection ${targetId}`);
+	const connection = connectionRows.find((row) => row.name === `connection ${connectionId}`);
 	const reachable = connection !== undefined && (connection.level === undefined || connection.level === "ok");
 	return {
 		ok: true,

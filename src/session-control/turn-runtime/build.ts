@@ -50,7 +50,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 	);
 	if (
 		state.runtime &&
-		state.runtime.targetId === target.target.id &&
+		state.runtime.connectionId === target.target.id &&
 		state.runtime.runtimeId === target.runtime.id &&
 		sameTargetSettings &&
 		state.runtime.wireModelId === target.wireModelId
@@ -87,7 +87,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 	// freed, never evicting protected models.
 	if (
 		state.runtime &&
-		state.runtime.targetId === target.target.id &&
+		state.runtime.connectionId === target.target.id &&
 		state.runtime.runtimeId === target.runtime.id &&
 		sameTargetSettings &&
 		state.runtime.wireModelId !== target.wireModelId
@@ -238,13 +238,13 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 
 	// Build the runtime object before subscribing so the callback closes
 	// over the same heap object the hot-swap path mutates. Reading
-	// `localRuntime.targetId` / `localRuntime.wireModelId` at event time
+	// `localRuntime.connectionId` / `localRuntime.wireModelId` at event time
 	// instead of the captured `target` guarantees per-turn observability
 	// rows are tagged with whatever model is active right now, not the
 	// model this agent was originally built with.
 	const localRuntime: AgentRuntime = {
 		agent: handle.agent,
-		targetId: target.target.id,
+		connectionId: target.target.id,
 		runtimeId: target.runtime.id,
 		wireModelId: target.wireModelId,
 		runtimeResolution: target.runtimeResolution,

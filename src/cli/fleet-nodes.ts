@@ -100,7 +100,7 @@ function writeRecord(record: FleetPreflightRecord, recorded: boolean): void {
 	if (record.note) process.stdout.write(`  note: ${record.note}\n`);
 	for (const fact of record.targets)
 		process.stdout.write(
-			`  ${fact.targetId}: network=${fact.reachable} listingAccess=${fact.authentication ?? "unknown"} model=${fact.modelAvailable} runtime=${fact.runtimeCompatible}\n`,
+			`  ${fact.connectionId}: network=${fact.reachable} listingAccess=${fact.authentication ?? "unknown"} model=${fact.modelAvailable} runtime=${fact.runtimeCompatible}\n`,
 		);
 }
 

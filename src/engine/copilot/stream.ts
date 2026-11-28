@@ -35,7 +35,12 @@ import type {
 	ToolCall,
 	TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import {
+	createAssistantMessageEventStream,
+	getCurrentSystemPrompt,
+	getCurrentTools,
+	ToolCallArgumentsStream,
+} from "@earendil-works/pi-ai";
 import type {
 	CopilotClient,
 	CopilotSession,
@@ -920,16 +925,34 @@ function shownUntil(text: string, from: number): number {
  * tool-call flood check skips (row 385). The message replaces the block, so the mark never reaches the transcript.
  */
 type StreamingToolCall = ToolCall & { partialJson?: string };
-const CLOSING_BRACE = /\}\s*$/u;
 
-function wholeArguments(text: string): ToolCall["arguments"] | undefined {
-	try {
-		const parsed: unknown = JSON.parse(text);
-		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-			? (parsed as ToolCall["arguments"])
-			: undefined;
-	} catch {
-		return undefined;
+/**
+ * A streaming call's input. Pi's parser reads each delta once for the live partial arguments; a scan of the same
+ * characters finds where the root value closes, so the whole input is parsed once there instead of at every delta
+ * that ends in a brace, which was quadratic in the input's length (Pi #9265).
+ */
+class StreamedInput {
+	readonly arguments = new ToolCallArgumentsStream();
+	private depth = 0;
+	private inString = false;
+	private escaped = false;
+
+	/** Read a delta; true when it closed the root value. */
+	append(delta: string): boolean {
+		let closed = false;
+		for (const char of delta) {
+			if (this.inString) {
+				if (this.escaped) this.escaped = false;
+				else if (char === "\\") this.escaped = true;
+				else if (char === '"') this.inString = false;
+			} else if (char === '"') this.inString = true;
+			else if (char === "{" || char === "[") this.depth += 1;
+			else if ((char === "}" || char === "]") && this.depth > 0) {
+				this.depth -= 1;
+				if (this.depth === 0) closed = true;
+			}
+		}
+		return closed;
 	}
 }
 
@@ -953,6 +976,7 @@ class Step {
 	private thinkingIndex: number | null = null;
 	/** Tool calls whose input is streaming, by Copilot's tool call id, before the message that requests them. */
 	private readonly streamingToolCalls = new Map<string, number>();
+	private readonly streamedInputs = new WeakMap<ToolCall, StreamedInput>();
 	private started = false;
 	private finished = false;
 	private error: string | null = null;
@@ -1073,19 +1097,23 @@ class Step {
 			index = this.message.content.length;
 			this.streamingToolCalls.set(id, index);
 			const placeholder: StreamingToolCall = { type: "toolCall", id, name: name ?? "", arguments: {}, partialJson: "" };
+			this.streamedInputs.set(placeholder, new StreamedInput());
 			this.message.content.push(placeholder);
 			this.stream.push({ type: "toolcall_start", contentIndex: index, partial: this.message });
 		}
 		if (delta.length === 0) return;
-		// The call's arguments become its parsed input once that input is whole JSON; until then the block carries the
-		// text so far as `partialJson`, the mark of a call whose arguments are not yet final (row 385).
+		// The call's arguments become its parsed input once that input is whole JSON; until then they are the partial
+		// arguments and the block carries the text so far as `partialJson`, the mark of a call whose arguments are not
+		// yet final (row 385).
 		const block = this.message.content[index] as StreamingToolCall;
-		if (block.partialJson !== undefined) {
-			block.partialJson += delta;
-			// Whole JSON input ends in a brace, so a long input is parsed only at the deltas that could close it.
-			const parsed = CLOSING_BRACE.test(delta) ? wholeArguments(block.partialJson) : undefined;
-			if (parsed !== undefined) {
-				block.arguments = parsed;
+		const input = this.streamedInputs.get(block);
+		if (block.partialJson !== undefined && input !== undefined) {
+			const closed = input.append(delta);
+			block.arguments = input.arguments.append(delta);
+			block.partialJson = input.arguments.text;
+			const whole = closed ? input.arguments.finish() : undefined;
+			if (whole !== undefined && whole.argumentsError === undefined) {
+				block.arguments = whole.arguments;
 				delete block.partialJson;
 			}
 		}

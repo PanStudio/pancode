@@ -78,7 +78,7 @@ describe("probed image input survives model-hint refinement", () => {
 			knowledgeBase: kb,
 			list: () => [status],
 		} as unknown as ProvidersContract;
-		const resolved = resolveRuntimeConnection(providers, { targetId: "blade", wireModelId: route });
+		const resolved = resolveRuntimeConnection(providers, { connectionId: "blade", wireModelId: route });
 		if (!resolved.ok) throw new Error(resolved.diagnostics.map((entry) => entry.message).join("; "));
 		const model = litellm.synthesizeModel(target, route, kb.lookup(route));
 		return { before: resolved.target, after: refineRuntimeConnectionWithModelHints(resolved.target, model, kb), model };

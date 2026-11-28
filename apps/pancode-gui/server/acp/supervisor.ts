@@ -1324,10 +1324,10 @@ export class Supervisor {
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
 		return projected;
 	}
-	probe(id: string, targetId: string) {
+	probe(id: string, connectionId: string) {
 		if (!this.active(id).client.capabilities.connections?.probe)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
-		return this.projected(id, ACP_CONNECTIONS_PROBE_METHOD, { connectionId: targetId }, ConnectionProbe);
+		return this.projected(id, ACP_CONNECTIONS_PROBE_METHOD, { connectionId }, ConnectionProbe);
 	}
 	async autonomy(id: string, level?: Static<typeof AutonomyLevel>) {
 		const autonomy = await this.active(id).client.autonomy(id, level);

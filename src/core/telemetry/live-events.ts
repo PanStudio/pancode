@@ -75,7 +75,7 @@ export type RuntimeNoticeKind = (typeof RUNTIME_NOTICE_KINDS)[number];
 export interface RuntimeNoticePayload {
 	kind: RuntimeNoticeKind;
 	level: "info" | "warning" | "error";
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	model: string;
 	message: string;
@@ -118,7 +118,7 @@ export interface MemoryGuardianChangedPayload {
 /** A successful model load or eviction on one residency-managed endpoint. */
 export interface ResidencyMutationPayload {
 	targetKey: string;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	model: string;
 	operation: "load" | "evict";
@@ -663,7 +663,7 @@ export interface DispatchRunIdentity {
 	requestOrigin?: DispatchRequestOrigin | undefined;
 	/** Who asked for the work a failover attempt continues. Display only: policy reads requestOrigin. */
 	rootRequestOrigin?: DispatchRequestOrigin | undefined;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	runtimeKind: RunKind;
@@ -708,7 +708,7 @@ export interface DispatchStartedPayload extends DispatchEnqueuedPayload {
 	/** 0 on the first attempt, incremented once per retry. */
 	attempt: number;
 	/** Set when routing moved this run off the route it would have used, so the operator can be told. */
-	routeMove?: { fromTargetId: string; fromModelId: string; reason: string } | undefined;
+	routeMove?: { fromConnectionId: string; fromModelId: string; reason: string } | undefined;
 	/**
 	 * Tool call whose execution spawned this run. Present only on agent-origin
 	 * runs whose caller knew its own call id, which is what lets a transcript
@@ -734,7 +734,7 @@ export interface DispatchProgressPayload {
 	task?: string | undefined;
 	agentAudience?: AgentAudience | undefined;
 	requestOrigin?: DispatchRequestOrigin | undefined;
-	targetId?: string | undefined;
+	connectionId?: string | undefined;
 	wireModelId?: string | undefined;
 	runtimeId?: string | undefined;
 	runtimeKind?: RunKind | undefined;

@@ -146,7 +146,7 @@ export function listLogoutChoices(): LogoutChoice[] {
 	ensureRegistryPopulated();
 	const settings = readSettings();
 	const auth = openAuthStorage();
-	const targetIds = new Set(settings.connections.map((target) => target.id));
+	const connectionIds = new Set(settings.connections.map((target) => target.id));
 	const stored = (status: AuthStatus): LogoutChoice["source"] | null =>
 		status.available && (status.source === "stored-api-key" || status.source === "stored-oauth") ? status.source : null;
 	const byKey = new Map<string, { choice: LogoutChoice; sharedWith: string[] }>();
@@ -166,7 +166,7 @@ export function listLogoutChoices(): LogoutChoice[] {
 		const runtime = getRuntimeRegistry().get(entry.runtimeId);
 		if (!runtime) continue;
 		const runtimeAuth = resolveRuntimeAuthConnection(runtime);
-		const id = targetIds.has(entry.runtimeId) ? `${RUNTIME_LOGOUT_PREFIX}${entry.runtimeId}` : entry.runtimeId;
+		const id = connectionIds.has(entry.runtimeId) ? `${RUNTIME_LOGOUT_PREFIX}${entry.runtimeId}` : entry.runtimeId;
 		add(
 			{ id, label: entry.label, group: entry.group, authConnection: runtimeAuth },
 			auth.statusForConnection(runtimeAuth, { includeFallback: false }),

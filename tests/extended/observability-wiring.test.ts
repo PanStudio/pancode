@@ -37,7 +37,7 @@ describe("turn observations", () => {
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		});
 		// The terminal reads the fold and takes how the turn ended from its own summary.
-		turns.turnEnd({ ...usage.current(), modelId: "m", targetId: "t", stopReason: "cancelled" });
+		turns.turnEnd({ ...usage.current(), modelId: "m", connectionId: "t", stopReason: "cancelled" });
 		const end = observations.at(-1);
 		const partialTokens = {
 			measured: 0,

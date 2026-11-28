@@ -52,7 +52,7 @@ function input(overrides: Partial<WorkerPermitInput> = {}): WorkerPermitInput {
 		mode: "deny",
 		runtime: {
 			id: "native-fixture",
-			targetId: "native-fixture",
+			connectionId: "native-fixture",
 			enforcement: {
 				perCallMediation: true,
 				toolNarrowing: "exact",
@@ -77,7 +77,7 @@ describe("worker permit", () => {
 		};
 		const runtime = (id: string, extra: Partial<WorkerPermitInput["runtime"]> = {}): WorkerPermitInput["runtime"] => ({
 			id,
-			targetId: `${id}-target`,
+			connectionId: `${id}-target`,
 			enforcement: unmediated,
 			trustedUnmediated: false,
 			...extra,

@@ -193,7 +193,7 @@ it("forwards bounded failure codes and reasons for withheld and idle workers", a
 		bus.emit("run.failed", {
 			runId: outcomeCode,
 			agentId: "coder",
-			targetId: "fixture",
+			connectionId: "fixture",
 			wireModelId: "fixture",
 			runtimeId: "fixture",
 			runtimeKind: "http",
@@ -223,7 +223,7 @@ it("puts no progress or start frame on the wire for a run that already ended", a
 	const identity = {
 		runId: "ended",
 		agentId: "coder",
-		targetId: "fixture",
+		connectionId: "fixture",
 		wireModelId: "fixture",
 		runtimeId: "fixture",
 		runtimeKind: "http",
@@ -248,7 +248,7 @@ it("forwards a finished run's token facts with their wording, never an unknown r
 		bus.emit("run.completed", {
 			runId,
 			agentId: "coder",
-			targetId: "fixture",
+			connectionId: "fixture",
 			wireModelId: "fixture",
 			runtimeId: "fixture",
 			runtimeKind: "http",
@@ -277,11 +277,11 @@ it("forwards a finished run's token facts with their wording, never an unknown r
 
 it("sends a runtime notice as session info once per key, with its level (M-32)", async () => {
 	const { bus, peer, served, sessionId } = await openSession([]);
-	const notice = (targetId: string, message: string) =>
+	const notice = (connectionId: string, message: string) =>
 		bus.emit("runtime.notice_raised", {
 			kind: "degraded",
 			level: "warning",
-			targetId,
+			connectionId,
 			runtimeId: "llamacpp",
 			model: "m",
 			message,

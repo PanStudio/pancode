@@ -80,7 +80,7 @@ export const OFFERED_STEP: Step = {
 		answers.have = undefined;
 		answers.detectedChatRoute = route;
 		answers.runtime = route.runtime;
-		answers.targetId = route.target.id;
+		answers.connectionId = route.target.id;
 		answers.url = route.target.url;
 		answers.model = route.model;
 		answers.apiKeyEnv = route.target.auth?.apiKeyEnvVar;
@@ -153,7 +153,7 @@ export const HAVE_STEP: Step = {
 			const runtime = registry.get("openai-compat") ?? undefined;
 			if (runtime && answers.runtime === undefined) {
 				answers.runtime = runtime;
-				answers.targetId = deriveConnectionId(runtime.id, readSettings().connections);
+				answers.connectionId = deriveConnectionId(runtime.id, readSettings().connections);
 			}
 		}
 		wizard.answer("You have", choices.find((choice) => choice.value === result.value)?.label ?? result.value);
@@ -222,7 +222,7 @@ export const KEY_STEP: Step = {
 		}
 		answers.runtime = runtime;
 		answers.keyProvider = runtime?.id;
-		answers.targetId = runtime ? deriveConnectionId(runtime.id, readSettings().connections) : undefined;
+		answers.connectionId = runtime ? deriveConnectionId(runtime.id, readSettings().connections) : undefined;
 		if (runtime) wizard.answer("Provider", `${runtime.displayName}  ${chalk.dim("(from the key)")}`);
 		return "next";
 	},
@@ -377,7 +377,7 @@ export const RUNTIME_STEP: Step = {
 		const runtime = registry.get(result.value);
 		if (!runtime) return "back";
 		if (answers.runtime?.id !== runtime.id) {
-			answers.targetId =
+			answers.connectionId =
 				answers.mode === "edit" ? answers.existing?.id : deriveConnectionId(runtime.id, readSettings().connections);
 			answers.url = undefined;
 			answers.detected = undefined;
@@ -396,7 +396,7 @@ export const RUNTIME_STEP: Step = {
 			answers.inventoryKey = undefined;
 		}
 		answers.runtime = runtime;
-		answers.targetId ??= deriveConnectionId(runtime.id, readSettings().connections);
+		answers.connectionId ??= deriveConnectionId(runtime.id, readSettings().connections);
 		wizard.answer("Provider", `${runtime.displayName}  ${chalk.dim(`(${runtime.id})`)}`);
 		return "next";
 	},

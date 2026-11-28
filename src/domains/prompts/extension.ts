@@ -723,7 +723,7 @@ function readyPeerLines(catalogs: CatalogSnapshot, inputs: SessionPromptInputs):
 			paneAvailable: names.has("panes"),
 		});
 		if (!modes.some((mode) => mode.mode === "pane" && mode.status === "ready")) return [];
-		const target = modes.find((mode) => mode.mode === "headless" && mode.status !== "unavailable")?.targetIds?.[0];
+		const target = modes.find((mode) => mode.mode === "headless" && mode.status !== "unavailable")?.connectionIds?.[0];
 		const reach = [
 			`panes(action="handoff", peer="${kind.id}")`,
 			...(target !== undefined && names.has("dispatch") ? [`dispatch with connection="${target}"`] : []),

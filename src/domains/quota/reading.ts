@@ -171,7 +171,11 @@ export function journalPolledQuota(snapshot: UsageSnapshot, nowMs = Date.now(), 
  * stream event, or Anthropic's unified rate-limit response headers. The same runtimes the session's quota views
  * read from the stream, and nothing a provider did not report (#423, #434).
  */
-export function quotaReadingFromMessage(message: unknown, runtimeId: string, targetId: string): QuotaReading | null {
+export function quotaReadingFromMessage(
+	message: unknown,
+	runtimeId: string,
+	connectionId: string,
+): QuotaReading | null {
 	const raw = (message && typeof message === "object" ? message : {}) as {
 		codexQuota?: CodexQuotaObservation;
 		anthropicResponse?: AnthropicResponseObservation;
@@ -188,7 +192,7 @@ export function quotaReadingFromMessage(message: unknown, runtimeId: string, tar
 		reading = {
 			...quotaReadingFromSnapshot(codexStreamSnapshot(observation), observation.observedAt, STREAM_QUOTA_TTL_MS),
 			provider: "codex",
-			connectionId: targetId,
+			connectionId,
 			source: "stream-event",
 			...(limited === undefined ? {} : { limitReached: limited }),
 			...readingAccount(observation.accountScope),
@@ -200,7 +204,7 @@ export function quotaReadingFromMessage(message: unknown, runtimeId: string, tar
 			const snapshot = withAnthropicEvidence(parsed, raw.anthropicResponse.accountScope);
 			reading = {
 				...quotaReadingFromSnapshot(snapshot, raw.anthropicResponse.observedAt, STREAM_QUOTA_TTL_MS),
-				connectionId: targetId,
+				connectionId,
 				source: "response-headers",
 				...(status === undefined ? {} : { limitReached: status === "rejected" }),
 				...readingAccount(raw.anthropicResponse.accountScope),

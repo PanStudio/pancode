@@ -114,7 +114,7 @@ export interface TaskMemoryStepUsage extends CallUsage {
 	callId?: string;
 	attemptId?: string;
 	/** Target the step ran against, used as the cost row's provider id. */
-	targetId: string;
+	connectionId: string;
 	attributedModelId: string;
 	totalTokens: Fact<number>;
 	failure?: CallFailureRecord;
@@ -135,7 +135,7 @@ export interface TaskMemoryModelResponse {
 
 /** The target and wire model a memory client is bound to, as resolved after any fallback. */
 export interface TaskMemoryRoute {
-	targetId: string;
+	connectionId: string;
 	modelId: string;
 }
 

@@ -30,7 +30,7 @@ test("board and fleet approval share connection labels without the observe glyph
 						agentId: "scout",
 						scope: "readonly",
 						writes: [],
-						route: { targetId: "blade", wireModelId: "dynamo/qwopus", nodeId: "local" },
+						route: { connectionId: "blade", wireModelId: "dynamo/qwopus", nodeId: "local" },
 					},
 				],
 			},

@@ -39,7 +39,7 @@ export function subscribeExtensionObservations(
 				cacheWriteTokens: sumFacts([tokens.cacheWrite]),
 				costUsd: pricing.pricedBy === "none" ? null : sumFacts([pricing.usd]),
 				model: p.wireModelId,
-				connection: p.targetId,
+				connection: p.connectionId,
 			};
 			send({ event: "dispatch_completed", runId: p.runId, agentId: p.agentId, durationMs: p.durationMs, usage });
 		}),
@@ -75,7 +75,7 @@ export interface ObservedTurnSummary {
 	cacheReadTokens: FactSum;
 	cacheWriteTokens: FactSum;
 	modelId: string;
-	targetId: string;
+	connectionId: string;
 	stopReason: string;
 }
 
@@ -87,7 +87,7 @@ export interface ObservedTurnSummary {
 export function createChatTurnUsage(): {
 	observe(event: unknown): void;
 	/** The usage so far, with the model and stop reason the run's last assistant message reported. */
-	current(): Omit<ObservedTurnSummary, "targetId">;
+	current(): Omit<ObservedTurnSummary, "connectionId">;
 } {
 	const fresh = () => ({
 		input: [] as Fact<number>[],
@@ -188,7 +188,7 @@ export function createTurnObservations(observe: (observation: ExtensionObservati
 					cacheWriteTokens: summary.cacheWriteTokens,
 					costUsd: null,
 					model: summary.modelId,
-					connection: summary.targetId,
+					connection: summary.connectionId,
 				},
 			});
 		},
@@ -203,7 +203,7 @@ export function createTurnObservations(observe: (observation: ExtensionObservati
 export function observeChatTurns(
 	onEvent: (handler: (event: unknown) => void) => () => void,
 	turns: ReturnType<typeof createTurnObservations>,
-	targetId: () => string,
+	connectionId: () => string,
 ): () => void {
 	const usage = createChatTurnUsage();
 	return onEvent((raw) => {
@@ -220,7 +220,7 @@ export function observeChatTurns(
 				event.isError === true && !notRun,
 			);
 		} else if (event.type === "agent_end") {
-			turns.turnEnd({ ...usage.current(), targetId: targetId() });
+			turns.turnEnd({ ...usage.current(), connectionId: connectionId() });
 		}
 	});
 }

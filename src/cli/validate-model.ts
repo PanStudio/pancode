@@ -6,7 +6,7 @@
  * subset the server reports as loaded, when it reports load state at all.
  */
 export interface LiveModelInventory {
-	targetId: string;
+	connectionId: string;
 	url?: string | undefined;
 	models: ReadonlyArray<string>;
 	resident: ReadonlyArray<string>;
@@ -36,7 +36,7 @@ function sample(models: ReadonlyArray<string>): string {
 }
 
 function describeLiveConnection(live: LiveModelInventory): string {
-	return live.url ? `connection '${live.targetId}' at ${live.url}` : `connection '${live.targetId}'`;
+	return live.url ? `connection '${live.connectionId}' at ${live.url}` : `connection '${live.connectionId}'`;
 }
 
 /** The refusal `configure` prints for a model the live target does not advertise. */

@@ -27,7 +27,7 @@ import type { ResidentModelInfo } from "./resident-models.js";
 interface LlamaCppResidencyInput {
 	/** OpenAI-compatible base URL, e.g. http://host:8080/v1. */
 	baseUrl: string;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	keepModelId: string;
 	/**
@@ -330,7 +330,7 @@ export async function ensureLlamaCppResidency(input: LlamaCppResidencyInput): Pr
 	let snapshot: LlamaCppRouterModel[] = [];
 	const adapter: ResidencyAdapter = {
 		targetKey: residencyConnectionKey("llamacpp", input.baseUrl),
-		targetId: input.targetId,
+		connectionId: input.connectionId,
 		runtimeId: input.runtimeId,
 		keepModelId: input.keepModelId,
 		managed: input.managed ?? true,
@@ -352,7 +352,7 @@ export async function ensureLlamaCppResidency(input: LlamaCppResidencyInput): Pr
 		assertLoadable: async () => {
 			if (snapshot.some((entry) => entry.id === input.keepModelId)) return;
 			throw new ResidencyPreconditionError(
-				`llama.cpp router on '${input.targetId}' does not serve '${input.keepModelId}'; it lists ${snapshot.length} model(s). Residency left the connection untouched. Fix the wire model id in settings, or add the preset to the server.`,
+				`llama.cpp router on '${input.connectionId}' does not serve '${input.keepModelId}'; it lists ${snapshot.length} model(s). Residency left the connection untouched. Fix the wire model id in settings, or add the preset to the server.`,
 			);
 		},
 		capacity: async () => (await fetchRouterProps(input, fetchImpl)).maxInstances,
@@ -382,7 +382,7 @@ export async function ensureLlamaCppResidency(input: LlamaCppResidencyInput): Pr
 	if (plan.decision === "decline") {
 		throw new ResidencyPreconditionError(
 			plan.notices.find((notice) => notice.level === "error")?.message ??
-				`llama.cpp residency declined loading '${input.keepModelId}' on '${input.targetId}'`,
+				`llama.cpp residency declined loading '${input.keepModelId}' on '${input.connectionId}'`,
 		);
 	}
 }

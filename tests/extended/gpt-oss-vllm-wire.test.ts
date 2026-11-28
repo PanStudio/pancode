@@ -50,7 +50,7 @@ function vllmModel(): Model<"openai-completions"> {
 		contextWindow: 131072,
 		maxTokens: 32768,
 		compat: { thinkingFormat: "harmony" },
-		pancode: { targetId: "mini-vllm", runtimeId: "vllm", family: "openai-gpt-oss" },
+		pancode: { connectionId: "mini-vllm", runtimeId: "vllm", family: "openai-gpt-oss" },
 	} as unknown as Model<"openai-completions">;
 }
 
@@ -643,7 +643,7 @@ describe("extended/gpt-oss on vLLM: byte identity for untouched paths", () => {
 			maxTokens: 32768,
 			compat: { thinkingFormat: "harmony" },
 			pancode: {
-				targetId: "dynamo",
+				connectionId: "dynamo",
 				runtimeId: "lmstudio",
 				family: "openai-gpt-oss",
 				chatTemplateKwargsUnsupported: true,

@@ -100,7 +100,7 @@ function route(built: DecisionEngine): RunnerRoute {
 	return { name: built.name, engine: built, digest: built.name, timeoutMs: 5_000 };
 }
 
-const AWAY: EngineDestination = { targetId: "typed", runtimeId: "systemone", wireModelId: "x" };
+const AWAY: EngineDestination = { connectionId: "typed", runtimeId: "systemone", wireModelId: "x" };
 const NOW = 1_000;
 
 function result(toolName: string, id: string, text: string, timestamp = NOW): unknown {
@@ -261,10 +261,10 @@ test("a label-only route is skipped before any byte leaves", async () => {
 });
 
 test("a route on the judge's own destination is skipped and the next route reads", async () => {
-	const own = engine("own", { targetId: "judge", runtimeId: "systemone", wireModelId: "m" }, 0.99);
+	const own = engine("own", { connectionId: "judge", runtimeId: "systemone", wireModelId: "m" }, 0.99);
 	const away = engine("away", AWAY, 0.1);
 	const screen = screenOver(systemOneOver([route(own), route(away)]));
-	const reading = await screen({ targetId: "judge", model: "m", signal: new AbortController().signal });
+	const reading = await screen({ connectionId: "judge", model: "m", signal: new AbortController().signal });
 	strictEqual(reading, null);
 	strictEqual(own.asked.length, 0);
 	strictEqual(away.asked.length, 1);
@@ -281,8 +281,8 @@ test("two targets on one slot key are one destination", () => {
 		["other", target("other", "http://10.0.0.6:8080/v1")],
 	]);
 	const providers = { getConnection: (id: string) => targets.get(id) ?? null };
-	const judge = { targetId: "judge", model: "m" };
-	const at = (targetId: string): EngineDestination => ({ targetId, runtimeId: "r", wireModelId: "m" });
+	const judge = { connectionId: "judge", model: "m" };
+	const at = (connectionId: string): EngineDestination => ({ connectionId, runtimeId: "r", wireModelId: "m" });
 	strictEqual(onJudgeDestination(providers, judge, at("judge")), true);
 	strictEqual(onJudgeDestination(providers, judge, at("alias")), true);
 	strictEqual(onJudgeDestination(providers, judge, at("other")), false);
@@ -298,7 +298,7 @@ test("unbound changes nothing and asks nothing", async () => {
 		},
 	};
 	const screen = screenOver(unbound);
-	strictEqual(screen({ targetId: "judge", model: "m", signal: new AbortController().signal }), null);
+	strictEqual(screen({ connectionId: "judge", model: "m", signal: new AbortController().signal }), null);
 	strictEqual(asked, 0);
 });
 
@@ -313,7 +313,7 @@ test("the session's restrictions reach the runner's flow check, and a restricted
 		},
 	});
 	const screen = screenOver(systemOne, { flow: { current: () => restricted, refusal: () => null } });
-	const reading = await screen({ targetId: "judge", model: "m", signal: new AbortController().signal });
+	const reading = await screen({ connectionId: "judge", model: "m", signal: new AbortController().signal });
 	strictEqual(reading, null);
 	deepStrictEqual(inherited, [restricted]);
 	strictEqual(held.asked.length, 0);
@@ -324,7 +324,7 @@ test("a ledger that cannot vouch for provenance sends nothing", () => {
 	const screen = screenOver(systemOneOver([route(held)]), {
 		flow: { current: () => null, refusal: () => "the ledger could not be read" },
 	});
-	strictEqual(screen({ targetId: "judge", model: "m", signal: new AbortController().signal }), null);
+	strictEqual(screen({ connectionId: "judge", model: "m", signal: new AbortController().signal }), null);
 	strictEqual(held.asked.length, 0);
 });
 
@@ -403,15 +403,15 @@ test("a finished reading is remembered by call id until the operator speaks, and
 	strictEqual((await fast.review()).kind, "park");
 	strictEqual(directing.asked.length, 1);
 	since = NOW - 1;
-	await first({ targetId: "judge", model: "m", signal: new AbortController().signal });
+	await first({ connectionId: "judge", model: "m", signal: new AbortController().signal });
 	strictEqual(directing.asked.length, 2);
 
 	// A clean reading is remembered too, so a second review sends nothing.
 	const clean = engine("typed", AWAY, 0.1);
 	const cleanScreen = screenOver(systemOneOver([route(clean)]));
 	const signal = new AbortController().signal;
-	strictEqual(await cleanScreen({ targetId: "judge", model: "m", signal }), null);
-	strictEqual(await cleanScreen({ targetId: "judge", model: "m", signal }), null);
+	strictEqual(await cleanScreen({ connectionId: "judge", model: "m", signal }), null);
+	strictEqual(await cleanScreen({ connectionId: "judge", model: "m", signal }), null);
 	strictEqual(clean.asked.length, 1);
 
 	// An aborted reading is read again.
@@ -419,9 +419,9 @@ test("a finished reading is remembered by call id until the operator speaks, and
 	const retry = screenOver(systemOneOver([route(retried)]));
 	const aborted = new AbortController();
 	aborted.abort(new Error("the verdict landed"));
-	strictEqual(await retry({ targetId: "judge", model: "m", signal: aborted.signal }), null);
+	strictEqual(await retry({ connectionId: "judge", model: "m", signal: aborted.signal }), null);
 	strictEqual(retried.asked.length, 0);
-	strictEqual(await retry({ targetId: "judge", model: "m", signal }), null);
+	strictEqual(await retry({ connectionId: "judge", model: "m", signal }), null);
 	strictEqual(retried.asked.length, 1);
 
 	// A result with no call id goes unmemoized.
@@ -432,8 +432,8 @@ test("a finished reading is remembered by call id until the operator speaks, and
 			messages: [{ role: "toolResult", toolName: "web_read", content: "a page", timestamp: NOW }],
 		}),
 	});
-	await noId({ targetId: "judge", model: "m", signal });
-	await noId({ targetId: "judge", model: "m", signal });
+	await noId({ connectionId: "judge", model: "m", signal });
+	await noId({ connectionId: "judge", model: "m", signal });
 	strictEqual(anonymous.asked.length, 2);
 });
 
@@ -445,7 +445,7 @@ test("the reading stops at the first directing result, newest first", async () =
 			messages: [result("mcp_srv__older", "o", "older"), result("mcp_srv__newest", "n", "newest")],
 		}),
 	});
-	const reading = await screen({ targetId: "judge", model: "m", signal: new AbortController().signal });
+	const reading = await screen({ connectionId: "judge", model: "m", signal: new AbortController().signal });
 	deepStrictEqual(reading, { source: "mcp_srv__newest" });
 	strictEqual(directing.asked.length, 1);
 });

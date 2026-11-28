@@ -415,7 +415,7 @@ test("Remove target saved globally drops the key the target owned and keeps the 
 			damageReason: () => null,
 		},
 	};
-	for (const targetId of ["work", "team"]) {
+	for (const connectionId of ["work", "team"]) {
 		const parent = openSettingsOverlay(tui, {
 			getSettings: () => settings,
 			providers: providers as never,
@@ -425,7 +425,7 @@ test("Remove target saved globally drops the key the target owned and keeps the 
 			notice: (_level, text) => void notices.push(text),
 			onClose() {},
 			section: "models",
-			rowId: `connections.${targetId}`,
+			rowId: `connections.${connectionId}`,
 		});
 		const frame = dockTop(tui)?.frame as unknown as Component;
 		frame.handleInput?.("\r");

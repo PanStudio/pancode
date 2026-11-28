@@ -255,7 +255,7 @@ export function prepareScoutContinuation(input: {
 			...(harnessIntent?.ok ? { intent: harnessIntent.intent } : {}),
 			agent: proposal.resolution.agentId,
 			task: step.task,
-			connection: proposal.resolution.targetId,
+			connection: proposal.resolution.connectionId,
 			model: proposal.resolution.wireModelId,
 			node: proposal.resolution.node.id,
 			nodeKind: proposal.resolution.node.kind,

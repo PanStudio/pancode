@@ -54,7 +54,7 @@ import { preflightWriteBoundaries } from "./write-boundary-enforcer.js";
 
 /** Where a step would run, as the dispatch domain resolves it today. */
 export interface FleetRunPreviewRoute {
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	nodeId: string;
 	endpoint?: { key: string; label: string; limit: number; foregroundHeld?: number };
@@ -468,7 +468,7 @@ export function fleetRouteResolver(
 		if (!resolution) return null;
 		const foregroundHeld = resolution.endpoint === undefined ? 0 : (foregroundUsage()[resolution.endpoint.key] ?? 0);
 		return {
-			targetId: resolution.targetId,
+			connectionId: resolution.connectionId,
 			wireModelId: resolution.wireModelId,
 			nodeId: resolution.node.id,
 			...(resolution.endpoint !== undefined
