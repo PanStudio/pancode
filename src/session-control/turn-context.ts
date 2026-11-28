@@ -10,6 +10,7 @@ import { effectiveCallIdentity } from "../engine/loop-guard-repeat.js";
 import type { ContinuityReductionHooks } from "./continuity-controller.js";
 import type { MessageListDigests } from "./message-list-digest.js";
 import { createMessageListFold } from "./message-list-digest.js";
+import type { ReasoningDrops } from "./reasoning-drops.js";
 /**
  * Turn context ownership: the session-prompt compile cache, context-snapshot
  * accounting, prompt-cache honesty, and compaction. `runAutoCompact` is the
@@ -389,6 +390,7 @@ export interface TurnContext {
 		anthropicResponse?: AnthropicResponseObservation,
 		transport?: CodexTransportObservation,
 		responsesDiagnostic?: ResponsesCacheDiagnostic,
+		reasoningDrops?: ReasoningDrops,
 	): Record<string, unknown>;
 	/** Record the settled run's cache summary for /context. */
 	noteRunCacheSummary(messages: ReadonlyArray<AgentMessage>, runFirstCallVerdict: BackendCacheVerdict | null): void;

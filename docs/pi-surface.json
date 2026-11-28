@@ -537,6 +537,13 @@
 						"estimateTextAndImageContentTokens": "a5d149383a8bb3179c41e3a6a8c31eb4f9d336dbece4dc3c0dd204623561fb35",
 						"estimateTextTokens": "8815a24c2e371b1eca4197edcec3d1ae70934820ddfdeb61bcf57e28829c119e"
 					}
+				},
+				"./utils/sse": {
+					"declaration": "dist/utils/sse.d.ts",
+					"exports": {
+						"ServerSentEvent": "8b68e7995a4fb4a49eb270dab295e065986ef6bdd04f0d2330c89619ebae438b",
+						"SseDecoder": "92f50ba36bd0239b67eaa7feb9b316b9d39f606aec537150e75b9e0b845a528c"
+					}
 				}
 			}
 		},

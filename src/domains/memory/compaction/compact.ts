@@ -1990,8 +1990,7 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 function retainedOpening(entries: ReadonlyArray<SessionEntry>, firstKeptIndex: number): string | undefined {
 	for (const entry of entries.slice(firstKeptIndex)) {
 		const opening = serializeConversation([entry])
-			.split(/\n(?=\[[A-Z][A-Za-z ]*\]: )/u)
-			.find((part) => !part.startsWith("[Assistant thinking]: "))
+			.split(/\n(?=\[[A-Z][A-Za-z ]*\]: )/u)[0]
 			?.replace(/\s+/gu, " ")
 			.trim();
 		if (opening) return opening.length > 240 ? `${opening.slice(0, 240)}…` : opening;
