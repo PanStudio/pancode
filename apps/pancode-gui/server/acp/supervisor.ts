@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { Static, TSchema } from "typebox";
@@ -135,9 +136,7 @@ import {
 	CANCEL_TIMEOUT_MS,
 	crashNotice,
 	DROPPED_FRAMES_PER_TURN,
-	ENGINE_ENDED,
 	FrameFault,
-	PARKED_KEPT,
 	STDERR_TAIL_BYTES,
 	STOP_FORCED,
 	STOP_UNCONFIRMED,
@@ -150,6 +149,7 @@ import { Interviews } from "./interviews.js";
 import { Permissions, type PermissionTimers } from "./permissions.js";
 import { projectSessionOverview, SessionWorkers } from "./session-overview.js";
 import { jobChanged, liveJobs, seedJobs } from "./supervisor/job-projection.js";
+import { prune, retire, retireDetached } from "./supervisor/retirement.js";
 import { update } from "./supervisor/session-update.js";
 import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
 import {
@@ -197,9 +197,9 @@ export class Supervisor {
 	/** Resumes in flight, so two windows showing one parked task start one child. */
 	private readonly waking = new Map<string, Promise<void>>();
 	/** Parked session ids, oldest first. */
-	private parked: string[] = [];
+	parked: string[] = [];
 	/** The autonomy each parked task was at, so "Run without approvals" comes back with the task. */
-	private readonly parkedAutonomy = new Map<string, "default" | "yolo">();
+	readonly parkedAutonomy = new Map<string, "default" | "yolo">();
 	/** The highest revision any session here has published. A reloaded session starts above it. */
 	private floor = 0;
 	private readonly opening = new Set<Promise<SessionSnapshot>>();
@@ -246,10 +246,10 @@ export class Supervisor {
 					entry.crashed = true;
 					entry.parking = true;
 					this.notice(entry, crashNotice(entry.stderrTail));
-					this.retireDetached(entry);
+					retireDetached(this, entry);
 				} else if (now - entry.activeAt >= this.parkAfterMs && this.resting(entry)) {
 					entry.parking = true;
-					this.retireDetached(entry);
+					retireDetached(this, entry);
 				}
 			}
 		}, 200);
@@ -389,7 +389,7 @@ export class Supervisor {
 	 * the ledger's live owner refused leaves that owner's record alone (#420). Best effort: when it fails the record
 	 * stays as it was.
 	 */
-	private async recoverLedger(row: ChildRow) {
+	async recoverLedger(row: ChildRow) {
 		if (!this.recover) return;
 		try {
 			await this.recover((await this.workspaces.get(row.workspaceId)).path, row.sessionId, {
@@ -462,7 +462,7 @@ export class Supervisor {
 				);
 				if (JSON.stringify(telemetry.trust) !== JSON.stringify(this.snapshot(id).telemetry?.trust) && this.resting(entry)) {
 					entry.parking = true;
-					this.retireDetached(entry);
+					retireDetached(this, entry);
 					await entry.retired;
 				}
 			}
@@ -707,7 +707,7 @@ export class Supervisor {
 					payload: { resource: boundId, revision: this.revision(boundId), config },
 				});
 			if (this.stopping) {
-				await this.retire(entry);
+				await retire(this, entry);
 				throw new AppProblem("unavailable", "Server shut down while opening the session.");
 			}
 			entry.activeAt = performance.now();
@@ -719,7 +719,7 @@ export class Supervisor {
 			if (entry.client.capabilities.collectives) void this.followCollectives(boundId).catch(() => {});
 			return this.get(boundId);
 		} catch (error) {
-			if (entry) await this.retire(entry);
+			if (entry) await retire(this, entry);
 			throw acpProblem(error);
 		} finally {
 			if (!entry) this.starting--;
@@ -856,7 +856,7 @@ export class Supervisor {
 			// The operator asked twice and the agent confirmed neither. The child goes, the saved session stays.
 			failTurn(this, entry, new AppProblem("upstream_acp", STOP_FORCED));
 			entry.parking = true;
-			await this.retire(entry);
+			await retire(this, entry);
 		} else await this.cancelEntry(entry);
 		return {};
 	}
@@ -1609,89 +1609,12 @@ export class Supervisor {
 		if (entry) {
 			// An explicit close wins over a parking already under way.
 			entry.parking = false;
-			await this.retire(entry);
+			await retire(this, entry);
 		} else if (this.snapshots.get(id)?.state === "parked") {
 			this.state(id, "closed");
-			this.prune();
+			prune(this);
 		}
 		return this.get(id);
-	}
-	private retire(entry: Entry) {
-		entry.retired ??= this.retireEntry(entry);
-		return entry.retired;
-	}
-	private retireDetached(entry: Entry) {
-		void this.retire(entry).catch(() => {
-			if (this.snapshots.has(entry.id)) this.state(entry.id, "unknown");
-		});
-	}
-	private async retireEntry(entry: Entry) {
-		entry.closing = true;
-		clearTimeout(entry.jobTimer);
-		try {
-			if (
-				(entry.turnId || entry.contextCommand || this.snapshot(entry.id).contextWork?.active) &&
-				!entry.queued &&
-				!entry.client.transport.closed
-			) {
-				await entry.client.request(ACP_SESSION_CANCEL_METHOD, { sessionId: entry.id }, 2000);
-				entry.permissions?.cancel();
-				entry.interviews?.cancel();
-				entry.elicitations?.cancel();
-				let timer: ReturnType<typeof setTimeout> | undefined;
-				await Promise.race([
-					entry.contextCommand ?? entry.prompt,
-					new Promise<void>((resolve) => {
-						timer = setTimeout(resolve, 2000);
-					}),
-				]);
-				if (timer) clearTimeout(timer);
-			}
-			await entry.client.close(entry.id);
-		} catch {
-			await entry.client.transport.forceTerminate();
-		}
-		failTurn(
-			this,
-			entry,
-			new AppProblem("upstream_acp", entry.crashed ? ENGINE_ENDED : "ACP session closed during its turn."),
-		);
-		if (!(await childRunning(entry.row.pid))) {
-			await this.recoverLedger({ ...entry.row, sessionId: entry.id });
-			await this.children.remove(entry.row);
-			const snapshot = this.snapshots.get(entry.id);
-			// A task nobody typed into has nothing to come back to, so it closes like any other.
-			const parks =
-				entry.parking &&
-				!!snapshot &&
-				(snapshot.turns.length + snapshot.timeline.length > 0 || !!snapshot.contextWork?.latest);
-			if (parks) {
-				this.parked.push(entry.id);
-				const level = await entry.client.autonomy(entry.id).catch(() => null);
-				if (level?.source === "session") this.parkedAutonomy.set(entry.id, level.level);
-			}
-			this.state(entry.id, parks ? "parked" : "closed");
-			// An empty task whose child ended on its own still closes as it always has, so its window can say so.
-			if (entry.parking && !parks && !entry.crashed) this.snapshots.delete(entry.id);
-		} else this.state(entry.id, "unknown");
-		this.entries.delete(entry.id);
-		this.prune();
-	}
-	/**
-	 * Bound what stays in memory. The oldest parked tasks are closed and forgotten here, which leaves each
-	 * one as its saved row in the task list, and old closed ones are forgotten.
-	 */
-	private prune() {
-		this.parked = this.parked.filter((id) => this.snapshots.get(id)?.state === "parked");
-		for (const id of this.parked.splice(0, Math.max(0, this.parked.length - PARKED_KEPT))) {
-			this.state(id, "closed");
-			this.snapshots.delete(id);
-			this.parkedAutonomy.delete(id);
-		}
-		const closed = [...this.snapshots.values()].filter(
-			(snapshot) => snapshot.state === "closed" && !this.entries.has(snapshot.id),
-		);
-		for (const snapshot of closed.slice(0, -16)) this.snapshots.delete(snapshot.id);
 	}
 	async shutdown() {
 		this.stopping = true;
@@ -1699,7 +1622,7 @@ export class Supervisor {
 		clearInterval(this.monitor);
 		await Promise.allSettled(this.opening);
 		await Promise.allSettled(this.controls);
-		await Promise.allSettled([...this.entries.values()].map((entry) => this.retire(entry)));
+		await Promise.allSettled([...this.entries.values()].map((entry) => retire(this, entry)));
 		await Promise.all(this.reapers);
 	}
 	/** The workspace snapshots the engine took for this task, newest first: the terminal's /rewind list. */
