@@ -68,7 +68,7 @@ function input(root: string, patch: Partial<WorkerRunInput> = {}): WorkerRunInpu
 		systemPrompt: "Stay within the task.",
 		agentId: "builder",
 		task: "Reply PONG.",
-		target: { id: "pi", runtime: piCliRuntime.id },
+		connection: { id: "pi", runtime: piCliRuntime.id },
 		runtime: piCliRuntime,
 		wireModelId: "llamacpp/qwen",
 		allowedTools: [],

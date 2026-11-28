@@ -174,7 +174,7 @@ interface WorkerSpecFields {
 	dynamicHash?: string;
 	agentId: string;
 	task: string;
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	runtime: SerializedWorkerRuntimeDescriptor;
 	/** Runtime id kept as a direct lookup key for older dispatch tests and receipts. */
 	runtimeId: string;
@@ -431,8 +431,8 @@ function validateModelRoute(spec: Record<string, unknown>): void {
 		throw new Error("WorkerSpec.modelRoute.route must be an http://127.0.0.1 address");
 	for (const key of ["apiKey", "authProfile", "credentialExpiresAt"] as const)
 		if (spec[key] !== undefined) throw new Error(`WorkerSpec.modelRoute excludes WorkerSpec.${key}`);
-	const auth = (spec.target as { auth?: { headers?: unknown } } | undefined)?.auth;
-	if (auth?.headers !== undefined) throw new Error("WorkerSpec.modelRoute excludes WorkerSpec.target.auth.headers");
+	const auth = (spec.connection as { auth?: { headers?: unknown } } | undefined)?.auth;
+	if (auth?.headers !== undefined) throw new Error("WorkerSpec.modelRoute excludes WorkerSpec.connection.auth.headers");
 }
 
 function readRecord(value: unknown, source: string): Record<string, unknown> {
@@ -521,91 +521,92 @@ function validateProtectedModels(value: unknown): void {
 }
 
 /**
- * The configured target names a runtime by whatever id the operator wrote, which
+ * The configured connection names a runtime by whatever id the operator wrote, which
  * may be an alias a runtime plugin declares for its canonical id. Comparing the
- * two spellings literally would reject every dispatch to such a target. An alias
+ * two spellings literally would reject every dispatch to such a connection. An alias
  * is the same runtime, so it passes.
  */
 function validateWireConnection(value: unknown, runtimeId: string, runtimeAliases: ReadonlyArray<string>): void {
-	const target = readRecord(value, "WorkerSpec.target");
-	const targetId = readString(target.id, "WorkerSpec.target.id");
-	const targetRuntime = readString(target.runtime, "WorkerSpec.target.runtime");
-	if (targetRuntime !== runtimeId && !runtimeAliases.includes(targetRuntime)) {
+	const connection = readRecord(value, "WorkerSpec.connection");
+	const connectionId = readString(connection.id, "WorkerSpec.connection.id");
+	const connectionRuntime = readString(connection.runtime, "WorkerSpec.connection.runtime");
+	if (connectionRuntime !== runtimeId && !runtimeAliases.includes(connectionRuntime)) {
 		throw new Error(
-			`WorkerSpec target runtime mismatch: target.runtime=${targetRuntime} runtimeId=${runtimeId}. Set the connection's runtime to '${runtimeId}' in settings.yaml.`,
+			`WorkerSpec connection runtime mismatch: connection.runtime=${connectionRuntime} runtimeId=${runtimeId}. Set the connection's runtime to '${runtimeId}' in settings.yaml.`,
 		);
 	}
-	if (targetId.length === 0) throw new Error("WorkerSpec.target.id must be a non-empty string");
-	readOptionalString(target, "url", "WorkerSpec.target");
-	readOptionalString(target, "defaultModel", "WorkerSpec.target");
-	readOptionalStringArray(target, "wireModels", "WorkerSpec.target");
-	readOptionalBoolean(target, "modelRouter", "WorkerSpec.target");
-	readOptionalBoolean(target, "trustedUnmediated", "WorkerSpec.target");
-	readOptionalEnum(target, "lifecycle", "WorkerSpec.target", CONNECTION_LIFECYCLES);
-	if (target.auth !== undefined) validateWireConnectionAuth(target.auth);
-	if (target.pricing !== undefined) validateWireConnectionPricing(target.pricing);
-	if (target.cache !== undefined) {
-		const cache = readRecord(target.cache, "WorkerSpec.target.cache");
-		readOptionalEnum(cache, "retention", "WorkerSpec.target.cache", ["none", "short", "long"] as const);
+	if (connectionId.length === 0) throw new Error("WorkerSpec.connection.id must be a non-empty string");
+	readOptionalString(connection, "url", "WorkerSpec.connection");
+	readOptionalString(connection, "defaultModel", "WorkerSpec.connection");
+	readOptionalStringArray(connection, "wireModels", "WorkerSpec.connection");
+	readOptionalBoolean(connection, "modelRouter", "WorkerSpec.connection");
+	readOptionalBoolean(connection, "trustedUnmediated", "WorkerSpec.connection");
+	readOptionalEnum(connection, "lifecycle", "WorkerSpec.connection", CONNECTION_LIFECYCLES);
+	if (connection.auth !== undefined) validateWireConnectionAuth(connection.auth);
+	if (connection.pricing !== undefined) validateWireConnectionPricing(connection.pricing);
+	if (connection.cache !== undefined) {
+		const cache = readRecord(connection.cache, "WorkerSpec.connection.cache");
+		readOptionalEnum(cache, "retention", "WorkerSpec.connection.cache", ["none", "short", "long"] as const);
 		if (cache.deployment !== undefined) {
-			const binding = readRecord(cache.deployment, "WorkerSpec.target.cache.deployment");
-			readString(binding.backend, "WorkerSpec.target.cache.deployment.backend");
-			readOptionalEnum(binding, "backend", "WorkerSpec.target.cache.deployment", [
+			const binding = readRecord(cache.deployment, "WorkerSpec.connection.cache.deployment");
+			readString(binding.backend, "WorkerSpec.connection.cache.deployment.backend");
+			readOptionalEnum(binding, "backend", "WorkerSpec.connection.cache.deployment", [
 				"llamacpp",
 				"vllm",
 				"lmstudio",
 			] as const);
 			for (const key of ["controlUrl", "model", "build"]) {
 				if (key === "build" && binding.backend === "lmstudio" && binding[key] === undefined) continue;
-				readString(binding[key], `WorkerSpec.target.cache.deployment.${key}`);
+				readString(binding[key], `WorkerSpec.connection.cache.deployment.${key}`);
 			}
-			readOptionalString(binding, "routerDeploymentId", "WorkerSpec.target.cache.deployment");
-			const url = new URL(readString(binding.controlUrl, "WorkerSpec.target.cache.deployment.controlUrl"));
+			readOptionalString(binding, "routerDeploymentId", "WorkerSpec.connection.cache.deployment");
+			const url = new URL(readString(binding.controlUrl, "WorkerSpec.connection.cache.deployment.controlUrl"));
 			if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
 				throw new Error(
-					"WorkerSpec.target.cache.deployment.controlUrl must be HTTP(S) without credentials, query, or fragment",
+					"WorkerSpec.connection.cache.deployment.controlUrl must be HTTP(S) without credentials, query, or fragment",
 				);
 		}
 		if (cache.warm !== undefined) {
-			const warm = readRecord(cache.warm, "WorkerSpec.target.cache.warm");
-			readOptionalBoolean(warm, "startup", "WorkerSpec.target.cache.warm");
+			const warm = readRecord(cache.warm, "WorkerSpec.connection.cache.warm");
+			readOptionalBoolean(warm, "startup", "WorkerSpec.connection.cache.warm");
 			for (const key of ["maxInputTokens", "maxDurationMs", "cooldownMs"]) {
 				if (
 					warm[key] !== undefined &&
 					(typeof warm[key] !== "number" || !Number.isSafeInteger(warm[key]) || (warm[key] as number) < 1)
 				)
-					throw new Error(`WorkerSpec.target.cache.warm.${key} must be a positive safe integer`);
+					throw new Error(`WorkerSpec.connection.cache.warm.${key} must be a positive safe integer`);
 			}
 		}
 	}
-	if (target.capabilities !== undefined) validateCapabilityPatch(target.capabilities, "WorkerSpec.target.capabilities");
+	if (connection.capabilities !== undefined)
+		validateCapabilityPatch(connection.capabilities, "WorkerSpec.connection.capabilities");
 }
 
 function validateWireConnectionAuth(value: unknown): void {
-	const auth = readRecord(value, "WorkerSpec.target.auth");
-	readOptionalString(auth, "apiKeyEnvVar", "WorkerSpec.target.auth");
-	readOptionalString(auth, "apiKeyRef", "WorkerSpec.target.auth");
-	readOptionalString(auth, "oauthProfile", "WorkerSpec.target.auth");
+	const auth = readRecord(value, "WorkerSpec.connection.auth");
+	readOptionalString(auth, "apiKeyEnvVar", "WorkerSpec.connection.auth");
+	readOptionalString(auth, "apiKeyRef", "WorkerSpec.connection.auth");
+	readOptionalString(auth, "oauthProfile", "WorkerSpec.connection.auth");
 	if (auth.headers === undefined) return;
-	const headers = readRecord(auth.headers, "WorkerSpec.target.auth.headers");
+	const headers = readRecord(auth.headers, "WorkerSpec.connection.auth.headers");
 	for (const [key, value] of Object.entries(headers)) {
-		readString(value, `WorkerSpec.target.auth.headers.${key}`);
+		readString(value, `WorkerSpec.connection.auth.headers.${key}`);
 	}
 }
 
 function validateWireConnectionPricing(value: unknown): void {
 	if (value === "free") return;
-	const pricing = readRecord(value, "WorkerSpec.target.pricing");
+	const pricing = readRecord(value, "WorkerSpec.connection.pricing");
 	const input = pricing.input;
 	const output = pricing.output;
 	if (typeof input !== "number" || !Number.isFinite(input) || input < 0) {
-		throw new Error("WorkerSpec.target.pricing.input must be a non-negative finite number");
+		throw new Error("WorkerSpec.connection.pricing.input must be a non-negative finite number");
 	}
 	if (typeof output !== "number" || !Number.isFinite(output) || output < 0) {
-		throw new Error("WorkerSpec.target.pricing.output must be a non-negative finite number");
+		throw new Error("WorkerSpec.connection.pricing.output must be a non-negative finite number");
 	}
-	readOptionalNumber(pricing, "cacheRead", "WorkerSpec.target.pricing");
-	readOptionalNumber(pricing, "cacheWrite", "WorkerSpec.target.pricing");
+	readOptionalNumber(pricing, "cacheRead", "WorkerSpec.connection.pricing");
+	readOptionalNumber(pricing, "cacheWrite", "WorkerSpec.connection.pricing");
 }
 
 function validateCapabilityPatch(value: unknown, source: string): void {
@@ -1414,7 +1415,7 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	readOptionalString(spec, "dynamicHash", "WorkerSpec");
 	readString(spec.agentId, "WorkerSpec.agentId");
 	readString(spec.task, "WorkerSpec.task");
-	validateWireConnection(spec.target, runtimeId, runtimeAliases);
+	validateWireConnection(spec.connection, runtimeId, runtimeAliases);
 	readString(spec.wireModelId, "WorkerSpec.wireModelId");
 	readOptionalString(spec, "sessionId", "WorkerSpec");
 	if (spec.telemetryContext !== undefined && !isWorkerTelemetryContext(spec.telemetryContext))

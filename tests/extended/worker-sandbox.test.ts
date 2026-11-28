@@ -2212,7 +2212,7 @@ describe("dispatch under process isolation", () => {
 			equal(parsed.modelRoute.route, "http://127.0.0.1:3129");
 			equal(parsed.apiKey, undefined);
 			equal(parsed.authProfile, undefined);
-			equal(parsed.target.auth?.headers, undefined);
+			equal(parsed.connection.auth?.headers, undefined);
 			const serialized = JSON.stringify(launched);
 			ok(!serialized.includes(REAL_KEY) && !serialized.includes("org-secret"), "no credential crosses to the worker");
 			// The launch runs under bwrap with the run's child policy; the route is served on the listener it hands over.

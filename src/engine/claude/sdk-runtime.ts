@@ -153,7 +153,7 @@ function thinkingResolutionForInput(input: WorkerRunInput): ClaudeThinkingResolu
 		};
 	}
 	const requested = input.thinkingLevel ?? "off";
-	const model = getCatalogModelForRuntime(input.target.runtime, input.wireModelId);
+	const model = getCatalogModelForRuntime(input.connection.runtime, input.wireModelId);
 	if (model === undefined) return { level: requested, mechanism: undefined, request: undefined };
 	const resolved = resolveModelRuntimeCapabilitiesForModel(model, requested);
 	return { level: resolved.thinking.effectiveLevel, mechanism: resolved.thinking.mechanism, request: resolved.request };
@@ -897,7 +897,7 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 			}
 			const credential = input.authProfile
 				? await resolveClaudeLaunchCredential(
-						input.target.auth ?? { oauthProfile: input.authProfile },
+						input.connection.auth ?? { oauthProfile: input.authProfile },
 						{},
 						{ signal: abortController.signal },
 					)

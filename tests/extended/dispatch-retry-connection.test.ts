@@ -149,9 +149,9 @@ async function retryFleet(
 		heartbeatIntervalMs: 3_600_000,
 		...(options.adaptive === true ? { routeObserver: readyRouteObserver() } : {}),
 		spawnWorker: (spec) => {
-			spawned.push(spec.target.id);
+			spawned.push(spec.connection.id);
 			options.onSpawn?.(spec);
-			const result: SpawnedWorkerResult = failing.has(spec.target.id)
+			const result: SpawnedWorkerResult = failing.has(spec.connection.id)
 				? { exitCode: 1, signal: null, stderrTail: options.failure ?? HTTP_503 }
 				: { exitCode: 0, signal: null };
 			const worker: SpawnedWorker = {
