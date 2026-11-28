@@ -19,7 +19,6 @@ import { compileEngineInformationFlow } from "./policy/flow.js";
 import { createEngineNet } from "./policy/net.js";
 import { createEnginePathPolicies } from "./policy/paths.js";
 import { createEngineResort } from "./policy/resort.js";
-import type { PolicyEngineScope } from "./policy/scope.js";
 import { createEngineScoped } from "./policy/scoped.js";
 import { createEngineTaskGate } from "./policy/task-gate.js";
 import { flowSourceCallFor } from "./policy-bash-paths.js";
@@ -324,7 +323,16 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 	// construction. Building the array inside evaluate() re-allocated it on
 	// every admission for no behavioral gain.
 	const sourcedRules: SourcedRule[] = baseRules.rules.map((rule) => ({ rule, source: "damage-control:base" }));
-	const scope: PolicyEngineScope = {
+	const paths = createEnginePathPolicies(projectPolicy, projectPolicyRoot);
+	const informationFlow = compileEngineInformationFlow(cwd, projectPolicy, projectPolicyRoot);
+	const { floorBlock } = createEngineFloor(cwd, ownedTrees, sourcedRules);
+	const { authorityBlock, operatorRuleBlock } = createEngineAuthority(skillRoots, projectPolicy, paths);
+	const { resortDamageControl, workerContainedUnrecognized, settleDefault } = createEngineResort(
+		cwd,
+		workerSandboxContained,
+		sourcedRules,
+	);
+	const { evaluateCall } = createEngineNet({
 		cwd,
 		writeRootCwd,
 		writeRoots,
@@ -332,31 +340,25 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		workerSandboxContained,
 		gitControls,
 		startupPathHit,
-		skillRoots,
-		ownedTrees,
 		settingsHomes,
 		readExemptRoots,
 		projectPolicy,
-		projectPolicyRoot,
 		sourcedRules,
-	};
-	const paths = createEnginePathPolicies(scope);
-	const informationFlow = compileEngineInformationFlow(scope);
-	const { floorBlock } = createEngineFloor(scope);
-	const { authorityBlock, operatorRuleBlock } = createEngineAuthority(scope, paths);
-	const { resortDamageControl, workerContainedUnrecognized, settleDefault } = createEngineResort(scope);
-	const { evaluateCall } = createEngineNet(scope, paths, {
+		paths,
 		authorityBlock,
 		resortDamageControl,
 		workerContainedUnrecognized,
 		settleDefault,
 	});
-	const { evaluateScoped, evaluateOperatorDefault } = createEngineScoped(scope, {
+	const { evaluateScoped, evaluateOperatorDefault } = createEngineScoped({
+		cwd,
+		startupPathHit,
+		settingsHomes,
 		floorBlock,
 		operatorRuleBlock,
 		evaluateCall,
 	});
-	const { taskGateUnderJudgment, evaluateTaskGate } = createEngineTaskGate(scope, {
+	const { taskGateUnderJudgment, evaluateTaskGate } = createEngineTaskGate(cwd, {
 		evaluateScoped,
 		evaluateOperatorDefault,
 	});
