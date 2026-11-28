@@ -25,7 +25,7 @@ import type { Agent } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { engineMainStreamSimple } from "./api-registry.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
-import { type CacheKeepaliveRequest, cacheLifetimeSeconds } from "./cache-keepalive.js";
+import { type CacheKeepaliveRequest, cacheLifetimeMs } from "./cache-keepalive.js";
 import { normalizeContext } from "./context.js";
 
 /** Anthropic's documented price multipliers on base input, used when the catalog row carries no cache prices. */
@@ -125,9 +125,9 @@ export function inPrefixRequestRefusal(
 	if (!PREFIX_APIS.has(model.api)) return "unsupported-api";
 	if (!last || last.request.model.id !== model.id || last.request.model.provider !== model.provider) return "no-request";
 	if (last.promptTokens === null || last.promptTokens <= 0) return "prompt-unknown";
-	const lifetime = cacheLifetimeSeconds(last.request.model, last.request.options);
+	const lifetime = cacheLifetimeMs(last.request.model, last.request.options);
 	if (lifetime !== undefined) {
-		if (now - last.sentAt > lifetime * 1000 - EXPIRY_MARGIN_MS) return "expired";
+		if (now - last.sentAt > lifetime - EXPIRY_MARGIN_MS) return "expired";
 	} else {
 		// Without a declared lifetime only a route known to bill nothing is read as a slot cache; any other route
 		// (priced, or an unpriced gateway in front of an unknown backend) may have dropped the entry and bill the miss.
@@ -156,7 +156,7 @@ export async function prepareInPrefixSummary(
 	const refusal = inPrefixRequestRefusal(model, last, route, now);
 	if (refusal !== null || !last || last.promptTokens === null) return refusal ?? "no-request";
 	const pricing: PrefixPricing =
-		cacheLifetimeSeconds(last.request.model, last.request.options) !== undefined
+		cacheLifetimeMs(last.request.model, last.request.options) !== undefined
 			? hostedPricing(last.request.model)
 			: { read: 0, write: 1, slack: Math.min(last.promptTokens, SLOT_RESTORE_SLACK_TOKENS) };
 
