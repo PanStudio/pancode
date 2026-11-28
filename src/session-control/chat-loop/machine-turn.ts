@@ -4,13 +4,13 @@ import { realpathSync } from "node:fs";
 import { enterAutonomousCommitScope } from "../../core/git-commit-attribution.js";
 import { JobClockExpired } from "../../core/job-types.js";
 import type { ChatLoop } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import type {
 	MachineTurnProjectionAdmission,
 	MachineTurnProjectionHost,
 	MachineTurnResult,
 } from "../job-turn-types.js";
 import type { AgentRuntime, ChatLoopMachineTurnState } from "../turn-state.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /**
  * The machine turn: a scheduled job's turn admitted through the ordinary submit when the conversation is idle,

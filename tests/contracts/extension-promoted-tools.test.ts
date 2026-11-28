@@ -26,7 +26,7 @@ import type { AgentTool, EngineModel } from "../../src/engine/types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createExtensionReloadCoordinator } from "../../src/entry/extension-reload.js";
 import { buildExtensionRuntimeHooks } from "../../src/entry/extension-runtime-hooks.js";
-import { toolSignatureFromState } from "../../src/session-control/chat-loop-messages.js";
+import { toolSignatureFromState } from "../../src/session-control/chat-loop/messages.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
 import { buildExtensionRuntimeToolSpecs } from "../../src/tools/extension-runtime-tools.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";

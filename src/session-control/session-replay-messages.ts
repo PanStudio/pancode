@@ -43,7 +43,7 @@ import {
 	COMPACTION_SUMMARY_SUFFIX,
 } from "../engine/messages.js";
 import type { AgentMessage } from "../engine/types.js";
-import { type AgentStateView, isSelfExplainingAbort } from "./chat-loop-messages.js";
+import { type AgentStateView, isSelfExplainingAbort } from "./chat-loop/messages.js";
 import { readPostureGeneration, readPostureUpdate } from "./posture-policy.js";
 import type { WorkerRunResultReader } from "./worker-stream.js";
 

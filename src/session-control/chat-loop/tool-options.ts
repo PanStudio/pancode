@@ -17,9 +17,9 @@ import { activePath } from "../../domains/session/tree/active-path.js";
 import { createHeadlessObservationPool } from "../../tools/observation.js";
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import type { CreateChatLoopDeps } from "../chat-loop.js";
-import { normalizeRetrySettings } from "../chat-loop-policy.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import type { ChatLoopToolOptionsState, TurnStop } from "../turn-state.js";
+import { normalizeRetrySettings } from "./policy.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /**
  * Whether a turn the per-turn tool budget ends now is continued without the operator, as `yoloContinuationDue`

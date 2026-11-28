@@ -53,8 +53,8 @@ import type { FactMetric } from "../../core/telemetry/dto.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { AgentMessage } from "../../engine/types.js";
+import { sumRunUsage } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
-import { sumRunUsage } from "../../session-control/chat-loop-messages.js";
 import {
 	chainStepToolCallId,
 	displayToolCall,

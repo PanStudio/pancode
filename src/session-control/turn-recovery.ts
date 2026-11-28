@@ -36,7 +36,7 @@ import {
 	type Usage,
 	zeroUsage,
 } from "../engine/types.js";
-import type { TerminalAssistantFailure } from "./chat-loop-messages.js";
+import type { TerminalAssistantFailure } from "./chat-loop/messages.js";
 import {
 	CONTEXT_OVERFLOW_STOP_NOTICE_KEY,
 	detectOverflowFromState,
@@ -44,7 +44,7 @@ import {
 	isEmptyAbortedAssistantMessage,
 	pruneFailedAssistantFromContext,
 	terminalFailureFromAssistantMessage,
-} from "./chat-loop-messages.js";
+} from "./chat-loop/messages.js";
 import { boundRefusedPrompt, isBoundedReplayCopy, userMessageText } from "./session-replay-messages.js";
 import type { TurnContext } from "./turn-context.js";
 import type { TurnPersistence } from "./turn-persistence.js";

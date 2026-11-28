@@ -34,7 +34,7 @@ import {
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { compactEngineCodex, engineInitialSystemPrompt } from "../../engine/agent.js";
 import { prepareInPrefixSummary } from "../../engine/in-prefix-summary.js";
-import { HOST_STATUS_NOTICE_KEY } from "../chat-loop-messages.js";
+import { HOST_STATUS_NOTICE_KEY } from "../chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY, renderCompactionSummaryLine } from "../compaction-lines.js";
 import { createContextFold, type FoldDecision, foldCheckpointFor, ledgerHoldsCheckpoint } from "../context-fold.js";
 import type { ContinuityReductionHooks } from "../continuity-controller.js";
