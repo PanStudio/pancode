@@ -61,9 +61,12 @@ const SETUP_JS = [
  * The shell that runs the setup, then closes the channel descriptor and drops
  * Node's channel variables before it execs the command, so the command holds
  * no control channel. A failed setup exits without running the command.
+ * The setup's own node also drops the launch's `NODE_USE_ENV_PROXY`, which
+ * the command keeps: the setup makes no request, and the flag alone doubles
+ * node's start (it builds the proxy agent at boot).
  */
 const SETUP_SH = [
-	`NODE_OPTIONS= "$1" -e "$2" "$3" || exit ${EGRESS_SETUP_FAILED_EXIT}`,
+	`NODE_OPTIONS= NODE_USE_ENV_PROXY= "$1" -e "$2" "$3" || exit ${EGRESS_SETUP_FAILED_EXIT}`,
 	"exec 3>&-",
 	"unset NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE",
 	"shift 3",

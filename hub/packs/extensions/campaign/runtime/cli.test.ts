@@ -90,8 +90,8 @@ function result(input: CampaignInput, statuses: Array<CampaignResult["entries"][
 				index === 0
 					? {
 							checks: [
-								{ id: "hidden", execution: "succeeded", validation: "passed", exitCode: 0, durationMs: 9 },
-								{ id: "edge", execution: "succeeded", validation: "failed", exitCode: 1, durationMs: 9 },
+								{ id: "hidden", execution: "succeeded", validation: "passed", exitCode: 0, durationMs: 9, passed: true },
+								{ id: "edge", execution: "succeeded", validation: "failed", exitCode: 1, durationMs: 9, passed: false },
 							],
 							passed: 1,
 							total: 2,
