@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +36,7 @@ test("browser opener accepts only the loopback app and treats URL as one literal
 	});
 	assert.equal(browserCommand("http://127.0.0.1:4321/", "win32", {}).file, "C:\\Windows\\System32\\rundll32.exe");
 	assert.throws(() => browserCommand("http://127.0.0.1:4321/", "win32", { SystemRoot: "relative\\dir" }), /SystemRoot/);
-	assert.throws(() => browserCommand("http://127.0.0.1:4321/", "freebsd"), /printed URL/);
+	assert.throws(() => browserCommand("http://127.0.0.1:4321/", "freebsd", {}), /printed URL/);
 	const dir = await mkdtemp(join(tmpdir(), "pancode-web-browser-command-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const opener = join(dir, "xdg-open"),
@@ -46,6 +47,31 @@ test("browser opener accepts only the loopback app and treats URL as one literal
 	await openBrowser(url, { PATH: dir, OPENER_LOG: log });
 	assert.equal(await readFile(log, "utf8"), `1\n${url}\n`);
 	await assert.rejects(openBrowser(url, { PATH: "" }));
+});
+
+test("a set BROWSER replaces the desktop opener and is released rather than reaped, so BROWSER=true opens nothing", async (t) => {
+	const url = "http://127.0.0.1:4321/#token=abc";
+	assert.deepEqual(browserCommand(url, "linux", { BROWSER: "true" }), { file: "true", argv: [url], detached: true });
+	assert.deepEqual(browserCommand(url, "win32", { BROWSER: "browser --app=%s" }), {
+		file: "browser",
+		argv: [`--app=${url}`],
+		detached: true,
+	});
+	assert.throws(() => browserCommand("https://example.com", "linux", { BROWSER: "true" }));
+	const dir = await mkdtemp(join(tmpdir(), "pancode-web-browser-env-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	// Both stand-in channels are FIFOs: the BROWSER stand-in hands over its argv, then blocks until the test
+	// releases it. Had openBrowser awaited the child, it could never resolve, as the release comes only after it.
+	const argv = join(dir, "argv"),
+		release = join(dir, "release");
+	execFileSync("mkfifo", [argv, release]);
+	await writeFile(join(dir, "fake-browser"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$OPENER_LOG"\nread -r _ < "$RELEASE"\n');
+	await writeFile(join(dir, "xdg-open"), '#!/bin/sh\necho xdg > "$OPENER_LOG"\n');
+	await chmod(join(dir, "fake-browser"), 0o700);
+	await chmod(join(dir, "xdg-open"), 0o700);
+	await openBrowser(url, { PATH: dir, OPENER_LOG: argv, RELEASE: release, BROWSER: "fake-browser" });
+	assert.equal(await readFile(argv, "utf8"), `${url}\n`);
+	await writeFile(release, "go\n");
 });
 
 test("Windows and WSL open an app window: the installed PWA first, then Chrome or Edge, else the OS opener", () => {
@@ -228,6 +254,7 @@ test("--open uses the actual bound URL with its own launch ticket; a removed --t
 	const s = await serverProcess(t, ["--open", "--path", "/docs/architecture/safety-model.md", "--idle-exit", "1500"], {
 		PATH: join(dir, "bin"),
 		OPENER_LOG: log,
+		BROWSER: "",
 		SSH_CONNECTION: "",
 		SSH_TTY: "",
 		SSH_CLIENT: "",
@@ -246,6 +273,7 @@ test("--open uses the actual bound URL with its own launch ticket; a removed --t
 	const ssh = await serverProcess(t, ["--open", "--idle-exit", "1500"], {
 		PATH: join(dir, "bin"),
 		OPENER_LOG: sshLog,
+		BROWSER: "",
 		SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22",
 		SSH_TTY: "",
 		SSH_CLIENT: "",

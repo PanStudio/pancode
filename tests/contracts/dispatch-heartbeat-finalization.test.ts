@@ -19,7 +19,7 @@ import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import type { SpawnedWorker, SpawnedWorkerResult, WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { readSettledRun, readVerifiedRun, telemetryRunDirectory } from "../../src/domains/telemetry/index.js";
-import { verifyRunRecordReport } from "../../src/session-control/view-artifacts.js";
+import { verifyRunRecordReport } from "../../src/session-control/view-artifacts/run-verification.js";
 import {
 	isolateDispatchState,
 	makeDispatchBundle,

@@ -30,6 +30,7 @@ import {
 	wmctrlAppWindow,
 } from "./launcher/window-focus.js";
 import {
+	browserEnvOpener,
 	createStdioTransport,
 	makeDirectory,
 	processAlive,
@@ -194,6 +195,9 @@ export function browserCommand(
 		parsed.password
 	)
 		throw new Error("The browser can only open PanCode's loopback HTTP URL.");
+	// The operator's BROWSER wins over the desktop opener, as in the CLI and TUI; it may be the browser itself.
+	const chosen = browserEnvOpener(url, env);
+	if (chosen) return { file: chosen[0], argv: chosen[1], detached: true };
 	if (platform === "linux") return { file: "xdg-open", argv: [url] };
 	if (platform === "darwin") return { file: "open", argv: [url] };
 	if (platform === "win32") {
@@ -380,6 +384,7 @@ export async function focusAppWindow(
 /**
  * Opens the PanCode desktop app. On native Windows and WSL that is the installed PanCode PWA or a standalone
  * Chrome or Edge app window; everywhere else, and when no such browser is installed, it uses the OS opener.
+ * A set BROWSER replaces both, so BROWSER=true opens nothing.
  *
  * Each launch delivers a fresh local link, so a window left on a retired port or token can reconnect.
  */
@@ -389,6 +394,10 @@ export async function openApp(
 	directory = join(resolvePancodeDirs().state, "gui/background"),
 	reuse = false,
 ): Promise<"focused" | "opened"> {
+	if (browserEnvOpener(url, env)) {
+		await openBrowser(url, env);
+		return "opened";
+	}
 	if (isWsl(env)) {
 		const { openManagedWindowsApp } = await import("./launcher/windows.js");
 		const managed = await openManagedWindowsApp(url, directory, reuse);
@@ -416,9 +425,18 @@ export async function openApp(
 	return "opened";
 }
 
-/** The OS opener owns the browser. Reap only our short-lived opener, never the user's browser. */
+/** The OS opener owns the browser. Reap only our short-lived opener, never the user's browser; BROWSER may be that browser, so it is released. */
 export async function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env) {
 	const command = browserCommand(url, process.platform, env);
+	if ("detached" in command) {
+		const child = spawn(command.file, command.argv, { env, shell: false, stdio: "ignore", detached: true });
+		await new Promise<void>((resolve, reject) => {
+			child.once("error", reject);
+			child.once("spawn", resolve);
+		});
+		child.unref();
+		return;
+	}
 	const child = spawn(command.file, command.argv, { env, shell: false, stdio: "ignore" });
 	await new Promise<void>((resolve, reject) => {
 		const timer = setTimeout(() => {

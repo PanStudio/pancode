@@ -11,7 +11,7 @@ import { probeGitChangesAsync } from "../domains/session/workspace/git-probe.js"
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
 import { createCollectivesViewService, resolveSessionCollectivesScope } from "../session-control/collectives-view.js";
 import type { UsageTab } from "../session-control/slash-command-types.js";
-import { createDefaultArtifactProviders } from "../session-control/view-artifacts.js";
+import { createDefaultArtifactProviders } from "../session-control/view-artifacts/default-providers.js";
 import { COLLECTIVES_POLL_MS, openCollectivesOverlay } from "./collectives-overlay.js";
 import { openContextOverlay } from "./context-overlay.js";
 import { dispatchBoardEscapeEntry, dispatchBoardHintEntries } from "./dispatch-board.js";
