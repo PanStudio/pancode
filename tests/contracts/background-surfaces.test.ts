@@ -22,8 +22,8 @@ import { openUsageOverlay } from "../../src/interactive/usage-overlay.js";
 import { footerState } from "../harness/footer-fixture.js";
 import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 
-const plain = (lines: string[]) => lines.map(stripTerminalSequences).join("\n");
-const fits = (lines: string[], width: number) => {
+const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+const fits = (lines: readonly string[], width: number) => {
 	for (const line of lines) ok(visibleWidth(line) <= width, `${width}: ${stripTerminalSequences(line)}`);
 };
 

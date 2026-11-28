@@ -664,7 +664,7 @@ class HubReviewBody implements Component, RowBudgetedBody {
 	/** The tier the rows were laid out under; a change rebuilds them, since the tier bounds the component lists. */
 	private tier = tierRevision();
 	/** The last window, kept while nothing moved, so the dock's own cache sees the same lines again. */
-	private memo: { all: string[]; width: number; start: number; height: number; lines: string[] } | null = null;
+	private memo: { all: readonly string[]; width: number; start: number; height: number; lines: string[] } | null = null;
 
 	constructor(private readonly review: (width: number, detail: boolean) => string[]) {}
 

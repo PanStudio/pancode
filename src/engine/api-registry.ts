@@ -31,7 +31,6 @@ import { telemetryCallInContext } from "../core/telemetry/producer.js";
 import { withAnthropicDiagnostics } from "./apis/anthropic-diagnostics.js";
 import { observeAnthropicResponse } from "./apis/anthropic-response.js";
 import { withMainCacheRouting } from "./apis/cache-family.js";
-import { withCodexConfiguration } from "./apis/codex-configuration.js";
 import { withCodexPromptItems } from "./apis/codex-prompt-items.js";
 import { withCodexTurnState } from "./apis/codex-turn-state.js";
 import { observeResponsesCacheDiagnostics } from "./apis/openai-cache-diagnostics.js";
@@ -202,11 +201,7 @@ export function engineStream(
 						withAnthropicDiagnostics(
 							model,
 							context,
-							withCodexConfiguration(
-								model,
-								withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
-								context,
-							),
+							withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
 						),
 						context,
 					),
@@ -279,11 +274,7 @@ function scopedEngineStreamSimple(
 						withAnthropicDiagnostics(
 							model,
 							context,
-							withCodexConfiguration(
-								model,
-								withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
-								context,
-							),
+							withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
 						),
 						context,
 					),

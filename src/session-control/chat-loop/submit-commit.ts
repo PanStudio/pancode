@@ -11,6 +11,7 @@ import {
 } from "../../domains/providers/index.js";
 import type { ContextSnapshot } from "../../domains/session/context-accounting.js";
 import { replaceEngineMessages } from "../../engine/agent.js";
+import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
 import type { AnthropicMessagesCompat } from "../../engine/types.js";
 import type { TurnControlRecord } from "../../lib/turn-control/index.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
@@ -160,8 +161,7 @@ export async function commitSubmittedTurn(
 	if (
 		previousThinkingLevel !== undefined &&
 		previousThinkingLevel !== agentRuntime.runtimeResolution.effectiveThinkingLevel &&
-		!context.thinkingUsesConfigurationUpdate() &&
-		cacheCompat?.supportsMidConvoEffort !== true
+		!effortChangeKeepsCache(cacheModel)
 	) {
 		context.noteColdReason("thinking_change");
 	}

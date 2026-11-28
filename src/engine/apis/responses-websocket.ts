@@ -61,8 +61,8 @@ const CODEX_WEBSOCKET_BETA = "responses_websockets=2026-02-06";
 const RESPONSES_WEBSOCKET_COOLDOWN_MS = 30_000;
 const MAX_COOLDOWN_MS = 5 * 60_000;
 const IDLE_CLOSE_MS = 5 * 60_000;
-/** Both backends end a connection after an hour; a socket is retired a little before that. */
-const MAX_SOCKET_AGE_MS = 55 * 60_000;
+/** Both backends end a connection after an hour; a socket is retired well before that, as Pi 1.7.0 does. */
+const MAX_SOCKET_AGE_MS = 45 * 60_000;
 const CONNECT_TIMEOUT_MS = 15_000;
 const OPEN = 1;
 const MESSAGE_TOO_BIG = 1009;

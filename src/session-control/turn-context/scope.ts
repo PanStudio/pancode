@@ -145,7 +145,6 @@ export interface TurnContextScope {
 		tokensRemoved: number,
 	) => void;
 	readonly bindProviderCompaction: (runtime: AgentRuntime) => void;
-	readonly syncCodexConfiguration: (runtime: AgentRuntime) => void;
 	compactionController: AbortController | null;
 	disposed: boolean;
 	currentContextSnapshot: ContextSnapshot | null;
@@ -208,7 +207,6 @@ export interface TurnContextScope {
 	frozenMemorySection: string | null;
 	frozenRouteSources: SessionPromptInputs["routeSources"];
 	frozenRouteIdentity: string;
-	thinkingUsesConfigurationUpdate: boolean;
 	frozenMemorySessionId: string;
 	// bt-10: the session whose recorded memory section this process already looked up, once per session.
 	memoryRestoredSessionId: string | null;

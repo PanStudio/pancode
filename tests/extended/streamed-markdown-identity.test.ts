@@ -26,7 +26,7 @@ const texts = {
 	"pending math across a blank line": "Intro.\n\n$$\n\nfoo\n\n$$\n\nAfter.\n",
 	"pending math inside a paragraph": "Para\n$$\nfoo\n# H\n$$\n\nAfter.\n",
 };
-const finished = (text: string): string[] => {
+const finished = (text: string): readonly string[] => {
 	const panel = createChatPanel({ now: () => 1_000 });
 	panel.appendUser("Q");
 	panel.applyEvent({ type: "agent_start" } as never);

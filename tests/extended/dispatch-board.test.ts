@@ -787,7 +787,7 @@ describe("dispatch quality presentation", () => {
 				delete row.council;
 				strictEqual(row.status, "completed");
 				deepStrictEqual(row.trust, trust);
-				const plain = (lines: string[]) =>
+				const plain = (lines: readonly string[]) =>
 					lines.map(stripTerminalSequences).join("\n").replace(/│/gu, " ").replace(/\s+/gu, " ");
 				const collapsed = renderToolSubline(
 					{
