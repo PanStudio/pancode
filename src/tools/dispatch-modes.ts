@@ -196,6 +196,20 @@ interface BatchOutcome {
 	board: string | null;
 }
 
+/** Ledger seam: opens the board a parallel fan-out's peers share and returns its id. */
+async function openBatchLedger(): Promise<string> {
+	const ledgerId = newGateGroupId("ledger");
+	await openAgentLedger(ledgerId);
+	return ledgerId;
+}
+
+/** Ledger seam: opens the board a writer-limited batch's readers and one-at-a-time writers share. */
+async function openWriterLimitedLedger(): Promise<string> {
+	const ledgerId = newGateGroupId("ledger");
+	await openAgentLedger(ledgerId);
+	return ledgerId;
+}
+
 export async function runBatch(
 	deps: RegisteredDispatchToolDeps,
 	requests: ReadonlyArray<DispatchRequest>,
@@ -206,8 +220,7 @@ export async function runBatch(
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
 	// no worker spawns into a dispatch whose board it cannot reach.
-	const ledgerId = newGateGroupId("ledger");
-	await openAgentLedger(ledgerId);
+	const ledgerId = await openBatchLedger();
 	const ledgered = requests.map((request) => ({ ...request, ledger: { id: ledgerId, sequence: 0 } }));
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
@@ -290,8 +303,7 @@ export async function runWriterLimitedBatch(
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
 	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");
 	const writers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass !== "read-only");
-	const ledgerId = newGateGroupId("ledger");
-	await openAgentLedger(ledgerId);
+	const ledgerId = await openWriterLimitedLedger();
 	const activeIds = new Set<string>();
 	const completed = new Map<DispatchRequest, CompletedRun>();
 	const start = async (request: DispatchRequest): Promise<CompletedRun> => {

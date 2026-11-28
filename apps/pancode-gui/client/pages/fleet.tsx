@@ -155,10 +155,23 @@ export function FleetPage({ client }: { client: Client }) {
 		queryKey: ["fleet-gates"],
 		queryFn: () => client.call(routes.fleetGates, emptyInput),
 	});
+	const journalRuns = useInfiniteQuery({
+		meta: { errorSurface: "inline" },
+		queryKey: ["fleet-telemetry-runs"],
+		initialPageParam: undefined as string | undefined,
+		queryFn: ({ pageParam }) =>
+			client.call(routes.telemetryRuns, {
+				...emptyInput,
+				query: { limit: ARTIFACT_PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) },
+			}),
+		getNextPageParam: (page) => page.nextCursor ?? undefined,
+		maxPages: ARTIFACT_MAX_PAGES,
+	});
 	const rootsLive = retainedLinksLive(roots),
 		runsLive = retainedLinksLive(runs);
 	const loadedRoots = admittedPages(roots).flatMap((page) => page.items);
 	const loadedRuns = admittedPages(runs).flatMap((page) => page.items);
+	const loadedJournals = admittedPages(journalRuns).flatMap((page) => page.runs);
 	const matchingRoots = sortInspectionRecords(
 		loadedRoots.filter((run) => matchesText(q, [run.id, run.fleet]) && matchesRunStatus(status, run.endedAt)),
 		sort,
@@ -173,6 +186,15 @@ export function FleetPage({ client }: { client: Client }) {
 		sort,
 		(run) => ({ name: run.task || run.agentId, date: run.startedAt, id: run.id }),
 	);
+	const matchingJournals = sortInspectionRecords(
+		loadedJournals.filter(
+			(run) =>
+				matchesText(q, [run.runId, run.sessionId, run.terminalReason, run.source]) &&
+				matchesRunStatus(status, run.terminalReason ? run.lastAt : null),
+		),
+		sort,
+		(run) => ({ name: run.runId, date: run.lastAt ?? run.firstAt ?? "", id: run.runId }),
+	);
 	return (
 		<section className="run-inspection">
 			<PanelHeading panel={PANELS.fleet} level={1} />
@@ -181,11 +203,12 @@ export function FleetPage({ client }: { client: Client }) {
 			<div className="actions">
 				<button
 					type="button"
-					disabled={roots.isFetching || runs.isFetching || councils.isFetching || gates.isFetching}
+					disabled={roots.isFetching || runs.isFetching || councils.isFetching || gates.isFetching || journalRuns.isFetching}
 					onClick={() => {
 						void Promise.all([
 							queryClient.resetQueries({ queryKey: ["fleet-roots"] }),
 							queryClient.resetQueries({ queryKey: ["fleet-dispatches"] }),
+							queryClient.resetQueries({ queryKey: ["fleet-telemetry-runs"] }),
 							councils.refetch(),
 							gates.refetch(),
 						]);
@@ -198,6 +221,7 @@ export function FleetPage({ client }: { client: Client }) {
 			<nav className="inspection-jumps" aria-label="Fleet history sections">
 				<a href="#fleet-roots">Fleet executions</a>
 				<a href="#fleet-workers">Dispatched workers</a>
+				<a href="#fleet-journals">Run journals</a>
 				{/* biome-ignore lint/a11y/useValidAnchor: This jump navigates to the decisions section and opens its disclosure so the destination is visible. */}
 				<a
 					href="#fleet-decisions"
@@ -254,6 +278,7 @@ export function FleetPage({ client }: { client: Client }) {
 				figures={[
 					{ label: "Fleet executions loaded", value: loadedRoots.length },
 					{ label: "Worker dispatches loaded", value: loadedRuns.length },
+					{ label: "Run journals loaded", value: loadedJournals.length },
 					{ label: "Council groups recorded", value: councils.data?.councils.length ?? "—" },
 					{ label: "Authenticated decisions", value: gates.data?.decisions.length ?? "—" },
 				]}
@@ -261,6 +286,7 @@ export function FleetPage({ client }: { client: Client }) {
 			{Object.entries({
 				"Fleet executions": roots,
 				"Worker dispatches": runs,
+				"Run journals": journalRuns,
 				"Council groups": councils,
 				"Gate decisions": gates,
 			}).map(([name, query]) =>
@@ -365,6 +391,48 @@ export function FleetPage({ client }: { client: Client }) {
 				))}
 			</div>
 			<LoadOlder pages={runs} label="Load older dispatches" loading="Loading dispatches…" />
+			<div className="inspection-section-heading">
+				<h2 id="fleet-journals">Run journals</h2>
+				<span className="inspection-result-count">
+					{matchingJournals.length} of {loadedJournals.length} loaded
+				</span>
+			</div>
+			<p className="panel-note">
+				Cold telemetry journals folded directly from disk, newest write first. Each row links to its trace.
+			</p>
+			{journalRuns.isPending && <p>Reading run journals…</p>}
+			{journalRuns.data?.pages[0]?.runs.length === 0 && <PanelEmpty>{emptyState.emptyStore("run journal")}</PanelEmpty>}
+			{loadedJournals.length > 0 && matchingJournals.length === 0 && (
+				<PanelEmpty>No loaded run journal matches these filters.</PanelEmpty>
+			)}
+			<div className="inspection-inventory">
+				{matchingJournals.map((run) => (
+					<article className="trace-panel" key={run.runId}>
+						<h3>
+							<Link to={destination(`/traces/${encodeURIComponent(run.runId)}`)}>{run.runId}</Link>
+						</h3>
+						<StatusMark
+							tone={run.terminalReason ? toneForOutcome(run.terminalReason) : "unverified"}
+							label={run.terminalReason ? run.terminalReason.replaceAll("_", " ") : "No terminal reason"}
+						/>
+						<p className="panel-note">
+							Source: {run.source}
+							{run.lastAt ? ` · ${formatTime(run.lastAt)}` : run.firstAt ? ` · ${formatTime(run.firstAt)}` : ""}
+						</p>
+						<div className="panel-note">
+							<Explained client={client} label="Run API calls" {...explainable(run.apiCalls)} /> calls ·{" "}
+							<Explained client={client} label="Run tokens" {...explainable(run.tokens)} /> tokens ·{" "}
+							<Explained client={client} label="Run cost" {...explainable(run.usd)} />
+						</div>
+						{run.sessionId ? (
+							<p className="panel-note">
+								<Link to={`/sessions/${encodeURIComponent(run.sessionId)}`}>Open session</Link>
+							</p>
+						) : null}
+					</article>
+				))}
+			</div>
+			<LoadOlder pages={journalRuns} label="Load older run journals" loading="Loading run journals…" />
 			<details className="trace-panel" id="fleet-decisions">
 				<summary>
 					Councils & gate decisions · {councils.data?.councils.length ?? "…"}{" "}
