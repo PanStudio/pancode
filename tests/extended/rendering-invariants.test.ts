@@ -960,7 +960,8 @@ describe("streamed answers settle in place", () => {
 		};
 		const root = buildLayout(parts);
 		const terminal = new RenderingTerminal();
-		const tui = new TuiMainScreen(terminal);
+		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
+		const tui = new InstrumentedTuiMainScreen(terminal, observer);
 		tui.addChild(root);
 		tui.start();
 		try {
@@ -988,7 +989,8 @@ describe("streamed answers settle in place", () => {
 		const terminal = new RenderingTerminal();
 		terminal.rows = 12;
 		const panel = createChatPanel({ now: () => 0, getTerminalRows: () => terminal.rows });
-		const tui = new TuiMainScreen(terminal);
+		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
+		const tui = new InstrumentedTuiMainScreen(terminal, observer);
 		tui.addChild(
 			buildLayout({
 				banner: new Text("banner", 0, 0),

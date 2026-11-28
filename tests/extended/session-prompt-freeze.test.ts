@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { Context, SimpleStreamOptions, StreamOptions } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context, SimpleStreamOptions, StreamOptions } from "@earendil-works/pi-ai";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../src/core/context-operation.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
@@ -28,12 +28,11 @@ import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import { appendEntry, appendTurn, readCurrentEntries, startSession } from "../../src/domains/session/manager.js";
-import { createEngineAgent, engineCodexConfiguration } from "../../src/engine/agent.js";
+import { createEngineAgent } from "../../src/engine/agent.js";
 import { streamSimple } from "../../src/engine/ai.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
-import { withCodexConfiguration } from "../../src/engine/apis/codex-configuration.js";
+import { pinnedRequestEffort } from "../../src/engine/apis/cache-family.js";
 import { withCodexPromptItems } from "../../src/engine/apis/codex-prompt-items.js";
-import type { CodexConfiguration } from "../../src/engine/types.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
 import { replayCurrentSession } from "../../src/session-control/session-restore.js";
@@ -52,13 +51,14 @@ const token = `e30.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth":
 /** The engine's streamSimple options carry the thinking level; plain StreamOptions do not. */
 interface BodyOptions {
 	reasoning?: SimpleStreamOptions["reasoning"];
-	codexConfiguration?: CodexConfiguration;
+	model?: typeof codex;
 }
 
-/** The body Pi's Codex serializer builds for a captured context, after PanCode's prompt-item and effort patches. */
+/** The body Pi's Codex serializer builds for a captured context, after PanCode's prompt-item patch. */
 async function codexBody(context: Context, options: BodyOptions = {}): Promise<Record<string, unknown>> {
+	const model = options.model ?? codex;
 	let captured: unknown;
-	const stream = streamSimple(codex, context, {
+	const stream = streamSimple(model, context, {
 		apiKey: token,
 		sessionId: "freeze-session",
 		...(options.reasoning ? { reasoning: options.reasoning } : {}),
@@ -71,16 +71,8 @@ async function codexBody(context: Context, options: BodyOptions = {}): Promise<R
 		/* Stop before I/O. */
 	}
 	ok(captured, "the real Codex serializer must reach the payload hook");
-	// The same order the engine registry applies: prompt items first, then the effort boundaries.
-	const patched = withCodexConfiguration<StreamOptions>(
-		codex,
-		withCodexPromptItems<StreamOptions>(
-			codex,
-			options.codexConfiguration ? ({ codexConfiguration: options.codexConfiguration } as StreamOptions) : {},
-		),
-		context,
-	);
-	const moved = await patched?.onPayload?.(captured, codex);
+	const patched = withCodexPromptItems<StreamOptions>(model, {});
+	const moved = await patched?.onPayload?.(captured, model);
 	return (moved ?? captured) as Record<string, unknown>;
 }
 
@@ -474,101 +466,98 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		}
 	});
 
-	it("keeps the prefix when /thinking changes and sends the effort as a configuration_update before the new user item", async () => {
-		const state = startSession({ cwd: process.cwd(), target: "openai-codex", model: codex.id });
-		const session = {
-			current: () => state.meta,
-			tree: () => ({ leafId: null }),
-			leafId: () => null,
-			appendEntry: (entry: Parameters<typeof appendEntry>[1]) => appendEntry(state, entry),
-			readEntries: () => readCurrentEntries(state),
-		} as unknown as SessionContract;
-		const turnState = createTurnState("off");
-		const turn = createTurnContext({
-			state: turnState,
-			getSettings: () => structuredClone(DEFAULT_SETTINGS),
-			providers: { getRuntime: () => undefined } as unknown as ProvidersContract,
-			session,
-			readSessionEntries: () => readCurrentEntries(state),
-			middleware: {} as TurnMiddleware,
-			emitNotice: () => {},
-		});
-		const agent = {
-			state: { systemPrompt: "You are PanCode.", thinkingLevel: "medium", messages: [], tools: [], model: codex },
-		};
-		const agentRuntime = {
-			connectionId: "openai-codex",
-			runtimeId: "openai-codex",
-			wireModelId: codex.id,
-			runtimeResolution: {
-				effectiveThinkingLevel: "medium",
-				capabilityDecisions: { tools: true },
-				contextWindowDetails: { effectiveContextWindow: 272_000, contextWindowSource: "catalog" },
-			},
-			agent,
-		} as unknown as AgentRuntime;
-		const user = (text: string, at: string) => ({ role: "user" as const, content: text, timestamp: Date.parse(at) });
-		const reply = (at: string) => ({
+	describe("/thinking changes as Pi records them on each reply (#423)", () => {
+		const user = (text: string, at: number) => ({ role: "user" as const, content: text, timestamp: at });
+		const reply = (model: typeof codex, text: string, level: string, at: number) => ({
 			role: "assistant" as const,
-			content: [{ type: "text" as const, text: "reply 1" }],
-			api: codex.api,
-			provider: codex.provider,
-			model: codex.id,
+			content: [{ type: "text" as const, text }],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			providerThinkingLevel: level,
 			stopReason: "stop" as const,
-			timestamp: Date.parse(at),
+			timestamp: at,
 			usage,
 		});
-		try {
-			// The runtime records the level each turn starts at; the first record is the configuration baseline.
-			appendEntry(state, {
-				kind: "thinkingLevelChange",
-				parentTurnId: null,
-				thinkingLevel: "medium",
-				effectiveEffort: "medium",
-				configurationInitial: true,
+		const turns = (model: typeof codex): Context[] => {
+			const first: Context = { systemPrompt: "You are PanCode.", messages: [user("first task", 1)] };
+			const second: Context = {
+				...first,
+				messages: [...first.messages, reply(model, "reply 1", "medium", 2), user("second task", 3)],
+			};
+			const third: Context = {
+				...first,
+				messages: [...second.messages, reply(model, "reply 2", "high", 4), user("third task", 5)],
+			};
+			return [first, second, third];
+		};
+		const updates = (body: Record<string, unknown>) =>
+			(body.input as Array<Record<string, unknown>>).filter((item) => item.type === "configuration_update");
+
+		it("keeps the prefix on gpt-6-luna with one configuration_update and the first effort pinned", async () => {
+			strictEqual((codex.compat as { supportsMidConvoEffort?: boolean }).supportsMidConvoEffort, true);
+			const [first, second, third] = turns(codex) as [Context, Context, Context];
+			const tail = await assertPrefixKept(first, second, {
+				earlier: { reasoning: "medium" },
+				later: { reasoning: "high" },
 			});
-			const first = appendTurn(state, { parentId: null, kind: "user", payload: { text: "first task" } });
-			turnState.lastTurnId = first.id;
-			turnState.activeUserTurnId = first.id;
-			agent.state.messages = [user("first task", first.at)] as never;
-			turn.commitMemoryTurn(agentRuntime);
-			strictEqual(turn.thinkingUsesConfigurationUpdate(), false);
-			const before = engineCodexConfiguration(agent as never);
-			deepStrictEqual(before, { initialEffort: "medium", updates: [] });
-			const earlier: Context = { systemPrompt: agent.state.systemPrompt, messages: [...agent.state.messages] };
-			const answered = appendTurn(state, { parentId: first.id, kind: "assistant", payload: reply(first.at) });
-			// /thinking high, then the next submit.
-			appendEntry(state, {
-				kind: "thinkingLevelChange",
-				parentTurnId: answered.id,
-				thinkingLevel: "high",
-				effectiveEffort: "high",
-			});
-			agentRuntime.runtimeResolution.effectiveThinkingLevel = "high";
-			const second = appendTurn(state, { parentId: answered.id, kind: "user", payload: { text: "second task" } });
-			turnState.lastTurnId = second.id;
-			turnState.activeUserTurnId = second.id;
-			agent.state.messages = [...agent.state.messages, reply(answered.at), user("second task", second.at)] as never;
-			turn.commitMemoryTurn(agentRuntime);
-			strictEqual(turn.thinkingUsesConfigurationUpdate(), true);
-			const after = engineCodexConfiguration(agent as never);
-			deepStrictEqual(after, { initialEffort: "medium", updates: [{ position: second.id, effort: "high" }] });
-			const later: Context = { systemPrompt: agent.state.systemPrompt, messages: [...agent.state.messages] };
-			const tail = await assertPrefixKept(earlier, later, {
-				earlier: { reasoning: "medium", codexConfiguration: before },
-				later: { reasoning: "high", codexConfiguration: after },
-			});
-			// The tail is the first reply, the effort boundary, then the new user item.
 			const items = JSON.parse(tail) as Array<Record<string, unknown>>;
-			strictEqual(items.length, 3);
-			strictEqual(items[0]?.role, "assistant");
-			deepStrictEqual(items[1], { type: "configuration_update", reasoning: { effort: "high" } });
-			strictEqual(items[2]?.role, "user");
-			const body = await codexBody(later, { reasoning: "high", codexConfiguration: after });
-			deepStrictEqual((body.reasoning as { effort: string }).effort, "medium");
-		} finally {
-			turn.dispose();
-		}
+			deepStrictEqual(
+				items.map((item) => item.role ?? item.type),
+				["assistant", "user", "configuration_update"],
+			);
+			deepStrictEqual(items[2], { type: "configuration_update", reasoning: { effort: "high" } });
+			// The reply that ran at the new effort extends the request that set it.
+			await assertPrefixKept(second, third, { earlier: { reasoning: "high" }, later: { reasoning: "high" } });
+			const body = await codexBody(third, { reasoning: "high" });
+			strictEqual((body.reasoning as { effort: string }).effort, "medium");
+			deepStrictEqual(updates(body), [{ type: "configuration_update", reasoning: { effort: "high" } }]);
+		});
+
+		it("fingerprints the top-level effort Pi pins the body to", async () => {
+			const [first, second] = turns(codex) as [Context, Context, Context];
+			const lost = (stopReason: "aborted" | "stop", content: AssistantMessage["content"]): AssistantMessage => ({
+				...reply(codex, "", "low", 2),
+				stopReason,
+				content,
+			});
+			// An aborted reply and one with no replayable item (unsigned thinking only) record no effort in Pi.
+			const skipped: Context = {
+				...first,
+				messages: [
+					user("first task", 1),
+					lost("aborted", [{ type: "text", text: "partial" }]),
+					lost("stop", [{ type: "thinking", thinking: "unsigned" }]),
+					...(second.messages.slice(1) as Context["messages"]),
+				],
+			};
+			// gpt-6.2-sol takes no "off" effort, so an off request carries none; a level a model does not take clamps.
+			const sol = openaiCodex.synthesizeModel({ id: "openai-codex", runtime: "openai-codex" }, "gpt-6.2-sol", null);
+			const noMinimal = { ...codex, thinkingLevelMap: { ...codex.thinkingLevelMap, minimal: null } };
+			const cases: Array<[string, typeof codex, Context, string]> = [
+				["first turn", codex, first, "medium"],
+				["after an effort change", codex, second, "high"],
+				["after an aborted and an empty reply", codex, skipped, "high"],
+				["thinking off", codex, first, "off"],
+				["thinking off on a model without an off effort", sol, first, "off"],
+				["a level the model clamps", noMinimal, first, "minimal"],
+			];
+			for (const [label, model, context, level] of cases) {
+				// The agent sends no reasoning for "off" (src/engine/agent.ts), as the cache fingerprint is given it.
+				const reasoning = level === "off" ? {} : { reasoning: level as SimpleStreamOptions["reasoning"] };
+				const body = await codexBody(context, { model, ...reasoning });
+				const effort = (body.reasoning as { effort?: string } | undefined)?.effort;
+				strictEqual(pinnedRequestEffort(model, context.messages, level), effort, label);
+			}
+		});
+
+		it("changes the top-level effort on gpt-5.6-luna, which takes no configuration_update", async () => {
+			const luna = openaiCodex.synthesizeModel({ id: "openai-codex", runtime: "openai-codex" }, "gpt-5.6-luna", null);
+			const [, second] = turns(luna) as [Context, Context, Context];
+			const body = await codexBody(second, { reasoning: "high", model: luna });
+			strictEqual((body.reasoning as { effort: string }).effort, "high");
+			deepStrictEqual(updates(body), []);
+		});
 	});
 
 	it("keeps the prefix when a config reload re-captures session sources", async (t) => {

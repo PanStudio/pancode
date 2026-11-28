@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { doesNotMatch, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { validateToolArguments } from "@earendil-works/pi-ai";
 import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import { compile } from "../../src/domains/prompts/compiler.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
-import { resolveAgentTools } from "../../src/tools/agent-tools.js";
+import { resolveAgentTools, wireParameterSchema } from "../../src/tools/agent-tools.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
@@ -42,6 +43,52 @@ describe("gateway in the session prompt", () => {
 		env = await isolatePancodeEnv("pancode-gateway-prompt-");
 	});
 	afterEach(() => env.restore());
+
+	it("every tool schema means what it says as plain JSON Schema, which is all pi-ai validates (C333)", async () => {
+		const bundle = makeDispatchBundle(dispatchStubContext());
+		await bundle.extension.start();
+		try {
+			const registry = createRegistry({ safety: createWorkerSafety({ cwd: env.dir }) });
+			registerAllTools(registry, { mcpCapabilities: false, dispatch: bundle.contract, includeLedgerTools: true });
+			const jsonTypes = new Set(["string", "number", "integer", "boolean", "object", "array", "null"]);
+			const typeBoxOnly: string[] = [];
+			const walk = (node: unknown, at: string): void => {
+				if (typeof node !== "object" || node === null) return;
+				if (Array.isArray(node)) {
+					for (const [index, entry] of node.entries()) walk(entry, `${at}/${index}`);
+					return;
+				}
+				const record = node as Record<string, unknown>;
+				// TypeBox keeps refinements and codecs as non-enumerable keys a JSON Schema validator never sees.
+				for (const key of ["~refine", "~codec"]) if (Object.hasOwn(record, key)) typeBoxOnly.push(`${at} ${key}`);
+				for (const type of [record.type].flat())
+					if (typeof type === "string" && !jsonTypes.has(type)) typeBoxOnly.push(`${at} type ${type}`);
+				for (const key of Object.keys(record)) walk(record[key], `${at}/${key}`);
+			};
+			const specs = registry.listAll();
+			ok(specs.length > 20, "the whole tool surface is registered");
+			for (const spec of specs) {
+				for (const schema of [spec.parameters, spec.modelParameters]) {
+					if (schema === undefined) continue;
+					walk(schema, spec.name);
+					const parameters = wireParameterSchema(schema);
+					try {
+						validateToolArguments({ name: spec.name, description: "", parameters } as never, {
+							type: "toolCall",
+							id: "c333",
+							name: spec.name,
+							arguments: {},
+						});
+					} catch (err) {
+						match((err as Error).message, /^Validation failed for tool /, `${spec.name} compiles under pi-ai`);
+					}
+				}
+			}
+			deepStrictEqual(typeBoxOnly, []);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
 
 	// Which surfaces render the docs and skill catalog guidance is pinned in prompt-section-matrix.test.ts.
 	it("lists the direct surface, points tool usage at the gateway, and shrinks the attached schema bytes", async () => {

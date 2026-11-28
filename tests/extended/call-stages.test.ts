@@ -14,6 +14,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import type { MiddlewareContract } from "../../src/domains/middleware/contract.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
+import googleRuntime from "../../src/domains/providers/runtimes/cloud/google.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
 import type { SchedulingContract } from "../../src/domains/scheduling/contract.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
@@ -902,6 +903,139 @@ it("admission sizes each main request on one history walk, as one publication do
 	} finally {
 		loop.dispose();
 		faux.unregister();
+		await journals.flush();
+		env.restore();
+	}
+});
+
+it("a Gemini call is observed at fetch: its open response marks the first byte and its refusal keeps its status (R12)", async () => {
+	const env = await isolatePancodeEnv("pancode-call-stages-google-");
+	const target = {
+		id: "gemini",
+		runtime: "google",
+		url: "https://gemini.invalid/v1beta",
+		defaultModel: "gemini-3-flash",
+	};
+	const capabilities = { chat: true, tools: true, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
+	const providers = {
+		list: () => [
+			{
+				target,
+				runtime: googleRuntime,
+				available: true,
+				capabilities,
+				discoveredModels: [target.defaultModel],
+				discoveredModelsSource: "probe",
+			},
+		],
+		getConnection: () => target,
+		getRuntime: () => googleRuntime,
+		getDetectedReasoning: () => false,
+		auth: {
+			resolveForConnection: async () => ({
+				providerId: "google",
+				available: true,
+				credentialType: "api-key",
+				source: "env",
+				detail: "fixture",
+				apiKey: "fixture-key",
+			}),
+		},
+	} as unknown as ProvidersContract;
+	const entries: SessionEntry[] = [];
+	const session = {
+		current: () => ({ id: "google-session", cwd: env.dir, cwdHash: "google-repo" }),
+		tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
+		leafId: () => entries.at(-1)?.turnId ?? null,
+		append(turn: TurnInput) {
+			const id = `turn-${entries.length + 1}`;
+			entries.push({
+				kind: "message",
+				turnId: id,
+				parentTurnId: turn.parentId,
+				timestamp: new Date().toISOString(),
+				role: turn.kind,
+				payload: turn.payload,
+			} as SessionEntry);
+			return { id };
+		},
+		appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
+			const row = { ...entry, turnId: `entry-${entries.length + 1}`, timestamp: new Date().toISOString() };
+			entries.push(row as SessionEntry);
+			return row;
+		},
+	} as unknown as SessionContract;
+	const journals = createSessionJournals(pancodeStateDir(), () => {
+		throw new Error("fixture journal unavailable");
+	});
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.chat.connection = target.id;
+	settings.chat.model = target.defaultModel;
+	settings.chat.thinkingLevel = "off";
+	settings.chat.prewarm = false;
+	settings.chat.retry.maxRetries = 0;
+	const answer = {
+		candidates: [{ content: { role: "model", parts: [{ text: "hello" }] }, finishReason: "STOP" }],
+		usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1, totalTokenCount: 4 },
+	};
+	const responses = [
+		() =>
+			new Response(`data: ${JSON.stringify(answer)}\r\n\r\n`, {
+				status: 200,
+				headers: { "content-type": "text/event-stream" },
+			}),
+		() =>
+			new Response(JSON.stringify({ error: { code: 400, message: "bad request", status: "INVALID_ARGUMENT" } }), {
+				status: 400,
+				headers: { "content-type": "application/json" },
+			}),
+	];
+	const urls: string[] = [];
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async (url: string | URL | Request) => {
+		urls.push(String(url instanceof Request ? url.url : url));
+		const next = responses.shift();
+		ok(next, "one response per call");
+		return next();
+	}) as typeof fetch;
+	const loop = createChatLoop({
+		getSettings: () => settings,
+		providers,
+		session,
+		readSessionEntries: () => entries,
+		middleware: {
+			registerHook: () => {},
+			runHook: () => ({ effects: [], ruleIds: [] }),
+		} as unknown as MiddlewareContract,
+		knownTargets: () => new Set([target.id]),
+		createAgent: createEngineAgent,
+		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+		prompts: {
+			inputEpoch: () => 0,
+			compileSessionPrompt: async () => ({
+				systemPrompt: "fixture prompt",
+				systemPromptHash: "fixture",
+				tokenEstimate: 1,
+				sections: [{ id: "identity", tokenEstimate: 1, contentHash: "identity" }],
+				fragmentManifest: [],
+			}),
+		} as unknown as PromptsContract,
+	});
+	try {
+		await loop.submit("say hello");
+		ok(urls[0]?.includes("gemini.invalid"), `the model call went through the observed fetch: ${urls[0]}`);
+		const answered = loop.modelRequest();
+		strictEqual(answered?.bytesObservable, true);
+		ok(typeof answered?.firstByteAt === "number", "the open response is the call's first byte");
+		await loop.submit("fail");
+		const failure = entries
+			.map((entry) => (entry as { payload?: { failure?: { stage: string; httpStatus: number | null } } }).payload?.failure)
+			.filter((recorded) => recorded !== undefined)
+			.at(-1);
+		deepStrictEqual({ stage: failure?.stage, httpStatus: failure?.httpStatus }, { stage: "provider", httpStatus: 400 });
+	} finally {
+		globalThis.fetch = realFetch;
+		loop.dispose();
 		await journals.flush();
 		env.restore();
 	}

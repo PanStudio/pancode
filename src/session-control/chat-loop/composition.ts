@@ -187,8 +187,8 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				? undefined
 				: { kind: entry.kind, ...(entry.origin !== undefined ? { origin: entry.origin } : {}) };
 		},
-		promptCachePayloadForAssistant: (usage, backend, anthropicResponse, transport, responsesDiagnostic) =>
-			context.promptCachePayloadForAssistant(usage, backend, anthropicResponse, transport, responsesDiagnostic),
+		promptCachePayloadForAssistant: (...args) => context.promptCachePayloadForAssistant(...args),
+		emitNotice: (text, level, key) => emitNotice(text, level, key),
 		telemetry: deps.telemetry,
 	});
 	const outcomeCollector = deps.turnOutcomeCollector ?? createTurnOutcomeCollector();
@@ -264,7 +264,6 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			turnRuntime.toolTelemetry,
 			loop.sessionToolLimits,
 		);
-		context.syncRouteConfiguration(runtime);
 		const compiled = await context.ensureSessionPrompt(runtime);
 		context.logPromptCompileIfPending();
 		// A request on another target or wire model shares no cached prefix with the previous call's (#434).

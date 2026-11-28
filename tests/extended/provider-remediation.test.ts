@@ -130,6 +130,64 @@ function anthropicResponse(): Response {
 	});
 }
 
+test("the Anthropic observation records a refused and a retried attempt, and hands each to the caller (R16)", async () => {
+	const env = await isolatePancodeEnv("provider-observation-");
+	try {
+		const refused = () =>
+			new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "slow down" } }), {
+				status: 429,
+				headers: {
+					"content-type": "application/json",
+					"retry-after": "0",
+					"request-id": "req-refused",
+					"anthropic-organization-id": "org-fixture",
+					"anthropic-ratelimit-unified-status": "rejected",
+				},
+			});
+		const answered = () => {
+			const response = anthropicResponse();
+			response.headers.set("request-id", "req-answered");
+			response.headers.set("anthropic-ratelimit-unified-status", "allowed");
+			return response;
+		};
+		const run = async (responses: Array<() => Response>, maxRetries: number) => {
+			const seen: number[] = [];
+			const result = await engineStreamSimple(
+				model,
+				{ messages: [{ role: "user", content: "hello", timestamp: 0 }] },
+				{
+					apiKey: "fixture-key",
+					maxRetries,
+					fetch: async () => (responses.shift() ?? refused)(),
+					onResponse: (response) => {
+						seen.push(response.status);
+					},
+				},
+			).result();
+			const observed = (result as typeof result & { anthropicResponse?: Record<string, unknown> }).anthropicResponse;
+			return { result, observed, seen };
+		};
+		const retried = await run([refused, answered], 1);
+		assert.equal(retried.result.stopReason, "stop", retried.result.errorMessage);
+		assert.deepEqual(retried.seen, [429, 200]);
+		assert.equal(retried.observed?.attempts, 2);
+		assert.equal(retried.observed?.status, 200);
+		assert.equal(retried.observed?.requestId, "req-answered");
+		assert.deepEqual(retried.observed?.rateLimit, { status: "allowed" });
+		const terminal = await run([refused], 0);
+		assert.equal(terminal.result.stopReason, "error");
+		assert.deepEqual(terminal.seen, [429]);
+		assert.equal(terminal.observed?.attempts, 1);
+		assert.equal(terminal.observed?.status, 429);
+		assert.equal(terminal.observed?.requestId, "req-refused");
+		assert.equal(terminal.observed?.retryAfterSeconds, 0);
+		assert.match(String(terminal.observed?.accountScope), /^[0-9a-f]{12}$/u);
+		assert.deepEqual(terminal.observed?.rateLimit, { status: "rejected" });
+	} finally {
+		env.restore();
+	}
+});
+
 test("unsupported thinking 400 is terminal, not three identical transient retries", async () => {
 	const env = await isolatePancodeEnv("provider-thinking-");
 	try {

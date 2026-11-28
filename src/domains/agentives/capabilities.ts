@@ -4,9 +4,9 @@ import type { RuntimeKind } from "../../core/runtime-vocabulary.js";
 import type { BodyOf } from "../../lib/worker-wire/agentives.js";
 
 /** Honest capability row recorded on `member.join` (spec 6.3). */
-export type MemberCapabilities = BodyOf<"member.join">["capabilities"];
+type MemberCapabilities = BodyOf<"member.join">["capabilities"];
 
-export interface MemberCapabilitiesInput {
+interface MemberCapabilitiesInput {
 	/** Resolved worker runtime (`http` | `sdk` | `subprocess`); omitted for ACP delegation. */
 	runtime?: { readonly id: string; readonly kind: RuntimeKind };
 	/** True when this member runs through external ACP delegation rather than a PanCode worker. */

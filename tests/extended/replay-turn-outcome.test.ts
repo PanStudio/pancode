@@ -304,7 +304,8 @@ test("an unknown dynamic tool reads by its persisted action class, live and on r
 	persistence.appendToolResultTurn(end);
 	assert.equal(persisted[0]?.payload.actionClass, "execute");
 
-	const rowOf = (lines: string[]) => lines.map(stripTerminalSequences).find((line) => line.includes("deploy_preview"));
+	const rowOf = (lines: readonly string[]) =>
+		lines.map(stripTerminalSequences).find((line) => line.includes("deploy_preview"));
 	const live = createChatPanel();
 	live.applyEvent({
 		type: "tool_execution_start",
@@ -376,7 +377,7 @@ test("a refused skill load reads the same live and on replay, from its persisted
 	const live = createChatPanel({ now: () => Date.parse("2026-09-17T00:00:00Z") });
 	live.applyEvent({ type: "tool_execution_start", toolCallId: "load-1", toolName: "context", args } as ChatLoopEvent);
 	live.applyEvent(end as ChatLoopEvent);
-	const plain = (lines: string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
+	const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
 	assert.deepEqual(plain(live.render(120)), ["§ skill tech-spec not loaded · manual-only: /skill tech-spec ✗ failed"]);
 
 	// The replay clock advances on every read, as a slow runner's does. A
@@ -438,7 +439,7 @@ test("a finish the completion protocol refused leaves no transcript row, live or
 	assert.equal(persisted[0]?.payload.protocolRetry, true);
 	assert.deepEqual(persisted[0]?.payload.result, result);
 
-	const plain = (lines: string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
+	const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
 	const live = createChatPanel();
 	live.applyEvent({ type: "tool_execution_start", toolCallId: "finish-1", toolName: "finish", args } as ChatLoopEvent);
 	live.applyEvent(end as ChatLoopEvent);

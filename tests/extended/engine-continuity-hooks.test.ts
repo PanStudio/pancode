@@ -173,6 +173,40 @@ for (const toolExecution of ["sequential", "parallel"] as const) {
 			for (const result of results)
 				deepStrictEqual(result.content, [{ type: "text", text: "Tool batch admission failed" }]);
 		});
+		it("Esc during a batch leaves exactly one result per call, and no unstarted call runs (C154)", async () => {
+			const results = (run: ReturnType<typeof fixture>) =>
+				run.agent.state.messages.flatMap((message) =>
+					message.role === "toolResult"
+						? [[message.toolCallId, message.content.map((block) => (block.type === "text" ? block.text : "")).join("")]]
+						: [],
+				);
+			const batch = [call("one", "sibling"), call("two", "sibling"), call("three", "sibling")];
+			const pending = fixture([assistant(batch, "toolUse"), done()], {
+				toolExecution,
+				beforeToolBatch: (_context, signal) =>
+					new Promise((resolve) => {
+						signal?.addEventListener("abort", () => resolve(undefined), { once: true });
+						queueMicrotask(() => pending.agent.abort());
+					}),
+			});
+			await pending.agent.prompt("work");
+			deepStrictEqual(pending.executions, []);
+			deepStrictEqual(results(pending), [
+				["one", "Operation aborted"],
+				["two", "Operation aborted"],
+				["three", "Operation aborted"],
+			]);
+			const started = fixture([assistant(batch, "toolUse"), done()], { toolExecution, beforeToolBatch: () => undefined });
+			started.agent.subscribe((event) => {
+				if (event.type === "tool_execution_end" && event.toolCallId === "one") started.agent.abort();
+			});
+			await started.agent.prompt("work");
+			deepStrictEqual(started.executions, toolExecution === "sequential" ? ["one"] : ["one", "two", "three"]);
+			deepStrictEqual(
+				results(started).map(([id]) => id),
+				["one", "two", "three"],
+			);
+		});
 		it("admitted batches retain the existing per-call refusal", async () => {
 			const run = fixture([assistant([call("allowed", "sibling"), call("blocked", "sibling")], "toolUse"), done()], {
 				toolExecution,

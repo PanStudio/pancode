@@ -8,7 +8,7 @@ import type { HostBody, LedgerEntry } from "../../lib/worker-wire/agentives.js";
 import { checkGraphEdit, missing } from "./admission.js";
 import { type CollectiveView, pendingCollectiveDecisions, unsettledCloseBlockers } from "./fold.js";
 
-export interface HostStamp {
+interface HostStamp {
 	task?: string;
 	rev?: number;
 }

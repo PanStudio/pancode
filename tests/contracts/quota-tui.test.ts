@@ -60,7 +60,7 @@ function accounts(): UsageSnapshot[] {
 		localQuotaSnapshot(),
 	];
 }
-const plain = (lines: string[]) => lines.map(stripTerminalSequences).join("\n");
+const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
 
 test("quota feed shares one lazy read, refreshes detail-only changes, and stops on disposal", async () => {
 	let reads = 0;

@@ -24,7 +24,14 @@ export interface CallObservation {
 }
 
 // Only these adapters prove that an absent fetch means no send (#430).
-const FETCH_OBSERVED_APIS = new Set(["anthropic-messages", "openai-completions", "openai-responses", "ollama-native"]);
+const FETCH_OBSERVED_APIS = new Set([
+	"anthropic-messages",
+	"google-generative-ai",
+	"google-vertex",
+	"openai-completions",
+	"openai-responses",
+	"ollama-native",
+]);
 
 function failureStatus(error: unknown, depth = 0): number | null {
 	if (depth > 3) return null;

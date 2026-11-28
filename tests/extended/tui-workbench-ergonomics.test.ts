@@ -27,8 +27,8 @@ import { footerState } from "../harness/footer-fixture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const widths = [40, 44, 60, 92, 120];
-const plain = (rows: string[]) => rows.map(stripTerminalSequences).join("\n");
-function bounded(rows: string[], width: number): void {
+const plain = (rows: readonly string[]) => rows.map(stripTerminalSequences).join("\n");
+function bounded(rows: readonly string[], width: number): void {
 	for (const row of rows) assert.ok(visibleWidth(row) <= width, `${visibleWidth(row)} > ${width}: ${row}`);
 }
 function worker(): WorkerEntryState {
@@ -423,7 +423,7 @@ for (const width of widths) {
 		);
 		const folded = board.render(width);
 		bounded(folded, width);
-		const words = (lines: string[]) => plain(lines).replace(/│/gu, " ").replace(/\s+/gu, " ");
+		const words = (lines: readonly string[]) => plain(lines).replace(/│/gu, " ").replace(/\s+/gu, " ");
 		assert.match(words(folded), /unverified: no checks observed/u);
 		assert.doesNotMatch(words(folded), /independently reviewed|context recorded/u);
 		board.toggleDetail();

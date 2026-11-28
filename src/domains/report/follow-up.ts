@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { changelogSections } from "../../core/changelog.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { resolveProgramBinary } from "../../lib/programs/index.js";
@@ -200,36 +201,11 @@ export async function runReplyCheck(stateDir: string, deps: FollowUpDeps = {}): 
 	return lines;
 }
 
-type Triple = [number, number, number];
-
-export function versionTriple(version: string): Triple | null {
-	const match = /^v?(\d+)\.(\d+)\.(\d+)/u.exec(version.trim());
-	return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
-}
-
-export function compareTriples(a: Triple, b: Triple): number {
-	return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-}
-
 export function citesIssue(line: string, number: number): boolean {
 	return new RegExp(
 		`(?:(?:^|[^\\w#/]|${REPORT_REPOSITORY})#${number}|github\\.com/${REPORT_REPOSITORY}/(?:issues|pull)/${number})(?!\\d)`,
 		"u",
 	).test(line);
-}
-
-/** Each changelog section as its heading's version, release date and lines. */
-function changelogSections(
-	changelog: string,
-): Array<{ version: string; triple: Triple; date: string | null; lines: string[] }> {
-	const sections: Array<{ version: string; triple: Triple; date: string | null; lines: string[] }> = [];
-	for (const line of changelog.split("\n")) {
-		const heading = /^##\s+v?(\d+\.\d+\.\d+[^\s]*)(?:\s+-\s+(\d{4}-\d{2}-\d{2}))?/u.exec(line);
-		const triple = heading ? versionTriple(heading[1] ?? "") : null;
-		if (heading && triple) sections.push({ version: heading[1] ?? "", triple, date: heading[2] ?? null, lines: [] });
-		else sections.at(-1)?.lines.push(line);
-	}
-	return sections;
 }
 
 export interface FixedReport {
@@ -248,12 +224,7 @@ function fixedReports(
 	changelog: string,
 ): FixedReport[] {
 	if (transition.to.includes("-dev")) return [];
-	const from = versionTriple(transition.from);
-	const to = versionTriple(transition.to);
-	if (from === null || to === null) return [];
-	const sections = changelogSections(changelog).filter(
-		(section) => compareTriples(section.triple, from) > 0 && compareTriples(section.triple, to) <= 0,
-	);
+	const sections = changelogSections(changelog, transition);
 	const hits: FixedReport[] = [];
 	for (const [id, entry] of Object.entries(outbox)) {
 		if (entry.thanked || !filed(entry)) continue;

@@ -149,6 +149,6 @@ export function detailWithHead(
  * description's code spans, emphasis and links keep their styling beneath the
  * fact table instead of showing their markup.
  */
-export function markdownRows(text: string, width: number): string[] {
+export function markdownRows(text: string, width: number): readonly string[] {
 	return new Markdown(text, 0, 0, markdownTheme(pancodeTheme())).render(Math.max(1, Math.floor(width)));
 }

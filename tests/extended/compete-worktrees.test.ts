@@ -36,6 +36,10 @@ function git(root: string, ...args: string[]): string {
 	return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+function candidateNumber(worktree: string): number {
+	return Number(/\/candidate-(\d+)$/u.exec(worktree)?.[1] ?? Number.NaN);
+}
+
 function snapshot(root: string) {
 	return {
 		head: git(root, "rev-parse", "HEAD"),
@@ -108,6 +112,8 @@ for (const agent of ["scout", "coder"] as const) {
 				const judge = spec.agentId === "verifier";
 				if (judge) {
 					judgeTask = spec.task;
+					// Candidates spawn concurrently; order them by the number their worktree carries, not by spawn order.
+					candidatePaths.sort((left, right) => candidateNumber(left) - candidateNumber(right));
 					for (const path of candidatePaths) {
 						judged.push(snapshot(path));
 						changedPaths.push(git(path, "diff", "--name-only", `${before.head}...HEAD`));

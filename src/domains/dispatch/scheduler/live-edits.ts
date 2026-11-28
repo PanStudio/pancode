@@ -89,11 +89,6 @@ function approvalSufficient(edit: LiveGraphEditRequest, liveSteps: ReadonlyMap<s
 	return true;
 }
 
-function effectiveStepWrites(step: ExecutionPlanStep): readonly string[] {
-	if (step.writes !== undefined) return step.writes;
-	return step.scope === "readonly" ? [] : ["."];
-}
-
 export function createLiveCollectiveController(ctx: LiveCollectiveControllerContext): LiveCollectiveController {
 	let livePlan = ctx.initialPlan;
 	let liveSteps = new Map<string, ExecutionPlanStep>(livePlan.steps.map((step) => [step.id, step]));
@@ -195,7 +190,7 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			}
 			const onRunning = change.onRunning ?? "refuse";
 			const started = ctx.running.has(stepId) || taskView.state === "running" || taskView.state === "assigned";
-			const currentWrites = effectiveStepWrites(existingStep);
+			const currentWrites = existingStep.writes !== undefined ? existingStep.writes : taskView.def.writes;
 			const nextWrites = change.writes === undefined ? [...taskView.def.writes] : [...change.writes];
 			if (started && change.writes !== undefined && writesWiden(currentWrites, change.writes)) {
 				return { ok: false, reason: `cannot widen the sandbox of started task ${stepId}` };
@@ -253,13 +248,17 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 		}));
 
 		// Validate plan DAG and wave write-boundary rules before touching ledger or capacity.
+		// Only propagate revised `writes` onto the ExecutionPlan when the plan already enforces
+		// scheduler-level write boundaries; detached collectives enforce per-worker write roots
+		// through dispatch and record authoritative writes on the ledger.
+		const planEnforcesBoundaries = livePlan.steps.some((step) => step.writes !== undefined);
 		const planEdit: ExecutionPlanGraphEdit = {
 			add: normalizedAdd.map((item) => item.step),
 			revise: resolvedRevise.map((item) => ({
 				id: item.stepId,
 				...(item.change.task === undefined ? {} : { task: item.change.task }),
 				...(item.change.dependencies === undefined ? {} : { dependencies: item.resolvedDeps }),
-				...(item.change.writes === undefined ? {} : { writes: item.nextWrites }),
+				...(planEnforcesBoundaries && item.change.writes !== undefined ? { writes: item.nextWrites } : {}),
 			})),
 			rewire: resolvedRewire.map((item) => ({ id: item.stepId, dependencies: item.resolvedDeps })),
 			cancel: resolvedCancel.map((item) => item.stepId),
@@ -283,7 +282,7 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			task: addedTaskByStep.get(item.step.id) as string,
 			title: `${item.step.id}: ${item.step.agentId}`,
 			dependsOn: item.step.dependencies.map(mapDepToTaskId),
-			writes: [...(item.step.writes ?? [])],
+			writes: [...(item.step.writes ?? (item.step.scope === "readonly" ? [] : ["."]))],
 			brief: item.step.task,
 		}));
 		const ledgerRevise = resolvedRevise.map((item) => ({
