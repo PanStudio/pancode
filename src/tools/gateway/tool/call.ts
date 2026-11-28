@@ -201,7 +201,7 @@ export async function runGatewayCall(
 			{ type: "toolCall", id: options?.toolCallId ?? "", name: spec.name, arguments: preparedArgs },
 		) as Record<string, unknown>;
 	} catch (error) {
-		const examples = gatewayExamples(spec, "", 1, allowedSet(options));
+		const examples = gatewayExamples(spec, "", 1, allowed);
 		// A schema the model read from an outdated recording is the likeliest
 		// reason for the rejection, so the catalog change line belongs here (K9).
 		const changed = isMcpToolName(spec.name) ? (ctx.deps.mcp?.takeCatalogChange(spec.name) ?? null) : null;

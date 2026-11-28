@@ -35,7 +35,14 @@ import type {
 import { catalogRemedy } from "../mcp-catalog-change.js";
 import { launchConfinement } from "../mcp-launch.js";
 import { declares, resourceCapabilityShape, visibleResources } from "../mcp-resources.js";
-import { actionClassFor, type McpCapabilityScope, mcpTrustRemedy, toolFilePresentation } from "./scope.js";
+import {
+	actionClassFor,
+	type McpCapabilityScope,
+	mcpToolBaseName,
+	mcpTrustRemedy,
+	toolFilePresentation,
+	untrustedServerMessage,
+} from "./scope.js";
 
 function surfaceListing(
 	declaration: GatewayMcpServer,
@@ -77,7 +84,7 @@ function judgeAttestedSurface(
  * ever approved by the operator's own command, and a changed surface is never recorded over.
  */
 export function judgeServedSurfaceFor(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "options" | "trustOptions" | "attended">,
 	declaration: ResolvedMcpServer,
 	served: McpSurface,
 ): McpServerSurfaceListing {
@@ -111,13 +118,17 @@ export function surfaceOfState(state: ServerState): McpServerSurfaceListing | nu
  * null when the surface is approved. An approval recorded since the listing
  * counts at once; a refused call never reaches the server.
  */
-export function surfaceRefusalFor(scope: McpCapabilityScope, state: ServerState, name: string): string | null {
+export function surfaceRefusalFor(
+	scope: Pick<McpCapabilityScope, "options" | "trustOptions" | "attended">,
+	state: ServerState,
+	name: string,
+): string | null {
 	const { declaration } = state;
 	if (declaration.scope === "client") return null;
 	const surface = state.surface;
 	if (surface === undefined) return `${name}: mcp server ${declaration.id} has not listed its tools this session`;
 	if (surface.status.status === "approved") return null;
-	surface.status = scope.judgeServedSurface(declaration, surface.served);
+	surface.status = judgeServedSurfaceFor(scope, declaration, surface.served);
 	if (surface.status.status === "approved") return null;
 	return `${name}: ${surface.status.reason}`;
 }
@@ -137,7 +148,10 @@ function resourceCountOf(state: ServerState): McpResourceCount | undefined {
  * launching this server. Best effort by design: a cache that cannot be
  * written must never fail the connection that produced it.
  */
-export function publishMcpCatalog(scope: McpCapabilityScope, state: ServerState): void {
+export function publishMcpCatalog(
+	scope: Pick<McpCapabilityScope, "options" | "cachedCatalog" | "catalogIdentity">,
+	state: ServerState,
+): void {
 	const listing = state.listing;
 	if (listing === undefined || state.declaration.scope === "client" || scope.options.persistCatalog === false) return;
 	const client = state.client;
@@ -172,7 +186,10 @@ export function publishMcpCatalog(scope: McpCapabilityScope, state: ServerState)
 	state.catalog = undefined;
 }
 
-export function listingForMcpServer(scope: McpCapabilityScope, state: ServerState): McpServerListing {
+export function listingForMcpServer(
+	scope: Pick<McpCapabilityScope, "cachedCatalog">,
+	state: ServerState,
+): McpServerListing {
 	const { declaration } = state;
 	const base = { id: declaration.id, scope: declaration.scope, actionClass: declaration.trust.actionClass };
 	if (declaration.trust.status !== "trusted") {
@@ -189,7 +206,7 @@ export function listingForMcpServer(scope: McpCapabilityScope, state: ServerStat
 		}
 		return { ...base, status: "failed", reason: state.failure };
 	}
-	const surface = scope.surfaceOf(state);
+	const surface = surfaceOfState(state);
 	const surfaced = surface !== null ? { surface } : {};
 	// Server-written guidance, shown beside its tools and never in the system prompt.
 	const guided = (instructions: string | null | undefined): { instructions?: string } =>
@@ -210,9 +227,7 @@ export function listingForMcpServer(scope: McpCapabilityScope, state: ServerStat
 			arguments: neutralizeFramingValue(event.inputSchema) as Record<string, unknown>,
 		}));
 	if (state.client !== null) {
-		const tools = state.registered.filter(
-			(name) => !isMcpResourceCapability(name.slice(`mcp_${declaration.id}__`.length)),
-		);
+		const tools = state.registered.filter((name) => !isMcpResourceCapability(mcpToolBaseName(declaration.id, name)));
 		const prompts = state.prompts?.prompts.length ?? scope.cachedCatalog(state)?.prompts?.prompts.length;
 		const resourceCount = resourceCountOf(state) ?? scope.cachedCatalog(state)?.resourceCount;
 		const live = state.events;
@@ -266,7 +281,10 @@ export function listingForMcpServer(scope: McpCapabilityScope, state: ServerStat
  * composed name belongs to a longer-named server is dropped here exactly as
  * discovery drops it, and cache load order can never decide routing.
  */
-export function entriesForMcpServer(scope: McpCapabilityScope, state: ServerState): McpCatalogEntry[] {
+export function entriesForMcpServer(
+	scope: Pick<McpCapabilityScope, "registry" | "cachedCatalog" | "ownerOf" | "launches">,
+	state: ServerState,
+): McpCatalogEntry[] {
 	const { declaration } = state;
 	if (declaration.trust.status !== "trusted" || state.failure !== null) return [];
 	if (state.client !== null) {
@@ -314,19 +332,18 @@ export function entriesForMcpServer(scope: McpCapabilityScope, state: ServerStat
 }
 
 export function metadataForMcpCapability(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "ownerOf" | "registry" | "cachedCatalog" | "launches">,
 	name: string,
 ): ReturnType<McpCapabilitySource["metadata"]> {
 	const owner = scope.ownerOf(name);
 	if (owner === null) return { metadata: null, reason: `no declared MCP server owns ${name}` };
 	const { declaration } = owner;
-	const toolName = name.slice(`mcp_${declaration.id}__`.length);
+	const toolName = mcpToolBaseName(declaration.id, name);
 
 	if (declaration.trust.status !== "trusted") {
-		const remedy = mcpTrustRemedy(declaration.id);
 		return {
 			metadata: null,
-			reason: `mcp server ${declaration.id} is ${declaration.trust.status} (${declaration.trust.reason}); it is never launched until trusted: run ${remedy.remedy} (${remedy.interactiveRemedy} in an interactive session)`,
+			reason: untrustedServerMessage(declaration.id, declaration.trust),
 		};
 	}
 	const registered = scope.registry.get(name as DynamicToolName);
@@ -408,7 +425,7 @@ export function metadataForMcpCapability(
 }
 
 export function authorityNoteForMcpCapability(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "ownerOf" | "cachedCatalog" | "launches">,
 	name: string,
 	shownClass?: Parameters<McpCapabilitySource["authorityNote"]>[1],
 ): string | null {
@@ -423,14 +440,14 @@ export function authorityNoteForMcpCapability(
 	// The server's trust class is only its default: toolActionClasses and
 	// the Slurm defaults class tools one by one (K5), so the note names the
 	// class this tool is admitted under and any confirmation rule it carries.
-	const toolName = name.slice(`mcp_${declaration.id}__`.length);
+	const toolName = mcpToolBaseName(declaration.id, name);
 	const listed =
 		owner.tools.find((entry) => entry.name === toolName) ??
 		scope.cachedCatalog(owner)?.tools.find((entry) => entry.name === toolName);
 	const actionClass =
 		shownClass ?? mcpToolActionClass(declaration, { name: toolName, annotations: listed?.annotations ?? null });
 	if (isMcpResourceCapability(toolName)) {
-		const surface = scope.surfaceOf(owner);
+		const surface = surfaceOfState(owner);
 		const unapproved =
 			surface === null || surface.status === "approved" ? "" : ` Reads are refused for now: ${surface.reason}.`;
 		return `Resources of local stdio MCP server ${declaration.id} (${declaration.scope} scope, declared in ${declaration.path}), trusted with action class ${declaration.trust.actionClass}; listing and reading resources runs as ${actionClass}, and needs the server's tool surface approved; ${launchConfinement(scope.launches.decide(declaration))}.${unapproved}`;
@@ -452,7 +469,7 @@ export function authorityNoteForMcpCapability(
 		rule === null
 			? ""
 			: `; the ${rule} confirmation rule also asks the operator before every call below yolo, and read-only denies it`;
-	const surface = scope.surfaceOf(owner);
+	const surface = surfaceOfState(owner);
 	const unapproved =
 		surface === null || surface.status === "approved" ? "" : ` Calls are refused for now: ${surface.reason}.`;
 	const serverLabel = remote
@@ -473,12 +490,12 @@ export function authorityNoteForMcpCapability(
 }
 
 export function discoveryNoteForMcpCapability(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "ownerOf" | "cachedCatalog">,
 	name: string,
 ): ReturnType<McpCapabilitySource["discoveryNote"]> {
 	const state = scope.ownerOf(name);
 	if (state === null) return null;
-	const toolName = name.slice(`mcp_${state.declaration.id}__`.length);
+	const toolName = mcpToolBaseName(state.declaration.id, name);
 	const tool =
 		state.tools.find((entry) => entry.name === toolName) ??
 		scope.cachedCatalog(state)?.tools.find((entry) => entry.name === toolName);

@@ -14,10 +14,19 @@ import type {
 	McpSkillAccessOptions,
 	ServerState,
 } from "../mcp-capability-types.js";
-import { freshServerState, type McpCapabilityScope, mcpTrustRemedy, readOnlyLaunchRefusal } from "./scope.js";
+import { listingForMcpServer, surfaceRefusalFor } from "./catalog-view.js";
+import { listSkillsFor } from "./connection.js";
+import {
+	freshServerState,
+	type McpCapabilityScope,
+	mcpToolBaseName,
+	mcpTrustRemedy,
+	readOnlyLaunchRefusal,
+	untrustedServerMessage,
+} from "./scope.js";
 
 export async function attachMcpClientServers(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "isClosed" | "registry" | "resolveStates" | "options" | "discover">,
 	servers: ReadonlyArray<McpClientServerSpec>,
 	attachOptions?: { start?: boolean },
 ): Promise<void> {
@@ -63,7 +72,9 @@ export async function attachMcpClientServers(
 	await Promise.all(added.map((state) => scope.discover(state)));
 }
 
-export async function detachMcpClientServers(scope: McpCapabilityScope): Promise<void> {
+export async function detachMcpClientServers(
+	scope: Pick<McpCapabilityScope, "getStates" | "closeClient" | "registry">,
+): Promise<void> {
 	const all = scope.getStates();
 	if (all === null) return;
 	const clients = [...all.values()].filter((state) => state.declaration.scope === "client");
@@ -76,7 +87,7 @@ export async function detachMcpClientServers(scope: McpCapabilityScope): Promise
 }
 
 export async function refreshMcpServer(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "resolveStates" | "cachedCatalog" | "discover">,
 	id: string,
 	invokeOptions?: McpLaunchOptions,
 ): ReturnType<McpCapabilitySource["refresh"]> {
@@ -85,27 +96,26 @@ export async function refreshMcpServer(
 	if (state === undefined) return { listing: null, reason: `no MCP server named '${id}' is declared` };
 	const trust = state.declaration.trust;
 	if (trust.status !== "trusted") {
-		const remedy = mcpTrustRemedy(id);
 		return {
-			listing: scope.listingFor(state),
-			reason: `mcp server ${id} is ${trust.status} (${trust.reason}); it is never launched until trusted: run ${remedy.remedy} (${remedy.interactiveRemedy} in an interactive session)`,
+			listing: listingForMcpServer(scope, state),
+			reason: untrustedServerMessage(id, trust),
 		};
 	}
 	// Re-listing an already running server sends tools/list without launching anything.
 	const refusal = state.client !== null ? null : readOnlyLaunchRefusal(state.declaration, invokeOptions?.readOnly);
-	if (refusal !== null) return { listing: scope.listingFor(state), reason: refusal };
+	if (refusal !== null) return { listing: listingForMcpServer(scope, state), reason: refusal };
 	await scope.discover(state, invokeOptions?.signal, true);
 	await Promise.allSettled(
 		[state.skillsListing, state.promptsListing, state.resourcesListing].filter((p) => p !== undefined),
 	);
 	return {
-		listing: scope.listingFor(state),
+		listing: listingForMcpServer(scope, state),
 		...(state.failure !== null ? { reason: `mcp server ${id} failed: ${state.failure}` } : {}),
 	};
 }
 
 export async function ensureMcpCapability(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "ownerOf" | "discover" | "registry">,
 	name: string,
 	invokeOptions?: McpLaunchOptions,
 ): ReturnType<McpCapabilitySource["ensure"]> {
@@ -114,14 +124,13 @@ export async function ensureMcpCapability(
 	if (owner === null) return { spec: null, reason: `no declared MCP server owns ${name}` };
 	const trust = owner.declaration.trust;
 	if (trust.status !== "trusted") {
-		const remedy = mcpTrustRemedy(owner.declaration.id);
 		return {
 			spec: null,
-			reason: `mcp server ${owner.declaration.id} is ${trust.status} (${trust.reason}); it is never launched until trusted: run ${remedy.remedy} (${remedy.interactiveRemedy} in an interactive session)`,
+			reason: untrustedServerMessage(owner.declaration.id, trust),
 		};
 	}
 	// Resource capabilities are read by PanCode's rule, not the operator's, so they never start a server read-only.
-	const toolName = name.slice(`mcp_${owner.declaration.id}__`.length);
+	const toolName = mcpToolBaseName(owner.declaration.id, name);
 	const refusal = readOnlyLaunchRefusal(
 		owner.declaration,
 		invokeOptions?.readOnly,
@@ -143,7 +152,7 @@ export async function ensureMcpCapability(
 }
 
 export function checkMcpEventAuthority(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "resolveStates" | "options" | "trustOptions" | "attended">,
 	id: string,
 	launch?: { readOnly?: boolean },
 ): string | null {
@@ -166,14 +175,14 @@ export function checkMcpEventAuthority(
 	const readOnly = readOnlyLaunchRefusal(declaration, launch?.readOnly);
 	if (readOnly !== null && state.client === null) return readOnly;
 	if (state.surface !== undefined) {
-		const surface = scope.surfaceRefusal(state, `MCP server '${id}'`);
+		const surface = surfaceRefusalFor(scope, state, `MCP server '${id}'`);
 		if (surface !== null) return surface;
 	}
 	return null;
 }
 
 export async function resolveMcpEventServer(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "resolveStates" | "options" | "trustOptions" | "attended" | "discover">,
 	id: string,
 	launch?: McpLaunchOptions,
 ): Promise<McpEventServer> {
@@ -195,7 +204,7 @@ export async function resolveMcpEventServer(
 	if (state.failure !== null) return { refusal: `MCP server '${id}' failed: ${state.failure}` };
 	const client = state.client;
 	if (client === null) return { refusal: `MCP server '${id}' is not running` };
-	const surface = scope.surfaceRefusal(state, `MCP server '${id}'`);
+	const surface = surfaceRefusalFor(scope, state, `MCP server '${id}'`);
 	if (surface !== null) return { refusal: surface };
 	if (client.eventsOffered() === null) {
 		return {
@@ -209,7 +218,7 @@ export async function resolveMcpEventServer(
 }
 
 export async function resolveMcpSkillAccess(
-	scope: McpCapabilityScope,
+	scope: Pick<McpCapabilityScope, "resolveStates" | "discover" | "isClosed" | "options" | "catalogIdentity">,
 	id: string,
 	invokeOptions?: McpSkillAccessOptions,
 ): Promise<McpSkillAccess> {
@@ -222,10 +231,9 @@ export async function resolveMcpSkillAccess(
 		return { transport: null, reason: `skills of ACP client server ${id} are not loaded` };
 	}
 	if (declaration.trust.status !== "trusted") {
-		const remedy = mcpTrustRemedy(id);
 		return {
 			transport: null,
-			reason: `mcp server ${id} is ${declaration.trust.status} (${declaration.trust.reason}); it is never launched until trusted: run ${remedy.remedy} (${remedy.interactiveRemedy} in an interactive session)`,
+			reason: untrustedServerMessage(id, declaration.trust),
 		};
 	}
 	const refusal = readOnlyLaunchRefusal(declaration, invokeOptions?.readOnly);
@@ -248,7 +256,7 @@ export async function resolveMcpSkillAccess(
 		"failure" in held ||
 		(held === prior && (invokeOptions?.relist === true || Date.now() - held.listedAtMs >= held.listing.ttlMs))
 	) {
-		await scope.listSkills(state, invokeOptions?.signal);
+		await listSkillsFor(scope, state, invokeOptions?.signal);
 	}
 	const listed = state.skills;
 	if (listed === undefined) return { transport: null, reason: `mcp server ${id} has not listed its skills` };
