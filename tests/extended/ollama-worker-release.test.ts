@@ -158,5 +158,5 @@ it("parses a model load report as ids only and refuses an unbounded one (#379)",
 		false,
 	);
 	strictEqual(parseControlFrame(line({ connectionId: "ollama-t", modelId: "m".repeat(257), aliasIds: [] })).ok, false);
-	strictEqual(parseControlFrame(line({ connectionId: "ollama-t", modelId: MODEL, aliasIds: [] })).ok, false);
+	strictEqual(parseControlFrame(line({ targetId: "ollama-t", modelId: MODEL, aliasIds: [] })).ok, false);
 });

@@ -157,6 +157,7 @@ test("a live run another PanCode process owns becomes a board row fed from its r
 			started: Record<string, unknown>;
 		};
 		assert.equal(persistedOwner.started.connectionId, "t");
+		assert.equal("targetId" in persistedOwner.started, false);
 		assert.deepEqual(persistedOwner.started.routeMove, {
 			fromConnectionId: "prev",
 			fromModelId: "old-m",
