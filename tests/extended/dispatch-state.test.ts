@@ -29,6 +29,7 @@ describe("dispatch run ledger state", () => {
 			id: "run-v1",
 			agentId: "coder",
 			executionRole: "builder",
+			ledgerLocator: null,
 			task: "task",
 			targetId: "local",
 			wireModelId: "model-a",
@@ -59,6 +60,7 @@ describe("dispatch run ledger state", () => {
 		mkdirSync(pancodeStateDir(), { recursive: true });
 		const base = {
 			version: 1,
+			ledgerLocator: null,
 			task: "task",
 			targetId: "local",
 			wireModelId: "model-a",
@@ -195,11 +197,13 @@ describe("dispatch run ledger state", () => {
 			cwd: scratch.dir,
 		});
 		strictEqual(created.version, 1);
+		strictEqual(created.ledgerLocator, null);
 		await ledger.persist();
 
 		const reopened = openRunRegistry();
 		const persisted = reopened.get(created.id);
 		ok(persisted !== null);
 		strictEqual(persisted.version, 1);
+		strictEqual(persisted.ledgerLocator, null);
 	});
 });
