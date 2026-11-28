@@ -38,7 +38,7 @@ import {
 	toolCallLabel,
 	toolNamesFromAgentState,
 	toolResultSummary,
-} from "../chat-loop-messages.js";
+} from "../chat-loop/messages.js";
 import {
 	assessDraftLoop,
 	assessRepetition,
@@ -49,9 +49,9 @@ import {
 	toolCallFloodAbortReason,
 } from "../repetition-detector.js";
 import { assessToolProseLoop, runtimeNarratesToolCalls, shouldAssessToolProse } from "../tool-prose-loop.js";
-import type { TurnRuntimeDeps } from "../turn-runtime-types.js";
 import type { CallTelemetry } from "./calls.js";
 import type { AgentBuildScope } from "./scope.js";
+import type { TurnRuntimeDeps } from "./types.js";
 import type { StallWatchdog } from "./watchdog.js";
 
 function isCollectedBatchResult(toolName: string, result: unknown): boolean {

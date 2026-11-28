@@ -14,9 +14,9 @@ import {
 import { latestSkillContextState, mainSkillContextState, SKILL_CONTEXT_STATE } from "../../domains/session/entries.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import type { ChatLoopEvent, ChatNoticeEvent, CreateChatLoopDeps } from "../chat-loop.js";
-import { HOST_STATUS_NOTICE_KEY } from "../chat-loop-messages.js";
 import type { NoticeSource } from "../notice-source.js";
 import type { ChatLoopNoticesState } from "../turn-state.js";
+import { HOST_STATUS_NOTICE_KEY } from "./messages.js";
 
 /**
  * One event to every listener. A listener's throw never reaches the turn that emitted, as on the telemetry hub; the

@@ -25,7 +25,7 @@ import {
 	estimatedUsageForInterruptedTurn,
 	sumRunUsage,
 	terminalFailureFromAssistantMessage,
-} from "../../src/session-control/chat-loop-messages.js";
+} from "../../src/session-control/chat-loop/messages.js";
 import { createTurnPersistence } from "../../src/session-control/turn-persistence.js";
 import { createTurnState } from "../../src/session-control/turn-state.js";
 import {
@@ -190,7 +190,7 @@ describe("contracts/metering integrity", () => {
 			[],
 		);
 		deepStrictEqual(checkLedgerUsageKeys("src/domains/dispatch/example.ts", "payload.estimatedUsage = estimate;"), []);
-		const file = "src/session-control/chat-loop-messages.ts";
+		const file = "src/session-control/chat-loop/messages.ts";
 		const copyList = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
 		deepStrictEqual(checkLedgerUsageKeys(file, copyList), []);
 		strictEqual(

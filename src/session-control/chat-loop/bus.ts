@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { ChatLoopScope } from "./chat-loop-scope.js";
-import { createStepPipeline, createStepStartTracker, sessionStepChainStore } from "./step-start.js";
-import type { ChatLoopBusState } from "./turn-state.js";
+
+import { createStepPipeline, createStepStartTracker, sessionStepChainStore } from "../step-start.js";
+import type { ChatLoopBusState } from "../turn-state.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /** The chat loop's bus subscriptions and the step pipeline they feed. */
 export function createChatLoopBus(loop: ChatLoopScope, state: ChatLoopBusState) {

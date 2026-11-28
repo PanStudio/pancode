@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { ChatLoop, RouteMoveFit } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
-import type { TurnRuntime } from "../turn-runtime-types.js";
+import type { TurnRuntime } from "../turn-runtime/types.js";
 import type { ChatLoopRouteMoveState } from "../turn-state.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /**
  * The route-move surface: whether the running request fits another route, whether moving it leaves the

@@ -27,7 +27,6 @@ import { formatStatedWait } from "../../domains/session/retry.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { redactFinalUrlCredentials, redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
-import type { ChatLoop } from "../../session-control/chat-loop.js";
 import {
 	messageCallSpends,
 	type StructuredVerdict,
@@ -36,7 +35,8 @@ import {
 	structuredRepairPrompt,
 	THINKING_LENGTH_STOP_REASON,
 	validateStructuredAnswer,
-} from "../../session-control/chat-loop-messages.js";
+} from "../../session-control/chat-loop/messages.js";
+import type { ChatLoop } from "../../session-control/chat-loop.js";
 import { sealCompletion } from "../../tools/finish.js";
 import { openSteerChannel } from "../headless-steer.js";
 import { EXPLORATION_STALLED_EXIT_CODE } from "../lib/exit-codes.js";

@@ -581,7 +581,7 @@ async function executeRunCommand(
 				// enforce is exit 2 schema_unsupported. The module loads only when the flag is given.
 				let outputSchema: Record<string, unknown> | undefined;
 				const structured =
-					parsed.outputSchema === undefined ? undefined : await import("../session-control/chat-loop-messages.js");
+					parsed.outputSchema === undefined ? undefined : await import("../session-control/chat-loop/messages.js");
 				if (structured !== undefined && parsed.outputSchema !== undefined) {
 					const loaded = await structured.loadOutputSchema(parsed.outputSchema);
 					if (!loaded.ok) {
@@ -831,7 +831,7 @@ async function runDispatch(
 		/** `--output-schema` (SPEC 6.8): validate the sealed final answer once; no repair, no schema on the request. */
 		outputSchema?: {
 			schema: Record<string, unknown>;
-			finish: typeof import("../session-control/chat-loop-messages.js");
+			finish: typeof import("../session-control/chat-loop/messages.js");
 		};
 	},
 ): Promise<number> {

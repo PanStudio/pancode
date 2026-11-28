@@ -32,7 +32,7 @@ import {
 	THINKING_CLAMP_NOTICE_KEY,
 	turnCallsNotRunSentence,
 	turnNoAnswerSentence,
-} from "../session-control/chat-loop-messages.js";
+} from "../session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../session-control/compaction-lines.js";
 import { gatewayChainPlan } from "../tools/gateway-display.js";
 import { toolResultPresentationText } from "../tools/result-disposition.js";

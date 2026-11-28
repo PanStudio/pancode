@@ -18,8 +18,8 @@ import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
+import { createAskUserToolPolicy } from "../../src/session-control/chat-loop/messages.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
-import { createAskUserToolPolicy } from "../../src/session-control/chat-loop-messages.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
 import {
 	type AskUserQuestion,

@@ -27,8 +27,8 @@ import { createInteractiveSubscriptions } from "../../src/interactive/interactiv
 import { lastTurnSummaryFromLedger } from "../../src/interactive/session-last-turn.js";
 import { turnSpend } from "../../src/interactive/turn-spend.js";
 import type { WorkerRunEntryFields, WorkerSettledFields } from "../../src/interactive/worker-replay.js";
+import { toolResultSummary } from "../../src/session-control/chat-loop/messages.js";
 import { type ChatLoopEvent, type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
-import { toolResultSummary } from "../../src/session-control/chat-loop-messages.js";
 import { buildReplayAgentMessagesFromTurns } from "../../src/session-control/session-replay-messages.js";
 import { createTurnPersistence } from "../../src/session-control/turn-persistence.js";
 import type { ChatTurnState } from "../../src/session-control/turn-state.js";
