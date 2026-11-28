@@ -34,6 +34,7 @@ import { loadMcpServerConfig } from "../mcp/config.js";
 import type { ResourcesContract } from "../resources/contract.js";
 import { suggestableSkills } from "../resources/skills/loader.js";
 import { parseRigorOverride, rigorResolution } from "../safety/rigor.js";
+import type { SchedulingContract } from "../scheduling/contract.js";
 import { latestPriorSession } from "../session/history.js";
 import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS, type WorkspaceSnapshot } from "../session/workspace/index.js";
 import {
@@ -47,11 +48,22 @@ import {
 	sessionHasContext,
 } from "./compiler.js";
 import type { CompileSessionPromptInput, CompileWorkerPromptInput, PromptsContract } from "./contract.js";
-import { renderFleetInventory } from "./fleet-inventory.js";
 import { type FragmentTable, loadFragments } from "./fragment-loader.js";
 import { type ProjectPreloadClass, selectProjectPreload } from "./preload.js";
 
+/**
+ * Renders the worker fleet observations the prompt carries when fleet nodes are configured. The dispatch domain owns
+ * the fleet preflight records the observations read, so the composition root supplies it.
+ */
+export type FleetInventoryRenderer = (
+	settings: Readonly<PancodeSettings> | undefined,
+	scheduling: SchedulingContract | undefined,
+	cwd: string,
+	sessionId: string,
+) => string;
+
 export interface PromptsBundleOptions {
+	fleetInventory: FleetInventoryRenderer;
 	/** When true, the dynamic context.files fragment renders the empty string. */
 	noContextFiles?: boolean;
 	/** Discovery policy for the session; explicitly supplied skills remain usable. */
@@ -81,7 +93,7 @@ interface SessionPromptSourceSnapshot {
 
 export function createPromptsBundle(
 	context: DomainContext,
-	options: PromptsBundleOptions = {},
+	options: PromptsBundleOptions,
 ): DomainBundle<PromptsContract> {
 	let table: FragmentTable | null = null;
 	let fragmentEpoch = 0;
@@ -293,7 +305,7 @@ export function createPromptsBundle(
 			const session = context.getContract("session")?.current();
 			const settings = config()?.get();
 			const inventory = settings?.fleet.nodes.length
-				? renderFleetInventory(
+				? options.fleetInventory(
 						settings,
 						context.getContract("scheduling"),
 						session?.cwd ?? process.cwd(),
@@ -344,7 +356,7 @@ export function createPromptsBundle(
 					...sources.workspaceRoot,
 					...(sessionInputs.hasFleetNodes && sessionInputs.toolNames?.includes("dispatch")
 						? (() => {
-								const body = renderFleetInventory(settings, context.getContract("scheduling"), cwd, input.sessionId);
+								const body = options.fleetInventory(settings, context.getContract("scheduling"), cwd, input.sessionId);
 								return [{ id: "context.fleet", relPath: "inline/fleet", body, contentHash: sha256Hex(body), dynamic: true }];
 							})()
 						: []),

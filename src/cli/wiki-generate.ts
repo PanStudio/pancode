@@ -46,6 +46,7 @@ import {
 	wikiSourcesMatch,
 } from "../domains/context/wiki/source-content.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { DISPATCH_INTENT_PATH_LIST_CAP } from "../domains/dispatch/index.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
 import { createDispatchDomainModule } from "../domains/dispatch/module.js";
@@ -1070,7 +1071,7 @@ async function loadWikiDispatch(): Promise<{
 		ContextDomainModule,
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		createAgentsDomainModule({ loadSkills }),
 		workerHooks.middlewareModule,
 		SessionDomainModule,

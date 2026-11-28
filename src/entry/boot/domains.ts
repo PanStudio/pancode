@@ -12,6 +12,7 @@ import { createAgentsDomainModule } from "../../domains/agents/module.js";
 import { ConfigDomainModule, createConfigDomainModule } from "../../domains/config/module.js";
 import { createContextDomainModule } from "../../domains/context/module.js";
 import type { WorktreeBootRecovery } from "../../domains/dispatch/boot-recovery.js";
+import { renderFleetInventory } from "../../domains/dispatch/fleet-inventory.js";
 import { createDispatchDomainModule } from "../../domains/dispatch/module.js";
 import { ExtensionsDomainModule } from "../../domains/extensions/module.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
@@ -173,6 +174,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			createProvidersDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
 			SafetyDomainModule,
 			createPromptsDomainModule({
+				fleetInventory: renderFleetInventory,
 				noContextFiles: options.noContextFiles === true,
 				noSkills: options.noSkills === true || options.headless?.noSkills === true,
 			}),

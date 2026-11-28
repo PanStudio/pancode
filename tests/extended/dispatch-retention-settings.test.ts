@@ -15,6 +15,7 @@ import { createAgentsDomainModule } from "../../src/domains/agents/module.js";
 import type { ConfigContract } from "../../src/domains/config/index.js";
 import { ConfigDomainModule } from "../../src/domains/config/module.js";
 import { createContextDomainModule } from "../../src/domains/context/module.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { createDispatchDomainModule } from "../../src/domains/dispatch/module.js";
 import type { RunRegistry } from "../../src/domains/dispatch/state.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
@@ -90,7 +91,7 @@ test("an open dispatch ledger follows config updates and effective session overr
 		ProvidersDomainModule,
 		SafetyDomainModule,
 		createAgentsDomainModule({ loadSkills }),
-		createPromptsDomainModule({ noContextFiles: true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		createMiddlewareDomain().module,
 		SessionDomainModule,
 		TelemetryDomainModule,

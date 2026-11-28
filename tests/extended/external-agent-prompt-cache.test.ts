@@ -10,6 +10,7 @@ import type { AgentsContract } from "../../src/domains/agents/index.js";
 import { createAgentsDomainModule } from "../../src/domains/agents/module.js";
 import { ConfigDomainModule } from "../../src/domains/config/module.js";
 import { createContextDomainModule } from "../../src/domains/context/module.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { InteropDomainModule } from "../../src/domains/interop/module.js";
@@ -60,7 +61,7 @@ describe("external-agent settings reach the session prompt cache", { concurrency
 			createContextDomainModule({ noContextFiles: true }),
 			createMiddlewareDomain().module,
 			InteropDomainModule,
-			createPromptsDomainModule({ noContextFiles: true }),
+			createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		]);
 		try {
 			const config = loaded.getContract("config");

@@ -20,6 +20,7 @@ import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
 import type { isUserOriginAudienceRefusal } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { forcedAcpAgentId } from "../domains/interop/peer-modes.js";
@@ -906,7 +907,7 @@ async function runDispatch(
 		}),
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: options.noContextFiles === true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: options.noContextFiles === true }),
 		createAgentsDomainModule({ loadSkills: loadSkillCatalog }),
 		workerHooks.middlewareModule,
 		SessionDomainModule,

@@ -69,7 +69,6 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/plugins -> src/domains/extensions", 5],
 		["src/domains/prompts -> src/domains/agents", 2],
 		["src/domains/prompts -> src/domains/context", 1],
-		["src/domains/prompts -> src/domains/dispatch", 2],
 		["src/domains/prompts -> src/domains/mcp", 1],
 		["src/domains/prompts -> src/domains/resources", 1],
 		["src/domains/prompts -> src/domains/safety", 2],
@@ -101,6 +100,5 @@ export const LAYER_EXEMPTIONS: {
 		["extensions -> plugins", 1],
 		["extensions -> providers", 5],
 		["extensions -> telemetry", 2],
-		["prompts -> dispatch", 2],
 	]),
 };

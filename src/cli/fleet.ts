@@ -62,6 +62,7 @@ import {
 	fleetRunFailedMessage,
 	fleetStepFailureReason,
 } from "../domains/dispatch/fleet-end-document.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { compileFleetExecutionPlan } from "../domains/dispatch/fleet-plan.js";
 import {
 	type FleetRootRecord,
@@ -439,7 +440,7 @@ async function runFleetTracked(
 		ContextDomainModule,
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		createAgentsDomainModule({ loadSkills }),
 		workerHooks.middlewareModule,
 		createTelemetryDomainModule({ retention: retentionPruners }),

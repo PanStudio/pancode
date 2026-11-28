@@ -12,6 +12,7 @@ import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { TurnConstraints } from "../../src/core/turn-constraints.js";
 import type { AgentsContract } from "../../src/domains/agents/contract.js";
 import { createContextBundle } from "../../src/domains/context/extension.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import {
 	buildMemoryPromptSection,
 	memoryRecordStanding,
@@ -161,7 +162,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 			},
 		};
 		const context = createContextBundle(domainContext);
-		const prompts = createPromptsBundle(domainContext);
+		const prompts = createPromptsBundle(domainContext, { fleetInventory: renderFleetInventory });
 		await context.extension.start();
 		await prompts.extension.start();
 		return { bus, prompts: prompts.contract };

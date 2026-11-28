@@ -9,6 +9,7 @@ import { PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../src/core/pancode-repo.js"
 import { agentSkillToolPolicy, withModelSkillActivation } from "../../src/core/skill-activation.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { loadRecipesFromDir } from "../../src/domains/agents/registry.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { createSkillsReminderRegistration } from "../../src/domains/middleware/skills-reminder.js";
 import {
 	clearPluginSnapshots,
@@ -199,7 +200,7 @@ for (const overridePath of ["pancode-dev/SKILL.md", "pancode-dev.md", "custom-na
 it("repo guidance tracks actual skill capability, autonomy and turn restrictions without injecting skill bodies", async (t) => {
 	const { cwd } = await fixture(t);
 	const context: DomainContext = { bus: createTelemetryHub(), getContract: () => undefined };
-	const bundle = createPromptsBundle(context);
+	const bundle = createPromptsBundle(context, { fleetInventory: renderFleetInventory });
 	await bundle.extension.start();
 	t.after(() => bundle.extension.stop?.());
 	async function prompt(sessionInputs: SessionPromptInputs, autonomy = "default", workspace = cwd) {
@@ -270,7 +271,7 @@ it("repo guidance tracks actual skill capability, autonomy and turn restrictions
 		(await prompt(inputs, "default", path.dirname(cwd))).systemPrompt.includes("# Self-development skills"),
 		false,
 	);
-	const noSkills = createPromptsBundle(context, { noSkills: true });
+	const noSkills = createPromptsBundle(context, { fleetInventory: renderFleetInventory, noSkills: true });
 	await noSkills.extension.start();
 	t.after(() => noSkills.extension.stop?.());
 	const suppressed = await noSkills.contract.compileSessionPrompt({ sessionId: "disabled", cwd, sessionInputs: inputs });

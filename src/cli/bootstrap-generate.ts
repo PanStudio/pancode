@@ -26,6 +26,7 @@ import type {
 import { fallbackBootstrapOutput } from "../domains/context/index.js";
 import { createContextDomainModule } from "../domains/context/module.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
 import { createDispatchDomainModule } from "../domains/dispatch/module.js";
 import { newRunId } from "../domains/dispatch/state.js";
@@ -590,7 +591,7 @@ async function loadBootstrapDispatch(): Promise<{
 		createContextDomainModule({ noContextFiles: true }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		createAgentsDomainModule({ loadSkills }),
 		workerHooks.middlewareModule,
 		SessionDomainModule,

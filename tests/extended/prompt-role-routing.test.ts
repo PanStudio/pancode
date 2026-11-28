@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createDispatchBundle } from "../../src/domains/dispatch/extension.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import type { CompileWorkerPromptInput, PromptsContract } from "../../src/domains/prompts/contract.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
@@ -46,7 +47,7 @@ describe("production prompt role routing", { concurrency: false }, () => {
 	it("routes coordinator guidance and worker hints through turn and dispatch paths", async () => {
 		await isolateDispatchState();
 		const base = dispatchStubContext();
-		const promptBundle = createPromptsBundle(base, { noContextFiles: true });
+		const promptBundle = createPromptsBundle(base, { fleetInventory: renderFleetInventory, noContextFiles: true });
 		await promptBundle.extension.start();
 		const workerInputs: CompileWorkerPromptInput[] = [];
 		const prompts: PromptsContract = {
