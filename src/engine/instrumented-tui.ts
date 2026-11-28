@@ -223,7 +223,7 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	/** A lone root needs no stacking, and `resolveFakeCursors` below already copies what the renderer will rewrite. */
-	override render(width: number): string[] {
+	override render(width: number): readonly string[] {
 		const only = this.children.length === 1 ? this.children[0] : undefined;
 		return only === undefined ? super.render(width) : only.render(width);
 	}
