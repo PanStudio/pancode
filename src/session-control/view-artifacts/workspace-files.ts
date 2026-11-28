@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-
 import { createReadStream, readFileSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { basename, relative, resolve } from "node:path";
