@@ -32,6 +32,7 @@ import type { createAppOverlays } from "./overlays.js";
 import type { createAppPanes } from "./panes.js";
 import type { createAppPresentation } from "./presentation.js";
 import type { createAppProjection } from "./projection.js";
+import type { createAppStartup } from "./startup.js";
 
 type ApplicationShell = ReturnType<typeof createProcessInteractiveShell>;
 
@@ -85,6 +86,8 @@ export interface ApplicationScope {
 	// R-11: the report offer watcher loads after the first frame; until then nothing can be offered.
 	reportOffers: import("../../domains/report/extension.js").ReportOfferWatcher | null;
 	lastOperatorInputAt: number;
+	/** The idle worker-target preparation, armed a second after the first painted frame. */
+	startupTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/**
 	 * Assigned by the overlay stage because it renders into the presentation. The composer rail reads it
@@ -119,5 +122,6 @@ export interface ApplicationScope {
 	readonly appOverlays: ReturnType<typeof createAppOverlays>;
 	readonly appPanes: ReturnType<typeof createAppPanes>;
 	readonly appInput: ReturnType<typeof createAppInput>;
+	readonly appStartup: ReturnType<typeof createAppStartup>;
 	readonly interactiveSubscriptions: ReturnType<typeof createInteractiveSubscriptions>;
 }
