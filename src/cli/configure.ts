@@ -466,7 +466,7 @@ export async function runConfigureCommand(
 		args.workerProfileModel !== undefined ||
 		args.apiKey !== undefined ||
 		args.apiKeyEnv !== undefined ||
-		args.gateway ||
+		args.modelRouter ||
 		args.lifecycle !== undefined ||
 		args.setOrchestrator ||
 		args.setBackground ||

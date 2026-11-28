@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { liteLLMRouteFailureMessage } from "../../src/core/gateway-routing.js";
+import { liteLLMRouteFailureMessage } from "../../src/core/model-router-routing.js";
 import type { CustomEntry } from "../../src/domains/session/entries.js";
 import type { AgentMessage } from "../../src/engine/types.js";
 import { createChatPanel } from "../../src/interactive/chat-panel.js";
