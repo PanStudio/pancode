@@ -120,7 +120,7 @@ export interface WelcomeDashboardStats {
 	outputStyle?: OutputStyle;
 	cwd: string;
 	workspace: WorkspaceSnapshot | null;
-	/** Null when unset. `formatTargetLabel` owns the one spelling for that. */
+	/** Null when unset. `formatConnectionLabel` owns the one spelling for that. */
 	targetLabel: string | null;
 	modelLabel: string | null;
 	route: WelcomeRouteState;

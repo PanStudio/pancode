@@ -13,7 +13,7 @@ import type { SystemOneBreakerView } from "../domains/system-one/index.js";
 import type { TelemetryReadModel } from "../domains/telemetry/contract.js";
 import { HEALTH_WINDOW_MS } from "../domains/telemetry/health-window.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
-import { routeBreakerPhrase } from "./overlays/settings-target-rows.js";
+import { routeBreakerPhrase } from "./overlays/settings-connection-rows.js";
 import { quotaAccountRows } from "./quota-view.js";
 import {
 	chipRows,

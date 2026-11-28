@@ -112,8 +112,8 @@ function questionFirst(
 	];
 }
 
-/** What the docked surface runs: the shared target wizard, or Quick Connect from an endpoint URL. */
-export type TargetWizardOptions = HostedConnectionOptions | { mode: "url" };
+/** What the docked surface runs: the shared connection wizard, or Quick Connect from an endpoint URL. */
+export type ConnectionWizardOptions = HostedConnectionOptions | { mode: "url" };
 
 interface PendingChoice {
 	kind: "select";
@@ -134,7 +134,7 @@ function textStepKey(options: TextPromptOptions): string {
 }
 
 /** #385: prompts are dock components; the shared CLI wizard retains every step and write. */
-export class TargetWizardSurface implements Component, RowBudgetedBody, ConfigureWizardHost {
+export class ConnectionWizardSurface implements Component, RowBudgetedBody, ConfigureWizardHost {
 	private readonly abort = new AbortController();
 	readonly signal = this.abort.signal;
 	private pending: PendingChoice | PendingText | null = null;
@@ -252,7 +252,7 @@ export class TargetWizardSurface implements Component, RowBudgetedBody, Configur
 		});
 	}
 
-	async start(options: TargetWizardOptions): Promise<number> {
+	async start(options: ConnectionWizardOptions): Promise<number> {
 		try {
 			let code: number;
 			if (options.mode === "url") {
@@ -555,14 +555,14 @@ export class TargetWizardSurface implements Component, RowBudgetedBody, Configur
 	}
 }
 
-export function openTargetWizard(tui: TUI, options: TargetWizardOptions, onClose: () => void): OverlayHandle {
+export function openConnectionWizard(tui: TUI, options: ConnectionWizardOptions, onClose: () => void): OverlayHandle {
 	let handle: OverlayHandle | undefined;
 	const close = (): void => {
 		handle?.hide();
 		onClose();
 		tui.requestRender();
 	};
-	const body = new TargetWizardSurface(() => tui.requestRender(), close);
+	const body = new ConnectionWizardSurface(() => tui.requestRender(), close);
 	handle = showPancodeOverlayFrame(tui, body, {
 		title: () => {
 			const step = body.stepNumber();
