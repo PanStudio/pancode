@@ -2,7 +2,6 @@ import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
 import { setPresentationTier } from "../core/presentation-tier.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import { motionEnabled } from "../core/terminal-preferences.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import type { ContextState } from "../domains/context/index.js";
@@ -15,7 +14,7 @@ import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { SessionContract, TaskBoardSnapshot } from "../domains/session/index.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
-import type { Component, ScrollView, TUI } from "../engine/tui.js";
+import type { Component, TUI } from "../engine/tui.js";
 import type { ChatLoop, ChatLoopEvent } from "../session-control/chat-loop.js";
 import type { RunIo } from "../session-control/slash-command-types.js";
 import type { JobOperations } from "../tools/job-types.js";
@@ -28,7 +27,6 @@ import { createContextActivityStore } from "./context-activity.js";
 import type { DispatchBoardView } from "./dispatch-board.js";
 import { createDispatchBoardView } from "./dispatch-board.js";
 import { createDispatchBoardStore } from "./dispatch-board-store.js";
-import { dockTop } from "./dock.js";
 import type { FollowUpQueuePanel } from "./follow-up-queue-panel.js";
 import { createFollowUpQueuePanel } from "./follow-up-queue-panel.js";
 import type { FooterDashboardPanel } from "./footer/dashboard.js";
@@ -46,21 +44,18 @@ import { createPresentationAutocomplete } from "./presentation/autocomplete.js";
 import { createPresentationEditor } from "./presentation/editor.js";
 import { createPresentationFacts } from "./presentation/facts.js";
 import { createPresentationFooter } from "./presentation/footer.js";
+import { createPresentationLayout } from "./presentation/layout.js";
 import { createPresentationLoops } from "./presentation/loops.js";
 import { createPresentationPanels } from "./presentation/panels.js";
 import type { PresentationScope } from "./presentation/scope.js";
+import { createPresentationTickers } from "./presentation/tickers.js";
 import type { QuotaProviders } from "./quota-view.js";
 import type { SessionTranscript } from "./session-transcript.js";
-import { createSilenceTranscriptRow } from "./silence-row.js";
 import { createSlashCommandAutocompleteProvider } from "./slash-autocomplete.js";
 import type { StatusController, TurnSummary } from "./status/index.js";
 import { createStatusController } from "./status/index.js";
 import type { SmoothStreamingMode } from "./stream-pacer.js";
-import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import type { WorkspaceSurfaces } from "./surfaces/registry.js";
-import { ACTIVITY_STEP_MS } from "./theme/glyphs.js";
-import { animationStep } from "./theme/index.js";
-import { modelNickname } from "./theme/labels.js";
 import type { WelcomeDashboardComponent } from "./welcome-dashboard.js";
 import { createWelcomeDashboard } from "./welcome-dashboard.js";
 import type { WorkspaceFacts } from "./workspace-facts.js";
@@ -281,6 +276,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		lastShell: null,
 		lastCompactionStop: null,
 		dropCheck: undefined,
+		transcriptView: undefined,
 		get footer() {
 			return footer;
 		},
@@ -313,7 +309,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		},
 	};
 	const loopsStage = createPresentationLoops(scope);
-	const { resetLoopJobs, unsubscribeLoops } = loopsStage;
+	const { resetLoopJobs } = loopsStage;
 	let telemetrySnapshot: PresentationScope["telemetrySnapshot"];
 	const panelsStage = createPresentationPanels(scope);
 	const {
@@ -328,193 +324,18 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		keybindings,
 		quotaSummary,
 		recordChatEvent,
-		refreshLiveWorkspaceGit,
-		renderTrace,
-		settings,
 		statusController,
-		unbindRunReaders,
 	} = panelsStage;
 	let footer!: FooterDashboardPanel;
 	const factsStage = createPresentationFacts(scope);
-	const {
-		announceTaskMemorySeedOffer,
-		backgroundCalls,
-		dismissContextBootstrapNotices,
-		harnessFacts,
-		notifications,
-		notify,
-		unsubscribeStatusFacts,
-	} = factsStage;
+	const { announceTaskMemorySeedOffer, dismissContextBootstrapNotices, harnessFacts, notifications, notify } =
+		factsStage;
 	const footerStage = createPresentationFooter(scope);
-	const { unsubscribeProfile, unsubscribeProjection, unsubscribeTelemetry } = footerStage;
-
 	const editorStage = createPresentationEditor(scope);
 	const { announceSettingChanges, editor, editorChrome, readSettingState } = editorStage;
 	createPresentationAutocomplete(scope);
-
-	const dispatchBoard = factories.createDispatchBoardView(
-		() => dispatchBoardStore.rows(),
-		() => telemetrySnapshot,
-	);
-	const chatRenderer = factories.createChatRenderer({
-		chatPanel,
-		requestRender,
-		...(deps.resolveStreamIngress && deps.getSettings
-			? {
-					streamIngress: deps.resolveStreamIngress,
-					getSmoothStreamingMode: () => {
-						const current = deps.getSettings?.();
-						const mode = current?.interface.smoothStreaming ?? "off";
-						const autoAllowed = processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false);
-						deps.onSmoothStreamingMode?.(mode, mode === "on" || (mode === "auto" && autoAllowed));
-						return mode;
-					},
-					isAutoPacingAllowed: () => processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false),
-					...(deps.commitFrame ? { commitFrame: deps.commitFrame } : {}),
-				}
-			: {}),
-		...(renderTrace
-			? {
-					visibleEventSequence: (event) => deps.resolveVisibleEventSequence?.(event) ?? null,
-					onQueue: (eventSeq, action) => renderTrace.recordQueue(eventSeq, action),
-					onPanelApplied: (eventSeq) => renderTrace.recordPanelApplied(eventSeq),
-				}
-			: {}),
-	});
-	const io = factories.createIo({
-		appendReplayBlock: (renderBlock) =>
-			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "command-output"),
-		requestRender: () => {},
-	});
-	const pending: Component = deps.bootPending
-		? {
-				render: (width) => [...(deps.bootPending?.render(width) ?? []), ...followUpQueuePanel.render(width)],
-				invalidate: () => {
-					deps.bootPending?.invalidate();
-					followUpQueuePanel.invalidate();
-				},
-			}
-		: followUpQueuePanel;
-	let transcriptView: ScrollView | undefined;
-	const root = factories.buildLayout(
-		{
-			banner: deps.workspaceSurfaces ? deps.workspaceSurfaces.banner(banner) : banner,
-			chat: chatPanel,
-			...(deps.workspaceSurfaces ? { workspace: deps.workspaceSurfaces.board } : {}),
-			pending,
-			editor,
-			footer: footer.view,
-		},
-		{
-			mode: settings.interface?.mode ?? "regular",
-			fullscreenScrollbar: settings.interface?.fullscreenScrollbar ?? "auto",
-			getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
-			getFactsRevision: () => harnessFacts.currentRevision,
-			getBottomRegionKey: () => {
-				const ctx = contextActivityStore.current();
-				const liveCtxTick = ctx !== null && ctx.completedAtMs === null ? animationStep(Date.now()) : 0;
-				const dockFlag = dockTop(deps.tui) !== null ? 1 : 0;
-				return `${footer.isExpanded() ? 1 : 0}|${dockFlag}|${deps.getOverlayState?.() ?? "closed"}|${deps.chat.isStreaming() ? 1 : 0}|${liveCtxTick}`;
-			},
-			onTranscript: (view) => {
-				transcriptView = view;
-			},
-			// After the frame that asked: a forced request resets the renderer's baseline, which the frame still reads.
-			requestFullRedraw: () => queueMicrotask(() => deps.tui.requestRender(true)),
-		},
-	);
-	deps.mount?.(root, editor);
-
-	const scheduleInterval = deps.scheduleInterval ?? ((callback, intervalMs) => setInterval(callback, intervalMs));
-	const clearScheduledInterval =
-		deps.clearScheduledInterval ??
-		((handle: PresentationTickerHandle): void => clearInterval(handle as ReturnType<typeof setInterval>));
-	// Counters need only second resolution. The composer rail's spinner steps faster while the model, a tool or the
-	// harness is working; a wait on the operator holds a still mark, so it needs no frames at all.
-	const awaitingOperator = (): boolean =>
-		deps.isAwaitingApproval?.() === true || dockTop(deps.tui)?.frame.dockAwaitingInput?.() === true;
-	const workIsMoving = (): boolean => {
-		if (awaitingOperator()) return false;
-		if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle" || scope.localBashStartedAt !== null)
-			return true;
-		const phase = statusController.current().phase;
-		return phase !== "idle" && phase !== "ended" && phase !== "tool_blocked";
-	};
-	const presentationInterval = (): number => (motionEnabled() && workIsMoving() ? ACTIVITY_STEP_MS : 1_000);
-	let tickerInterval = presentationInterval();
-	// A minute of silence on a model call earns a transcript row that outlives the rail's escalation (F8).
-	const silenceRow = createSilenceTranscriptRow({
-		append: (render, isLive) => chatPanel.appendReplayBlock((width) => render(width), isLive),
-		modelName: (status) => modelNickname(status.modelRequest?.modelId ?? deps.getSettings?.().chat?.model),
-	});
-	let lastActivitySecond = -1;
-	const tickPresentation = (): void => {
-		if (scope.tickersStopped) return;
-		const nextInterval = presentationInterval();
-		if (nextInterval !== tickerInterval) {
-			clearScheduledInterval(footerTicker);
-			tickerInterval = nextInterval;
-			footerTicker = scheduleInterval(tickPresentation, tickerInterval);
-			footerTicker.unref?.();
-		}
-		let needsRender = tickerInterval === ACTIVITY_STEP_MS;
-		const second = Math.floor(performance.now() / 1_000);
-		if (second !== lastActivitySecond) {
-			lastActivitySecond = second;
-			silenceRow.observe(statusController.current(), Date.now());
-			const statusActive =
-				!["idle", "ended"].includes(statusController.current().phase) ||
-				scope.localBashStartedAt !== null ||
-				backgroundCalls.active().length > 0 ||
-				dispatchBoardStore.rows().some((row) => row.status === "running");
-			if (deps.chat.isStreaming() || statusActive || scope.loopSnapshot.some((job) => job.nextDueAt !== null)) {
-				// FooterView's timeBucket advances on each second and recomposes with cachedSnapshot without re-reading history budget.
-				needsRender = true;
-			}
-		}
-		if (needsRender) requestRender();
-	};
-	let footerTicker = scheduleInterval(tickPresentation, tickerInterval);
-	footerTicker.unref?.();
-	const workspaceTicker = scheduleInterval(() => {
-		void refreshLiveWorkspaceGit(true);
-		footer.refresh();
-		requestRender();
-	}, 5_000);
-	workspaceTicker.unref?.();
-
-	let beforeStatusDisposed = false;
-	let statusDisposed = false;
-	const stopTickers = (): void => {
-		if (scope.tickersStopped) return;
-		scope.tickersStopped = true;
-		clearScheduledInterval(footerTicker);
-		clearScheduledInterval(workspaceTicker);
-	};
-	const disposeBeforeStatus = (): void => {
-		if (beforeStatusDisposed) return;
-		beforeStatusDisposed = true;
-		// Before the subscriptions go: a project-context refresh already in flight
-		// must not land afterwards and ask a torn-down presentation for a frame.
-		quotaSummary.dispose();
-		banner.dispose();
-		footer.dispose();
-		unsubscribeProfile();
-		unsubscribeProjection();
-		for (const off of unsubscribeTelemetry) off();
-		if (scope.dropCheck) clearTimeout(scope.dropCheck);
-		contextActivityStore.unsubscribe();
-		unsubscribeLoops?.();
-		backgroundCalls.dispose();
-		dispatchBoardStore.unsubscribe();
-		unbindRunReaders?.();
-	};
-	const disposeStatus = (): void => {
-		if (statusDisposed) return;
-		statusDisposed = true;
-		unsubscribeStatusFacts?.();
-		statusController.dispose();
-	};
+	const { chatRenderer, dispatchBoard, io, root } = createPresentationLayout(scope);
+	const { disposeBeforeStatus, disposeStatus, stopTickers } = createPresentationTickers(scope);
 	return {
 		keybindings,
 		banner,
@@ -559,7 +380,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		changeOutputStyle: (mutation) =>
 			chatRenderer.mutate(
 				() =>
-					preserveTranscriptScroll(transcriptView, deps.terminal.columns, () => {
+					preserveTranscriptScroll(scope.transcriptView, deps.terminal.columns, () => {
 						mutation();
 						setPresentationTier(readSettingState().output);
 					}),

@@ -9,6 +9,7 @@
 
 import type { JobRecord } from "../../core/job-types.js";
 import type { TelemetryContract } from "../../domains/telemetry/index.js";
+import type { ScrollView } from "../../engine/tui.js";
 import type { FooterDashboardPanel } from "../footer/dashboard.js";
 import type { FleetBand } from "../footer/fleet-band.js";
 import type { NotificationCenter } from "../footer/notifications.js";
@@ -49,6 +50,7 @@ export interface PresentationScope {
 	/** A compaction that stopped or failed since the last turn or shell line; the rail leads with it until either. */
 	lastCompactionStop: "cancelled" | "failed" | null;
 	dropCheck: NodeJS.Timeout | undefined;
+	transcriptView: ScrollView | undefined;
 
 	footer: FooterDashboardPanel;
 	telemetrySnapshot: ReturnType<TelemetryContract["snapshot"]>;
