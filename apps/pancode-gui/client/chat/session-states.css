@@ -10,9 +10,9 @@
 	align-content: start;
 	gap: var(--space-4);
 	width: 100%;
-	max-width: calc(var(--conversation-max, 760px) + 2 * var(--space-8));
+	max-width: calc(var(--conversation-max, 760px) + 2 * var(--space-6));
 	margin-inline: auto;
-	padding: var(--space-10) var(--space-8);
+	padding: var(--space-7) var(--space-6);
 	box-sizing: border-box;
 }
 /* The placeholders rise in as one block, then each line breathes on opacity alone, staggered, which
@@ -76,7 +76,7 @@
 	align-content: center;
 	gap: var(--space-3);
 	flex: 1;
-	padding: var(--space-12) var(--space-6);
+	padding: var(--space-7) var(--space-5);
 	text-align: center;
 }
 .task-state .icon {
@@ -145,7 +145,7 @@
 .conv-banner button,
 .conv-banner a {
 	min-height: 0;
-	padding: 4px 10px;
+	padding: var(--space-1) var(--space-3);
 	font-size: var(--text-instrument);
 	white-space: nowrap;
 }

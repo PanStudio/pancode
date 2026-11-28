@@ -9,7 +9,7 @@
 	z-index: var(--layer-modal);
 	display: grid;
 	place-items: center;
-	padding: var(--space-6);
+	padding: var(--space-5);
 	background: var(--scrim);
 }
 /* A dialog is the highest thing on the page: the overlay ground, the float line and the deepest shadow.
@@ -49,7 +49,7 @@
 	align-items: flex-start;
 	justify-content: space-between;
 	gap: var(--space-4);
-	padding: 18px 20px 14px;
+	padding: var(--space-4) var(--space-5) var(--space-4);
 	border-bottom: 1px solid var(--line);
 }
 .dialog__actions {
@@ -73,7 +73,7 @@
 }
 .dialog__body {
 	overflow: auto;
-	padding: 18px 20px 22px;
+	padding: var(--space-4) var(--space-5) var(--space-5);
 }
 /* The page-wide `code` is a block for command listings; in a sentence it has to stay in the line. */
 :where(.dialog__body) :is(p, li, dd) > code {
@@ -118,7 +118,7 @@
 	display: flex;
 	align-items: center;
 	gap: var(--space-2);
-	padding: 0 10px;
+	padding: 0 var(--space-3);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
 	background: var(--wb-faint);
@@ -145,19 +145,19 @@
 	border: 0;
 	background: transparent;
 	min-height: 26px;
-	padding: 0 6px;
+	padding: 0 var(--space-2);
 	color: var(--muted);
 }
 .palette,
 .dialog-loading {
 	display: grid;
-	gap: 10px;
+	gap: var(--space-3);
 }
 /* The palette hangs from a fixed line instead of centring, so its field stays put while the result
    count changes under it, and only the result list scrolls. */
 .dialog--palette {
 	align-self: start;
-	margin-top: min(12vh, 120px);
+	margin-top: min(12vh, var(--space-9));
 	max-height: min(76vh, 760px);
 }
 .dialog--palette .dialog__body {
@@ -181,7 +181,7 @@
 	justify-content: space-between;
 	gap: var(--space-3);
 	min-height: 34px;
-	padding: 6px 12px;
+	padding: var(--space-2) var(--space-3);
 	border-radius: var(--radius-sm);
 	font-size: var(--text-meta);
 	cursor: default;
@@ -204,7 +204,7 @@
 	font-size: var(--text-instrument);
 }
 .keycaps kbd {
-	padding: 2px 5px;
+	padding: var(--space-1) var(--space-1);
 	min-width: 25px;
 	border: 1px solid var(--line-strong);
 	border-bottom-width: 2px;
@@ -225,18 +225,18 @@
 .filter {
 	display: grid;
 	gap: var(--space-3);
-	padding: 14px 0;
+	padding: var(--space-4) 0;
 }
 .filter__query {
 	display: grid;
-	gap: 6px;
+	gap: var(--space-2);
 	max-width: 420px;
 }
 .filter__group {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 6px 10px;
+	gap: var(--space-2) var(--space-3);
 }
 .filter__group-label {
 	color: var(--muted);
@@ -248,14 +248,14 @@
 .filter__chips {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 6px;
+	gap: var(--space-2);
 }
 .filter__chip {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: var(--space-2);
 	min-height: 26px;
-	padding: 2px 9px 2px 8px;
+	padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2);
 	border: 1px solid var(--line);
 	border-radius: var(--radius-sm);
 	background: transparent;
@@ -298,7 +298,7 @@
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px 14px;
+	gap: var(--space-2) var(--space-4);
 	padding-top: var(--space-2);
 	border-top: 1px solid var(--line);
 }
@@ -388,7 +388,7 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
-	padding: 6px 10px;
+	padding: var(--space-2) var(--space-3);
 	background: var(--overlay);
 	border: 1px solid var(--line);
 	font-size: var(--text-meta);
@@ -431,7 +431,7 @@
 	background: var(--overlay);
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 }
 .notice__heading strong {
 	flex: 1 1 auto;
