@@ -271,14 +271,14 @@ test("a route on the judge's own destination is skipped and the next route reads
 });
 
 test("two targets on one slot key are one destination", () => {
-	const target = (id: string, url: string) =>
+	const connection = (id: string, url: string) =>
 		({ id, runtime: "openai-compatible", url, defaultModel: "m" }) as unknown as NonNullable<
 			ReturnType<Parameters<typeof onJudgeDestination>[0]["getConnection"]>
 		>;
 	const connections = new Map([
-		["judge", target("judge", "http://10.0.0.5:8080/v1")],
-		["alias", target("alias", "http://10.0.0.5:8080/v1")],
-		["other", target("other", "http://10.0.0.6:8080/v1")],
+		["judge", connection("judge", "http://10.0.0.5:8080/v1")],
+		["alias", connection("alias", "http://10.0.0.5:8080/v1")],
+		["other", connection("other", "http://10.0.0.6:8080/v1")],
 	]);
 	const providers = { getConnection: (id: string) => connections.get(id) ?? null };
 	const judge = { connectionId: "judge", model: "m" };
