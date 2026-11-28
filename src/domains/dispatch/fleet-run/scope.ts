@@ -11,6 +11,7 @@ import type { ExecutionStepResult } from "../execution-scheduler.js";
 import type { FleetEventJournal } from "../fleet-event-journal.js";
 import type {
 	ExecuteFleetRunInput,
+	FleetNoticeKind,
 	FleetRunAgentAccess,
 	FleetRunStepEvent,
 	FleetRunStepOutcome,
@@ -96,7 +97,7 @@ export interface FleetRunScope {
 		runId: string,
 		firstReceipt: RunResult,
 	) => Promise<{ receipt: RunResult; receipts: ReadonlyArray<RunResult> }>;
-	readonly notice: (text: string, kind?: "gate" | "write-boundary") => void;
+	readonly notice: (text: string, kind?: FleetNoticeKind) => void;
 	readonly proposalMembers: Map<string, Array<{ memberId: string; request: DispatchRequest }>>;
 	readonly receiptsByStep: Map<string, StepRun>;
 	readonly recordMemberReceipts: (

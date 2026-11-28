@@ -375,6 +375,7 @@ describe("fleet cancel requests", () => {
 			},
 		});
 		const notices: string[] = [];
+		const kinds = new Map<string, string | undefined>();
 		const run = (fleetRootId: string, extra: Partial<Parameters<typeof executeFleetRun>[0]>) =>
 			executeFleetRun({
 				plan,
@@ -385,7 +386,10 @@ describe("fleet cancel requests", () => {
 				dispatch: {} as Parameters<typeof executeFleetRun>[0]["dispatch"],
 				agents: {} as Parameters<typeof executeFleetRun>[0]["agents"],
 				attributionEnabled: false,
-				onNotice: (text) => notices.push(text),
+				onNotice: (text, kind) => {
+					notices.push(text);
+					kinds.set(text, kind);
+				},
 				...extra,
 			});
 		// A fresh run stopped before it writes its durable ledger record cannot be resumed, so its idle worktree is removed.
@@ -457,6 +461,10 @@ describe("fleet cancel requests", () => {
 		strictEqual(outcome.cleanRun, true);
 		strictEqual(loadKeptTaskWorktree(root, "fleet-dd0001"), null);
 		ok(notices.includes("fleet fleet-dd0002 changed nothing; removed its task worktree"), notices.join("\n"));
+		// Keeping or removing a task worktree is what the run meant to do, so the TUI must not draw it as a failure.
+		const settledNotices = notices.filter((text) => /kept (its )?task worktree|removed its task worktree/.test(text));
+		ok(settledNotices.length >= 3, notices.join("\n"));
+		for (const text of settledNotices) strictEqual(kinds.get(text), "progress", text);
 	});
 
 	// A hosted worker publishes the main run as its lineage root, and a running attempt is not yet among the
