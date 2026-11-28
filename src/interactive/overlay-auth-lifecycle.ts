@@ -282,6 +282,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 						onAuth: ({ url, instructions }) => {
 							const safeUrl = sanitizeAuthUrl(url);
 							const safeInstructions = instructions ? sanitizeAuthText(instructions) : undefined;
+							dialog.controller.setDeviceCodeAction?.(null);
 							dialog.controller.setLines(
 								[
 									`Open: ${safeUrl}`,
@@ -291,11 +292,17 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 							);
 							maybeOpenExternalUrl(safeUrl);
 						},
-						onDeviceCode: ({ verificationUri, userCode }) => {
+						onDeviceCode: ({ verificationUri, userCode, openBrowserOnConfirm, copyCodeOnConfirm }) => {
 							const safeUri = sanitizeAuthUrl(verificationUri);
 							const safeCode = sanitizeAuthText(userCode);
 							dialog.controller.setLines([`Open: ${safeUri}`, `Enter code: ${safeCode}`, "Waiting for authentication..."]);
-							maybeOpenExternalUrl(safeUri);
+							dialog.controller.setDeviceCodeAction?.({
+								verificationUri: safeUri,
+								userCode: safeCode,
+								...(openBrowserOnConfirm === undefined ? {} : { openBrowserOnConfirm }),
+								...(copyCodeOnConfirm === undefined ? {} : { copyCodeOnConfirm }),
+								openBrowser: maybeOpenExternalUrl,
+							});
 						},
 						onPrompt: async (prompt) => (await dialog.controller.prompt(prompt.message)).trim(),
 						onSelect: (prompt) => selectOAuthOption(prompt, [`Connection: ${targetId}`, `Runtime: ${runtime.id}`]),

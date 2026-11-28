@@ -376,6 +376,121 @@ test("auth dialog strips terminal escape sequences and control characters from s
 	}
 });
 
+test("device-code auth dialog confirms browser open and code copy on Enter per provider flags, once, and stays idle with none set (C339)", async () => {
+	const { dockTop } = await import("../../src/interactive/dock.js");
+	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
+	const stubTui = {
+		terminal: { columns: 100, rows: 30, write() {} },
+		requestRender() {},
+		showOverlay: () => ({ hide() {}, setHidden() {}, isHidden: () => false }),
+	} as never;
+	const dialog = openAuthDialog(stubTui, "Connect codex", () => {});
+	try {
+		const frame = dockTop(stubTui)?.frame;
+		ok(frame);
+		const opened: string[] = [];
+		const copied: string[] = [];
+		const renderPlain = () => stripTerminalSequences(frame.render(96).join("\n"));
+
+		// Both flags set: hint names both, Enter triggers each once.
+		dialog.controller.setLines(["Open: https://auth.example.com/device", "Enter code: ABCD-1234"]);
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/device",
+			userCode: "ABCD-1234",
+			openBrowserOnConfirm: true,
+			copyCodeOnConfirm: true,
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		match(renderPlain(), /\[Enter\] open browser & copy code/u);
+		frame.handleInput("\r");
+		frame.handleInput("\r");
+		await Promise.resolve();
+		strictEqual(opened.length, 1);
+		strictEqual(opened[0], "https://auth.example.com/device");
+		strictEqual(copied.length, 1);
+		strictEqual(copied[0], "ABCD-1234");
+		doesNotMatch(renderPlain(), /\[Enter\]/u);
+
+		// Browser only:
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/browser-only",
+			userCode: "ONLY-BROW",
+			openBrowserOnConfirm: true,
+			copyCodeOnConfirm: false,
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		match(renderPlain(), /\[Enter\] open browser\b/u);
+		doesNotMatch(renderPlain(), /copy code/u);
+		frame.handleInput("\r");
+		strictEqual(opened.length, 2);
+		strictEqual(copied.length, 1);
+
+		// Copy only:
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/copy-only",
+			userCode: "ONLY-COPY",
+			openBrowserOnConfirm: false,
+			copyCodeOnConfirm: true,
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		match(renderPlain(), /\[Enter\] copy code\b/u);
+		doesNotMatch(renderPlain(), /open browser/u);
+		frame.handleInput("\r");
+		await Promise.resolve();
+		strictEqual(opened.length, 2);
+		strictEqual(copied.length, 2);
+		strictEqual(copied[1], "ONLY-COPY");
+
+		// Neither flag set (omitted or false): no Enter hint, no action.
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/none",
+			userCode: "NONE-0000",
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		doesNotMatch(renderPlain(), /\[Enter\]/u);
+		frame.handleInput("\r");
+		strictEqual(opened.length, 2);
+		strictEqual(copied.length, 2);
+
+		// Prompt open suppresses device-code Enter action.
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/prompted",
+			userCode: "PROM-0000",
+			openBrowserOnConfirm: true,
+			copyCodeOnConfirm: true,
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		const pending = dialog.controller.prompt("Verification code");
+		match(renderPlain(), /\[Enter\] submit/u);
+		frame.handleInput("\r");
+		strictEqual(await pending, "");
+		strictEqual(opened.length, 2);
+		strictEqual(copied.length, 2);
+	} finally {
+		dialog.handle.hide();
+	}
+});
+
 test("a reply the provider sent only as a summary reads as the answer, with the summary noted on the reasoning rail", () => {
 	const panel = createChatPanel();
 	panel.appendUser("question");

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
 	type Component,
+	getKeybindings,
 	Input,
 	matchesKey,
 	type OverlayHandle,
@@ -12,17 +13,28 @@ import {
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
-import { buildResponsiveHint, FocusBox, fitRow, showPancodeOverlayFrame } from "../overlay-frame.js";
+import { maybeOpenExternalUrl } from "../open-external-url.js";
+import { buildResponsiveHint, FocusBox, fitRow, type HintEntry, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { type Fact, factRows, GLYPH, pancodeTheme, selectionRow, statusChip, titleRow } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 
 const AUTH_DIALOG_WIDTH = 88;
+
+export interface AuthDeviceCodeAction {
+	verificationUri: string;
+	userCode: string;
+	openBrowserOnConfirm?: boolean;
+	copyCodeOnConfirm?: boolean;
+	openBrowser?: (url: string) => void;
+	copyText?: (text: string) => Promise<boolean | string>;
+}
 
 export interface AuthDialogHandle {
 	handle: OverlayHandle;
 	controller: {
 		setLines(lines: ReadonlyArray<string>): void;
 		appendLine(line: string): void;
+		setDeviceCodeAction?(action: AuthDeviceCodeAction | null): void;
 		prompt(label: string): Promise<string>;
 		cancel(): void;
 		dismiss(): void;
@@ -154,6 +166,7 @@ function renderMaskedInput(input: Input, width: number): string[] {
 }
 
 function createAuthDialogController(
+	tui: TUI,
 	title: string,
 	onCancel: () => void,
 ): {
@@ -164,12 +177,60 @@ function createAuthDialogController(
 	const input = new Input();
 	let lines: string[] = [];
 	let promptLabel: string | null = null;
+	let deviceCodeAction: AuthDeviceCodeAction | null = null;
+	let actionStatus: string | null = null;
+	let actionGeneration = 0;
 	let resolver: ((value: string) => void) | undefined;
 	let rejecter: ((error: Error) => void) | undefined;
 	// The static rows are memoized on the lines, the width and the skin; the
 	// input row beneath them is the only thing that changes per keystroke.
 	let revision = 0;
 	let memo: { key: string; rows: string[] } | null = null;
+
+	const copyViaClipboard = (text: string): Promise<boolean | string> =>
+		import("../../engine/clipboard.js")
+			.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => tui.terminal.write(sequence)))
+			.catch(() => "Copy failed: clipboard module did not load");
+
+	const deviceCodeHintEntry = (): HintEntry | null => {
+		if (!deviceCodeAction) return null;
+		const open = deviceCodeAction.openBrowserOnConfirm === true;
+		const copy = deviceCodeAction.copyCodeOnConfirm === true;
+		if (open && copy) return { key: "Enter", verb: "open browser & copy code", short: "open & copy" };
+		if (open) return { key: "Enter", verb: "open browser", short: "open" };
+		if (copy) return { key: "Enter", verb: "copy code", short: "copy" };
+		return null;
+	};
+
+	const setActionStatus = (generation: number, message: string): void => {
+		if (generation !== actionGeneration) return;
+		actionStatus = sanitizeAuthText(message);
+		rebuild();
+		tui.requestRender();
+	};
+
+	const activateDeviceCode = (action: AuthDeviceCodeAction): void => {
+		const generation = ++actionGeneration;
+		const open = action.openBrowserOnConfirm === true;
+		const copy = action.copyCodeOnConfirm === true;
+		setActionStatus(generation, copy ? "Copying code..." : "Opening browser...");
+		if (copy) {
+			const copyFn = action.copyText ?? copyViaClipboard;
+			void copyFn(sanitizeAuthText(action.userCode))
+				.then((result) =>
+					setActionStatus(generation, result === true ? "Code copied to clipboard" : result || "Copy code manually"),
+				)
+				.catch(() => setActionStatus(generation, "Copy code manually"));
+		}
+		if (open) {
+			try {
+				const openFn = action.openBrowser ?? maybeOpenExternalUrl;
+				openFn(sanitizeAuthUrl(action.verificationUri));
+			} catch {
+				// Launcher failures must not interrupt sign-in.
+			}
+		}
+	};
 
 	let bodyRows = 0;
 	const view: Component & { setBodyRows(rows: number): void } = {
@@ -179,7 +240,14 @@ function createAuthDialogController(
 		render(width: number): string[] {
 			const key = `${width}|${revision}|${skinEpoch()}`;
 			if (memo?.key !== key) {
-				memo = { key, rows: [titleRow(pancodeTheme(), title, width), ...renderAuthLines(lines, width)] };
+				const statusRows =
+					actionStatus !== null
+						? wrapTextWithAnsi(pancodeTheme().fg("annotation", normalizeAuthLine(actionStatus)), Math.max(1, width))
+						: [];
+				memo = {
+					key,
+					rows: [titleRow(pancodeTheme(), sanitizeAuthText(title), width), ...renderAuthLines(lines, width), ...statusRows],
+				};
 			}
 			if (promptLabel === null) return memo.rows;
 			const field = [
@@ -235,6 +303,12 @@ function createAuthDialogController(
 				backOutOneLayer(escapeLayers());
 				return;
 			}
+			if (promptLabel === null && deviceCodeAction !== null && getKeybindings().matches(data, "tui.select.confirm")) {
+				const action = deviceCodeAction;
+				deviceCodeAction = null;
+				activateDeviceCode(action);
+				return;
+			}
 			if (promptLabel) input.handleInput(data);
 		},
 	});
@@ -260,15 +334,21 @@ function createAuthDialogController(
 		controller: {
 			setLines,
 			appendLine,
+			setDeviceCodeAction,
 			prompt,
 			cancel,
 			dismiss,
 		},
-		getHint: (innerWidth) =>
-			buildResponsiveHint(
-				promptLabel ? [{ key: "Enter", verb: "submit" }] : [],
-				escapeHintEntry(escapeLayers()),
-			)(innerWidth),
+		getHint: (innerWidth) => {
+			const entries: HintEntry[] = [];
+			if (promptLabel) {
+				entries.push({ key: "Enter", verb: "submit" });
+			} else {
+				const confirmHint = deviceCodeHintEntry();
+				if (confirmHint) entries.push(confirmHint);
+			}
+			return buildResponsiveHint(entries, escapeHintEntry(escapeLayers()))(innerWidth);
+		},
 	};
 
 	function rebuild(): void {
@@ -276,7 +356,14 @@ function createAuthDialogController(
 		box.invalidate();
 	}
 
+	function clearDeviceCodeAction(): void {
+		actionGeneration += 1;
+		deviceCodeAction = null;
+		actionStatus = null;
+	}
+
 	function rejectPending(message: string): void {
+		clearDeviceCodeAction();
 		if (!rejecter) return;
 		const reject = rejecter;
 		resolver = undefined;
@@ -297,7 +384,16 @@ function createAuthDialogController(
 		rebuild();
 	}
 
+	function setDeviceCodeAction(action: AuthDeviceCodeAction | null): void {
+		clearDeviceCodeAction();
+		if (action && (action.openBrowserOnConfirm === true || action.copyCodeOnConfirm === true)) {
+			deviceCodeAction = action;
+		}
+		rebuild();
+	}
+
 	function prompt(label: string): Promise<string> {
+		clearDeviceCodeAction();
 		promptLabel = label;
 		input.setValue("");
 		rebuild();
@@ -318,7 +414,7 @@ function createAuthDialogController(
 }
 
 export function openAuthDialog(tui: TUI, title: string, onCancel: () => void): AuthDialogHandle {
-	const { box, controller, getHint } = createAuthDialogController(title, onCancel);
+	const { box, controller, getHint } = createAuthDialogController(tui, title, onCancel);
 	const handle = showPancodeOverlayFrame(tui, box, {
 		anchor: "center",
 		width: AUTH_DIALOG_WIDTH,
