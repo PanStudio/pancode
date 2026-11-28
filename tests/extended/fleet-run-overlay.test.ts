@@ -405,11 +405,7 @@ test("an earlier fleet read from its record counts steps and loops as the live r
 });
 
 test("Collectives overlay distinguishes owned and inherited collectives sharing id c1 on a forked session", () => {
-	const makeCollective = (
-		ledger: string,
-		origin: string,
-		inherited: boolean,
-	): ScopedCollectiveView => ({
+	const makeCollective = (ledger: string, origin: string, inherited: boolean): ScopedCollectiveView => ({
 		id: "c1",
 		ledger,
 		status: "open",
@@ -417,9 +413,9 @@ test("Collectives overlay distinguishes owned and inherited collectives sharing 
 		policy: {
 			form: "peers",
 			origin,
-			audience: "open",
+			audience: "all",
 			settle: { kind: "all" },
-			failure: "fail-fast",
+			failure: "stop",
 			carry: "none",
 			limits: { workers: 2, writers: 1 },
 			isolation: "unenforced",
@@ -441,8 +437,7 @@ test("Collectives overlay distinguishes owned and inherited collectives sharing 
 
 	const snap: CollectivesSnapshot = {
 		ledger: "sess-child",
-		reader: { role: "coord" },
-		cursor: { epoch: 1, seq: 2 },
+		cursor: { ledger: "sess-child", epoch: 1, seq: 2 },
 		collectives: [
 			makeCollective("sess-parent", "parent-origin", true),
 			makeCollective("sess-child", "child-origin", false),

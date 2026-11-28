@@ -578,7 +578,7 @@ test("resolveSessionCollectivesScope normalizes non-ledger-safe session ids and 
 	let updates = 0;
 	const follower = createCollectivesViewFollower(
 		service,
-		{ ledger: "sess-invisible", reader: { role: "member", member: "m1" } },
+		{ ledger: "sess-invisible", reader: { role: "member", collective: "c1", member: "m1" } },
 		{
 			coalesceMs: 0,
 			onUpdate: () => {
@@ -589,13 +589,13 @@ test("resolveSessionCollectivesScope normalizes non-ledger-safe session ids and 
 	try {
 		strictEqual(follower.cursor().seq, 1);
 		strictEqual(follower.snapshot().cursor.seq, 1);
-		// Append a private message addressed to m2 (invisible to member m1), advancing seq to 2.
+		// Append a coord-only entry (invisible to member m1), advancing seq to 2.
 		entries.push(
 			makeEntry(
 				2,
 				"c1",
-				{ kind: "message", to: ["m2"], text: "private to m2" },
-				{ author: { principal: "coord" } },
+				{ kind: "directive", target: "m2", sequence: 1, bytes: 12, hash: "4".repeat(64) },
+				{ author: { principal: "operator" }, aud: "coord" },
 			),
 		);
 		strictEqual(follower.pull(), true);

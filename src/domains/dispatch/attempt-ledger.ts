@@ -2,7 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import type { LedgerEntry, LedgerProposal, LedgerRefusalCode, LedgerWireEntry } from "../../lib/worker-wire/agentives.js";
+import type {
+	LedgerEntry,
+	LedgerProposal,
+	LedgerRefusalCode,
+	LedgerWireEntry,
+} from "../../lib/worker-wire/agentives.js";
 import type { LedgerDelivery } from "../../lib/worker-wire/peer-data.js";
 import {
 	type AgentLedger,
