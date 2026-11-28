@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { PancodeSettings } from "../core/config.js";
 import { installDiagnosticSink } from "../core/diagnostics.js";
-import { GLYPH } from "../core/glyphs.js";
-import { flushHarnessProfile, hydrateHarnessProfile } from "../core/harness-profile.js";
+import { hydrateHarnessProfile } from "../core/harness-profile.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import { immediateSequence } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { subscribeExtensionObservations } from "../domains/extensions/bus-observations.js";
-import { holdExitSummaryForLauncher } from "../domains/mux/workspace/exit-summary-handoff.js";
-import type { ThinkingLevel } from "../domains/providers/index.js";
-import { TuiAltScreen } from "../engine/tui.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
 import { createAppEditor } from "./application/editor.js";
 import { createAppExtensions } from "./application/extensions.js";
+import { createAppInput } from "./application/input.js";
 import {
 	createAppOverlays,
 	REPORT_OFFER_AWAY_MS,
@@ -32,31 +28,17 @@ import type { ApplicationController } from "./application-controller.js";
 import { warmTranscriptRender } from "./chat-panel.js";
 import { appendNotice } from "./command-output.js";
 import { presentContextCommands } from "./context-command-presentation.js";
-import { renderExitSummary, renderExitWithoutConversation } from "./exit-summary.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
-import { pressFilesKey } from "./interactive-dock-keys.js";
-import { explainProtectedExit } from "./interactive-exit-explanation.js";
-import { createInteractiveInputRuntime } from "./interactive-input-runtime.js";
-import { dispatchInteractiveAction } from "./interactive-key-actions.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
-import { resolveAvailableThinkingLevels } from "./interactive-slash-runtime.js";
-import { releaseRegularDock, returnToLiveEdge } from "./layout.js";
+import { returnToLiveEdge } from "./layout.js";
 import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
-import { describePanesLeftBehind } from "./panes-runtime.js";
-import { slashDraftUnderApprovalNotice } from "./permission-hint.js";
-import { suspendProcessUntilContinued } from "./process-suspend.js";
 import { projectShadowNotice } from "./project-shadow-notice.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
-
-function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArray<ThinkingLevel> {
-	const settings = deps.getSettings?.();
-	return settings ? resolveAvailableThinkingLevels(deps.providers, settings) : ["off"];
-}
 
 export async function createInteractiveApplication(host: InteractiveDeps): Promise<number> {
 	const deps = presentContextCommands(host);
@@ -201,6 +183,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		sessionFile,
 		refreshLiveWorkspaceGit,
 		renderTrace,
+		dumpInputWedgeOnTerminate,
 		liveEdge,
 		get refreshPresentationFooter() {
 			return refreshPresentationFooter;
@@ -274,6 +257,18 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get applicationController() {
 			return applicationController;
 		},
+		set applicationController(value) {
+			applicationController = value;
+		},
+		get agentRunEnded() {
+			return agentRunEnded;
+		},
+		get removeDiagnosticSink() {
+			return removeDiagnosticSink;
+		},
+		get operatorSubscriptions() {
+			return operatorSubscriptions;
+		},
 		get detachedBatchWake() {
 			return detachedBatchWake;
 		},
@@ -289,20 +284,16 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get appPanes() {
 			return appPanes;
 		},
+		get appInput() {
+			return appInput;
+		},
 		get interactiveSubscriptions() {
 			return interactiveSubscriptions;
 		},
 	};
 	const appExtensions = createAppExtensions(scope);
-	const {
-		updateAbort,
-		armDeferredUpdate,
-		extensionPane,
-		operatorExtensions,
-		devSession,
-		workspaceSurfaces,
-		ambientSurfaces,
-	} = appExtensions;
+	const { updateAbort, armDeferredUpdate, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
+		appExtensions;
 	const appPresentation = createAppPresentation(scope);
 	const {
 		presentation,
@@ -312,400 +303,23 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		notifications,
 		notify,
 		editor,
-		dispatchBoard,
 		chatRenderer,
 		yoloActivation,
-		settingActions,
-		dockKeys,
 		yaziBridge,
-		detachYaziBridge,
-		agentProgress,
-		terminalColors,
 		busNoticeSink,
-		loopJobs,
-		attachController,
 	} = appPresentation;
 	const appProjection = createAppProjection(scope);
-	const { eventProjection, recordFeature, cancelSubmitExpansions, interactiveRestart } = appProjection;
+	const { interactiveRestart } = appProjection;
 	const slashRuntime = createAppSlash(scope);
 
 	const appEditor = createAppEditor(scope);
-	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = appEditor;
+	const { editorSubmit } = appEditor;
 	const appOverlays = createAppOverlays(scope);
-	const {
-		openResumeOverlayState,
-		cancelSelectedDispatch,
-		steerSelectedDispatch,
-		cancelActiveRun,
-		startNewSession,
-		announceEmptyScopedSet,
-		backgroundActiveDispatch,
-	} = appOverlays;
+	const { openResumeOverlayState, startNewSession } = appOverlays;
 	const appPanes = createAppPanes(scope);
-	const {
-		mux,
-		muxBridge,
-		showMachineTurn,
-		peerInbox,
-		detachedBatchWake,
-		watchPane,
-		detachWatchPane,
-		pressWorkersKey,
-		cycleOutputStyle,
-		detachWorkersDockKey,
-		watchSelectedDispatch,
-		followBoardSelection,
-		interactiveSubscriptions,
-	} = appPanes;
-	const exitBlocker = (): "editor" | "work" | "settling" | null => {
-		if (editor.getText().length > 0) return "editor";
-		const queue = deps.chat.queuedMessages();
-		if (
-			deps.chat.turnPreparation().phase !== "idle" ||
-			deps.dispatch.snapshot().running.length > 0 ||
-			editorSubmit.hasActiveEditorBash() ||
-			operatorExtensions?.busy ||
-			queue.steer.length + queue.followUp.length > 0
-		)
-			return "work";
-		if (deps.chat.isStreaming()) return agentRunEnded ? "settling" : "work";
-		return null;
-	};
-	// A Ctrl+D in the settle tail exits once the turn settles instead of being
-	// refused with nothing visible left. The bound keeps a stuck settle from
-	// holding the exit; the guard runs again afterwards, so the wait never
-	// exits past work that started meanwhile.
-	let exitAwaitingSettle = false;
-	const exitAfterSettle = (): void => {
-		if (exitAwaitingSettle) return;
-		exitAwaitingSettle = true;
-		let bound: ReturnType<typeof setTimeout> | undefined;
-		void Promise.race([
-			deps.chat.whenSettled(),
-			new Promise<void>((resolve) => {
-				bound = setTimeout(resolve, 2_000);
-				bound.unref?.();
-			}),
-		]).then(() => {
-			clearTimeout(bound);
-			exitAwaitingSettle = false;
-			const blocker = exitBlocker();
-			if (blocker === null) void applicationController.shutdown();
-			else if (blocker !== "editor") explainProtectedExit(deps, editorSubmit, operatorExtensions, notify);
-		});
-	};
-
-	let queueAtDispose: readonly string[] | null = null;
-	// What the operator typed, not its expansion; a peer's prompt is not theirs to resend.
-	const undeliveredMessages = (): readonly string[] =>
-		queueAtDispose ??
-		deps.chat
-			.queueEntries()
-			.filter((entry) => entry.origin === undefined)
-			.map((entry) => entry.display?.text ?? entry.text);
-	applicationController = createInteractiveInputRuntime({
-		tui,
-		...extensionPane.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
-		hasQueuedMessages: () => {
-			const queue = deps.chat.queuedMessages();
-			return queue.steer.length + queue.followUp.length > 0;
-		},
-		explainProtectedExit: () => explainProtectedExit(deps, editorSubmit, operatorExtensions, notify, "Ctrl+C"),
-		explainEscapeGuard: () =>
-			notifications.add({
-				level: "info",
-				key: "keyboard:escape",
-				text: editorSubmit.hasActiveEditorBash()
-					? `Command still going ${GLYPH.sep} Esc again stops it`
-					: `Run still going ${GLYPH.sep} Esc again cancels`,
-				ttlMs: 2_500,
-			}),
-		hasActiveEditorBash: () => editorSubmit.hasActiveEditorBash(),
-		noteDraftCleared: (undoKey) =>
-			notifications.add({
-				level: "info",
-				key: "keyboard:draft-cleared",
-				text: `Draft cleared ${GLYPH.sep} ${undoKey} brings it back`,
-				ttlMs: 4_000,
-			}),
-		explainDraftUnderApproval: (draft) => {
-			const notice = slashDraftUnderApprovalNotice(draft);
-			if (notice !== null) notify("info", notice, "permission:slash-draft");
-		},
-		cancelSteerDraft: () => {
-			const agent = editor.dropSteerTarget();
-			if (agent === null) return false;
-			notify(
-				"info",
-				`Steer to ${agent} not sent. ${editor.getText().length > 0 ? "Your text stays as a draft; Enter now sends it to PanCode." : ""}`.trim(),
-				"steer:cancelled",
-			);
-			tui.requestRender();
-			return true;
-		},
-		explainThinkingUnavailable: () => notify("info", "Thinking is not adjustable on this model", "keyboard:thinking"),
-		explainSearchUnavailable: () =>
-			notify("info", "PanCode transcript search requires fullscreen; use your terminal's Find", "keyboard:search"),
-		keybindings,
-		dispatchAction: dispatchInteractiveAction,
-		actions: {
-			suspendProcess: () => {
-				if (process.platform === "win32") {
-					notify("info", "Suspend is not supported on Windows.", "keyboard:suspend");
-					return;
-				}
-				// Fullscreen leaves the alternate screen as it found the shell's: stopping
-				// otherwise reprints the whole transcript, draft included, into the shell's
-				// scrollback on every Ctrl+Z. Inline mode moves below its frame first.
-				void suspendTerminalAsync(suspendProcessUntilContinued, tui instanceof TuiAltScreen).then(
-					(suspended) => {
-						if (!suspended) {
-							notify("info", "Ctrl+Z needs PanCode started from an interactive shell with job control", "keyboard:suspend");
-						}
-					},
-					(err: unknown) => {
-						notify("error", `Could not suspend: ${err instanceof Error ? err.message : String(err)}`, "keyboard:suspend");
-					},
-				);
-			},
-			canExit: () => {
-				const blocker = exitBlocker();
-				if (blocker === "settling") exitAfterSettle();
-				else if (blocker === "work") explainProtectedExit(deps, editorSubmit, operatorExtensions, notify);
-				return blocker === null;
-			},
-			recordFeature,
-			openQueueNavigator: () => scope.overlayLifecycle.openQueueNavigatorState(),
-			cycleOutputStyle,
-			toggleAutonomy: () => {
-				const settings = deps.getSettings?.();
-				if (!settings || !settingActions.commitSetting) return;
-				const next = structuredClone(settings) as PancodeSettings;
-				next.safety.autonomy = settings.safety.autonomy === "yolo" ? "default" : "yolo";
-				settingActions.commitSetting("safety.autonomy", next, "session", "keybinding");
-				footer.refresh();
-				tui.requestRender();
-			},
-			availableThinkingLevels: () => availableInteractiveThinkingLevels(deps),
-			onCycleThinking: () => settingActions.onCycleThinking?.(),
-			cycleScopedModelForward: () => {
-				if (settingActions.onCycleScopedModelForward?.() === false) announceEmptyScopedSet();
-			},
-			cycleScopedModelBackward: () => {
-				if (settingActions.onCycleScopedModelBackward?.() === false) announceEmptyScopedSet();
-			},
-			backgroundActiveDispatch,
-			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
-			toggleWorkersDock: () => pressWorkersKey("composer"),
-		},
-		overlay: scope.overlayLifecycle,
-		refreshFooter: () => footer.refresh(),
-		onLeaderStateChange: (pending) => {
-			scope.leaderArmed = pending;
-		},
-		onShutdownArmedChange: (armed, detail) => {
-			const workers = armed ? deps.dispatch.snapshot().running.length : 0;
-			scope.shutdownArmed = !armed
-				? false
-				: [
-						// The draft stays while the window is open; quitting prints it and saves nothing.
-						...(detail?.draftKept === true ? ["draft kept, printed on quit"] : []),
-						// Quitting drains the fleet, which is not obvious from a composer with nothing in it.
-						...(workers > 0 ? [`${workers} worker${workers === 1 ? "" : "s"} will stop`] : []),
-						`Ctrl+C again to quit${detail ? ` (${detail.secondsLeft}s)` : ""}`,
-					].join(` ${GLYPH.sep} `);
-			// The footer caches its composed text, and arming only requested a frame.
-			// Without a recompose the hint showed when some other refresh happened
-			// to land and the expiry left it standing, so it was never tied to the
-			// double-tap window it announces.
-			footer.refresh();
-		},
-		dispatchBoard: {
-			selectPrevious: () => {
-				dispatchBoard.selectPrevious();
-				followBoardSelection();
-			},
-			selectNext: () => {
-				dispatchBoard.selectNext();
-				followBoardSelection();
-			},
-			toggleDetail: () => dispatchBoard.toggleDetail(),
-			scrollDetail: (direction) => dispatchBoard.scrollDetail(direction),
-			// Without this the Esc router read every detail as closed, so the rail's `[Esc] hide` closed the whole board.
-			detailExpanded: () => dispatchBoard.detailExpanded(),
-			cancelArmed: () => dispatchBoard.cancelArmed(),
-			armCancel: (on) => dispatchBoard.armCancel(on),
-		},
-		watchSelectedDispatch,
-		steerSelectedDispatch,
-		cancelSelectedDispatch,
-		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
-		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
-		isStreaming: () =>
-			deps.chat.isStreaming() ||
-			deps.chat.turnPreparation().phase !== "idle" ||
-			(operatorExtensions?.busy ?? false) ||
-			(scope.upgradeFlow?.isRunning() ?? false),
-		cancelActiveRun,
-		editor,
-		editorSubmit,
-		requestRender: () => tui.requestRender(),
-		// These are the operator's dismissals; dismissing the report offer is a no to its fingerprint.
-		notifications: {
-			...notifications,
-			dismiss: (idOrKey) => {
-				const offer = notifications.list().find((entry) => entry.key === REPORT_OFFER_NOTICE_KEY);
-				if (offer !== undefined && (offer.id === idOrKey || offer.key === idOrKey)) scope.reportOffers?.decline();
-				return notifications.dismiss(idOrKey);
-			},
-			dismissAll: () => {
-				scope.updateMonitor?.dismiss();
-				if (notifications.list().some((entry) => entry.key === REPORT_OFFER_NOTICE_KEY)) scope.reportOffers?.decline();
-				notifications.dismissAll();
-			},
-		},
-		shutdown: {
-			stopTickers: presentation.stopTickers,
-			disposeInteractiveTickers: interactiveTickers.dispose,
-			disposeBeforeStatus: presentation.disposeBeforeStatus,
-			disposeProjectionPrimary: eventProjection.disposePrimary,
-			disposeStatus: presentation.disposeStatus,
-			disposeProjectionRemaining: eventProjection.disposeRemaining,
-			disposeOverlay: scope.overlayLifecycle.dispose,
-			stopAgentProgress: agentProgress.stop,
-			disposeChat: () => {
-				// Disposing empties the queues, and the exit screen still has to name what was in them.
-				queueAtDispose = undeliveredMessages();
-				deps.chat.dispose();
-			},
-			disposeSubscriptions: () => {
-				clearTimeout(scope.updateTimer);
-				updateAbort.abort();
-				clearTimeout(scope.operatorTimer);
-				for (const unsubscribe of operatorSubscriptions) unsubscribe();
-				void ambientSurfaces?.dispose();
-				devSession?.dispose();
-				void operatorExtensions?.dispose();
-				loopJobs?.dispose();
-				terminalColors.dispose();
-				detachYaziBridge?.();
-				yaziBridge?.dispose();
-				detachWorkersDockKey?.();
-				detachWatchPane?.();
-				watchPane?.dispose();
-				muxBridge?.dispose();
-				peerInbox?.dispose();
-				attachController.dispose();
-				detachedBatchWake.dispose();
-				interactiveSubscriptions.dispose();
-				exitSummary.dispose();
-				steerReceipts.dispose();
-				flushHarnessProfile();
-			},
-		},
-		beforeStopUi: (() => {
-			let settlement: Promise<void> | null = null;
-			return () => {
-				settlement ??= chatRenderer
-					.flushAndCommit("teardown")
-					.finally(() => chatRenderer.dispose())
-					.then(async () => {
-						// The regular screen's last frame stays in scrollback above the exit summary.
-						if (releaseRegularDock(presentation.root)) await shell.commitCurrentFrame(300);
-					});
-				return settlement;
-			};
-		})(),
-		stopUi: () => {
-			removeDiagnosticSink();
-			if (lease) void lease.close();
-			else shell.stop();
-		},
-		cancelParkedCalls: (reason) => deps.toolRegistry?.cancelParkedCalls(reason),
-		onCleanExit: (trigger) => {
-			if (sessionFile && !getTerminationCoordinator().hasExitHandoff()) {
-				sessionFile.record(trigger === "interrupt" ? "interrupted" : "quit", 0);
-			}
-			const ui = deps.getSettings?.().interface;
-			const snapshot = exitSummary.snapshot();
-			// A terminal may take a column back (a scrollbar) once the alternate screen closes, after the summary has
-			// read the old width, so a fullscreen exit leaves the last column free (tui-verify 17).
-			const exitColumns = Math.max(1, (process.stdout.columns ?? 80) - (tui.mode === "fullscreen" ? 1 : 0));
-			const lines =
-				snapshot === null
-					? renderExitWithoutConversation(ui?.exitSummary ?? "on", process.stdout.isTTY === true)
-					: renderExitSummary(
-							snapshot,
-							ui?.exitSummary ?? "on",
-							exitColumns,
-							process.stdout.isTTY === true,
-							ui?.outputDetail ?? "standard",
-							process.stdout.rows ?? 48,
-						);
-			if (lines.length === 0) return;
-			const text = `${lines.join("\n")}\n`;
-			process.stdout.write(text);
-			// In PanCode's private pane host this pane closes with the workspace, so the
-			// exit marker also carries the summary to the operator's own terminal.
-			holdExitSummaryForLauncher(text);
-		},
-		onShutdown: async () => {
-			// The terminal is already stopped here and the domains have not, so this
-			// is the one moment a plain line about the pane host can both be read
-			// and still see the registry that shutdown is about to forget.
-			const leftBehind = mux && mux.mode !== "none" && mux.available() ? describePanesLeftBehind(mux) : null;
-			if (leftBehind !== null) process.stderr.write(`${leftBehind}\n`);
-			try {
-				if (dumpInputWedgeOnTerminate) process.off("SIGTERM", dumpInputWedgeOnTerminate);
-				await operatorExtensions?.dispose();
-				// Finish terminal release before the exit handoff can start another reader.
-				if (lease) await lease.close();
-				else await shell.settle();
-				await deps.onShutdown();
-			} finally {
-				if (lease) await lease.close();
-				else await shell.settle();
-			}
-		},
-		registerInputListener: (listener) => {
-			const handleInput: typeof listener = (data) => {
-				if (scope.arcade?.isOpen()) {
-					scope.arcade.handleInput(data);
-					return { consume: true };
-				}
-				scope.lastOperatorInputAt = Date.now();
-				scope.reportOffers?.poke();
-				const overlayState = scope.overlayLifecycle.getState();
-				try {
-					return listener(data);
-				} catch (error) {
-					if (overlayState === "closed") throw error;
-					scope.overlayLifecycle.closeOverlay();
-					notify(
-						"error",
-						`Overlay closed after an input error: ${error instanceof Error ? error.message : String(error)}`,
-						"overlay:input-error",
-					);
-					return { consume: true };
-				}
-			};
-			if (lease) lease.registerApplicationInput(handleInput);
-			else tui.setApplicationInputPolicy(handleInput);
-		},
-		...(lease
-			? {
-					signals: lease.applicationSignals,
-					// The lease registered its exactly-once drain before hydration.
-					registerTerminalTeardown: () => {},
-				}
-			: {}),
-		...(renderTrace
-			? {
-					onInputIngress: (action, data) =>
-						renderTrace.recordInputIngress(action, Buffer.byteLength(data, "utf8"), action !== "no-visual-change"),
-				}
-			: {}),
-	});
+	const { mux, showMachineTurn, detachedBatchWake, watchPane, interactiveSubscriptions } = appPanes;
+	const appInput = createAppInput(scope);
+	const { undeliveredMessages } = appInput;
 
 	const operatorSubscriptions = operatorExtensions
 		? (["session.started", "session.ended", "session.parked", "session.reattached", "session.turn_switched"] as const)
@@ -751,7 +365,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				deps.onHydratedFrameCommit?.(frameId, interactivity);
 			},
 		});
-		if (!adopted) void applicationController.shutdown();
+		if (!adopted) void scope.applicationController.shutdown();
 	} else {
 		void shell.nextCommittedFrame().then(() => {
 			void hydrateHarnessProfile();
@@ -1000,7 +614,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		if (message) notify(level, message, `diagnostic:${message}`);
 	});
 	try {
-		return await applicationController.run;
+		return await scope.applicationController.run;
 	} finally {
 		clearTimeout(scope.updateTimer);
 		updateAbort.abort();

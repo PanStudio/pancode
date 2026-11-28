@@ -27,6 +27,7 @@ import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";
 import type { createAppEditor } from "./editor.js";
 import type { createAppExtensions } from "./extensions.js";
+import type { createAppInput } from "./input.js";
 import type { createAppOverlays } from "./overlays.js";
 import type { createAppPanes } from "./panes.js";
 import type { createAppPresentation } from "./presentation.js";
@@ -52,6 +53,7 @@ export interface ApplicationScope {
 	readonly sessionFile: ReturnType<typeof createSessionFileRecorder> | null;
 	readonly refreshLiveWorkspaceGit: WorkspaceFacts["refreshLiveWorkspaceGit"];
 	readonly renderTrace: ReturnType<typeof getActiveRenderTrace>;
+	readonly dumpInputWedgeOnTerminate: (() => void) | null;
 	readonly liveEdge: () => void;
 	refreshPresentationFooter: () => void;
 
@@ -104,11 +106,18 @@ export interface ApplicationScope {
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;
 	readonly appPresentation: ReturnType<typeof createAppPresentation>;
-	readonly applicationController: ApplicationController;
+	/** Assigned by the input stage; the exit wait and the lease adopt read it after construction. */
+	applicationController: ApplicationController;
+	/** False from agent_start until agent_end, so the exit guard tells a run from its settle tail. */
+	readonly agentRunEnded: boolean;
+	/** Installed after first paint; until then a no-op. */
+	readonly removeDiagnosticSink: () => void;
+	readonly operatorSubscriptions: readonly (() => void)[];
 	readonly detachedBatchWake: ReturnType<typeof createDetachedBatchWake>;
 	readonly appProjection: ReturnType<typeof createAppProjection>;
 	readonly appEditor: ReturnType<typeof createAppEditor>;
 	readonly appOverlays: ReturnType<typeof createAppOverlays>;
 	readonly appPanes: ReturnType<typeof createAppPanes>;
+	readonly appInput: ReturnType<typeof createAppInput>;
 	readonly interactiveSubscriptions: ReturnType<typeof createInteractiveSubscriptions>;
 }
