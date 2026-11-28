@@ -73,7 +73,7 @@ const SESSION_STAGES: ReadonlyArray<readonly [name: string, roots: ReadonlyArray
 			"src/domains/dispatch/index.ts",
 			"src/domains/memory/index.ts",
 			"src/domains/context/index.ts",
-			"src/domains/resources/index.ts",
+			"src/domains/hub/index.ts",
 			"src/domains/safety/index.ts",
 			"src/tools/bootstrap.ts",
 		],
@@ -92,7 +92,7 @@ const SESSION_STAGES: ReadonlyArray<readonly [name: string, roots: ReadonlyArray
  * static closure and pins `run --help` to load nothing of the run command.
  * `help` keeps `help --json` to the kit and the command specs: without it the
  * kit shared a file with the import() namespace stub of
- * src/domains/prompts/preload.ts, whose imports load the session stage.
+ * src/domains/context/preload.ts, whose imports load the session stage.
  * `fleetHelp` does the same for `fleet --help`, whose file otherwise folded in
  * the import() namespace stub of src/domains/session/tree/active-path.ts.
  * `fleetStatus` keeps `fleet status` off the providers stage, and

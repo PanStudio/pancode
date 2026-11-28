@@ -367,14 +367,14 @@ const litellmRuntime: RuntimeDescriptor = {
 
 	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
-			// A LiteLLM target is a gateway whether or not settings said so. The
+			// A LiteLLM target is a model router whether or not settings said so. The
 			// residency layer reads this to stay observe-only: the models behind an
 			// alias are the proxy's to load and evict, and a PanCode stream that tried
 			// to manage them would be issuing load commands to a host that does not
 			// take them. The one exception is an operator's `lmstudio.load` profile:
 			// PanCode then loads on the LM Studio server the gateway declares for the
 			// route (engine/apis/lmstudio.ts), never on the gateway itself.
-			target: { ...target, gateway: true },
+			target: { ...target, modelRouter: true },
 			wireModelId,
 			kb,
 			defaultCapabilities,

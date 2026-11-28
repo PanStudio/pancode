@@ -6,7 +6,7 @@
  * records, and the chat admission that expands a line, installs a missing skill and submits it.
  */
 
-import { installSkill } from "../../domains/resources/skills/marketplace.js";
+import { installSkill } from "../../domains/hub/skills/marketplace.js";
 import { parseSlashCommand } from "../../session-control/slash-commands.js";
 import { dispatchSlashCommand } from "../../session-control/slash-dispatch.js";
 import type { UserTurnStatus } from "../chat-transcript-model.js";

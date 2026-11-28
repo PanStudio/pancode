@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { interopAgentKind } from "../../src/core/interop-agents.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { renderPromptContext } from "../../src/domains/context/prompt-context.js";
+import { loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import {
 	applyInteropAdoption,
 	planInteropAdoption,
@@ -32,8 +34,6 @@ import {
 	PLUGIN_SCHEMA,
 	readPluginInstallRecord,
 } from "../../src/domains/plugins/index.js";
-import { loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 

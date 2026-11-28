@@ -21,7 +21,7 @@ import { createHash, createPrivateKey, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { HUB_ROOT_PUBLIC_KEYS } from "../src/domains/resources/hub-keys.ts";
+import { HUB_ROOT_PUBLIC_KEYS } from "../src/domains/hub/hub-keys.ts";
 import {
 	HUB_INDEX_PAYLOAD_TYPE,
 	hubKeyId,
@@ -29,7 +29,7 @@ import {
 	signHubEnvelope,
 	verifyIndexStatement,
 	verifyKeyCertificate,
-} from "../src/domains/resources/hub-signature.ts";
+} from "../src/domains/hub/hub-signature.ts";
 
 const TOOL = "hub-sign";
 const ENVELOPE = "index.envelope.json";

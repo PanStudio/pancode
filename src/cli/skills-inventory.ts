@@ -38,7 +38,7 @@ import {
 	type Skill,
 	type SkillCatalogInvalidReason,
 	skillCatalogValidity,
-} from "../domains/resources/index.js";
+} from "../domains/hub/index.js";
 import { helpRequested } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 

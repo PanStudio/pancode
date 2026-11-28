@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { type PlaybookSource, shadowedPlaybooks } from "../domains/agents/playbook.js";
 import { type AgentRecipeDiagnostic, discoverAgentRecipes } from "../domains/agents/registry.js";
-import { loadSkills } from "../domains/resources/skills/loader.js";
+import { loadSkills } from "../domains/hub/skills/loader.js";
 
 interface ProjectShadow {
 	kind: "agent" | "playbook";

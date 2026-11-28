@@ -11,17 +11,6 @@ import { stringify } from "yaml";
 import { INTERNAL_GIT_BASE_OPTIONS } from "../../src/core/internal-git.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import {
-	type PluginCatalogEntry,
-	parsePluginGithubSource,
-	readPluginCatalog,
-} from "../../src/domains/plugins/catalog.js";
-import {
-	installHubPack,
-	listInstalledPlugins,
-	pluginContentDigest,
-	removePlugin,
-} from "../../src/domains/plugins/index.js";
-import {
 	classifyHubRequirements,
 	discoverHub,
 	type HubEntry,
@@ -38,9 +27,20 @@ import {
 	releaseHubPlan,
 	resolveHubPack,
 	resolveHubRequirements,
-} from "../../src/domains/resources/hub.js";
-import { applyHubAction, planHubAction, releaseHubAction } from "../../src/domains/resources/hub-actions.js";
-import { discoverMarketplaceSkills } from "../../src/domains/resources/skills/marketplace.js";
+} from "../../src/domains/hub/hub.js";
+import { applyHubAction, planHubAction, releaseHubAction } from "../../src/domains/hub/hub-actions.js";
+import { discoverMarketplaceSkills } from "../../src/domains/hub/skills/marketplace.js";
+import {
+	type PluginCatalogEntry,
+	parsePluginGithubSource,
+	readPluginCatalog,
+} from "../../src/domains/plugins/catalog.js";
+import {
+	installHubPack,
+	listInstalledPlugins,
+	pluginContentDigest,
+	removePlugin,
+} from "../../src/domains/plugins/index.js";
 import { HUB_TABS } from "../../src/interactive/overlays/hub-tabs.js";
 import { createSlashCommandAutocompleteProvider } from "../../src/interactive/slash-autocomplete.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";

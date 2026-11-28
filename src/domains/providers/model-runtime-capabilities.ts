@@ -145,7 +145,7 @@ interface PancodeRuntimeMetadata {
 		targetId?: string;
 		runtimeId?: string;
 		lifecycle?: "user-managed" | "pancode-managed";
-		gateway?: boolean;
+		modelRouter?: boolean;
 		family?: string;
 		thinkingControlRuntime?: CapabilityFlags["thinkingControlRuntime"];
 		reasoningLevels?: CapabilityFlags["reasoningLevels"];

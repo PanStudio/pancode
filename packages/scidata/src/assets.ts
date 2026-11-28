@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { extractPackageTarball } from "./tar-extract.js";
 
 /**
@@ -42,8 +42,7 @@ export type ResolveAsset = (asset: ReaderAsset, options: ResolveAssetOptions) =>
 export interface ReaderAssetOptions {
 	/** Directory that holds one `<name>@<version>` directory per pinned reader. */
 	cacheDir: string;
-	/** Defaults to fetchPinnedAsset. */
-	resolveAsset?: ResolveAsset | undefined;
+	resolveAsset: ResolveAsset;
 }
 
 export interface ReaderPackage {
@@ -123,100 +122,6 @@ function sha256Hex(bytes: Uint8Array): string {
 	return createHash("sha256").update(bytes).digest("hex");
 }
 
-function failurePath(asset: ReaderAsset): string {
-	return `${asset.path}.unavailable.json`;
-}
-
-/** Write through a sibling temporary file and one rename, so a reader never sees a torn file. */
-function writeAtomically(path: string, data: Uint8Array | string): void {
-	mkdirSync(dirname(path), { recursive: true });
-	const temporary = `${path}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
-	try {
-		writeFileSync(temporary, data);
-		renameSync(temporary, path);
-	} finally {
-		rmSync(temporary, { force: true });
-	}
-}
-
-/** The persisted reason the last download failed, while its retry window is open. */
-function recentFailure(asset: ReaderAsset, retryAfterMs: number): string | null {
-	try {
-		const record = JSON.parse(readFileSync(failurePath(asset), "utf8")) as { failedAt?: unknown; reason?: unknown };
-		if (typeof record.failedAt !== "number" || typeof record.reason !== "string") return null;
-		const age = Date.now() - record.failedAt;
-		return age >= 0 && age < retryAfterMs ? record.reason : null;
-	} catch {
-		// No record, or one torn by a concurrent writer: either way, try the download.
-		return null;
-	}
-}
-
-/** Undici reports every network failure as "fetch failed"; the cause carries the code worth showing. */
-function fetchFailure(error: unknown, timeoutMs: number): string {
-	if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-		return `no complete response within ${Math.round(timeoutMs / 1000)}s`;
-	}
-	const cause = error instanceof Error ? (error as Error & { cause?: unknown }).cause : undefined;
-	if (cause instanceof Error) {
-		const code = (cause as Error & { code?: unknown }).code;
-		return typeof code === "string" ? `${code} (${cause.message})` : cause.message;
-	}
-	return error instanceof Error ? error.message : String(error);
-}
-
-async function download(asset: ReaderAsset, timeoutMs: number): Promise<Buffer> {
-	const failed = (detail: string): Error => new Error(`could not download ${asset.label} from ${asset.url}: ${detail}`);
-	const signal = AbortSignal.timeout(timeoutMs);
-	let response: Response;
-	try {
-		response = await fetch(asset.url, { signal });
-	} catch (error) {
-		throw failed(fetchFailure(error, timeoutMs));
-	}
-	if (!response.ok) throw failed(`HTTP ${response.status}`);
-	let bytes: Buffer;
-	try {
-		bytes = Buffer.from(await response.arrayBuffer());
-	} catch (error) {
-		throw failed(fetchFailure(error, timeoutMs));
-	}
-	if (sha256Hex(bytes) !== asset.sha256) {
-		throw new Error(`${asset.label} downloaded from ${asset.url} does not match its pinned sha256`);
-	}
-	return bytes;
-}
-
-/**
- * The default ResolveAsset: the cached copy when its sha256 matches the pin,
- * otherwise one download of the exact registry tarball bounded by
- * `timeoutMs`, verified, then written atomically to `asset.path`. A failure is
- * recorded beside that path, and every process on the host refuses without
- * fetching until `retryAfterMs` has passed.
- */
-export async function fetchPinnedAsset(asset: ReaderAsset, options: ResolveAssetOptions): Promise<Uint8Array> {
-	if (existsSync(asset.path)) {
-		const cached = readFileSync(asset.path);
-		if (sha256Hex(cached) === asset.sha256) return cached;
-	}
-	const reason = recentFailure(asset, options.retryAfterMs);
-	if (reason !== null) throw new Error(reason);
-	try {
-		const bytes = await download(asset, options.timeoutMs);
-		writeAtomically(asset.path, bytes);
-		rmSync(failurePath(asset), { force: true });
-		return bytes;
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		try {
-			writeAtomically(failurePath(asset), `${JSON.stringify({ failedAt: Date.now(), reason: message })}\n`);
-		} catch {
-			// An unwritable cache dir only costs the next process another bounded attempt.
-		}
-		throw error;
-	}
-}
-
 function expectedMarker(reader: ScientificReader): string {
 	return JSON.stringify([reader.main, ...reader.deps].map((pkg) => `${pkg.name}@${pkg.version}#${pkg.sha256}`));
 }
@@ -242,7 +147,7 @@ export class ReaderUnavailableError extends Error {
  */
 export async function ensureScientificReader(reader: ScientificReader, options: ReaderAssetOptions): Promise<string> {
 	const { cacheDir } = options;
-	const resolveAsset = options.resolveAsset ?? fetchPinnedAsset;
+	const { resolveAsset } = options;
 	const dir = readerDir(reader, cacheDir);
 	const modules = join(dir, "node_modules");
 	const entry = join(modules, reader.main.name, reader.entry);

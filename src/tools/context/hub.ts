@@ -3,14 +3,14 @@
 import { discoveryScore } from "../../core/harness-discovery.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { HubComponentKind } from "../../core/views/hub-words.js";
-import { guidanceForHubKind } from "../../domains/prompts/runtime-guidance.js";
 import type {
 	HubComponent,
 	HubInventory,
 	HubInventoryOptions,
 	HubOrigin,
 	HubPackRecord,
-} from "../../domains/resources/hub-inventory.js";
+} from "../../domains/hub/hub-inventory.js";
+import { guidanceForHubKind } from "../../domains/prompts/runtime-guidance.js";
 import { finalizeObservation, type ObservationReservation } from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult } from "../tool-spec.js";
@@ -487,6 +487,6 @@ export async function runHubScope(
 }
 
 async function loadInventory(options: HubInventoryOptions): Promise<HubInventory> {
-	const { readHubInventory } = await import("../../domains/resources/hub-inventory.js");
+	const { readHubInventory } = await import("../../domains/hub/hub-inventory.js");
 	return readHubInventory(options);
 }

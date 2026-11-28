@@ -15,11 +15,12 @@ import {
 	serializePancodeMd,
 	tryReadPancodeMd,
 } from "../../src/domains/context/pancode-md.js";
+import { selectProjectPreload } from "../../src/domains/context/preload.js";
 import { renderPromptContext } from "../../src/domains/context/prompt-context.js";
 import { runContextRefresh } from "../../src/domains/context/refresh.js";
 import { readPancodeState, writePancodeState } from "../../src/domains/context/state.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
-import { selectProjectPreload } from "../../src/domains/prompts/preload.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const staleNavigation = "OLD_INDEX_ENTRY";
@@ -116,7 +117,10 @@ describe("authored handbook fidelity", { concurrency: false }, () => {
 	] as const) {
 		it(`loads ${name} verbatim through context state and the session compiler`, async () => {
 			writeFileSync(path, source);
-			const context = createContextBundle({ bus: createTelemetryHub(), getContract: () => undefined });
+			const context = createContextBundle(
+				{ bus: createTelemetryHub(), getContract: () => undefined },
+				{ memoryCount: () => 0 },
+			);
 			strictEqual(context.contract.contextState(cwd).pancodeMd, "ok");
 			const prompt = renderPromptContext(cwd);
 			deepStrictEqual(prompt.handbookFiles, [path]);
@@ -129,12 +133,15 @@ describe("authored handbook fidelity", { concurrency: false }, () => {
 			}
 			// Preload lowers each heading one level and changes nothing else.
 			strictEqual(prompt.text.includes(demoteHandbookHeadings(source)), true);
-			const bundle = createPromptsBundle({
-				bus: createTelemetryHub(),
-				getContract(name) {
-					return name === "context" ? (context.contract as never) : undefined;
+			const bundle = createPromptsBundle(
+				{
+					bus: createTelemetryHub(),
+					getContract(name) {
+						return name === "context" ? (context.contract as never) : undefined;
+					},
 				},
-			});
+				{ fleetInventory: renderFleetInventory },
+			);
 			await bundle.extension.start();
 			try {
 				const compiled = await bundle.contract.compileSessionPrompt({
@@ -177,13 +184,19 @@ describe("authored handbook fidelity", { concurrency: false }, () => {
 			"A later guidance paragraph.\n\n".repeat(450) +
 			"OMITTED_TAIL_SENTINEL\n";
 		writeFileSync(path, source);
-		const context = createContextBundle({ bus: createTelemetryHub(), getContract: () => undefined });
-		const bundle = createPromptsBundle({
-			bus: createTelemetryHub(),
-			getContract(name) {
-				return name === "context" ? (context.contract as never) : undefined;
+		const context = createContextBundle(
+			{ bus: createTelemetryHub(), getContract: () => undefined },
+			{ memoryCount: () => 0 },
+		);
+		const bundle = createPromptsBundle(
+			{
+				bus: createTelemetryHub(),
+				getContract(name) {
+					return name === "context" ? (context.contract as never) : undefined;
+				},
 			},
-		});
+			{ fleetInventory: renderFleetInventory },
+		);
 		await bundle.extension.start();
 		try {
 			for (const providerSupportsTools of [true, false, null]) {
@@ -256,12 +269,15 @@ describe("authored handbook fidelity", { concurrency: false }, () => {
 
 	it("preserves the rich authored source through the production session prompt compiler", async () => {
 		writeFileSync(path, authored);
-		const bundle = createPromptsBundle({
-			bus: createTelemetryHub(),
-			getContract(name) {
-				return name === "context" ? ({ renderPromptContext } as never) : undefined;
+		const bundle = createPromptsBundle(
+			{
+				bus: createTelemetryHub(),
+				getContract(name) {
+					return name === "context" ? ({ renderPromptContext } as never) : undefined;
+				},
 			},
-		});
+			{ fleetInventory: renderFleetInventory },
+		);
 		await bundle.extension.start();
 		try {
 			const compiled = await bundle.contract.compileSessionPrompt({

@@ -12,8 +12,8 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { SystemOneUse } from "../../core/defaults.js";
+import { BUILTIN_RUNTIME_BOOT_MANIFEST, findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
-import { BUILTIN_RUNTIME_BOOT_MANIFEST, findBuiltinRuntimeBootMetadata } from "../providers/runtimes/boot-manifest.js";
 
 const SYSTEM_ONE_OFF = "off";
 

@@ -128,7 +128,7 @@ describe("fleet run worker extension hooks", () => {
 				"  - kind: agent",
 				"    id: hand",
 				"    agent: documenter",
-				"    target: sdk",
+				"    connection: sdk",
 				"    scope: readonly",
 				"    dependencies: [look]",
 				"maxWorkers: 1",

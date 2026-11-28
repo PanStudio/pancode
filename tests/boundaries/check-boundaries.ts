@@ -793,9 +793,7 @@ const FUNCTION_LINE_CEILING = 500;
  * repeated in one file takes `[2]`, `[3]` in source order.
  */
 const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
-	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
 	["src/tools/gateway/index.ts#createGatewayTool", 857],
-	["src/tools/gateway/mcp-capabilities.ts#createMcpCapabilitySource", 1673],
 ]);
 
 function memberNameText(name: ts.PropertyName | ts.BindingName, tree: ts.SourceFile): string {
@@ -1356,7 +1354,7 @@ function isWorkerDeniedModule(relative: string): boolean {
 		relative.startsWith("src/domains/memory/intervention/") ||
 		relative.startsWith("src/domains/context/wiki/") ||
 		relative.startsWith("src/domains/mcp/") ||
-		relative.startsWith("src/domains/resources/") ||
+		relative.startsWith("src/domains/hub/") ||
 		relative.startsWith("src/domains/plugins/") ||
 		relative === "src/core/settings-controls.ts"
 	);

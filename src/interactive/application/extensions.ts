@@ -8,12 +8,12 @@
  */
 
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { createChatTurnUsage, createTurnObservations } from "../../domains/extensions/bus-observations.js";
-import { createExtensionHostServices } from "../../domains/extensions/host-services.js";
 import { OperatorExtensions } from "../../domains/extensions/operator-extensions.js";
 import { bindExtensionOwnerNames, extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
 import { BUILTIN_SLASH_NAMES } from "../../session-control/slash-commands.js";
+import { createExtensionHostServices } from "../../tools/extension-host-services.js";
 import { runParkedInterview } from "../../tools/extension-interview.js";
+import { createChatTurnUsage, createTurnObservations } from "../../tools/extension-observations.js";
 import { createExtensionDevSession, type ExtensionDevSession } from "../extension-dev-session.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { formatKeyLabel } from "../keybinding-manager.js";

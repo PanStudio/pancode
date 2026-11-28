@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
-import { FULL_PROJECT_CONTEXT_MAX_CHARS } from "../prompts/preload.js";
 import type { ProjectType } from "../session/workspace/project-type.js";
 import type { AdoptionScanResult } from "./adoption.js";
 import type { BootstrapDepth, BootstrapEvidence } from "./bootstrap-evidence.js";
@@ -12,6 +11,7 @@ import type { Codewiki } from "./codewiki/schema.js";
 import type { EnforcementInventory } from "./enforcement-inventory.js";
 import { handbookBlocks } from "./handbook-budget.js";
 import { HANDBOOK_TARGETS } from "./pancode-md.js";
+import { FULL_PROJECT_CONTEXT_MAX_CHARS } from "./preload.js";
 import type { SiblingContextFile } from "./sibling-files.js";
 
 export const BOOTSTRAP_PROMPT = `You are the PanCode bootstrap agent. Your job is to write the rules of PANCODE.md for the project at <cwd>. PANCODE.md is a lean, project-specific handbook that the pancode coding agent loads on every session, so write for an experienced engineer who has never seen this repository and is about to change it.

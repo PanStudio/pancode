@@ -9,9 +9,9 @@ import {
 	ACP_MAX_TOOL_PROGRESS_FRAMES_PER_CALL,
 	ACP_MIN_TOOL_PROGRESS_INTERVAL_MS,
 } from "../../src/acp/types.js";
-import { createTurnObservations, observeChatTurns } from "../../src/domains/extensions/bus-observations.js";
 import { HOST_STATUS_NOTICE_KEY, THINKING_CLAMP_NOTICE_KEY } from "../../src/session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../../src/session-control/compaction-lines.js";
+import { createTurnObservations, observeChatTurns } from "../../src/tools/extension-observations.js";
 import { fakeTransport, stdioPeer } from "../harness/acp-fake-transport.js";
 
 interface TurnScript {

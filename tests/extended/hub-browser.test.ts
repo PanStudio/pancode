@@ -5,8 +5,6 @@ import { describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { setPresentationTier } from "../../src/core/presentation-tier.js";
 import { hubOriginLabel } from "../../src/core/views/hub-words.js";
-import type { HubImportPlan } from "../../src/domains/interop/index.js";
-import type { PluginScope } from "../../src/domains/plugins/types.js";
 import type {
 	HubApplyResult,
 	HubCategory,
@@ -16,7 +14,9 @@ import type {
 	HubInventory,
 	HubPackRecord,
 	HubRefreshResult,
-} from "../../src/domains/resources/index.js";
+} from "../../src/domains/hub/index.js";
+import type { HubImportPlan } from "../../src/domains/interop/index.js";
+import type { PluginScope } from "../../src/domains/plugins/types.js";
 import { type OverlayHandle, type TUI, visibleWidth } from "../../src/engine/tui.js";
 import { openHubOverlay } from "../../src/interactive/overlays/hub.js";
 import type { HubActionPort } from "../../src/interactive/overlays/hub-actions.js";

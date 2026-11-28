@@ -27,7 +27,7 @@ import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
-import { ContextDomainModule } from "../domains/context/module.js";
+import { createContextDomainModule } from "../domains/context/module.js";
 import { pageSourceIndex } from "../domains/context/wiki/assemble.js";
 import { inspectWikiPageEvidence } from "../domains/context/wiki/evidence.js";
 import type { WikiGenerate, WikiGenerateInput } from "../domains/context/wiki/generate.js";
@@ -46,19 +46,21 @@ import {
 	wikiSourcesMatch,
 } from "../domains/context/wiki/source-content.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { DISPATCH_INTENT_PATH_LIST_CAP } from "../domains/dispatch/index.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
 import { createDispatchDomainModule } from "../domains/dispatch/module.js";
 import { callLevelUpstreamResponses, type RunResult } from "../domains/dispatch/types.js";
 import type { JobSpec } from "../domains/dispatch/validation.js";
 import { ExtensionsDomainModule } from "../domains/extensions/module.js";
+import { HubDomainModule } from "../domains/hub/module.js";
+import { loadSkills } from "../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
+import { memoryRecordCount } from "../domains/memory/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { canonicalizeWireModelId } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
-import { ResourcesDomainModule } from "../domains/resources/module.js";
-import { loadSkills } from "../domains/resources/skills/loader.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
 import { SchedulingDomainModule } from "../domains/scheduling/module.js";
 import { SessionDomainModule } from "../domains/session/module.js";
@@ -1066,11 +1068,11 @@ async function loadWikiDispatch(): Promise<{
 		ExtensionsDomainModule,
 		PluginsDomainModule,
 		InteropDomainModule,
-		ResourcesDomainModule,
-		ContextDomainModule,
+		HubDomainModule,
+		createContextDomainModule({ memoryCount: memoryRecordCount }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		createAgentsDomainModule({ loadSkills }),
 		workerHooks.middlewareModule,
 		SessionDomainModule,

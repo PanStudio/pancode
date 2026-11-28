@@ -15,6 +15,13 @@ import { neutralizeFraming } from "../../core/reminder-framing.js";
 import type { SkillLoadRefusal } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { MCP_SKILL_APPROVAL_RULE_ID } from "../../core/views/approval-words.js";
+import {
+	type LoadSkillsInput,
+	loadSkills,
+	mcpSkillToolSurface,
+	type Skill,
+	type SkillMcpOrigin,
+} from "../../domains/hub/index.js";
 import type { McpAttestedSkill } from "../../domains/mcp/skill-catalog.js";
 import {
 	boundedMcpSkillText,
@@ -37,13 +44,6 @@ import {
 	resolveMcpServers,
 } from "../../domains/mcp/trust.js";
 import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
-import {
-	type LoadSkillsInput,
-	loadSkills,
-	mcpSkillToolSurface,
-	type Skill,
-	type SkillMcpOrigin,
-} from "../../domains/resources/index.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { McpCapabilitySource } from "../gateway/mcp-capability-types.js";
 import { finalizeObservation, type ObservationReservation } from "../observation.js";

@@ -533,7 +533,7 @@ function validateTarget(value: unknown, runtimeId: string, runtimeAliases: Reado
 	readOptionalString(target, "url", "WorkerSpec.target");
 	readOptionalString(target, "defaultModel", "WorkerSpec.target");
 	readOptionalStringArray(target, "wireModels", "WorkerSpec.target");
-	readOptionalBoolean(target, "gateway", "WorkerSpec.target");
+	readOptionalBoolean(target, "modelRouter", "WorkerSpec.target");
 	readOptionalBoolean(target, "trustedUnmediated", "WorkerSpec.target");
 	readOptionalEnum(target, "lifecycle", "WorkerSpec.target", TARGET_LIFECYCLES);
 	if (target.auth !== undefined) validateTargetAuth(target.auth);
@@ -553,7 +553,7 @@ function validateTarget(value: unknown, runtimeId: string, runtimeAliases: Reado
 				if (key === "build" && binding.backend === "lmstudio" && binding[key] === undefined) continue;
 				readString(binding[key], `WorkerSpec.target.cache.deployment.${key}`);
 			}
-			readOptionalString(binding, "gatewayDeploymentId", "WorkerSpec.target.cache.deployment");
+			readOptionalString(binding, "routerDeploymentId", "WorkerSpec.target.cache.deployment");
 			const url = new URL(readString(binding.controlUrl, "WorkerSpec.target.cache.deployment.controlUrl"));
 			if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
 				throw new Error(

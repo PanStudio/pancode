@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
+import { piCliMode } from "../../core/runtimes/external-cli-policy.js";
 import { buildSafeToolEnv, resolveSafeCwd, runCommandVector } from "../../core/safe-exec.js";
 import { asRecord } from "../../core/type-guards.js";
-import { piCliMode } from "../../domains/providers/runtimes/external-cli-policy.js";
 import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { type AgentMessage, zeroUsage } from "../types.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
