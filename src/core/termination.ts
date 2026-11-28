@@ -144,34 +144,40 @@ export type FlushableStream = {
 	off(event: "error", listener: (err: Error) => void): unknown;
 };
 
+/** How a flush ended: everything queued before it was handed to the OS, the stream failed or was closed, or the timeout passed. */
+export type StdoutFlushOutcome = { kind: "flushed" } | { kind: "failed"; error: Error } | { kind: "timed-out" };
+
 /**
  * Flush buffered stdout (e.g. JSON/print output piped to another process) before
- * `process.exit()`. Bounded so a stalled reader cannot wedge shutdown, and keeps
- * an error listener attached on broken pipes so post-callback EPIPE events do
- * not crash exit.
+ * `process.exit()`. Write callbacks run in order, so an empty write's callback
+ * fires once every earlier write was handed to the OS. Bounded so a stalled
+ * reader cannot wedge shutdown, and keeps an error listener attached on broken
+ * pipes so post-callback EPIPE events do not crash exit. The one owner of this
+ * idiom: the worker's NDJSON lane drains through it too.
  */
 export async function flushStdout(
 	stdout: FlushableStream = process.stdout,
 	timeoutMs = STDOUT_FLUSH_TIMEOUT_MS,
-): Promise<void> {
-	if (stdout.destroyed || stdout.writableEnded) return;
-	await new Promise<void>((resolve) => {
+): Promise<StdoutFlushOutcome> {
+	if (stdout.destroyed || stdout.writableEnded) return { kind: "failed", error: new Error("stdout is closed") };
+	return await new Promise<StdoutFlushOutcome>((resolve) => {
 		let settled = false;
-		const onError = (): void => finish(true);
-		const finish = (hadError?: boolean | Error | null): void => {
+		const finish = (outcome: StdoutFlushOutcome): void => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
-			if (!hadError) stdout.off("error", onError);
-			resolve();
+			if (outcome.kind !== "failed") stdout.off("error", onError);
+			resolve(outcome);
 		};
+		const failed = (error: unknown): void =>
+			finish({ kind: "failed", error: error instanceof Error ? error : new Error(String(error)) });
+		const onError = (error: Error): void => failed(error);
 		stdout.on("error", onError);
-		const timer = setTimeout(() => finish(false), clampTimerDelayMs(timeoutMs));
-		timer.unref?.();
+		const timer = setTimeout(() => finish({ kind: "timed-out" }), clampTimerDelayMs(timeoutMs));
 		try {
-			stdout.write("", (err) => finish(err));
+			stdout.write("", (error) => (error ? failed(error) : finish({ kind: "flushed" })));
 		} catch (error) {
-			finish(error instanceof Error ? error : true);
+			failed(error);
 		}
 	});
 }

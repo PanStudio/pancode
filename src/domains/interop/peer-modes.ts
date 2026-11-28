@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
+import { PANE_PEER_IDS } from "../../core/pane-peers.js";
 import type { InteropAgentKind, InteropAgentRecord } from "./types.js";
 
 export type PeerModeStatus = "ready" | "experimental" | "unavailable";
@@ -103,7 +104,7 @@ export function peerModeCapabilities(
 			connectionIds,
 		});
 	}
-	if (kind.binaryNames.length > 0 && kind.headlessRuntimeId) {
+	if (kind.binaryNames.length > 0 && (PANE_PEER_IDS as readonly string[]).includes(kind.id)) {
 		const status: PeerModeStatus =
 			!binaryPresent || context.paneAvailable === false
 				? "unavailable"

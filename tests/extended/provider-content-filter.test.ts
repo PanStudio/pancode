@@ -63,11 +63,15 @@ function mercury(): Model<"openai-completions"> {
 	) as Model<"openai-completions">;
 }
 
-async function terminalError(response: () => Response): Promise<string | undefined> {
+async function terminalError(
+	response: () => Response,
+	extraOptions?: { maxRetries?: number },
+): Promise<string | undefined> {
 	const events: AssistantMessageEvent[] = [];
 	const context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
 	for await (const event of openAICompletionsApiProvider.streamSimple(mercury(), context, {
 		apiKey: "test-key",
+		...extraOptions,
 		fetch: async () => response(),
 	})) {
 		events.push(event);
@@ -105,6 +109,25 @@ describe("provider content filter", () => {
 			await terminalError(largeEventThenFilterResponse),
 			`provider content filter refused the response (content_filter): ${REFUSAL}`,
 		);
+	});
+
+	it("allocates a fresh SSE decoder per HTTP response so a retried stream still sees content_filter (R20)", async () => {
+		let attempt = 0;
+		const retryingFetch = () => {
+			attempt += 1;
+			if (attempt === 1) {
+				return new Response('data: {"error":{"message":"transient"}}\n\n', {
+					status: 503,
+					headers: { "content-type": "text/event-stream", "retry-after-ms": "1" },
+				});
+			}
+			return contentFilterResponse();
+		};
+		strictEqual(
+			await terminalError(retryingFetch, { maxRetries: 1 }),
+			`provider content filter refused the response (content_filter): ${REFUSAL}`,
+		);
+		strictEqual(attempt, 2);
 	});
 
 	it("recognizes both the rewritten frame and pi's content_filter finish reason", () => {

@@ -123,6 +123,11 @@ test("routes refresh only where the output is capped and the cache lifetime is k
 		delayMs: 270_000,
 		outputTokens: 16,
 	});
+	// Pi drops maxTokens on either Responses API when the model's compat turns max_output_tokens off.
+	for (const api of ["openai-responses", "openai-codex-responses"] as const) {
+		const uncapped = model(api, { compat: { supportsMaxOutputTokens: false } } as Partial<EngineModel>);
+		deepStrictEqual(cacheKeepaliveRoute(request(uncapped)), { ok: false, reason: "output-uncapped" });
+	}
 	deepStrictEqual(cacheKeepaliveRoute(request(model("openai-completions"))), { ok: false, reason: "lifetime-unknown" });
 	deepStrictEqual(cacheKeepaliveRoute({ ...request(claude), options: { cacheRetention: "none" } }), {
 		ok: false,

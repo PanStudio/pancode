@@ -18,6 +18,7 @@ import {
 	terminationSignals,
 } from "../../src/core/termination.js";
 import { MemoryManifest } from "../../src/domains/memory/index.js";
+import { exitAfterDrain, WORKER_STDOUT_UNDRAINED_REASON } from "../../src/lib/worker-wire/ndjson.js";
 import { checkDomainContractAccess, checkRecipeIdBranches } from "../boundaries/check-boundaries.js";
 
 /** These fixtures name their own domains, so they type the loader by their own map. */
@@ -395,7 +396,7 @@ test("shutdown flushes piped stdout before process.exit and tolerates stalled or
 	const stalled = Object.assign(new EventEmitter(), {
 		write: () => false,
 	});
-	await flushStdout(stalled, 15);
+	deepStrictEqual(await flushStdout(stalled, 15), { kind: "timed-out" });
 
 	// A broken pipe invoking callback with EPIPE and emitting error on the next tick does not crash.
 	const broken = Object.assign(new EventEmitter(), {
@@ -406,8 +407,36 @@ test("shutdown flushes piped stdout before process.exit and tolerates stalled or
 			return false;
 		},
 	});
-	await flushStdout(broken, 50);
+	const outcome = await flushStdout(broken, 50);
+	strictEqual(outcome.kind === "failed" && outcome.error.message, "EPIPE");
 	await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("a worker's exit drain names a failed stdout write, not a pipe that did not drain (#425)", async (t) => {
+	const stderr: string[] = [];
+	t.mock.method(process.stderr, "write", ((chunk: unknown) => {
+		stderr.push(String(chunk));
+		return true;
+	}) as typeof process.stderr.write);
+	// Only the drain's empty write fails: the test runner reports through stdout too.
+	const origWrite = process.stdout.write.bind(process.stdout);
+	t.mock.method(process.stdout, "write", ((chunk: unknown, ...rest: unknown[]) => {
+		const cb = typeof rest[0] === "function" ? (rest[0] as (err?: Error | null) => void) : undefined;
+		if (chunk !== "" || !cb) return origWrite(chunk as string, ...(rest as []));
+		cb(Object.assign(new Error("EPIPE"), { code: "EPIPE" }));
+		return false;
+	}) as typeof process.stdout.write);
+	const codes: Array<string | number | null | undefined> = [];
+	t.mock.method(process, "exit", (code?: string | number | null): never => {
+		codes.push(code);
+		return undefined as never;
+	});
+	await exitAfterDrain(0);
+	deepStrictEqual(codes, [1]);
+	const reported = stderr.join("");
+	strictEqual(reported.includes("stdout write failed: EPIPE"), true, reported);
+	strictEqual(reported.includes(WORKER_STDOUT_UNDRAINED_REASON), false, reported);
+	strictEqual(reported.includes('"failure":"write-failed"'), true, reported);
 });
 
 test("terminationSignals includes SIGBREAK on Windows only", () => {

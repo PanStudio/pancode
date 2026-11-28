@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { reasoningRoomTokens } from "../../engine/ai.js";
 import type { ThinkingLevel } from "./types/capability-flags.js";
 
 export type ThinkingBudgetByLevel = Partial<Record<ThinkingLevel, number>>;
@@ -8,13 +9,10 @@ export type ThinkingEffortByLevel = Partial<Record<ThinkingLevel, string | null>
 const ANTHROPIC_MIN_THINKING_BUDGET = 1024;
 const ANTHROPIC_VISIBLE_OUTPUT_RESERVE = 1024;
 
-const ANTHROPIC_DEFAULT_THINKING_BUDGETS: Readonly<ThinkingBudgetByLevel> = {
-	minimal: 1024,
-	low: 2048,
-	medium: 8192,
-	high: 16384,
-	xhigh: 32768,
-};
+/** The engine's reasoning-room table up to xhigh; `max` keeps no default budget. */
+const ANTHROPIC_DEFAULT_THINKING_BUDGETS: Readonly<ThinkingBudgetByLevel> = Object.fromEntries(
+	(["minimal", "low", "medium", "high", "xhigh"] as const).map((level) => [level, reasoningRoomTokens(level)]),
+);
 
 export function thinkingBudgetFromMap(
 	budgets: ThinkingBudgetByLevel | undefined,

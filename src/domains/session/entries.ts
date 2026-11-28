@@ -289,7 +289,6 @@ export interface ModelChangeEntry extends BaseSessionEntry {
 export interface ThinkingLevelChangeEntry extends BaseSessionEntry {
 	kind: "thinkingLevelChange";
 	thinkingLevel: string;
-	effectiveEffort?: string;
 	configurationInitial?: boolean;
 	/** On a first row whose selection the route clamped: the selection, which `thinkingLevel` replaced (bt-37). */
 	requestedThinkingLevel?: string;
@@ -1116,10 +1115,7 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 			return isString(v.provider) && isString(v.modelId) && isString(v.connection);
 		case "thinkingLevelChange":
 			return (
-				isString(v.thinkingLevel) &&
-				isOptionalString(v.effectiveEffort) &&
-				isOptionalBoolean(v.configurationInitial) &&
-				isOptionalString(v.requestedThinkingLevel)
+				isString(v.thinkingLevel) && isOptionalBoolean(v.configurationInitial) && isOptionalString(v.requestedThinkingLevel)
 			);
 		case "fileEntry":
 			return (

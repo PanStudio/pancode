@@ -97,7 +97,7 @@ export interface AttemptRequest {
 	context: Parameters<RequestStructures>[1];
 	compiled: Parameters<RequestStructures>[2];
 	coldReasons: ExpectedColdReason[];
-	receipt: Pick<AttemptReceipt, "toolChoice" | "tail" | "fallback" | "codex">;
+	receipt: Pick<AttemptReceipt, "toolChoice" | "tail" | "fallback">;
 }
 
 /**

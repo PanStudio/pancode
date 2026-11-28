@@ -30,10 +30,10 @@ function leadingText(item: Payload): string | null {
  * message's text becomes two `input_text` parts cut at the pinned boundary, the first carrying an explicit
  * breakpoint; the parts concatenate to the same text, and the implicit breakpoint at the latest message stays.
  *
- * Only for a model in the explicit prompt-cache regime (the caller checks Pi's compat flag). Unchanged when the
- * first input item is not the system prompt starting with the pinned layer, when caching is off (Pi sends
- * `mode: "explicit"` with no breakpoint for retention none, and a mark would turn writes back on), or when the
- * request already holds its explicit marks.
+ * Only for a model in the explicit prompt-cache regime (the caller checks Pi's compat flag). Unchanged when no
+ * leading instruction item starts with the pinned layer (including past a leading `additional_tools` item), when
+ * caching is off (Pi sends `mode: "explicit"` with no breakpoint for retention none, and a mark would turn writes
+ * back on), or when the request already holds its explicit marks.
  *
  * Under long retention the pinned mark asks for the 12-hour lifetime (OI-7): Pi maps long to `ttl: "30m"`, the API's
  * default, on these models, so long changed nothing. Only the install-wide span is written at the 12-hour rate
@@ -45,8 +45,18 @@ export function splitOpenAISystem(payload: unknown, prefix: PinnedPromptPrefix, 
 	}
 	if (isRecord(payload.prompt_cache_options) && payload.prompt_cache_options.mode === "explicit") return payload;
 	if (breakpoints(payload.input) >= MAX_EXPLICIT_BREAKPOINTS) return payload;
-	const first = payload.input[0];
-	if (!isRecord(first) || (first.role !== "developer" && first.role !== "system")) return payload;
+	// Pi 1.7.0 emits leading `additional_tools` (role: "developer", type: "additional_tools") ahead of the prompt item.
+	let index = -1;
+	for (let i = 0; i < payload.input.length; i += 1) {
+		const item = payload.input[i];
+		if (!isRecord(item) || (item.role !== "developer" && item.role !== "system")) break;
+		if (item.type === undefined) {
+			index = i;
+			break;
+		}
+	}
+	if (index < 0) return payload;
+	const first = payload.input[index] as Payload;
 	const text = leadingText(first);
 	if (text === null || text.length <= prefix.chars) return payload;
 	const pinned = text.slice(0, prefix.chars);
@@ -55,6 +65,7 @@ export function splitOpenAISystem(payload: unknown, prefix: PinnedPromptPrefix, 
 	return {
 		...payload,
 		input: [
+			...payload.input.slice(0, index),
 			{
 				...message,
 				content: [
@@ -66,7 +77,7 @@ export function splitOpenAISystem(payload: unknown, prefix: PinnedPromptPrefix, 
 					{ type: "input_text", text: text.slice(prefix.chars) },
 				],
 			},
-			...payload.input.slice(1),
+			...payload.input.slice(index + 1),
 		],
 	};
 }
