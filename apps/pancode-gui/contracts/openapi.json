@@ -19906,7 +19906,7 @@
 																			},
 																			"additionalProperties": false
 																		},
-																		"target": {
+																		"connection": {
 																			"type": "string",
 																			"maxLength": 520
 																		},
