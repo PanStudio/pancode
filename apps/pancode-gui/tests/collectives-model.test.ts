@@ -13,6 +13,7 @@ import {
 	memberCapabilitiesSummary,
 	summarizeCollective,
 	summarizeSnapshot,
+	taskStateLabel,
 	taskStateTone,
 	UNENFORCED_ISOLATION_LABEL,
 } from "../client/chat/collectives-model.js";
@@ -113,6 +114,8 @@ test("form labels, status/task tones, D15 isolation warning, and untrusted board
 	assert.equal(collectiveStatusMeta("collected").tone, "success");
 	assert.equal(taskStateTone("failed"), "fail");
 	assert.equal(taskStateTone("running"), "running");
+	assert.equal(taskStateLabel("cancelled"), "Canceled");
+	assert.equal(taskStateLabel("running"), "Running");
 	assert.equal(isIsolationUnenforced(c.policy), true);
 	assert.ok(UNENFORCED_ISOLATION_LABEL.toLowerCase().includes("unenforced"));
 	assert.ok(BOARD_UNTRUSTED_LABEL.toLowerCase().includes("untrusted"));
