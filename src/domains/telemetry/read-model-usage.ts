@@ -87,7 +87,7 @@ export function usageReport(source: RepoSource, from: number, to: number, pools?
 			noVerdict: shownCount(decided.safety.none),
 		},
 		tokens: repoTokenQuantities(source),
-		cost: (["role", "model", "target"] as const).map((groupBy) =>
+		cost: (["role", "model", "connection"] as const).map((groupBy) =>
 			repoCostReport(
 				source,
 				{ repo: parseRepoOwner(source.owner)?.cwdHash ?? "all", days: parseRepoOwner(source.owner)?.days ?? 30 },
@@ -244,7 +244,7 @@ function operatorPerformance(source: RepoSource, windowed = true) {
 
 export function sessionOperatorMetrics(source: SessionSource) {
 	return {
-		cost: (["model", "target"] as const).map((by) => costReport(source, by)),
+		cost: (["model", "connection"] as const).map((by) => costReport(source, by)),
 		performance: operatorPerformance({ owner: repoOwner(null, 30), sessions: [source], runs: new Map() }, false),
 	};
 }

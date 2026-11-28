@@ -257,8 +257,8 @@ test("call.timing.deltas is a gap histogram recorded only where delta capture is
 	const standard = capture("producer-deltas-standard");
 	const deep = capture("producer-deltas-research", true);
 	try {
-		const target = {
-			targetId: "t",
+		const connection = {
+			connectionId: "t",
 			runtimeId: "r",
 			api: "a",
 			requestedModel: "m",
@@ -266,7 +266,7 @@ test("call.timing.deltas is a gap histogram recorded only where delta capture is
 		} as const;
 		for (const sessionId of ["producer-deltas-standard", "producer-deltas-research"]) {
 			const call = beginCall(
-				{ target, roundKind: "normal", toolChoice: "auto" },
+				{ connection, roundKind: "normal", toolChoice: "auto" },
 				{ sessionId, agent: { role: "main", id: sessionId } },
 			);
 			strictEqual(call.delta === undefined, sessionId.endsWith("standard"));
@@ -395,8 +395,8 @@ test("research capture keeps a request body and only allowlisted headers, and st
 	const deep = capture("producer-capture-research", true);
 	const standard = capture("producer-capture-standard");
 	try {
-		const target = {
-			targetId: "t",
+		const connection = {
+			connectionId: "t",
 			runtimeId: "r",
 			api: "a",
 			requestedModel: "m",
@@ -406,7 +406,7 @@ test("research capture keeps a request body and only allowlisted headers, and st
 			sessionId: "producer-capture-research",
 			agent: { role: "main", id: "producer-capture-research" },
 		} as const;
-		const call = beginCall({ target, roundKind: "normal", toolChoice: "auto" }, ctx);
+		const call = beginCall({ connection, roundKind: "normal", toolChoice: "auto" }, ctx);
 		call.observeResponse?.({
 			status: 200,
 			headers: { "X-Codex-Primary-Used-Percent": "12", "set-cookie": "session=secret", "x-request-id": "req_1" },
@@ -424,7 +424,7 @@ test("research capture keeps a request body and only allowlisted headers, and st
 			headers: { "x-codex-primary-used-percent": "12", "x-request-id": "req_1" },
 		});
 		const plain = beginCall(
-			{ target, roundKind: "normal", toolChoice: "auto" },
+			{ connection, roundKind: "normal", toolChoice: "auto" },
 			{ sessionId: "producer-capture-standard", agent: { role: "main", id: "producer-capture-standard" } },
 		);
 		strictEqual(
@@ -446,8 +446,8 @@ test("research capture keeps a request body and only allowlisted headers, and st
 test("an attempt whose stages never reached its send keeps no interrupted-call estimate or cold reasons (R2, L2)", () => {
 	const call = beginCall(
 		{
-			target: {
-				targetId: "t",
+			connection: {
+				connectionId: "t",
 				runtimeId: "r",
 				api: "a",
 				requestedModel: "m",

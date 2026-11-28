@@ -131,8 +131,8 @@ describe("--max-cost-usd and parallel dispatches", () => {
 							attempt: 0,
 							roundKind: "normal",
 							toolChoice: "auto",
-							target: {
-								targetId: "fixture",
+							connection: {
+								connectionId: "fixture",
 								runtimeId: "fixture",
 								api: "fixture",
 								requestedModel: "fixture",

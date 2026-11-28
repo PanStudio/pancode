@@ -191,8 +191,8 @@ function journalObserver(
 				? (call.nextAttempt(request) ?? call)
 				: beginCall(
 						{
-							target: {
-								targetId: route.targetId,
+							connection: {
+								connectionId: route.targetId,
 								runtimeId: route.runtimeId,
 								api: route.runtime.apiFamily,
 								requestedModel: route.wireModelId,

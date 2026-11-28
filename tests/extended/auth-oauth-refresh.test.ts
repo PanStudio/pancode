@@ -245,7 +245,7 @@ describe("contracts/auth OAuth refresh", () => {
 		const telemetry = createWorkerCallTelemetry(
 			{ sessionId: null, runId: "auth-retry", agent: { role: "worker", id: "auth-retry" } },
 			{
-				targetId: "fixture",
+				connectionId: "fixture",
 				runtimeId: "fixture",
 				api: base.api,
 				requestedModel: base.model,

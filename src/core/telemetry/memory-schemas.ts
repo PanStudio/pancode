@@ -33,7 +33,7 @@ export const MemoryObservedSchema = Type.Object(
 
 // Memory outcomes are structural; raw prompts and replies use the research object events (#434).
 const memoryClassDelta = Type.Object({ added: count, updated: count, deleted: count }, closed);
-const memoryRoute = Type.Object({ targetId: ExistingId, modelId: ExistingId }, closed);
+const memoryRoute = Type.Object({ connectionId: ExistingId, modelId: ExistingId }, closed);
 export const MemoryStepDecidedSchema = Type.Object(
 	{
 		triggerReasons: Type.Array(
@@ -106,7 +106,7 @@ export const MemoryStepDecidedSchema = Type.Object(
 	},
 	closed,
 );
-export const MemoryStepCompletedSchema = Type.Object({ endpointKey: text, targetId: ExistingId }, closed);
+export const MemoryStepCompletedSchema = Type.Object({ endpointKey: text, connectionId: ExistingId }, closed);
 export const MemoryGuardianChangedSchema = Type.Object({ state: vocabulary(MEMORY_GUARDIAN_STATES) }, closed);
 export const MemoryObservationRecordedSchema = Type.Object(
 	{
