@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { parseElicitationRequest } from "../../src/domains/mcp/elicitation.js";
-import { ownRequestId } from "../../src/domains/mcp/protocol.js";
 import {
 	classifyJsonRpcMessage,
 	createLineFramer,
@@ -23,6 +22,7 @@ import {
 	parseJsonRpcLine,
 	renderMcpContent,
 } from "../../src/domains/mcp/index.js";
+import { ownRequestId } from "../../src/domains/mcp/protocol.js";
 import { askUserElicitationHost } from "../../src/tools/gateway/mcp-elicitation-prompt.js";
 
 const FIXTURE = resolve("tests/fixtures/mcp-fake-server.mjs");

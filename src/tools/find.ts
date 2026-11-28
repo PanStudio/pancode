@@ -74,8 +74,7 @@ export function buildFdArgs(
 	let effectivePattern = normalizeFindPattern(pattern, platform);
 	if (effectivePattern.includes("/")) {
 		args.push("--full-path");
-		const isAbs =
-			effectivePattern.startsWith("/") || (platform === "win32" && /^[A-Za-z]:\//.test(effectivePattern));
+		const isAbs = effectivePattern.startsWith("/") || (platform === "win32" && /^[A-Za-z]:\//.test(effectivePattern));
 		if (!isAbs) {
 			const ignoreCase = effectivePattern === effectivePattern.toLowerCase();
 			const root = platform === "win32" ? searchPath.replaceAll("\\", "/") : searchPath;
