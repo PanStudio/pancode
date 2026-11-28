@@ -135,7 +135,7 @@ test("the session summary counts what PanCode answered while the operator was aw
 	}
 	ok(snapshot);
 	// The card prints the read model's own session cost display for every pricing state, never a re-rendered sum.
-	const call = (usd: number | null, pricedBy?: "free" | "catalog" | "target-rates") =>
+	const call = (usd: number | null, pricedBy?: "free" | "catalog" | "connection-rates") =>
 		telemetryCall("session-1", { usd, ...(pricedBy ? { pricedBy } : {}) });
 	for (const calls of [[], call(null), call(0, "free"), call(0.000001), [...call(0.25, "catalog"), ...call(null)]]) {
 		const view = telemetryViewOf("session-1", calls);
@@ -641,7 +641,7 @@ test("the exit card divides the session's spend over its distinct verified outco
 		ok(spend.kind === "ready");
 		return spend.verified;
 	};
-	const call = (usd: number | null, pricedBy?: "target-rates") =>
+	const call = (usd: number | null, pricedBy?: "connection-rates") =>
 		telemetryCall("session-1", { usage: { input: 1000, output: 200 }, usd, ...(pricedBy ? { pricedBy } : {}) });
 	deepStrictEqual(card(call(null), []), {
 		kind: "none",
@@ -653,7 +653,7 @@ test("the exit card divides the session's spend over its distinct verified outco
 		[unpriced.count, unpriced.parts, unpriced.tokens, unpriced.cost],
 		["2", ["2 reproduce or numeric-compare passes"], "600", "not measured"],
 	);
-	const priced = card(call(0.5, "target-rates"), entries);
+	const priced = card(call(0.5, "connection-rates"), entries);
 	ok(priced.kind === "counted");
 	deepStrictEqual(priced.cost, "$0.25");
 	// A done task checked by a pass already counted is that pass; one checked by a pass of its own counts once.
@@ -795,7 +795,7 @@ test("--session-file writes one atomic 0600 record from the exit snapshot, which
 	try {
 		const view = telemetryViewOf(
 			"session-1",
-			telemetryCall("session-1", { usage: { input: 1000, output: 200 }, usd: 0.5, pricedBy: "target-rates" }),
+			telemetryCall("session-1", { usage: { input: 1000, output: 200 }, usd: 0.5, pricedBy: "connection-rates" }),
 		);
 		const spend = exitSpend(view, "1970-01-01T00:00:00.000Z");
 		ok(spend.kind === "ready");

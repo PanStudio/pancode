@@ -707,7 +707,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 				await domains.providers(),
 				{
 					id,
-					target: parsed.model.slice(0, slash),
+					connection: parsed.model.slice(0, slash),
 					model: parsed.model.slice(slash + 1),
 					declared: declared.sessionTokens,
 					...(parsed.sessionTokens !== undefined ? { sessionTokens: parsed.sessionTokens } : {}),
@@ -752,7 +752,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 			`embedding: ${extension.runtimeV2?.services?.embedding ? "declared" : "not declared"}`,
 			declared
 				? assigned
-					? `model: ${assigned.target}/${assigned.model} at ${assigned.endpoint}, up to ${Math.min(declared.sessionTokens, assigned.sessionTokens ?? declared.sessionTokens)} tokens a session, ${declared.maxOutputTokens} a reply (assigned ${assigned.assignedAt})`
+					? `model: ${assigned.connection}/${assigned.model} at ${assigned.endpoint}, up to ${Math.min(declared.sessionTokens, assigned.sessionTokens ?? declared.sessionTokens)} tokens a session, ${declared.maxOutputTokens} a reply (assigned ${assigned.assignedAt})`
 					: `model: none assigned, so its completions are refused; assign one with pancode extensions services ${id} --model <connection>/<model>`
 				: "model: not declared",
 			store

@@ -10,8 +10,8 @@ import {
 	recordHostVerificationClaims,
 	snapshotAcceptedWorkerSlates,
 } from "../claims/index.js";
-import { publishAgentLedgerEntry } from "./agent-ledger-hub.js";
-import { appendAgentLedgerReport } from "./agent-ledger-store.js";
+import { mergeFlowRestrictions } from "../safety/information-flow.js";
+import { endAttemptSeat } from "./attempt-ledger.js";
 import type { FinalizingAttempt, LandedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { runSettlementReceiptFields, sealRouteDecision } from "./bundle-support.js";
@@ -41,7 +41,6 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	let worktreeReceipt = settling.worktreeReceipt;
 	const {
 		activeRun,
-		agentLedgerId,
 		buildReceiptDraft,
 		callUsage,
 		checkoutBaseline,
@@ -279,13 +278,9 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 			reportDispatchDiagnostic(`record hypotheses for ${envelope.id}`, error);
 		}
 	}
-	if (lifecycle.runtimeKind !== "http" && agentLedgerId !== null && attempt.agentLedgerAttribution !== null) {
-		void appendAgentLedgerReport(agentLedgerId, attempt.agentLedgerAttribution, receipt)
-			.then((posted) => {
-				if (posted.ok) publishAgentLedgerEntry(agentLedgerId, posted.entry);
-				else reportDispatchDiagnostic(`publish final report for ${envelope.id}`, new Error(posted.reason));
-			})
-			.catch((error) => reportDispatchDiagnostic(`publish final report for ${envelope.id}`, error));
+	if (attempt.ledgerSeat !== null) {
+		const carried = mergeFlowRestrictions(attempt.spec.flowRestrictions, receipt.safety?.flowRestrictions);
+		endAttemptSeat(attempt.ledgerSeat, receipt, (carried?.restrictions.length ?? 0) > 0);
 	}
 	// Two independent ways a run's write record can fail to be a closed
 	// list, and either one files it as `null` rather than as an empty

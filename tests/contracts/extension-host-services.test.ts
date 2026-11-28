@@ -166,7 +166,7 @@ function assignedNow(routes: ReturnType<typeof fixtureRoutes>): NonNullable<Exte
 	ok(target);
 	const endpoint = modelEndpointKey(target, "chat");
 	ok(endpoint);
-	const assignment = { target: "fixture", model: "chat", endpoint, assignedAt: "2026-01-01T00:00:00Z" };
+	const assignment = { connection: "fixture", model: "chat", endpoint, assignedAt: "2026-01-01T00:00:00Z" };
 	return () => assignment;
 }
 
@@ -594,7 +594,7 @@ test("the noninteractive host completes and puts the same as the attended one", 
 	await backend.getOrCreateTag("drafts");
 	const assigned = assignExtensionServiceModel(
 		providers,
-		{ id: "scribe", target: "fixture", model: "chat" },
+		{ id: "scribe", connection: "fixture", model: "chat" },
 		{ cwd, scope: "user" },
 	);
 	ok(assigned.endpoint, JSON.stringify(assigned.diagnostics));

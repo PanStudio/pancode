@@ -490,7 +490,7 @@ function describeRole(role: ResidencyRole | undefined): string {
 	if (role === "chat") return "the chat model";
 	if (role === "memory") return "the memory model";
 	if (role === "worker") return "a worker model";
-	if (role === "target-default") return "a connection default model";
+	if (role === "connection-default") return "a connection default model";
 	return "a configured model";
 }
 

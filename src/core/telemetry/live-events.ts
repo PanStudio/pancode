@@ -482,6 +482,16 @@ export interface DomainFailedPayload {
 	error: unknown;
 }
 
+/**
+ * Wake-only signal emitted by the host agent-ledger writer whenever an entry is appended (agentives spec §8).
+ * Carries no entry body, directive text, grant arguments, or restriction details; readers pull their own
+ * scoped snapshot or deltas through `src/session-control/collectives-view.ts`.
+ */
+export interface LedgerAppendedPayload {
+	ledger: string;
+	seq: number;
+}
+
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------

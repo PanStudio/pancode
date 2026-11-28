@@ -23,7 +23,7 @@ function route(overrides: Partial<RouteBreakerView>): RouteBreakerView {
 		wireModelId: "qwen",
 		state: "open",
 		remainingMs: 41_200,
-		reason: "target-transient",
+		reason: "connection-transient",
 		consecutiveFailures: 1,
 		...overrides,
 	};
@@ -41,10 +41,10 @@ describe("settings targets rows show the in-session breaker", () => {
 		strictEqual(mini?.targetConsole?.health.tone, "unhealthy");
 		strictEqual(
 			mini?.help,
-			"Last probe: never · Breaker: qwen paused 42s after target-transient; coder 1 failure (target-overloaded)",
+			"Last probe: never · Breaker: qwen paused 42s after connection-transient; coder 1 failure (target-overloaded)",
 		);
 		strictEqual(dragon?.targetConsole?.health.text, "◐ probing");
-		strictEqual(dragon?.help?.endsWith("Breaker: llama probing after target-transient"), true);
+		strictEqual(dragon?.help?.endsWith("Breaker: llama probing after connection-transient"), true);
 	});
 
 	it("keeps probe health when no route on the target carries breaker state", () => {

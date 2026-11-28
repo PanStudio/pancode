@@ -153,7 +153,7 @@ describe("campaign run", () => {
 		const dir = join(campaign.out, "01-one");
 		assert.deepEqual(fake.starts[0], {
 			prompt: "go",
-			target: "t",
+			connection: "t",
 			model: "m",
 			thinking: "high",
 			cwd: { path: join(dir, "project") },

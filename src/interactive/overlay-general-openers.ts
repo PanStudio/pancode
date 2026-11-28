@@ -10,6 +10,7 @@ import { probeGitChangesAsync } from "../domains/session/workspace/git-probe.js"
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
 import type { UsageTab } from "../session-control/slash-command-types.js";
 import { createDefaultArtifactProviders } from "../session-control/view-artifacts.js";
+import { openCollectivesOverlay } from "./collectives-overlay.js";
 import { openContextOverlay } from "./context-overlay.js";
 import { dispatchBoardEscapeEntry, dispatchBoardHintEntries } from "./dispatch-board.js";
 import { recordedRunAnswerLines } from "./fleet-run-history.js";
@@ -255,6 +256,29 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.requestRender();
 	};
 
+	// Collectives sit beside Fleet Runs: `c` there swaps the frame for this one, `f` here swaps it back, and one of the
+	// two is open at a time, so Esc keeps the shared rule.
+	const openCollectivesFactory = deps.openCollectivesOverlay ?? openCollectivesOverlay;
+	const openCollectives = (): void => {
+		if (deps.transitions.state === "dispatch-board") deps.closeOverlay();
+		if (deps.transitions.state !== "closed") return;
+		deps.transitions.state = "collectives";
+		deps.transitions.handle = openCollectivesFactory(deps.tui, {
+			stateDir: deps.stateDir,
+			sessionId: deps.getSessionId?.() ?? null,
+			bus: deps.bus,
+			width: Math.max(1, deps.terminal.columns - 4),
+			onClose: deps.closeOverlay,
+			onFleetRuns: () => {
+				deps.closeOverlay();
+				toggleDispatchBoard();
+			},
+			requestRender: deps.requestRender,
+		});
+		deps.requestRender();
+	};
+	deps.dispatchBoard.setCollectivesKey?.(true);
+
 	const dispatchBoardHint = (innerWidth: number): string =>
 		buildResponsiveHint(
 			dispatchBoardHintEntries(deps.dispatchBoard),
@@ -304,6 +328,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openRewind,
 		openView,
 		toggleDispatchBoard,
+		openCollectives,
 		openQueueNavigator,
 		openSideQuestion,
 		openDraft,

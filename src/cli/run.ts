@@ -154,7 +154,7 @@ export async function borrowHeadlessRoute(
 	}
 	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
 	if (projectTargets) return null;
-	if (classifyDefaultTarget(settings).kind !== "no-target") return null;
+	if (classifyDefaultTarget(settings).kind !== "no-connection") return null;
 	if (targetId !== undefined && settings.connections.some((target) => target.id === targetId)) return null;
 	const { headlessChatRoute } = await import("./detect-chat-routes.js");
 	const found = await headlessChatRoute(settings, targetId, {
@@ -645,7 +645,7 @@ async function executeRunCommand(
 					if (borrowed === null && parsed.target === undefined) {
 						let unconfigured = false;
 						try {
-							unconfigured = classifyDefaultTarget(readStrictLayeredSettings(process.cwd()).settings).kind === "no-target";
+							unconfigured = classifyDefaultTarget(readStrictLayeredSettings(process.cwd()).settings).kind === "no-connection";
 						} catch {
 							// Unreadable settings keep the boot path's own diagnostic.
 						}

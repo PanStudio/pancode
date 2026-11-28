@@ -26,7 +26,7 @@ it("reads another agent's plain counts as measured tokens it put no price on", (
 });
 
 it("reads a PanCode peer's quantities as the sums they state, keeping a partial sum's known subtotal (#434)", () => {
-	const pricedBy = { provider: 0, "target-rates": 1, catalog: 1, free: 0, none: 1 };
+	const pricedBy = { provider: 0, "connection-rates": 1, catalog: 1, free: 0, none: 1 };
 	const sums = acpUsageSums({
 		session: {
 			quantities: {

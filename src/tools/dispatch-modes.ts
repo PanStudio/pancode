@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { pancodeStateDir } from "../core/xdg.js";
-import { projectLedgerAssignments, projectReceiptFindings } from "../domains/dispatch/agent-ledger.js";
-import { closeAgentLedger, openAgentLedger, renderAgentLedgerBoard } from "../domains/dispatch/agent-ledger-store.js";
+import { closeCollective, openPeerCollective, type PeerCollective } from "../domains/agentives/index.js";
+import {
+	projectLedgerAssignments,
+	projectReceiptFindings,
+	renderAgentLedgerSection,
+} from "../domains/dispatch/agent-ledger.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
@@ -196,18 +200,36 @@ interface BatchOutcome {
 	board: string | null;
 }
 
-/** Ledger seam: opens the board a parallel fan-out's peers share and returns its id. */
-async function openBatchLedger(): Promise<string> {
-	const ledgerId = newGateGroupId("ledger");
-	await openAgentLedger(ledgerId);
-	return ledgerId;
+/** One peer task per request: its agent names it, its task text is the brief. */
+function peerTasks(requests: ReadonlyArray<DispatchRequest>) {
+	return requests.map((request) => ({ title: request.agentId, brief: request.task }));
 }
 
-/** Ledger seam: opens the board a writer-limited batch's readers and one-at-a-time writers share. */
-async function openWriterLimitedLedger(): Promise<string> {
-	const ledgerId = newGateGroupId("ledger");
-	await openAgentLedger(ledgerId);
-	return ledgerId;
+/** Each request carries its own task on the collective; its attempts take seats on admission. */
+function seatRequests(collective: PeerCollective, requests: ReadonlyArray<DispatchRequest>): DispatchRequest[] {
+	return requests.map((request, index) => ({
+		...request,
+		ledger: { id: collective.ledger, collective: collective.collective, task: collective.tasks[index] as string },
+	}));
+}
+
+/** Ledger seam: opens the peers collective a parallel fan-out shares. */
+function openBatchLedger(requests: ReadonlyArray<DispatchRequest>): Promise<PeerCollective> {
+	return openPeerCollective({
+		ledger: newGateGroupId("ledger"),
+		origin: "dispatch parallel batch",
+		tasks: peerTasks(requests),
+	});
+}
+
+/** Ledger seam: opens the peers collective a writer-limited batch's readers and one-at-a-time writers share. */
+function openWriterLimitedLedger(requests: ReadonlyArray<DispatchRequest>): Promise<PeerCollective> {
+	return openPeerCollective({
+		ledger: newGateGroupId("ledger"),
+		origin: "dispatch writer-limited batch",
+		tasks: peerTasks(requests),
+		writers: 1,
+	});
 }
 
 export async function runBatch(
@@ -220,8 +242,9 @@ export async function runBatch(
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
 	// no worker spawns into a dispatch whose board it cannot reach.
-	const ledgerId = await openBatchLedger();
-	const ledgered = requests.map((request) => ({ ...request, ledger: { id: ledgerId } }));
+	const collective = await openBatchLedger(requests);
+	const ledgerId = collective.ledger;
+	const ledgered = seatRequests(collective, requests);
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
 		handle,
@@ -268,9 +291,9 @@ export async function runBatch(
 			);
 		}
 		const { summaries, receipts } = settled.value;
-		await closeAgentLedger(ledgerId);
-		// Closing drains queued admissions before the final snapshot is rendered.
-		const board = renderAgentLedgerBoard(ledgerId, ledgerProjectionFor(deps, ledgerId));
+		await closeCollective(ledgerId, collective.collective);
+		// Closing flushes the ledger before the final snapshot is rendered.
+		const board = renderAgentLedgerSection(ledgerId, ledgerProjectionFor(deps, ledgerId));
 		return {
 			runs: receipts.map((receipt) =>
 				completeRun(
@@ -289,7 +312,7 @@ export async function runBatch(
 	} finally {
 		if (timer) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
-		if (!backgrounded) await closeAgentLedger(ledgerId);
+		if (!backgrounded) await closeCollective(ledgerId, collective.collective, signal?.aborted === true);
 	}
 }
 
@@ -303,11 +326,15 @@ export async function runWriterLimitedBatch(
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
 	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");
 	const writers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass !== "read-only");
-	const ledgerId = await openWriterLimitedLedger();
+	const ordered = [...readers, ...writers];
+	const collective = await openWriterLimitedLedger(ordered);
+	const withSeats = seatRequests(collective, ordered);
+	const seated = new Map(ordered.map((request, index) => [request, withSeats[index] ?? request]));
+	const ledgerId = collective.ledger;
 	const activeIds = new Set<string>();
 	const completed = new Map<DispatchRequest, CompletedRun>();
 	const start = async (request: DispatchRequest): Promise<CompletedRun> => {
-		const ledgered = { ...request, ledger: { id: ledgerId } };
+		const ledgered = seated.get(request) ?? request;
 		const handle = await deps.dispatch.dispatch(ledgered);
 		activeIds.add(handle.runId);
 		const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
@@ -328,17 +355,17 @@ export async function runWriterLimitedBatch(
 		const readerPromises = readers.map((request) => start(request));
 		for (const writer of writers) await start(writer);
 		await Promise.all(readerPromises);
-		await closeAgentLedger(ledgerId);
+		await closeCollective(ledgerId, collective.collective);
 		return {
 			runs: requests.flatMap((request) => {
 				const run = completed.get(request);
 				return run === undefined ? [] : [run];
 			}),
-			board: renderAgentLedgerBoard(ledgerId, ledgerProjectionFor(deps, ledgerId)),
+			board: renderAgentLedgerSection(ledgerId, ledgerProjectionFor(deps, ledgerId)),
 		};
 	} finally {
 		if (timer !== null) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
-		await closeAgentLedger(ledgerId);
+		await closeCollective(ledgerId, collective.collective, signal?.aborted === true);
 	}
 }

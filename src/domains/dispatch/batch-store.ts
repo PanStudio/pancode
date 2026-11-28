@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { atomicWrite } from "../../engine/session.js";
-import { closeAgentLedger } from "./agent-ledger-store.js";
+import { closeLedgerCollectives } from "../agentives/index.js";
 
 /** Bounded ring: newest first, oldest dropped past this count. */
 const MAX_BATCH_RECORDS = 200;
@@ -174,7 +174,7 @@ export async function markDetachedBatchCollected(
 		batches[index] = updated;
 		writeStore(batches);
 	});
-	if (ledgerToClose !== null) await closeAgentLedger(ledgerToClose);
+	if (ledgerToClose !== null) await closeLedgerCollectives(ledgerToClose);
 	return updated;
 }
 

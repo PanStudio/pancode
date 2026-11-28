@@ -39,7 +39,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 	if (!deps.knownTargets().has(target.target.id)) {
 		throw new TurnAdmissionError(
 			`[PanCode] orchestrator connection=${target.target.id} unknown. Run \`pancode connections\` to see configured connections.`,
-			"target-unknown",
+			"connection-unknown",
 		);
 	}
 	const requestedThinkingLevel = target.runtimeResolution.requestedThinkingLevel;

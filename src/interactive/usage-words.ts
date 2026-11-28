@@ -193,7 +193,7 @@ export function verifiedOutcomeWords(view: TelemetryView, outcomes: VerifiedOutc
 	const tokens = usageLineFigure({ fact: tokenShare, display: renderCountSum(tokenShare) });
 	const priced = view.cost("role").total.pricedBy;
 	// A spend every call of which was free reads the same per outcome; its display names the free rule.
-	const free = priced.free > 0 && priced.provider + priced["target-rates"] + priced.catalog + priced.none === 0;
+	const free = priced.free > 0 && priced.provider + priced["connection-rates"] + priced.catalog + priced.none === 0;
 	const costShare = perVerifiedOutcome(asSum(totals.usd.fact), outcomes.total);
 	const usdCost = free ? totals.usd.display : renderUsdSum(costShare, false);
 	// A seat route prices no USD but debits credits, and the cost line above states them, so the share divides those
