@@ -6,6 +6,14 @@ import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/teleme
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
+	type CollectiveView,
+	foldLedger,
+	type GraphProposalView,
+	heldLedger,
+	pendingGraphProposals,
+	readLedgerSource,
+} from "../domains/agentives/index.js";
+import {
 	agentLedgerFlows,
 	type LedgerBoardRef,
 	projectLedgerAssignments,
@@ -206,6 +214,40 @@ function resolveCollectRow(deps: MonitorToolDeps, originalRunId: string, agentId
 	};
 }
 
+const COLLECTIVE_BATCH_ID = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(c[1-9][0-9]*)$/;
+
+function collectiveRefForBatch(batchId: string, board: LedgerBoardRef | null): LedgerBoardRef | null {
+	if (board !== null) return board;
+	const match = COLLECTIVE_BATCH_ID.exec(batchId);
+	if (match === null || match[1] === undefined || match[2] === undefined) return null;
+	return { ledger: match[1], collective: match[2] };
+}
+
+function readCollectiveView(ref: LedgerBoardRef | null): CollectiveView | null {
+	if (ref === null) return null;
+	const live = heldLedger(ref.ledger)?.collective(ref.collective);
+	if (live !== undefined) return live;
+	try {
+		const source = readLedgerSource(ref.ledger);
+		if (source.entries.length === 0) return null;
+		return foldLedger(source.entries).collectives.find((candidate) => candidate.id === ref.collective) ?? null;
+	} catch {
+		return null;
+	}
+}
+
+function pendingProposalLines(collectiveId: string, proposals: ReadonlyArray<GraphProposalView>): string[] {
+	if (proposals.length === 0) return [];
+	return [
+		`pending graph proposals in collective ${collectiveId} (decide before the collective can close):`,
+		...proposals.map(
+			(proposal) =>
+				`- proposal ${proposal.id} from ${proposal.author}: ${proposal.tasks.map((task) => `${task.key}="${task.title}"`).join(", ")}`,
+		),
+		`Decide each with steer(action="admit_proposal"|"refuse_proposal", collective="${collectiveId}", proposal_id="<id>") or dispatch(collective="${collectiveId}", admit_proposal="<id>", ...).`,
+	];
+}
+
 /**
  * Batch barrier over a durable batch id or an explicit run-id list. Never
  * blocks: while any run is in flight it returns a pending snapshot; once all
@@ -222,6 +264,7 @@ export async function collectRuns(
 	let rows: CollectRow[];
 	let scope: string;
 	let ledgerBoard: LedgerBoardRef | null = null;
+	let collectiveRef: LedgerBoardRef | null = null;
 	if (batchId.length > 0) {
 		const detached = deps.dispatch.detached;
 		if (!detached) return { kind: "error", message: "monitor: no detached batch records are available in this context" };
@@ -244,6 +287,7 @@ export async function collectRuns(
 			};
 		}
 		ledgerBoard = record.board ?? null;
+		collectiveRef = collectiveRefForBatch(record.id, ledgerBoard);
 		rows = record.runs.map((entry) => resolveCollectRow(deps, entry.assignmentId, entry.agentId));
 		const firstCollector =
 			record.collectedBy !== undefined && record.collectedBy !== ownership.owner.sessionId
@@ -261,6 +305,20 @@ export async function collectRuns(
 		}
 		scope = `${rows.length} run(s)`;
 	}
+	const collectiveView = readCollectiveView(collectiveRef);
+	const openProposals =
+		collectiveView !== null && collectiveView.close === undefined ? pendingGraphProposals(collectiveView) : [];
+	const liveCollective =
+		collectiveRef === null
+			? null
+			: (deps.dispatch.collectives?.get(`${collectiveRef.ledger}:${collectiveRef.collective}`) ?? null);
+	const pendingCollectiveTasks =
+		collectiveView !== null && collectiveView.close === undefined && liveCollective !== null
+			? collectiveView.tasks.filter(
+					(task) =>
+						task.state === "pending" || task.state === "ready" || task.state === "assigned" || task.state === "running",
+				)
+			: [];
 	// A durably-running assignment is never collectable: a genuinely in-flight
 	// one still has an active attempt or a queued retry, and an orphaned one is
 	// reconciled to terminal at startup. Reporting it complete while its status
@@ -269,15 +327,25 @@ export async function collectRuns(
 		if (row.assignmentStatus === null) return row.run !== null && !isTerminalRunEnvelope(row.run);
 		return row.assignmentStatus === "running";
 	});
-	if (pending.length > 0) {
+	if (pending.length > 0 || openProposals.length > 0 || pendingCollectiveTasks.length > 0) {
+		const reasons: string[] = [];
+		if (pending.length > 0) reasons.push(`${pending.length} of ${rows.length} run(s) still in flight`);
+		if (pendingCollectiveTasks.length > 0)
+			reasons.push(`${pendingCollectiveTasks.length} collective task(s) still pending`);
+		if (openProposals.length > 0) reasons.push(`${openProposals.length} graph proposal(s) awaiting decision`);
 		const lines = [
-			`collect pending: ${pending.length} of ${rows.length} run(s) still in flight for ${scope}`,
+			`collect pending: ${reasons.join(", ")} for ${scope}`,
 			...rows.map((row) => {
 				const state = row.run === null ? "missing" : (row.run.outcome ?? row.run.status);
 				return `- ${row.assignmentId ?? row.runId} agent=${row.agentId} state=${row.assignmentStatus ?? state}`;
 			}),
+			...(collectiveRef !== null && openProposals.length > 0
+				? ["", ...pendingProposalLines(collectiveRef.collective, openProposals)]
+				: []),
 			"",
-			'Collect again to keep waiting, or block on a single run with mode="wait".',
+			openProposals.length > 0
+				? "Collect again after deciding pending proposals and waiting for any added tasks to settle."
+				: 'Collect again to keep waiting, or block on a single run with mode="wait".',
 		];
 		return {
 			kind: "ok",
@@ -285,10 +353,21 @@ export async function collectRuns(
 			details: {
 				mode: "collect",
 				...(batchId.length > 0 ? { batchId } : {}),
+				...(collectiveRef !== null ? { collective: collectiveRef.collective } : {}),
 				complete: false,
 				pendingCount: pending.length,
 				runCount: rows.length,
 				pendingRunIds: pending.map((row) => row.assignmentId ?? row.runId),
+				...(pendingCollectiveTasks.length > 0 ? { pendingTaskIds: pendingCollectiveTasks.map((task) => task.id) } : {}),
+				...(openProposals.length > 0
+					? {
+							pendingProposals: openProposals.map((proposal) => ({
+								id: proposal.id,
+								author: proposal.author,
+								tasks: proposal.tasks,
+							})),
+						}
+					: {}),
 			},
 		};
 	}
