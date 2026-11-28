@@ -4,13 +4,11 @@ import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import type { DecisionPresentation } from "../../domains/safety/decision-presentation.js";
 import {
 	type Component,
-	getKeybindings,
 	Input,
 	matchesKey,
 	type OverlayHandle,
 	type SelectItem,
 	SelectList,
-	stripTerminalSequences,
 	type TUI,
 	visibleWidth,
 	wrapTextWithAnsi,
@@ -20,17 +18,9 @@ import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/as
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
 import { dockGrowthRows } from "../dock.js";
-import { backOutOneLayer, type EscapeLayers, escapeHintEntry, innermostEscapeLayer } from "../escape-layers.js";
-import { formatKeyLabel } from "../keybinding-manager.js";
+import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { scrollTranscriptPage } from "../layout.js";
-import {
-	DEFAULT_SELECT_THEME,
-	fitHintEntries,
-	fitHintEntryList,
-	fitRow,
-	type HintEntry,
-	showPancodeOverlayFrame,
-} from "../overlay-frame.js";
+import { DEFAULT_SELECT_THEME, fitRow, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	dotSep,
 	emptyState,
@@ -45,7 +35,20 @@ import {
 	titleRow,
 } from "../theme/index.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
-import { nextContentScrollOffset, type ViewScrollAction } from "../view/view-overlay.js";
+import { nextContentScrollOffset } from "../view/view-overlay.js";
+import {
+	moveKey as askUserMoveKey,
+	footerHint,
+	keysOnScreen,
+	ledgerEntries,
+	MOVE_KEY,
+	OTHER_POINTER_ALL_KEYS,
+	OTHER_ROW_ALL_KEYS_MIN_WIDTH,
+	railHint,
+	renderKeyLegend,
+	scrollAction,
+	scrollIndicator,
+} from "./ask-user/hints.js";
 import {
 	DEFAULT_ASK_USER_PRESENTATION,
 	recommendedIndex,
@@ -81,10 +84,6 @@ import {
 /** An interview owns the viewport for every round, including one-question rounds. */
 const ASK_USER_FRAME_AND_MARGIN_ROWS = 4;
 const MIN_INNER_ROWS = 6;
-/** The key that moves between a round's questions, spelled once for the rail, the legend and the position row. */
-const MOVE_KEY = "Tab/Shift+Tab";
-/** The key that moves between a question's options; the rail names it when it fits, and the option pointer stands in for it otherwise. */
-const OPTION_MOVE_KEY = `${GLYPH.up}${GLYPH.down}`;
 
 /** The question region keeps at least this many rows before the options window shrinks. */
 const MIN_QUESTION_ROWS = 3;
@@ -94,10 +93,6 @@ const MAX_LABEL_COLUMN = 30;
 const MIN_LABEL_COLUMN = 12;
 
 const OTHER_CAPTION = `Other${SEP}recorded exactly as typed`;
-
-/** With no legend row at all, the Other row is the last place the option keys can be named. */
-const OTHER_POINTER_ALL_KEYS = `[t]${SEP}[n] note${SEP}[?] details`;
-const OTHER_ROW_ALL_KEYS_MIN_WIDTH = 38;
 
 export interface OpenAskUserOverlayDeps {
 	onCancel: () => void;
@@ -152,12 +147,12 @@ export interface AskUserOverlayViewDeps extends OpenAskUserOverlayDeps {
 }
 
 class AskUserOverlayView implements Component {
-	private phase: InterviewPhase = "waiting";
-	private index = 0;
+	phase: InterviewPhase = "waiting";
+	index = 0;
 	private status = "";
 	questions: ReadonlyArray<AskUserQuestion> = [];
-	private states: QuestionState[] = [];
-	private history: AskUserAnswer[] = [];
+	states: QuestionState[] = [];
+	history: AskUserAnswer[] = [];
 	/** Rounds answered so far; the strip and header count these, not answers. */
 	private roundsAnswered = 0;
 	private list: SelectList | null = null;
@@ -166,25 +161,25 @@ class AskUserOverlayView implements Component {
 	private optionDetailRows: string[] = [];
 	/** Rows of the question region already scrolled past. */
 	private questionScroll = 0;
-	private questionOverflows = false;
+	questionOverflows = false;
 	private questionRegionRows = 1;
 	private questionTotalRows = 0;
 	/** Cells the rail under this body has for keys; zero until the composer says. */
-	private railRoom = 0;
+	railRoom = 0;
 	/** Whether the last option layout had to window its list. */
 	private controlWindowed = false;
-	private ledgerExpanded = false;
+	ledgerExpanded = false;
 	/** Whether `?` flipped the request facts away from where this tier shows them. */
 	private detailsToggled = false;
 	presentation: DecisionPresentation = DEFAULT_ASK_USER_PRESENTATION;
 	/** performance.now() before which input other than Esc is dropped. */
 	private inputGuardUntil = 0;
 	private harnessInterview: ToolInvokeOptions["harnessInterview"];
-	private confirmation = false;
+	confirmation = false;
 	/** The round's unattended countdown, while one runs or until the operator holds it. */
 	countdown: UnattendedCountdown | null = null;
 
-	constructor(private readonly deps: AskUserOverlayViewDeps) {}
+	constructor(readonly deps: AskUserOverlayViewDeps) {}
 
 	begin(
 		questions: ReadonlyArray<AskUserQuestion>,
@@ -353,7 +348,7 @@ class AskUserOverlayView implements Component {
 			this.openNoteField(question, state);
 			return;
 		}
-		if (data === "a" && this.ledgerEntries().length > 0) {
+		if (data === "a" && ledgerEntries(this).length > 0) {
 			this.ledgerExpanded = !this.ledgerExpanded;
 			this.deps.requestRender();
 			return;
@@ -455,10 +450,10 @@ class AskUserOverlayView implements Component {
 		const theme = pancodeTheme();
 		const gap = fit.spacing ? [""] : [];
 		const countdown = renderCountdown(this, width, fit.headers);
-		const legend = fit.legend ? this.renderKeyLegend(width, fit.headers ? 2 : 1) : [];
+		const legend = fit.legend ? renderKeyLegend(this, width, fit.headers ? 2 : 1) : [];
 		// A key neither the rail nor the legend could keep is named where it acts.
-		const named = this.keysOnScreen(legend);
-		const moveKey = this.moveKey();
+		const named = keysOnScreen(this, legend);
+		const moveKey = askUserMoveKey(this);
 		const pointToMove = moveKey !== null && !named.includes(moveKey);
 		const otherPointer = named.includes("[t]")
 			? null
@@ -535,8 +530,7 @@ class AskUserOverlayView implements Component {
 		// layout that wins, and keeping its clamp would strand the last rows.
 		const scroll = Math.max(0, Math.min(this.questionScroll, Math.max(0, body.length - viewRows)));
 		const visible = body.slice(scroll, scroll + viewRows);
-		if (overflows)
-			visible.push(fitRow(theme.fg("annotation", this.scrollIndicator(scroll, body.length, viewRows)), width));
+		if (overflows) visible.push(fitRow(theme.fg("annotation", scrollIndicator(scroll, body.length, viewRows)), width));
 
 		return {
 			rows: [...fixedTop, ...visible, ...gap, ...control, ...legend, ...status, ...ledger].slice(0, maxRows),
@@ -559,7 +553,7 @@ class AskUserOverlayView implements Component {
 	): string[] {
 		const theme = pancodeTheme();
 		const answered = this.states.filter((state) => state.answer.trim().length > 0).length;
-		const earlier = this.ledgerEntries().length;
+		const earlier = ledgerEntries(this).length;
 		// The count stands in for the legend's `[a]`, so it holds its key and outlasts
 		// the header, which the question under it already explains.
 		const count =
@@ -610,50 +604,10 @@ class AskUserOverlayView implements Component {
 		return [fitRow(theme.style("positionCount", parts.join(SEP), { bold: true }), width)];
 	}
 
-	/** The key that moves between this round's questions, as the rail would name it; null with one question. */
-	private moveKey(): string | null {
-		if (this.questions.length <= 1) return null;
-		// One spelling on every row and at every width: the rail, the legend and this pointer all say Tab/Shift+Tab,
-		// which moves in a text field and in a list alike. The arrows still move in a list, unnamed.
-		return `[${MOVE_KEY}]`;
-	}
-
-	/** The rail and the legend as plain text, to tell which keys they already name. */
-	private keysOnScreen(legend: ReadonlyArray<string>): string {
-		const rail = this.railRoom > 0 ? this.railHint(this.railRoom) : "";
-		return stripTerminalSequences([rail, ...legend].join(" "));
-	}
-
-	/** The keys the rail cannot hold, so every control stays on screen when there is a row for it. */
-	private renderKeyLegend(width: number, maxRows: number): string[] {
-		if (this.railRoom <= 0) return [];
-		const entries = this.railEntries();
-		const kept = this.railKept(entries, this.railRoom);
-		// The fit keeps entries from the end, so the keys with another home give way first:
-		// the question's position row can point at the move key, and the count stands in for `a`.
-		const givesWayFirst = (entry: HintEntry): boolean => entry.key === MOVE_KEY || entry.key === "a";
-		// The option pointer already shows what the arrows do, so the move key never costs the body a legend row.
-		const dropped = entries
-			.filter((entry) => !kept.includes(entry) && entry.key !== OPTION_MOVE_KEY)
-			.sort((left, right) => Number(givesWayFirst(right)) - Number(givesWayFirst(left)));
-		if (dropped.length === 0) return [];
-		const text = fitHintEntries(dropped, Math.max(1, width * maxRows - (maxRows - 1) * 8));
-		return wrapTextWithAnsi(pancodeTheme().fg("keyboardHint", text), width).slice(0, maxRows);
-	}
-
-	private scrollIndicator(above: number, total: number, viewRows: number): string {
-		const below = Math.max(0, total - viewRows - above);
-		const parts: string[] = [];
-		if (above > 0) parts.push(`${GLYPH.up} ${above} more`);
-		if (below > 0) parts.push(`${GLYPH.down} ${below} more`);
-		parts.push("PgUp/PgDn");
-		return parts.join("  ");
-	}
-
 	/** True when the key belonged to the question region rather than to a control. */
 	private handleScrollInput(data: string, mode: Mode): boolean {
 		if (!this.questionOverflows) return false;
-		const action = this.scrollAction(data, mode);
+		const action = scrollAction(data, mode);
 		if (!action) return false;
 		// A page is the whole visible region: the question is read in screenfuls, not one overlapping line at a time.
 		const maxScroll = Math.max(0, this.questionTotalRows - this.questionRegionRows);
@@ -671,16 +625,6 @@ class AskUserOverlayView implements Component {
 		return true;
 	}
 
-	private scrollAction(data: string, mode: Mode): ViewScrollAction | null {
-		if (matchesKey(data, "pageUp")) return "page-up";
-		if (matchesKey(data, "pageDown")) return "page-down";
-		// Ctrl+U and Ctrl+D are line-kill and half-page in a text field, so they
-		// stay with the input while one is focused.
-		if (mode === "select" && matchesKey(data, "ctrl+u")) return "half-up";
-		if (mode === "select" && matchesKey(data, "ctrl+d")) return "half-down";
-		return null;
-	}
-
 	private resetQuestionScroll(): void {
 		this.questionScroll = 0;
 	}
@@ -693,7 +637,7 @@ class AskUserOverlayView implements Component {
 	 * only from the card itself does Esc cancel the interview, which is a decision:
 	 * the model is told and the turn ends, with recorded answers kept.
 	 */
-	private escapeLayers(): EscapeLayers {
+	escapeLayers(): EscapeLayers {
 		const question = this.currentQuestion();
 		const state = this.currentState();
 		const cancel = {
@@ -749,80 +693,13 @@ class AskUserOverlayView implements Component {
 		return this.escapeLayers().findIndex((layer) => layer) === this.escapeLayers().length - 1;
 	}
 
-	private hintEntries(): { entries: HintEntry[]; esc: HintEntry } {
-		const question = this.currentQuestion();
-		const state = this.currentState();
-		const esc = escapeHintEntry(this.escapeLayers()) ?? { key: "Esc", verb: "cancel interview", short: "cancel" };
-		if (this.phase !== "asking" || !question || !state) return { entries: [], esc };
-		const recordAnswer = this.confirmation
-			? "choose"
-			: (this.presentation.requiredActions.find((action) => action.id === "record-answer")?.label.toLowerCase() ??
-				"record answer");
-		// Back on an answered question, Enter swaps the answer rather than adding one.
-		const record: HintEntry =
-			state.answer.trim().length > 0
-				? { key: "Enter", verb: "replace answer", short: "replace" }
-				: { key: "Enter", verb: recordAnswer, short: recordAnswer.split(" ")[0] ?? recordAnswer };
-		const scroll: HintEntry[] = this.questionOverflows ? [{ key: "PgUp/PgDn", verb: "scroll", critical: false }] : [];
-		if (state.mode === "text") {
-			const entries: HintEntry[] = [];
-			if (this.deps.tui)
-				entries.push({
-					key: formatKeyLabel(getKeybindings().getKeys("tui.input.newLine")[0], "Ctrl+J"),
-					verb: "newline",
-					critical: false,
-				});
-			entries.push(...scroll);
-			if (this.questions.length > 1) entries.push({ key: MOVE_KEY, verb: "question", critical: false });
-			entries.push(record);
-			return { entries, esc };
-		}
-		// Moving between options is the most guessable key, so it stands first among the extras and a narrow rail drops it first.
-		const entries: HintEntry[] = [
-			{ key: OPTION_MOVE_KEY, verb: "move", critical: false },
-			{ key: "?", verb: "details" },
-		];
-		if (this.ledgerEntries().length > 0)
-			entries.push(
-				this.ledgerExpanded ? { key: "a", verb: "hide answers", short: "hide" } : { key: "a", verb: "answers" },
-			);
-		if (question.fixedChoices !== true) {
-			entries.push({ key: "n", verb: "note on option", short: "note" });
-			entries.push({ key: "t", verb: "other answer", short: "other" });
-		}
-		entries.push(...scroll);
-		// Tab moves between questions in the list and in the text field alike, so both rails name the same key.
-		if (this.questions.length > 1) entries.push({ key: MOVE_KEY, verb: "question" });
-		if (question.multi_select === true) entries.push({ key: "Space", verb: "toggle" });
-		entries.push(record);
-		return { entries, esc };
-	}
-
 	footerHint(): string {
-		const { entries, esc } = this.hintEntries();
-		return fitHintEntries([...entries, esc], Number.POSITIVE_INFINITY);
-	}
-
-	/** The rail's order: the verb that records leads, and the way out closes it. */
-	private railEntries(): HintEntry[] {
-		const { entries, esc } = this.hintEntries();
-		const record = entries.at(-1);
-		if (!record) return [esc];
-		return [record, ...entries.slice(0, -1), esc];
-	}
-
-	/** The shared rule lets the way out stand last, but a rail with room for one key here keeps the key that records. */
-	private railKept(entries: ReadonlyArray<HintEntry>, cells: number): HintEntry[] {
-		const { kept } = fitHintEntryList(entries, cells);
-		const primary = entries[0];
-		return primary === undefined || kept.includes(primary) ? kept : [primary];
+		return footerHint(this);
 	}
 
 	/** The rail hint for a rail of `cells`; the legend in the body draws what this drops. */
 	railHint(cells: number): string {
-		const fitted = fitHintEntries(this.railKept(this.railEntries(), cells), cells);
-		const withDrag = `${fitted}${SEP}drag to select/copy`;
-		return visibleWidth(withDrag) <= cells ? withDrag : fitted;
+		return railHint(this, cells);
 	}
 
 	private finish(result: AskUserResult): void {
@@ -864,11 +741,11 @@ class AskUserOverlayView implements Component {
 		return Math.max(MIN_INNER_ROWS, Math.floor(rows) - ASK_USER_FRAME_AND_MARGIN_ROWS);
 	}
 
-	private currentQuestion(): AskUserQuestion | null {
+	currentQuestion(): AskUserQuestion | null {
 		return this.questions[this.index] ?? null;
 	}
 
-	private currentState(): QuestionState | null {
+	currentState(): QuestionState | null {
 		return this.states[this.index] ?? null;
 	}
 
@@ -1011,22 +888,6 @@ class AskUserOverlayView implements Component {
 		return this.renderSelectControl(width, rowBudget, otherPointer, spacingRoom);
 	}
 
-	/** Earlier rounds first, then this round's answered siblings. */
-	private ledgerEntries(): Array<{ label: string; answer: string }> {
-		const entries: Array<{ label: string; answer: string }> = [];
-		this.history.forEach((answer, index) => {
-			entries.push({ label: `${index + 1}.`, answer: answer.answer });
-		});
-		// A sent round's answers are already in the history; its question states only count while it is still open.
-		if (this.questions.length > 1 && this.phase === "asking") {
-			this.states.forEach((state, index) => {
-				const answer = state.answer.trim();
-				if (answer.length > 0 && index !== this.index) entries.push({ label: `Q${index + 1}`, answer });
-			});
-		}
-		return entries;
-	}
-
 	/**
 	 * What the interview has captured, folded to one row.
 	 *
@@ -1037,7 +898,7 @@ class AskUserOverlayView implements Component {
 	 */
 	private renderAnswerLedger(width: number, rowBudget: number, fit: BodyFit = FULL_FIT): string[] {
 		const theme = pancodeTheme();
-		const entries = this.ledgerEntries();
+		const entries = ledgerEntries(this);
 		if (entries.length === 0) return [];
 		const count = `${entries.length} earlier answer${entries.length === 1 ? "" : "s"}`;
 		// The rail names the key that opens the ledger; the row carries the count.
