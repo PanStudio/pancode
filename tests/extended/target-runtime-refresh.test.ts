@@ -31,7 +31,7 @@ test("editing a selected target refreshes the next request and retains portable 
 	};
 	const authTargets: string[] = [];
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => litellm,
 		getDetectedReasoning: () => false,
 		list: () => [
@@ -46,7 +46,7 @@ test("editing a selected target refreshes the next request and retains portable 
 			},
 		],
 		auth: {
-			resolveForTarget: async (current: ConnectionDescriptor) => {
+			resolveForConnection: async (current: ConnectionDescriptor) => {
 				authTargets.push(current.auth?.apiKeyRef ?? "");
 				return { apiKey: current.auth?.apiKeyRef };
 			},

@@ -114,18 +114,18 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 	const { oneShotTokens } = await import("../domains/providers/one-shot.js");
 	const { runOutOfTurnRound } = await import("../session-control/side-question.js");
 	const auth = openAuthStorage();
-	const getTarget = (id: string) => live.connections.find((entry) => entry.id === id) ?? null;
+	const getConnection = (id: string) => live.connections.find((entry) => entry.id === id) ?? null;
 	const getRuntime = (id: string) => BUILTIN_RUNTIMES.find((runtime) => runtime.id === id) ?? null;
 	const authPort = {
-		resolveForTarget: (
+		resolveForConnection: (
 			target: Parameters<typeof resolveAuthTarget>[0],
 			runtime: Parameters<typeof resolveAuthTarget>[1],
 			options?: { signal?: AbortSignal },
-		) => auth.resolveForTarget(resolveAuthTarget(target, runtime), options ?? {}),
+		) => auth.resolveForConnection(resolveAuthTarget(target, runtime), options ?? {}),
 	};
 	// A subscription target has no chat wire, so a check reaches it the way a session's engine does.
 	const oneShot: OneShotPort = async (request) => {
-		const target = getTarget(request.targetId);
+		const target = getConnection(request.targetId);
 		const runtime = target === null ? null : getRuntime(target.runtime);
 		const wireModelId = request.model ?? target?.defaultModel ?? null;
 		if (target === null || runtime === null || wireModelId === null) {
@@ -151,7 +151,7 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 	};
 	return {
 		settings: () => live,
-		providers: { getTarget, getRuntime, auth: authPort } as never,
+		providers: { getConnection, getRuntime, auth: authPort } as never,
 		oneShot,
 		// This process registers no runtime, so the set holds exactly the keys this runtime declares.
 		credentialsPresent: () =>

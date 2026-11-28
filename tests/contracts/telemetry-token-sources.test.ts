@@ -95,7 +95,7 @@ it("a recorded faux session splits each turn's input by source, summing to the c
 		list: () => [
 			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 	} as unknown as ProvidersContract;
@@ -717,7 +717,7 @@ it("names every side producer by purpose: one row per purpose under its role, un
 		// The judge's own call joins its tokens; the parent it judged for stands beside it, and the screen names its own.
 		const admit = (role: "safety-judge" | "system-one") =>
 			createSideRequestAdmission({
-				providers: { getTarget: () => ({ id: "judge-target", runtime: "fixture" }) as never },
+				providers: { getConnection: () => ({ id: "judge-target", runtime: "fixture" }) as never },
 				scheduling: { admitPaidRequest: async () => {} } as unknown as SchedulingContract,
 				getCeilingUsd: () => 0,
 				currentSession: () => sessionId,

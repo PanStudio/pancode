@@ -20,7 +20,7 @@ import { normalizeAgentSpec } from "../../src/domains/agents/spec.js";
 import type { ConfigContract } from "../../src/domains/config/contract.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/module.js";
-import type { ProvidersContract, RuntimeDescriptor, TargetStatus } from "../../src/domains/providers/index.js";
+import type { ConnectionStatus, ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
@@ -58,7 +58,7 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 		defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true },
 		synthesizeModel: () => ({ id: target.defaultModel, provider: target.runtime }) as never,
 	};
-	const statuses: TargetStatus[] = settings.connections.map((configuredTarget) => ({
+	const statuses: ConnectionStatus[] = settings.connections.map((configuredTarget) => ({
 		target: configuredTarget,
 		runtime,
 		available: true,
@@ -72,19 +72,19 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 	if (!fallbackStatus) throw new Error("dispatch stub requires at least one target status");
 	const providers = {
 		list: () => statuses,
-		getTarget: (id: string) => settings.connections.find((entry) => entry.id === id) ?? null,
+		getConnection: (id: string) => settings.connections.find((entry) => entry.id === id) ?? null,
 		getRuntime: (id: string) => (id === runtime.id ? runtime : null),
 		probeAllLive: async () => {},
-		probeTarget: async (id: string) => statuses.find((entry) => entry.target.id === id) ?? fallbackStatus,
+		probeConnection: async (id: string) => statuses.find((entry) => entry.target.id === id) ?? fallbackStatus,
 		auth: {
-			statusForTarget: () => ({
+			statusForConnection: () => ({
 				providerId: runtime.id,
 				available: true,
 				credentialType: null,
 				source: "none",
 				detail: null,
 			}),
-			resolveForTarget: async () => ({
+			resolveForConnection: async () => ({
 				providerId: runtime.id,
 				available: true,
 				credentialType: null,
@@ -99,8 +99,8 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 			logout: () => {},
 			damageReason: () => null,
 			getOAuthProviders: () => [],
-			setRuntimeOverrideForTarget: () => {},
-			clearRuntimeOverrideForTarget: () => {},
+			setRuntimeOverrideForConnection: () => {},
+			clearRuntimeOverrideForConnection: () => {},
 		},
 		getDetectedReasoning: () => null,
 		probeReasoningForModel: async () => null,

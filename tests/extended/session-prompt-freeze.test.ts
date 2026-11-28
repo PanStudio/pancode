@@ -223,7 +223,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 					probeCapabilities: null,
 				},
 			],
-			getTarget: () => target,
+			getConnection: () => target,
 			getRuntime: () => runtime,
 			getDetectedReasoning: () => false,
 		} as unknown as ProvidersContract;

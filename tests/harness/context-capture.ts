@@ -557,7 +557,8 @@ export function chatHarness(options: ChatHarnessOptions) {
 	const providers: ProvidersContract = {
 		...stubProviders,
 		list: () => statuses,
-		probeTarget: async (id) => statuses.find((status) => status.target.id === id) ?? stubProviders.probeTarget(id),
+		probeConnection: async (id) =>
+			statuses.find((status) => status.target.id === id) ?? stubProviders.probeConnection(id),
 		modelTierOverride: (id) => (id === CAPTURE_MODEL ? (route.tier ?? null) : null),
 	};
 	const session = createSessionBundle(context).contract;

@@ -209,12 +209,12 @@ function operatorAnswersOfToolResult(payload: unknown, asked: AskedQuestions): S
  * context is judged against the judge's destination before a byte leaves.
  */
 export function createSafetyJudgeCompletion(deps: {
-	providers: Pick<ProvidersContract, "getTarget">;
+	providers: Pick<ProvidersContract, "getConnection">;
 	oneShot: () => OneShotPort;
 	flowRefusal: (destination: { targetId: string; runtimeId: string; wireModelId: string }) => string | null;
 }): SafetyJudgeCompletion {
 	return async (request) => {
-		const target = deps.providers.getTarget(request.targetId);
+		const target = deps.providers.getConnection(request.targetId);
 		if (target === null) throw new Error(`connection '${request.targetId}' is not configured`);
 		const wireModelId = request.model ?? target.defaultModel ?? null;
 		if (wireModelId === null) throw new Error(`connection '${request.targetId}' names no model to ask`);
@@ -245,13 +245,13 @@ export function createSafetyJudgeCompletion(deps: {
  * they resolve to one slot key.
  */
 export function onJudgeDestination(
-	providers: Pick<ProvidersContract, "getTarget">,
+	providers: Pick<ProvidersContract, "getConnection">,
 	judge: { targetId: string; model: string | null },
 	destination: EngineDestination,
 ): boolean {
 	if (destination.targetId === judge.targetId) return true;
-	const judgeTarget = providers.getTarget(judge.targetId);
-	const engineTarget = providers.getTarget(destination.targetId);
+	const judgeTarget = providers.getConnection(judge.targetId);
+	const engineTarget = providers.getConnection(destination.targetId);
 	if (judgeTarget === null || engineTarget === null) return false;
 	const key = modelEndpointKey(judgeTarget, judge.model ?? judgeTarget.defaultModel ?? null);
 	return key !== null && key === modelEndpointKey(engineTarget, destination.wireModelId);
@@ -274,7 +274,7 @@ export function onJudgeDestination(
  */
 export function createJudgeScreen(deps: {
 	systemOne: () => Pick<SystemOne, "bound" | "ask">;
-	providers: Pick<ProvidersContract, "getTarget">;
+	providers: Pick<ProvidersContract, "getConnection">;
 	/** The live agent messages and when the operator last spoke, epoch milliseconds. */
 	liveWindow: () => { messages: ReadonlyArray<unknown>; since: number } | null;
 	flow: { current(): unknown; refusal(): string | null };

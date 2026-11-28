@@ -41,7 +41,7 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 						...(targetRequiresAuth(target, runtime)
 							? {
 									credential: {
-										available: openAuthStorage().statusForTarget(authTarget, { includeFallback: false }).available,
+										available: openAuthStorage().statusForConnection(authTarget, { includeFallback: false }).available,
 										provider: authTarget.providerId,
 										...(envVariable ? { envVariable } : {}),
 										...(projectUrl !== null ? { projectUrl } : {}),
