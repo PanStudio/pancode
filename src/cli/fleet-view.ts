@@ -466,8 +466,8 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
  * new. `↑` and `↓` scroll and stop following; `f` follows again; `q` hides the pane by ending its process.
  */
 async function followPane(runId: string, scope: ReturnType<typeof fleetInspectionScope>): Promise<number> {
-	const { ProcessTerminal, TuiAltScreen, isKeyRelease, matchesKey } = await import("../engine/tui-primitives.js");
-	const terminal = new ProcessTerminal();
+	const { PassiveProcessTerminal, TuiAltScreen, isKeyRelease, matchesKey } = await import("../engine/tui-primitives.js");
+	const terminal = new PassiveProcessTerminal();
 	const tui = new TuiAltScreen(terminal, undefined, undefined, {
 		copySelection: (text) =>
 			import("../engine/clipboard.js")
@@ -548,8 +548,8 @@ async function followPane(runId: string, scope: ReturnType<typeof fleetInspectio
  * path uses, so the two surfaces cannot drift.
  */
 async function followRun(runId: string, scope: ReturnType<typeof fleetInspectionScope>): Promise<number> {
-	const { ProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
-	const terminal = new ProcessTerminal();
+	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
+	const terminal = new PassiveProcessTerminal();
 	const tui = new TuiAltScreen(terminal, undefined, undefined, {
 		// #437: confirm copies through a system clipboard tool instead of a bare OSC 52.
 		copySelection: (text) =>

@@ -1042,8 +1042,8 @@ export interface WorkersDashboardOptions {
 
 /** The interactive dashboard; resolves when the operator closes it. */
 export async function runWorkersDashboard(options: WorkersDashboardOptions): Promise<number> {
-	const { ProcessTerminal, TuiAltScreen, isKeyRelease, matchesKey } = await import("../engine/tui-primitives.js");
-	const terminal = new ProcessTerminal();
+	const { PassiveProcessTerminal, TuiAltScreen, isKeyRelease, matchesKey } = await import("../engine/tui-primitives.js");
+	const terminal = new PassiveProcessTerminal();
 	const tui = new TuiAltScreen(terminal, undefined, undefined, {
 		// #437: confirm copies through a system clipboard tool instead of a bare OSC 52.
 		copySelection: (text) =>
