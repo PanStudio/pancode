@@ -5,9 +5,9 @@
  * `dispatch` adds tasks and `steer` revises, cancels, or admits/refuses `graph.propose` proposals through this handle,
  * which serializes edits and hands committed splices to the scheduler's one safe-point path.
  */
-import type { CollectiveView, RefuseProposalResult } from "../agentives/index.js";
+import type { RefuseProposalResult } from "../agentives/index.js";
 import type { DispatchRequest } from "./contract.js";
-import type { ExecutionPlan, ExecutionPlanAgentStep } from "./execution-plan.js";
+import type { ExecutionPlanAgentStep } from "./execution-plan.js";
 
 export interface LiveGraphAddTask {
 	step: ExecutionPlanAgentStep;
@@ -66,39 +66,22 @@ export type LiveGraphEditResult =
 	  }
 	| { ok: false; reason: string };
 
-interface LiveCollectiveSnapshot {
-	collectiveId: string;
-	ledgerId: string;
-	plan: ExecutionPlan;
-	view: CollectiveView | undefined;
-	taskByStep: ReadonlyMap<string, string>;
-	stepByTask: ReadonlyMap<string, string>;
-	runningSteps: ReadonlySet<string>;
-	settledSteps: ReadonlySet<string>;
-	readOnlyPlan: boolean;
-}
-
 export interface LiveCollectiveHandle {
 	readonly collectiveId: string;
 	readonly ledgerId: string;
-	readonly readOnlyPlan: boolean;
 	readonly ownerSessionId: string | null;
-	planHash(): string;
-	snapshot(): LiveCollectiveSnapshot;
-	resolveStepId(stepOrTaskId: string): string | null;
 	applyEdit(edit: LiveGraphEditRequest): Promise<LiveGraphEditResult>;
 	refuseProposal(proposalId: string, reason: string, principal?: "main" | "operator"): Promise<RefuseProposalResult>;
 }
 
 export interface LiveCollectiveRegistry {
 	register(handle: LiveCollectiveHandle): void;
-	unregister(collectiveId: string, ledgerId?: string): void;
+	unregister(collectiveId: string, ledgerId: string): void;
 	/** Look up an open collective by collective id (`c1`), `ledger:collective`, `ledger/collective`, or unique ledger id. */
 	get(id: string): LiveCollectiveHandle | null;
 	findByRunId(runId: string): LiveCollectiveHandle | null;
 	bindRun(collectiveKey: string, runId: string): void;
 	unbindRun(runId: string): void;
-	list(): ReadonlyArray<LiveCollectiveHandle>;
 }
 
 function keyOf(ledgerId: string, collectiveId: string): string {
@@ -113,18 +96,9 @@ export function createLiveCollectiveRegistry(): LiveCollectiveRegistry {
 			handles.set(keyOf(handle.ledgerId, handle.collectiveId), handle);
 		},
 		unregister(collectiveId, ledgerId) {
-			if (ledgerId !== undefined) {
-				const key = keyOf(ledgerId, collectiveId);
-				handles.delete(key);
-				for (const [runId, owner] of runToKey) if (owner === key) runToKey.delete(runId);
-				return;
-			}
-			for (const [key, handle] of handles) {
-				if (handle.collectiveId === collectiveId) {
-					handles.delete(key);
-					for (const [runId, owner] of runToKey) if (owner === key) runToKey.delete(runId);
-				}
-			}
+			const key = keyOf(ledgerId, collectiveId);
+			handles.delete(key);
+			for (const [runId, owner] of runToKey) if (owner === key) runToKey.delete(runId);
 		},
 		get(rawId) {
 			const id = rawId.trim();
@@ -149,9 +123,6 @@ export function createLiveCollectiveRegistry(): LiveCollectiveRegistry {
 		},
 		unbindRun(runId) {
 			runToKey.delete(runId);
-		},
-		list() {
-			return [...handles.values()];
 		},
 	};
 }

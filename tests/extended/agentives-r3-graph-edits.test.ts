@@ -477,7 +477,6 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				ledgerId,
 				collectives,
 				ownerSessionId: "sess-1",
-				readOnlyPlan: false,
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
@@ -779,7 +778,6 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				ledgerId,
 				collectives,
 				ownerSessionId: "sess-tools",
-				readOnlyPlan: true,
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
@@ -943,7 +941,6 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				ledgerId,
 				collectives,
 				ownerSessionId: "sess-approval",
-				readOnlyPlan: false,
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
@@ -1203,7 +1200,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 					},
 				],
 				"sess-detach-restart",
-				{ reservationOwnerId: "prov-owner-1", readOnlyPlan: true },
+				{ reservationOwnerId: "prov-owner-1" },
 			);
 			assert.equal(detached.kind, "ok", detached.kind === "error" ? detached.message : "");
 			const batchId = must((detached.details as { batchId?: string })?.batchId);
@@ -1393,7 +1390,6 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				deps,
 				[{ agentId: "scout", executionRole: "explorer", task: "propose two followups" }],
 				"sess-detach-prop",
-				{ readOnlyPlan: true },
 			);
 			assert.equal(detached.kind, "ok", detached.kind === "error" ? detached.message : "");
 			const batchId = must((detached.details as { batchId?: string })?.batchId);

@@ -87,7 +87,6 @@ export function watchGrantYield(dispatch: DispatchContract, runIds: () => Readon
 }
 
 export interface RunDetachedOptions {
-	readOnlyPlan?: boolean;
 	reservationOwnerId?: string;
 }
 
@@ -159,13 +158,10 @@ async function runDetachedCollective(
 	let syntheticReserveSeq = 0;
 	const launchedSteps = new Set<string>();
 	const ledgerId = sessionLedgerId(deps.dispatch, sessionId);
-	const readOnlyPlan =
-		options?.readOnlyPlan ?? steps.every((step) => step.scope === "readonly" && (step.writes?.length ?? 0) === 0);
 
 	const planPromise = executePlan(plan, {
 		collectives,
 		ownerSessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
-		readOnlyPlan,
 		ledgerId,
 		initialStepWrites(step) {
 			const writeRoots = byStep.get(step.id)?.intent?.writeRoots;

@@ -114,7 +114,6 @@ export async function runDependencyPlan<T, S>(input: {
 	requests: ReadonlyArray<DispatchRequest>;
 	reservationOwnerId: string;
 	ownerSessionId?: string | null;
-	readOnlyPlan?: boolean;
 	signal?: AbortSignal;
 	register(
 		handle: Awaited<ReturnType<DispatchContract["dispatch"]>>,
@@ -141,7 +140,6 @@ export async function runDependencyPlan<T, S>(input: {
 		{
 			...(input.dispatch.collectives !== undefined ? { collectives: input.dispatch.collectives } : {}),
 			ownerSessionId: input.ownerSessionId ?? input.dispatch.owner?.().sessionId ?? null,
-			...(input.readOnlyPlan !== undefined ? { readOnlyPlan: input.readOnlyPlan } : {}),
 			onCollectiveOpened(handle) {
 				collectiveId = handle.collectiveId;
 				ledgerId = handle.ledgerId;
