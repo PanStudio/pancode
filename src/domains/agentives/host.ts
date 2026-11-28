@@ -295,8 +295,13 @@ export interface LedgerSeatRef {
 
 /** Give an attempt its seat before it spawns. The member id goes into the worker's spec. */
 export function assignSeat(ledger: AgentLedger, ref: LedgerSeatRef): { member: string; attempt: string } {
-	const member = ref.member ?? ledger.nextSeat(ref.collective);
-	const attempt = `a${(ledger.collective(ref.collective)?.attempts.length ?? 0) + 1}`;
+	const view = ledger.collective(ref.collective);
+	// A seat survives its task's retries (spec 1): a retry takes a seat of the task none of whose attempts is still live.
+	const free = view?.members.find(
+		(seat) => !seat.live && view.attempts.some((attempt) => attempt.member === seat.id && attempt.task === ref.task),
+	);
+	const member = ref.member ?? free?.id ?? ledger.nextSeat(ref.collective);
+	const attempt = `a${(view?.attempts.length ?? 0) + 1}`;
 	ledger.record({
 		collective: ref.collective,
 		task: ref.task,

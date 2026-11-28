@@ -134,7 +134,8 @@ function transcriptDocument(
 ): Component {
 	const viewportRows = (): number => view()?.viewportHeight ?? 0;
 	let source: unknown;
-	let anchored: { from: readonly string[]; rows: number; lines: string[] } | null = null;
+	let anchored: { version: number; rows: number; lines: string[] } | null = null;
+	let version = 0;
 	let header: string[] = [];
 	let lines: string[] = [];
 	// True while the document is the banner alone: the launchpad before the first turn.
@@ -184,7 +185,7 @@ function transcriptDocument(
 	const bottomAnchored = (from: string[]): string[] => {
 		const rows = viewportRows();
 		if (from.length >= rows) return from;
-		if (anchored?.from === from && anchored.rows === rows) return anchored.lines;
+		if (anchored?.version === version && anchored.rows === rows) return anchored.lines;
 		const spare = rows - from.length;
 		const above = bannerOnly ? Math.floor(spare / 2) : spare;
 		const lines = [
@@ -192,7 +193,7 @@ function transcriptDocument(
 			...from,
 			...Array.from({ length: spare - above }, () => ""),
 		];
-		anchored = { from, rows, lines };
+		anchored = { version, rows, lines };
 		return lines;
 	};
 	return {
@@ -200,6 +201,7 @@ function transcriptDocument(
 			if (renderedSkinEpoch !== skinEpoch()) {
 				renderedSkinEpoch = skinEpoch();
 				source = undefined;
+				anchored = null;
 				banner.invalidate();
 				chat.invalidate();
 			}
@@ -218,6 +220,8 @@ function transcriptDocument(
 				source = nextSource;
 				header = nextHeader.slice();
 				turn = (turn + 1) % pool.length;
+				version += 1;
+				anchored = null;
 				lines = compose(pool[turn] as DocumentSlot, regions, regions === undefined ? (nextSource as string[]) : []);
 				// History re-laid out around the viewport: the rows it showed moved by the shift, and by the banner's change.
 				if (fresh && regions?.shift !== undefined) view()?.holdRows(regions.shift + header.length - headerRows);
@@ -226,6 +230,7 @@ function transcriptDocument(
 		},
 		invalidate(): void {
 			source = undefined;
+			anchored = null;
 			banner.invalidate();
 			chat.invalidate();
 		},

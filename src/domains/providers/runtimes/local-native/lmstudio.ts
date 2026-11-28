@@ -35,7 +35,7 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
 };
 
-const reasoningOptionsByTargetModel = new Map<string, ReadonlyArray<string>>();
+const reasoningOptionsByConnectionModel = new Map<string, ReadonlyArray<string>>();
 
 function reasoningOptionsKey(target: ConnectionDescriptor, modelId: string): string {
 	const url = (target.url ?? "").replace(/^ws:/u, "http:").replace(/^wss:/u, "https:").replace(/\/$/u, "");
@@ -44,14 +44,14 @@ function reasoningOptionsKey(target: ConnectionDescriptor, modelId: string): str
 
 function rememberReasoningOptions(target: ConnectionDescriptor, models: ReadonlyArray<LmStudioModelInfo>): void {
 	const prefix = reasoningOptionsKey(target, "");
-	for (const key of reasoningOptionsByTargetModel.keys()) {
-		if (key.startsWith(prefix)) reasoningOptionsByTargetModel.delete(key);
+	for (const key of reasoningOptionsByConnectionModel.keys()) {
+		if (key.startsWith(prefix)) reasoningOptionsByConnectionModel.delete(key);
 	}
 	for (const model of models) {
 		if (!model.reasoningOptions) continue;
-		reasoningOptionsByTargetModel.set(reasoningOptionsKey(target, model.key), model.reasoningOptions);
+		reasoningOptionsByConnectionModel.set(reasoningOptionsKey(target, model.key), model.reasoningOptions);
 		for (const instance of model.loadedInstances) {
-			reasoningOptionsByTargetModel.set(reasoningOptionsKey(target, instance.id), model.reasoningOptions);
+			reasoningOptionsByConnectionModel.set(reasoningOptionsKey(target, instance.id), model.reasoningOptions);
 		}
 	}
 }
@@ -234,7 +234,7 @@ const lmstudioRuntime: RuntimeDescriptor = {
 		if (metadata) {
 			metadata.chatTemplateKwargsUnsupported = true;
 			if (target.defaultModel) metadata.lmstudioDefaultModel = target.defaultModel;
-			const options = reasoningOptionsByTargetModel.get(reasoningOptionsKey(canonicalTarget, wireModelId));
+			const options = reasoningOptionsByConnectionModel.get(reasoningOptionsKey(canonicalTarget, wireModelId));
 			if (options) metadata.lmstudioReasoningOptions = options;
 		}
 		return model;

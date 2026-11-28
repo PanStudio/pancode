@@ -11,17 +11,17 @@ import { literalUnion } from "../core/telemetry/enums.js";
 import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import {
 	ACP_CONNECTION_MODEL_LIMIT,
+	ACP_MAX_CONNECTION_ID_BYTES,
+	ACP_MAX_CONNECTIONS,
 	ACP_MAX_MODEL_ID_BYTES,
-	ACP_MAX_TARGET_ID_BYTES,
-	ACP_MAX_TARGETS,
 	ACP_TRUNCATED_META_KEY,
 	AcpRuntimeComponent,
 	closed,
 	noControls,
 } from "./types.js";
 
-const settingTarget = Type.Union([
-	Type.String({ minLength: 1, maxLength: ACP_MAX_TARGET_ID_BYTES, pattern: noControls }),
+const settingConnection = Type.Union([
+	Type.String({ minLength: 1, maxLength: ACP_MAX_CONNECTION_ID_BYTES, pattern: noControls }),
 	Type.Null(),
 ]);
 const settingModel = Type.Union([
@@ -39,7 +39,7 @@ export const ACP_SAFE_SETTINGS_KEYS = [
 /** `params.patch` of `_pancode/settings/patch_safe`. */
 export const AcpSafeSettingsPatchSchema = Type.Object(
 	{
-		"chat.connection": Type.Optional(settingTarget),
+		"chat.connection": Type.Optional(settingConnection),
 		"chat.model": Type.Optional(settingModel),
 		"chat.thinkingLevel": Type.Optional(AcpThinkingLevelSchema),
 		"safety.autonomy": Type.Optional(AcpAutonomyLevelSchema),
@@ -53,7 +53,7 @@ export const AcpSafeSettings = Type.Object(
 		settings: Type.Object(
 			{
 				chat: Type.Object(
-					{ connection: settingTarget, model: settingModel, thinkingLevel: AcpThinkingLevelSchema },
+					{ connection: settingConnection, model: settingModel, thinkingLevel: AcpThinkingLevelSchema },
 					closed,
 				),
 				safety: Type.Object({ autonomy: AcpAutonomyLevelSchema }, closed),
@@ -77,7 +77,7 @@ export type AcpSafeSettings = Static<typeof AcpSafeSettings>;
 /** One configured connection in `_pancode/connections/list`. */
 export const AcpConnection = Type.Object(
 	{
-		id: Type.String({ maxLength: ACP_MAX_TARGET_ID_BYTES }),
+		id: Type.String({ maxLength: ACP_MAX_CONNECTION_ID_BYTES }),
 		runtime: Type.String({ maxLength: 64 }),
 		/** Default, declared and discovered model ids, deduplicated, at most {@link ACP_CONNECTION_MODEL_LIMIT}. */
 		models: Type.Array(Type.String({ maxLength: ACP_MAX_MODEL_ID_BYTES }), { maxItems: ACP_CONNECTION_MODEL_LIMIT }),
@@ -105,7 +105,7 @@ export type AcpConnection = Static<typeof AcpConnection>;
 /** The result of `_pancode/connections/list`. `_meta["pancode/truncated"]` marks a list cut at the line budget. */
 export const AcpConnectionList = Type.Object(
 	{
-		connections: Type.Array(AcpConnection, { maxItems: ACP_MAX_TARGETS }),
+		connections: Type.Array(AcpConnection, { maxItems: ACP_MAX_CONNECTIONS }),
 		_meta: Type.Optional(Type.Object({ [ACP_TRUNCATED_META_KEY]: Type.Optional(Type.Boolean()) }, closed)),
 	},
 	closed,
@@ -115,7 +115,7 @@ export type AcpConnectionList = Static<typeof AcpConnectionList>;
 /** The result of `_pancode/connections/probe`. */
 export const AcpConnectionProbe = Type.Object(
 	{
-		connectionId: Type.String({ maxLength: ACP_MAX_TARGET_ID_BYTES }),
+		connectionId: Type.String({ maxLength: ACP_MAX_CONNECTION_ID_BYTES }),
 		healthy: Type.Boolean(),
 		latencyMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
 		reason: Type.Union([

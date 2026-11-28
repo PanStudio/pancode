@@ -10,15 +10,17 @@
  *
  * A restricted message is never pushed: reading it on the board is where the reader's flow check and taint apply.
  */
-import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
+import type { LedgerEntry, LedgerWireEntry } from "../../lib/worker-wire/agentives.js";
 import type { LedgerDelivery } from "../../lib/worker-wire/peer-data.js";
 import type { LedgerViewEntry } from "./view.js";
+
+type DeliverableEntry = LedgerEntry | LedgerViewEntry | LedgerWireEntry;
 
 export type PeerRecipient = { kind: "member"; collective: string; member: string } | { kind: "main" };
 
 export interface PeerDelivery {
 	/** The entries of `entries` to hand the recipient now, in sequence order; each at most once. */
-	select(entries: ReadonlyArray<LedgerEntry | LedgerViewEntry>): LedgerDelivery[];
+	select(entries: ReadonlyArray<DeliverableEntry>): LedgerDelivery[];
 }
 
 export interface PeerDeliveryOptions {
@@ -27,7 +29,7 @@ export interface PeerDeliveryOptions {
 	after: number;
 }
 
-function restricted(entry: LedgerEntry | LedgerViewEntry): boolean {
+function restricted(entry: DeliverableEntry): boolean {
 	return ("flow" in entry && entry.flow !== undefined) || ("restricted" in entry && entry.restricted === true);
 }
 
@@ -38,7 +40,7 @@ function seatReads(aud: string, member: string): boolean {
 	return aud.startsWith("round:") && aud.split(":")[2] === member;
 }
 
-function addressed(entry: LedgerEntry | LedgerViewEntry, recipient: PeerRecipient): boolean {
+function addressed(entry: DeliverableEntry, recipient: PeerRecipient): boolean {
 	const to = entry.to ?? [];
 	if (recipient.kind === "main") return to.includes("main") && entry.author.principal !== "main";
 	return (
@@ -49,7 +51,7 @@ function addressed(entry: LedgerEntry | LedgerViewEntry, recipient: PeerRecipien
 	);
 }
 
-function deliveryOf(entry: LedgerEntry | LedgerViewEntry, text: string): LedgerDelivery {
+function deliveryOf(entry: DeliverableEntry, text: string): LedgerDelivery {
 	const { member, principal, run } = entry.author;
 	return {
 		id: entry.id,
