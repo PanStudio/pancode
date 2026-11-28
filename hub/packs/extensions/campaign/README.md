@@ -94,6 +94,11 @@ entry's project, replacing any file of the same name, so the agent never saw it 
 the catalog declares then runs in the copy through the verify service, one after another. The grader must hold the
 catalog, and `--out` must not lie inside it.
 
+`--arm <label>` names the configuration the whole campaign runs under, such as one arm of an ablation. Entries take
+their settings from the config directory the campaign was started with, so compare arms by running one campaign per
+arm, each from a PanCode home whose settings carry that arm. The label (the same characters as a roster label) is
+recorded as `arm` in the campaign document and every `entry.json`, and the report ends with an `arm` line.
+
 Entries are runs an extension started, so each counts toward the nesting limit for extension runs: a campaign started
 from inside a run an extension started is refused when that run is already at the limit.
 

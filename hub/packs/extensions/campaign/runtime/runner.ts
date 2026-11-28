@@ -228,6 +228,7 @@ async function runEntry(
 	const home = join(dir, "home");
 	const result: CampaignEntryResult = {
 		schemaVersion: CAMPAIGN_SCHEMA_VERSION,
+		arm: input.arm,
 		index,
 		repetition,
 		label: entry.label,
@@ -344,6 +345,7 @@ export async function runCampaign(
 		repeat: input.repeat,
 		autonomy: input.autonomy,
 		grader: input.grader,
+		arm: input.arm,
 		startedAt,
 		completedAt: new Date().toISOString(),
 		canceled: signal.aborted,

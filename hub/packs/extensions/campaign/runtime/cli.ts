@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { RosterError, readRoster } from "./roster.ts";
+import { LABEL_PATTERN, RosterError, readRoster } from "./roster.ts";
 import type {
 	CampaignAutonomy,
 	CampaignEntryResult,
@@ -13,7 +13,7 @@ import type {
 export const HELP = `Usage:
   pancode campaign run --fixture <dir> --roster <roster.yaml> --answers <answers.yaml> --prompt <text> --out <dir>
                           [--repeat <N>] [--timeout <seconds>] [--probe <extension>:<command>]
-                          [--grader <dir>] [--autonomy default|yolo] [--json] [--exit-code]
+                          [--grader <dir>] [--arm <label>] [--autonomy default|yolo] [--json] [--exit-code]
 
 Runs one seeded project across a roster of models and reports, per entry: how
 the run ended, the extension gates it reached, extension refusals, loop-guard
@@ -55,6 +55,11 @@ project, so the agent never saw it, and every check the catalog declares runs
 there through the verify service; entry.json keeps each check's execution,
 validation, exit code and duration under grade, and GRADE shows passed/total.
 
+--arm labels the configuration the whole campaign runs under, such as one
+ablation arm: entries take their settings from the config directory the
+campaign was started with, so run one campaign per arm, each from a home whose
+settings carry it, and --arm puts its name in every entry.json and the report.
+
 Each entry's context facts come from every session journal its home holds
 (main session and workers): the peak estimated context against the route's
 window (CONTEXT), the largest prompt a provider measured, folds per
@@ -76,6 +81,7 @@ options:
   --repeat <N>             run the whole roster N times (default: 1)
   --timeout <seconds>      each entry's run --timeout (default and most: 86400)
   --probe <ext>:<command>  extension command recorded as the desk's final status
+  --arm <label>            the configuration this campaign runs under, recorded on every entry
   --grader <dir>           hidden files and .pancode/verifiers.yaml judged in each copy after its run
   --autonomy default|yolo  every entry's autonomy (default: default); yolo is contained
   --json                   print the whole campaign as JSON
@@ -125,6 +131,7 @@ const VALUE_FLAGS = new Set([
 	"--probe",
 	"--autonomy",
 	"--grader",
+	"--arm",
 ]);
 
 interface Parsed {
@@ -237,6 +244,11 @@ async function campaignInput(parsed: Parsed, host: CampaignHost): Promise<Campai
 	const timeoutSeconds = timeoutOf(parsed.values.get("--timeout"));
 	const repeat = repeatOf(parsed.values.get("--repeat"));
 	const probe = probeOf(parsed.values.get("--probe"));
+	const arm = parsed.values.get("--arm") ?? null;
+	if (arm !== null && !LABEL_PATTERN.test(arm))
+		throw new CampaignUsageError(
+			"--arm takes at most 80 letters, digits and . _ @ / : + -, starting with a letter or digit",
+		);
 	const autonomy = parsed.values.get("--autonomy") ?? "default";
 	if (autonomy !== "default" && autonomy !== "yolo") throw new CampaignUsageError("--autonomy takes default or yolo");
 	const fixture = host.path("--fixture");
@@ -277,6 +289,7 @@ async function campaignInput(parsed: Parsed, host: CampaignHost): Promise<Campai
 		autonomy: autonomy as CampaignAutonomy,
 		probe,
 		grader,
+		arm,
 	};
 }
 
@@ -413,7 +426,7 @@ export function renderCampaign(result: CampaignResult): string {
 		if (entry.error !== null) lines.push(`${name}: ${entry.error.split("\n").join(" / ")}`);
 		return lines;
 	});
-	return `${formatColumns(rows)}${notes.length > 0 ? `\n${notes.join("\n")}\n` : ""}\nentries and logs under ${result.out}\n`;
+	return `${formatColumns(rows)}${notes.length > 0 ? `\n${notes.join("\n")}\n` : ""}${result.arm !== null ? `\narm ${result.arm}` : ""}\nentries and logs under ${result.out}\n`;
 }
 
 type CampaignAggregate = "pass" | "partial" | "fail";
