@@ -148,7 +148,7 @@ const COMMIT_CAUSE: Partial<Record<FoldStageEntry["stage"], NonNullable<ContextF
 	step_checkpoint: "step_checkpoint",
 };
 
-interface FoldStageInput {
+export interface FoldStageInput {
 	agentRuntime: AgentRuntime;
 	/** The checkpoint's decision, which this stage reports its outcome to. */
 	decision: FoldDecision;
@@ -167,7 +167,7 @@ interface FoldStageInput {
 	classify: ClassifyCall;
 }
 
-interface EvictionStageInput extends FoldStageInput {
+export interface EvictionStageInput extends FoldStageInput {
 	/** Overflow on a known window: the stage plans to fit the request, not to the trigger. */
 	requiredFit: boolean;
 	/** The summary already failed: recover on fit alone rather than declining in favor of a stage that cannot run. */
@@ -218,7 +218,7 @@ export function ledgerHoldsCheckpoint(entries: ReadonlyArray<SessionEntry>, chec
 	return entries.some((entry) => entry.kind === "compactionSummary" && entry.turnId === checkpointId);
 }
 
-interface ContextFold {
+export interface ContextFold {
 	beginDecision(input: FoldDecisionInput): FoldDecision;
 	refreshAgentMessagesFromSession(agentRuntime: AgentRuntime): ReadonlyArray<SessionEntry>;
 	runEvictionStage(input: EvictionStageInput): EvictionStageResult;
