@@ -8,8 +8,9 @@ import type {
 	ExtensionRunEnd,
 	ExtensionRunRequest,
 	ExtensionRuns,
+	ExtensionVerify,
 } from "pancode/sdk/extension";
-import { entryDirName, readProbe, readRunEnd, runCampaign, statusOf } from "./runner.ts";
+import { entryDirName, gradeEntry, readProbe, readRunEnd, runCampaign, statusOf } from "./runner.ts";
 import { type CampaignInput, emptyDigest } from "./types.ts";
 
 const end = (overrides: Partial<ExtensionRunEnd> = {}): ExtensionRunEnd => ({
@@ -137,6 +138,7 @@ function input(overrides: Partial<CampaignInput> = {}): CampaignInput {
 		timeoutSeconds: 600,
 		autonomy: "default",
 		probe: null,
+		grader: null,
 		...overrides,
 	};
 }
@@ -184,6 +186,99 @@ describe("campaign run", () => {
 		assert.match(progress[1] ?? "", /^entry 1\/2 one: completed in \d+\.\ds$/);
 		assert.equal(result.timeoutSeconds, 600);
 		assert.equal(result.canceled, false);
+	});
+
+	it("grades each copy with the hidden checks after its run, and folds its session journals", async () => {
+		const fake = fakeRuns([]);
+		const start = fake.runs.start;
+		fake.runs.start = async (request) => {
+			const sessions = join(request.home as string, "state", "telemetry", "sessions");
+			const line = (k: string, data: unknown): string => `${JSON.stringify({ k, data })}\t#ab12\n`;
+			const measured = (value: number) => ({ kind: "measured", value });
+			mkdirSync(join(sessions, "main"), { recursive: true });
+			writeFileSync(
+				join(sessions, "main", "journal.jsonl"),
+				[
+					line("context.snapshotted", { estimatedTokens: 30_000, window: { effective: 50_000 } }),
+					line("context.snapshotted", { estimatedTokens: 41_000, window: { effective: 50_000 } }),
+					line("call.settled", {
+						usage: { total: measured(42_000), output: measured(500), cacheRead: measured(20_000) },
+						cache: { verdict: "cold", expectedColdReasons: ["tool_choice_change"], rePrefilledTokens: measured(9) },
+					}),
+					line("context.pruned", { stage: "llm_summary", trigger: "auto", tokensBefore: 41_000, tokensAfter: 9_000 }),
+					line("context.fold", { checkpoint: "tool_batch", tokensBefore: 41_000, tokensAfter: 9_000 }),
+					line("compaction.settled", { outcome: "committed" }),
+					'{"k":"call.settled","da',
+				].join(""),
+			);
+			mkdirSync(join(sessions, "worker"));
+			writeFileSync(join(sessions, "worker", "journal.jsonl"), line("call.settled", { usage: {}, cache: {} }));
+			return start(request);
+		};
+		const campaign = input({ roster: [{ connection: "t", model: "m", thinking: null, label: "one" }] });
+		const grader = join(campaign.out, "..", "grader");
+		mkdirSync(join(grader, ".pancode"), { recursive: true });
+		writeFileSync(join(grader, "hidden.test.txt"), "hidden");
+		const judged: string[] = [];
+		const verify = {
+			async list(place: unknown) {
+				const project = (place as { path: string }).path;
+				assert.equal(readFileSync(join(project, "hidden.test.txt"), "utf8"), "hidden");
+				assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "seed");
+				return [{ id: "hidden" }, { id: "edge" }];
+			},
+			async check(id: string) {
+				judged.push(id);
+				const passed = id === "hidden";
+				return {
+					execution: "succeeded",
+					validation: passed ? "passed" : "failed",
+					exitCode: passed ? 0 : 1,
+					durationMs: 5,
+				};
+			},
+		} as unknown as ExtensionVerify;
+		const result = await runCampaign(
+			fake.runs,
+			new AbortController().signal,
+			{ ...campaign, grader },
+			() => undefined,
+			verify,
+		);
+		const [entry] = result.entries;
+		assert.deepEqual(judged, ["hidden", "edge"]);
+		assert.deepEqual(entry?.grade, {
+			checks: [
+				{ id: "hidden", execution: "succeeded", validation: "passed", exitCode: 0, durationMs: 5 },
+				{ id: "edge", execution: "succeeded", validation: "failed", exitCode: 1, durationMs: 5 },
+			],
+			passed: 1,
+			total: 2,
+			error: null,
+		});
+		assert.deepEqual(entry?.context, {
+			sessions: 2,
+			calls: 2,
+			window: 50_000,
+			peakContextTokens: 41_000,
+			peakPromptTokens: 41_500,
+			folds: { count: 1, byCheckpoint: { tool_batch: 1 }, tokensRemoved: 32_000 },
+			pruned: { llm_summary: { count: 1, tokensRemoved: 32_000, triggers: { auto: 1 } } },
+			compactions: { committed: 1 },
+			cache: {
+				verdicts: { cold: 1, unknown: 1 },
+				coldReasons: { tool_choice_change: 1 },
+				cacheReadTokens: 20_000,
+				rePrefilledTokens: 9,
+			},
+		});
+		const noVerify = await gradeEntry(
+			undefined,
+			grader,
+			join(campaign.out, "01-one", "project"),
+			new AbortController().signal,
+		);
+		assert.equal(noVerify.error, "this host did not provide the verify service");
 	});
 
 	it("records an entry the runs service refuses as an error and goes on", async () => {

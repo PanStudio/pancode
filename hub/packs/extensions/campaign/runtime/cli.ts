@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { RosterError, readRoster } from "./roster.ts";
 import type {
 	CampaignAutonomy,
@@ -13,7 +13,7 @@ import type {
 export const HELP = `Usage:
   pancode campaign run --fixture <dir> --roster <roster.yaml> --answers <answers.yaml> --prompt <text> --out <dir>
                           [--repeat <N>] [--timeout <seconds>] [--probe <extension>:<command>]
-                          [--autonomy default|yolo] [--json] [--exit-code]
+                          [--grader <dir>] [--autonomy default|yolo] [--json] [--exit-code]
 
 Runs one seeded project across a roster of models and reports, per entry: how
 the run ended, the extension gates it reached, extension refusals, loop-guard
@@ -49,6 +49,19 @@ attribution of \`telemetry tokens\` (provider-measured totals). --probe runs
 \`pancode extensions run <extension> <command> --json\` in the copy after the
 run and records its result as the desk's final status.
 
+--grader names a directory of hidden files plus a .pancode/verifiers.yaml
+catalog. After an entry's run (and its probe) it is copied over the entry's
+project, so the agent never saw it, and every check the catalog declares runs
+there through the verify service; entry.json keeps each check's execution,
+validation, exit code and duration under grade, and GRADE shows passed/total.
+
+Each entry's context facts come from every session journal its home holds
+(main session and workers): the peak estimated context against the route's
+window (CONTEXT), the largest prompt a provider measured, folds per
+checkpoint and the tokens they removed, prunes per stage and trigger (auto
+against overflow), compaction outcomes, and cache verdicts with expected cold
+reasons, cache-read and re-prefilled tokens.
+
 Status per entry: completed (exit 0), unscripted (exit 5: a question the
 answers file does not script), timed-out (--timeout), failed (any other exit),
 canceled, or error (the entry could not be set up or launched). A failing entry
@@ -63,6 +76,7 @@ options:
   --repeat <N>             run the whole roster N times (default: 1)
   --timeout <seconds>      each entry's run --timeout (default and most: 86400)
   --probe <ext>:<command>  extension command recorded as the desk's final status
+  --grader <dir>           hidden files and .pancode/verifiers.yaml judged in each copy after its run
   --autonomy default|yolo  every entry's autonomy (default: default); yolo is contained
   --json                   print the whole campaign as JSON
   --exit-code              exit 1 unless every entry completed
@@ -110,6 +124,7 @@ const VALUE_FLAGS = new Set([
 	"--timeout",
 	"--probe",
 	"--autonomy",
+	"--grader",
 ]);
 
 interface Parsed {
@@ -202,6 +217,17 @@ export function validateCampaignPaths(fixture: string, out: string, prompt: stri
 		throw new CampaignUsageError(`--out ${out} already holds files; name an absent or empty directory`);
 }
 
+/** The grader must be a directory holding a verifier catalog, and hold no `--out`, since it is copied whole into each copy. */
+export function validateGrader(grader: string, out: string): void {
+	const stat = statSync(grader, { throwIfNoEntry: false });
+	if (stat === undefined) throw new CampaignUsageError(`--grader ${grader} does not exist`);
+	if (!stat.isDirectory()) throw new CampaignUsageError(`--grader ${grader} is not a directory`);
+	if (!existsSync(join(grader, ".pancode", "verifiers.yaml")))
+		throw new CampaignUsageError(`--grader ${grader} holds no .pancode/verifiers.yaml to judge with`);
+	if (isSameOrInside(out, grader) || isSameOrInside(physical(out), physical(grader)))
+		throw new CampaignUsageError(`--out ${out} is inside the grader; the grader is copied whole`);
+}
+
 async function campaignInput(parsed: Parsed, host: CampaignHost): Promise<CampaignInput> {
 	required(parsed, "--fixture");
 	required(parsed, "--out");
@@ -233,6 +259,8 @@ async function campaignInput(parsed: Parsed, host: CampaignHost): Promise<Campai
 	const refusal = await host.answersRefusal(answers);
 	if (refusal !== null) throw new CampaignUsageError(`--answers ${answersFile}: ${refusal}`);
 	validateCampaignPaths(fixture, out, prompt);
+	const grader = parsed.values.has("--grader") ? host.path("--grader") : null;
+	if (grader !== null) validateGrader(grader, out);
 	if (autonomy === "yolo") {
 		const yolo = await host.yoloRefusal();
 		if (yolo !== null) throw new CampaignUsageError(yolo);
@@ -248,6 +276,7 @@ async function campaignInput(parsed: Parsed, host: CampaignHost): Promise<Campai
 		timeoutSeconds,
 		autonomy: autonomy as CampaignAutonomy,
 		probe,
+		grader,
 	};
 }
 
@@ -287,6 +316,44 @@ function completionCell(entry: CampaignEntryResult): string {
 		: `${completion.claimed ?? "none"}>${completion.assessed}`;
 }
 
+const thousands = (value: number): string => (value >= 1000 ? `${(value / 1000).toFixed(1)}K` : String(value));
+
+/** Peak estimated context over the route's window. */
+function contextCell(entry: CampaignEntryResult): string {
+	const context = entry.context;
+	if (context === null || context.peakContextTokens === null) return "-";
+	const peak = thousands(context.peakContextTokens);
+	return context.window === null ? peak : `${peak}/${thousands(context.window)}`;
+}
+
+function gradeCell(entry: CampaignEntryResult): string {
+	if (entry.grade === null) return "-";
+	return entry.grade.error !== null && entry.grade.checks.length === 0
+		? "error"
+		: `${entry.grade.passed}/${entry.grade.total}`;
+}
+
+const tally = (counts: Record<string, number>): string =>
+	Object.entries(counts)
+		.map(([key, value]) => `${key} ${value}`)
+		.join(", ");
+
+/** One line of what the context engine did, only when it did more than snapshot. */
+function contextNote(entry: CampaignEntryResult): string | null {
+	const context = entry.context;
+	if (context === null) return null;
+	const parts: string[] = [];
+	if (context.folds.count > 0)
+		parts.push(
+			`folds ${context.folds.count} (${tally(context.folds.byCheckpoint)}) -${thousands(context.folds.tokensRemoved)}`,
+		);
+	for (const [stage, prune] of Object.entries(context.pruned))
+		parts.push(`${stage} ${prune.count} (${tally(prune.triggers)}) -${thousands(prune.tokensRemoved)}`);
+	if (Object.keys(context.compactions).length > 0) parts.push(`compactions ${tally(context.compactions)}`);
+	if (Object.keys(context.cache.verdicts).length > 0) parts.push(`cache ${tally(context.cache.verdicts)}`);
+	return parts.length > 0 ? parts.join("; ") : null;
+}
+
 export function renderCampaign(result: CampaignResult): string {
 	const rows = [
 		[
@@ -294,6 +361,7 @@ export function renderCampaign(result: CampaignResult): string {
 			"STATUS",
 			"EXIT",
 			"DONE",
+			"GRADE",
 			"GATES",
 			"REFUSALS h/t",
 			"LOOP",
@@ -301,6 +369,7 @@ export function renderCampaign(result: CampaignResult): string {
 			"FRESH",
 			"CACHED",
 			"OUTPUT",
+			"CONTEXT",
 			"WALL",
 			"DESK",
 		],
@@ -311,6 +380,7 @@ export function renderCampaign(result: CampaignResult): string {
 				entry.status,
 				count(entry.exitCode),
 				completionCell(entry),
+				gradeCell(entry),
 				String(metrics.gates.reached.length),
 				`${metrics.refusals.hookBlocks}/${metrics.refusals.toolRefusals}`,
 				String(metrics.loopGuardBlocks),
@@ -318,6 +388,7 @@ export function renderCampaign(result: CampaignResult): string {
 				count(metrics.tokens?.fresh),
 				count(metrics.tokens?.cached),
 				count(metrics.tokens?.output),
+				contextCell(entry),
 				entry.wallMs === null ? "-" : `${(entry.wallMs / 1000).toFixed(1)}s`,
 				deskCell(entry),
 			];
@@ -331,6 +402,14 @@ export function renderCampaign(result: CampaignResult): string {
 		if (facts.length > 0) lines.push(`${name}: completion facts ${facts.join(", ")}`);
 		const unsplit = entry.metrics.tokens?.unsplitCalls;
 		if (unsplit) lines.push(`${name}: ${unsplit} call(s) without a cache split, in INPUT only`);
+		const context = contextNote(entry);
+		if (context !== null) lines.push(`${name}: context ${context}`);
+		const failedChecks = entry.grade?.checks.filter((check) => check.validation !== "passed") ?? [];
+		if (failedChecks.length > 0)
+			lines.push(
+				`${name}: grade missed ${failedChecks.map((check) => `${check.id} (${check.validation ?? check.execution})`).join(", ")}`,
+			);
+		if (entry.grade?.error) lines.push(`${name}: grade ${entry.grade.error}`);
 		if (entry.error !== null) lines.push(`${name}: ${entry.error.split("\n").join(" / ")}`);
 		return lines;
 	});
