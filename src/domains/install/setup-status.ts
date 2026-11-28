@@ -68,7 +68,7 @@ export type SetupStatus<TargetDraft = unknown> =
 	| { stage: "choose"; candidates: Candidate<TargetDraft>[] };
 
 /** What the caller knows about the chat target, gathered without sending a prompt. */
-export interface SetupTargetFacts {
+export interface SetupConnectionFacts {
 	id: string;
 	runtime: string;
 	url?: string;
@@ -94,7 +94,7 @@ export interface SetupTargetFacts {
 export interface SetupFacts<TargetDraft = unknown> {
 	chat: { connection?: string | null; model?: string | null };
 	/** Facts for the target `chat.connection` names; absent when it names none. */
-	target?: SetupTargetFacts;
+	target?: SetupConnectionFacts;
 	candidates?: ReadonlyArray<Candidate<TargetDraft>>;
 }
 
@@ -221,7 +221,7 @@ export function describeMissing(
  * The first missing item for a target the providers domain has already checked, for the terminal's model banner.
  * Reads only the status fields: `reason` is the domain's `missing auth (ENV or store:PROVIDER)` text.
  */
-export function missingFromTargetStatus(status: {
+export function missingFromConnectionStatus(status: {
 	target: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } };
 	available: boolean;
 	reason: string;

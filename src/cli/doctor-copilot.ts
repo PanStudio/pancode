@@ -3,7 +3,7 @@
 import { readSettings } from "../core/config.js";
 import { copilotKeychainOnlyDetail } from "../core/copilot-keychain.js";
 import { resolveCopilotSdkEntry } from "../domains/install/copilot-sdk-install.js";
-import { type DoctorFinding, targetIsActive } from "../domains/install/doctor.js";
+import { connectionIsActive, type DoctorFinding } from "../domains/install/doctor.js";
 import type { CopilotSignInCheck } from "../domains/providers/copilot-setup.js";
 
 const NAME = "copilot sign-in";
@@ -58,7 +58,7 @@ export async function copilotSignInReport(): Promise<CopilotSignInReport | null>
 	try {
 		const settings = readSettings();
 		targets = settings.connections.filter((target) => target.runtime === "copilot-sdk").map((target) => target.id);
-		active = targets.some((id) => targetIsActive(settings, id));
+		active = targets.some((id) => connectionIsActive(settings, id));
 	} catch {
 		// An unreadable settings file has its own doctor row.
 		return null;

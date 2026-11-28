@@ -381,7 +381,7 @@ const TOOL_PROFILE_NAMES = [
 	"council-read-only",
 ] as const satisfies ReadonlyArray<ToolProfileName>;
 const WORKER_PRODUCTS = ["orientation"] as const satisfies ReadonlyArray<AgentProduct>;
-const TARGET_LIFECYCLES = ["user-managed", "pancode-managed"] as const;
+const CONNECTION_LIFECYCLES = ["user-managed", "pancode-managed"] as const;
 const RESIDENCY_ROLES = [
 	"chat",
 	"memory",
@@ -541,7 +541,7 @@ function validateWireConnection(value: unknown, runtimeId: string, runtimeAliase
 	readOptionalStringArray(target, "wireModels", "WorkerSpec.target");
 	readOptionalBoolean(target, "modelRouter", "WorkerSpec.target");
 	readOptionalBoolean(target, "trustedUnmediated", "WorkerSpec.target");
-	readOptionalEnum(target, "lifecycle", "WorkerSpec.target", TARGET_LIFECYCLES);
+	readOptionalEnum(target, "lifecycle", "WorkerSpec.target", CONNECTION_LIFECYCLES);
 	if (target.auth !== undefined) validateWireConnectionAuth(target.auth);
 	if (target.pricing !== undefined) validateWireConnectionPricing(target.pricing);
 	if (target.cache !== undefined) {

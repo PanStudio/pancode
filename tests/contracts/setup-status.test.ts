@@ -13,7 +13,7 @@ import {
 	describeMissing,
 	type Missing,
 	missingFromFailedCall,
-	type SetupTargetFacts,
+	type SetupConnectionFacts,
 	setupStatus,
 } from "../../src/domains/install/setup-status.js";
 import type { AgentMessage } from "../../src/engine/types.js";
@@ -21,10 +21,10 @@ import { providerFailureAdvice } from "../../src/interactive/renderers/provider-
 import { nameMissingCredentialRemedy } from "../../src/session-control/chat-loop/messages.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
-const base: SetupTargetFacts = { id: "t", runtime: "openai", defaultModel: "m", drivesChat: true };
+const base: SetupConnectionFacts = { id: "t", runtime: "openai", defaultModel: "m", drivesChat: true };
 
 test("setupStatus: the three stages and every missing kind", () => {
-	const kinds = (facts: Partial<SetupTargetFacts>, withModel = true) => {
+	const kinds = (facts: Partial<SetupConnectionFacts>, withModel = true) => {
 		const { defaultModel: _model, ...modelless } = base;
 		const status = setupStatus({ chat: { connection: "t" }, target: { ...(withModel ? base : modelless), ...facts } });
 		return status.stage === "needs" ? status.missing.map((item) => item.kind) : status.stage;

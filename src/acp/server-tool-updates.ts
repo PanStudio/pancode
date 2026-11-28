@@ -63,8 +63,8 @@ import {
 	ACP_ADMISSION_REASONS,
 	ACP_AGENT_META_KEY,
 	ACP_MAX_CHUNK_BYTES,
+	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_MODEL_ID_BYTES,
-	ACP_MAX_TARGET_ID_BYTES,
 	ACP_MAX_TOOL_CALL_ID_BYTES,
 	ACP_MAX_TOOL_PROGRESS_FRAMES_PER_CALL,
 	ACP_MEMORY_CAPTURE_META_KEY,
@@ -1198,7 +1198,7 @@ export function handleChatEvent(
 			const model = safeStoredIdentifier(message.model, ACP_MAX_MODEL_ID_BYTES);
 			if (model) active.model = model;
 			const accounting = isRecord(message.callAccounting) ? message.callAccounting : undefined;
-			const target = safeStoredIdentifier(accounting?.targetId, ACP_MAX_TARGET_ID_BYTES);
+			const target = safeStoredIdentifier(accounting?.targetId, ACP_MAX_CONNECTION_ID_BYTES);
 			if (target) active.target = target;
 			const apiMs = event.modelTimeMs;
 			const ttftMs = event.ttftMs;

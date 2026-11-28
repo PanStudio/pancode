@@ -45,8 +45,8 @@ import {
 import type { AcpSessionResultMeta, AcpSessionUpdateParams, AcpToolCallStatus, AcpToolKind } from "./types.js";
 import {
 	ACP_MAX_CHUNK_BYTES,
+	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_MODEL_ID_BYTES,
-	ACP_MAX_TARGET_ID_BYTES,
 	ACP_NOTICE_META_KEY,
 	ACP_REPLAY_META_KEY,
 	ACP_SHELL_META_KEY,
@@ -343,8 +343,8 @@ export function prepareAcpReplay(
 			const model = safeStoredIdentifier(payload?.model, ACP_MAX_MODEL_ID_BYTES);
 			if (model) current.model = model;
 			// A failed call records the target it ran on; any other call ran on the ledger's route.
-			const failedOn = safeStoredIdentifier(payloadRecord(payload?.failureRoute)?.targetId, ACP_MAX_TARGET_ID_BYTES);
-			const target = failedOn ?? safeStoredIdentifier(routeTarget, ACP_MAX_TARGET_ID_BYTES);
+			const failedOn = safeStoredIdentifier(payloadRecord(payload?.failureRoute)?.targetId, ACP_MAX_CONNECTION_ID_BYTES);
+			const target = failedOn ?? safeStoredIdentifier(routeTarget, ACP_MAX_CONNECTION_ID_BYTES);
 			if (target) current.target = target;
 			const blocks = replayTextBlocks(entry);
 			// Stored text ends where the live stream did, and a message that stopped short can end inside a URL (#446).

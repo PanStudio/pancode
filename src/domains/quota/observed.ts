@@ -71,11 +71,11 @@ export function observedQuota(key: string, nowMs: number): ObservedQuota | null 
 	};
 }
 
-const codexTargets = new Map<string, string>();
+const codexConnections = new Map<string, string>();
 /** How long a stream or response observation reads as current; a journaled reading ages the same way (#434). */
 export const STREAM_QUOTA_TTL_MS = 5 * 60_000;
 
-const anthropicTargets = new Map<string, { key: string; authProfile: string | null }>();
+const anthropicConnections = new Map<string, { key: string; authProfile: string | null }>();
 const anthropicListeners = new Set<(targetId: string, snapshot: UsageSnapshot) => void>();
 
 /** #423: consumers share observations without coupling quota storage to an operator surface. */
@@ -98,7 +98,7 @@ export function noteAnthropicStreamQuota(
 	const snapshot = withAnthropicEvidence(parsed, observation.accountScope);
 	const key = JSON.stringify(["anthropic-stream", targetId, authProfile, observation.accountScope]);
 	const previous = observed.get(key);
-	const previousTarget = observed.get(anthropicTargets.get(targetId)?.key ?? "");
+	const previousTarget = observed.get(anthropicConnections.get(targetId)?.key ?? "");
 	if (previous !== undefined && previous.storedAtMs > storedAtMs) return;
 	observed.set(key, {
 		snapshot,
@@ -110,7 +110,7 @@ export function noteAnthropicStreamQuota(
 				: null,
 	});
 	if (previousTarget !== undefined && previousTarget.storedAtMs > storedAtMs) return;
-	anthropicTargets.set(targetId, { key, authProfile });
+	anthropicConnections.set(targetId, { key, authProfile });
 	if (previousTarget?.snapshot?.rateLimit?.status === snapshot.rateLimit?.status) return;
 	for (const listener of anthropicListeners) {
 		try {
@@ -127,7 +127,7 @@ export function observedAnthropicQuota(
 	authProfile: string | null,
 	accountScope?: string,
 ): ObservedQuota | null {
-	const target = anthropicTargets.get(targetId);
+	const target = anthropicConnections.get(targetId);
 	const key =
 		accountScope === undefined
 			? target?.authProfile === authProfile
@@ -140,7 +140,7 @@ export function observedAnthropicQuota(
 /** #423: only inference using the polled OAuth profile may supersede its cached usage. */
 export function anthropicStreamSnapshot(nowMs = Date.now(), authProfile = "anthropic-max"): UsageSnapshot | null {
 	let newest: UsageSnapshot | null = null;
-	for (const { key, authProfile: observedProfile } of anthropicTargets.values()) {
+	for (const { key, authProfile: observedProfile } of anthropicConnections.values()) {
 		if (observedProfile !== authProfile) continue;
 		const reading = observedQuota(key, nowMs);
 		if (reading?.stale || !reading?.snapshot) continue;
@@ -219,7 +219,7 @@ export function noteCodexStreamQuota(targetId: string, observation: CodexQuotaOb
 		ttlMs: STREAM_QUOTA_TTL_MS,
 		retryUntilMs: null,
 	});
-	codexTargets.set(targetId, key);
+	codexConnections.set(targetId, key);
 }
 
 export function observedCodexQuota(targetId: string, accountScope: string | null, nowMs: number): ObservedQuota | null {
@@ -236,8 +236,8 @@ interface ObservedQuotaReading {
 
 /** Every reading this process holds and how it arrived, for the telemetry read model's quota view (#434 §11). */
 export function observedQuotaReadings(nowMs = Date.now()): ObservedQuotaReading[] {
-	const anthropicKeys = new Set([...anthropicTargets.values()].map((target) => target.key));
-	const codexKeys = new Map([...codexTargets].map(([targetId, key]) => [key, targetId]));
+	const anthropicKeys = new Set([...anthropicConnections.values()].map((target) => target.key));
+	const codexKeys = new Map([...codexConnections].map(([targetId, key]) => [key, targetId]));
 	return [...observed.keys()].flatMap((key): ObservedQuotaReading[] => {
 		const reading = observedQuota(key, nowMs);
 		const entry = observed.get(key);
@@ -275,7 +275,7 @@ export function observedQuotaReadings(nowMs = Date.now()): ObservedQuotaReading[
 
 /** Quota views show PanCode stream accounts separately from the sibling Codex CLI login. */
 export function codexStreamSnapshots(nowMs = Date.now()): UsageSnapshot[] {
-	return [...codexTargets].flatMap(([targetId, key]) => {
+	return [...codexConnections].flatMap(([targetId, key]) => {
 		const reading = observedQuota(key, nowMs);
 		return reading?.snapshot
 			? [
