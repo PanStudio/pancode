@@ -26,10 +26,9 @@ import { assertAgentSpecPolicy, normalizeAgentSpec, parseAgentRecipeSchema, pars
 import { loadManifestFromRoot } from "../extensions/discovery.js";
 import { envelopeReviewLines, reviewExtensionEnvelope } from "../extensions/envelope-review.js";
 import { extensionContentDigest } from "../extensions/integrity.js";
-import { extensionBaseDir } from "../extensions/listing.js";
-import { installExtension, listInstalledExtensions } from "../extensions/state.js";
+import { extensionBaseDir, listExtensionEntries } from "../extensions/listing.js";
+import { installExtension } from "../extensions/state.js";
 import type { ExtensionScope } from "../extensions/types.js";
-import { readServedPlugins } from "../plugins/index.js";
 
 export type ShareScope = "project" | "user";
 export type ShareEntryType = "project-context" | "prompt" | "skill" | "agent" | "playbook" | "settings" | "extension";
@@ -713,7 +712,7 @@ function prepareExtensionPackages(
 			const { contentDigest } = reviewed;
 			const cwd = path.resolve(options.cwd ?? process.cwd());
 			const targetRoot = path.join(extensionBaseDir(group.scope, cwd), group.id);
-			const existing = listInstalledExtensions(readServedPlugins, cwd, { scope: group.scope, all: true }).find(
+			const existing = listExtensionEntries(cwd, { scope: group.scope, all: true }).find(
 				(extension) => extension.id === group.id && extension.rootPath === targetRoot,
 			);
 			const alreadyVerified =

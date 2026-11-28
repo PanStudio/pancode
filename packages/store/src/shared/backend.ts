@@ -13,20 +13,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, constants as fsConstants } from "node:fs";
-import {
-	chmod,
-	copyFile,
-	link,
-	mkdir,
-	open,
-	readdir,
-	readFile,
-	realpath,
-	rm,
-	stat,
-	statfs,
-	unlink,
-} from "node:fs/promises";
+import { chmod, copyFile, link, open, readdir, readFile, realpath, rm, stat, statfs, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -37,6 +24,7 @@ import { ensureStoreRootId, readStoreRootId } from "../identity.js";
 import { createLogStoreBackend } from "../log/backend.js";
 import { type LogMedium, randomId } from "../log/machine.js";
 import type { LogWitness, StoreLog } from "../log/types.js";
+import { makeDirectory } from "../make-directory.js";
 import { STORE_DEFAULT_ROOT_NAME } from "../paths/index.js";
 
 export interface SharedStoreOptions {
@@ -165,7 +153,7 @@ function sharedMedium(root: string): LogMedium {
 		const temp = path.join(tmpDir, `${process.pid}.${randomId()}`);
 		await writeNew(temp, text);
 		try {
-			await mkdir(path.dirname(target), { recursive: true });
+			await makeDirectory(path.dirname(target));
 			try {
 				await link(temp, target);
 			} catch (error) {
@@ -222,10 +210,9 @@ function sharedMedium(root: string): LogMedium {
 		async qualify() {
 			await qualifyMount(root);
 			await ensureStoreRootId(root);
-			for (const dir of [tmpDir, clockDir, path.join(logDir, "p"), path.join(logDir, "d")])
-				await mkdir(dir, { recursive: true });
-			await mkdir(path.join(root, "pages"), { recursive: true });
-			await mkdir(path.join(root, "objects"), { recursive: true });
+			for (const dir of [tmpDir, clockDir, path.join(logDir, "p"), path.join(logDir, "d")]) await makeDirectory(dir);
+			await makeDirectory(path.join(root, "pages"));
+			await makeDirectory(path.join(root, "objects"));
 			// A link over an existing name must fail, or two writers could both take one slot.
 			const probe = path.join(tmpDir, `probe.${randomId()}`);
 			await writeNew(`${probe}.a`, "a");
@@ -286,7 +273,7 @@ function sharedMedium(root: string): LogMedium {
 
 		async putPage(id, text) {
 			const file = itemPath("page", id);
-			await mkdir(path.dirname(file), { recursive: true });
+			await makeDirectory(path.dirname(file));
 			await writeNew(file, text);
 			await syncDir(path.dirname(file));
 		},
@@ -296,7 +283,7 @@ function sharedMedium(root: string): LogMedium {
 		async stagePayload(source, options) {
 			const id = randomId();
 			const target = itemPath("payload", id);
-			await mkdir(path.dirname(target), { recursive: true });
+			await makeDirectory(path.dirname(target));
 			const aborted = () => new StoreRefusal("io", `Staging ${source} into the store was aborted.`);
 			if (options.signal?.aborted) throw aborted();
 			let sha256: string;
