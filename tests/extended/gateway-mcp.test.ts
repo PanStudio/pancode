@@ -2234,6 +2234,48 @@ describe("remote Streamable HTTP MCP safeguards", () => {
 		}
 	});
 
+	it("parses one large SSE event arriving in many chunks in linear time", async () => {
+		const text = "x".repeat(512 * 1024);
+		const frame = Buffer.from(
+			`data: ${JSON.stringify({ jsonrpc: "2.0", id: 0, result: { content: [{ type: "text", text }] } })}\n\n`,
+		);
+		const server = remoteMcpFetch((message) => {
+			if (message.method !== "tools/call") return undefined;
+			const wire = Buffer.from(frame.toString("utf8").replace(`"id":0`, `"id":${JSON.stringify(message.id)}`));
+			let offset = 0;
+			const body = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (offset >= wire.length) return controller.close();
+					controller.enqueue(new Uint8Array(wire.subarray(offset, offset + 512)));
+					offset += 512;
+				},
+			});
+			return new Response(body, { headers: { "content-type": "text/event-stream" } });
+		});
+		const client = createMcpClient(
+			{ id: "remote", url: REMOTE_MCP_URL },
+			{ workspaceRoot: "/", fetch: server.fetch, initializeTimeoutMs: 2_000, requestTimeoutMs: 30_000 },
+		);
+		const concat = Buffer.concat;
+		let copied = 0;
+		try {
+			await client.initialize();
+			Buffer.concat = ((list: readonly Uint8Array[], length?: number) => {
+				const joined = concat(list, length);
+				copied += joined.length;
+				return joined;
+			}) as typeof Buffer.concat;
+			const result = await client.callTool("echo", {});
+			Buffer.concat = concat;
+			ok(result.text.startsWith("xxx"));
+		} finally {
+			Buffer.concat = concat;
+			await client.close();
+		}
+		// The event is joined a bounded number of times, not once per chunk (the old parser copied ~256 MiB here).
+		ok(copied < 4 * frame.length, `copied ${copied} bytes for a ${frame.length}-byte event`);
+	});
+
 	it("cancels an SSE answer whose event exceeds the message cap, though the server keeps it open", async () => {
 		let cancelled = false;
 		const server = remoteMcpFetch((message) => {

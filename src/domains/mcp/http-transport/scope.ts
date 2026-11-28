@@ -110,7 +110,8 @@ export async function readBounded(response: Response, cap: number): Promise<{ by
  * and `retry` fields are ignored, since no stream is resumed.
  */
 export function createSseParser(cap: number): { push(chunk: Uint8Array): Buffer[] | "oversized" } {
-	let carry = Buffer.alloc(0);
+	let carry: Buffer[] = [];
+	let carryBytes = 0;
 	let data: Buffer[] = [];
 	let dataBytes = 0;
 	let eventType = "";
@@ -145,22 +146,32 @@ export function createSseParser(cap: number): { push(chunk: Uint8Array): Buffer[
 	return {
 		push(chunk) {
 			const out: Buffer[] = [];
-			let buffer = carry.length === 0 ? Buffer.from(chunk) : Buffer.concat([carry, chunk]);
-			if (skipLf && buffer[0] === 0x0a) buffer = buffer.subarray(1);
-			skipLf = false;
+			const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
 			let start = 0;
-			for (let index = 0; index < buffer.length; index++) {
-				const byte = buffer[index];
+			if (skipLf && bytes.length > 0) {
+				if (bytes[0] === 0x0a) start = 1;
+				skipLf = false;
+			}
+			// Only the new bytes are scanned; an unfinished line is joined once, when it ends.
+			for (let index = start; index < bytes.length; index++) {
+				const byte = bytes[index];
 				if (byte !== 0x0a && byte !== 0x0d) continue;
-				if (!line(buffer.subarray(start, index), out)) return "oversized";
+				const tail = bytes.subarray(start, index);
+				const whole = carry.length === 0 ? tail : Buffer.concat([...carry, tail]);
+				carry = [];
+				carryBytes = 0;
+				if (!line(whole, out)) return "oversized";
 				if (byte === 0x0d) {
-					if (index + 1 === buffer.length) skipLf = true;
-					else if (buffer[index + 1] === 0x0a) index++;
+					if (index + 1 === bytes.length) skipLf = true;
+					else if (bytes[index + 1] === 0x0a) index++;
 				}
 				start = index + 1;
 			}
-			carry = Buffer.from(buffer.subarray(start));
-			if (carry.length > cap + 16) return "oversized";
+			if (start < bytes.length) {
+				carry.push(Buffer.from(bytes.subarray(start)));
+				carryBytes += bytes.length - start;
+			}
+			if (carryBytes > cap + 16) return "oversized";
 			return out;
 		},
 	};
