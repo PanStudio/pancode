@@ -30,6 +30,128 @@ import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot
 import { buildEntryPreviews } from "./tree/preview.js";
 import { probeWorkspace, WORKSPACE_PROBE_REUSE_MS } from "./workspace/index.js";
 
+// The workspace hash rides on lifecycle events so the call journal can record them (#434). The meta's own hash
+// names the directory the session is filed under; a session written by another build may not rehash to it.
+function hashOf(meta: { cwd?: string; cwdHash?: string } | undefined): { cwdHash?: string } {
+	if (meta?.cwdHash) return { cwdHash: meta.cwdHash };
+	if (meta?.cwd === undefined) return {};
+	try {
+		return { cwdHash: cwdHash(meta.cwd) };
+	} catch {
+		// A meta without a usable cwd still parks; only its journal record is skipped.
+		return {};
+	}
+}
+
+/**
+ * The leaf to resume onto: the persisted `/tree` pin when it still names a
+ * real turn in this session's tree, otherwise the inferred newest-node leaf.
+ * A pin surviving here is what makes a `/tree` switch made without a
+ * follow-up message survive quit + resume instead of silently reverting to
+ * the abandoned tip (issue #94).
+ */
+function resolveLeafOnOpen(resumed: {
+	state: SessionManagerState;
+	nodes: ReadonlyArray<TreeInputNode>;
+}): string | null {
+	const pinned = resumed.state.meta.pinnedLeafTurnId;
+	if (pinned && resumed.nodes.some((node) => node.id === pinned)) return pinned;
+	return computeLeafId(resumed.nodes);
+}
+
+/**
+ * Structural nodes the turn tree cannot hold. `tree.json` records message
+ * turns; a compaction and a returned-from branch are ledger entries with
+ * their own turn ids and parent pointers, and /tree showed neither, so a
+ * session that had been compacted looked exactly like one that had not.
+ * Their previews carry the facts already on the entry. A compaction sits on
+ * the path it compacted: turns appended under its parent after it hang from
+ * it, so the step checkpoint written before a step's user turn reads as a
+ * row of that path, not as a sibling branch. `reparented` maps such a turn
+ * to the compaction it now follows.
+ */
+function structuralTreeNodes(
+	entries: ReadonlyArray<SessionEntry>,
+	previews: Map<string, string>,
+	reparented: Map<string, string>,
+): TreeInputNode[] {
+	const nodes: TreeInputNode[] = [];
+	// The newest compaction under each parent turn so far, in ledger order.
+	const tails = new Map<string, string>();
+	for (const entry of entries) {
+		if (entry.kind === "message") {
+			const tail = entry.parentTurnId === null ? undefined : tails.get(entry.parentTurnId);
+			if (tail !== undefined) reparented.set(entry.turnId, tail);
+			continue;
+		}
+		if (entry.kind === "compactionSummary") {
+			const parentId = entry.parentTurnId === null ? null : (tails.get(entry.parentTurnId) ?? entry.parentTurnId);
+			if (entry.parentTurnId !== null) tails.set(entry.parentTurnId, entry.turnId);
+			nodes.push({ id: entry.turnId, parentId, at: entry.timestamp, kind: "compaction" });
+			const summarized = entry.messagesSummarized === undefined ? "history" : `${entry.messagesSummarized} entries`;
+			const after = entry.tokensAfter === undefined ? "" : ` -> ~${entry.tokensAfter}`;
+			previews.set(entry.turnId, `${summarized} summarized, ~${entry.tokensBefore}${after} tokens`);
+			continue;
+		}
+		if (entry.kind === "branchSummary") {
+			nodes.push({ id: entry.turnId, parentId: entry.parentTurnId, at: entry.timestamp, kind: "branch" });
+			const text = entry.summary.split("\n", 1)[0] ?? "";
+			previews.set(
+				entry.turnId,
+				text.length > 0 ? `returned from ${entry.fromTurnId}: ${text}` : `returned from ${entry.fromTurnId}`,
+			);
+		}
+	}
+	return nodes;
+}
+
+function snapshotForSession(
+	sessionId: string,
+	state: SessionManagerState | null,
+	currentTurnId: string | null,
+): TreeSnapshot {
+	const bundle = readTreeBundle(sessionId);
+	// Prefer the live in-memory meta when we are looking at the current
+	// session so checkpoint/fork pointers are fresh; otherwise fall back
+	// to the on-disk read.
+	const meta: SessionMeta = state?.meta.id === sessionId ? state.meta : bundle.meta;
+	// Build a turnId → preview map so /tree rows show distinguishing
+	// payload slices. Reading turns is cheap (single jsonl scan) and
+	// happens only when the overlay opens.
+	let previews = new Map<string, string>();
+	let structural: TreeInputNode[] = [];
+	const reparented = new Map<string, string>();
+	try {
+		previews = buildEntryPreviews(bundle.entries);
+		structural = structuralTreeNodes(bundle.entries, previews, reparented);
+	} catch {
+		// Best-effort: if the on-disk transcript cannot be read, fall back
+		// to a previewless snapshot. The overlay labels a node without a
+		// preview by its kind.
+		reparented.clear();
+	}
+	const persistedLeaf =
+		bundle.meta.pinnedLeafTurnId && bundle.nodes.some((node) => node.id === bundle.meta.pinnedLeafTurnId)
+			? bundle.meta.pinnedLeafTurnId
+			: computeLeafId(bundle.nodes);
+	return buildTreeSnapshot({
+		meta,
+		nodes: [
+			...bundle.nodes.map((node) => {
+				const parentId = reparented.get(node.id);
+				return parentId === undefined ? node : { ...node, parentId };
+			}),
+			...structural,
+		],
+		labels: bundle.labels,
+		previews,
+		// The leaf is the next append point, so it is computed over turn nodes
+		// only: a structural node marks a moment in the timeline, never a place
+		// the session continues from.
+		leafId: state?.meta.id === sessionId ? currentTurnId : persistedLeaf,
+	});
+}
+
 /**
  * Session domain wire-up. Owns a single current SessionManagerState and
  * funnels create/append/checkpoint/resume/fork/close through the engine
@@ -47,19 +169,6 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	/** `run --name` before the run's session exists: `create()` writes it with the session (SPEC L3). */
 	let pendingName: string | null = null;
 
-	// The workspace hash rides on lifecycle events so the call journal can record them (#434). The meta's own hash
-	// names the directory the session is filed under; a session written by another build may not rehash to it.
-	const hashOf = (meta: { cwd?: string; cwdHash?: string } | undefined): { cwdHash?: string } => {
-		if (meta?.cwdHash) return { cwdHash: meta.cwdHash };
-		if (meta?.cwd === undefined) return {};
-		try {
-			return { cwdHash: cwdHash(meta.cwd) };
-		} catch {
-			// A meta without a usable cwd still parks; only its journal record is skipped.
-			return {};
-		}
-	};
-
 	function emitPark(sessionId: string, reason: ParkReason, meta?: { cwd?: string; cwdHash?: string }): void {
 		context.bus.emit(
 			"session.parked",
@@ -74,22 +183,6 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 
 	function emitTurnSwitched(sessionId: string, turnId: string): void {
 		context.bus.emit("session.turn_switched", { sessionId, turnId, at: Date.now() });
-	}
-
-	/**
-	 * The leaf to resume onto: the persisted `/tree` pin when it still names a
-	 * real turn in this session's tree, otherwise the inferred newest-node leaf.
-	 * A pin surviving here is what makes a `/tree` switch made without a
-	 * follow-up message survive quit + resume instead of silently reverting to
-	 * the abandoned tip (issue #94).
-	 */
-	function resolveLeafOnOpen(resumed: {
-		state: SessionManagerState;
-		nodes: ReadonlyArray<TreeInputNode>;
-	}): string | null {
-		const pinned = resumed.state.meta.pinnedLeafTurnId;
-		if (pinned && resumed.nodes.some((node) => node.id === pinned)) return pinned;
-		return computeLeafId(resumed.nodes);
 	}
 
 	async function closeCurrent(reason: ParkReason = "close"): Promise<void> {
@@ -108,95 +201,6 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// observes every append since the last checkpoint.
 			await state.writer.persistTree();
 		}
-	}
-
-	/**
-	 * Structural nodes the turn tree cannot hold. `tree.json` records message
-	 * turns; a compaction and a returned-from branch are ledger entries with
-	 * their own turn ids and parent pointers, and /tree showed neither, so a
-	 * session that had been compacted looked exactly like one that had not.
-	 * Their previews carry the facts already on the entry. A compaction sits on
-	 * the path it compacted: turns appended under its parent after it hang from
-	 * it, so the step checkpoint written before a step's user turn reads as a
-	 * row of that path, not as a sibling branch. `reparented` maps such a turn
-	 * to the compaction it now follows.
-	 */
-	function structuralTreeNodes(
-		entries: ReadonlyArray<SessionEntry>,
-		previews: Map<string, string>,
-		reparented: Map<string, string>,
-	): TreeInputNode[] {
-		const nodes: TreeInputNode[] = [];
-		// The newest compaction under each parent turn so far, in ledger order.
-		const tails = new Map<string, string>();
-		for (const entry of entries) {
-			if (entry.kind === "message") {
-				const tail = entry.parentTurnId === null ? undefined : tails.get(entry.parentTurnId);
-				if (tail !== undefined) reparented.set(entry.turnId, tail);
-				continue;
-			}
-			if (entry.kind === "compactionSummary") {
-				const parentId = entry.parentTurnId === null ? null : (tails.get(entry.parentTurnId) ?? entry.parentTurnId);
-				if (entry.parentTurnId !== null) tails.set(entry.parentTurnId, entry.turnId);
-				nodes.push({ id: entry.turnId, parentId, at: entry.timestamp, kind: "compaction" });
-				const summarized = entry.messagesSummarized === undefined ? "history" : `${entry.messagesSummarized} entries`;
-				const after = entry.tokensAfter === undefined ? "" : ` -> ~${entry.tokensAfter}`;
-				previews.set(entry.turnId, `${summarized} summarized, ~${entry.tokensBefore}${after} tokens`);
-				continue;
-			}
-			if (entry.kind === "branchSummary") {
-				nodes.push({ id: entry.turnId, parentId: entry.parentTurnId, at: entry.timestamp, kind: "branch" });
-				const text = entry.summary.split("\n", 1)[0] ?? "";
-				previews.set(
-					entry.turnId,
-					text.length > 0 ? `returned from ${entry.fromTurnId}: ${text}` : `returned from ${entry.fromTurnId}`,
-				);
-			}
-		}
-		return nodes;
-	}
-
-	function snapshotFor(sessionId: string): TreeSnapshot {
-		const bundle = readTreeBundle(sessionId);
-		// Prefer the live in-memory meta when we are looking at the current
-		// session so checkpoint/fork pointers are fresh; otherwise fall back
-		// to the on-disk read.
-		const meta: SessionMeta = state?.meta.id === sessionId ? state.meta : bundle.meta;
-		// Build a turnId → preview map so /tree rows show distinguishing
-		// payload slices. Reading turns is cheap (single jsonl scan) and
-		// happens only when the overlay opens.
-		let previews = new Map<string, string>();
-		let structural: TreeInputNode[] = [];
-		const reparented = new Map<string, string>();
-		try {
-			previews = buildEntryPreviews(bundle.entries);
-			structural = structuralTreeNodes(bundle.entries, previews, reparented);
-		} catch {
-			// Best-effort: if the on-disk transcript cannot be read, fall back
-			// to a previewless snapshot. The overlay labels a node without a
-			// preview by its kind.
-			reparented.clear();
-		}
-		const persistedLeaf =
-			bundle.meta.pinnedLeafTurnId && bundle.nodes.some((node) => node.id === bundle.meta.pinnedLeafTurnId)
-				? bundle.meta.pinnedLeafTurnId
-				: computeLeafId(bundle.nodes);
-		return buildTreeSnapshot({
-			meta,
-			nodes: [
-				...bundle.nodes.map((node) => {
-					const parentId = reparented.get(node.id);
-					return parentId === undefined ? node : { ...node, parentId };
-				}),
-				...structural,
-			],
-			labels: bundle.labels,
-			previews,
-			// The leaf is the next append point, so it is computed over turn nodes
-			// only: a structural node marks a moment in the timeline, never a place
-			// the session continues from.
-			leafId: state?.meta.id === sessionId ? currentTurnId : persistedLeaf,
-		});
 	}
 
 	const contract: SessionContract = {
@@ -384,13 +388,13 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// it below. The void-discarded Promise is settled on the next
 			// microtask and carries no return value we care about.
 			if (state?.meta.id === id) void flushIfCurrent(id);
-			return snapshotFor(id);
+			return snapshotForSession(id, state, currentTurnId);
 		},
 		leafId(sessionId) {
 			const id = sessionId ?? state?.meta.id;
 			if (!id) throw new Error("session.leafId: no sessionId provided and no current session");
 			if (state?.meta.id === id) return currentTurnId;
-			return snapshotFor(id).leafId;
+			return snapshotForSession(id, state, currentTurnId).leafId;
 		},
 		switchBranch(sessionId) {
 			// /tree-driven branch switch delegates to resume. Kept as a distinct

@@ -29,7 +29,7 @@ import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { TokenThroughputSnapshot } from "../domains/telemetry/index.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
-import { normalizeRetrySettings } from "../session-control/chat-loop-policy.js";
+import { normalizeRetrySettings } from "../session-control/chat-loop/policy.js";
 import type { AgentStatus, TurnSummary } from "../session-control/status-types.js";
 import type { TurnPreparationPhase, TurnPreparationStep } from "../session-control/turn-state.js";
 import type { BackgroundCall } from "./background-calls.js";

@@ -6,8 +6,8 @@ import { narrowTurnConstraints, snapshotTurnConstraints, toolSurfaceSources } fr
 import type { WorkerContextSnapshot } from "../../domains/context/worker/contract.js";
 import { captureWorkerContext } from "../../domains/context/worker/snapshot.js";
 import type { ChatLoop } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import type { ChatLoopSessionCommandsState } from "../turn-state.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /**
  * The operator's session commands on the loop: resuming a paused yolo, clearing the skill surface, capturing

@@ -7,10 +7,10 @@ import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
 import { continueEngineWithoutInput } from "../../engine/agent.js";
 import type { ChatLoop, ChatNoticeEvent } from "../chat-loop.js";
-import { notConfiguredNotice } from "../chat-loop-messages.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import type { ChatLoopContextCommandsState } from "../turn-state.js";
 import { type AgentRuntime, clearActiveInterrupt } from "../turn-state.js";
+import { notConfiguredNotice } from "./messages.js";
+import type { ChatLoopScope } from "./scope.js";
 import { compactionFailureReason } from "./submit-fit.js";
 
 /**

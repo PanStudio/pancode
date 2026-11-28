@@ -9,7 +9,7 @@ import { renderAgentLedgerBoard } from "../domains/dispatch/agent-ledger-store.j
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
 import { type RunFeedLine, readRunFeed, runFeedPath } from "../domains/dispatch/run-feed.js";
 import { callReportedModelLabel, responseModelIdWords } from "../domains/dispatch/run-upstream.js";
-import { openLedger } from "../domains/dispatch/state.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { readRunGateIndex, readRunTrust } from "../domains/evidence/run-trust.js";
 import { formatTrustSummaryLine } from "../domains/evidence/trust-projection.js";
@@ -328,7 +328,7 @@ export function resolveRunId(
 	runId: string,
 	scope: ReturnType<typeof fleetInspectionScope>,
 ): { runId: string } | { candidates: string[] } {
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	const exact = ledger.get(runId);
 	if (exact !== null && scope.seesRun(exact)) return { runId };
 	const candidates = ledger
@@ -364,7 +364,9 @@ function agentLedgerBoardOf(ledgerId: string | null | undefined): { agentLedgerB
 
 export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}): RunViewModel | null {
 	const run =
-		options.ledger !== undefined ? (options.ledger().find((row) => row.id === runId) ?? null) : openLedger().get(runId);
+		options.ledger !== undefined
+			? (options.ledger().find((row) => row.id === runId) ?? null)
+			: openRunRegistry().get(runId);
 	if (run === null || (options.scope !== undefined && !options.scope.seesRun(run))) return null;
 	const now = options.now ?? (() => Date.now());
 	const journal = readRunFeed(runId, { maxLines: TRANSCRIPT_LIMIT });

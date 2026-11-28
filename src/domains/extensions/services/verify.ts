@@ -19,6 +19,7 @@ import type { PancodeSettings } from "../../../core/config.js";
 import { withoutRepositoryEnv } from "../../../core/internal-git.js";
 import { gitExecFileSync } from "../../../core/internal-git-run.js";
 import { runCommandVector } from "../../../core/safe-exec.js";
+import { hostVerificationSandbox } from "../../../core/sandbox/host-verification-sandbox.js";
 import type { ToolResult } from "../../../tools/tool-spec.js";
 import {
 	type DeclaredCheck,
@@ -29,7 +30,6 @@ import {
 import { extractNumericPayloadText, parseNumericPayload } from "../../../tools/verify/numeric.js";
 import { resolveVerifyCall, sweepRunNames } from "../../../tools/verify/resolve.js";
 import { JUDGED_CHECK_MAX_OUTPUT_BYTES, runProjectCheck } from "../../../tools/verify/scripts.js";
-import { hostVerificationSandbox } from "../../dispatch/host-verification.js";
 import { type PancodeLaunch, type RunEnvPolicy, runEnv } from "./run-env.js";
 import type { ExtensionRequestScope } from "./scope.js";
 import { MAX_COPY_BYTES, MAX_COPY_FILES } from "./worktrees.js";

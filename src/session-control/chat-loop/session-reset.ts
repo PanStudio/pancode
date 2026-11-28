@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { protectedArtifactStateFromSessionEntries } from "../../domains/safety/protected-artifact-history.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
-import { protectedArtifactStateFromSessionEntries } from "../../domains/session/protected-artifacts.js";
 import { replaceEngineMessages } from "../../engine/agent.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { ensureDetailLedgerForSession } from "../../tools/extension-runtime-tools.js";
 import type { ChatLoop, CreateChatLoopDeps } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import { continuityRenderTime } from "../model-session-replay.js";
 import type { ChatLoopSessionResetState } from "../turn-state.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /**
  * The session reset: listeners for it, and the reset itself for /new, /resume, /fork and a park, which settles

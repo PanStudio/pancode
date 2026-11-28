@@ -11,7 +11,7 @@ import { resolveRole, type SemanticRole } from "../core/theme-roles.js";
 import { sgrFor } from "../core/theme-sgr.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type RunFeedLine, readRunFeed } from "../domains/dispatch/run-feed.js";
-import { openLedger } from "../domains/dispatch/state.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { visibleWidth } from "../engine/tui-primitives.js";
 import { readWatchRequest } from "./fleet-board-model.js";
@@ -317,7 +317,7 @@ export function loadLogsPane(
 	scope: ReturnType<typeof fleetInspectionScope>,
 	ledger?: () => ReadonlyArray<RunEnvelope>,
 ): LogsPaneSource | null {
-	const run = ledger !== undefined ? (ledger().find((row) => row.id === runId) ?? null) : openLedger().get(runId);
+	const run = ledger !== undefined ? (ledger().find((row) => row.id === runId) ?? null) : openRunRegistry().get(runId);
 	if (run === null || !scope.seesRun(run)) return null;
 	return { run, feed: readRunFeed(runId, { maxLines: TRANSCRIPT_LIMIT }) };
 }

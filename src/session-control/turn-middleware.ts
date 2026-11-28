@@ -9,11 +9,9 @@
 
 import { runtimeModelField } from "../core/model-tier.js";
 import { systemReminderBlock } from "../core/reminder-framing.js";
-import { ownerTelemetryContext } from "../core/telemetry/context.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import { normalizeTokenUsage } from "../core/token-split.js";
 import { ToolNames } from "../core/tool-names.js";
-import { turnAllowsContinuation, turnAllowsTool } from "../core/turn-constraints.js";
+import { turnAllowsTool } from "../core/turn-constraints.js";
 import { turnOriginMetadata } from "../core/turn-origin.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import {
@@ -22,23 +20,11 @@ import {
 	type MiddlewareContract,
 	type MiddlewareEffect,
 	type MiddlewareHookInput,
-	type MiddlewareHookResult,
 	type MiddlewareMetadataValue,
 	type MiddlewareReminderSeverity,
 	type MiddlewareToolChoiceControl,
 } from "../domains/middleware/index.js";
-import { STALLED_TURN_REQUEST_CONTINUATION_MESSAGE } from "../domains/middleware/stalled-turn.js";
 import { withPluginDiscoveryPass } from "../domains/plugins/index.js";
-import {
-	FINISH_CONTRACT_ADVISORY_MESSAGE,
-	FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE,
-	FINISH_CONTRACT_DECLARED_CHECKS_PREFIX,
-	FINISH_CONTRACT_EVIDENCE_SCOPE_ADVISORY_MESSAGE,
-	FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE,
-	FINISH_CONTRACT_RAN_CHANGED_PREFIX,
-	FINISH_CONTRACT_RUN_CHECKS_PREFIX,
-	retiredChecksNote,
-} from "../domains/safety/finish-contract.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type {
 	CompactionTrigger,
@@ -47,14 +33,18 @@ import type {
 	RecallTrigger,
 } from "../domains/session/entries.js";
 import type { AgentMessage } from "../engine/types.js";
-import { sealCompletion } from "../tools/finish.js";
 import type { ToolBoundaryReminder, ToolRegistry } from "../tools/registry/contract.js";
-import { extractText, hasStructuredToolCall, toolNamesFromAgentState } from "./chat-loop-messages.js";
+import { toolNamesFromAgentState } from "./chat-loop/messages.js";
 import type { HostInserts } from "./host-inserts.js";
 import type { NoticeSource } from "./notice-source.js";
+import { createReminderBuffer } from "./turn-middleware/buffer.js";
+import { createEffectAppliers, reminderNoticeLevel } from "./turn-middleware/effects.js";
+import { createHookRunners, firingsOf, NO_HOOK_RESULT } from "./turn-middleware/hooks.js";
+import type { TurnMiddlewareScope } from "./turn-middleware/scope.js";
+import { createTurnEnd } from "./turn-middleware/turn-end.js";
 import type { AgentRuntime, TurnMiddlewareState } from "./turn-state.js";
 
-interface TurnMiddlewareDeps {
+export interface TurnMiddlewareDeps {
 	memoryContentGuard?: ((content?: string) => () => boolean) | undefined;
 	state: TurnMiddlewareState;
 	middleware?: MiddlewareContract | undefined;
@@ -97,16 +87,6 @@ export interface AwaitedTurnStart {
 	readonly effects: ReadonlyArray<MiddlewareEffect>;
 	readonly firings: ReadonlyMap<MiddlewareEffect, string>;
 }
-
-/** What a sealed fact still leaves open, in plain words, when no continuation note names it. */
-const COMPLETION_FACT_NOTES: Record<CompletionFact, string> = {
-	unvalidated_mutation: "the change has no validation evidence yet",
-	failed_check: "a check failed after the last change",
-	uncollected_run: "detached runs are still uncollected",
-	open_task: "tasks are still open",
-	observation_budget: "the observation pool refused the last reads, so what they would return was not read",
-	missing_output: "a file the operator asked for does not exist",
-};
 
 /** The awaited turn_start phase's answer: the turn's refusal, or the effects an admitted turn applies. */
 type TurnStartGate = { refusal: string } | ({ refusal: null } & AwaitedTurnStart);
@@ -214,34 +194,6 @@ export interface TurnMiddleware {
 	applyToolBoundaryReminders(reminders: ReadonlyArray<ToolBoundaryReminder>): void;
 }
 
-/** The transcript level of a reminder: advice informs, a warning or a hard stop warns. */
-function reminderNoticeLevel(severity: MiddlewareReminderSeverity): "info" | "warning" {
-	return severity === "warn" || severity === "hard-block" ? "warning" : "info";
-}
-
-interface PendingReminder {
-	message: string;
-	severity: MiddlewareReminderSeverity;
-	deferred: boolean;
-	isCurrent?: (() => boolean) | undefined;
-	/** The settling firings this text carries; a firing no remaining entry carries never entered a request. */
-	firingIds?: string[];
-}
-
-/** Each effect of a settling firing, mapped to that firing's id, by the order the runtime records them in. */
-function firingsOf(result: MiddlewareHookResult): Map<MiddlewareEffect, string> {
-	const owners = new Map<MiddlewareEffect, string>();
-	let offset = 0;
-	for (const rule of result.fired ?? []) {
-		if (rule.firingId !== undefined)
-			for (const effect of result.effects.slice(offset, offset + rule.effects.length)) owners.set(effect, rule.firingId);
-		offset += rule.effects.length;
-	}
-	return owners;
-}
-
-const NO_HOOK_RESULT = { effects: [] as ReadonlyArray<MiddlewareEffect>, firings: new Map<MiddlewareEffect, string>() };
-
 export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 	const { state, middlewareToolChoice } = deps;
 	// Internal availability includes admitted gateway capabilities. Keep the
@@ -256,358 +208,33 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 			.join(",");
 	};
 
-	// Reminders accumulated from middleware `inject_reminder` effects
-	// (turn_end advisories, hard-block recovery guidance, turn_start
-	// injections). The next accepted prompt flushes them into the model
-	// request as one system-reminder block. Completed background reminders
-	// can also drain at a native tool-batch boundary; session switches clear all.
-	const pendingReminders: PendingReminder[] = [];
-	/** The reminders the last projection took, and the ones its latest composition carried, until its request goes out. */
-	let taken: { entries: PendingReminder[]; carried: Set<PendingReminder> } | null = null;
-	/** Settling firings whose effect is in place for the next main request: a tool choice, a flushed continuation. */
-	const armed = new Set<string>();
-	/** The awaited turn_start gate's firings, from the gate until fireTurnStart applies their effects. */
-	const gated = new Set<string>();
+	const scope: TurnMiddlewareScope = {
+		deps,
+		state,
+		pendingReminders: [],
+		taken: null,
+		armed: new Set<string>(),
+		gated: new Set<string>(),
+	};
+	const { pendingReminders, armed, gated } = scope;
 	/** The submit whose holds these are; a release from any other is not this one's to make. */
 	let holdToken = 0;
-	const entryFirings = (entries: ReadonlyArray<PendingReminder>): string[] =>
-		entries.flatMap((entry) => entry.firingIds ?? []);
-	const heldFirings = (): Set<string> =>
-		new Set([...entryFirings(pendingReminders), ...entryFirings(taken?.entries ?? []), ...armed, ...gated]);
-	/** Settle `suppressed` the firings of `ids` whose effect nothing holds any longer. */
-	const releaseFirings = (ids: ReadonlyArray<string>): void => {
-		if (ids.length === 0) return;
-		const held = heldFirings();
-		const released = [...new Set(ids)].filter((id) => !held.has(id));
-		if (released.length > 0) deps.suppressFirings?.(released);
-	};
-	/** Settle the taken reminders: those `kept` rode the request, whose firings it returns; the rest entered none. */
-	const settleTaken = (kept: ReadonlySet<PendingReminder>): string[] => {
-		if (taken === null) return [];
-		const rode = new Set(entryFirings([...kept]));
-		const dropped = entryFirings(taken.entries.filter((entry) => !kept.has(entry)));
-		taken = null;
-		// A firing whose reminder and continuation are separate entries entered the request if either did.
-		releaseFirings(dropped.filter((id) => !rode.has(id)));
-		return [...rode];
-	};
-	/** What the submits so far held for a request that never went out entered none; the buffer stays. */
-	const abandonHeld = (): void => {
-		const ids = [...armed, ...gated];
-		armed.clear();
-		gated.clear();
-		settleTaken(new Set());
-		releaseFirings(ids);
-	};
-	const dropStale = () => {
-		const removed: PendingReminder[] = [];
-		for (let index = pendingReminders.length - 1; index >= 0; index--) {
-			if (pendingReminders[index]?.isCurrent?.() === false) removed.push(...pendingReminders.splice(index, 1));
-		}
-		releaseFirings(entryFirings(removed));
-	};
-
-	/** True when the message is in the buffer afterwards, its own entry or an identical one already there. */
-	const bufferReminder = (
-		message: string,
-		severity: MiddlewareReminderSeverity,
-		deferred = false,
-		isCurrent?: () => boolean,
-		firingId?: string,
-	): boolean => {
-		dropStale();
-		// Memory text revalidates its own offer (cited facts, open failures) until the request carries it.
-		isCurrent ??= message.startsWith("Memory:") ? deps.memoryContentGuard?.(message) : undefined;
-		if (isCurrent?.() === false) return false;
-		const existing = pendingReminders.find((entry) => entry.message === message && entry.severity === severity);
-		if (existing !== undefined) {
-			if (firingId !== undefined) existing.firingIds = [...(existing.firingIds ?? []), firingId];
-			return true;
-		}
-		pendingReminders.push({
-			message,
-			severity,
-			deferred,
-			isCurrent,
-			...(firingId !== undefined ? { firingIds: [firingId] } : {}),
-		});
-		return true;
-	};
-
-	// Per-registration throws are already isolated inside the runtime; anything escaping it is a runtime bug that
-	// must not break the turn, so the turn continues without the hook's effects and the failure is reported the way
-	// an isolated registration failure is: a journaled middleware.hook_failed and a warning notice.
-	const reportHookFailure = (hook: MiddlewareHookInput["hook"], error: unknown): void => {
-		const registrationId = "middleware.runtime";
-		const message = error instanceof Error ? error.message : String(error);
-		const sessionId = deps.session?.current()?.id;
-		deps.bus?.emit(
-			"middleware.hook_failed",
-			{ kind: "hook_failed", registrationId, hook, at: Date.now(), message },
-			...(sessionId === undefined ? [] : [ownerTelemetryContext({ sessionId })]),
-		);
-		deps.emitFooterNotice(
-			"warning",
-			`[middleware] Hook evaluation failed on ${hook}: ${message}. Its effects were skipped; the turn continued.`,
-			`middleware:${registrationId}:${hook}:hook_failed`,
-		);
-	};
-
-	const runMiddlewareTurnHook = (input: MiddlewareHookInput): typeof NO_HOOK_RESULT => {
-		if (!deps.middleware) return NO_HOOK_RESULT;
-		try {
-			const result = deps.middleware.runHook(input);
-			return { effects: result.effects, firings: firingsOf(result) };
-		} catch (error) {
-			reportHookFailure(input.hook, error);
-			return NO_HOOK_RESULT;
-		}
-	};
-
-	const runMiddlewareTurnHookAsync = async (
-		input: MiddlewareHookInput,
-		priorEffects: ReadonlyArray<MiddlewareEffect>,
-	): Promise<typeof NO_HOOK_RESULT> => {
-		if (!deps.middleware?.runAsyncHook) return NO_HOOK_RESULT;
-		try {
-			const result = await deps.middleware.runAsyncHook(input, priorEffects);
-			return { effects: result.effects, firings: firingsOf(result) };
-		} catch (error) {
-			reportHookFailure(input.hook, error);
-			return NO_HOOK_RESULT;
-		}
-	};
-
-	const appendMiddlewareReminderEntry = (
-		message: string,
-		severity: MiddlewareReminderSeverity,
-		source: NoticeSource,
-		display = true,
-		firingId?: string,
-	): void => {
-		if (!deps.session?.current()) return;
-		try {
-			deps.session.appendEntry({
-				kind: "custom",
-				parentTurnId: state.lastTurnId,
-				customType: "middlewareReminder",
-				display,
-				// The source rides with the entry so a resumed transcript titles the callout the live one did. The firing id
-				// joins the entry to its firing row and its settlement (memory design 4.1).
-				data: { message, severity, source, ...(firingId !== undefined ? { firingId } : {}) },
-			});
-		} catch {
-			// Reminder persistence is best-effort; the live notice still
-			// reaches the operator through the existing chat event path.
-		}
-	};
-
-	const applyTurnEndReminder = (
-		agentRuntime: AgentRuntime,
-		message: string,
-		severity: MiddlewareReminderSeverity,
-		source: NoticeSource = "reminder",
-		modelOnly = false,
-		firingId?: string,
-		failedChecks: ReadonlyArray<string> = [],
-		retired?: { checks: ReadonlyArray<string>; change: string },
-	): boolean => {
-		if (modelOnly && severity !== "hard-block") {
-			// Advice for the model rides the next request and stays in the ledger
-			// for inspection. As a callout it reached the operator after the
-			// answer they asked for, addressed to someone else.
-			const buffered = bufferReminder(message, severity, false, undefined, firingId);
-			appendMiddlewareReminderEntry(message, severity, source, false, firingId);
-			return buffered;
-		}
-		if (message.startsWith(FINISH_CONTRACT_ADVISORY_MESSAGE) && severity === "warn") {
-			// The finish decision is already in the evidence ledger. Surface the
-			// warning to the operator without posing it as a new user instruction
-			// or carrying stale advice into the next model turn. When the workspace
-			// declares checks, name the one to run rather than leave a bare warning.
-			const named = (prefix: string): string[] => {
-				const at = message.indexOf(prefix);
-				if (at < 0) return [];
-				// Check ids may hold dots, so a list ends at ". " or the message's final period.
-				const rest = message.slice(at + prefix.length);
-				const stop = rest.indexOf(". ");
-				const list = stop >= 0 ? rest.slice(0, stop) : rest.replace(/\.$/u, "");
-				return list.split(", ").filter((id) => id.length > 0);
-			};
-			const declared = named(FINISH_CONTRACT_DECLARED_CHECKS_PREFIX);
-			const runChecks = named(FINISH_CONTRACT_RUN_CHECKS_PREFIX);
-			const ran = named(FINISH_CONTRACT_RAN_CHANGED_PREFIX);
-			const more = (list: ReadonlyArray<string>) => (list.length > 1 ? ` and ${list.length - 1} more` : "");
-			const hint =
-				declared.length > 0
-					? `; run verify ${declared[0]}${declared.length > 1 ? ` (or ${declared.slice(1).join(", ")})` : ""}`
-					: runChecks.length > 0
-						? `; the run's --verify check (${runChecks.join(", ")}) still runs after the turn`
-						: "";
-			deps.emitFooterNotice(
-				"warning",
-				failedChecks.length > 0
-					? `PanCode changed files and ran ${failedChecks[0]}${more(failedChecks)} after the edit; ${failedChecks.length > 1 ? "they" : "it"} failed${hint}`
-					: retired !== undefined
-						? `PanCode changed files; ${retiredChecksNote(retired)}${hint}`
-						: ran.length > 0
-							? `PanCode changed files and ran ${ran[0]}${more(ran)} afterwards, but no recognized check covered the change${hint}`
-							: `PanCode changed files but ran no check on them afterwards${hint}`,
-				"finish.unverified",
-			);
-			return false;
-		}
-		if (
-			severity === "warn" &&
-			(message === FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE ||
-				message === FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE ||
-				message === FINISH_CONTRACT_EVIDENCE_SCOPE_ADVISORY_MESSAGE)
-		) {
-			// CLB-3: unknown coverage is operator status, never a recovery request
-			// or permission to execute another check. A red after the last change is never "checks passed" (bt-44).
-			const failed = message === FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE;
-			deps.emitFooterNotice(
-				failed ? "warning" : "info",
-				failed
-					? "a check failed after the last change; coverage of the change not measured"
-					: message === FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE
-						? "checks passed; coverage of the change not measured"
-						: "validation evidence recorded; coverage of the change not measured",
-				"finish.coverage-unverified",
-			);
-			return false;
-		}
-		const buffered = bufferReminder(message, severity, false, undefined, firingId);
-		if (severity === "hard-block") {
-			// Interrupt the turn unless the streaming tool-prose cutoff already
-			// aborted it mid-delta; the buffered reminder carries the recovery
-			// guidance into the next request either way.
-			if (state.toolProseAbortReason === null) {
-				state.toolProseAbortReason = message;
-				agentRuntime.agent.abort();
-				deps.emitNotice(message, "warning", source);
-			}
-			return buffered;
-		}
-		appendMiddlewareReminderEntry(message, severity, source, true, firingId);
-		deps.emitNotice(message, reminderNoticeLevel(severity), source);
-		return buffered;
-	};
-
-	/** Whether {@link applyTurnEndReminder} writes this reminder to the ledger; mirrors its branches. */
-	const pairedReminderPersists = (effect: Extract<MiddlewareEffect, { kind: "inject_reminder" }>): boolean => {
-		const severity = effect.severity ?? "info";
-		if (severity === "hard-block") return false;
-		if (effect.audience === "model") return true;
-		if (severity !== "warn") return true;
-		return !(
-			effect.message.startsWith(FINISH_CONTRACT_ADVISORY_MESSAGE) ||
-			effect.message === FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE ||
-			effect.message === FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE ||
-			effect.message === FINISH_CONTRACT_EVIDENCE_SCOPE_ADVISORY_MESSAGE
-		);
-	};
-
-	/**
-	 * FX-38: a declared done the seal lowered, in one footer line, in place of the reminders that carried its facts. An
-	 * honest partly_done or not_done claimed no more than the facts allow, so it gets no line.
-	 */
-	const announceAssessment = (effects: ReadonlyArray<MiddlewareEffect>): void => {
-		const sealed = state.turnSealedCompletion;
-		if (!sealed?.declared || sealed.claimed !== "done" || sealed.assessed === "done") return;
-		const noteOf = (fact: CompletionFact): string => {
-			for (const effect of effects)
-				if (effect.kind === "request_continuation" && effect.fact === fact && effect.note) return effect.note;
-			for (const effect of effects)
-				if (effect.kind === "inject_reminder" && effect.fact === fact && effect.retired)
-					return retiredChecksNote(effect.retired);
-			return COMPLETION_FACT_NOTES[fact];
-		};
-		// Only the agent closes its board rows (`/tasks` shows them), so the operator learns what to ask it for.
-		const withRemedy = (fact: CompletionFact): string =>
-			fact === "open_task" ? `${noteOf(fact)} (ask the agent to mark them done or dropped)` : noteOf(fact);
-		const open = [...new Set(sealed.facts.map(withRemedy))].join("; ");
-		deps.emitFooterNotice(
-			"warning",
-			`declared done, assessed ${sealed.assessed.replace("_", " ")}: ${open}`,
-			"finish.assessed",
-		);
-	};
-
-	const notifyOperator = (message: string, key: string): void => {
-		if (deps.emitOperatorTip) deps.emitOperatorTip(message, key);
-		// `notify_operator` is the operator-only advisory channel. A tip is not part
-		// of the work, so it takes the footer's fading slot instead of a callout in
-		// the transcript, and the rule's own `[tip]` label becomes the line's lead.
-		else deps.emitFooterNotice("info", message.replace(/^\[tip\]\s*/u, "tip: "), key);
-	};
-
-	const applyRequestContinuation = (
-		message: string,
-		note?: string,
-		reserved?: "verification",
-		persisted = false,
-		firingId?: string,
-	): boolean => {
-		if (!state.continuation.request(reserved)) {
-			if (reserved === "verification") {
-				deps.emitFooterNotice(
-					"warning",
-					"the change has no validation evidence and this prompt's verification nudge is spent; it is recorded unverified",
-					"nudge.verification.spent",
-				);
-				return false;
-			}
-			// One continuation per user prompt, and that cap is all this branch
-			// knows. It cannot tell whether the model stalled, answered, or was
-			// carried here by a second producer entirely, so it reports the cap and
-			// leaves any claim about a stall to the watchdog that measures one.
-			deps.emitFooterNotice("warning", "turn still has open work; this turn's nudge is spent", "nudge.continuation.spent");
-			return false;
-		}
-		const buffered = bufferReminder(message, "info", false, undefined, firingId);
-		// The nudge reaches the model as context inside the run, never as a
-		// persisted operator turn, so the ledger keeps it for inspection only. A
-		// paired reminder with the same text already keeps it there, once (XR-8).
-		if (!persisted) appendMiddlewareReminderEntry(message, "info", "reminder", false, firingId);
-		// The producer's own note says what was nudged. An empty note is the plan
-		// close, whose "Carry out this plan?" card is already the announcement.
-		if (note === "") return buffered;
-		deps.emitFooterNotice(
-			"info",
-			note === undefined ? "nudged the model to continue" : `nudged the model to continue: ${note}`,
-			"nudge.continuation.sent",
-		);
-		return buffered;
-	};
-
-	const lastAssistantMessage = (messages: ReadonlyArray<AgentMessage>): AgentMessage | null => {
-		for (let index = messages.length - 1; index >= 0; index -= 1) {
-			const message = messages[index];
-			if (message && typeof message === "object" && "role" in message && message.role === "assistant") {
-				return message;
-			}
-		}
-		return null;
-	};
-
-	/**
-	 * The newest reply text of this turn: a pinned `finish` round may carry none, so the reply it declares is the text
-	 * before it. Host reminder inserts are crossed; the operator's own message ends the search.
-	 */
-	const lastAssistantReplyText = (messages: ReadonlyArray<AgentMessage>): string => {
-		for (let index = messages.length - 1; index >= 0; index -= 1) {
-			const message = messages[index];
-			if (!message || typeof message !== "object" || !("role" in message)) continue;
-			if (message.role === "assistant") {
-				const text = extractText(message);
-				if (text.trim().length > 0) return text;
-			} else if (message.role === "user" && !extractText(message).trimStart().startsWith("<system-reminder>")) {
-				return "";
-			}
-		}
-		return "";
-	};
+	const buffer = createReminderBuffer(scope);
+	const {
+		entryFirings,
+		heldFirings,
+		releaseFirings,
+		settleTaken,
+		abandonHeld,
+		dropStale,
+		bufferReminder,
+		suppressUnentered,
+	} = buffer;
+	const hooks = createHookRunners(scope);
+	const { reportHookFailure, runMiddlewareTurnHook, runMiddlewareTurnHookAsync } = hooks;
+	const appliers = createEffectAppliers(scope, buffer);
+	const { appendMiddlewareReminderEntry, notifyOperator } = appliers;
+	const { fireTurnEnd } = createTurnEnd(scope, buffer, hooks, appliers, activeCapabilityNames);
 
 	const turnStartInput = (
 		agentRuntime: AgentRuntime,
@@ -645,12 +272,6 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 				...(turnId ? { userTurnId: turnId } : {}),
 			},
 		};
-	};
-
-	/** Settle `suppressed` every firing of `firings` none of whose effects entered a request. */
-	const suppressUnentered = (firings: ReadonlyMap<MiddlewareEffect, string>, entered: ReadonlySet<string>): void => {
-		const ids = [...new Set(firings.values())].filter((id) => !entered.has(id));
-		if (ids.length > 0) deps.suppressFirings?.(ids);
 	};
 
 	const applyTurnStartEffects = (
@@ -761,212 +382,7 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 			return { refusal: null, ...NO_HOOK_RESULT };
 		},
 
-		async fireTurnEnd(agentRuntime, messages, terminalToolResult, pinFinishRound): Promise<boolean> {
-			// Fleet design 4.3: the host seals every ended turn, the claim beside its assessment from the turn's facts.
-			state.turnSealedCompletion = sealCompletion(
-				state.turnCompletion,
-				deps.hostCompletionFacts?.() ?? [],
-				deps.missingOutputs?.() ?? [],
-			);
-			if (!deps.middleware) return false;
-			// A turn `finish` ended closes on the reply the model wrote beside it (fleet design 4.3): that text is the
-			// final answer, as a settled stop turn's would be. Any other terminal tool's result stands in for the reply.
-			const declared = terminalToolResult?.toolName === ToolNames.Finish;
-			const message = terminalToolResult === undefined ? lastAssistantMessage(messages) : null;
-			if (message === null && terminalToolResult === undefined) return false;
-			const text = declared ? lastAssistantReplyText(messages) : message === null ? "" : extractText(message);
-			// Empty error/abort completions still close a tool-bearing turn. Let
-			// lifecycle observers settle their state even without final prose.
-			const stopReason = message === null ? "stop" : (message as { stopReason?: unknown }).stopReason;
-			const metadata: Record<string, MiddlewareMetadataValue> = {
-				assistantTextChars: text.length,
-				hasStructuredToolCall: terminalToolResult !== undefined || (message !== null && hasStructuredToolCall(message)),
-				runtimeId: agentRuntime.runtimeId,
-				runtimeTier: agentRuntime.runtimeResolution.runtimeTier ?? "",
-				activeToolNames: toolNamesFromAgentState(agentRuntime.agent.state.tools).join(","),
-				activeCapabilityNames: activeCapabilityNames(agentRuntime),
-				turnToolCalls: state.turnToolCalls,
-				turnToolNames: state.turnToolNames.join(","),
-				sharedWorkerNote: state.turnSharedWorkerNote,
-				collectedDetachedBatch: state.turnCollectedDetachedBatch,
-				turnMode: state.currentTurnConstraints?.mode ?? "",
-				toolsLocked: state.synthesisToolLock || state.toolBudgetLock,
-				// An unattended turn's one pinned `finish` round is spent: the stalled-turn nudge does not fall back to prose (MD14).
-				...(state.finishRoundSpent ? { finishRoundSpent: true } : {}),
-				...turnOriginMetadata(state.currentTurnOrigin),
-				...(state.turnCompletion !== null ? { completionState: state.turnCompletion.state } : {}),
-				// Metadata carries scalars, so the declaration's `remaining` items ride one per line (memory design MD14).
-				...(state.turnCompletion?.remaining?.length
-					? {
-							completionRemaining: state.turnCompletion.remaining.map((item) => item.replace(/\s+/gu, " ").trim()).join("\n"),
-						}
-					: {}),
-			};
-			// The final call's input includes cache tokens and measures the context
-			// a plan-close continuation would repeat (#431).
-			const contextMessage = message ?? lastAssistantMessage(messages);
-			if (contextMessage !== null && "usage" in contextMessage && contextMessage.usage) {
-				const usage = normalizeTokenUsage(contextMessage.usage as unknown as Record<string, unknown>);
-				if (usage.observed) metadata.contextTokens = usage.input + usage.cacheRead + usage.cacheWrite;
-			}
-			if (terminalToolResult !== undefined) {
-				metadata.terminalToolResult = true;
-				metadata.terminalToolCallId = terminalToolResult.toolCallId;
-				metadata.terminalToolName = terminalToolResult.toolName;
-			}
-			// turnId intentionally identifies the final assistant ledger entry (the
-			// finish contract needs that evidence boundary). Registrations that span
-			// tool hooks and turn_end correlate through the initiating user turn.
-			if (state.activeUserTurnId) metadata.userTurnId = state.activeUserTurnId;
-			if (typeof stopReason === "string") metadata.stopReason = stopReason;
-			const step = deps.stepTurnEnd?.() ?? null;
-			if (step?.continues === true) metadata.stepContinues = true;
-			if (step?.startTurnId !== undefined) metadata.stepPipelineStartTurnId = step.startTurnId;
-			const sessionId = deps.session?.current()?.id;
-			const input: MiddlewareHookInput = {
-				hook: "turn_end",
-				...(sessionId ? { sessionId } : {}),
-				...(state.lastTurnId ? { turnId: state.lastTurnId } : {}),
-				modelId: agentRuntime.wireModelId,
-				...runtimeModelField(agentRuntime.runtimeResolution),
-				text: text.slice(0, MIDDLEWARE_HOOK_TEXT_MAX_CHARS),
-				metadata,
-			};
-			const sync = runMiddlewareTurnHook(input);
-			const later = await runMiddlewareTurnHookAsync(input, sync.effects);
-			const effects = [...sync.effects, ...later.effects];
-			const firings = new Map([...sync.firings, ...later.firings]);
-			/** The settling firings an effect of which entered the reminder buffer, so the next request carries it. */
-			const entered = new Set<string>();
-			const enter = (effect: MiddlewareEffect, carried: boolean): void => {
-				const firingId = firings.get(effect);
-				if (carried && firingId !== undefined) entered.add(firingId);
-			};
-			// The four coordinator obligations come from the producers that already watch them, as typed tags.
-			const facts = effects.flatMap((effect) =>
-				(effect.kind === "inject_reminder" || effect.kind === "request_continuation") && effect.fact !== undefined
-					? [effect.fact]
-					: [],
-			);
-			state.turnSealedCompletion = sealCompletion(
-				state.turnCompletion,
-				[...facts, ...(deps.hostCompletionFacts?.() ?? [])],
-				deps.missingOutputs?.() ?? [],
-			);
-			// `finish` is turn-terminal: a declared turn never continues, and what a nudge would have asked is sealed
-			// as a fact above. An undeclared turn keeps today's continuations.
-			const declaredTurn = state.turnCompletion !== null;
-			// Observation is not recovery authority. No reminder or continuation
-			// may restart a failed or operator-canceled foreground turn.
-			if (stopReason === "aborted") {
-				const removed: PendingReminder[] = [];
-				for (let index = pendingReminders.length - 1; index >= 0; index--) {
-					if (pendingReminders[index]?.deferred) removed.push(...pendingReminders.splice(index, 1));
-				}
-				releaseFirings(entryFirings(removed));
-			}
-			if (stopReason === "error" || stopReason === "aborted") {
-				suppressUnentered(firings, entered);
-				return false;
-			}
-			// A continuation paired with a reminder of the same text is written to the ledger by the reminder alone.
-			const paired = new Set(
-				effects.flatMap((effect) =>
-					effect.kind === "inject_reminder" && pairedReminderPersists(effect) ? [effect.message] : [],
-				),
-			);
-			// FX-38: a declared turn is over, so a finish-gate reminder from any producer (one that tags a completion fact,
-			// footer advisories included, or voices a continuation the turn drops) is sealed, not delivered: the operator
-			// reads the assessment in one footer line and the model is not reminded. A model-only fact is context for the
-			// next turn and still rides its request; a factless advisory the footer already carries stays there.
-			const voiced = new Set(
-				declaredTurn ? effects.flatMap((effect) => (effect.kind === "request_continuation" ? [effect.message] : [])) : [],
-			);
-			const sealedOnly = (effect: MiddlewareEffect): boolean =>
-				declaredTurn &&
-				effect.kind === "inject_reminder" &&
-				effect.audience !== "model" &&
-				effect.severity !== "hard-block" &&
-				(effect.fact !== undefined || (pairedReminderPersists(effect) && voiced.has(effect.message)));
-			if (declaredTurn) announceAssessment(effects);
-			// The stalled-turn nudge yields only when nothing else carries the turn on: another continuation, already asked or
-			// asked in this pass, goes out instead of the pinned round, so the nudge then takes its own path (MD14).
-			const otherContinuation =
-				state.continuation.requested ||
-				effects.some(
-					(effect) =>
-						effect.kind === "request_continuation" &&
-						effect.message !== STALLED_TURN_REQUEST_CONTINUATION_MESSAGE &&
-						!sealedOnly(effect) &&
-						turnAllowsContinuation(state.currentTurnConstraints) &&
-						(effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock)),
-				);
-			let yieldedToFinish: string | null = null;
-			for (const effect of effects) {
-				if (sealedOnly(effect)) continue;
-				if (effect.kind === "inject_reminder") {
-					const carried = applyTurnEndReminder(
-						agentRuntime,
-						effect.message,
-						effect.severity ?? "info",
-						effect.source === "memory" ? "memory" : "reminder",
-						effect.audience === "model",
-						firings.get(effect),
-						effect.failedChecks,
-						effect.retired,
-					);
-					enter(effect, carried);
-					continue;
-				}
-				if (effect.kind === "request_continuation" && declaredTurn) continue;
-				// Memory design 4.6 (MD14): on an unattended turn the stalled-turn nudge yields to the turn's pinned `finish`
-				// round, which asks for the typed declaration instead of prose. Its firing rides that round's request. Where no
-				// pinned round can go out (an attended turn, a spent round, locked tools, no `finish`), the nudge stands.
-				if (
-					effect.kind === "request_continuation" &&
-					effect.message === STALLED_TURN_REQUEST_CONTINUATION_MESSAGE &&
-					!declaredTurn &&
-					!otherContinuation &&
-					turnAllowsContinuation(state.currentTurnConstraints) &&
-					pinFinishRound?.() === true
-				) {
-					const firingId = firings.get(effect);
-					yieldedToFinish = firingId ?? "";
-					if (firingId !== undefined) armed.add(firingId);
-					enter(effect, true);
-					continue;
-				}
-				if (effect.kind === "request_continuation" && turnAllowsContinuation(state.currentTurnConstraints)) {
-					// A locked request cannot call the tool a nudge asks for: a plan close
-					// here reasoned over that conflict for 131k tokens until max_tokens.
-					if (effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock))
-						enter(
-							effect,
-							applyRequestContinuation(
-								effect.message,
-								effect.note,
-								effect.reserved,
-								paired.has(effect.message),
-								firings.get(effect),
-							),
-						);
-					continue;
-				}
-				if (effect.kind === "notify_operator") notifyOperator(effect.message, effect.key);
-			}
-			// The yielded firing is armed only for the pinned round: if a continuation was asked after all, that request is not
-			// the round's, and the firing never enters it.
-			if (yieldedToFinish !== null && state.continuation.requested) {
-				if (yieldedToFinish !== "") {
-					armed.delete(yieldedToFinish);
-					entered.delete(yieldedToFinish);
-				}
-				yieldedToFinish = null;
-			}
-			// A declared turn, a locked request or a spent nudge left these firings nothing to carry.
-			suppressUnentered(firings, entered);
-			return yieldedToFinish !== null;
-		},
+		fireTurnEnd,
 
 		/**
 		 * Observe-only lifecycle point fired before each compaction or working-set
@@ -991,8 +407,8 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 			// A projection taken earlier and never sent was abandoned with the turn that took it.
 			settleTaken(new Set());
 			const entries = pendingReminders.splice(0);
-			const own: NonNullable<typeof taken> = { entries, carried: new Set() };
-			taken = own;
+			const own: NonNullable<typeof scope.taken> = { entries, carried: new Set() };
+			scope.taken = own;
 			return (): string => {
 				const current = entries.filter((entry) => entry.isCurrent?.() !== false);
 				own.carried = new Set(current);
@@ -1010,7 +426,7 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 			if (token === holdToken) abandonHeld();
 		},
 		requestCarried(): string[] {
-			const rode = taken === null ? [] : settleTaken(taken.carried);
+			const rode = scope.taken === null ? [] : settleTaken(scope.taken.carried);
 			const carried = [...new Set([...armed, ...rode])];
 			armed.clear();
 			return carried;

@@ -7,12 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it } from "node:test";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
+import { hostVerificationSandbox } from "../../src/core/sandbox/host-verification-sandbox.js";
 import { pancodeConfigPath } from "../../src/core/xdg.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import {
 	compareHostVerificationBase,
 	hostVerificationRejection,
-	hostVerificationSandbox,
 	runHostVerification,
 } from "../../src/domains/dispatch/host-verification.js";
 import { judgedFileSha256, readJudgedFile } from "../../src/tools/verify/scripts.js";

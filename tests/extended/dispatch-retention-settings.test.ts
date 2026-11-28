@@ -16,7 +16,8 @@ import type { ConfigContract } from "../../src/domains/config/index.js";
 import { ConfigDomainModule } from "../../src/domains/config/module.js";
 import { createContextDomainModule } from "../../src/domains/context/module.js";
 import { createDispatchDomainModule } from "../../src/domains/dispatch/module.js";
-import { type Ledger, openLedger } from "../../src/domains/dispatch/state.js";
+import type { RunRegistry } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { InteropDomainModule } from "../../src/domains/interop/module.js";
@@ -50,7 +51,7 @@ afterEach(() => {
 	scratch.restore();
 });
 
-function addRun(ledger: Ledger, id: string, finished = true): void {
+function addRun(ledger: RunRegistry, id: string, finished = true): void {
 	const run = ledger.create({
 		id,
 		agentId: "coder",
@@ -70,11 +71,11 @@ test("headless CLI retention honors saved settings even when dispatch is rejecte
 	updateSettings((settings) => {
 		settings.fleet.history.maxRuns = 2;
 	});
-	const seed = openLedger({ maxRuns: 10 });
+	const seed = openRunRegistry({ maxRuns: 10 });
 	for (const id of ["first", "second", "third"]) addRun(seed, id);
 	await seed.persist();
 	strictEqual(await runPancodeRun(["--agent", "missing-fixture", "audit"], { noContextFiles: true }), 2);
-	strictEqual(openLedger().list().length, 2);
+	strictEqual(openRunRegistry().list().length, 2);
 });
 
 test("an open dispatch ledger follows config updates and effective session overrides", async () => {
@@ -100,18 +101,18 @@ test("an open dispatch ledger follows config updates and effective session overr
 		const config = loaded.getContract("config");
 		const dispatch = loaded.getContract("dispatch");
 		ok(config?.update && dispatch);
-		const seed = openLedger({ maxRuns: 10 });
+		const seed = openRunRegistry({ maxRuns: 10 });
 		for (const id of ["first", "second", "third"]) addRun(seed, id);
 		await seed.persist();
 		config.update((settings) => {
 			settings.fleet.history.maxRuns = 2;
 		}, "settings-ui");
 		await dispatch.drain();
-		strictEqual(openLedger().list().length, 2);
+		strictEqual(openRunRegistry().list().length, 2);
 		override = structuredClone(config.get());
 		override.fleet.history.maxRuns = 1;
 		await dispatch.drain();
-		strictEqual(openLedger().list().length, 1);
+		strictEqual(openRunRegistry().list().length, 1);
 	} finally {
 		await loaded.stop();
 	}
@@ -119,20 +120,20 @@ test("an open dispatch ledger follows config updates and effective session overr
 
 test("default ledger limits remain live while explicit limits and live-run protection hold", async () => {
 	configureGuardrails({ maxDispatchRuns: 1 });
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	addRun(ledger, "first");
 	addRun(ledger, "second");
 	addRun(ledger, "live", false);
 	configureGuardrails({ maxDispatchRuns: 3 });
 	await ledger.persist();
-	strictEqual(openLedger().list().length, 3);
-	const fixed = openLedger({ maxRuns: 3 });
+	strictEqual(openRunRegistry().list().length, 3);
+	const fixed = openRunRegistry({ maxRuns: 3 });
 	configureGuardrails({ maxDispatchRuns: 1 });
 	await fixed.persist();
-	strictEqual(openLedger().list().length, 3, "an explicit numeric limit remains authoritative");
+	strictEqual(openRunRegistry().list().length, 3, "an explicit numeric limit remains authoritative");
 	await ledger.persist();
 	deepStrictEqual(
-		openLedger()
+		openRunRegistry()
 			.list()
 			.map((run) => run.id),
 		["live"],
@@ -141,7 +142,7 @@ test("default ledger limits remain live while explicit limits and live-run prote
 
 test("dispatch ring eviction preserves a sealed run referenced by a retained session", async () => {
 	const stateDir = pancodeStateDir();
-	const ledger = openLedger({ maxRuns: 1 });
+	const ledger = openRunRegistry({ maxRuns: 1 });
 	addRun(ledger, "referenced");
 	ledger.update("referenced", { startedAt: "2026-01-01T00:00:00.000Z" });
 	await ledger.persist();

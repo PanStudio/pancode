@@ -5,13 +5,6 @@ import { classifyRecoveryFailure, isRetryableRecoveryFailure } from "../../domai
 import { isLockedSynthesisFallbackOnly, lockedSynthesisRepromptMessages } from "../../engine/loop-guard-synthesis.js";
 import type { AgentMessage, ImageContent } from "../../engine/types.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
-import {
-	detectOverflowFromState,
-	detectTerminalFailureFromState,
-	isThinkingOnlyLengthStop,
-	THINKING_LENGTH_STOP_REASON,
-} from "../chat-loop-messages.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import type { PathMessage } from "../message-path.js";
 import {
 	REPETITION_REPROMPT_NOTICE_KEY,
@@ -26,6 +19,13 @@ import {
 } from "../thinking-length-recovery.js";
 import { reclassifyStallAbort, recoveryAttemptHasOutput } from "../turn-recovery.js";
 import type { AgentRuntime, ChatLoopSubmitState } from "../turn-state.js";
+import {
+	detectOverflowFromState,
+	detectTerminalFailureFromState,
+	isThinkingOnlyLengthStop,
+	THINKING_LENGTH_STOP_REASON,
+} from "./messages.js";
+import type { ChatLoopScope } from "./scope.js";
 import type { SubmitTurn } from "./submit-turn.js";
 
 const ENGINE_ACTIVE_PROMPT_ERROR =

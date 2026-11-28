@@ -21,7 +21,6 @@
  */
 
 import type { FleetNodeSettings } from "../../core/defaults.js";
-import { fleetPreflightVerdict } from "../dispatch/fleet-preflight.js";
 import type { LocalCapacity, LocalCapacityBound } from "./local-capacity.js";
 
 export type FleetNodeState = "online" | "offline";
@@ -65,7 +64,19 @@ export interface FleetRegistry {
 	bindActiveWorkers(source: (nodeId: string) => number): void;
 	/** Lease-derived active workers on one node; zero before a source is bound. */
 	activeWorkers(nodeId: string): number;
+	/**
+	 * Attach the fleet preflight verdict a remote node's snapshot reports. The
+	 * dispatch domain owns the preflight records, so it binds the reader once at
+	 * bundle construction; until then a snapshot carries no verification.
+	 */
+	bindPreflightVerdict(source: FleetPreflightVerdictSource): void;
 }
+
+/** The preflight verdict for one configured remote node, judged against a project root. */
+export type FleetPreflightVerdictSource = (
+	node: FleetNodeSettings,
+	projectRoot: string,
+) => { ok: boolean; reason: string | null };
 
 export const LOCAL_NODE_ID = "local";
 
@@ -98,6 +109,7 @@ export function createFleetRegistry(
 	const now = options?.now ?? (() => Date.now());
 	const runtime = new Map<string, NodeRuntimeState>();
 	let activeWorkers = options?.activeWorkers;
+	let preflightVerdict: FleetPreflightVerdictSource | undefined;
 
 	function stateFor(id: string): NodeRuntimeState {
 		let state = runtime.get(id);
@@ -135,7 +147,7 @@ export function createFleetRegistry(
 			maxWorkers: config.maxWorkers,
 			capacityBound: null,
 			labels: [...(config.labels ?? [])],
-			verification: fleetPreflightVerdict(config, process.cwd()),
+			...(preflightVerdict !== undefined ? { verification: preflightVerdict(config, process.cwd()) } : {}),
 			lastSeenAt: state.lastSeenMs !== null ? new Date(state.lastSeenMs).toISOString() : null,
 		};
 	}
@@ -176,6 +188,9 @@ export function createFleetRegistry(
 		},
 		activeWorkers(nodeId) {
 			return activeWorkers?.(nodeId) ?? 0;
+		},
+		bindPreflightVerdict(source) {
+			preflightVerdict = source;
 		},
 		recordChannelSuccess(id) {
 			const state = stateFor(id);

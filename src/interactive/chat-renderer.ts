@@ -46,8 +46,8 @@ import { stripInjectedPreamble } from "../domains/session/history.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import type { AgentMessage } from "../engine/types.js";
+import { hasStructuredToolCall, toolResultSummary } from "../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent, MovedRoute, RetryStatusPayload } from "../session-control/chat-loop.js";
-import { hasStructuredToolCall, toolResultSummary } from "../session-control/chat-loop-messages.js";
 import { isNoticeSource, type NoticeSource } from "../session-control/notice-source.js";
 import type { RehydrateChatPanelOptions, ReplayToolResult } from "../session-control/session-replay-messages.js";
 import {

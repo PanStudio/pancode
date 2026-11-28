@@ -40,8 +40,8 @@ import {
 	type InteractiveSlashRuntimeDeps,
 } from "../../src/interactive/interactive-slash-runtime.js";
 import { modelMayActivateSkills } from "../../src/lib/autonomy/autonomy.js";
+import { createPendingSkillToolPolicy } from "../../src/session-control/chat-loop/messages.js";
 import { type ChatLoopEvent, type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
-import { createPendingSkillToolPolicy } from "../../src/session-control/chat-loop-messages.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { createContextTool } from "../../src/tools/context/index.js";

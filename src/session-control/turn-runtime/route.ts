@@ -21,12 +21,12 @@ import {
 	type TargetStatus,
 } from "../../domains/providers/index.js";
 import type { EngineModel } from "../../engine/types.js";
-import { HOST_STATUS_NOTICE_KEY, THINKING_CLAMP_NOTICE_KEY } from "../chat-loop-messages.js";
-import type { TurnRuntime } from "../turn-runtime-types.js";
-import { coldModelNotice } from "../turn-runtime-wait.js";
+import { HOST_STATUS_NOTICE_KEY, THINKING_CLAMP_NOTICE_KEY } from "../chat-loop/messages.js";
 import type { ChatLoopTarget } from "../turn-state.js";
 import { TurnAdmissionError } from "./errors.js";
 import type { TurnRuntimeScope } from "./scope.js";
+import type { TurnRuntime } from "./types.js";
+import { coldModelNotice } from "./wait.js";
 
 export function createRouteControl(rt: TurnRuntimeScope) {
 	const { deps, state, context, persistence } = rt;
