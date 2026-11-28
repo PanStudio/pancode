@@ -124,8 +124,6 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 	// Records still on their way to a writer: lifecycle, settings, research and reopened ambient facts. Shutdown
 	// waits for them before closing writers (#434).
 	const pendingRecords = new Set<Promise<void>>();
-	/** The pending lifecycle records carrying the pre-bind hold, the only ones that may release to the process journal. */
-	const pendingHolds = new Set<Promise<void>>();
 	/**
 	 * A session's lifecycle as journal records: opened, resumed and closed. A writer opens for each, so a session
 	 * idle past its writer's close still records them; shutdown waits for them before closing writers (#434).
@@ -159,10 +157,8 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 				// Released at most once: a lease that failed outright still ends the hold (CLI-P47).
 				hold?.release(null);
 				pendingRecords.delete(write);
-				pendingHolds.delete(write);
 			});
 		pendingRecords.add(write);
-		if (hold) pendingHolds.add(write);
 	};
 	// The session the lifecycle records left open. Shutdown stops this domain before the session domain parks it,
 	// so stop() journals its close while the writers still accept records (#434).
@@ -461,14 +457,12 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 			healthWindows.stop();
 			if (liveSession) recordLifecycle(liveSession, "session.closed", { reason: "shutdown" });
 			liveSession = null;
-			// The session and process scopes share no file, so session records and seals drain beside the process close.
-			const sessions = Promise.all(pendingRecords).then(() => journals.closeAll());
-			// Only a record still holding pre-bind telemetry can route to the process journal; it lands before the close.
-			await Promise.all(pendingHolds);
+			await Promise.all(pendingRecords);
 			// No session bound: what was held goes where it went before the hold, while the process journal is open.
 			detachPreBind()?.release(null);
+			await journals.closeAll();
 			// A process that recorded nothing process-scoped never opened a journal, and closing it writes nothing.
-			await Promise.all([sessions, processJournal?.close(processExitStatus())]);
+			await processJournal?.close(processExitStatus());
 			processJournal = undefined;
 			telemetry.stop();
 			for (const off of unsubscribes) off();
