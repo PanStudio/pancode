@@ -146,7 +146,7 @@ function parseMarketplaceIndex(indexPath: string, diagnostics: string[] = []): M
 				: [];
 		return rawSkills.filter(isIndexSkill).flatMap((skill): MarketplaceSkill[] => {
 			const record = skill as unknown as Record<string, unknown>;
-			// Version, audit and category are published by `npm run skills:pin`.
+			// Version, audit and category are published by `pnpm run hub:skill:pin`.
 			// They are advisory display metadata; an index entry stays installable
 			// without them, which is why only name/description/sourceUrl gate.
 			const version = optionalString(record.version);
