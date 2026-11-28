@@ -16,7 +16,7 @@ import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
 import { emitSettledDispatchEvent } from "../../src/domains/dispatch/run-finish.js";
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
-import { openLedger } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import type { SpawnedWorker, SpawnedWorkerResult, WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { readSettledRun, readVerifiedRun, telemetryRunDirectory } from "../../src/domains/telemetry/index.js";
@@ -348,7 +348,7 @@ it("preserves session, verification and flow restrictions on post-settle live ev
 			},
 		],
 	};
-	const ledger = openLedger({ maxRuns: 10 });
+	const ledger = openRunRegistry({ maxRuns: 10 });
 	const row = ledger.create({
 		agentId: "scout",
 		executionRole: "explorer",
@@ -439,7 +439,7 @@ it("preserves session, verification and flow restrictions on post-settle live ev
 it("startup recovery settles abandoned journals before persisting and reconciles canceled assignments", async () => {
 	const stateDir = process.env.PANCODE_STATE_DIR;
 	ok(stateDir);
-	const ledger = openLedger({ maxRuns: 10 });
+	const ledger = openRunRegistry({ maxRuns: 10 });
 	// 1) Abandoned run with an open journal: start() must persist run.settled before returning.
 	const abandoned = ledger.create({
 		agentId: "scout",

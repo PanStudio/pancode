@@ -16,7 +16,7 @@
  */
 
 import { type GateTopologyDecision, gateTopology } from "../domains/dispatch/gate-topology.js";
-import { openLedger } from "../domains/dispatch/state.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import { fleetInspectionScope } from "./fleet-project-scope.js";
 
 export interface FleetDecisionsSnapshot {
@@ -39,7 +39,7 @@ export interface FleetDecisionsSnapshot {
  */
 function fleetDecisionsSnapshot(now: () => number = Date.now, all = false): FleetDecisionsSnapshot {
 	const scope = fleetInspectionScope(all);
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	const topology = gateTopology(
 		undefined,
 		all

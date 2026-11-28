@@ -418,6 +418,13 @@ export interface RunResultQuality {
 	resultContract: RunResultContractFact | null;
 }
 
+/** Agent-ledger membership for a run, or null when the run belongs to no collective. */
+export interface RunLedgerLocator {
+	ledger: string;
+	collective: string;
+	member: string;
+}
+
 /** Host display facts only: persisted with the run, excluded from receipt integrity and authority. */
 export interface RunLedgerProjection {
 	version: 1;
@@ -433,6 +440,8 @@ export interface RunEnvelope {
 	/** Display-only state reference, outside sealed receipt authority. */
 	recording?: import("./recording.js").RecordingReference;
 	projection?: RunLedgerProjection;
+	/** Agent-ledger membership; null until the agentives kernel assigns one. */
+	ledgerLocator: RunLedgerLocator | null;
 	version: 1;
 	id: string;
 	agentId: string;

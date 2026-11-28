@@ -243,10 +243,10 @@ export async function refreshSemantic(options: SemanticAppOptions, signal?: Abor
 	const evidence: Array<{ run: RunEvidence; directory: string }> = [];
 	const recordingSnapshots: ExtractionResult[] = [];
 	const stateDir = pancodeStateDir();
-	// The run ledger says which runs ran in this project; what is indexed is each run's sealed evidence (#434).
-	const { openLedger } = await import("../dispatch/state.js");
+	// The run registry says which runs ran in this project; what is indexed is each run's sealed evidence (#434).
+	const { openRunRegistry } = await import("../dispatch/state.js");
 	const { telemetryRunDirectory } = await import("../../core/telemetry/paths.js");
-	for (const row of openLedger().list({ limit: 100 })) {
+	for (const row of openRunRegistry().list({ limit: 100 })) {
 		signal?.throwIfAborted();
 		try {
 			if (realpathSync(row.cwd) !== app.projectId) continue;

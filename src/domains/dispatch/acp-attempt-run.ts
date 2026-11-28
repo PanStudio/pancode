@@ -26,7 +26,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		foldAcpEvent,
 		hostRun,
 		launch,
-		ledgerRef,
+		runRegistryRef,
 		lifecycle,
 		observer,
 		req,
@@ -46,7 +46,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 	let lineage!: RunLineage;
 	let identity!: ReturnType<typeof detectRunIdentity>;
 	try {
-		envelope = ledgerRef.create({
+		envelope = runRegistryRef.create({
 			projection: runLedgerProjection(req, lifecycle.pathScope),
 			...(req.runIdHint !== undefined ? { id: req.runIdHint } : {}),
 			agentId: req.agentId,
@@ -68,7 +68,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			toolSignature: lifecycle.toolSignature,
 		});
 		if (req.record === true)
-			ledgerRef.update(envelope.id, { recording: recordingJournal.start(envelope.id, LOCAL_RUN_NODE) });
+			runRegistryRef.update(envelope.id, { recording: recordingJournal.start(envelope.id, LOCAL_RUN_NODE) });
 		delegation.runIdForPermissionAudit = envelope.id;
 		lineage = rt.control.lineageFor(req, envelope.id);
 		if (req.lineage === undefined) {
@@ -79,7 +79,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			launch.adopt(lineage.rootRunId);
 		}
 		identity = detectRunIdentity();
-		ledgerRef.update(envelope.id, {
+		runRegistryRef.update(envelope.id, {
 			budget: budgetEnvelope,
 			status: "running",
 			pid: acp.pid,
@@ -106,7 +106,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		// Awaited only after `active` holds the run: an fsync wait here kept a
 		// spawned retry out of `active`, so snapshot and abort could not see it.
 		// A failed write leaves the row dirty for the terminal persist (#428).
-		runningRowPersisted = rt.runs.persistLedgerInBackground(ledgerRef, envelope.id);
+		runningRowPersisted = rt.runs.persistLedgerInBackground(runRegistryRef, envelope.id);
 		if (req.lineage !== undefined) {
 			context.bus.emit(
 				"run.enqueued",
