@@ -12,7 +12,23 @@ import {
 import type { JobOwner, JobRecord } from "../job-types.js";
 import { copy, type JobRuntime } from "./runtime.js";
 
-export function recover(rt: JobRuntime, ownerInput: JobOwner): JobRecord[] {
+export function recover(
+	rt: Pick<
+		JobRuntime,
+		| "closed"
+		| "store"
+		| "records"
+		| "owned"
+		| "instanceId"
+		| "commit"
+		| "processOwner"
+		| "blockUnresolvedCleanup"
+		| "now"
+		| "dropDelivery"
+		| "schedule"
+	>,
+	ownerInput: JobOwner,
+): JobRecord[] {
 	const {
 		store,
 		records,
@@ -83,7 +99,11 @@ export function recover(rt: JobRuntime, ownerInput: JobOwner): JobRecord[] {
 	return [...records.values()].filter((row) => sameJobOwner(row.owner, owner)).map(copy);
 }
 
-export async function authorization(rt: JobRuntime, job: JobRecord, phase: "create" | "resume"): Promise<void> {
+export async function authorization(
+	rt: Pick<JobRuntime, "closed" | "options" | "lifetime" | "now">,
+	job: JobRecord,
+	phase: "create" | "resume",
+): Promise<void> {
 	const { options, lifetime, now } = rt;
 	if (rt.closed || !options.ports.isCurrent(job.owner)) throw new Error("job: owner is not current");
 	const abort = new AbortController();

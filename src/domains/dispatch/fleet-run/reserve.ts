@@ -7,7 +7,10 @@ import type { ExecutionPlanAdmission } from "../execution-scheduler.js";
 import { type FleetRunScope, NO_WORKER_RESERVATION, stepRequestOrigin } from "./scope.js";
 
 export function reserveFleetMembers(
-	fleet: FleetRunScope,
+	fleet: Pick<
+		FleetRunScope,
+		"reserved" | "workspaceRoot" | "input" | "decisionRefs" | "fleetRootId" | "agents" | "dispatch" | "proposalMembers"
+	>,
 	reservedPlan: ExecutionPlan,
 	admissions: ReadonlyArray<ExecutionPlanAdmission>,
 ): { ownerId: string } {

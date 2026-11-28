@@ -18,7 +18,7 @@ import type {
 	HarnessThinkingFacts,
 } from "../harness-facts.js";
 import type { EditorChrome } from "../pancode-editor-model.js";
-import { animationStep, collapseHomePath, formatTargetLabel, GLYPH } from "../theme/index.js";
+import { animationStep, collapseHomePath, formatConnectionLabel, GLYPH } from "../theme/index.js";
 import { abbreviateModelId, modelNickname } from "../theme/labels.js";
 import { thinkingNoteWords } from "../thinking-note.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
@@ -117,7 +117,9 @@ export function projectFooterRenderState(
 	const { route, autonomy, activity, context, work, telemetry, workspace, notices } = snapshot;
 	const frame = animationStep(ui.now);
 	const tierLabel = copilotContextTierLabel(route.targetStatus?.target);
-	const routeLabel = formatTargetLabel(route.targetId ?? undefined, route.modelId ?? undefined, { abbreviate: false });
+	const routeLabel = formatConnectionLabel(route.targetId ?? undefined, route.modelId ?? undefined, {
+		abbreviate: false,
+	});
 	const target = tierLabel ? `${routeLabel} ${GLYPH.sep} ${tierLabel}` : routeLabel;
 	const spend = footerTelemetry(telemetry.view);
 	const silenceNotes = activity.hasStatusProducer

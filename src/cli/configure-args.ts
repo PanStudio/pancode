@@ -266,7 +266,7 @@ export function parseSetupArgs(argv: ReadonlyArray<string>): ParsedArgs {
 	return out;
 }
 
-/** A `ParsedArgs` with nothing set, for the target wizard called from a section. */
+/** A `ParsedArgs` with nothing set, for the connection wizard called from a section. */
 export function emptyArgs(): ParsedArgs {
 	return {
 		positional: [],

@@ -13,9 +13,7 @@ import type {
 	McpFileArgument,
 	McpServerCatalog,
 	McpServerSpec,
-	McpSurface,
 	McpTeardownOutcome,
-	McpToolDescriptor,
 	McpToolListing,
 	McpTrustActionClass,
 	ResolvedMcpServer,
@@ -23,17 +21,13 @@ import type {
 import { mcpFileModelSchema, mcpFileSchema, mcpOriginOf, resolveMcpServers } from "../../../domains/mcp/index.js";
 import type { openAuthStorage } from "../../../domains/providers/auth/index.js";
 import type { StoreBackend } from "../../../domains/store/index.js";
-import type { ToolSpec } from "../../tool-spec.js";
 import { errorMessage } from "../mcp-call-results.js";
 import type {
 	GatewayMcpServer,
 	McpCapabilitySourceOptions,
 	McpCloseReport,
 	McpDeclarationReload,
-	McpServerListing,
-	McpServerSurfaceListing,
 	McpTeardownReport,
-	OwnedConnection,
 	ServerState,
 } from "../mcp-capability-types.js";
 import { type createMcpLaunchPlanner, launchConfinement, type McpLaunchDecision } from "../mcp-launch.js";
@@ -75,16 +69,17 @@ export interface McpCapabilityScope {
 	readonly fileTransfersPermitted: (serverId: string) => boolean;
 	readonly catalogIdentity: (declaration: GatewayMcpServer) => McpCatalogIdentity;
 	readonly cachedCatalog: (state: ServerState) => McpServerCatalog | null;
-	readonly surfaceOf: (state: ServerState) => McpServerSurfaceListing | null;
-	readonly surfaceRefusal: (state: ServerState, name: string) => string | null;
-	readonly judgeServedSurface: (declaration: ResolvedMcpServer, served: McpSurface) => McpServerSurfaceListing;
-	readonly publishCatalog: (state: ServerState) => void;
-	readonly makeSpec: (state: ServerState, tool: McpToolDescriptor, name: DynamicToolName) => ToolSpec;
 	readonly installListing: (state: ServerState, listing: McpToolListing) => void;
-	readonly listSkills: (state: ServerState, signal?: AbortSignal) => Promise<void>;
-	readonly startConnection: (state: ServerState) => OwnedConnection;
 	readonly discover: (state: ServerState, signal?: AbortSignal, refresh?: boolean) => Promise<void>;
-	readonly listingFor: (state: ServerState) => McpServerListing;
+}
+
+export function mcpToolBaseName(serverId: string, name: string): string {
+	return name.slice(`mcp_${serverId}__`.length);
+}
+
+export function untrustedServerMessage(id: string, trust: { status: string; reason: string }): string {
+	const remedy = mcpTrustRemedy(id);
+	return `mcp server ${id} is ${trust.status} (${trust.reason}); it is never launched until trusted: run ${remedy.remedy} (${remedy.interactiveRemedy} in an interactive session)`;
 }
 
 export function actionClassFor(declaration: GatewayMcpServer, tool: NamedTool): McpTrustActionClass {
