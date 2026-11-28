@@ -58,6 +58,29 @@ function isCollectiveActive(status: ScopedCollective["status"]): boolean {
 	return status === "open" || status === "settling";
 }
 
+export function taskStateLabel(state: ScopedCollective["tasks"][number]["state"]): string {
+	switch (state) {
+		case "pending":
+			return "Pending";
+		case "ready":
+			return "Ready";
+		case "assigned":
+			return "Assigned";
+		case "running":
+			return "Running";
+		case "done":
+			return "Done";
+		case "failed":
+			return "Failed";
+		case "cancelled":
+			return "Canceled";
+		case "skipped":
+			return "Skipped";
+		case "superseded":
+			return "Superseded";
+	}
+}
+
 export function taskStateTone(state: ScopedCollective["tasks"][number]["state"]): CollectiveTone {
 	switch (state) {
 		case "running":
