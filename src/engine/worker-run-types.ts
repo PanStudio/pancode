@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { CatalogRow } from "../core/catalog-row.js";
 import type { ModelRouteBinding } from "../core/sandbox/egress/model-route-client.js";
 import type { WorkerTelemetryContext } from "../core/telemetry/context.js";
 import type { ToolName } from "../core/tool-names.js";
@@ -49,6 +50,8 @@ export interface WorkerRunInput {
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	modelCapabilities?: Partial<CapabilityFlags>;
+	/** The connection's own price and limits for this model, as main priced the route (R52). */
+	catalogRow?: CatalogRow;
 	apiKey?: string;
 	/** Local PanCode credential owner; remote workers receive only the resolved access credential. */
 	authProfile?: string;

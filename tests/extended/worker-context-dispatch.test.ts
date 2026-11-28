@@ -11,6 +11,7 @@ import { captureWorkerContext } from "../../src/domains/context/worker/snapshot.
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/backoff.js";
 import { capacityLeaseUsage } from "../../src/domains/dispatch/capacity-lease.js";
 import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
+import { recordConnectionModelSnapshot } from "../../src/domains/providers/connection-model-cache.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import type { AgentMessage } from "../../src/engine/types.js";
@@ -40,6 +41,15 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 		const fixture = await startGatewayThinkingFixture("lm-studio", "local/gemma-4-26b-a4b-it", async () => {
 			parent.push({ role: "user", content: "LATER_PARENT_TURN", timestamp: 2 });
 		});
+		// R52: a connection whose listing prices its models (an OpenRouter key) hands the worker that row in its spec.
+		const catalogRow = { cost: { input: 3, output: 9, cacheRead: 0, cacheWrite: 0 } };
+		const listingProbe = litellm.probe;
+		ok(listingProbe);
+		if (mode === "isolated")
+			litellm.probe = async (target, ctx) => ({
+				...(await listingProbe.call(litellm, target, ctx)),
+				modelRates: { [fixture.modelId]: catalogRow },
+			});
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.connections = [{ id: "worker", runtime: "litellm", url: fixture.url, defaultModel: fixture.modelId }];
 		settings.fleet.default.connection = "worker";
@@ -95,6 +105,10 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 			equal(capacityLeaseUsage().global, 0);
 			const spec = specs[0];
 			ok(spec);
+			deepStrictEqual(spec.catalogRow, mode === "isolated" ? catalogRow : undefined);
+			deepStrictEqual(parseWorkerSpec(JSON.parse(JSON.stringify(spec))).catalogRow, spec.catalogRow);
+			// Main forgets the row before the worker runs: the worker prices from its spec alone.
+			if (mode === "isolated") recordConnectionModelSnapshot(target, [fixture.modelId]);
 			deepStrictEqual(parseWorkerSpec(JSON.parse(JSON.stringify(spec))).contextSeed, spec.contextSeed);
 			ok(spec.telemetryContext?.runId);
 			deepStrictEqual(parseWorkerSpec(JSON.parse(JSON.stringify(spec))).telemetryContext, spec.telemetryContext);
@@ -127,6 +141,7 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 			equal(callFacts.length, 1);
 			equal(callFacts[0]?.disposition, "settled");
 			equal(callFacts[0]?.role, "worker");
+			equal(callFacts[0]?.pricing.pricedBy, mode === "isolated" ? "catalog" : "none");
 			// A parent-supplied key leaves no auth stage; every other stage the worker passed is journaled (#434).
 			deepStrictEqual(Object.keys(callFacts[0]?.stages ?? {}).sort(), [
 				"admission",
@@ -220,6 +235,7 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 				);
 			}
 		} finally {
+			litellm.probe = listingProbe;
 			await bundle.extension.stop?.();
 			await providers.extension.stop?.();
 			await fixture.close();

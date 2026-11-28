@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { getCatalogModelForRuntime } from "../../src/domains/providers/catalog.js";
+import { parseCatalogRow } from "../../src/core/catalog-row.js";
+import { getCatalogModelForRuntime, resolveEffectivePricing } from "../../src/domains/providers/catalog.js";
+import {
+	connectionCatalogRow,
+	pinConnectionCatalogRow,
+	setConnectionCatalogRows,
+} from "../../src/domains/providers/connection-catalog-rows.js";
+import {
+	readConnectionModelSnapshot,
+	recordProbedModelSnapshot,
+} from "../../src/domains/providers/connection-model-cache.js";
 import openrouter from "../../src/domains/providers/runtimes/cloud/openrouter.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { streamSimple } from "../../src/engine/ai.js";
 import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 registerPancodeApiProviders();
 
@@ -174,4 +185,107 @@ describe("OpenRouter catalog transport", () => {
 			}
 		});
 	}
+});
+
+describe("OpenRouter per-key catalog (R52)", () => {
+	it("lists the key's chat models at the key's limits and prices, and prices main and worker from that one row", async () => {
+		const env = await isolatePancodeEnv("pancode-openrouter-key-catalog-");
+		const realFetch = globalThis.fetch;
+		const target: ConnectionDescriptor = {
+			id: "router-key",
+			runtime: "openrouter",
+			url: "https://router.fixture/api/v1",
+		};
+		const ctx = { credentialsPresent: new Set<string>(), httpTimeoutMs: 5_000, authToken: "or-key" };
+		let userList: "ok" | 404 | 500 = "ok";
+		const userRequests: Request[] = [];
+		globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			const request = new Request(input, init);
+			const path = new URL(request.url).pathname;
+			if (path.endsWith("/key")) return Response.json({ data: { label: "fixture" } });
+			if (path.endsWith("/models/user")) {
+				userRequests.push(request);
+				if (userList !== "ok") return new Response("{}", { status: userList });
+				return Response.json({
+					data: [
+						{
+							id: "openai/gpt-4o",
+							context_length: 64_000,
+							top_provider: { context_length: 32_000, max_completion_tokens: 2_048 },
+							pricing: { prompt: "0.000004", completion: "0.000016" },
+						},
+						{ id: "fixture/unbundled", context_length: 50_000, pricing: { prompt: "0.000001", completion: "0.000002" } },
+					],
+				});
+			}
+			if (path.endsWith("/models"))
+				return Response.json({
+					data: [{ id: "openai/gpt-4o" }, { id: "anthropic/claude-fable-5.1" }, { id: "fixture/unbundled" }],
+				});
+			throw new Error(`unexpected fixture request ${request.url}`);
+		}) as typeof fetch;
+		try {
+			const probe = await openrouter.probe?.(target, ctx);
+			ok(probe?.ok, probe?.error);
+			deepStrictEqual(probe.models, ["openai/gpt-4o", "fixture/unbundled"], "the key cannot use the Claude model");
+			deepStrictEqual(probe.modelCapabilities?.["openai/gpt-4o"], { contextWindow: 32_000, maxTokens: 2_048 });
+			strictEqual(probe.notes, undefined);
+			strictEqual(userRequests[0]?.headers.get("authorization"), "Bearer or-key");
+			ok(userRequests[0]?.signal instanceof AbortSignal);
+			recordProbedModelSnapshot(target, openrouter, probe);
+
+			const main = resolveEffectivePricing(target, openrouter, "openai/gpt-4o");
+			const publicRates = getCatalogModelForRuntime("openrouter", "openai/gpt-4o")?.cost;
+			strictEqual(main.pricedBy, "catalog");
+			ok(Math.abs((main.rates?.input ?? 0) - 4) < 1e-9 && Math.abs((main.rates?.output ?? 0) - 16) < 1e-9);
+			ok(publicRates && publicRates.input !== main.rates?.input, "the key's row outranks the public catalog row");
+			const model = openrouter.synthesizeModel(target, "openai/gpt-4o", null);
+			deepStrictEqual([model.cost, model.contextWindow, model.maxTokens], [main.rates, 32_000, 2_048]);
+			const unbundled = openrouter.synthesizeModel(target, "fixture/unbundled", null);
+			strictEqual(unbundled.contextWindow, 50_000);
+			deepStrictEqual(unbundled.cost, resolveEffectivePricing(target, openrouter, "fixture/unbundled").rates);
+			strictEqual(
+				resolveEffectivePricing({ ...target, pricing: { input: 1, output: 1 } }, openrouter, "openai/gpt-4o").pricedBy,
+				"connection-rates",
+				"declared rates still rank first",
+			);
+
+			// A worker prices from the row its spec carries, never its own cache.
+			const row = parseCatalogRow(JSON.parse(JSON.stringify(connectionCatalogRow(target, "openai/gpt-4o"))));
+			ok(row);
+			const worker = { ...target, id: "router-key-worker" };
+			pinConnectionCatalogRow(worker, "openai/gpt-4o", row);
+			setConnectionCatalogRows(worker, undefined);
+			deepStrictEqual(resolveEffectivePricing(worker, openrouter, "openai/gpt-4o"), main);
+			deepStrictEqual(openrouter.synthesizeModel(worker, "openai/gpt-4o", null).cost, model.cost);
+
+			// A new process loads the rows with the snapshot; an edited URL stops using them at once.
+			setConnectionCatalogRows(target, undefined);
+			strictEqual(resolveEffectivePricing(target, openrouter, "openai/gpt-4o").rates?.input, publicRates.input);
+			readConnectionModelSnapshot(target);
+			deepStrictEqual(resolveEffectivePricing(target, openrouter, "openai/gpt-4o"), main);
+			const moved = { ...target, url: "https://elsewhere.fixture/api/v1" };
+			strictEqual(resolveEffectivePricing(moved, openrouter, "openai/gpt-4o").rates?.input, publicRates.input);
+			strictEqual(resolveEffectivePricing(moved, openrouter, "fixture/unbundled").pricedBy, "none");
+
+			// A proxy without the endpoint keeps the public list silently, and the re-probe drops the key's rows.
+			userList = 404;
+			const proxied = await openrouter.probe?.(target, ctx);
+			ok(proxied?.ok);
+			deepStrictEqual([proxied.models?.length, proxied.modelRates, proxied.notes], [3, undefined, undefined]);
+			recordProbedModelSnapshot(target, openrouter, proxied);
+			strictEqual(resolveEffectivePricing(target, openrouter, "openai/gpt-4o").rates?.input, publicRates.input);
+
+			// Any other failure keeps the public list with one plain note.
+			userList = 500;
+			const failed = await openrouter.probe?.(target, ctx);
+			ok(failed?.ok);
+			strictEqual(failed.models?.length, 3);
+			strictEqual(failed.notes?.length, 1);
+			match(failed.notes?.[0] ?? "", /did not list this key's models \(OpenRouter model list request failed: 500\)/u);
+		} finally {
+			globalThis.fetch = realFetch;
+			env.restore();
+		}
+	});
 });

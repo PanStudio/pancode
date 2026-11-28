@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { CatalogRow } from "../../../core/catalog-row.js";
 import type { RuntimeApiFamily, RuntimeAuth, RuntimeKind } from "../../../core/runtime-vocabulary.js";
 import type { ThinkingLevel } from "../../../core/views/thinking-levels.js";
 import type { Api, Model } from "../../../engine/types.js";
@@ -119,6 +120,11 @@ export interface ProbeResult {
 	modelCapabilities?: Record<string, Partial<CapabilityFlags>>;
 	/** Each listed model's window on every context tier, for a runtime whose window depends on the target's tier. */
 	modelContextWindows?: Record<string, Partial<Record<CopilotContextTier, number>>>;
+	/**
+	 * The connection's own price and limits per listed model (R52: OpenRouter `/models/user` for the probing key).
+	 * Recorded in the model snapshot, they rank above the public catalog row for pricing and model synthesis.
+	 */
+	modelRates?: Record<string, CatalogRow>;
 	/** Wire model id those discovered capabilities describe, when known. */
 	capabilityModelId?: string;
 	/**
