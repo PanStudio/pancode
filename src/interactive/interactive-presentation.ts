@@ -3,13 +3,9 @@
 import { existsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
-import { DEFAULT_SETTINGS, outputStyleLabel } from "../core/defaults.js";
+import { outputStyleLabel } from "../core/defaults.js";
 import { peekHarnessProfile, recordLessonShown, subscribeHarnessProfile } from "../core/harness-profile.js";
-import type { JobRecord } from "../core/job-types.js";
 import { setPresentationTier, tierPolicy } from "../core/presentation-tier.js";
-import { probedSandboxAvailability } from "../core/sandbox/availability.js";
-import { mainShellContained, yoloShellState } from "../core/sandbox/main-session.js";
-import { sandboxOutcome } from "../core/sandbox/status.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { CompactionPayload } from "../core/telemetry/live-events.js";
 import { motionEnabled } from "../core/terminal-preferences.js";
@@ -18,34 +14,22 @@ import type { AgentsContract } from "../domains/agents/contract.js";
 import { listPlaybooks } from "../domains/agents/playbook.js";
 import { isUserVisibleAgent } from "../domains/agents/spec.js";
 import type { ContextState } from "../domains/context/index.js";
-import { renderEffectivePromptContext } from "../domains/context/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
-import { summarizeTrustStatus } from "../domains/evidence/index.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
 import { PANES_PRESETS } from "../domains/mux/operations.js";
-import { selectProjectPreload } from "../domains/prompts/preload.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
-import { resolveModelRuntimeCapabilitiesForProviders, thinkingLevelDisplayWord } from "../domains/providers/index.js";
-import { createQuotaSummaryFeed } from "../domains/quota/summary-feed.js";
+import { thinkingLevelDisplayWord } from "../domains/providers/index.js";
 import type { ResourcesContract } from "../domains/resources/index.js";
 import type { McpSubmitReader } from "../domains/resources/submit-expansion.js";
-import { jobIsComplete } from "../domains/scheduling/job-model.js";
 import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { SessionContract, TaskBoardSnapshot } from "../domains/session/index.js";
-import type {
-	TelemetryContract,
-	TelemetryRunReaderBinder,
-	TokenThroughputSnapshot,
-} from "../domains/telemetry/index.js";
+import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { Component, ScrollView, TUI } from "../engine/tui.js";
 import { truncateToWidth } from "../engine/tui.js";
-import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
-import { createAssistantGenerationTiming, liveThroughput } from "../session-control/assistant-generation-timing.js";
 import type { ChatLoop, ChatLoopEvent } from "../session-control/chat-loop.js";
 import type { RunIo } from "../session-control/slash-command-types.js";
 import { parseSlashCommand } from "../session-control/slash-commands.js";
-import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
 import type { JobOperations } from "../tools/job-types.js";
 import { createBackgroundCallTracker } from "./background-calls.js";
 import type { ChatPanel } from "./chat-panel.js";
@@ -65,8 +49,6 @@ import {
 	createFileReferenceCompletionSource,
 	type FileReferenceCompletionSource,
 } from "./file-reference-completion.js";
-import { readDurableFleetPlans } from "./fleet-plan-history.js";
-import { readDurableWorkerRuns, recordedRunUsage } from "./fleet-run-history.js";
 import type { FollowUpQueuePanel } from "./follow-up-queue-panel.js";
 import { createFollowUpQueuePanel } from "./follow-up-queue-panel.js";
 import { harnessEditorChrome, projectThinkingRail } from "./footer/chrome-projection.js";
@@ -77,23 +59,25 @@ import type { ComposerKeyContext } from "./footer/key-hints.js";
 import type { NotificationCenter } from "./footer/notifications.js";
 import { createNotificationCenter, type Notification, routeAppliedNoticeKey } from "./footer/notifications.js";
 import { COMPACT_KEYS_DOOR_LIFETIME } from "./footer/teaching.js";
-import type { ShellSettlement, ToolTallySnapshot } from "./footer/widgets.js";
+import type { ShellSettlement } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
 import { createHarnessFactsSource } from "./harness-facts.js";
-import { getActiveRenderTrace } from "./interactive-shell.js";
 import { resolveThinkingCapability } from "./interactive-slash-runtime.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
-import { actionKeyLabel, createKeybindingManager, formatKeyLabel } from "./keybinding-manager.js";
+import { createKeybindingManager, formatKeyLabel } from "./keybinding-manager.js";
 import { buildLayout, preserveTranscriptScroll } from "./layout.js";
 import { mcpPromptArgumentSource, mcpPromptTemplates, mcpReferenceSource } from "./mcp-completion.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
+import { createPresentationLoops } from "./presentation/loops.js";
+import { createPresentationPanels } from "./presentation/panels.js";
+import type { PresentationScope } from "./presentation/scope.js";
 import type { QuotaProviders } from "./quota-view.js";
 import type { SessionTranscript } from "./session-transcript.js";
 import { createSilenceTranscriptRow } from "./silence-row.js";
 import { type CompletionValue, createSlashCommandAutocompleteProvider } from "./slash-autocomplete.js";
 import type { StatusController, TurnSummary } from "./status/index.js";
-import { createStatusController, humanWaitTotalMs } from "./status/index.js";
+import { createStatusController } from "./status/index.js";
 import type { SmoothStreamingMode } from "./stream-pacer.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import type { WorkspaceSurfaces } from "./surfaces/registry.js";
@@ -101,9 +85,8 @@ import { createDropAlerts } from "./telemetry-drops.js";
 import { ACTIVITY_STEP_MS } from "./theme/glyphs.js";
 import { animationStep, GLYPH } from "./theme/index.js";
 import { modelNickname } from "./theme/labels.js";
-import type { WelcomeDashboardComponent, WelcomeShellSandbox } from "./welcome-dashboard.js";
+import type { WelcomeDashboardComponent } from "./welcome-dashboard.js";
 import { createWelcomeDashboard } from "./welcome-dashboard.js";
-import { bindWorkerResponseLimit } from "./worker-activity.js";
 import type { WorkspaceFacts } from "./workspace-facts.js";
 
 /** How long one `/skill <name>` listing serves later keystrokes. */
@@ -355,22 +338,6 @@ function willEnterSteerActiveWork(deps: InteractivePresentationDeps, text: strin
 	return parseSlashCommand(trimmed).kind === "unknown";
 }
 
-/** The welcome's shell sandbox once the probe has landed; null before it, so the render path never probes. */
-function welcomeShellSandbox(safety: Readonly<PancodeSettings>["safety"]): WelcomeShellSandbox | null {
-	const known = probedSandboxAvailability();
-	if (known === null) return null;
-	return {
-		outcome: sandboxOutcome(safety.sandbox, known),
-		main: safety.sandbox === "off" ? "off" : mainShellContained(safety.sandbox, known) ? "contained" : "rails",
-		yolo: yoloShellState(effectiveYoloConfinement(safety), safety.sandbox, known),
-	};
-}
-
-/** Run readers that need no presentation state: durable result facts and the evidence domain's trust summary. */
-const STATIC_RUN_READERS = {
-	readRunResult: (runId: string) => readWorkerRunResultFacts(runId),
-	summarizeTrust: summarizeTrustStatus,
-};
 /**
  * Construct the terminal-independent presentation graph around an injected
  * TUI. The composition root retains process/session ownership; this unit owns
@@ -383,233 +350,73 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	const now = deps.now ?? performance.now.bind(performance);
 	const requestRender = (): void => deps.tui.requestRender();
 	const sessionId = (): string | null => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null;
-	let loopSessionId = sessionId();
-	let bumpFacts: (() => void) | undefined;
-	const loopJobs = new Map<string, JobRecord>();
-	let loopSnapshot: readonly JobRecord[] = [];
-	const updateLoopSnapshot = (): void => {
-		loopSnapshot = [...loopJobs.values()].sort((left, right) => {
-			const priority = (job: JobRecord): number =>
-				job.cancelRequested || job.active !== null || job.delivery?.state === "running"
-					? 0
-					: job.state === "paused"
-						? 2
-						: 1;
-			return priority(left) - priority(right) || (left.nextDueAt ?? Infinity) - (right.nextDueAt ?? Infinity);
-		});
-	};
-	const resetLoopJobs = (): void => {
-		loopSessionId = sessionId();
-		loopJobs.clear();
-		for (const job of deps.jobs?.list() ?? []) {
-			if (job.owner.sessionId === loopSessionId && !jobIsComplete(job)) loopJobs.set(job.id, job);
-		}
-		updateLoopSnapshot();
-	};
-	resetLoopJobs();
-	const unsubscribeLoops = deps.jobs?.subscribe((job) => {
-		if (loopSessionId !== sessionId()) resetLoopJobs();
-		if (job.owner.sessionId !== loopSessionId) return;
-		if (jobIsComplete(job)) loopJobs.delete(job.id);
-		else loopJobs.set(job.id, job);
-		updateLoopSnapshot();
-		bumpFacts?.();
-		requestRender();
-	});
-	const settings = deps.getSettings?.() ?? structuredClone(DEFAULT_SETTINGS);
-	// Read per render, so a limit changed in /settings is the one a silent worker's words name.
-	bindWorkerResponseLimit(() => {
-		const ms = (deps.getSettings?.() ?? settings).safety.limits.workerResponseTimeoutMs;
-		return Number.isFinite(ms) && ms > 0 ? ms : null;
-	});
-	const keybindings = deps.keybindings ?? factories.createKeybindings(settings);
-	const { getExtensionStats, getLiveWorkspaceSnapshot, refreshLiveWorkspaceGit } = deps.workspaceFacts;
-	/**
-	 * The submit binding as the operator has it, or null when it is unbound or
-	 * disabled. The header prints a key only when pressing it would actually
-	 * submit, so a rebound or removed binding silently drops the hint instead of
-	 * advertising a default that does nothing.
-	 */
-	const effectiveSubmitKeyLabel = (): string | null => {
-		if (keybindings.isDisabled("tui.input.submit")) return null;
-		const key = keybindings.getKeys("tui.input.submit")[0];
-		return key === undefined || key.length === 0 ? null : formatKeyLabel(key, "");
-	};
-
-	const quotaSummary = createQuotaSummaryFeed({
-		onUpdate: () => {
-			footer?.refresh();
-			requestRender();
-		},
-	});
-	const announcedPreloadCwds = new Set<string>();
-	const banner = factories.createBanner({
-		providers: deps.providers,
-		getTerminalRows: () => (deps.tui as Partial<Pick<TUI, "terminal">>).terminal?.rows,
-		...(deps.agents ? { getAgentCount: () => deps.agents?.listSpecs().filter(isUserVisibleAgent).length ?? 0 } : {}),
-		// The launchpad's Git row reads the same live probe as the footer, so the two never disagree about the repository.
-		getWorkspaceSnapshot: getLiveWorkspaceSnapshot,
-		// The authoritative project-context reader. It is synchronous on a cache
-		// miss, so the banner refreshes it off the frame rather than calling it
-		// during render; the frame that shows the result is asked for below.
-		...(deps.getContextState ? { getContextState: deps.getContextState } : {}),
-		getProjectPreload: (cwd) => {
-			const current = deps.getSettings?.();
-			const capabilities = resolveModelRuntimeCapabilitiesForProviders(
-				deps.providers,
-				current?.chat?.connection,
-				current?.chat?.model,
-			)?.capabilities;
-			const preload = selectProjectPreload(renderEffectivePromptContext(cwd), capabilities?.tools ?? null, {
-				cwd,
-			}).classification;
-			// Coverage is a session fact, not something to put in the operator's face: one short footer
-			// notice per workspace that expires, with /context holding the detail. The welcome shows nothing.
-			if (preload.mode === "partial" && !announcedPreloadCwds.has(cwd)) {
-				announcedPreloadCwds.add(cwd);
-				const file = /^([^:]+):/u.exec(preload.label)?.[1] ?? "project instructions";
-				queueMicrotask(() =>
-					notifications.add({
-						level: "info",
-						text: `${file} is only partly loaded ${GLYPH.sep} /context for details`,
-						key: "project-preload",
-						ttlMs: 8_000,
-					}),
-				);
-			}
-			return null;
-		},
-		getSubmitKeyLabel: () => effectiveSubmitKeyLabel(),
-		getKeyLabel: (action) => (keybindings.isDisabled(action) ? null : actionKeyLabel(action)),
-		onFactsRefreshed: requestRender,
-		// Subscription usage is read lazily off the render path and cached, so the
-		// banner reads a string and never awaits a provider.
-		getQuotaSummary: () => quotaSummary.peek(),
-		getShellSandbox: () => welcomeShellSandbox((deps.getSettings?.() ?? settings).safety),
-		...(deps.getProjectConfigReminder ? { getProjectConfigReminder: deps.getProjectConfigReminder } : {}),
-		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		// The launchpad's `last here` fact; session history loads lazily, off the Stage 0 closure.
-		readLastSession: async (cwd, now) => {
-			const prior = (await import("../domains/session/history.js")).latestPriorSession(cwd, "", now, 1);
-			return prior && { lastActiveAt: prior.lastActiveAt, preview: prior.firstMessagePreview, name: prior.name };
-		},
-	});
-	// A boot-time `--continue`/`--session` resume opens onto an existing
-	// conversation, so the launchpad's fresh-start onboarding would be a lie
-	// before the operator has typed anything.
-	if (deps.startsResumed === true) banner.collapseToSessionHeader();
-	const renderTrace = getActiveRenderTrace();
-	let fleetBandRef: FleetBand | undefined;
-	const fleetOwnsLiveProgress = (): boolean =>
-		fleetBandRef?.isVisible() === true ||
-		deps.isWatchPaneVisible?.() === true ||
-		deps.getOverlayState?.() === "dispatch-board";
-	const chatPanel = factories.createChatPanel({
-		getRunTarget: () => deps.chat.lastRunSnapshot?.()?.targetId ?? null,
-		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
-		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
-		getOutputStyle: () => deps.getSettings?.().interface.outputDetail ?? "standard",
-		fleetOwnsLiveProgress,
-		// The TUI mode needs a restart to change, so the boot settings name the renderer for the panel's life (#453).
-		copyMarks: settings.interface.mode === "fullscreen",
-		getTerminalRows: () => process.stdout.rows ?? 40,
-		getStopRequestedAt: () => {
-			const status = statusController.current();
-			return status.phase === "cancelling" ? (status.cancelRequestedAt ?? null) : null;
-		},
-		getHumanWaitMs: () => humanWaitTotalMs(statusController.current(), Date.now()),
-		...(deps.recordTurnTiming ? { recordTurnTiming: deps.recordTurnTiming } : {}),
-		...(deps.adoptLiveWorker ? { adoptLiveWorker: deps.adoptLiveWorker } : {}),
+	const scope: PresentationScope = {
+		deps,
+		factories,
+		getCwd,
+		now,
 		requestRender,
-		...(renderTrace ? { onRenderMetrics: (metrics) => renderTrace.recordPanelRender(metrics) } : {}),
-		// Rendering ahead yields to input between steps and waits out a stream.
-		// A width, height or style change re-lays out the rows around the viewport at once and the rest in these idle
-		// steps, on both screens (TUI-4). This is the one switch: without it a layout change renders every entry.
-		deferRelayout: true,
-		scheduleIdle: (step) => {
-			const run = (): void => {
-				if (tickersStopped) return;
-				if (deps.chat.isStreaming()) {
-					setTimeout(run, 250).unref();
-					return;
-				}
-				if (step()) setImmediate(run).unref();
-			};
-			setImmediate(run).unref();
+		sessionId,
+		bumpFacts: undefined,
+		loopSnapshot: [],
+		fleetBandRef: undefined,
+		tickersStopped: false,
+		footerToolErrors: 0,
+		footerToolTruncatedResults: 0,
+		cachedToolCounts: null,
+		lastTurnSummary: null,
+		liveGeneration: false,
+		get footer() {
+			return footer;
 		},
-	});
-	const followUpQueuePanel = factories.createFollowUpQueuePanel({
-		getNavigateKey: () => keybindings.actionLabel("pancode.queue.open"),
-		getSendNowKey: () => keybindings.actionLabel("pancode.message.interrupt"),
-		...(deps.getOverlayState ? { getOverlayState: deps.getOverlayState } : {}),
-		isHeld: () => !deps.chat.isStreaming() && deps.chat.turnPreparation().phase === "idle",
-	});
-	const statusController = factories.createStatusController({
-		chat: deps.chat,
-		providers: deps.providers,
-		bus: deps.bus,
-		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-	});
-	const unbindRunReaders = deps.telemetryRunReaders?.bindRunReaders({
-		dispatchSnapshot: () => deps.dispatch.snapshot(),
-		...STATIC_RUN_READERS,
-	});
-	const dispatchBoardStore = factories.createDispatchBoardStore(
-		deps.telemetry,
-		() => readDurableFleetPlans(getCwd(), deps.getSettings?.().fleet.worktrees.root),
-		() => readDurableWorkerRuns(getCwd(), deps.getSettings?.().fleet.worktrees.root, requestRender),
-		recordedRunUsage,
-	);
-	const contextActivityStore = factories.createContextActivityStore(deps.bus, () => deps.chat.getSessionId());
-
-	const footerToolCounts = new Map<string, number>();
-	const footerActiveTools = new Map<string, string>();
-	let footerToolErrors = 0;
-	let footerToolTruncatedResults = 0;
-	let cachedToolCounts: ToolTallySnapshot | null = null;
-	const currentToolCounts = (): ToolTallySnapshot => {
-		if (cachedToolCounts !== null) return cachedToolCounts;
-		cachedToolCounts = {
-			tools: Object.fromEntries(footerToolCounts),
-			errors: footerToolErrors,
-			active: footerActiveTools.size,
-			truncatedResults: footerToolTruncatedResults,
-		};
-		return cachedToolCounts;
+		set footer(value) {
+			footer = value;
+		},
+		get telemetrySnapshot() {
+			return telemetrySnapshot;
+		},
+		set telemetrySnapshot(value) {
+			telemetrySnapshot = value;
+		},
+		get notifications() {
+			return notifications;
+		},
+		get loopsStage() {
+			return loopsStage;
+		},
+		get panelsStage() {
+			return panelsStage;
+		},
 	};
-	let lastTurnSummary: TurnSummary | null = null;
-	let telemetrySnapshot = deps.telemetry.snapshot();
-	const generationTiming = createAssistantGenerationTiming();
-	let liveGeneration = false;
-	/** Routes that streamed reasoning this session, which the thinking rail then cannot deny. */
-	const reasoningRoutes = new Set<string>();
-	const routeKey = (target: string | null | undefined, model: string | null | undefined): string =>
-		`${target ?? ""}#${model ?? ""}`;
-	/** Route and asked level pairs a turn already ran under, so a level the route cannot honor is news once. */
-	const thinkingNotesDelivered = new Set<string>();
-	const thinkingNoteKey = (): string => {
-		const chat = deps.getSettings?.()?.chat;
-		return `${routeKey(chat?.connection, chat?.model)}#${chat?.thinkingLevel ?? "off"}`;
-	};
-	const recordReasoningRoute = (event: ChatLoopEvent): void => {
-		if (event.type !== "thinking_delta" || event.delta.length === 0) return;
-		const current = deps.getSettings?.();
-		const key = routeKey(current?.chat?.connection, current?.chat?.model);
-		if (reasoningRoutes.has(key)) return;
-		reasoningRoutes.add(key);
-		deps.tui.requestRender();
-	};
-	const recordChatEvent = (event: ChatLoopEvent): void => {
-		generationTiming.record(event, now());
-		if (event.type === "agent_start") {
-			liveGeneration = true;
-			thinkingNotesDelivered.add(thinkingNoteKey());
-		}
-		if (event.type === "agent_end") liveGeneration = false;
-		recordReasoningRoute(event);
-	};
-	const currentLiveThroughput = (): TokenThroughputSnapshot | null =>
-		liveGeneration ? liveThroughput(generationTiming, now()) : null;
+	const loopsStage = createPresentationLoops(scope);
+	const { resetLoopJobs, unsubscribeLoops } = loopsStage;
+	let telemetrySnapshot: PresentationScope["telemetrySnapshot"];
+	const panelsStage = createPresentationPanels(scope);
+	const {
+		banner,
+		chatPanel,
+		contextActivityStore,
+		currentLiveThroughput,
+		currentToolCounts,
+		dispatchBoardStore,
+		fleetOwnsLiveProgress,
+		followUpQueuePanel,
+		footerActiveTools,
+		footerToolCounts,
+		getExtensionStats,
+		getLiveWorkspaceSnapshot,
+		keybindings,
+		quotaSummary,
+		reasoningRoutes,
+		recordChatEvent,
+		refreshLiveWorkspaceGit,
+		renderTrace,
+		routeKey,
+		settings,
+		statusController,
+		thinkingNotesDelivered,
+		unbindRunReaders,
+	} = panelsStage;
 	let footer: FooterDashboardPanel;
 	const backgroundCalls = createBackgroundCallTracker(deps.bus, () => {
 		footer?.refresh();
@@ -699,12 +506,12 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		getLiveDispatchRows: () => dispatchBoardStore.liveRows?.() ?? dispatchBoardStore.activeRows(),
 		// A failure an earlier PanCode recorded is history for /fleet, never a live alarm in the band (fleet finding 14).
 		getSettledWorkerRows: () => dispatchBoardStore.sessionWorkerRows?.() ?? [],
-		getLoops: () => loopSnapshot,
+		getLoops: () => scope.loopSnapshot,
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
 		...(deps.getLocalCapacity ? { getLocalCapacity: deps.getLocalCapacity } : {}),
 		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
-		getTokenThroughput: () => (liveGeneration ? currentLiveThroughput() : null),
+		getTokenThroughput: () => (scope.liveGeneration ? currentLiveThroughput() : null),
 		getQuotaSnapshots: () => {
 			quotaSummary.peekSnapshots();
 			return deps.telemetry.read?.quota().providers ?? [];
@@ -719,7 +526,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 				turns: deps.sessionTranscript.liveSessionTurns(),
 			};
 		},
-		getLastTurnSummary: () => lastTurnSummary,
+		getLastTurnSummary: () => scope.lastTurnSummary,
 		getLastShell: () => lastShell,
 		getLastCompactionStop: () => lastCompactionStop,
 		getExtensionStats,
@@ -739,7 +546,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			thinkingNotesDelivered.has(`${routeKey(targetId, modelId)}#${level}`),
 		getDismissKeyLabel: () => keybindings.actionLabel("pancode.notifications.dismiss"),
 	});
-	bumpFacts = () => harnessFacts.bump();
+	scope.bumpFacts = () => harnessFacts.bump();
 	// Only bump footer facts when footer-visible status fields change; steady-state text_delta
 	// updates only advance `lastMeaningfulAt` (read directly by `silenceRow`) and must not force
 	// `facts.snapshot()` / `#historyBudget` recomputation during streaming.
@@ -780,7 +587,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
 		...(deps.now ? { now: deps.now } : {}),
 	});
-	fleetBandRef = fleetBand;
+	scope.fleetBandRef = fleetBand;
 	const contextProgress = createContextProgressRail(
 		() => contextActivityStore.current(),
 		(activity) =>
@@ -836,7 +643,9 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 				(token) => deps.extensionCommands?.().some((row) => row.available && row.invocation === token) ?? false,
 			);
 			// A failed turn is the newest thing on screen until a shell line or another turn follows it.
-			return context === "idle" && lastShell === null && lastTurnSummary?.stopReason === "error" ? "recover" : context;
+			return context === "idle" && lastShell === null && scope.lastTurnSummary?.stopReason === "error"
+				? "recover"
+				: context;
 		},
 		getKeyHintFacts: () => {
 			const mechanism = harnessFacts.thinking().capability?.mechanism;
@@ -1271,9 +1080,8 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		modelName: (status) => modelNickname(status.modelRequest?.modelId ?? deps.getSettings?.().chat?.model),
 	});
 	let lastActivitySecond = -1;
-	let tickersStopped = false;
 	const tickPresentation = (): void => {
-		if (tickersStopped) return;
+		if (scope.tickersStopped) return;
 		const nextInterval = presentationInterval();
 		if (nextInterval !== tickerInterval) {
 			clearScheduledInterval(footerTicker);
@@ -1291,7 +1099,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 				localBashStartedAt !== null ||
 				backgroundCalls.active().length > 0 ||
 				dispatchBoardStore.rows().some((row) => row.status === "running");
-			if (deps.chat.isStreaming() || statusActive || loopSnapshot.some((job) => job.nextDueAt !== null)) {
+			if (deps.chat.isStreaming() || statusActive || scope.loopSnapshot.some((job) => job.nextDueAt !== null)) {
 				// FooterView's timeBucket advances on each second and recomposes with cachedSnapshot without re-reading history budget.
 				needsRender = true;
 			}
@@ -1310,8 +1118,8 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	let beforeStatusDisposed = false;
 	let statusDisposed = false;
 	const stopTickers = (): void => {
-		if (tickersStopped) return;
-		tickersStopped = true;
+		if (scope.tickersStopped) return;
+		scope.tickersStopped = true;
 		clearScheduledInterval(footerTicker);
 		clearScheduledInterval(workspaceTicker);
 	};
@@ -1398,7 +1206,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		recordToolStart: (toolCallId, toolName) => {
 			footerActiveTools.set(toolCallId, toolName);
 			footerToolCounts.set(toolName, (footerToolCounts.get(toolName) ?? 0) + 1);
-			cachedToolCounts = null;
+			scope.cachedToolCounts = null;
 			harnessFacts.bump();
 		},
 		recordToolEnd: ({ toolCallId, isError, truncated, settledAsSteps }) => {
@@ -1410,14 +1218,14 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 				if (left > 0) footerToolCounts.set(started, left);
 				else footerToolCounts.delete(started);
 			}
-			if (isError) footerToolErrors += 1;
-			if (truncated) footerToolTruncatedResults += 1;
-			cachedToolCounts = null;
+			if (isError) scope.footerToolErrors += 1;
+			if (truncated) scope.footerToolTruncatedResults += 1;
+			scope.cachedToolCounts = null;
 			harnessFacts.bump();
 		},
 		toolCounts: () => footerToolCounts,
 		setLastTurnSummary: (summary) => {
-			lastTurnSummary = summary;
+			scope.lastTurnSummary = summary;
 			lastShell = null;
 			lastCompactionStop = null;
 			harnessFacts.bump();
@@ -1427,13 +1235,13 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			banner.resetToLaunchpad();
 			footerToolCounts.clear();
 			footerActiveTools.clear();
-			footerToolErrors = 0;
-			footerToolTruncatedResults = 0;
-			cachedToolCounts = null;
-			lastTurnSummary = null;
+			scope.footerToolErrors = 0;
+			scope.footerToolTruncatedResults = 0;
+			scope.cachedToolCounts = null;
+			scope.lastTurnSummary = null;
 			lastShell = null;
 			lastCompactionStop = null;
-			liveGeneration = false;
+			scope.liveGeneration = false;
 			statusController.reset();
 			harnessFacts.bump();
 			// A timed notice spoke about a moment in the session that just ended; a pinned one states a condition still true.
