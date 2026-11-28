@@ -64,7 +64,7 @@ import {
 	type YoloConfinement,
 } from "../lib/autonomy/autonomy.js";
 import { droppedScratchRoots, effectiveScratchRoots } from "../lib/scratch-roots/scratch-roots.js";
-import { classifyDefaultTarget, describeVerdict, firstMissing } from "./default-target.js";
+import { classifyDefaultConnection, describeVerdict, firstMissing } from "./default-connection.js";
 import { copilotSignInReport } from "./doctor-copilot.js";
 import { dispatchAdmissionFindings } from "./doctor-dispatch-admission.js";
 import { hpcToolchainFindings } from "./doctor-hpc.js";
@@ -437,13 +437,13 @@ async function deepFindings(
 		// The providers domain is loaded only when there is a target to probe:
 		// loading it on a home with no targets would cost a domain boot for
 		// nothing, and on an untouched home there are no settings to read.
-		let targetCount = 0;
+		let connectionCount = 0;
 		try {
-			targetCount = readLayeredSettings(process.cwd()).settings.connections.length;
+			connectionCount = readLayeredSettings(process.cwd()).settings.connections.length;
 		} catch {
 			// The settings row already reports an unreadable document.
 		}
-		if (targetCount > 0) {
+		if (connectionCount > 0) {
 			const [{ loadDomains }, { ConfigDomainModule }, { ProvidersDomainModule }] = await Promise.all([
 				import("../core/domain-loader.js"),
 				import("../domains/config/module.js"),
@@ -498,7 +498,7 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 		return warn("cannot run until settings.yaml loads; the settings.yaml row says why");
 	}
 	const settings = layered.settings;
-	const verdict = classifyDefaultTarget(settings);
+	const verdict = classifyDefaultConnection(settings);
 	if (verdict.kind === "no-connection") return warn(UNCONFIGURED);
 	if (verdict.kind === "ineligible-runtime") {
 		return broken(`cannot run: ${describeVerdict(verdict)} Run \`pancode configure\` to choose a chat connection.`);

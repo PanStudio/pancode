@@ -113,7 +113,7 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 	}
 	const entries = providers.list();
 	if (parsed.target !== undefined && !entries.some((e) => e.target.id === parsed.target)) {
-		printError(`no connection with id ${parsed.target}. ${targetCount(entries.length)} configured.`);
+		printError(`no connection with id ${parsed.target}. ${connectionCount(entries.length)} configured.`);
 		await loaded.stop();
 		return 2;
 	}
@@ -229,15 +229,15 @@ function emptyModelsMessage(
 		return "no connections configured; run `pancode configure` to add one.";
 	}
 	if (args.target !== undefined && matchedTargets === 0) {
-		return `no connection with id ${args.target}. ${targetCount(configuredTargets)} configured.`;
+		return `no connection with id ${args.target}. ${connectionCount(configuredTargets)} configured.`;
 	}
 	if (args.search !== undefined) {
-		return `no models matched "${args.search}" across ${targetCount(matchedTargets)}.`;
+		return `no models matched "${args.search}" across ${connectionCount(matchedTargets)}.`;
 	}
-	return `no models found across ${targetCount(matchedTargets)}.`;
+	return `no models found across ${connectionCount(matchedTargets)}.`;
 }
 
-function targetCount(n: number): string {
+function connectionCount(n: number): string {
 	return `${n} connection${n === 1 ? "" : "s"}`;
 }
 

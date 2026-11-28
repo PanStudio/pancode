@@ -8,6 +8,7 @@ import { authStoragePath } from "../domains/providers/auth/index.js";
 import { observeHostCapacityFacts, resolveLocalConcurrency } from "../domains/scheduling/local-capacity.js";
 import type { ChatTestOutcome, SendChatTest } from "./chat-test.js";
 import { chatTestFix } from "./chat-test.js";
+import { describeAuthStatus } from "./configure-connection.js";
 import {
 	type Answers,
 	draftDescriptor,
@@ -16,7 +17,6 @@ import {
 	type StepOutcome,
 	type Wizard,
 } from "./configure-onboarding-state.js";
-import { describeAuthStatus } from "./configure-target.js";
 import { shortenPath } from "./install-presenter.js";
 import { credentialFileProtection } from "./shared.js";
 import { truncate } from "./text-layout.js";

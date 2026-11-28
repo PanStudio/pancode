@@ -10,8 +10,8 @@ import { afterEach, describe, it } from "node:test";
 
 import type { AssistantMessageEvent, Context, Model } from "@earendil-works/pi-ai";
 import { runConfigureCommand } from "../../src/cli/configure.js";
+import { runConnectionsCommand } from "../../src/cli/connections.js";
 import { runModelsCommand } from "../../src/cli/models.js";
-import { runTargetsCommand } from "../../src/cli/targets.js";
 import type { PancodeSettings } from "../../src/core/config.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -831,16 +831,18 @@ describe("provider transport boundary", () => {
 				}
 			});
 			process.env.GOOGLE_API_KEY = "gem-test-key";
-			const unlisted = await captureStderr(() => runTargetsCommand(["use", "gem", "--model", "gemini-2.5-pro"]));
+			const unlisted = await captureStderr(() => runConnectionsCommand(["use", "gem", "--model", "gemini-2.5-pro"]));
 			strictEqual(unlisted.code, 1);
 			ok(
 				unlisted.output.includes("connection 'gem' does not list model 'gemini-2.5-pro' for chat (probe inventory)"),
 				unlisted.output,
 			);
-			strictEqual((await captureStderr(() => runTargetsCommand(["use", "gem", "--model", "gemini-b"]))).code, 0);
+			strictEqual((await captureStderr(() => runConnectionsCommand(["use", "gem", "--model", "gemini-b"]))).code, 0);
 
 			process.env.GOOGLE_API_KEY = "bad-key";
-			const fallback = await captureStderr(() => runTargetsCommand(["use", "gem-refused", "--model", "gemini-2.5-pro"]));
+			const fallback = await captureStderr(() =>
+				runConnectionsCommand(["use", "gem-refused", "--model", "gemini-2.5-pro"]),
+			);
 			strictEqual(fallback.code, 0, fallback.output);
 			ok(
 				fallback.output.includes(

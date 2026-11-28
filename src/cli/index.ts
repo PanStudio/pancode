@@ -381,8 +381,8 @@ async function main(argv: string[]): Promise<number> {
 		return 2;
 	}
 	if (route?.target !== undefined) {
-		const { explicitTargetMissing } = await import("./run.js");
-		if (explicitTargetMissing(route.target)) {
+		const { explicitConnectionMissing } = await import("./run.js");
+		if (explicitConnectionMissing(route.target)) {
 			printError(
 				`connection '${route.target}' not found in settings.connections`,
 				"pancode connections lists the configured ones.",
@@ -449,7 +449,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["auth", async (subArgs) => (await import("./auth.js")).runAuthCommand(subArgs)],
 	["config", async (subArgs) => (await import("./config.js")).runConfigCommand(subArgs)],
 	["configure", async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs)],
-	["connections", async (subArgs) => (await import("./targets.js")).runTargetsCommand(subArgs)],
+	["connections", async (subArgs) => (await import("./connections.js")).runConnectionsCommand(subArgs)],
 	["models", async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs)],
 	["agents", async (subArgs) => (await import("./agents.js")).runAgentsCommand(subArgs)],
 	["evidence", async (subArgs) => (await import("./evidence.js")).runEvidenceCommand(subArgs)],
