@@ -232,7 +232,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			// Compact. Anything else keeps the blank line between entries.
 			const previous = i > 0 ? transcript[i - 1] : undefined;
 			const separated = i > 0 && !stacksUnder(entry, previous, detail);
-			const split: LiveSplit = { head: undefined };
+			const split: LiveSplit = { heads: undefined };
 			const renders = entryRenderCache.get(entry);
 			const renderKey =
 				entry.role === "replayBlock"
@@ -269,10 +269,12 @@ export function createChatFrame(scope: ChatPanelScope) {
 				);
 				if (cacheable) rememberRender(entry, renderKey, rows);
 			}
-			const head = split.head;
+			const heads = split.heads;
+			let headRows = 0;
+			if (heads !== undefined) for (const piece of heads) headRows += piece.length;
 			// An entry with nothing to show draws no gap either.
-			const gap = separated && (rows.length > 0 || (head?.length ?? 0) > 0);
-			if (head === undefined && entryIsStable(entry)) {
+			const gap = separated && (rows.length > 0 || headRows > 0);
+			if (heads === undefined && entryIsStable(entry)) {
 				const into = openStretch(i);
 				into.members.push({ at: into.rows });
 				if (gap) into.parts.push(GAP_ROW);
@@ -282,8 +284,10 @@ export function createChatFrame(scope: ChatPanelScope) {
 			} else {
 				closeStretch(i);
 				if (gap) emit(GAP_ROW, i);
-				// The settled head is the same array while it stands, so a caller holding it skips its rows (#428).
-				if (head !== undefined) emit(head, i);
+				// Settled leading pieces keep the same array identity while they stand, so callers skip their rows (#428).
+				if (heads !== undefined) {
+					for (const piece of heads) emit(piece, i);
+				}
 				emit(rows, i);
 			}
 			i += 1;
