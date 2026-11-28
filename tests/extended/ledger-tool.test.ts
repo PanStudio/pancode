@@ -9,7 +9,6 @@ import { acpDelegationCapabilities } from "../../src/acp/adapter.js";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { AgentLedger, memberCapabilities, SUBPROCESS_MEMBER_CAPABILITIES } from "../../src/domains/agentives/index.js";
-import { externalCliCapabilities } from "../../src/engine/external-cli/connectors.js";
 import {
 	CLAUDE_SDK_WORKER_CAPABILITIES,
 	NATIVE_WORKER_CAPABILITIES,
@@ -288,7 +287,7 @@ describe("ledger tool", () => {
 		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.directive, true);
 
 		for (const cli of ["codex-cli", "claude-code", "opencode-cli", "pi-cli", "antigravity-code"]) {
-			deepStrictEqual(externalCliCapabilities(cli), SUBPROCESS_WORKER_CAPABILITIES);
+			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_WORKER_CAPABILITIES);
 			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_MEMBER_CAPABILITIES);
 		}
 
