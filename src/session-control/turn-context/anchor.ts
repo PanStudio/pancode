@@ -238,7 +238,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 			sys: anchor.systemPromptTokens,
 			tools: anchor.toolSchemaTokens,
 			route: {
-				targetId: agentRuntime.targetId,
+				connectionId: agentRuntime.targetId,
 				runtimeId: agentRuntime.runtimeId,
 				wireModelId: agentRuntime.wireModelId,
 				modelKey: anchorModelKey(agentRuntime),

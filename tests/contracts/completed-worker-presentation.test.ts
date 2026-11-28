@@ -50,7 +50,7 @@ function worker(
 		runId: "aa-run",
 		origin: "agent",
 		agentId: "debugger",
-		runtime: { kind: "pancode", targetId: "test", wireModelId: "test" },
+		runtime: { kind: "pancode", connectionId: "test", wireModelId: "test" },
 		text,
 		droppedLines: 0,
 		tools: [],

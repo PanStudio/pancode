@@ -46,7 +46,7 @@ export function createSessionLedgerTool(dispatch: DispatchContract, flow?: Regis
 					const page = workerPage(source, { role: "coord", flowAdmits: () => true }, 0, Number.POSITIVE_INFINITY);
 					const entries = page.entries.filter((entry) => entry.collective === board.collective);
 					if (entries.length === 0) return null;
-					return { open: boardOpen(board), watermark: page.head, entries, flows: page.flows };
+					return { open: boardOpen(board), watermark: page.head, entries, flows: page.flows, self: "main" };
 				},
 				post(proposal, flowRestrictions) {
 					const refusal = flow?.refusal();

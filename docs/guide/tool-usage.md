@@ -1203,9 +1203,11 @@ Arguments:
 - `action` (required). `read`, `post` or `detail`. A call with `ref` and no `action` is a `detail` call.
 - `kind` (post). `claim`, `finding`, `review`, or `message`.
 - `runId` (main agent). Select the board belonging to an owned dispatch run.
-- `to`, `text`, and optional `replyTo` (message). Intended recipient (`main`,
-  `all`, or a run id), up to 1000 characters, and an existing entry id. Messages
-  are shared board data, not private channels or automatic steering.
+- `to`, `text`, and optional `replyTo` (message). Intended recipients (seats
+  such as `m2`, `main`, or `all`), up to 1000 characters, and an existing entry
+  id. Messages are shared board data, not private channels or automatic
+  steering. A message addressed to a native worker's seat after it joined also
+  reaches it once, between its tool calls, in a `<peer-data>` block.
 - `scope` and `intent` (claim). Path prefixes being taken and what the worker
   will do there.
 - `claim`, with optional `path` and `line` (finding). One grounded observation.
@@ -1217,7 +1219,9 @@ Arguments:
   (`xd_` and 16 hex digits) and the byte offset of the page to return.
 
 A claim requires nonempty scope and intent. A finding requires a claim. A
-review requires a target, boolean verdict, and evidence. Reads answer from the
+review requires a target, boolean verdict, and evidence. A read opens with a
+`Seats:` line naming each seat the reader can address and its step, with the
+reader's own marked `(you)`; a retried task keeps its seat. Reads answer from the
 worker's local mirror and report its sequence watermark, so peer state can be
 slightly stale. Local commits push immediately; commits from another parent
 process reach subscribed workers on a 500 ms background refresh. A worker post

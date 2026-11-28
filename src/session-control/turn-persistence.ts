@@ -578,7 +578,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 					parentTurnId: state.lastTurnId,
 					provider: target.runtime.id,
 					modelId: target.wireModelId,
-					target: target.target.id,
+					connection: target.target.id,
 				});
 			} catch {
 				// Persistence failures must not break chat. The marker is a

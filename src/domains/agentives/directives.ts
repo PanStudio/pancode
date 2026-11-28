@@ -35,6 +35,7 @@ const REASON_MAX = 400;
 export function createDirectiveRecorder(options: DirectiveRecorderOptions): DirectiveRecorder {
 	const { ledger, collective, member } = options;
 	const recorded = new Map<number, string>();
+	const seen = new Set<number>();
 	let degraded = false;
 	const append = (draft: Omit<HostEntryDraft, "collective">): string | null => {
 		if (degraded) return null;
@@ -64,7 +65,8 @@ export function createDirectiveRecorder(options: DirectiveRecorderOptions): Dire
 	};
 	return {
 		record(sequence, text) {
-			if (recorded.has(sequence)) return;
+			if (seen.has(sequence)) return;
+			seen.add(sequence);
 			const id = append({
 				body: {
 					kind: "directive",

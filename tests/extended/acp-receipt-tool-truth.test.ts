@@ -496,3 +496,52 @@ it("parks an agy question on the operator's ask surface and answers the picked o
 		outcome: { outcome: "selected", optionId: "b" },
 	});
 });
+
+it("preserves Google's validated verification URL on settled acp_account_verification_required receipts without retry", {
+	skip: process.platform === "win32",
+}, async () => {
+	const dir = join(process.env.PANCODE_HOME ?? "", "agy-validation-settled");
+	mkdirSync(dir, { recursive: true });
+	const log = join(dir, "frames.jsonl");
+	const spawns = join(dir, "spawns.txt");
+	const agy = join(dir, "agy");
+	const fixture = fileURLToPath(new URL("../fixtures/acp-error-peer.mjs", import.meta.url));
+	writeFileSync(
+		agy,
+		`#!/bin/sh\necho 1 >> "${spawns}"\nexec "${process.execPath}" "${fixture}" agy "${log}" agy_acp_server_1.5.19 sideband-validation\n`,
+		{ mode: 0o755 },
+	);
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 2;
+	settings.integrations.externalAgents.entries = [
+		{
+			id: "agy-validation",
+			command: agy,
+			args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
+			env: { HOME: dir },
+			toolGovernance: "pancode-policy",
+		},
+	];
+	const bundle = makeDispatchBundle(dispatchStubContext({ settings }));
+	await bundle.extension.start();
+	try {
+		const run = await bundle.contract.dispatch({
+			agentId: "agy-validation",
+			task: "check verification",
+			executionRole: "explorer",
+			requestOrigin: "internal",
+		});
+		const receipt = await run.finalPromise;
+		const ledger = bundle.contract.getRun(run.runId);
+		const expectedClause =
+			"verify it at https://accounts.google.com/signin/continue?x=1, then run the delegation again. PanCode does not retry it";
+		strictEqual(receipt.outcome, "failed");
+		strictEqual(receipt.outcomeCode, "acp_account_verification_required");
+		ok(receipt.outcomeDetail?.includes(expectedClause), String(receipt.outcomeDetail));
+		ok(!receipt.outcomeDetail?.includes("[redacted authorization URL]"), String(receipt.outcomeDetail));
+		ok(ledger?.outcomeDetail?.includes(expectedClause), String(ledger?.outcomeDetail));
+		strictEqual(readFileSync(spawns, "utf8").trim().split("\n").length, 1);
+	} finally {
+		await bundle.extension.stop?.();
+	}
+});

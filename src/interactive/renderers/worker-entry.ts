@@ -192,10 +192,10 @@ function originGlyph(entry: WorkerEntryState): string {
  */
 function workerRoute(entry: WorkerEntryState): string | undefined {
 	if (entry.runtime.kind === "acp") return undefined;
-	const { targetId, wireModelId } = entry.runtime;
-	if (targetId !== undefined && wireModelId !== undefined)
-		return wireModelId.startsWith(`${targetId}/`) ? wireModelId : `${targetId}${SEPARATOR}${wireModelId}`;
-	return targetId ?? wireModelId;
+	const { connectionId, wireModelId } = entry.runtime;
+	if (connectionId !== undefined && wireModelId !== undefined)
+		return wireModelId.startsWith(`${connectionId}/`) ? wireModelId : `${connectionId}${SEPARATOR}${wireModelId}`;
+	return connectionId ?? wireModelId;
 }
 
 /**

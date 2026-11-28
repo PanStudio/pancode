@@ -265,13 +265,26 @@ export type LedgerProposal = Omit<Static<typeof Proposal>, "body"> & { body: Pro
 
 export type LedgerParse<T> = { ok: true; value: T } | { ok: false; reason: string };
 
-/** The first schema error as one line a weak model can act on: where, what, and how long the sent string was. */
+/**
+ * The first schema error as one line a weak model can act on: where, what it accepts, and what was sent (a string's
+ * length when the refusal is its length).
+ */
 function firstError(schema: TSchema, value: unknown, label: string): string {
-	const [error] = Value.Errors(schema, value);
+	const errors = [...Value.Errors(schema, value)];
+	const [error] = errors;
 	if (error === undefined) return `${label} is invalid`;
 	const at = error.instancePath === "" ? label : `${label} ${error.instancePath.slice(1).replaceAll("/", ".")}`;
+	// A union refuses once per branch and then as a whole, so name what every branch accepts.
+	const union = errors.find((each) => each.keyword === "anyOf" && each.instancePath === error.instancePath);
+	const branches =
+		union === undefined ? [error] : errors.filter((each) => each.schemaPath.startsWith(`${union.schemaPath}/anyOf/`));
+	const accepts = branches
+		.map((each) => (each.keyword === "const" ? `must be '${String(each.params.allowedValue)}'` : each.message))
+		.join(" or ");
 	const sent = instanceAt(value, error.instancePath);
-	return `${at} ${error.message}${typeof sent === "string" ? `; got ${sent.length}` : ""}`;
+	if (typeof sent !== "string") return `${at} ${accepts}`;
+	const length = error.keyword === "minLength" || error.keyword === "maxLength";
+	return `${at} ${accepts}; got ${length ? sent.length : `'${sent.slice(0, 80)}'`}`;
 }
 
 function instanceAt(value: unknown, pointer: string): unknown {

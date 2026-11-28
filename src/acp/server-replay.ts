@@ -45,8 +45,8 @@ import {
 import type { AcpSessionResultMeta, AcpSessionUpdateParams, AcpToolCallStatus, AcpToolKind } from "./types.js";
 import {
 	ACP_MAX_CHUNK_BYTES,
+	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_MODEL_ID_BYTES,
-	ACP_MAX_TARGET_ID_BYTES,
 	ACP_NOTICE_META_KEY,
 	ACP_REPLAY_META_KEY,
 	ACP_SHELL_META_KEY,
@@ -256,7 +256,7 @@ export function prepareAcpReplay(
 			continue;
 		}
 		if (entry.kind === "modelChange") {
-			if (typeof entry.target === "string" && entry.target.length > 0) routeTarget = entry.target;
+			if (typeof entry.connection === "string" && entry.connection.length > 0) routeTarget = entry.connection;
 			continue;
 		}
 		if (entry.kind === "bashExecution") {
@@ -342,9 +342,12 @@ export function prepareAcpReplay(
 			current.stopReason = payload?.stopReason === "toolUse" ? "error" : mapAcpStopReason(payload?.stopReason);
 			const model = safeStoredIdentifier(payload?.model, ACP_MAX_MODEL_ID_BYTES);
 			if (model) current.model = model;
-			// A failed call records the target it ran on; any other call ran on the ledger's route.
-			const failedOn = safeStoredIdentifier(payloadRecord(payload?.failureRoute)?.targetId, ACP_MAX_TARGET_ID_BYTES);
-			const target = failedOn ?? safeStoredIdentifier(routeTarget, ACP_MAX_TARGET_ID_BYTES);
+			// A failed call records the connection it ran on; any other call ran on the ledger's route.
+			const failedOn = safeStoredIdentifier(
+				payloadRecord(payload?.failureRoute)?.connectionId,
+				ACP_MAX_CONNECTION_ID_BYTES,
+			);
+			const target = failedOn ?? safeStoredIdentifier(routeTarget, ACP_MAX_CONNECTION_ID_BYTES);
 			if (target) current.target = target;
 			const blocks = replayTextBlocks(entry);
 			// Stored text ends where the live stream did, and a message that stopped short can end inside a URL (#446).

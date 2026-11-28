@@ -56,7 +56,7 @@ export function sessionInventory(
 				item.title,
 				item.id,
 				item.model,
-				item.target,
+				item.connection,
 				workspace?.name,
 				workspace?.path,
 				...item.nodes,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import { takeRunCancelRequest } from "../../src/domains/dispatch/cancel-requests.js";
 import { createCrossProcessFleet } from "../../src/domains/dispatch/cross-process-fleet.js";
 import { drainDeferredWritesSync } from "../../src/domains/dispatch/deferred-writes.js";
-import { writeRunOwnerRecord } from "../../src/domains/dispatch/run-directory-records.js";
+import { readRunOwnerRecord, writeRunOwnerRecord } from "../../src/domains/dispatch/run-directory-records.js";
 import { appendRunFeed } from "../../src/domains/dispatch/run-feed.js";
 import { finishRunResult } from "../../src/domains/dispatch/run-settlement.js";
 import { summarizeTrustStatus } from "../../src/domains/evidence/trust-projection.js";
@@ -138,6 +138,7 @@ test("a live run another PanCode process owns becomes a board row fed from its r
 			pid: null,
 			assignmentId: "run-f",
 			attempt: 0,
+			routeMove: { fromTargetId: "prev", fromModelId: "old-m", reason: "failover" as const },
 		};
 		assert.ok(
 			writeRunOwnerRecord(stateDir, started, { cwd: project, projectRoot: canonicalProjectRoot(project) }, owner),
@@ -152,6 +153,20 @@ test("a live run another PanCode process owns becomes a board row fed from its r
 			detail: "src/a.ts",
 		});
 		drainDeferredWritesSync();
+		const persistedOwner = JSON.parse(readFileSync(join(stateDir, "runs", "run-f", "owner.json"), "utf8")) as {
+			started: Record<string, unknown>;
+		};
+		assert.equal(persistedOwner.started.connectionId, "t");
+		assert.equal("targetId" in persistedOwner.started, false);
+		assert.deepEqual(persistedOwner.started.routeMove, {
+			fromConnectionId: "prev",
+			fromModelId: "old-m",
+			reason: "failover",
+		});
+		const reloadedOwner = readRunOwnerRecord(stateDir, "run-f");
+		assert.equal(reloadedOwner?.started.targetId, "t");
+		assert.equal(reloadedOwner?.started.routeMove?.fromTargetId, "prev");
+		assert.equal(reloadedOwner?.started.routeMove?.fromModelId, "old-m");
 		viewer.poll();
 		store.reconcile();
 		const row = store.liveRows().find((candidate) => candidate.runId === "run-f");

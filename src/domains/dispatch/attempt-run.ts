@@ -83,7 +83,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 					}),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			budget: lifecycle.budgetEnvelope,
-			targetId: lifecycle.target.target.id,
+			connectionId: lifecycle.target.target.id,
 			wireModelId: lifecycle.target.wireModelId,
 			runtimeId: lifecycle.target.runtime.id,
 			runtimeKind: lifecycle.runtimeKind,
@@ -152,7 +152,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			};
 			const subscribeBoard = (): (() => void) | null => {
 				const link = capabilities.readBoard ? (attempt.worker.ledger?.() ?? null) : null;
-				return link === null ? null : followSeat(seat, link, flowAdmits);
+				return link === null ? null : followSeat(seat, link, flowAdmits, capabilities.peerData);
 			};
 			if (heldFollower) {
 				subscribeHeldBoard = () => {

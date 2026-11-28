@@ -801,7 +801,7 @@
 				},
 				"reasons": []
 			},
-			"targetId": "default",
+			"connectionId": "default",
 			"wireModelId": "gpt-4o",
 			"runtimeId": "openai",
 			"runtimeKind": "http",
@@ -1450,7 +1450,7 @@
 				},
 				"reasons": []
 			},
-			"targetId": "default",
+			"connectionId": "default",
 			"wireModelId": "gpt-4o",
 			"runtimeId": "openai",
 			"runtimeKind": "http",
@@ -2634,7 +2634,7 @@
 				"writeRoots": [],
 				"scopeSource": "none"
 			},
-			"targetId": "delegation:golden-peer",
+			"connectionId": "delegation:golden-peer",
 			"wireModelId": "golden-peer",
 			"runtimeId": "acp",
 			"runtimeKind": "acp-delegation",
@@ -3219,7 +3219,7 @@
 				"writeRoots": [],
 				"scopeSource": "none"
 			},
-			"targetId": "delegation:golden-peer",
+			"connectionId": "delegation:golden-peer",
 			"wireModelId": "golden-peer",
 			"runtimeId": "acp",
 			"runtimeKind": "acp-delegation",

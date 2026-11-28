@@ -225,14 +225,16 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	attempt.sendToWorker = sendToWorker;
 	attempt.answerHook = sendToWorker;
 	const steeringProvenance: RunSteeringProvenance[] = [];
+	let nextSteerSequence = 0;
 	let steeringProvenanceClosed = false;
 	const steer =
 		sendToWorker && runKindSupportsLiveSteering(lifecycle.runtimeKind)
 			? (text: string): boolean => {
 					if (steeringProvenanceClosed) return false;
 					const canonicalText = text.trim();
-					const sequence = steeringProvenance.length + 1;
 					if (canonicalText.length === 0) return false;
+					nextSteerSequence += 1;
+					const sequence = nextSteerSequence;
 					attempt.directives?.record(sequence, canonicalText);
 					if (!sendToWorker({ type: "steer", text: canonicalText, sequence })) {
 						attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");

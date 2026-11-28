@@ -56,7 +56,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			...rootOriginFields(req),
 			task: req.task,
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
-			targetId,
+			connectionId: targetId,
 			wireModelId,
 			runtimeId,
 			runtimeKind: "acp-delegation",

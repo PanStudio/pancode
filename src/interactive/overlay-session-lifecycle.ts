@@ -110,7 +110,7 @@ function sessionUsageDefaults(session: SessionContract): {
 } {
 	const meta = session.current();
 	return {
-		target: meta?.target ?? null,
+		target: meta?.connection ?? null,
 		model: meta?.model ?? null,
 		sessionId: meta?.id ?? null,
 		...(meta ? { journalStateDir: pancodeStateDir() } : {}),
