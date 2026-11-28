@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
-	addCompactionUsage,
 	checkedHistorySummary,
 	checkpointRetryText,
 	compactionFailureOf,
-	runSummaryStream,
 	tagCompactionFailure,
-} from "./compact.js";
+} from "./checkpoint-validation.js";
+import { addCompactionUsage, runSummaryStream } from "./compact.js";
 import type { CompactInput, FoldScope } from "./types.js";
 
 /** The portable summary calls of one fold: the checkpoint retry, and the split fold's concurrent or serial pair. */

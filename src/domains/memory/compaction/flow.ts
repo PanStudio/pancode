@@ -52,12 +52,8 @@ import {
 import type { AdmissionHold } from "../../telemetry/call-scope.js";
 import type { TelemetryContract } from "../../telemetry/index.js";
 import type { MemoryRuntime } from "../runtime.js";
-import {
-	checkpointContinuityCarry,
-	compact,
-	compactionFailureOf,
-	tagCompactionFailure,
-} from "./compact.js";
+import { compactionFailureOf, tagCompactionFailure } from "./checkpoint-validation.js";
+import { checkpointContinuityCarry, compact } from "./compact.js";
 import type { CompactInput, CompactionCallObservation, CompactResult } from "./types.js";
 
 /** The live budget a caller threads into one compaction. */
