@@ -31,7 +31,7 @@
 import { performance } from "node:perf_hooks";
 import { isCopilotRefusal } from "../../core/copilot-refusal.js";
 import type { RetrySettings } from "../../core/defaults.js";
-import { isLiteLLMConnectionFailure } from "../../core/gateway-routing.js";
+import { isLiteLLMConnectionFailure } from "../../core/model-router-routing.js";
 import { isProviderAuthRejection } from "../../core/provider-auth-error.js";
 import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import {

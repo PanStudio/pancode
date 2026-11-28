@@ -62,10 +62,10 @@
 }
 .conversation-finder__entry > .icon {
 	color: var(--accent);
-	margin-top: 3px;
+	margin-top: var(--space-1);
 }
 .conversation-finder__number {
-	padding-top: 2px;
+	padding-top: var(--space-1);
 	font: var(--text-exact) / var(--leading-body) var(--font-mono);
 	color: var(--accent);
 }
@@ -86,7 +86,7 @@
 	line-height: var(--leading-body);
 }
 .conversation-finder__empty {
-	padding-block: var(--space-6);
+	padding-block: var(--space-5);
 	text-align: center;
 	color: var(--ink-muted);
 }

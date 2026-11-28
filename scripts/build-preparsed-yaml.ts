@@ -12,9 +12,9 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PREPARSED_YAML_ASSET, preparsePackagedYaml } from "../src/core/packaged-yaml.js";
-import { loadFragments } from "../src/domains/prompts/fragment-loader.js";
 import { loadModelProfiles } from "../src/domains/providers/model-profiles.js";
 import { getCachedBaseRuleset } from "../src/domains/safety/rule-pack-loader.js";
+import { loadFragments } from "../src/lib/fragments/fragment-loader.js";
 import { reportBuildStage } from "./build-output.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));

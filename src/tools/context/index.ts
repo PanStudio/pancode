@@ -21,8 +21,6 @@ import {
 	resolveRecallByPath,
 } from "../../domains/context/working-set/recall.js";
 import type { BudgetEconomicsPort } from "../../domains/dispatch/contract.js";
-import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
-import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
 import {
 	buildSkillCatalogView,
 	checkSkillDrift,
@@ -37,7 +35,9 @@ import {
 	type Skill,
 	type SkillCatalogRowKind,
 	skillVerification,
-} from "../../domains/resources/index.js";
+} from "../../domains/hub/index.js";
+import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
+import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import type { SessionEntryInput } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";

@@ -9,7 +9,7 @@ export {
 	isHubAuditState,
 } from "../plugins/index.js";
 export type { ResourceDiagnostic } from "./collision.js";
-export type { ResourceList, ResourcesContract } from "./contract.js";
+export type { HubContract, ResourceList } from "./contract.js";
 export {
 	applyHubAction,
 	type HubActionPlan,

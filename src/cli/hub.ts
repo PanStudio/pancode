@@ -10,20 +10,6 @@ import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../core/panc
 import { pancodeStateDir } from "../core/xdg.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines } from "../domains/extensions/envelope-review.js";
 import { readExtensionInstallRecord } from "../domains/extensions/index.js";
-import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
-import {
-	type HubCategory,
-	type HubProvidedResource,
-	type HubTier,
-	isHubComponentKind,
-	isHubKind,
-} from "../domains/plugins/hub-types.js";
-import {
-	type PluginCandidate,
-	type PluginScope,
-	readPluginInstallRecord,
-	reloadPluginResources,
-} from "../domains/plugins/index.js";
 import {
 	confirmHubRemote,
 	type HubEntry,
@@ -38,7 +24,7 @@ import {
 	resolveHubPack,
 	resolveInstalledHubEntry,
 	syncHub,
-} from "../domains/resources/hub.js";
+} from "../domains/hub/hub.js";
 import {
 	applyHubAction,
 	HUB_OPERATIONS,
@@ -47,7 +33,7 @@ import {
 	type HubOperation,
 	planHubAction,
 	syncHubPackBinaries,
-} from "../domains/resources/hub-actions.js";
+} from "../domains/hub/hub-actions.js";
 import {
 	type HubComponentSourceClass,
 	type HubCopyInspection,
@@ -58,14 +44,14 @@ import {
 	inactiveHubCopies,
 	inspectHubCopy,
 	readHubInventory,
-} from "../domains/resources/hub-inventory.js";
-import { HUB_ROOT_PUBLIC_KEYS } from "../domains/resources/hub-keys.js";
+} from "../domains/hub/hub-inventory.js";
+import { HUB_ROOT_PUBLIC_KEYS } from "../domains/hub/hub-keys.js";
 import {
 	installedCopiesNamed,
 	listInstalledHubPacks as listInstalledPlugins,
 	readHubManifest as readPluginManifest,
-} from "../domains/resources/hub-packs.js";
-import { describeHubPair } from "../domains/resources/hub-pairing.js";
+} from "../domains/hub/hub-packs.js";
+import { describeHubPair } from "../domains/hub/hub-pairing.js";
 import {
 	autoRefreshRemoteIndex,
 	configuredHubIndexUrl,
@@ -73,10 +59,24 @@ import {
 	readHubTrustRefusal,
 	readHubTrustState,
 	refreshRemoteIndex,
-} from "../domains/resources/hub-trust.js";
-import { validateHubPack } from "../domains/resources/hub-validation.js";
-import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../domains/resources/skills/bare-skill.js";
-import { knownSkillNames } from "../domains/resources/skills/marketplace.js";
+} from "../domains/hub/hub-trust.js";
+import { validateHubPack } from "../domains/hub/hub-validation.js";
+import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../domains/hub/skills/bare-skill.js";
+import { knownSkillNames } from "../domains/hub/skills/marketplace.js";
+import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
+import {
+	type HubCategory,
+	type HubProvidedResource,
+	type HubTier,
+	isHubComponentKind,
+	isHubKind,
+} from "../domains/plugins/hub-types.js";
+import {
+	type PluginCandidate,
+	type PluginScope,
+	readPluginInstallRecord,
+	reloadPluginResources,
+} from "../domains/plugins/index.js";
 import { createProcessJournal } from "../domains/telemetry/process-journal.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";

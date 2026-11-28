@@ -274,9 +274,9 @@ if (values.serve) {
 				}
 				if (want("approval")) {
 					await send("[approval] Write the fixture file.");
-					await page.getByRole("button", { name: "Allow once", exact: true }).first().waitFor();
+					await page.getByRole("button", { name: "Approve once", exact: true }).first().waitFor();
 					await shot("approval");
-					await page.getByRole("button", { name: "Allow once", exact: true }).first().click();
+					await page.getByRole("button", { name: "Approve once", exact: true }).first().click();
 					await page.getByText("Tool executed.", { exact: true }).waitFor();
 				}
 				if (want("fleet") || want("steer")) {

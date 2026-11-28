@@ -35,7 +35,7 @@ test("S4-01 protected search matches and paths are withheld before rendering", a
 
 test("S4-02 stable prompt and web fetch hint identify untrusted tool data", async () => {
 	const { compile } = await import("../../src/domains/prompts/compiler.js");
-	const { loadFragments } = await import("../../src/domains/prompts/fragment-loader.js");
+	const { loadFragments } = await import("../../src/lib/fragments/fragment-loader.js");
 	const { toolPromptHintsForNames } = await import("../../src/tools/builtin-tool-catalog.js");
 	const { TOOL_RESULT_TRUST_CONTRACT, UNTRUSTED_CONTENT_BANNER } = await import("../../src/core/untrusted-content.js");
 	const prompt = compile(loadFragments(), {

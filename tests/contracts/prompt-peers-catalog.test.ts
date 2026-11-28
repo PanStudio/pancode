@@ -6,6 +6,7 @@ import path from "node:path";
 import { it, type TestContext } from "node:test";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import type { InteropContract } from "../../src/domains/interop/contract.js";
 import type { InteropAgentRecord } from "../../src/domains/interop/types.js";
 import type { SessionPromptInputs } from "../../src/domains/prompts/compiler.js";
@@ -41,7 +42,7 @@ async function promptCompiler(t: TestContext, record: InteropAgentRecord, tools:
 		bus: createTelemetryHub(),
 		getContract: (name: string) => (name === "interop" ? interop : name === "agents" ? agents : undefined),
 	} as unknown as DomainContext;
-	const bundle = createPromptsBundle(context);
+	const bundle = createPromptsBundle(context, { fleetInventory: renderFleetInventory });
 	await bundle.extension.start();
 	t.after(() => bundle.extension.stop?.());
 	return async (contextWindow?: number) => {

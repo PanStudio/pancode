@@ -8,9 +8,9 @@ import { describe, it } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import { runHubCommand } from "../../src/cli/hub.js";
+import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { loadSkills, skillCatalogValidity } from "../../src/domains/hub/skills/loader.js";
 import { listInstalledPlugins, readPluginManifest } from "../../src/domains/plugins/index.js";
-import { validateHubPack } from "../../src/domains/resources/hub-validation.js";
-import { loadSkills, skillCatalogValidity } from "../../src/domains/resources/skills/loader.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");

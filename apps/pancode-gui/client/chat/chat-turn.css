@@ -16,19 +16,19 @@
 }
 .chat-transcript__content {
 	display: grid;
-	gap: var(--space-8);
-	padding-block: var(--space-8) var(--space-10);
+	gap: var(--space-6);
+	padding-block: var(--space-6) var(--space-7);
 }
 
 .chat-turn {
 	display: grid;
-	gap: var(--space-6);
+	gap: var(--space-5);
 	min-width: 0;
 	contain-intrinsic-size: auto 320px;
 }
 .chat-turn + .chat-turn {
 	border-top: 1px solid var(--line);
-	padding-top: var(--space-8);
+	padding-top: var(--space-6);
 }
 .chat-turn:focus-visible {
 	outline: 2px solid var(--focus);
@@ -77,7 +77,7 @@
 .transcript-history {
 	display: grid;
 	gap: var(--space-3);
-	padding-block: var(--space-3) var(--space-6);
+	padding-block: var(--space-3) var(--space-5);
 	border-bottom: 1px solid var(--line);
 	color: var(--muted);
 	font-size: var(--text-meta);
@@ -214,7 +214,7 @@
 .chat-request__replay {
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
-	padding: 1px var(--space-2);
+	padding: var(--space-1) var(--space-2);
 	text-transform: uppercase;
 	letter-spacing: var(--tracking-instrument);
 	font-size: var(--text-instrument);
@@ -375,7 +375,7 @@
 	align-items: baseline;
 	gap: var(--space-2);
 	min-width: 0;
-	padding: 3px var(--space-2);
+	padding: var(--space-1) var(--space-2);
 	margin-left: calc(-1 * var(--space-2));
 	border-radius: var(--radius-sm);
 	list-style: none;
@@ -539,7 +539,7 @@
 	padding: 0 0 0 var(--space-3);
 	border-left: 1px solid var(--line);
 	display: grid;
-	gap: 1px;
+	gap: var(--space-1);
 }
 /* A single settled call stands as its own line, with no group line above it and no rail beside it. */
 .activity--solo > .activity__summary {
@@ -563,7 +563,7 @@
 	align-items: baseline;
 	gap: var(--space-2);
 	margin: 0;
-	padding: 5px 0;
+	padding: var(--space-1) 0;
 	font-size: var(--text-meta);
 	color: var(--ink);
 	overflow-wrap: anywhere;
@@ -579,7 +579,7 @@
 /* A notice about the turn's own flow (a yolo continuation), at the point it happened. */
 .chat-notice {
 	margin: 0;
-	padding: 5px 0;
+	padding: var(--space-1) 0;
 	font-size: var(--text-meta);
 	color: var(--ink-muted);
 	overflow-wrap: anywhere;
@@ -625,7 +625,7 @@
 	justify-items: center;
 	gap: var(--space-5);
 	min-height: min(60dvh, 30rem);
-	padding: var(--space-8) 0;
+	padding: var(--space-6) 0;
 }
 .chat-empty h2 {
 	margin: 0;
@@ -656,7 +656,7 @@
 	gap: var(--space-3);
 	width: 100%;
 	min-height: 0;
-	padding: 11px var(--space-3);
+	padding: var(--space-3) var(--space-3);
 	border: 0;
 	border-radius: var(--radius-sm);
 	background: transparent;
@@ -774,6 +774,6 @@
 @media (max-width: 390px) {
 	summary.turn-outcome__line {
 		min-block-size: 24px;
-		padding-block: 3px;
+		padding-block: var(--space-1);
 	}
 }

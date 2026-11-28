@@ -7,7 +7,12 @@
 
 import { resolve as resolvePath } from "node:path";
 import { bashShellPath } from "../../core/bash-shell.js";
-import { sandboxAvailability, sandboxNetworkIsolation, sandboxUsable } from "../../core/sandbox/availability.js";
+import {
+	sandboxAvailability,
+	sandboxNetworkIsolation,
+	sandboxNetworkIsolationProbe,
+	sandboxUsable,
+} from "../../core/sandbox/availability.js";
 import type { SandboxAvailability } from "../../core/sandbox/types.js";
 import { isHarnessExtensionToolName, isMcpToolName, type ToolName } from "../../core/tool-names.js";
 import { runtimeAttachesGateway } from "../../core/tool-surface.js";
@@ -426,8 +431,16 @@ function placementSandboxAvailability(placement: FleetPlacementPreview, network:
 	if (placement.node.kind === "local") {
 		const availability = sandboxAvailability();
 		if (network || !availability.available) return availability;
-		const failure = sandboxNetworkIsolation(availability);
-		return failure === null ? availability : { available: false, backend: null, executable: null, reason: failure };
+		const { failure, timedOut } = sandboxNetworkIsolationProbe(availability);
+		return failure === null
+			? availability
+			: {
+					available: false,
+					backend: null,
+					executable: null,
+					reason: failure,
+					...(timedOut ? { timedOut: true } : {}),
+				};
 	}
 	return fleetNodeSandboxAvailability(placement.sandbox ?? null, network);
 }
@@ -450,6 +463,14 @@ function assertSandboxAdmitted(
 		? settings?.safety.sandboxUnconfinedLocalWorkers === true
 		: settings?.fleet.nodes.find((entry) => entry.id === node.id)?.allowUnsandboxed === true;
 	if (mode === "auto" && optedIn) return;
+	if (availability.timedOut === true) {
+		const raw = availability.degraded ?? availability.reason ?? "ETIMEDOUT";
+		const detail = raw.replace(/^sandbox probe timed out:\s*/u, "");
+		const where = local ? "this host" : `node '${node.id}'`;
+		throw new Error(
+			`dispatch: admission denied: sandbox probe timed out on ${where} (${detail}); retry when host load settles.`,
+		);
+	}
 	const why =
 		availability.available && availability.degraded !== undefined
 			? `its OS sandbox is partial: ${availability.degraded}`

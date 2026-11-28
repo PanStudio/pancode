@@ -16,6 +16,7 @@ import type { AgentsContract } from "../../src/domains/agents/contract.js";
 import type { ConfigContract } from "../../src/domains/config/contract.js";
 import { createContextBundle } from "../../src/domains/context/extension.js";
 import { type ContextContract, renderPromptContext, serializePancodeMd } from "../../src/domains/context/index.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
 import type { PromptsContract } from "../../src/domains/prompts/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
@@ -147,7 +148,7 @@ describe("session prompt source snapshot", { concurrency: false }, () => {
 				return undefined;
 			},
 		};
-		const bundle = createPromptsBundle(domainContext);
+		const bundle = createPromptsBundle(domainContext, { fleetInventory: renderFleetInventory });
 		await bundle.extension.start();
 		const prompts: PromptsContract = {
 			...bundle.contract,
@@ -264,8 +265,8 @@ async function contextPromptFixture() {
 			return undefined;
 		},
 	};
-	const context = createContextBundle(domainContext);
-	const prompts = createPromptsBundle(domainContext);
+	const context = createContextBundle(domainContext, { memoryCount: () => 0 });
+	const prompts = createPromptsBundle(domainContext, { fleetInventory: renderFleetInventory });
 	await context.extension.start();
 	await prompts.extension.start();
 	const turn = createTurnContext({

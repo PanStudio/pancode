@@ -87,7 +87,7 @@ export const KEYBINDINGS = {
 		key: "a",
 		modifiers: ["alt"],
 		scope: "global",
-		action: "Allow pending approval once",
+		action: "Approve pending approval once",
 		where: "Approval waiting · no dialog open",
 	},
 	reject: {
@@ -223,7 +223,7 @@ export const KEYBINDINGS = {
 		key: "/",
 		modifiers: ["primary"],
 		scope: "global",
-		action: "Keyboard shortcuts and help",
+		action: "Help and shortcuts",
 		where: "No dialog open",
 	},
 	sidebar: {
@@ -247,7 +247,7 @@ export const KEYBINDINGS = {
 		key: "n",
 		modifiers: ["primary", "shift"],
 		scope: "global",
-		action: "Open session in another window",
+		action: "Open session in a new window",
 		where: "Installed app only · no dialog open; reserved by browser tabs",
 	},
 	openWorkspace: {

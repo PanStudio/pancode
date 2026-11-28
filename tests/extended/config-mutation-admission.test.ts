@@ -11,9 +11,9 @@ import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { createAgentsDomainModule } from "../../src/domains/agents/module.js";
 import { ConfigDomainModule, createConfigDomainModule } from "../../src/domains/config/module.js";
 import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { PluginsDomainModule } from "../../src/domains/plugins/module.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { SafetyDomainModule } from "../../src/domains/safety/module.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 

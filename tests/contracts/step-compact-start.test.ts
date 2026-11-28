@@ -5,7 +5,6 @@ import { describe, it } from "node:test";
 import type { ExtensionObservationV2 } from "@pancode/sdk/extension";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { ModelTier } from "../../src/core/model-tier.js";
-import { subscribeExtensionObservations } from "../../src/domains/extensions/bus-observations.js";
 import { hostCheckpoint } from "../../src/domains/memory/compaction/compact.js";
 import type { MiddlewareContract, MiddlewareHookInput } from "../../src/domains/middleware/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
@@ -14,6 +13,7 @@ import { type SessionEntry, SKILL_CONTEXT_STATE } from "../../src/domains/sessio
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { createStepStartTracker } from "../../src/session-control/step-start.js";
+import { subscribeExtensionObservations } from "../../src/tools/extension-observations.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 

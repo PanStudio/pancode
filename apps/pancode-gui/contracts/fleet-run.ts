@@ -64,7 +64,7 @@ const Step = Type.Object(
 			),
 		),
 		gate: Type.Optional(Type.Object({ path: text }, closed)),
-		target: Type.Optional(text),
+		connection: Type.Optional(text),
 		profile: Type.Optional(text),
 		replayed: Type.Optional(Type.Literal(true)),
 	},

@@ -6,22 +6,24 @@
  * serves one host; each call names the extension, session and workspace it runs for.
  */
 import { readFile } from "node:fs/promises";
-import type {
-	ExtensionCompletion,
-	ExtensionCompletionRequest,
-	ExtensionEmbeddingRequest,
-} from "@pancode/sdk/extension";
-import type { ExtensionBlobRequest, ExtensionRuntimeDeclarationV2 } from "@pancode/sdk/pack";
+import type { ExtensionCompletion, ExtensionCompletionRequest } from "@pancode/sdk/extension";
+import type { ExtensionBlobRequest } from "@pancode/sdk/pack";
 import { RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
-import { samplerTemperature } from "../../core/sampler-support.js";
-import { validateBlobName, validateTagName } from "../../core/store-paths.js";
-import type { TelemetryContext } from "../../core/telemetry/context.js";
-import { pricingBasisFields } from "../../core/telemetry/pricing.js";
-import type { CallMessageObserver, TelemetryCall } from "../../core/telemetry/producer.js";
-import { beginCall, processTelemetryContext } from "../../core/telemetry/producer.js";
-import { completeEngineText } from "../../engine/ai.js";
-import { resolveEffectivePricing } from "../providers/catalog.js";
-import type { EmbeddingResponse } from "../providers/embedding/types.js";
+import { samplerTemperature } from "../core/sampler-support.js";
+import { validateBlobName, validateTagName } from "../core/store-paths.js";
+import type { TelemetryContext } from "../core/telemetry/context.js";
+import { pricingBasisFields } from "../core/telemetry/pricing.js";
+import type { CallMessageObserver, TelemetryCall } from "../core/telemetry/producer.js";
+import { beginCall, processTelemetryContext } from "../core/telemetry/producer.js";
+import { assignExtensionModel, readExtensionInstallRecord } from "../domains/extensions/state.js";
+import type {
+	ExtensionListOptions,
+	ExtensionModelAssignment,
+	ExtensionMutationResult,
+	ExtensionServiceBinding,
+	ExtensionServiceHost,
+} from "../domains/extensions/types.js";
+import { resolveEffectivePricing } from "../domains/providers/catalog.js";
 import {
 	applyModelCapabilityPatch,
 	modelEndpointKey,
@@ -29,41 +31,18 @@ import {
 	type ResolvedRuntimeTarget,
 	refineRuntimeTargetWithModelHints,
 	resolveRuntimeTarget,
-} from "../providers/index.js";
-import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../providers/side-call-auth.js";
-import type { SessionContract } from "../session/contract.js";
-import type { StoreBackend } from "../store/index.js";
-import { openStoreBackend } from "../store/index.js";
-import { callSettlementFromMessage, reportedModelFromMessage, sideCallShutdownCause } from "../telemetry/call-facts.js";
-import type { TelemetryContract } from "../telemetry/contract.js";
-import { assignExtensionModel, readExtensionInstallRecord } from "./state.js";
-import type {
-	ExtensionListOptions,
-	ExtensionLoadScope,
-	ExtensionModelAssignment,
-	ExtensionMutationResult,
-} from "./types.js";
-
-/** What one runtime's calls run for. */
-export interface ExtensionServiceBinding {
-	extensionId: string;
-	scope: ExtensionLoadScope;
-	sessionId: string | null;
-	workspace: string;
-	declaration: ExtensionRuntimeDeclarationV2;
-	/** Read at each call: a session may turn read-only while a runtime is up. */
-	readOnly: () => boolean;
-}
-
-export interface ExtensionServiceHost {
-	embed?(request: ExtensionEmbeddingRequest, signal: AbortSignal, workspace: string): Promise<EmbeddingResponse>;
-	complete?(
-		binding: ExtensionServiceBinding,
-		request: ExtensionCompletionRequest,
-		signal: AbortSignal,
-	): Promise<ExtensionCompletion>;
-	blobs?(binding: ExtensionServiceBinding, request: ExtensionBlobRequest, signal: AbortSignal): Promise<unknown>;
-}
+} from "../domains/providers/index.js";
+import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../domains/providers/side-call-auth.js";
+import type { SessionContract } from "../domains/session/contract.js";
+import type { StoreBackend } from "../domains/store/index.js";
+import { openStoreBackend } from "../domains/store/index.js";
+import {
+	callSettlementFromMessage,
+	reportedModelFromMessage,
+	sideCallShutdownCause,
+} from "../domains/telemetry/call-facts.js";
+import type { TelemetryContract } from "../domains/telemetry/contract.js";
+import { completeEngineText } from "../engine/ai.js";
 
 export interface ExtensionHostServicesDeps {
 	/** Absent in a host with no model routes: completions then refuse. A function loads them on first use. */
@@ -524,7 +503,7 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 		embed:
 			deps.embed ??
 			(async (request, signal, workspace) => {
-				const { embedForExtension } = await import("../semantic/index.js");
+				const { embedForExtension } = await import("../domains/semantic/index.js");
 				return embedForExtension({ projectRoot: workspace }, request, signal);
 			}),
 		complete,

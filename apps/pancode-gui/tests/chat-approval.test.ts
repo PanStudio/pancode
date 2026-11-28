@@ -179,7 +179,7 @@ test("resolution wording keeps the difference between told no and not told no", 
 	assert.match(RESOLUTION_SUMMARY.rejected ?? "", /was told no/);
 	assert.match(RESOLUTION_SUMMARY.expired ?? "", /was not told no/);
 	assert.match(RESOLUTION_SUMMARY.cancelled ?? "", /was not told no/);
-	assert.equal(resolutionSummary("allowed"), "Allowed once by the operator.");
+	assert.equal(resolutionSummary("allowed"), "Approved once by the operator.");
 	assert.equal(resolutionSummary("something-new"), "PanCode recorded an outcome this window does not classify.");
 });
 
@@ -298,7 +298,7 @@ test("a shell-egress ask describes a session network grant rather than a one-tim
 		[
 			["reject", "Deny"],
 			["reject-and-stop", "Deny and stop"],
-			["allow-once", "Allow for this session"],
+			["allow-once", "Approve for this session"],
 		],
 	);
 	assert.match(actions[0]?.description ?? "", /does not ask about it again/);

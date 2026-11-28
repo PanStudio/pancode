@@ -19,13 +19,9 @@ import {
 } from "../../src/core/skill-activation.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { registerHubPack } from "../../src/domains/hub/hub.js";
+import { type LoadSkillsInput, loadSkills, parsePendingSkillRequests } from "../../src/domains/hub/skills/loader.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
-import { registerHubPack } from "../../src/domains/resources/hub.js";
-import {
-	type LoadSkillsInput,
-	loadSkills,
-	parsePendingSkillRequests,
-} from "../../src/domains/resources/skills/loader.js";
 import { assessFinishContract } from "../../src/domains/safety/finish-contract.js";
 import { READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";

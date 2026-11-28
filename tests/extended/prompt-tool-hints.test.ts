@@ -8,7 +8,7 @@ import { sha256Hex } from "../../src/core/hash.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import type { RenderedPromptFragment } from "../../src/domains/prompts/compiler.js";
 import { compileWorker } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { resolveToolPromptHint } from "../../src/tools/tool-spec.js";
 

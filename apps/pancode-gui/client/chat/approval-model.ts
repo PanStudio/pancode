@@ -366,7 +366,7 @@ export function sessionScopeRows(sessionScope: Permission["sessionScope"]): read
 	return [
 		{
 			term: "For this session",
-			value: `Allow for this session also runs, without asking, every later unsandboxed rerun of ${sessionScope}. An edited script, another script, cwd or env asks again.`,
+			value: `Approve for this session also runs, without asking, every later unsandboxed rerun of ${sessionScope}. An edited script, another script, cwd or env asks again.`,
 		},
 	];
 }
@@ -399,17 +399,17 @@ const REJECT_AND_STOP: ApprovalAction = {
 };
 const ALLOW_SESSION: ApprovalAction = {
 	decision: "allow-session-scope",
-	label: "Allow for this session",
+	label: "Approve for this session",
 	variant: "quiet",
 	description:
-		"Allows this call and, for the rest of this session, unchanged reruns of the same scripts outside the sandbox.",
+		"Approves this call and, for the rest of this session, unchanged reruns of the same scripts outside the sandbox.",
 	keybinding: null,
 };
 const ALLOW_ONCE: ApprovalAction = {
 	decision: "allow-once",
-	label: "Allow once",
+	label: "Approve once",
 	variant: "primary",
-	description: "Allows this one call. PanCode asks again next time.",
+	description: "Approves this one call. PanCode asks again next time.",
 	keybinding: "allowOnce",
 };
 const EGRESS_REJECT: ApprovalAction = {
@@ -421,7 +421,7 @@ const EGRESS_REJECT: ApprovalAction = {
 };
 const EGRESS_ALLOW: ApprovalAction = {
 	decision: "allow-once",
-	label: "Allow for this session",
+	label: "Approve for this session",
 	variant: "primary",
 	description: "Lets this session's sandboxed commands reach this origin until the session ends.",
 	keybinding: "allowOnce",

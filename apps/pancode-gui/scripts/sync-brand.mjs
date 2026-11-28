@@ -123,6 +123,7 @@ ${lines(Object.fromEntries([...markColours].sort().map((name) => [`pancode-${nam
 	--radius-md: ${design.radius.md};
 	--radius-xs: ${design.radius.xs};
 	--radius-lg: ${design.radius.lg};
+${lines(Object.fromEntries(Object.entries(design.space).map(([step, value]) => [`space-${step}`, value])))}
 ${theme("light")}
 	--motion-fast: ${design.motion.fast};
 	--motion-base: ${design.motion.base};
