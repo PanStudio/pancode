@@ -61,7 +61,7 @@ export interface ExecutionPlanAgentStep {
 	 */
 	writes?: ReadonlyArray<string>;
 	/** Exact per-step route defaults from a version 5 playbook. */
-	target?: string;
+	connection?: string;
 	profile?: string;
 	/** Resolved inference scheduler bound used when waves are packed. */
 	endpoint?: { key: string; limit: number; foregroundHeld?: number };
@@ -454,7 +454,7 @@ export function spliceExecutionPlan(
 		task: string;
 		dependencies: ReadonlyArray<string>;
 		writes: ReadonlyArray<string>;
-		target?: string;
+		connection?: string;
 		profile?: string;
 		requestedAuthority: AgentAutomationAuthority;
 		approvedAuthority: AgentAutomationAuthority | null;
@@ -480,7 +480,7 @@ export function spliceExecutionPlan(
 		dependencies: [parentId, ...task.dependencies],
 		task: task.task,
 		writes: [...task.writes],
-		...(task.target !== undefined ? { target: task.target } : {}),
+		...(task.connection !== undefined ? { connection: task.connection } : {}),
 		...(task.profile !== undefined ? { profile: task.profile } : {}),
 		planParentId: parentId,
 	}));

@@ -55,7 +55,7 @@ function describeStep(step: FleetStep): FleetStepRow {
 				? [step.route.targetId, step.route.model, step.route.nodeId === "local" ? null : `on ${step.route.nodeId}`]
 						.filter(Boolean)
 						.join(" · ")
-				: (step.target ?? null);
+				: (step.connection ?? null);
 	return {
 		key: step.stepId,
 		step: step.stepId,

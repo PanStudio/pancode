@@ -39,7 +39,7 @@ function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteRes
 			agentId: step.agentId,
 			task: step.task,
 			scope: step.scope,
-			...(step.target !== undefined ? { target: step.target } : {}),
+			...(step.connection !== undefined ? { connection: step.connection } : {}),
 			...(step.profile !== undefined ? { profile: step.profile } : {}),
 		});
 		if (route === null) return { unresolved: "no dispatch route preview in this process" };
@@ -73,7 +73,7 @@ function projectedStep(
 		...(step.kind === "agent" && step.plan !== undefined
 			? { plan: { roster: [...step.plan.roster], maxTasks: step.plan.maxTasks, proposals: step.plan.proposals } }
 			: {}),
-		...(step.kind === "agent" && step.target !== undefined ? { target: step.target } : {}),
+		...(step.kind === "agent" && step.connection !== undefined ? { connection: step.connection } : {}),
 		...(step.kind === "agent" && step.profile !== undefined ? { profile: step.profile } : {}),
 		...(route !== null ? { route } : {}),
 		scope: executionPlanStepScope(plan, step.scope),
@@ -231,8 +231,8 @@ export function runPlaybookGraph(args: ReadonlyArray<string>, resolveRoute?: Pla
 							? ` roster=${JSON.stringify(plan.roster)} maxTasks=${plan.maxTasks}${plan.proposals ? " proposals" : ""}`
 							: "";
 				const route =
-					step.target !== undefined
-						? ` connection=${step.target}`
+					step.connection !== undefined
+						? ` connection=${step.connection}`
 						: step.profile !== undefined
 							? ` profile=${step.profile}`
 							: "";

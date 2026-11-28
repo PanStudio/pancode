@@ -79,7 +79,7 @@ export interface PlaybookAgentStep {
 	scope: PlaybookStepScope;
 	dependencies: ReadonlyArray<string>;
 	writes?: ReadonlyArray<string>;
-	target?: string;
+	connection?: string;
 	profile?: string;
 }
 
@@ -91,7 +91,7 @@ export interface PlaybookGateStep {
 	run: string;
 	scope: "workspace";
 	dependencies: ReadonlyArray<string>;
-	target?: string;
+	connection?: string;
 	profile?: string;
 }
 
@@ -105,7 +105,7 @@ export interface PlaybookPlanStep {
 	scope: PlaybookStepScope;
 	dependencies: ReadonlyArray<string>;
 	writes?: ReadonlyArray<string>;
-	target?: string;
+	connection?: string;
 	profile?: string;
 }
 
@@ -145,7 +145,7 @@ export type PlaybookLoopCheck =
 			agent: string;
 			scope: PlaybookStepScope;
 			writes?: ReadonlyArray<string>;
-			target?: string;
+			connection?: string;
 			profile?: string;
 			/** What this check judges beyond the request; it never sees the playbook body. */
 			instructions?: string;
@@ -161,7 +161,7 @@ export interface PlaybookLoopRepair {
 	agent: string;
 	scope: PlaybookStepScope;
 	writes?: ReadonlyArray<string>;
-	target?: string;
+	connection?: string;
 	profile?: string;
 }
 
@@ -257,7 +257,7 @@ function writesSchema(version: PlaybookVersion) {
 
 function routeSchema(version: PlaybookVersion) {
 	return version >= PLAYBOOK_DYNAMIC_STEP_VERSION
-		? { target: Type.Optional(Type.String({ minLength: 1 })), profile: Type.Optional(Type.String({ minLength: 1 })) }
+		? { connection: Type.Optional(Type.String({ minLength: 1 })), profile: Type.Optional(Type.String({ minLength: 1 })) }
 		: {};
 }
 
@@ -451,7 +451,7 @@ type RawStep = {
 		gate?: string;
 		scope: PlaybookStepScope;
 		writes?: string[];
-		target?: string;
+		connection?: string;
 		profile?: string;
 		instructions?: string;
 	};
@@ -460,10 +460,10 @@ type RawStep = {
 		agent: string;
 		scope: PlaybookStepScope;
 		writes?: string[];
-		target?: string;
+		connection?: string;
 		profile?: string;
 	};
-	target?: string;
+	connection?: string;
 	profile?: string;
 	path?: string;
 	run?: string;
@@ -478,8 +478,8 @@ function normalizedWrites(writes: string[] | undefined): { writes?: ReadonlyArra
 }
 
 function normalizeStep(step: RawStep): PlaybookStep {
-	const route = (value: { target?: string; profile?: string }): { target?: string; profile?: string } => ({
-		...(value.target !== undefined ? { target: value.target } : {}),
+	const route = (value: { connection?: string; profile?: string }): { connection?: string; profile?: string } => ({
+		...(value.connection !== undefined ? { connection: value.connection } : {}),
 		...(value.profile !== undefined ? { profile: value.profile } : {}),
 	});
 	if (step.kind === "gate") {
@@ -888,8 +888,8 @@ function validateWorktreeScope(playbook: Pick<Playbook, "steps" | "path">): void
 
 function validateV5Declarations(playbook: Playbook): void {
 	if (playbook.version < PLAYBOOK_DYNAMIC_STEP_VERSION) return;
-	const route = (id: string, value: { target?: string; profile?: string }): void => {
-		if (value.target !== undefined && value.profile !== undefined) {
+	const route = (id: string, value: { connection?: string; profile?: string }): void => {
+		if (value.connection !== undefined && value.profile !== undefined) {
 			throw new Error(`playbook ${playbook.path}: step '${id}' may declare connection or profile, never both`);
 		}
 	};
@@ -948,7 +948,7 @@ function assertNoGateWrites(frontmatter: Record<string, unknown>, sourcePath: st
 }
 
 function assertNoV5FieldsBefore(frontmatter: Record<string, unknown>, sourcePath: string, version: number): void {
-	const forbidden = ["target", "profile"] as const;
+	const forbidden = ["connection", "profile"] as const;
 	if ("writers" in frontmatter) {
 		throw new Error(
 			`playbook ${sourcePath}: 'writers' requires playbook version ${PLAYBOOK_DYNAMIC_STEP_VERSION}; this playbook declares version ${version}`,
