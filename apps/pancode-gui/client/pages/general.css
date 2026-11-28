@@ -48,6 +48,35 @@
 .general__link:hover {
 	text-decoration: underline;
 }
+.general__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+.general__reports {
+	display: grid;
+	gap: var(--space-2);
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.general__reports > li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-2) 0;
+	border-bottom: 1px solid var(--line);
+	font-size: var(--text-meta);
+}
+.general__report-title {
+	flex: 1 1 12rem;
+	min-width: 0;
+}
+.general__report-title small {
+	color: var(--ink-muted);
+}
 
 .theme-choice {
 	display: grid;
