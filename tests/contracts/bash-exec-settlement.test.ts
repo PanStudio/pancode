@@ -12,6 +12,7 @@ import {
 	createBashOutputProgressController,
 	killLiveCommandGroups,
 	runBashCommand,
+	win32TaskkillSpec,
 } from "../../src/core/bash-exec.js";
 import { bashShellEnvironment, POSIX_BASH, resolveBashShell } from "../../src/core/bash-shell.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
@@ -447,5 +448,43 @@ describe("bash shell resolution", () => {
 
 	it("reports none when only the WSL launcher exists", () => {
 		strictEqual(windows({ PATH: "C:\\Windows\\System32" }, ["C:\\Windows\\System32\\bash.exe"]), null);
+	});
+});
+
+describe("bash timeout diagnostics when shell exits before background pipes close (C251)", {
+	skip: process.platform === "win32",
+}, () => {
+	it("reports the shell exit code and elapsed time when a background child keeps stdout open until timeout", async () => {
+		const timed = await bashTool.run({ command: "echo ready; sleep 30 & exit 7", timeout_ms: 400 }, {});
+		strictEqual(timed.kind, "error");
+		if (timed.kind !== "error") return;
+		strictEqual(timed.details?.outcome, "timeout");
+		const shellExit = timed.details?.shellExitedBeforeTimeout as { exitCode: number; afterMs: number } | undefined;
+		ok(shellExit !== undefined, `expected shellExitedBeforeTimeout detail, got ${JSON.stringify(timed.details)}`);
+		strictEqual(shellExit.exitCode, 7);
+		match(
+			timed.message,
+			/The shell exited with code 7 after \d+(?:\.\d+)?s, but background processes it started kept stdout\/stderr open until the timeout\./u,
+		);
+
+		// A normal timeout where the shell itself is still running must not claim the shell exited early.
+		const stillRunning = await bashTool.run({ command: "sleep 30", timeout_ms: 250 }, {});
+		strictEqual(stillRunning.kind, "error");
+		if (stillRunning.kind !== "error") return;
+		strictEqual(stillRunning.details?.shellExitedBeforeTimeout, undefined);
+		ok(!/shell exited with code/i.test(stillRunning.message), stillRunning.message);
+	});
+});
+
+describe("Windows process-tree taskkill command (C78)", () => {
+	it("targets System32 taskkill.exe with /T for graceful stop and /T /F for forced kill", () => {
+		deepStrictEqual(win32TaskkillSpec(4321, false, { SystemRoot: "D:\\Win" }), {
+			command: "D:\\Win\\System32\\taskkill.exe",
+			args: ["/PID", "4321", "/T"],
+		});
+		deepStrictEqual(win32TaskkillSpec(4321, true, {}), {
+			command: "C:\\Windows\\System32\\taskkill.exe",
+			args: ["/PID", "4321", "/T", "/F"],
+		});
 	});
 });

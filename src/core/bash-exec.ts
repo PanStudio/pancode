@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Socket } from "node:net";
+import { constants as osConstants } from "node:os";
+import { win32 } from "node:path";
 import { performance } from "node:perf_hooks";
 import { StringDecoder } from "node:string_decoder";
 import { holdUnresolvedUserinfo, isSecretArgKey } from "../lib/secrets/redaction.js";
@@ -76,6 +78,8 @@ export interface BashCommandResult extends Partial<BashStreamByteCounts> {
 	 * when the deadline had already passed before spawn, and then the command never started.
 	 */
 	timeoutLimit?: BashTimeoutLimit;
+	/** Set when the shell exited before a timeout/idle deadline fired while descendants kept stdio pipes open. */
+	shellExitedBeforeTimeout?: { exitCode: number; afterMs: number };
 	/** A resource ceiling that ended the command (`safety.resources`), as one line for the tool result. */
 	resourceNote?: string;
 	/** A proxied sandboxed command's network: the origins it tried and what its proxy answered. */
@@ -604,6 +608,19 @@ function commandCpuSample(rootPid: number, groupId: number, known: Map<number, s
 	return { ticks: total, members: seen.size };
 }
 
+/** Build the trusted System32 `taskkill.exe /PID <pid> /T [/F]` command for terminating a Windows process tree. */
+export function win32TaskkillSpec(
+	pid: number,
+	force: boolean,
+	env: NodeJS.ProcessEnv = process.env,
+): { command: string; args: string[] } {
+	const systemRoot = env.SystemRoot || env.SYSTEMROOT || "C:\\Windows";
+	return {
+		command: win32.join(systemRoot, "System32", "taskkill.exe"),
+		args: ["/PID", String(pid), "/T", ...(force ? ["/F"] : [])],
+	};
+}
+
 /**
  * SIGKILL every command group this process started. A dispatched worker calls it when cancelled: each command runs in
  * its own group, so the parent's kill of the worker's group misses it, and the 5 s escalation timer below dies with
@@ -611,6 +628,11 @@ function commandCpuSample(rootPid: number, groupId: number, known: Map<number, s
  */
 export function killLiveCommandGroups(): void {
 	for (const pgid of liveCommandGroups) {
+		if (process.platform === "win32") {
+			const { command, args } = win32TaskkillSpec(pgid, true);
+			spawnSync(command, args, { stdio: "ignore", windowsHide: true });
+			continue;
+		}
 		try {
 			process.kill(-pgid, "SIGKILL");
 		} catch {
@@ -761,11 +783,21 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			return report !== undefined ? { egress: report } : {};
 		};
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);
-		const groupId = process.platform !== "win32" ? child.pid : undefined;
+		const groupId = child.pid;
 		if (groupId !== undefined) liveCommandGroups.add(groupId);
 		const forgetGroup = (): void => {
 			if (groupId !== undefined && !hasOwnedProcesses()) liveCommandGroups.delete(groupId);
 		};
+		const spawnedAt = performance.now();
+		let shellExited: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
+		child.once("exit", (code, signalName) => {
+			shellExited = {
+				exitCode: code,
+				signal: signalName,
+				afterMs: Math.max(0, Math.round(performance.now() - spawnedAt)),
+			};
+		});
+		let exitedBeforeTimeout: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
 
 		// The sandbox removes git config and commondir files its command planted, and the mount points of absent
 		// startup paths, once the sandbox is gone, before the result resolves (#419).
@@ -785,6 +817,14 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
+			if (pid && process.platform === "win32" && Number.isSafeInteger(pid) && pid > 0) {
+				const { command, args } = win32TaskkillSpec(pid, signalName === "SIGKILL");
+				const killer = spawn(command, args, { stdio: "ignore", windowsHide: true });
+				killer.once("error", () => {
+					if (!settled && child.exitCode === null) child.kill(signalName);
+				});
+				return;
+			}
 			if (pid && process.platform !== "win32") {
 				// A sandboxed payload sits in its own session inside the sandbox, out of
 				// the launcher's group. TERM goes to the payload alone so its own
@@ -835,15 +875,15 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			sendSignal("SIGTERM");
 			killGraceTimer = setTimeout(() => {
 				killGraceTimer = null;
-				if (hasOwnedProcesses()) sendSignal("SIGKILL");
+				if (hasOwnedProcesses() || (process.platform === "win32" && !settled)) sendSignal("SIGKILL");
 				if (groupId !== undefined) liveCommandGroups.delete(groupId);
 				const finish = pendingClose;
 				pendingClose = null;
 				finish?.();
-				// A descendant outside the group (setsid; on Windows, every child of the
-				// shell, since only the leader is signalled) can hold the output pipes
-				// past the kill, and without this `close` waits for it however long it
-				// runs, so neither an abort nor a timeout settles (#445).
+				// A descendant outside the group (setsid; or a detached Windows grandchild
+				// that survived taskkill /T) can hold the output pipes past the kill, and
+				// without this `close` waits for it however long it runs, so neither an
+				// abort nor a timeout settles (#445).
 				if (settled) return;
 				drainTimer = setTimeout(() => {
 					child.stdout?.destroy();
@@ -863,6 +903,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		if (limit !== null) {
 			timeoutId = setTimeout(() => {
 				timedOut = true;
+				exitedBeforeTimeout ??= shellExited;
 				killChild();
 			}, limit.ms);
 		}
@@ -891,6 +932,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 					if (sample !== null && sample.members === 0 && hasOwnedProcesses()) return;
 					idledOut = true;
 					timedOut = true;
+					exitedBeforeTimeout ??= shellExited;
 					killChild();
 				},
 				Math.max(50, Math.min(5000, Math.floor(idleMs / 4))),
@@ -964,6 +1006,15 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 							signal: signalName ?? undefined,
 						} as NodeJS.ErrnoException);
 			egress?.close();
+			const shellExitedBeforeTimeout =
+				timedOut && exitedBeforeTimeout !== undefined
+					? {
+							exitCode:
+								exitedBeforeTimeout.exitCode ??
+								(exitedBeforeTimeout.signal ? 128 + (osConstants.signals[exitedBeforeTimeout.signal] ?? 0) : 1),
+							afterMs: exitedBeforeTimeout.afterMs,
+						}
+					: undefined;
 			resolveAfterCancellation({
 				error,
 				...finalOutput,
@@ -973,6 +1024,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				aborted,
 				timedOut,
 				...stopLimitField(),
+				...(shellExitedBeforeTimeout === undefined ? {} : { shellExitedBeforeTimeout }),
 				...egressField(code, "ran", () => `${finalOutput.stderr}\n${finalOutput.stdout}`),
 			});
 		});
