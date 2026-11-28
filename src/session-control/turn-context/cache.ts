@@ -20,7 +20,8 @@ import type {
 import { asRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, modelEndpointKey } from "../../domains/providers/index.js";
 import type { PrewarmStats } from "../../domains/session/context-ledger.js";
-import { engineCodexConfiguration, engineInitialSystemPrompt } from "../../engine/agent.js";
+import { engineInitialSystemPrompt } from "../../engine/agent.js";
+import { pinnedRequestEffort } from "../../engine/apis/cache-family.js";
 import { cacheLifetimeSeconds } from "../../engine/cache-keepalive.js";
 import type {
 	AnthropicResponseObservation,
@@ -30,6 +31,7 @@ import type {
 } from "../../engine/types.js";
 import { backendCacheVerdict, extractUserText, sumRunUsage } from "../chat-loop/messages.js";
 import { coldCacheNoticeText } from "../cold-reasons.js";
+import type { ReasoningDrops } from "../reasoning-drops.js";
 import { extractTurnText } from "../session-replay-messages.js";
 import type { ExpectedColdReason, TurnContext } from "../turn-context.js";
 import { TIER_INDEPENDENT_COLD_REASONS } from "./helpers.js";
@@ -221,6 +223,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			anthropicResponse?: AnthropicResponseObservation,
 			transport?: CodexTransportObservation,
 			responsesDiagnostic?: ResponsesCacheDiagnostic,
+			reasoningDrops?: ReasoningDrops,
 		): Record<string, unknown> {
 			// Per-call prompt-cache record (T3.2) keeps normalized provider usage
 			// beside any timings captured from the server response. The run's first
@@ -247,13 +250,18 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			}
 			const replayTruncationHash = truncated.length > 0 ? sha256Json(truncated) : undefined;
 			const now = Date.now();
-			// #423: on Codex the wire effort is the generation's initial effort for every call; a /thinking change
-			// travels as a configuration_update item and keeps the cache (measured 2026-10-30), so it is no break cause.
-			const wireEffort = shared.state.runtime
-				? engineCodexConfiguration(shared.state.runtime.agent)?.initialEffort
-				: undefined;
 			// #423: the lifetime the keepalive would have refreshed against is the one idle is judged by.
 			const model = shared.state.runtime?.agent.state.model;
+			// #423: where Pi sends a /thinking change as a configuration_update item the body keeps its pinned top-level
+			// effort, so the change keeps the cache and is no break cause.
+			const wireEffort =
+				shared.state.runtime && model
+					? pinnedRequestEffort(
+							model,
+							shared.state.runtime.agent.state.messages,
+							shared.state.runtime.runtimeResolution.effectiveThinkingLevel,
+						)
+					: undefined;
 			const lifetimeSeconds = model ? cacheLifetimeSeconds(model, undefined) : undefined;
 			// A server that omits cache reads from its usage but reports cache_n in its timings is judged by those
 			// timings, as the journal judges it, so doctor and /usage count the same breaks (#434).
@@ -337,6 +345,17 @@ export function createTurnContextCache(shared: TurnContextScope) {
 				const reason = responsesDiagnostic.type === "cache_miss" ? responsesDiagnostic.reason : undefined;
 				if (reason !== undefined && Object.hasOwn(causes, reason)) {
 					observation.cause = causes[reason as keyof typeof causes];
+					observation.causeBasis = "provider";
+				}
+			}
+			// R07: reasoning newly withheld for an edited earlier input names an otherwise unattributed break.
+			if (reasoningDrops?.reasons.includes("prefix_mismatch")) {
+				observation.providerDiagnostic ??= {
+					provider: reasoningDrops.kind.provider.toLowerCase(),
+					type: "input_transformations:prefix_mismatch",
+				};
+				if (observation.cause === "unknown") {
+					observation.cause = "input_changed";
 					observation.causeBasis = "provider";
 				}
 			}

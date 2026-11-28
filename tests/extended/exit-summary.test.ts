@@ -1013,3 +1013,33 @@ test("the exit card counts a never-sent call as the footer does, a queued steer 
 	const wrote = { ...unverified, workers: unverified.workers.map((worker) => ({ ...worker, wrote: true })) };
 	match(renderExitSummary(wrote, "on", 160, false, "standard").join("\n"), /2 unverified/u);
 });
+
+test("exit summary places the resume command on its own line in off and card modes for triple-click copy (C134)", () => {
+	const collector = createExitSummaryCollector({
+		bus: createTelemetryHub(),
+		telemetry: {
+			subscribe: () => () => {},
+			read: { live: () => telemetryViewOf("session-copy", []), subscribe: () => () => {} },
+		} as unknown as TelemetryContract,
+		dispatch: {},
+		session: { current: () => ({ id: "session-copy", hasModelTurn: true }) } as unknown as Pick<
+			SessionContract,
+			"current"
+		>,
+		getTurns: () => 1,
+		getToolCounts: () => new Map(),
+		getModel: () => null,
+	});
+	const snapshot = collector.snapshot();
+	ok(snapshot);
+
+	deepStrictEqual(renderExitSummary(snapshot, "off", 120, false), ["To resume:", "pancode --resume session-copy"]);
+
+	for (const tier of ["compact", "standard", "detailed"] as const) {
+		const rendered: string[] = renderExitSummary(snapshot, "on", 120, true, tier).map((line) =>
+			stripTerminalSequences(line).trim(),
+		);
+		const resumeLine = rendered.find((line) => line.includes("pancode --resume session-copy"));
+		strictEqual(resumeLine, "pancode --resume session-copy", `${tier}: resume command must stand on its own line`);
+	}
+});

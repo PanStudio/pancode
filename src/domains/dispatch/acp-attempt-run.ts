@@ -72,12 +72,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			runRegistryRef.update(envelope.id, { recording: recordingJournal.start(envelope.id, LOCAL_RUN_NODE) });
 		delegation.runIdForPermissionAudit = envelope.id;
 		lineage = rt.control.lineageFor(req, envelope.id);
-		const queuedAs = launch.lease.assignmentId;
-		if (req.lineage === undefined) {
-			if (launch.lease.assignmentId !== lineage.rootRunId)
-				rt.capacity.capacityAdmission.rename(launch.lease.leaseId, lineage.rootRunId);
-			launch.adopt(lineage.rootRunId);
-		}
+		const queuedAs = rt.capacity.adoptLaunchLease(req, launch, lineage);
 		identity = detectRunIdentity();
 		const seat = delegation.ledgerSeat;
 		const joined =

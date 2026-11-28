@@ -624,22 +624,18 @@ function errorMessage(err: unknown): string {
  * 44 junk keys on the default surface, and a small model has no way to know
  * that `"~unsafe": null` means nothing. Validation does not need them
  * (`Value.Check` answers identically with and without), so the copy handed
- * to the agent loop drops every `~`-prefixed key. Symbol keys are copied
- * through untouched because pi-ai picks its coercion path by the TypeBox
- * kind symbol on the root schema. Exported for the gateway's describe, which
- * hands a capability's schema to the model through a result the same way.
+ * to the agent loop drops every `~`-prefixed key. pi-ai validates and coerces
+ * it as plain JSON Schema. Exported for the gateway's describe, which hands a
+ * capability's schema to the model through a result the same way.
  */
 export function wireParameterSchema<T>(schema: T): T {
 	if (Array.isArray(schema)) return schema.map((entry) => wireParameterSchema(entry)) as T;
 	if (typeof schema !== "object" || schema === null) return schema;
-	const source = schema as Record<PropertyKey, unknown>;
-	const out: Record<PropertyKey, unknown> = {};
+	const source = schema as Record<string, unknown>;
+	const out: Record<string, unknown> = {};
 	for (const key of Object.keys(source)) {
 		if (key.startsWith("~")) continue;
 		out[key] = wireParameterSchema(source[key]);
-	}
-	for (const symbol of Object.getOwnPropertySymbols(source)) {
-		out[symbol] = source[symbol];
 	}
 	return out as T;
 }

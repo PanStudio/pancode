@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { makeDirectorySync } from "../../../core/make-directory.js";
@@ -52,8 +52,19 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		return this.path;
 	}
 
-	private ensureParentDir(): void {
+	/**
+	 * The file a locked operation works on. A credentials.yaml that is a symlink
+	 * to a shared file is resolved, so every alias takes the one lock beside the
+	 * real file, and the atomic rename replaces that file rather than the link.
+	 */
+	private target(): string {
 		makeDirectorySync(dirname(this.path), 0o700);
+		try {
+			return realpathSync(this.path);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return this.path;
+			throw error;
+		}
 	}
 
 	// Writers publish complete files with an atomic rename, so a reader sees
@@ -70,12 +81,12 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	}
 
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T {
-		this.ensureParentDir();
-		return withStateFileLockSync(this.path, () => {
+		const target = this.target();
+		return withStateFileLockSync(target, () => {
 			const current = this.read();
 			const { result, next } = fn(current);
 			if (next !== undefined) {
-				atomicWriteSecret(this.path, next, this.aclHost);
+				atomicWriteSecret(target, next, this.aclHost);
 			}
 			return result;
 		});
@@ -86,16 +97,16 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		options?: AuthOperationOptions,
 	): Promise<T> {
 		options?.signal?.throwIfAborted();
-		this.ensureParentDir();
+		const target = this.target();
 		return withStateFileLock(
-			this.path,
+			target,
 			async () => {
 				options?.signal?.throwIfAborted();
-				const current = existsSync(this.path) ? await readFile(this.path, "utf8") : undefined;
+				const current = existsSync(target) ? await readFile(target, "utf8") : undefined;
 				const { result, next } = await fn(current);
 				options?.signal?.throwIfAborted();
 				if (next !== undefined) {
-					atomicWriteSecret(this.path, next, this.aclHost);
+					atomicWriteSecret(target, next, this.aclHost);
 				}
 				return result;
 			},

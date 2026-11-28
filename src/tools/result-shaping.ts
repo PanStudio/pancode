@@ -6,6 +6,7 @@ import { join, relative, resolve } from "node:path";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { ToolNames } from "../core/tool-names.js";
 import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { acceptsImageInput } from "../domains/providers/image-input.js";
@@ -237,22 +238,34 @@ export function toolOffloadDir(sessionId: string | undefined): string {
 /** Files an MCP tool result offered for download (experimental files extension), inside {@link toolOffloadDir}. */
 export const MCP_DOWNLOADS_DIR = "mcp-files";
 
-export function writeToolOffload(
+export type ToolOffloadOutcome = { ok: true; path: string } | { ok: false; error: string };
+
+export function writeToolOffloadWithError(
 	text: string,
 	context: ToolResultShapeContext | undefined,
 	maxBytes: number = RESULT_OFFLOAD_MAX_BYTES,
 	digest: string = sha256Hex(text),
-): string | null {
+): ToolOffloadOutcome {
 	try {
 		const bytes = byteLength(text);
 		const dir = toolOffloadDir(context?.sessionId);
 		const path = join(dir, `${digest}.txt`);
 		makeDirectorySync(dir, 0o700);
 		writeFileSync(path, offloadBody(text, bytes, maxBytes), { encoding: "utf8", mode: 0o600 });
-		return path;
-	} catch {
-		return null;
+		return { ok: true, path };
+	} catch (error) {
+		return { ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
+}
+
+export function writeToolOffload(
+	text: string,
+	context: ToolResultShapeContext | undefined,
+	maxBytes: number = RESULT_OFFLOAD_MAX_BYTES,
+	digest: string = sha256Hex(text),
+): string | null {
+	const outcome = writeToolOffloadWithError(text, context, maxBytes, digest);
+	return outcome.ok ? outcome.path : null;
 }
 
 /**
@@ -284,10 +297,12 @@ export function isSessionOffloadPath(filePath: string, sessionId: string | undef
 	return rel.length > 0 && !relativePathEscapes(rel);
 }
 
-function bracketedHint(spec: ToolSpec, offloadPath: string | null): string {
+function bracketedHint(spec: ToolSpec, offload: ToolOffloadOutcome): string {
 	const hint = followUpHint(spec);
-	if (offloadPath === null) return hint;
-	return `${hint} ${offloadPointer(offloadPath)}; read it with offset and limit to inspect the rest.`;
+	if (offload.ok) {
+		return `${hint} ${offloadPointer(offload.path)}; read it with offset and limit to inspect the rest.`;
+	}
+	return `${hint} Could not save full output: ${offload.error}.`;
 }
 
 /**
@@ -306,12 +321,14 @@ function shapeJsonOverflow(
 	offloadMaxBytes: number,
 ): ToolResult {
 	const observation = detailsRecord(result.details, "observation");
-	const offloadPath = writeToolOffload(text, context, offloadMaxBytes);
+	const offload = writeToolOffloadWithError(text, context, offloadMaxBytes);
 	const next =
 		typeof observation?.next === "string" && observation.next.length > 0 ? observation.next : followUpHint(spec);
 	const stub = JSON.stringify({
 		error: `result exceeded ${maxBytes} bytes`,
-		...(offloadPath !== null ? { offloadPath, offloadPathNote: OFFLOAD_POINTER_NOTE } : {}),
+		...(offload.ok
+			? { offloadPath: offload.path, offloadPathNote: OFFLOAD_POINTER_NOTE }
+			: { offloadError: offload.error }),
 		next,
 	});
 	const resultSize = {
@@ -321,7 +338,7 @@ function shapeJsonOverflow(
 		truncated: true,
 		policy: spec.metadata?.resultSizePolicy?.kind ?? "truncate",
 		followUpHint: followUpHint(spec),
-		...(offloadPath !== null ? { offloadPath } : {}),
+		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
 	if (result.kind === "ok") {
 		return { ...result, output: stub, details: mergeDetails(result.details, resultSize) };
@@ -342,15 +359,14 @@ function shapeTailOverflow(
 		maxLines: DEFAULT_MAX_LINES,
 		maxBytes: Math.max(1, maxBytes - TAIL_NOTICE_RESERVE_BYTES),
 	});
-	const offloadPath = writeToolOffload(text, context, offloadMaxBytes);
+	const offload = writeToolOffloadWithError(text, context, offloadMaxBytes);
 	const startLine = truncation.totalLines - truncation.outputLines + 1;
 	const scope = truncation.lastLinePartial
-		? `last ${formatSize(truncation.outputBytes)} of line ${truncation.totalLines} (line is large)`
+		? `last ${formatSize(truncation.outputBytes)} of line ${startLine} (line is large)`
 		: `lines ${startLine}-${truncation.totalLines} of ${truncation.totalLines}`;
-	const location =
-		offloadPath === null
-			? ""
-			: ` Full output saved to ${offloadPath}; ${OFFLOAD_POINTER_NOTE}; read it with offset/limit.`;
+	const location = offload.ok
+		? ` Full output saved to ${offload.path}; ${OFFLOAD_POINTER_NOTE}; read it with offset/limit.`
+		: ` Could not save full output: ${offload.error}.`;
 	const note = `[Output tail-truncated: showing ${scope} (${formatSize(maxBytes)} display limit).${location}]`;
 	const resultSize = {
 		bytes,
@@ -359,7 +375,7 @@ function shapeTailOverflow(
 		truncated: true,
 		policy: "tail",
 		followUpHint: followUpHint(spec),
-		...(offloadPath === null ? {} : { offloadPath }),
+		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
 	const displayed = `${truncation.content}\n\n${note}`;
 	if (result.kind === "ok") return { ...result, output: displayed, details: mergeDetails(result.details, resultSize) };
@@ -386,7 +402,7 @@ function shapeByteCappedToolResult(
 		return shapeTailOverflow(spec, result, text, bytes, maxBytes, context, offloadMaxBytes);
 	}
 	const truncated = truncateUtf8(text, maxBytes, RESULT_TRUNCATION_MARKER);
-	const offloadPath = writeToolOffload(text, context, offloadMaxBytes);
+	const offload = writeToolOffloadWithError(text, context, offloadMaxBytes);
 	const resultSize = {
 		bytes,
 		shownBytes: byteLength(truncated),
@@ -394,18 +410,18 @@ function shapeByteCappedToolResult(
 		truncated: true,
 		policy: spec.metadata?.resultSizePolicy?.kind ?? "truncate",
 		followUpHint: followUpHint(spec),
-		...(offloadPath !== null ? { offloadPath } : {}),
+		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
 	if (result.kind === "ok") {
 		return {
 			...result,
-			output: `${truncated}\n\n[${bracketedHint(spec, offloadPath)}]`,
+			output: `${truncated}\n\n[${bracketedHint(spec, offload)}]`,
 			details: mergeDetails(result.details, resultSize),
 		};
 	}
 	return {
 		...result,
-		message: `${truncated}\n\n[${bracketedHint(spec, offloadPath)}]`,
+		message: `${truncated}\n\n[${bracketedHint(spec, offload)}]`,
 		details: mergeDetails(result.details, resultSize),
 	};
 }
@@ -516,14 +532,16 @@ function shapeTextToolResultBody(
 	// scratch artifact and must not claim truncation; anything that genuinely
 	// omits content earns one offload and the honest omission facts with it.
 	let projection = projectToolResultContext(projectionInput);
-	if (offloadPath === null && projection.truncated) {
-		offloadPath = writeToolOffload(
+	const existingOffloadError = detailsRecord(displayed.details, "resultSize")?.offloadError;
+	if (offloadPath === null && typeof existingOffloadError !== "string" && projection.truncated) {
+		const offload = writeToolOffloadWithError(
 			capturedText,
 			context,
 			offloadMaxBytesFor(spec),
 			projection.summaryProvenance?.sourceSha256,
 		);
-		if (offloadPath !== null) {
+		if (offload.ok) {
+			offloadPath = offload.path;
 			displayed = withOffloadMetadata(
 				displayed,
 				offloadPath,
@@ -540,6 +558,21 @@ function shapeTextToolResultBody(
 				displayedBytes,
 				offloadPath,
 			});
+		} else {
+			const current = detailsRecord(displayed.details, "resultSize") ?? {};
+			displayed = {
+				...displayed,
+				details: mergeDetails(displayed.details, {
+					bytes: numberField(current, "bytes") ?? capturedBytes,
+					shownBytes: numberField(current, "shownBytes") ?? displayedBytes,
+					maxBytes: numberField(current, "maxBytes") ?? disposition.presentation.maxBytes,
+					truncated: true,
+					policy: typeof current.policy === "string" ? current.policy : "disposition",
+					followUpHint: typeof current.followUpHint === "string" ? current.followUpHint : followUpHint(spec),
+					...current,
+					offloadError: offload.error,
+				}),
+			};
 		}
 	}
 	const metadata: ToolResultDispositionMetadata = {
@@ -676,13 +709,13 @@ export function shapeToolResult(
 			: maxBytes;
 	const images: NonNullable<typeof result.images> = [];
 	let imageBytes = 0;
+	// Keep bounded read images in session history even on non-vision models so
+	// engine/agent.ts omitImageBlocks projects them per request and switching to
+	// a vision model later sees the original image (pi #11750).
+	const retainImages = spec.name === ToolNames.Read || acceptsImageInput({ vision: context?.supportsImages });
 	for (const image of result.images) {
 		const bytes = byteLength(image.data);
-		if (
-			acceptsImageInput({ vision: context?.supportsImages }) &&
-			disposition?.context.mode !== "metadata-only" &&
-			bytes + imageBytes < imageMaxBytes - 512
-		) {
+		if (retainImages && disposition?.context.mode !== "metadata-only" && bytes + imageBytes < imageMaxBytes - 512) {
 			images.push(image);
 			imageBytes += bytes;
 		}

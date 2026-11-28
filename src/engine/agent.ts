@@ -17,7 +17,7 @@ import { compactOpenAI, providerCheckpointCompatibility } from "./apis/openai-co
 import { normalizeContext, resolvedRequestContext } from "./context.js";
 import { omitImageBlocks } from "./image-context.js";
 import { withLiveToolDeclarations } from "./live-declarations.js";
-import type { CodexConfiguration, ProviderCheckpointHandle } from "./types.js";
+import type { ProviderCheckpointHandle } from "./types.js";
 
 /**
  * Thin wrapper over PanCode's engine Agent class.
@@ -35,10 +35,7 @@ import type { CodexConfiguration, ProviderCheckpointHandle } from "./types.js";
 import type { AgentMessage, AgentOptions, BeforeToolCallContext, StreamFn } from "@earendil-works/pi-agent-core";
 import { Agent } from "@earendil-works/pi-agent-core";
 
-export {
-	bindCodexUserTurn as setEngineCodexUserTurn,
-	codexUserTurn as engineCodexUserTurn,
-} from "./apis/codex-configuration.js";
+export { bindCodexUserTurn as setEngineCodexUserTurn } from "./apis/codex-turn-state.js";
 
 import { engineMainStreamSimple, engineStreamSimple } from "./api-registry.js";
 import type { PinnedPromptPrefix } from "./apis/anthropic-system-split.js";
@@ -145,7 +142,6 @@ function refusedStream(
 	return stream;
 }
 
-const codexConfigurations = new WeakMap<Agent, CodexConfiguration>();
 const providerCompactionPolicies = new WeakMap<Agent, () => boolean>();
 const providerReplayFallbacks = new WeakMap<Agent, (reason: string) => Promise<void>>();
 
@@ -203,7 +199,6 @@ export async function compactEngineCodex(
 	if (pending.size > 0) throw new ProviderCompactionError("native-pending-tools");
 	const apiKey = await agent.getApiKey?.(agent.state.model.provider);
 	options.signal?.throwIfAborted();
-	const configuration = codexConfigurations.get(agent);
 	// Native compaction reads the turns' prompt prefix from cache, so it splits the prompt as they do (#423).
 	const pinned = pinnedPrefixes.get(agent);
 	return compactOpenAI({
@@ -217,7 +212,6 @@ export async function compactEngineCodex(
 			...(agent.onProviderStreamEvent ? { onProviderStreamEvent: agent.onProviderStreamEvent } : {}),
 			...(apiKey === undefined ? {} : { apiKey }),
 			...(options.signal === undefined ? {} : { signal: options.signal }),
-			...(configuration ? { codexConfiguration: configuration } : {}),
 			...(pinned ? { pancodePinnedPrefix: pinned } : {}),
 			...(agent.state.thinkingLevel === "off" ? {} : { reasoning: agent.state.thinkingLevel }),
 			...((options.sessionId ?? agent.sessionId) === undefined ? {} : { sessionId: options.sessionId ?? agent.sessionId }),
@@ -227,16 +221,6 @@ export async function compactEngineCodex(
 		},
 		...(options.onUsage ? { onUsage: options.onUsage } : {}),
 	});
-}
-
-/** Session-control owns durable effort history; the engine only serializes it (#423). */
-export function setEngineCodexConfiguration(agent: Agent, configuration: CodexConfiguration | undefined): void {
-	if (configuration) codexConfigurations.set(agent, configuration);
-	else codexConfigurations.delete(agent);
-}
-
-export function engineCodexConfiguration(agent: Agent): CodexConfiguration | undefined {
-	return codexConfigurations.get(agent);
 }
 
 export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgentHandle {
@@ -262,8 +246,6 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			pancodeProviderCompaction: () => providerCompactionPolicies.get(agent)?.() === true,
 			...(authResolvedByHost ? { pancodeAuthResolved: true } : {}),
 		} as typeof streamOptions;
-		const configuration = codexConfigurations.get(agent);
-		if (configuration) streamOptions = { ...streamOptions, codexConfiguration: configuration } as typeof streamOptions;
 		const delegate = (guarded: typeof streamOptions) =>
 			streamFn ? streamFn(model, resolvedRequestContext(context), guarded) : transcriptStreamFn(model, context, guarded);
 		const open = async () =>
@@ -292,16 +274,8 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			let messages = structuredClone(agent.state.messages);
 			if (agent.transformContext) messages = await agent.transformContext(messages, streamOptions?.signal);
 			context = normalizeContext({ messages: await agent.convertToLlm(messages) });
-			const { codexConfiguration: _old, ...portableOptions } = (streamOptions ?? {}) as NonNullable<
-				typeof streamOptions
-			> & { codexConfiguration?: CodexConfiguration };
-			const fresh = codexConfigurations.get(agent);
 			// The attempt's receipt names the fallback; its cursor must cover the record the resolver just wrote (F14).
-			streamOptions = {
-				...portableOptions,
-				...(fresh ? { codexConfiguration: fresh } : {}),
-				[PROVIDER_FALLBACK]: reason,
-			} as typeof streamOptions;
+			streamOptions = { ...streamOptions, [PROVIDER_FALLBACK]: reason } as typeof streamOptions;
 		};
 		const preflight =
 			providerCompactionPolicies.get(agent)?.() === true
@@ -538,13 +512,11 @@ export async function engineLiveTurnRequest(
 	if (agent.transformContext) current = await agent.transformContext(current, signal);
 	const context = normalizeContext({ messages: await agent.convertToLlm(current) });
 	const pinned = pinnedPrefixes.get(agent);
-	const codex = codexConfigurations.get(agent);
 	return {
 		context,
 		options: {
 			...(agent.sessionId !== undefined ? { sessionId: agent.sessionId } : {}),
 			...(pinned ? { pancodePinnedPrefix: pinned } : {}),
-			...(codex ? { codexConfiguration: codex } : {}),
 			...(agent.thinkingBudgets !== undefined ? { thinkingBudgets: agent.thinkingBudgets } : {}),
 			...(agent.transport !== undefined ? { transport: agent.transport } : {}),
 		},

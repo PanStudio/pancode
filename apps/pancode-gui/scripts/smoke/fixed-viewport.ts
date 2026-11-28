@@ -223,7 +223,7 @@ export async function fixedViewportSteps(run: SmokeRun) {
 			await composerField.waitFor();
 			// Help: the Documentation view names itself once, in its tab.
 			await page.keyboard.press("Control+/");
-			const help = page.getByRole("dialog", { name: "Shortcuts & help", exact: true });
+			const help = page.getByRole("dialog", { name: "Help and shortcuts", exact: true });
 			await help.getByRole("tab", { name: "Documentation", exact: true }).click();
 			await help.getByRole("link", { name: "Open public documentation ↗", exact: true }).waitFor();
 			assert.equal(
@@ -321,7 +321,7 @@ export async function fixedViewportSteps(run: SmokeRun) {
 				await composerField.focus();
 				for (const [chord, name, chunk, combobox] of [
 					["Control+K", "Run a command", "palette", "combobox"],
-					["Control+/", "Search shortcuts and help", "help", "searchbox"],
+					["Control+/", "Search help and shortcuts", "help", "searchbox"],
 				] as const) {
 					await page.keyboard.press(chord);
 					await page.keyboard.type("zz");
@@ -354,7 +354,7 @@ export async function fixedViewportSteps(run: SmokeRun) {
 			}
 			// Help's topics are tabs: one tab stop, and the arrow keys move and select.
 			await page.keyboard.press("Control+/");
-			const help = page.getByRole("dialog", { name: "Shortcuts & help", exact: true });
+			const help = page.getByRole("dialog", { name: "Help and shortcuts", exact: true });
 			const guide = help.getByRole("tab", { name: "Using PanCode", exact: true });
 			await guide.focus();
 			await page.keyboard.press("ArrowRight");
@@ -392,7 +392,7 @@ export async function fixedViewportSteps(run: SmokeRun) {
 			await page.goto(run.noticeSessionUrl);
 			const rename = page.locator(".wb-bar__rename");
 			await rename.click();
-			await page.getByRole("textbox", { name: "Task name", exact: true }).waitFor();
+			await page.getByRole("textbox", { name: "Session name", exact: true }).waitFor();
 			await page.keyboard.press("Enter");
 			await eventually(
 				() => rename.evaluate((node) => node === document.activeElement).catch(() => false),

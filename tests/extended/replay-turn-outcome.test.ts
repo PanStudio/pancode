@@ -18,6 +18,7 @@ import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "../../src/interactive/chat-renderer.js";
 import { appendOperatorCommand, TURN_TIMING_ENTRY } from "../../src/interactive/command-output.js";
+import { ansiLinesToHtml } from "../../src/interactive/export-html/ansi-to-html.js";
 import { renderSessionHtml } from "../../src/interactive/export-html/index.js";
 import {
 	createInteractiveSlashRuntime,
@@ -303,7 +304,8 @@ test("an unknown dynamic tool reads by its persisted action class, live and on r
 	persistence.appendToolResultTurn(end);
 	assert.equal(persisted[0]?.payload.actionClass, "execute");
 
-	const rowOf = (lines: string[]) => lines.map(stripTerminalSequences).find((line) => line.includes("deploy_preview"));
+	const rowOf = (lines: readonly string[]) =>
+		lines.map(stripTerminalSequences).find((line) => line.includes("deploy_preview"));
 	const live = createChatPanel();
 	live.applyEvent({
 		type: "tool_execution_start",
@@ -375,7 +377,7 @@ test("a refused skill load reads the same live and on replay, from its persisted
 	const live = createChatPanel({ now: () => Date.parse("2026-09-17T00:00:00Z") });
 	live.applyEvent({ type: "tool_execution_start", toolCallId: "load-1", toolName: "context", args } as ChatLoopEvent);
 	live.applyEvent(end as ChatLoopEvent);
-	const plain = (lines: string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
+	const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
 	assert.deepEqual(plain(live.render(120)), ["§ skill tech-spec not loaded · manual-only: /skill tech-spec ✗ failed"]);
 
 	// The replay clock advances on every read, as a slow runner's does. A
@@ -437,7 +439,7 @@ test("a finish the completion protocol refused leaves no transcript row, live or
 	assert.equal(persisted[0]?.payload.protocolRetry, true);
 	assert.deepEqual(persisted[0]?.payload.result, result);
 
-	const plain = (lines: string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
+	const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
 	const live = createChatPanel();
 	live.applyEvent({ type: "tool_execution_start", toolCallId: "finish-1", toolName: "finish", args } as ChatLoopEvent);
 	live.applyEvent(end as ChatLoopEvent);
@@ -1391,4 +1393,22 @@ test("a replayed receipt says the turn ended with workers still running when the
 	assert.match(second ?? "", /^✓ Done · /u);
 	// One that settled before the turn ended leaves it Done.
 	assert.match(receipts(1_000)[0] ?? "", /^✓ Done · /u);
+});
+
+test("ansiLinesToHtml converts http/https OSC 8 hyperlinks to escaped anchors and drops unsafe schemes (C146)", () => {
+	const html = ansiLinesToHtml([
+		'see \x1b]8;;https://example.com/a?x=1&y="2"\x1b\\\x1b[4mREADME\x1b[24m\x1b]8;;\x1b\\.',
+		"bel \x1b]8;id=1;http://example.org/docs\x07docs\x1b]8;;\x07",
+		"open \x1b]8;;https://example.com/unclosed\x07\x1b[1mbold",
+		"unsafe \x1b]8;;javascript:alert(1)\x07js\x1b]8;;\x07 \x1b]8;;\tjava\nscript:x\x07ctl\x1b]8;;\x07 \x1b]8;;mailto:a@b.c\x07mail\x1b]8;;\x07 \x1b]8;;file:///etc/passwd\x07file\x1b]8;;\x07",
+	]);
+	assert.equal(
+		html,
+		[
+			'<div class="ansi-line">see <a href="https://example.com/a?x=1&amp;y=&quot;2&quot;"><span style="text-decoration:underline">README</span></a>.</div>',
+			'<div class="ansi-line">bel <a href="http://example.org/docs">docs</a></div>',
+			'<div class="ansi-line">open <a href="https://example.com/unclosed"><span style="font-weight:bold">bold</span></a></div>',
+			'<div class="ansi-line">unsafe js ctl mail file</div>',
+		].join("\n"),
+	);
 });

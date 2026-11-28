@@ -112,7 +112,8 @@ Project and hub:
 Interactive options:
   --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --demo|--no-demo  --with-panes
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
-  --connection <id>  --model <ref>  --api-key <key>  --skill <path>  --no-skills  --no-context-files, -nc
+  --connection <id>  --model <ref>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
+  --no-context-files, -nc
 
 Run 'pancode <command> --help' for one command, 'pancode --help --all' for every command path.
 `;
@@ -220,6 +221,7 @@ interface CliBootOptions {
 	apiKey?: string;
 	noContextFiles?: boolean;
 	noSkills?: boolean;
+	noMcp?: boolean;
 	skillPaths?: string[];
 	panes?: "with";
 }
@@ -284,6 +286,7 @@ async function main(argv: string[]): Promise<number> {
 		apiKey,
 		noContextFiles,
 		noSkills,
+		noMcp,
 		skillPaths,
 		panes,
 		demo,
@@ -319,12 +322,20 @@ async function main(argv: string[]): Promise<number> {
 		const { runVersionCommand } = await import("./version.js");
 		return runVersionCommand();
 	}
+	try {
+		process.cwd();
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		printError("the current working directory no longer exists; change to an existing directory and try again");
+		return 1;
+	}
 
 	const subArgs = subcommandIndex === -1 ? [] : rest.slice(subcommandIndex + 1);
 	const bootOptions = {
 		...(apiKey === undefined ? {} : { apiKey }),
 		...(noContextFiles ? { noContextFiles: true } : {}),
 		...(noSkills ? { noSkills: true } : {}),
+		...(noMcp ? { noMcp: true } : {}),
 		...(skillPaths.length > 0 ? { skillPaths } : {}),
 		...(panes === undefined ? {} : { panes }),
 	};

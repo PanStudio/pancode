@@ -406,8 +406,17 @@ export function createRunTable(rt: DispatchRuntime) {
 		};
 	}
 
+	/** Register an opened run as active, stop it if its lease was lost during launch, arm its deadline, and wait for its running row to land (#428). */
+	async function activateRun(activeRun: ActiveRun, leaseId: string, runningRowPersisted: Promise<void>): Promise<void> {
+		active.set(activeRun.runId, activeRun);
+		rt.capacity.stopIfCapacityLost(activeRun.runId, leaseId);
+		rt.heartbeat.watchAssignmentDeadline(activeRun);
+		await runningRowPersisted;
+	}
+
 	return {
 		accumulateFinalizedTotals,
+		activateRun,
 		active,
 		attachJournalBridge,
 		detachJournalBridge,

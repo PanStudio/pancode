@@ -69,11 +69,7 @@ function editRequiresApproval(edit: LiveGraphEditRequest): boolean {
 	return (edit.add?.length ?? 0) > 0 || (edit.revise?.length ?? 0) > 0 || (edit.rewire?.length ?? 0) > 0;
 }
 
-function approvalSufficient(
-	edit: LiveGraphEditRequest,
-	_readOnlyPlan: boolean,
-	liveSteps: ReadonlyMap<string, ExecutionPlanStep>,
-): boolean {
+function approvalSufficient(edit: LiveGraphEditRequest, liveSteps: ReadonlyMap<string, ExecutionPlanStep>): boolean {
 	if (!editRequiresApproval(edit)) return true;
 	const approval = edit.approval;
 	if (approval === undefined) return false;
@@ -132,7 +128,7 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 		if (rawAdd.length === 0 && rawRevise.length === 0 && rawRewire.length === 0 && rawCancel.length === 0) {
 			return { ok: false, reason: "graph edit must include at least one add, revise, rewire, or cancel operation" };
 		}
-		if (!approvalSufficient(edit, ctx.readOnlyPlan, liveSteps)) {
+		if (!approvalSufficient(edit, liveSteps)) {
 			return {
 				ok: false,
 				reason: "graph edit changes approved work and requires operator plan approval or yolo autonomy",

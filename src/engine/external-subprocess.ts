@@ -11,6 +11,7 @@ import {
 	SAFE_EXEC_PIPE_DRAIN_BOUND_MS,
 } from "../core/safe-exec.js";
 import { clampTimerDelayMs } from "../core/timers.js";
+import { win32TaskkillSpec } from "../core/win32-taskkill.js";
 
 type BoundedLine = { kind: "line"; line: string } | { kind: "oversized" };
 
@@ -161,8 +162,8 @@ export function createProcessTreeTerminator(
 			}
 		}
 		if (platform === "win32" && child.pid !== undefined && Number.isSafeInteger(child.pid) && child.pid > 0) {
-			const args = ["/PID", String(child.pid), "/T", ...(name === "SIGKILL" ? ["/F"] : [])];
-			const killer = spawnKiller("taskkill.exe", args, { stdio: "ignore", windowsHide: true });
+			const { command, args, options } = win32TaskkillSpec(child.pid, name === "SIGKILL");
+			const killer = spawnKiller(command, args, options);
 			killer.once("error", () => {
 				if (!finished && child.exitCode === null) child.kill(name);
 			});

@@ -30,15 +30,7 @@ export function recordedMemorySection(entries: ReadonlyArray<SessionEntry>): str
  * prepare and commit the controller exposes.
  */
 export function createTurnContextMemory(shared: TurnContextScope) {
-	const {
-		activeEntries,
-		deps,
-		memoryOrigin,
-		refreshLiveBudget,
-		sessionWorkingContextPaths,
-		state,
-		syncCodexConfiguration,
-	} = shared;
+	const { activeEntries, deps, memoryOrigin, refreshLiveBudget, sessionWorkingContextPaths, state } = shared;
 
 	let memoryTurnSequence = 0;
 
@@ -224,7 +216,8 @@ export function createTurnContextMemory(shared: TurnContextScope) {
 			};
 		},
 		commitMemoryTurn(runtime): void {
-			syncCodexConfiguration(runtime);
+			// The first session is created at append; the provider replay hooks must name it.
+			shared.bindProviderCompaction(runtime);
 			shared.pendingUserImages = [];
 			// appendSubmittedUserTurn creates the first session synchronously.
 			// Only that null -> bound transition with unchanged origin can alias

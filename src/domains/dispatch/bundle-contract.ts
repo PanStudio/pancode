@@ -4,8 +4,6 @@
 import { isAbsolute } from "node:path";
 import { DEFAULT_CANCEL_GRACE_MS } from "../../acp/adapter.js";
 import { DEFAULT_TERMINATION_GRACE_MS, DEFAULT_TERMINATION_WAIT_MS } from "../../acp/transport.js";
-import { asAssignmentId } from "./assignment.js";
-import { suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { DISPATCH_DRAIN_GRACE_MS } from "./bundle-support.js";
 import type { DispatchContract } from "./contract.js";
@@ -222,37 +220,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			}
 			const assignment = assignments.get(rootRunId);
 			if (assignment?.status === "running") assignments.cancel(assignment.id);
-			rt.retry.writeRootPark.revoke(
-				(parked) => (rt.control.controlRootsByAttempt.get(parked.runId) ?? parked.lineage.rootRunId) === rootRunId,
-				"the run was cancelled",
-			);
-			for (const [finishedRunId, retry] of rt.retry.retryQueue) {
-				if ((rt.control.controlRootsByAttempt.get(finishedRunId) ?? retry.rootRunId) !== rootRunId) continue;
-				clearTimeout(retry.timer);
-				retry.settleCanceled();
-				rt.retry.retryQueue.delete(finishedRunId);
-				suppressRetrySeat(retry.ledgerSeat, "canceled", `scheduled retry ${retry.attempt} cancelled by the operator`);
-				if (retry.rootRunId === rootRunId) {
-					rt.runs.settleAssignmentDurably(asAssignmentId(rootRunId), retry.terminalCandidate, "canceled");
-				}
-				context.bus.emit(
-					"run.aborted",
-					{
-						source: "dispatch_abort",
-						runId: finishedRunId,
-						startedAt: null,
-						elapsedMs: null,
-						reason: `scheduled retry ${retry.attempt} cancelled by the operator`,
-					},
-					rt.runs.runContext(finishedRunId),
-				);
-				context.bus.emit("run.progressed", {
-					runId: finishedRunId,
-					agentId: retry.agentId,
-					task: retry.task,
-					event: { type: "retry_canceled", attempt: retry.attempt },
-				});
-			}
+			rt.retry.cancelQueuedRetriesForRoot(rootRunId);
 			if (!run) return;
 			rt.runs.emitRunAborted(run, "dispatch_abort");
 			run.aborted = true;

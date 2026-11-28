@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { toContextOverflowError } from "../../domains/providers/errors.js";
 import { classifyRecoveryFailure, isRetryableRecoveryFailure } from "../../domains/session/retry.js";
+import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
 import { isLockedSynthesisFallbackOnly, lockedSynthesisRepromptMessages } from "../../engine/loop-guard-synthesis.js";
 import type { AgentMessage, ImageContent } from "../../engine/types.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
@@ -136,9 +137,8 @@ export async function runSubmittedTurn(
 				"warning",
 				REPETITION_REPROMPT_NOTICE_KEY,
 			);
-			if (recoveryLevel !== priorLevel && !context.thinkingUsesConfigurationUpdate())
-				context.noteColdReason("thinking_change");
 			const model = agentRuntime.agent.state.model;
+			if (recoveryLevel !== priorLevel && !effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
 			agentRuntime.agent.state.thinkingLevel = recoveryLevel;
 			try {
 				await agentRuntime.agent.prompt(
@@ -177,9 +177,8 @@ export async function runSubmittedTurn(
 					"warning",
 					THINKING_LENGTH_RECOVERY_NOTICE_KEY,
 				);
-				if (recoveryLevel !== priorLevel && !context.thinkingUsesConfigurationUpdate())
-					context.noteColdReason("thinking_change");
 				const model = agentRuntime.agent.state.model;
+				if (recoveryLevel !== priorLevel && !effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
 				agentRuntime.agent.state.thinkingLevel = recoveryLevel;
 				try {
 					await agentRuntime.agent.prompt(

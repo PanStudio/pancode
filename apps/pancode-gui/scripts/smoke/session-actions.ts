@@ -201,7 +201,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 		await page.getByText("Permission rejected.", { exact: true }).waitFor();
 		const refused = page.locator(".diff.is-rejected").last();
 		await refused.waitFor();
-		assert.match(await refused.innerText(), /not applied · rejected/i);
+		assert.match(await refused.innerText(), /not applied · denied/i);
 		assert.match(await refused.innerText(), /Nothing was written/);
 		assert.match(await refused.innerText(), /approved/, "The refused content stays readable.");
 		await check("permission-rejected");
@@ -367,7 +367,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 		// A scripted move up of less than a viewport while the turn runs (find-in-page, assistive
 		// technology) leaves the live edge like a reader's scroll; only a browser clamp is pinned back.
 		// The move waits out the send's hold, while the dock's reflow still counts as a clamp; the held
-		// stream runs until Stop turn, so the move always lands mid-turn.
+		// stream runs until Cancel turn, so the move always lands mid-turn.
 		const transcript = page.locator(".chat-transcript");
 		await page.waitForFunction(() => {
 			const element = document.querySelector<HTMLElement>(".chat-transcript");
@@ -392,6 +392,57 @@ export async function sessionActionSteps(run: SmokeRun) {
 		await page.getByRole("button", { name: "Cancel turn", exact: true }).click();
 		await settled();
 		await check("cancelled");
+	});
+	await step("wide table off screen", async () => {
+		// A settled turn off screen skips layout, so its table hears no resize of its own. The window
+		// narrows while the workload table is skipped; once the table overflows it still takes a Tab stop.
+		const table = page.locator(".md-table").filter({ hasText: "Residual" }).last();
+		const frames = () =>
+			page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		// The 200% zoom run sizes the real window, not an emulated viewport, so it narrows the window.
+		const fixed = page.viewportSize();
+		const cdp = await context.newCDPSession(page);
+		const { windowId, bounds } = await cdp.send("Browser.getWindowForTarget");
+		const resize = async (width: number) => {
+			if (fixed) await page.setViewportSize({ width, height: fixed.height });
+			else {
+				await cdp.send("Browser.setWindowBounds", { windowId, bounds: { width } });
+				await page.waitForFunction((target) => Math.abs(window.outerWidth - target) <= 2, width);
+			}
+			await frames();
+		};
+		await resize(2400);
+		await table.scrollIntoViewIfNeeded();
+		await page.waitForFunction(
+			(element) => element.scrollWidth <= element.clientWidth + 1 && !element.hasAttribute("tabindex"),
+			await table.elementHandle(),
+		);
+		const transcript = page.locator(".chat-transcript");
+		await transcript.evaluate((element) => {
+			element.scrollTop = 0;
+		});
+		await frames();
+		const read = () =>
+			table.evaluate((element) => ({
+				skipped: !element.checkVisibility({ contentVisibilityAuto: true }),
+				overflows: element.scrollWidth > element.clientWidth + 1,
+			}));
+		assert.ok((await read()).skipped, "the workload table stayed rendered at the top of the transcript");
+		let overflowed = false;
+		for (const width of [1600, 1200, 1050, 800, 640, 480, 400, 320]) {
+			await resize(width);
+			const state = await read();
+			assert.ok(state.skipped, `the workload table came on screen at ${width}px`);
+			if (!state.overflows) continue;
+			overflowed = true;
+			await eventually(() => table.getAttribute("tabindex"), "0", `the table overflowed at ${width}px with no Tab stop`);
+			break;
+		}
+		assert.ok(overflowed, "the workload table never overflowed");
+		await resize(fixed?.width ?? bounds.width ?? 1600);
+		await cdp.detach();
+		await page.locator(".jump-to-latest").click();
+		await page.locator(".jump-to-latest").waitFor({ state: "detached" });
 	});
 	await step("playbook run", async () => {
 		// A playbook: preview compiles and starts nothing; the run starts the plan shown.
@@ -457,7 +508,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 		await aside.getByText("The readings are in README.md.", { exact: true }).waitFor();
 		await check("aside-question");
 		await closeDialog(questionDialog);
-		const draftsDialog = await slashAction("draft", "Drafts", "Compare approaches");
+		const draftsDialog = await slashAction("draft", "Drafts", "Drafts");
 		const drafts = draftsDialog.locator(".aside-panel");
 		await drafts.getByLabel("Request to draft", { exact: true }).fill("How should the report show readings?");
 		await drafts.getByLabel("Drafts", { exact: true }).selectOption("2");
@@ -509,7 +560,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 			await page.screenshot({ path: join(output, `context-window-${width}.png`) });
 		}
 		// The session timeline: the journal seeded above, newest first, every figure in the server's words (#434 §11.3).
-		await pane.getByLabel("Inspect task", { exact: true }).selectOption("timeline");
+		await pane.getByLabel("Inspect session", { exact: true }).selectOption("timeline");
 		const timelinePanel = pane.locator(".timeline-panel");
 		const timelineCall = timelinePanel.locator(".timeline-panel__rows > li", { hasText: / call · / }).first();
 		await timelineCall.waitFor();
@@ -580,7 +631,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 	await step("handoff", async () => {
 		// Handoff: a draft is reviewed and edited before anything is written; starting the new
 		// conversation moves there.
-		const handoffDialog = await slashAction("handoff", "Hand off to a new conversation", "Continue in a new session");
+		const handoffDialog = await slashAction("handoff", "Hand off to a new session", "Hand off to a new session");
 		const handoff = handoffDialog.locator(".handoff-panel");
 		await handoff
 			.getByLabel("What should the next conversation accomplish?", { exact: true })
@@ -631,13 +682,13 @@ export async function sessionActionSteps(run: SmokeRun) {
 		assert.ok(await viewerField.isEnabled(), "taking control left the message box disabled");
 		// The first window is told, and its own message box now waits for it to take control back.
 		const pageNote = page.locator(".composer__delivery-note");
-		await page.locator(".notice-region .notice", { hasText: "took control of a task" }).waitFor();
+		await page.locator(".notice-region .notice", { hasText: "took control of a session" }).waitFor();
 		await viewing(pageNote).waitFor();
 		assert.ok(await page.getByLabel("Message PanCode", { exact: true }).isDisabled());
 		await pageNote.getByRole("button", { name: "Take control", exact: true }).click();
 		await viewing(pageNote).waitFor({ state: "detached" });
 		await viewing(viewerNote).waitFor();
-		await page.getByRole("button", { name: /^Dismiss .+ took control of a task$/ }).click();
+		await page.getByRole("button", { name: /^Dismiss .+ took control of a session$/ }).click();
 		await viewer.close();
 		run.failedPage = page;
 	});

@@ -13,6 +13,7 @@ import {
 	releaseHostLedger,
 } from "../agentives/index.js";
 import { readSettledRun } from "../telemetry/index.js";
+import { SETTLEMENT_DIGEST } from "./attempt-ledger.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
 	fleetRootState,
@@ -24,8 +25,6 @@ import {
 } from "./fleet-root-record.js";
 import { isOpenRunRow } from "./orphan-recovery.js";
 import type { RunRegistry } from "./state.js";
-
-const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
 
 /**
  * End the agent-ledger attempts of the runs startup recovery settled, each with its run's settled outcome and the
@@ -118,10 +117,9 @@ export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string
 		} else if (existsSync(ledgerDir(ledgerId))) {
 			try {
 				const ledger = await hostLedger(ledgerId);
-				const views = ledger.source.entries.flatMap((entry) => {
-					const view = entry.body.kind === "collective.open" ? ledger.collective(entry.collective) : undefined;
-					return view?.policy.root === record.rootId && view.close === undefined ? [view] : [];
-				});
+				const views = ledger
+					.collectiveViews()
+					.filter((view) => view.policy.root === record.rootId && view.close === undefined);
 				let closed = false;
 				if (ledger.state !== "open" && views.length > 0) {
 					deferred = true;

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { compareTriples, versionTriple } from "../../core/changelog.js";
 import type { RenderedReport } from "./body.js";
 import { type ReportCommandRunner, runReportCommand } from "./command.js";
 import type { ReportDraft } from "./draft.js";
 import { stripHiddenText, titleCore } from "./draft.js";
-import { citesIssue, compareTriples, readPackagedChangelog, versionTriple } from "./follow-up.js";
+import { citesIssue, readPackagedChangelog } from "./follow-up.js";
 import { ghEnvironment, REPORT_GH_TIMEOUT_MS, type ReportTransport } from "./transport.js";
 import { REPORT_REPOSITORY } from "./vocabulary.js";
 

@@ -222,8 +222,14 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 		this.keptRoot = undefined;
 	}
 
-	/** A lone root needs no stacking, and `resolveFakeCursors` below already copies what the renderer will rewrite. */
-	override render(width: number): string[] {
+	/**
+	 * A lone root needs no stacking, and `resolveFakeCursors` below already copies what the renderer will rewrite.
+	 * Skipping `Container.render` (`renderChildLines`) is also a correctness coupling with `RegularRoot`
+	 * (`src/interactive/layout.ts`), which reuses and mutates its `out` array across frames (#428): calling
+	 * `renderChildLines` would hit `sameLines(a === b)` and skip updates. Production mounts one root host for the
+	 * screen's life (the shell's `mount()` and `DirectRootHost`); never add a second child.
+	 */
+	override render(width: number): readonly string[] {
 		const only = this.children.length === 1 ? this.children[0] : undefined;
 		return only === undefined ? super.render(width) : only.render(width);
 	}

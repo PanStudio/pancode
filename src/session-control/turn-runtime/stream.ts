@@ -26,7 +26,6 @@ import {
 	streamToolRound,
 	type ToolRound,
 } from "../../engine/provider-payload.js";
-import type { CodexConfiguration } from "../../engine/types.js";
 import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
 import { prefixBlocksOf } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
@@ -143,32 +142,39 @@ export function createTranscriptStream(
 				context.noteCacheRequestToolChoice?.(JSON.stringify(request.options?.toolChoice ?? "auto"), retry);
 				context.noteCacheRequestSystemPrompt?.(retry);
 				delete scope.localRuntime.lastProviderStatus;
+				// False for a request the first-token watchdog retired: it answers no one, and its late status and first
+				// byte would otherwise land on the retry's classification and facts (MD11).
+				const observeResponse = (status: number): boolean => {
+					if (serial <= scope.retiredThrough) return false;
+					// Pi can discard HTTP 401 when rendering the body's friendly message (#427).
+					scope.localRuntime.lastProviderStatus = status;
+					// Pi retries a retryable status inside one attempt; the first byte is the response that
+					// opens the stream. Transports that never report a response leave it unobserved (#434).
+					if (status >= 200 && status < 300) {
+						attempt?.mark("firstByte");
+						if (state.modelRequest === facts) facts.firstByteAt ??= Date.now();
+						scope.rt.coldAtProbe = null;
+					}
+					return true;
+				};
 				const requestOptions = {
 					...request.options,
-					fetch: tracking.fetch,
+					// Pi's Google adapters send through this fetch but never call onResponse (R12).
+					fetch: async (...args: Parameters<typeof tracking.fetch>) => {
+						const response = await tracking.fetch(...args);
+						observeResponse(response.status);
+						return response;
+					},
 					...(pinnedPrefix ? { pancodePinnedPrefix: pinnedPrefix } : {}),
 					// A load is this request's own wait, so its report lands on these facts and no other's.
 					[MODEL_ADMISSION]: (event: ModelAdmissionEvent) => applyModelAdmission(facts, event, Date.now()),
 					onResponse: async (...args: Parameters<NonNullable<NonNullable<typeof request.options>["onResponse"]>>) => {
-						// A request the first-token watchdog retired answers no one: its late status and first byte would
-						// otherwise land on the retry's classification and facts (MD11).
-						if (serial <= scope.retiredThrough) return;
-						// Pi can discard HTTP 401 when rendering the body's friendly message (#427).
-						scope.localRuntime.lastProviderStatus = args[0].status;
-						// Pi retries a retryable status inside one attempt; the first byte is the response that
-						// opens the stream. Transports that never report a response leave it unobserved (#434).
-						if (args[0].status >= 200 && args[0].status < 300) {
-							attempt?.mark("firstByte");
-							if (state.modelRequest === facts) facts.firstByteAt ??= Date.now();
-							scope.rt.coldAtProbe = null;
-						}
-						await request.options?.onResponse?.(...args);
+						if (observeResponse(args[0].status)) await request.options?.onResponse?.(...args);
 					},
 				};
 				const sent = finalizeAttempt(request, state.synthesisToolLock, middlewareChoice);
 				if (attempt) {
 					const fallback = providerFallbackOf(request.options);
-					const codex = (request.options as { codexConfiguration?: CodexConfiguration } | undefined)?.codexConfiguration;
 					scope.attemptRequest = {
 						// A portable fallback wrote its record after admission; the request renders through it.
 						cursor: fallback !== undefined ? (deps.requestCursor?.() ?? scope.admittedCursor) : scope.admittedCursor,
@@ -176,7 +182,6 @@ export function createTranscriptStream(
 							toolChoice: JSON.stringify(request.options?.toolChoice ?? "auto"),
 							tail: sent === request.context ? "none" : "synthesis_directive",
 							...(fallback !== undefined ? { fallback } : {}),
-							...(codex ? { codex: { initialEffort: codex.initialEffort, updates: [...codex.updates] } } : {}),
 						},
 						model: currentModel,
 						context: sent,

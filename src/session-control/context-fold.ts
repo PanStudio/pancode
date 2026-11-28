@@ -63,7 +63,6 @@ interface ContextFoldPort {
 		"session" | "readSessionEntries" | "planEviction" | "bus" | "emitNotice" | "middleware" | "hostInserts"
 	>;
 	state: TurnContextState;
-	syncCodexConfiguration(runtime: AgentRuntime): void;
 	liveContextEstimate(agentRuntime: AgentRuntime, pendingUserText?: string): LiveContextEstimate;
 	/** The overflow path's one count (A4): the live estimate or Pi's chars/3.5 count, whichever is larger. */
 	overflowFitTokens(agentRuntime: AgentRuntime, pendingUserText?: string): number;
@@ -319,7 +318,6 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		replaceEngineMessages(agentRuntime.agent, messages);
 		state.continuityAtMs = continuityRenderTime(messages) ?? null;
 		state.replayedContextMessages = [];
-		port.syncCodexConfiguration(agentRuntime);
 		return refreshedEntries;
 	};
 

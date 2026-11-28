@@ -10,6 +10,7 @@ import { effectiveCallIdentity } from "../engine/loop-guard-repeat.js";
 import type { ContinuityReductionHooks } from "./continuity-controller.js";
 import type { MessageListDigests } from "./message-list-digest.js";
 import { createMessageListFold } from "./message-list-digest.js";
+import type { ReasoningDrops } from "./reasoning-drops.js";
 /**
  * Turn context ownership: the session-prompt compile cache, context-snapshot
  * accounting, prompt-cache honesty, and compaction. `runAutoCompact` is the
@@ -220,8 +221,6 @@ export interface TurnContext {
 	): void;
 	/** Bind first-session creation after append without rereading the prepared snapshot. */
 	commitMemoryTurn(runtime: AgentRuntime): void;
-	/** The per-route request configuration a submit binds when it commits, for a run that changes route after that. */
-	syncRouteConfiguration(agentRuntime: AgentRuntime): void;
 	ensureSessionPrompt(
 		agentRuntime: AgentRuntime,
 		beforeSend?: boolean,
@@ -230,7 +229,6 @@ export interface TurnContext {
 	): Promise<CompiledSessionPrompt | null>;
 	/** Whether the runtime of a session the automatic pass could shrink still carries a prompt other than this session's compile, such as the seeded fallback. */
 	sessionPromptPending?(agentRuntime: AgentRuntime): boolean;
-	thinkingUsesConfigurationUpdate(): boolean;
 	commitSessionPosture(agentRuntime: AgentRuntime, userTurnId: string): void;
 	/**
 	 * Host-framed text the last `ensureSessionPrompt` left for the turn's
@@ -392,6 +390,7 @@ export interface TurnContext {
 		anthropicResponse?: AnthropicResponseObservation,
 		transport?: CodexTransportObservation,
 		responsesDiagnostic?: ResponsesCacheDiagnostic,
+		reasoningDrops?: ReasoningDrops,
 	): Record<string, unknown>;
 	/** Record the settled run's cache summary for /context. */
 	noteRunCacheSummary(messages: ReadonlyArray<AgentMessage>, runFirstCallVerdict: BackendCacheVerdict | null): void;
@@ -542,9 +541,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		get bindProviderCompaction() {
 			return providerReplay.bindProviderCompaction;
 		},
-		get syncCodexConfiguration() {
-			return providerReplay.syncCodexConfiguration;
-		},
 		compactionController: null,
 		disposed: false,
 		currentContextSnapshot: null,
@@ -566,7 +562,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		frozenMemorySection: null,
 		frozenRouteSources: undefined,
 		frozenRouteIdentity: "",
-		thinkingUsesConfigurationUpdate: false,
 		frozenMemorySessionId: "",
 		memoryRestoredSessionId: null,
 		sessionPromptDelta: "",
@@ -690,12 +685,9 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 
 	const usageView = createTurnContextUsage(shared);
 	const controller: TurnContext = {
-		thinkingUsesConfigurationUpdate: () => shared.thinkingUsesConfigurationUpdate,
 		notifyMemoryCommit,
 		installMemoryRestoration,
 		prepareMemoryTurn: memoryTurnMethods.prepareMemoryTurn,
-
-		syncRouteConfiguration: providerReplay.syncCodexConfiguration,
 
 		commitMemoryTurn: memoryTurnMethods.commitMemoryTurn,
 

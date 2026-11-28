@@ -76,6 +76,8 @@ export interface GlobalCliFlags {
 	apiKey?: string;
 	noContextFiles: boolean;
 	noSkills: boolean;
+	/** `--no-mcp`: this run starts no MCP server and offers no MCP capability, nor do its workers. */
+	noMcp: boolean;
 	skillPaths: string[];
 	/** `--with-panes`: join the current pane host as a guest. */
 	panes?: "with";
@@ -93,7 +95,7 @@ export interface GlobalCliFlags {
 	route?: { target?: string; model?: string };
 	/**
 	 * The boot-option flags (`--api-key`, `--skill`, `--no-context-files`/`-nc`,
-	 * `--no-skills`, `--with-panes`) as typed, in order, so a
+	 * `--no-skills`, `--no-mcp`, `--with-panes`) as typed, in order, so a
 	 * command that cannot honor one can refuse it by the name the operator used.
 	 */
 	bootFlags: string[];
@@ -118,6 +120,7 @@ const GLOBAL_ONLY_FLAGS: ReadonlyMap<string, string> = new Map([
 	["--api-key", "--api-key <key>"],
 	["--no-context-files", "--no-context-files"],
 	["-nc", "-nc"],
+	["--no-mcp", "--no-mcp"],
 ]);
 
 /** Startup flags only the interactive session reads; no subcommand accepts them in either position. */
@@ -160,6 +163,7 @@ export function extractGlobalFlags(
 	let apiKey: string | undefined;
 	let noContextFiles = false;
 	let noSkills = false;
+	let noMcp = false;
 	let demo: boolean | undefined;
 	let panes: "with" | undefined;
 	let autonomy: AutonomyLevel | undefined;
@@ -175,6 +179,7 @@ export function extractGlobalFlags(
 	const failed = (error: string): GlobalCliFlags => ({
 		noContextFiles,
 		noSkills,
+		noMcp,
 		skillPaths,
 		bootFlags,
 		rootFlags,
@@ -210,6 +215,11 @@ export function extractGlobalFlags(
 		}
 		if (arg === "--no-skills") {
 			noSkills = true;
+			bootFlags.push(arg);
+			continue;
+		}
+		if (arg === "--no-mcp") {
+			noMcp = true;
 			bootFlags.push(arg);
 			continue;
 		}
@@ -308,6 +318,7 @@ export function extractGlobalFlags(
 	return {
 		noContextFiles,
 		noSkills,
+		noMcp,
 		skillPaths,
 		bootFlags,
 		rootFlags,

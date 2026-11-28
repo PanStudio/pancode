@@ -48,6 +48,7 @@ import {
 	toolResultSummary,
 } from "./chat-loop/messages.js";
 import type { HostInserts } from "./host-inserts.js";
+import { newReasoningDrops, type ReasoningDrops, reasoningDropNotice } from "./reasoning-drops.js";
 import { retireActiveUserContextForNextOperator } from "./session-replay-messages.js";
 import type { QueuedMessageKind } from "./turn-queues.js";
 import type { RetryStatusPayload } from "./turn-recovery.js";
@@ -76,7 +77,9 @@ interface TurnPersistenceDeps {
 		anthropicResponse?: AnthropicResponseObservation,
 		transport?: CodexTransportObservation,
 		responsesDiagnostic?: ResponsesCacheDiagnostic,
+		reasoningDrops?: ReasoningDrops,
 	) => Record<string, unknown>;
+	emitNotice?: (text: string, level?: "info" | "warning" | "error", key?: string) => void;
 	/** Counts calls that never reached the provider; absent telemetry leaves every append as it was. */
 	telemetry?: TelemetryContract | undefined;
 }
@@ -205,6 +208,15 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 		};
 	};
 
+	/** The diagnostics of every assistant row on the branch this loop writes onto, newest first. */
+	function* earlierAssistantDiagnostics(): Generator<unknown> {
+		const entries = deps.readSessionEntries?.() ?? [];
+		const byId = new Map(entries.map((entry) => [entry.turnId, entry]));
+		for (let entry = byId.get(state.lastTurnId ?? ""); entry; entry = byId.get(entry.parentTurnId ?? "")) {
+			if (entry.kind === "message" && entry.role === "assistant") yield asRecord(entry.payload)?.diagnostics;
+		}
+	}
+
 	const appendAssistantTurn = (
 		message: AgentMessage,
 		timing?: AssistantCallTiming | null,
@@ -276,6 +288,8 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 		}
 		accumulateTurnUsage(message);
 		if (!deps.session || !hasPersistableAssistantContent(payload, failure)) return;
+		const reasoningDrops = newReasoningDrops(payload.diagnostics, earlierAssistantDiagnostics());
+		if (reasoningDrops) deps.emitNotice?.(reasoningDropNotice(reasoningDrops), "warning");
 		// #423: only persisted calls advance the cache comparison baseline.
 		const usage = (message as { usage?: Usage }).usage;
 		if (usage && typeof usage === "object") {
@@ -288,6 +302,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 				anthropicResponse,
 				cacheTransport,
 				responsesDiagnostic,
+				reasoningDrops,
 			);
 		}
 		if (message && typeof message === "object") persistedAssistantMessages.add(message as object);

@@ -35,7 +35,7 @@ import {
 	type ToolResultContextDisposition,
 	type ToolResultDisposition,
 } from "./result-disposition.js";
-import { writeToolOffload } from "./result-shaping.js";
+import { writeToolOffloadWithError } from "./result-shaping.js";
 import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
 import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
 import { DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
@@ -214,6 +214,7 @@ export function bashOutputCapResult(
 			? truncateTailAtToken(raw, { maxBytes: Math.max(1, bodyBudget), maxLines: DEFAULT_MAX_LINES }).content
 			: "";
 	let offloadPath: string | null = null;
+	let offloadError: string | undefined;
 	let savedBytes = 0;
 	let discardedBytes = 0;
 	let retention: string;
@@ -221,16 +222,18 @@ export function bashOutputCapResult(
 		retention = `Partial output shown inline (${bytes} decoded output bytes).`;
 	} else {
 		const saved = truncateUtf8(raw, BASH_HARD_CAP_BYTES, "");
-		offloadPath = writeToolOffload(saved, context, BASH_HARD_CAP_BYTES);
-		if (offloadPath !== null) {
+		const offload = writeToolOffloadWithError(saved, context, BASH_HARD_CAP_BYTES);
+		if (offload.ok) {
+			offloadPath = offload.path;
 			savedBytes = byteLength(saved);
 			discardedBytes = bytes - savedBytes;
 			retention = `Partial output offloaded to ${offloadPath} (${savedBytes} decoded output bytes saved).`;
 			if (discardedBytes > 0)
 				retention += ` Retention truncated by the ${BASH_HARD_CAP_BYTES}-byte (16 MiB) offload ceiling; ${discardedBytes} decoded output bytes discarded from the offload.`;
 		} else {
+			offloadError = offload.error;
 			discardedBytes = bytes - byteLength(preview);
-			retention = `Partial-output retention failed; no offload was written. ${byteLength(preview)} decoded output bytes shown inline; ${discardedBytes} decoded output bytes discarded.`;
+			retention = `Partial-output retention failed; no offload was written (${offload.error}). ${byteLength(preview)} decoded output bytes shown inline; ${discardedBytes} decoded output bytes discarded.`;
 		}
 	}
 	const status = `bash: command output exceeded the ${BASH_HARD_CAP_BYTES}-byte (16 MiB) hard cap and was stopped. Observed stdout: ${result.observedStdoutBytes ?? "unavailable"} bytes, stderr: ${result.observedStderrBytes ?? "unavailable"} bytes; retained stream stdout: ${result.retainedStdoutBytes ?? "unavailable"} bytes, stderr: ${result.retainedStderrBytes ?? "unavailable"} bytes. ${retention} Use run_script to stream unbounded output to .pancode/runs/<runId>/ instead.`;
@@ -247,6 +250,7 @@ export function bashOutputCapResult(
 				savedBytes,
 				discardedBytes,
 				...(offloadPath === null ? {} : { offloadPath }),
+				...(offloadError === undefined ? {} : { error: offloadError }),
 			},
 			resultSize: {
 				bytes,
@@ -255,6 +259,7 @@ export function bashOutputCapResult(
 				truncated: !inline,
 				policy,
 				...(offloadPath === null ? {} : { offloadPath }),
+				...(offloadError === undefined ? {} : { offloadError }),
 			},
 			resultDisposition: {
 				version: 1,
@@ -388,6 +393,7 @@ function bashTimeoutStatus(
 	lastActiveTest: string | null,
 	requestedMs: number,
 	runTimeoutMs: number | null,
+	shellExitedBeforeTimeout?: { exitCode: number; afterMs: number },
 ): string {
 	const deadline = `the run's --timeout deadline${runTimeoutMs === null ? "" : ` (${Math.round(runTimeoutMs / 1000)} s)`}`;
 	if (limit.by === "run-deadline" && limit.ms === 0)
@@ -398,8 +404,12 @@ function bashTimeoutStatus(
 			: limit.by === "timeout"
 				? `bash: this command ran past its own ${timeoutWords(limit.ms)} timeout and was stopped.`
 				: `bash: this command was stopped at ${deadline}, before the ${timeoutWords(requestedMs)} requested ran out.`;
-	if (printedNothing && limit.by !== "idle")
+	if (shellExitedBeforeTimeout !== undefined) {
+		const afterSeconds = Math.round(shellExitedBeforeTimeout.afterMs / 100) / 10;
+		status += ` The shell exited with code ${shellExitedBeforeTimeout.exitCode} after ${afterSeconds}s, but background processes it started kept stdout/stderr open until the timeout.`;
+	} else if (printedNothing && limit.by !== "idle") {
 		status += " It printed nothing before it was stopped (its output went elsewhere, or it was waiting).";
+	}
 	status +=
 		limit.by !== "run-deadline"
 			? " The bash tool still works; the next call runs normally."
@@ -584,6 +594,7 @@ export const bashTool: ToolSpec = {
 					lastActiveTest,
 					requested,
 					deadlineAt,
+					result.shellExitedBeforeTimeout,
 				);
 				return noted({
 					kind: "error",
@@ -592,6 +603,9 @@ export const bashTool: ToolSpec = {
 						...bashResultDetails(result, rawOutput, "timeout", elapsedMs),
 						...(stopLimit.by === "idle" ? { timedOutBy: "idle", idleMs: stopLimit.ms } : {}),
 						...(lastActiveTest === null ? {} : { lastActiveTest }),
+						...(result.shellExitedBeforeTimeout === undefined
+							? {}
+							: { shellExitedBeforeTimeout: result.shellExitedBeforeTimeout }),
 					},
 				});
 			}

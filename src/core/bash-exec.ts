@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Socket } from "node:net";
+import { constants as osConstants } from "node:os";
 import { performance } from "node:perf_hooks";
 import { StringDecoder } from "node:string_decoder";
 import { holdUnresolvedUserinfo, isSecretArgKey } from "../lib/secrets/redaction.js";
@@ -44,6 +45,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS } from "./tool-env-controls.js";
+import { win32TaskkillSpec } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -76,6 +78,8 @@ export interface BashCommandResult extends Partial<BashStreamByteCounts> {
 	 * when the deadline had already passed before spawn, and then the command never started.
 	 */
 	timeoutLimit?: BashTimeoutLimit;
+	/** Set when the shell exited before a timeout/idle deadline fired while descendants kept stdio pipes open. */
+	shellExitedBeforeTimeout?: { exitCode: number; afterMs: number };
 	/** A resource ceiling that ended the command (`safety.resources`), as one line for the tool result. */
 	resourceNote?: string;
 	/** A proxied sandboxed command's network: the origins it tried and what its proxy answered. */
@@ -387,7 +391,7 @@ function captureLoginEnv(): Promise<NodeJS.ProcessEnv | null> {
 		const pipe = child.stdout as Socket | null;
 		const killOnExit = (): void => {
 			try {
-				if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+				if (child.pid !== undefined) signalProcessGroup(child.pid, "SIGKILL");
 			} catch {
 				child.kill("SIGKILL");
 			}
@@ -605,6 +609,41 @@ function commandCpuSample(rootPid: number, groupId: number, known: Map<number, s
 }
 
 /**
+ * Signal a detached process group. On macOS, sending SIGKILL directly to a group
+ * races with members mid-fork (a newly forked child can escape as an orphan);
+ * stopping the group first freezes forkers before the terminal signal. For
+ * SIGTERM, SIGCONT immediately resumes members so graceful handlers run rather
+ * than sitting stopped until the SIGKILL grace timer fires.
+ */
+export function signalProcessGroup(
+	pgid: number,
+	signalName: NodeJS.Signals,
+	platform: NodeJS.Platform = process.platform,
+	killFn: (pid: number, signal?: NodeJS.Signals | number) => boolean = process.kill,
+): void {
+	if (platform === "darwin" && (signalName === "SIGKILL" || signalName === "SIGTERM")) {
+		try {
+			killFn(-pgid, "SIGSTOP");
+		} catch {
+			// Group may already be gone or unstoppable; still attempt the target signal below.
+		}
+		try {
+			killFn(-pgid, signalName);
+		} finally {
+			if (signalName === "SIGTERM") {
+				try {
+					killFn(-pgid, "SIGCONT");
+				} catch {
+					// Already exited.
+				}
+			}
+		}
+		return;
+	}
+	killFn(-pgid, signalName);
+}
+
+/**
  * SIGKILL every command group this process started. A dispatched worker calls it when cancelled: each command runs in
  * its own group, so the parent's kill of the worker's group misses it, and the 5 s escalation timer below dies with
  * the worker.
@@ -612,7 +651,7 @@ function commandCpuSample(rootPid: number, groupId: number, known: Map<number, s
 export function killLiveCommandGroups(): void {
 	for (const pgid of liveCommandGroups) {
 		try {
-			process.kill(-pgid, "SIGKILL");
+			signalProcessGroup(pgid, "SIGKILL");
 		} catch {
 			// Already gone.
 		}
@@ -766,6 +805,16 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		const forgetGroup = (): void => {
 			if (groupId !== undefined && !hasOwnedProcesses()) liveCommandGroups.delete(groupId);
 		};
+		const spawnedAt = performance.now();
+		let shellExited: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
+		child.once("exit", (code, signalName) => {
+			shellExited = {
+				exitCode: code,
+				signal: signalName,
+				afterMs: Math.max(0, Math.round(performance.now() - spawnedAt)),
+			};
+		});
+		let exitedBeforeTimeout: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
 
 		// The sandbox removes git config and commondir files its command planted, and the mount points of absent
 		// startup paths, once the sandbox is gone, before the result resolves (#419).
@@ -785,6 +834,14 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
+			if (pid && process.platform === "win32" && Number.isSafeInteger(pid) && pid > 0) {
+				const { command, args, options: taskkillOptions } = win32TaskkillSpec(pid, signalName === "SIGKILL");
+				const killer = spawn(command, args, taskkillOptions);
+				killer.once("error", () => {
+					if (!settled && child.exitCode === null) child.kill(signalName);
+				});
+				return;
+			}
 			if (pid && process.platform !== "win32") {
 				// A sandboxed payload sits in its own session inside the sandbox, out of
 				// the launcher's group. TERM goes to the payload alone so its own
@@ -792,7 +849,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				const payloadSignalled = sandbox.kind === "sandboxed" && signalSandboxPayload(pid, signalName);
 				if (payloadSignalled && signalName !== "SIGKILL") return;
 				try {
-					process.kill(-pid, signalName);
+					signalProcessGroup(pid, signalName);
 					return;
 				} catch {
 					// Fall through to killing the shell process directly.
@@ -835,15 +892,15 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			sendSignal("SIGTERM");
 			killGraceTimer = setTimeout(() => {
 				killGraceTimer = null;
-				if (hasOwnedProcesses()) sendSignal("SIGKILL");
+				if (hasOwnedProcesses() || (process.platform === "win32" && !settled)) sendSignal("SIGKILL");
 				if (groupId !== undefined) liveCommandGroups.delete(groupId);
 				const finish = pendingClose;
 				pendingClose = null;
 				finish?.();
-				// A descendant outside the group (setsid; on Windows, every child of the
-				// shell, since only the leader is signalled) can hold the output pipes
-				// past the kill, and without this `close` waits for it however long it
-				// runs, so neither an abort nor a timeout settles (#445).
+				// A descendant outside the group (setsid; or a detached Windows grandchild
+				// that survived taskkill /T) can hold the output pipes past the kill, and
+				// without this `close` waits for it however long it runs, so neither an
+				// abort nor a timeout settles (#445).
 				if (settled) return;
 				drainTimer = setTimeout(() => {
 					child.stdout?.destroy();
@@ -863,6 +920,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		if (limit !== null) {
 			timeoutId = setTimeout(() => {
 				timedOut = true;
+				exitedBeforeTimeout ??= shellExited;
 				killChild();
 			}, limit.ms);
 		}
@@ -891,6 +949,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 					if (sample !== null && sample.members === 0 && hasOwnedProcesses()) return;
 					idledOut = true;
 					timedOut = true;
+					exitedBeforeTimeout ??= shellExited;
 					killChild();
 				},
 				Math.max(50, Math.min(5000, Math.floor(idleMs / 4))),
@@ -964,6 +1023,15 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 							signal: signalName ?? undefined,
 						} as NodeJS.ErrnoException);
 			egress?.close();
+			const shellExitedBeforeTimeout =
+				timedOut && exitedBeforeTimeout !== undefined
+					? {
+							exitCode:
+								exitedBeforeTimeout.exitCode ??
+								(exitedBeforeTimeout.signal ? 128 + (osConstants.signals[exitedBeforeTimeout.signal] ?? 0) : 1),
+							afterMs: exitedBeforeTimeout.afterMs,
+						}
+					: undefined;
 			resolveAfterCancellation({
 				error,
 				...finalOutput,
@@ -973,6 +1041,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				aborted,
 				timedOut,
 				...stopLimitField(),
+				...(shellExitedBeforeTimeout === undefined ? {} : { shellExitedBeforeTimeout }),
 				...egressField(code, "ran", () => `${finalOutput.stderr}\n${finalOutput.stdout}`),
 			});
 		});

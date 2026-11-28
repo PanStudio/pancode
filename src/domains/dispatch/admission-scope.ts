@@ -215,11 +215,22 @@ export function resolveDispatchAdmissionStage(
 	recipe: AgentRecipe,
 	safety: SafetyContract,
 	pathScope: DispatchPathScope,
+	run: { noMcp: boolean } = { noMcp: false },
 ): DispatchAdmissionStage {
-	const recipeTools = recipe.tools;
-	const candidateTools = recipeTools && recipeTools.length > 0 ? (Array.from(recipeTools) as ToolName[]) : [];
+	const candidateTools = (recipe.tools ?? []).filter((tool) => !(run.noMcp && isMcpToolName(tool))) as ToolName[];
 	const allowedTools = applyToolProfile(candidateTools, req.toolProfile);
-	assertAgentSpecPolicy(normalizeAgentSpec(recipe));
+	const spec = normalizeAgentSpec(recipe);
+	assertAgentSpecPolicy(spec);
+	if (run.noMcp) {
+		const needsMcp = spec.toolRequirements.required.find((requirement) =>
+			typeof requirement === "string" ? isMcpToolName(requirement) : requirement.anyOf.every(isMcpToolName),
+		);
+		if (needsMcp !== undefined) {
+			throw new Error(
+				`dispatch: admission denied: agent '${req.agentId}' requires MCP tool ${typeof needsMcp === "string" ? needsMcp : `anyOf(${needsMcp.anyOf.join("|")})`}, and this run started with --no-mcp`,
+			);
+		}
+	}
 	const unavailableTools = allowedTools.filter((tool) => isBuiltinToolName(tool) && !candidateTools.includes(tool));
 	if (unavailableTools.length > 0) {
 		throw new Error(
@@ -234,7 +245,9 @@ export function resolveDispatchAdmissionStage(
 		agentId: req.agentId,
 		projectCwd: req.taskWorktree?.root ?? req.protectedArtifactRemap?.sourceRoot ?? req.cwd ?? process.cwd(),
 		tools: allowedTools,
-		...(recipe.boundMcpSkills !== undefined && req.noSkills !== true ? { skills: recipe.boundMcpSkills } : {}),
+		...(recipe.boundMcpSkills !== undefined && req.noSkills !== true && !run.noMcp
+			? { skills: recipe.boundMcpSkills }
+			: {}),
 	};
 	let mcp = resolveWorkerMcpAdmission(mcpInput);
 	const requestedActions = deriveRequestedActions(allowedTools, safety, mcp);
@@ -278,7 +291,7 @@ export function resolveDispatchAdmissionStage(
 		// The write roots the run's sandbox binds (workerSandboxFor), so the grant follows what the worker can write.
 		const readOnly = requestedWriteNone({
 			readOnly: req.readOnly,
-			capabilityClass: normalizeAgentSpec(recipe).capabilityClass,
+			capabilityClass: spec.capabilityClass,
 			hoareContract: isHoareResultContract(dispatchResultContract(req, recipe)),
 		});
 		const treeRoot = req.taskWorktree?.path ?? req.cwd ?? process.cwd();

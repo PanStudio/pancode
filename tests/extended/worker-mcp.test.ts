@@ -264,6 +264,59 @@ describe("native worker MCP capabilities", () => {
 		strictEqual(clients.length, 0, "admission launched nothing");
 	});
 
+	it("refuses a --no-mcp run's worker an MCP tool its recipe requires and drops one it lists as optional, consulting no server trust", async () => {
+		const context = dispatchStubContext({ agentTools: [...TOOLS, ToolNames.Edit, ToolNames.Write] });
+		const agents = context.getContract("agents");
+		ok(agents);
+		const shipped = agents.get("coder");
+		ok(shipped?.tools);
+		let coder = shipped;
+		const safety = createWorkerSafety({ cwd: project });
+		const bundle = makeDispatchBundle(
+			{
+				...context,
+				getContract<N extends DomainName>(name: N): DomainContractMap[N] | undefined {
+					if (name === "safety") return safety as DomainContractMap[N];
+					if (name !== "agents") return context.getContract(name);
+					const swapped = (recipe: AgentRecipe) => (recipe.id === "coder" ? coder : recipe);
+					const swappedAgents: AgentsContract = {
+						...agents,
+						list: () => agents.list().map(swapped),
+						get: (id: string) => (id === "coder" ? coder : agents.get(id)),
+						listSpecs: () => agents.list().map(swapped).map(normalizeAgentSpec),
+						getSpec: (id: string) => (id === "coder" ? normalizeAgentSpec(coder) : agents.getSpec(id)),
+					};
+					return swappedAgents as DomainContractMap[N];
+				},
+			},
+			{ noMcp: true },
+		);
+		await bundle.extension.start();
+		try {
+			const request = { agentId: "coder", task: "Inspect evidence.", cwd: project, executionRole: "builder" as const };
+			throws(
+				() => bundle.contract.preview?.(request),
+				/agent 'coder' requires MCP tool mcp_fake__echo, and this run started with --no-mcp/,
+			);
+			coder = {
+				...shipped,
+				toolRequirements: { required: shipped.tools.filter((tool) => tool !== ECHO), optional: [ECHO] },
+			};
+			const preview = bundle.contract.preview?.(request);
+			ok(preview, "the untrusted server 'fake' refuses nothing when MCP is off");
+			strictEqual(
+				preview.toolSignature,
+				createHash("sha256")
+					.update(
+						JSON.stringify([ToolNames.Read, ToolNames.Gateway, ToolNames.CodeNav, ToolNames.Edit, ToolNames.Write].sort()),
+					)
+					.digest("hex"),
+			);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
 	it("admits a bound MCP skill only as an approved version and attests that version into the permit", () => {
 		const admit = () =>
 			resolveWorkerMcpAdmission({

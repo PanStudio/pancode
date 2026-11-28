@@ -12,7 +12,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import { isRecord } from "../../core/type-guards.js";
-import { mcpRemoteEndpoint } from "./remote.js";
+import { mcpRemoteEndpoint, mcpWellKnownIssuer } from "./remote.js";
 
 /** A parsed `WWW-Authenticate` challenge: its scheme and lower-cased parameters. */
 export interface McpAuthChallenge {
@@ -404,39 +404,90 @@ export async function discoverMcpAuthorizationServer(
 				`the metadata at ${url} names issuer ${JSON.stringify(document.issuer)}, not ${issuer}; PanCode does not use it`,
 			);
 		}
-		const methods = stringList(document.code_challenge_methods_supported);
-		if (methods === undefined || !methods.includes("S256")) {
-			throw new McpOAuthError(
-				`authorization server ${issuer} does not list S256 in code_challenge_methods_supported; PanCode signs in only with PKCE S256`,
-			);
-		}
-		const scopes = stringList(document.scopes_supported);
-		const authMethods = stringList(document.token_endpoint_auth_methods_supported);
-		return {
-			issuer,
-			authorizationEndpoint: securedUrl(
-				document.authorization_endpoint,
-				`${issuer}'s authorization_endpoint`,
-				allowLoopback,
-			),
-			tokenEndpoint: securedUrl(document.token_endpoint, `${issuer}'s token_endpoint`, allowLoopback),
-			...(document.registration_endpoint !== undefined && document.registration_endpoint !== null
-				? {
-						registrationEndpoint: securedUrl(
-							document.registration_endpoint,
-							`${issuer}'s registration_endpoint`,
-							allowLoopback,
-						),
-					}
-				: {}),
-			...(scopes !== undefined ? { scopesSupported: scopes } : {}),
-			...(authMethods !== undefined ? { tokenEndpointAuthMethods: authMethods } : {}),
-			issParameterSupported: document.authorization_response_iss_parameter_supported === true,
-			clientIdMetadataDocumentSupported: document.client_id_metadata_document_supported === true,
-			metadataUrl: url,
-		};
+		return authorizationServerFrom(document, issuer, url, allowLoopback);
 	}
 	throw new McpOAuthError(`authorization server ${issuer} publishes no metadata (tried ${urls.join(", ")})`);
+}
+
+/**
+ * Authorization server metadata read from the URL a declaration pins with
+ * `oauth.authServerMetadataUrl`, for a server that advertises a wrong
+ * authorization server or none. Held to RFC 8414 3.3: at a well-known path the
+ * document must name the issuer that path was built from, and it must name the
+ * declared `oauth.issuer` when there is one.
+ */
+export async function fetchMcpAuthorizationServer(
+	metadataUrl: string,
+	declaredIssuer: string | undefined,
+	fetchFn: typeof fetch,
+	signal?: AbortSignal,
+): Promise<McpAuthorizationServer> {
+	const url = new URL(securedUrl(metadataUrl, "oauth.authServerMetadataUrl", true));
+	const allowLoopback = isLoopbackUrl(url);
+	const document = await getMetadata(fetchFn, url.href, signal);
+	if (document === null) {
+		throw new McpOAuthError(`the authorization server metadata at ${url.href} could not be read`);
+	}
+	const issuer = document.issuer;
+	if (typeof issuer !== "string") {
+		throw new McpOAuthError(`the authorization server metadata at ${url.href} names no issuer`);
+	}
+	const named = new URL(securedUrl(issuer, `the issuer the metadata at ${url.href} names`, allowLoopback));
+	const published = mcpWellKnownIssuer(url);
+	const wrong =
+		named.search !== ""
+			? "carries a query"
+			: published !== null && issuer.replace(/\/+$/u, "") !== published
+				? `is not ${published}, the issuer its well-known URL is built from`
+				: declaredIssuer !== undefined && issuer !== declaredIssuer
+					? `is not the declared oauth.issuer ${declaredIssuer}`
+					: null;
+	if (wrong !== null) {
+		throw new McpOAuthError(
+			`the metadata at ${url.href} names issuer ${JSON.stringify(issuer)}, which ${wrong}; PanCode does not use it`,
+		);
+	}
+	return authorizationServerFrom(document, issuer, url.href, allowLoopback);
+}
+
+/** The sign-in endpoints of an authorization server metadata document already held to its issuer. PKCE S256 must be listed. */
+function authorizationServerFrom(
+	document: Record<string, unknown>,
+	issuer: string,
+	url: string,
+	allowLoopback: boolean,
+): McpAuthorizationServer {
+	const methods = stringList(document.code_challenge_methods_supported);
+	if (methods === undefined || !methods.includes("S256")) {
+		throw new McpOAuthError(
+			`authorization server ${issuer} does not list S256 in code_challenge_methods_supported; PanCode signs in only with PKCE S256`,
+		);
+	}
+	const scopes = stringList(document.scopes_supported);
+	const authMethods = stringList(document.token_endpoint_auth_methods_supported);
+	return {
+		issuer,
+		authorizationEndpoint: securedUrl(
+			document.authorization_endpoint,
+			`${issuer}'s authorization_endpoint`,
+			allowLoopback,
+		),
+		tokenEndpoint: securedUrl(document.token_endpoint, `${issuer}'s token_endpoint`, allowLoopback),
+		...(document.registration_endpoint !== undefined && document.registration_endpoint !== null
+			? {
+					registrationEndpoint: securedUrl(
+						document.registration_endpoint,
+						`${issuer}'s registration_endpoint`,
+						allowLoopback,
+					),
+				}
+			: {}),
+		...(scopes !== undefined ? { scopesSupported: scopes } : {}),
+		...(authMethods !== undefined ? { tokenEndpointAuthMethods: authMethods } : {}),
+		issParameterSupported: document.authorization_response_iss_parameter_supported === true,
+		clientIdMetadataDocumentSupported: document.client_id_metadata_document_supported === true,
+		metadataUrl: url,
+	};
 }
 
 /**
@@ -450,7 +501,7 @@ export async function discoverMcpAuthorizationServer(
 export function mcpOAuthScopes(input: {
 	configured?: ReadonlyArray<string>;
 	challenge: McpAuthChallenge | null;
-	resource: McpProtectedResource;
+	resource: Pick<McpProtectedResource, "scopesSupported">;
 	server: McpAuthorizationServer;
 	previous?: ReadonlyArray<string>;
 }): string[] {

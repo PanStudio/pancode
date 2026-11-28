@@ -47,7 +47,6 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		refreshLiveBudget,
 		resetCacheCallBaseline,
 		state,
-		syncCodexConfiguration,
 	} = shared;
 
 	const compaction: CompactionLifecycle = {
@@ -101,7 +100,6 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		// Every line the fold emits is working-set status, so it carries the context status tag.
 		deps: { ...deps, emitNotice: (text) => deps.emitNotice(text, "info", CONTEXT_STATUS_NOTICE_KEY) },
 		state,
-		syncCodexConfiguration: (runtime) => syncCodexConfiguration(runtime),
 		liveContextEstimate: (runtime, pendingUserText) => liveContextEstimate(runtime, pendingUserText),
 		overflowFitTokens: (runtime, pendingUserText) => overflowFitTokens(runtime, pendingUserText),
 		pinOverflowFit: (runtime, pendingUserText) => pinOverflowFit(runtime, pendingUserText),
