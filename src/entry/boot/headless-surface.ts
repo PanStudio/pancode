@@ -7,6 +7,7 @@ import { HEADLESS_PERMISSION_DENIED_REASON } from "../../core/headless-permissio
 import { recordPackActivity } from "../../core/pack-activity.js";
 import { narrowTurnConstraints, templateTurnConstraints } from "../../core/turn-constraints.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { runUsageFromCallRecords } from "../../domains/dispatch/index.js";
 import { installedExtensionClaims } from "../../domains/extensions/index.js";
 import { expandSubmitReferences, submitDisplay } from "../../domains/hub/submit-expansion.js";
@@ -70,6 +71,9 @@ export async function runHeadlessSurface(
 	// the shared interrupt->stop subscriber so the run ends with the same
 	// durable closing turn the interactive surface produces.
 	const unsubscribeLoopGuardStop = subscribeLoopGuardStop(bus, chat);
+	const unsubscribeHeadlessLedgerWake = onHostLedgerAppend((ledger, seq) => {
+		bus.emit("ledger.appended", { ledger, seq });
+	});
 	const headlessPermissionReason = HEADLESS_PERMISSION_DENIED_REASON;
 	const headlessExtensions = createSessionExtensionHosting({
 		start: () => startSessionExtensionHost("headless", headless?.answers?.interview),
@@ -278,7 +282,10 @@ export async function runHeadlessSurface(
 				const sessionId = session?.current()?.id ?? chat.getSessionId();
 				if (!sessionId) return null;
 				const scope = resolveSessionCollectivesScope(pancodeStateDir(), sessionId, { role: "coord" });
-				const service = createCollectivesViewService({ hub: bus });
+				const service = createCollectivesViewService({
+					hub: bus,
+					liveSource: (id) => heldLedger(id)?.source,
+				});
 				return {
 					service,
 					scope,
@@ -359,6 +366,7 @@ export async function runHeadlessSurface(
 		return { exitCode: code, bootTimeMs: timer.snapshot().totalMs };
 	} finally {
 		unsubscribeHeadlessPermission();
+		unsubscribeHeadlessLedgerWake();
 		unsubscribeLoopGuardStop();
 		// A run that throws skips the termination drain; the host's runtime
 		// children would otherwise keep the process alive. Disposal is idempotent.
