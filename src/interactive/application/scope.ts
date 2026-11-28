@@ -27,6 +27,7 @@ import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";
 import type { createAppEditor } from "./editor.js";
 import type { createAppExtensions } from "./extensions.js";
+import type { createAppOverlays } from "./overlays.js";
 import type { createAppPresentation } from "./presentation.js";
 import type { createAppProjection } from "./projection.js";
 
@@ -78,8 +79,15 @@ export interface ApplicationScope {
 	// The arcade egg owns every key while it is open; closing it hands the TUI back as it was. An approval or an
 	// ask_user card puts it away with the board kept, and the trigger phrase brings it back where it stopped.
 	arcade: ArcadeSession | null;
+	// R-11: the report offer watcher loads after the first frame; until then nothing can be offered.
+	reportOffers: import("../../domains/report/extension.js").ReportOfferWatcher | null;
+	lastOperatorInputAt: number;
 
-	readonly overlayLifecycle: OverlayLifecycleController;
+	/**
+	 * Assigned by the overlay stage because it renders into the presentation. The composer rail reads it
+	 * through the optional chain before then as "no prompt".
+	 */
+	overlayLifecycle: OverlayLifecycleController;
 	readonly keybindings: InteractivePresentation["keybindings"];
 	readonly chatPanel: InteractivePresentation["chatPanel"];
 	readonly notifications: InteractivePresentation["notifications"];
@@ -99,5 +107,6 @@ export interface ApplicationScope {
 	readonly detachedBatchWake: ReturnType<typeof createDetachedBatchWake>;
 	readonly appProjection: ReturnType<typeof createAppProjection>;
 	readonly appEditor: ReturnType<typeof createAppEditor>;
+	readonly appOverlays: ReturnType<typeof createAppOverlays>;
 	readonly interactiveSubscriptions: ReturnType<typeof createInteractiveSubscriptions>;
 }

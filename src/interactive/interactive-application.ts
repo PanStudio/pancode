@@ -19,19 +19,21 @@ import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
 import { createAppEditor } from "./application/editor.js";
 import { createAppExtensions } from "./application/extensions.js";
+import {
+	createAppOverlays,
+	REPORT_OFFER_AWAY_MS,
+	REPORT_OFFER_NOTICE_KEY,
+	REPORT_OFFER_TTL_MS,
+} from "./application/overlays.js";
 import { createAppPresentation } from "./application/presentation.js";
 import { createAppProjection } from "./application/projection.js";
 import type { ApplicationScope } from "./application/scope.js";
 import { createAppSlash } from "./application/slash.js";
 import type { ApplicationController } from "./application-controller.js";
-import { createArcadePhraseScreen } from "./arcade-overlay.js";
 import { warmTranscriptRender } from "./chat-panel.js";
-import { emitCommandNotice } from "./command-fallbacks.js";
 import { appendNotice, appendOperatorAside } from "./command-output.js";
 import { presentContextCommands } from "./context-command-presentation.js";
 import { createDetachedBatchWake, detachedBatchDecisions } from "./detached-batch-wake.js";
-import { createDispatchSteering } from "./dispatch-steering.js";
-import { RESTORED_DRAFT_NOTICE } from "./editor-submit.js";
 import { renderExitSummary, renderExitWithoutConversation } from "./exit-summary.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
@@ -43,8 +45,7 @@ import { createProcessInteractiveShell, getActiveRenderTrace } from "./interacti
 import { resolveAvailableThinkingLevels } from "./interactive-slash-runtime.js";
 import { createInteractiveSubscriptions } from "./interactive-subscriptions.js";
 import { releaseRegularDock, returnToLiveEdge } from "./layout.js";
-import { createOverlayLifecycle, type OverlayLifecycleController } from "./overlay-lifecycle.js";
-import { openAskUserOverlay } from "./overlays/ask-user.js";
+import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { paneWatchDecision } from "./pane-policy.js";
 import { describePanesLeftBehind } from "./panes-runtime.js";
 import { slashDraftUnderApprovalNotice } from "./permission-hint.js";
@@ -53,19 +54,11 @@ import { projectShadowNotice } from "./project-shadow-notice.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { renderContextOperationResult } from "./renderers/context-operation.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
-import { settleChatBeforeSessionSwitch } from "./session-switch-settlement.js";
 import { createSessionTranscript } from "./session-transcript.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { workersDockHiddenNotice } from "./watch-pane.js";
 import { WORKER_SETTLED_ENTRY } from "./worker-replay.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
-
-/** The report offer's notice key; dismissing it records a no (R-11). */
-const REPORT_OFFER_NOTICE_KEY = "report-offer";
-/** At yolo, an operator with no keypress for this long is away and is not offered a report. */
-const REPORT_OFFER_AWAY_MS = 2 * 60_000;
-/** The offer fades like any notice, a little slower so it can be read; it stays answerable through /report. */
-const REPORT_OFFER_TTL_MS = 60_000;
 
 function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArray<ThinkingLevel> {
 	const settings = deps.getSettings?.();
@@ -199,10 +192,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getTerminationCoordinator().onDrain(() => recordAt(getTerminationCoordinator().getExitCode()));
 		process.once("exit", (code) => recordAt(code));
 	}
-	/**
-	 * Assigned after the presentation because it renders into it. The composer
-	 * rail reads it through the optional chain before then as "no prompt".
-	 */
 	let overlayLifecycle: OverlayLifecycleController;
 	const scope: ApplicationScope = {
 		deps,
@@ -239,6 +228,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		adoptLiveWorker: () => undefined,
 		watchPaneRef: null,
 		arcade: null,
+		reportOffers: null,
+		lastOperatorInputAt: Date.now(),
 		get keybindings() {
 			return keybindings;
 		},
@@ -265,6 +256,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		},
 		get overlayLifecycle() {
 			return overlayLifecycle;
+		},
+		set overlayLifecycle(value) {
+			overlayLifecycle = value;
 		},
 		get interactiveRestart() {
 			return interactiveRestart;
@@ -296,6 +290,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get appEditor() {
 			return appEditor;
 		},
+		get appOverlays() {
+			return appOverlays;
+		},
 		get interactiveSubscriptions() {
 			return interactiveSubscriptions;
 		},
@@ -315,16 +312,12 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		presentation,
 		keybindings,
 		chatPanel,
-		statusController,
-		dispatchBoardStore,
 		footer,
 		notifications,
 		notify,
-		announceTaskMemorySeedOffer,
 		editor,
 		dispatchBoard,
 		chatRenderer,
-		io,
 		yoloActivation,
 		settingActions,
 		dockKeys,
@@ -338,168 +331,22 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		attachController,
 	} = appPresentation;
 	const appProjection = createAppProjection(scope);
-	const { eventProjection, recordFeature, cancelSubmitExpansions, noticeArcadePaused, interactiveRestart } =
-		appProjection;
+	const { eventProjection, recordFeature, cancelSubmitExpansions, interactiveRestart } = appProjection;
 	const slashRuntime = createAppSlash(scope);
 
 	const appEditor = createAppEditor(scope);
+	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = appEditor;
+	const appOverlays = createAppOverlays(scope);
 	const {
-		steerReceipts,
-		editorSubmit,
-		interactiveTickers,
-		resetTranscript,
-		adoptExistingConversation,
-		suspendTerminalAsync,
-	} = appEditor;
-	// R-11: the report offer watcher loads after the first frame; until then nothing can be offered.
-	let reportOffers: import("../domains/report/extension.js").ReportOfferWatcher | null = null;
-	let lastOperatorInputAt = Date.now();
-	overlayLifecycle = createOverlayLifecycle({
-		// While the game is paused for a card, its phrase is held back from the card.
-		openAskUserOverlay: (host, card) =>
-			openAskUserOverlay(host, {
-				...card,
-				screenKeys: createArcadePhraseScreen({
-					active: () => scope.arcade?.isPaused() === true,
-					onPhrase: noticeArcadePaused,
-				}),
-			}),
-		lastOperatorInputAt: () => lastOperatorInputAt,
-		dismissNotification: (key) => notifications.dismiss(key),
-		takeReportOffer: () => {
-			const offer = reportOffers?.take() ?? null;
-			if (offer !== null) notifications.dismiss(REPORT_OFFER_NOTICE_KEY);
-			return offer;
-		},
-		onToolResumed: (toolCallId) => statusController.noteToolResumed(toolCallId),
-		onToolJudging: (toolCallId) => statusController.noteToolJudging(toolCallId),
-		onOverlayClosed: () => ambientSurfaces?.refresh(),
-		getDispatchRows: () => dispatchBoardStore.workerRows(),
-		app: { ...deps, ...settingActions },
-		tui,
-		footer,
-		interactiveTickers,
-		busNoticeSink,
-		chatRenderer,
-		notify,
-		terminal,
-		dispatchBoard,
-		setFleetRunPhase: (runId, phase) => {
-			dispatchBoardStore.setFleetPhase(runId, phase);
-			// The step's worker card names its step too, so two steps sharing an agent and a task read apart.
-			interactiveSubscriptions.tagPlanStep(runId, phase.stepId);
-		},
-		fleetPlans: dispatchBoardStore.plans,
-		chatPanel,
-		resetTranscript: adoptExistingConversation,
-		io,
-		readStructuredEntries,
-		announceTaskMemorySeedOffer,
-		setLastTurnSummary: (summary) => presentation.setLastTurnSummary(summary),
-		keybindings,
-		editor,
-		queueNavigator: {
-			toEditor: (entry) => {
-				if (deps.chat.removeQueuedEntry(entry.id, "to-editor") === null) return;
-				const current = editor.getExpandedText();
-				// A queued template turn returns as the line typed, not its expanded body.
-				const restored = entry.constraints !== undefined ? (entry.display?.text ?? entry.text) : entry.text;
-				editor.setRestoredText([restored, current].filter((part) => part.trim().length > 0).join("\n\n"));
-				notify("info", RESTORED_DRAFT_NOTICE, "queue:restored");
-			},
-			sendNow: (entry) => editorSubmit.interruptFromEditor(entry.text, entry),
-			restoreAll: () => editorSubmit.restoreQueuedFollowUpsToEditor(),
-		},
-		getSlashContext: () => slashRuntime.context,
-		// One terminal owner, so the external editor a handoff review opens gets
-		// the screen the same way the composer's own `$EDITOR` opener does.
-		suspendTerminal: (run) => {
-			try {
-				tui.stop();
-				return run();
-			} finally {
-				tui.start();
-				tui.requestRender(true);
-				terminalColors.refresh();
-			}
-		},
-		suspendTerminalAsync,
-		onOperatorParked: () => desktopNotifications.approvalParked(),
-	});
-	const { closeOverlay, openResumeOverlayState, toggleDispatchBoardOverlay } = overlayLifecycle;
-
-	const dispatchSteering = createDispatchSteering({
-		getSelectedRow: () => dispatchBoard.selectedRow(),
-		notify,
-		abortDispatch: (runId) => deps.dispatch.abort(runId),
-		cancelPlan: (rootId) => dispatchBoardStore.plans.cancel(rootId),
-		editor,
-		closeOverlay,
-		requestRender: () => tui.requestRender(),
-	});
-	const { cancelSelectedDispatch, steerSelectedDispatch } = dispatchSteering;
-
-	const cancelActiveRun = (): void => {
-		operatorExtensions?.cancel();
-		// The stop holds the queue as separate entries and announces it once the run settles (#447).
-		chatRenderer.flush();
-		notifications.dismiss("keyboard:escape");
-		deps.chat.cancel();
-		deps.toolRegistry?.cancelParkedCalls("run cancelled by operator");
-		footer.refresh();
-		tui.requestRender();
-	};
-
-	const startNewSession = async (): Promise<void> => {
-		if (!deps.onNewSession) {
-			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");
-			return;
-		}
-		// A busy /new cancels the run first. Say so, and give back any message typed
-		// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-		const wasBusy = deps.chat.isStreaming();
-		if (wasBusy) notify("info", "/new: canceling the active run before starting a new session", "session:new");
-		const unsent = wasBusy ? deps.chat.clearQueuedFollowUps() : [];
-		const settlement = settleChatBeforeSessionSwitch(deps.chat);
-		if (settlement) await settlement;
-		unsent.push(...deps.chat.clearQueuedFollowUps());
-		deps.onNewSession();
-		presentation.resetForNewSession();
-		exitSummary.sessionChanged();
-		resetTranscript();
-		deps.chat.resetForSession(null);
-		if (unsent.length > 0) {
-			const current = editor.getExpandedText();
-			editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
-			notify("info", "a message queued behind the old run was put back in the editor", "session:new");
-		}
-		footer.refresh();
-		tui.requestRender();
-	};
-	/**
-	 * Explicit model-cycle bindings with nothing to step to. The help center documents both
-	 * keys, so a keypress that changes no pixel reads as a broken binding rather
-	 * than as an empty set; the set itself is chosen under Quick switch in `/settings models`.
-	 */
-	const announceEmptyScopedSet = (): void => {
-		notify(
-			"info",
-			"scoped models: nothing to cycle to; choose the cycle set under Quick switch in /settings models",
-			"scoped-models:empty",
-		);
-	};
-	/**
-	 * Ctrl+G d / /background. The dispatch tool owns the conversion and answers with
-	 * the line to show, so the refusal a review-gated or compete call returns is
-	 * rendered verbatim rather than restated here.
-	 */
-	const backgroundActiveDispatch = (): void => {
-		const outcome = deps.onBackgroundDispatch?.() ?? {
-			ok: false,
-			message: "background: dispatch backgrounding is unavailable in this session",
-		};
-		notify(outcome.ok ? "success" : "info", outcome.message, "dispatch:background");
-	};
+		openResumeOverlayState,
+		toggleDispatchBoardOverlay,
+		cancelSelectedDispatch,
+		steerSelectedDispatch,
+		cancelActiveRun,
+		startNewSession,
+		announceEmptyScopedSet,
+		backgroundActiveDispatch,
+	} = appOverlays;
 	// Built only when a pane host answered detection, so a session with no
 	// panes subscribes to nothing and the bus handlers do not exist at all.
 	// The factories arrive from the `--with-panes` composition root (or a
@@ -546,7 +393,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		pendingDecisions: () => detachedBatchDecisions(deps.dispatch),
 		chat: deps.chat,
 		operatorIdle: () =>
-			overlayLifecycle.getState() === "closed" &&
+			scope.overlayLifecycle.getState() === "closed" &&
 			editor.getText().length === 0 &&
 			!scope.leaderArmed &&
 			!scope.shutdownArmed &&
@@ -594,7 +441,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					// A dock that would not open or show (a pane too narrow, a refusing host)
 					// falls back to the Fleet Runs board, the workers surface without a dock.
 					const fallback =
-						origin === "composer" && workers.visibility() !== "visible" && overlayLifecycle.getState() === "closed";
+						origin === "composer" && workers.visibility() !== "visible" && scope.overlayLifecycle.getState() === "closed";
 					if (fallback) toggleDispatchBoardOverlay();
 					notify("warning", fallback ? `Fleet Runs board shown; ${result.reason}` : result.reason, "workers:refused");
 				}
@@ -859,7 +706,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				return blocker === null;
 			},
 			recordFeature,
-			openQueueNavigator: () => overlayLifecycle.openQueueNavigatorState(),
+			openQueueNavigator: () => scope.overlayLifecycle.openQueueNavigatorState(),
 			cycleOutputStyle,
 			toggleAutonomy: () => {
 				const settings = deps.getSettings?.();
@@ -882,7 +729,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
 			toggleWorkersDock: () => pressWorkersKey("composer"),
 		},
-		overlay: overlayLifecycle,
+		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),
 		onLeaderStateChange: (pending) => {
 			scope.leaderArmed = pending;
@@ -939,12 +786,12 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			...notifications,
 			dismiss: (idOrKey) => {
 				const offer = notifications.list().find((entry) => entry.key === REPORT_OFFER_NOTICE_KEY);
-				if (offer !== undefined && (offer.id === idOrKey || offer.key === idOrKey)) reportOffers?.decline();
+				if (offer !== undefined && (offer.id === idOrKey || offer.key === idOrKey)) scope.reportOffers?.decline();
 				return notifications.dismiss(idOrKey);
 			},
 			dismissAll: () => {
 				scope.updateMonitor?.dismiss();
-				if (notifications.list().some((entry) => entry.key === REPORT_OFFER_NOTICE_KEY)) reportOffers?.decline();
+				if (notifications.list().some((entry) => entry.key === REPORT_OFFER_NOTICE_KEY)) scope.reportOffers?.decline();
 				notifications.dismissAll();
 			},
 		},
@@ -955,7 +802,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			disposeProjectionPrimary: eventProjection.disposePrimary,
 			disposeStatus: presentation.disposeStatus,
 			disposeProjectionRemaining: eventProjection.disposeRemaining,
-			disposeOverlay: overlayLifecycle.dispose,
+			disposeOverlay: scope.overlayLifecycle.dispose,
 			stopAgentProgress: agentProgress.stop,
 			disposeChat: () => {
 				// Disposing empties the queues, and the exit screen still has to name what was in them.
@@ -1057,14 +904,14 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					scope.arcade.handleInput(data);
 					return { consume: true };
 				}
-				lastOperatorInputAt = Date.now();
-				reportOffers?.poke();
-				const overlayState = overlayLifecycle.getState();
+				scope.lastOperatorInputAt = Date.now();
+				scope.reportOffers?.poke();
+				const overlayState = scope.overlayLifecycle.getState();
 				try {
 					return listener(data);
 				} catch (error) {
 					if (overlayState === "closed") throw error;
-					overlayLifecycle.closeOverlay();
+					scope.overlayLifecycle.closeOverlay();
 					notify(
 						"error",
 						`Overlay closed after an input error: ${error instanceof Error ? error.message : String(error)}`,
@@ -1150,7 +997,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	void import("../domains/report/extension.js")
 		.then(({ startReportOfferWatcher }) => {
 			if (getTerminationCoordinator().getPhase() !== "idle") return;
-			reportOffers = startReportOfferWatcher({
+			scope.reportOffers = startReportOfferWatcher({
 				stateDir: deps.stateDir,
 				version: readPancodeVersion(),
 				sessionId: () => deps.session?.current()?.id ?? null,
@@ -1158,7 +1005,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				turnRunning: () => deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle",
 				// At yolo the operator may have walked away; an offer waits for a key pressed in the last two minutes.
 				attended: () =>
-					deps.getSettings?.().safety.autonomy !== "yolo" || Date.now() - lastOperatorInputAt < REPORT_OFFER_AWAY_MS,
+					deps.getSettings?.().safety.autonomy !== "yolo" || Date.now() - scope.lastOperatorInputAt < REPORT_OFFER_AWAY_MS,
 				show: (candidate) => {
 					// An offer and a tip never stand after the same turn: the offer takes the tip's place.
 					for (const entry of notifications.list()) if (entry.key?.startsWith("guidance.")) notifications.dismiss(entry.id);
@@ -1171,7 +1018,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					tui.requestRender();
 				},
 			});
-			getTerminationCoordinator().onDrain(() => reportOffers?.dispose());
+			getTerminationCoordinator().onDrain(() => scope.reportOffers?.dispose());
 		})
 		.catch(() => {
 			// The offer is optional; a watcher that cannot load leaves the session as it was.
@@ -1190,7 +1037,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			startupAbort.signal.aborted ||
 			process.cwd() !== startupWorkspace ||
 			JSON.stringify(deps.getSettings?.()) !== startupConfiguration ||
-			overlayLifecycle.getState() !== "closed" ||
+			scope.overlayLifecycle.getState() !== "closed" ||
 			editorSubmit.hasActiveEditorBash() ||
 			(deps.session?.current()?.id ?? null) !== (startupSession?.id ?? null) ||
 			editor.getText().length > 0 ||
@@ -1350,7 +1197,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 							isIdle: () => {
 								const queue = deps.chat.queuedMessages();
 								return (
-									overlayLifecycle.getState() === "closed" &&
+									scope.overlayLifecycle.getState() === "closed" &&
 									editor.getText().length === 0 &&
 									!scope.leaderArmed &&
 									!scope.shutdownArmed &&
