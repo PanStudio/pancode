@@ -80,4 +80,5 @@ function createRuntimeRegistration(
 		},
 	};
 }
+
 export { createRuntimeRegistration };
