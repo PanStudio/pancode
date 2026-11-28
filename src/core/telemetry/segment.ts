@@ -18,12 +18,20 @@ export function crc32(bytes: Uint8Array): string {
 }
 
 export function encodeTelemetryLine(value: TelemetryRecord | SegmentHeader): Buffer {
-	return frameTelemetryJson(JSON.stringify(value));
+	return frameJsonLine(JSON.stringify(value));
 }
 
-function frameTelemetryJson(text: string): Buffer {
+/** One JSON text as a framed line: the text, a tab, `#`, its CRC32 and a newline. Shared with the agent ledger. */
+export function frameJsonLine(text: string): Buffer {
 	const json = Buffer.from(text, "utf8");
 	return Buffer.concat([json, Buffer.from(`\t#${crc32(json)}\n`)]);
+}
+
+/** The JSON bytes of one framed line without its newline, or null when its checksum suffix is missing or wrong. */
+export function unframeLine(line: Buffer): Buffer | null {
+	const suffix = line.subarray(-10).toString("ascii");
+	const json = line.subarray(0, -10);
+	return /^\t#[0-9a-f]{8}$/.test(suffix) && crc32(json) === suffix.slice(2) ? json : null;
 }
 
 /**
@@ -52,7 +60,7 @@ export function encodeAcceptedTelemetryLine(record: TelemetryRecord): Buffer {
 			acceptedChars -= oldest.length;
 		}
 	}
-	return frameTelemetryJson(text);
+	return frameJsonLine(text);
 }
 
 function readTelemetryLine(text: string): RecordRead {
@@ -92,10 +100,8 @@ export function scanTelemetrySegment(bytes: Buffer, wanted?: readonly string[]):
 			result.tornTailBytes = bytes.length - offset;
 			break;
 		}
-		const line = bytes.subarray(offset, newline);
-		const suffix = line.subarray(-10).toString("ascii");
-		const json = line.subarray(0, -10);
-		if (!/^\t#[0-9a-f]{8}$/.test(suffix) || crc32(json) !== suffix.slice(2)) {
+		const json = unframeLine(bytes.subarray(offset, newline));
+		if (json === null) {
 			if (newline === bytes.length - 1) {
 				result.tornTailBytes = bytes.length - offset;
 				break;

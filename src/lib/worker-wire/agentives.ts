@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * The agent ledger's entry shapes. They live on the wire layer because the worker mirror parses the entries it is
+ * sent and refuses a bad proposal before it leaves the worker, and `src/worker` may not value-import a domain. The
+ * host kernel (`src/domains/agentives`) validates with the same schemas, so a worker-local refusal and the host's
+ * read the same.
+ *
+ * A proposer supplies the collective, refs, task, addressees and a body of a proposed kind. Every other field of an
+ * entry is stamped by the host. Out-of-bounds input is refused, never truncated.
+ */
+import type { Static, TSchema } from "typebox";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+import { checkRecordSchema } from "../../core/telemetry/record-check.js";
+import { RUN_OUTCOMES } from "../../core/telemetry/run-vocabulary.js";
+
+/** One encoded entry line, framing included. */
+export const LEDGER_ENTRY_MAX_BYTES = 8192;
+/** Discretionary posts one attempt may land (D9). Not configurable. */
+export const LEDGER_POSTS_PER_ATTEMPT = 20;
+
+const COLLECTIVE_ID = "^c[1-9][0-9]*$";
+const SEAT_ID = "^m[1-9][0-9]*$";
+const TASK_ID = "^t[1-9][0-9]*$";
+/** `e<seq>`: short enough that a weak model can retype it from a board. */
+const ENTRY_ID = "^e[1-9][0-9]*$";
+const DIGEST = "^[0-9a-f]{64}$";
+
+const CollectiveId = Type.String({ pattern: COLLECTIVE_ID });
+const SeatId = Type.String({ pattern: SEAT_ID });
+const TaskId = Type.String({ pattern: TASK_ID });
+const EntryId = Type.String({ pattern: ENTRY_ID });
+const Digest = Type.String({ pattern: DIGEST });
+const Text = (max: number) => Type.String({ minLength: 1, maxLength: max });
+const Count = (minimum: number) => Type.Integer({ minimum });
+const Strict = { additionalProperties: false } as const;
+
+/** Who may read an entry: `coord` (host, operator, main), `all` members, one seat, or one seat until a round barrier. */
+const Audience = Type.String({ pattern: "^(coord|all|slot:m[1-9][0-9]*|round:[1-9][0-9]*:m[1-9][0-9]*)$" });
+export type LedgerAudience = "coord" | "all" | `slot:${string}` | `round:${number}:${string}`;
+
+export const LEDGER_PRINCIPALS = ["host", "main", "operator", "member", "acp-client"] as const;
+export type LedgerPrincipal = (typeof LEDGER_PRINCIPALS)[number];
+
+const Author = Type.Object(
+	{
+		principal: Type.Enum(LEDGER_PRINCIPALS),
+		member: Type.Optional(SeatId),
+		run: Type.Optional(Text(128)),
+		node: Type.Optional(Text(128)),
+	},
+	Strict,
+);
+export type LedgerAuthor = Static<typeof Author>;
+
+const Body = <K extends string, P extends Record<string, TSchema>>(kind: K, properties: P) =>
+	Type.Object({ kind: Type.Literal(kind), ...properties }, Strict);
+
+const Paths = Type.Array(Text(200), { maxItems: 8 });
+
+/** Proposed by members and main, as coordination data. None changes what any agent is asked to do. */
+const PROPOSED_BODIES = {
+	claim: Body("claim", { scope: Type.Array(Text(200), { minItems: 1, maxItems: 8 }), intent: Text(200) }),
+	/** Cites the claim it releases in `refs`. */
+	release: Body("release", {}),
+	message: Body("message", { text: Text(1000) }),
+	finding: Body("finding", { claim: Text(400), path: Type.Optional(Text(400)), line: Type.Optional(Count(1)) }),
+	/** Cites the entry it reviews in `refs`. */
+	review: Body("review", { passed: Type.Boolean(), evidence: Text(400) }),
+	/** Inert until main or the operator submits it as a graph edit. `dependsOn` names keys in the proposal or task ids. */
+	"graph.propose": Body("graph.propose", {
+		tasks: Type.Array(
+			Type.Object(
+				{ key: Text(32), title: Text(200), dependsOn: Type.Array(Text(32), { maxItems: 8 }), writes: Paths },
+				Strict,
+			),
+			{ minItems: 1, maxItems: 8 },
+		),
+	}),
+};
+
+const TaskDef = Type.Object(
+	{ title: Text(200), dependsOn: Type.Array(TaskId, { maxItems: 32 }), writes: Paths, brief: Digest },
+	Strict,
+);
+const Settle = Type.Union([
+	Type.Object({ kind: Type.Literal("all") }, Strict),
+	Type.Object({ kind: Type.Literal("gate"), cycles: Count(1) }, Strict),
+	Type.Object(
+		{ kind: Type.Literal("winner"), confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]) },
+		Strict,
+	),
+	Type.Object(
+		{
+			kind: Type.Literal("synthesis"),
+			synthesis: Type.Union([Type.Literal("none"), Type.Literal("vote"), Type.Literal("judge")]),
+		},
+		Strict,
+	),
+]);
+
+export const COLLECTIVE_FORMS = ["peers", "competitors", "serialized"] as const;
+export const AUDIENCE_POLICIES = ["all", "slot", "round"] as const;
+export type AudiencePolicy = (typeof AUDIENCE_POLICIES)[number];
+export const ATTEMPT_OUTCOMES = [...RUN_OUTCOMES, "abandoned"] as const;
+export const GRANT_STATES = ["pending", "authorized", "denied", "expired", "revoked", "completed", "failed"] as const;
+export const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"] as const;
+
+/** Appended by the host only; each records what its named authority decided (spec 2.3). */
+const HOST_BODIES = {
+	"collective.open": Body("collective.open", {
+		form: Type.Enum(COLLECTIVE_FORMS),
+		audience: Type.Enum(AUDIENCE_POLICIES),
+		carry: Type.Enum(["none", "output"] as const),
+		failure: Type.Enum(["continue", "stop", "halt-on-quality"] as const),
+		settle: Settle,
+		limits: Type.Object({ workers: Count(1), writers: Count(0) }, Strict),
+		origin: Text(200),
+		plan: Type.Optional(Digest),
+		isolation: Type.Enum(["enforced", "unenforced"] as const),
+	}),
+	"graph.revise": Body("graph.revise", {
+		add: Type.Array(Type.Object({ task: TaskId, def: TaskDef }, Strict), { maxItems: 64 }),
+		revise: Type.Array(
+			Type.Object(
+				{ task: TaskId, base: Count(1), def: TaskDef, onRunning: Type.Enum(["refuse", "restart"] as const) },
+				Strict,
+			),
+			{ maxItems: 64 },
+		),
+		cancel: Type.Array(TaskId, { maxItems: 64 }),
+		rewire: Type.Array(
+			Type.Object({ task: TaskId, base: Count(1), dependsOn: Type.Array(TaskId, { maxItems: 32 }) }, Strict),
+			{ maxItems: 64 },
+		),
+		approval: Type.Optional(Text(200)),
+		plan: Type.Optional(Digest),
+	}),
+	"task.assign": Body("task.assign", { member: SeatId, attempt: Text(128), slot: Type.Optional(Count(1)) }),
+	"task.skip": Body("task.skip", { reason: Type.Enum(["unneeded", "upstream-failed", "upstream-cancelled"] as const) }),
+	"member.join": Body("member.join", {
+		member: SeatId,
+		attempt: Text(128),
+		agent: Text(200),
+		role: Text(64),
+		run: Text(128),
+		node: Text(128),
+		route: Type.Object({ target: Text(200), model: Text(200) }, Strict),
+		capabilities: Type.Object(
+			{
+				hostFacts: Type.Boolean(),
+				readBoard: Type.Boolean(),
+				propose: Type.Boolean(),
+				peerData: Type.Boolean(),
+				directive: Type.Boolean(),
+				abort: Type.Boolean(),
+			},
+			Strict,
+		),
+	}),
+	"attempt.end": Body("attempt.end", {
+		member: SeatId,
+		attempt: Text(128),
+		run: Type.Optional(Text(128)),
+		noRun: Type.Optional(Type.Enum(["cancelled-before-spawn", "queue-timeout", "retry-suppressed"] as const)),
+		outcome: Type.Enum(ATTEMPT_OUTCOMES),
+		settlement: Type.Optional(Digest),
+		evidence: Type.Optional(Text(400)),
+		preview: Type.Optional(Text(1000)),
+	}),
+	"round.barrier": Body("round.barrier", {
+		round: Count(1),
+		present: Type.Array(SeatId, { maxItems: 64 }),
+		missing: Type.Array(Type.Object({ member: SeatId, reason: Text(200) }, Strict), { maxItems: 64 }),
+	}),
+	verdict: Body("verdict", {
+		outcome: Type.Enum(VERDICT_OUTCOMES),
+		winner: Type.Optional(SeatId),
+		cycle: Count(1),
+		decision: Text(200),
+		packet: Digest,
+	}),
+	/** Cites its verdict in `refs`. */
+	decision: Body("decision", { act: Type.Enum(["confirm", "apply"] as const) }),
+	directive: Body("directive", { target: SeatId, sequence: Count(1), bytes: Count(0), hash: Digest }),
+	/** Cites its directive in `refs`. */
+	"directive.ack": Body("directive.ack", {
+		target: SeatId,
+		status: Type.Enum(["applied", "rejected"] as const),
+		reason: Type.Optional(Text(400)),
+	}),
+	grant: Body("grant", {
+		member: SeatId,
+		request: Text(128),
+		tool: Text(128),
+		actionClass: Text(64),
+		state: Type.Enum(GRANT_STATES),
+	}),
+	/** A request: only `attempt.end` proves a process ended. The target is one seat or the whole collective. */
+	stop: Body("stop", { target: Type.Union([SeatId, CollectiveId]), reason: Text(400) }),
+	"collective.close": Body("collective.close", {
+		outcome: Type.Enum(["succeeded", "failed", "canceled", "partial"] as const),
+		manifest: Digest,
+	}),
+	"collective.collect": Body("collective.collect", { session: Text(128) }),
+	"collective.told": Body("collective.told", {}),
+};
+
+type BodiesOf<M extends Record<string, TSchema>> = { [K in keyof M]: Static<M[K]> }[keyof M];
+export type ProposedBody = BodiesOf<typeof PROPOSED_BODIES>;
+export type HostBody = BodiesOf<typeof HOST_BODIES>;
+export type LedgerBody = ProposedBody | HostBody;
+export type LedgerKind = LedgerBody["kind"];
+export type ProposedKind = ProposedBody["kind"];
+export type HostKind = HostBody["kind"];
+export type BodyOf<K extends LedgerKind> = Extract<LedgerBody, { kind: K }>;
+export type CollectiveOpenBody = BodyOf<"collective.open">;
+export type LedgerTaskDef = Static<typeof TaskDef>;
+
+const BODY_SCHEMAS: Readonly<Record<string, TSchema>> = { ...PROPOSED_BODIES, ...HOST_BODIES };
+
+export function isProposedKind(kind: string): kind is ProposedKind {
+	return Object.hasOwn(PROPOSED_BODIES, kind);
+}
+
+/** The fields a proposer supplies (spec 2.1). */
+const Proposal = Type.Object(
+	{
+		collective: CollectiveId,
+		task: Type.Optional(TaskId),
+		to: Type.Optional(Type.Array(Type.Union([Type.Literal("main"), SeatId]), { minItems: 1, maxItems: 8 })),
+		refs: Type.Optional(Type.Array(EntryId, { minItems: 1, maxItems: 8 })),
+		body: Type.Object({ kind: Type.String() }),
+	},
+	Strict,
+);
+export type LedgerProposal = Omit<Static<typeof Proposal>, "body"> & { body: ProposedBody };
+
+export type LedgerParse<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+/** The first schema error as one line a weak model can act on: where, what, and how long the sent string was. */
+function firstError(schema: TSchema, value: unknown, label: string): string {
+	const [error] = Value.Errors(schema, value);
+	if (error === undefined) return `${label} is invalid`;
+	const at = error.instancePath === "" ? label : `${label} ${error.instancePath.slice(1).replaceAll("/", ".")}`;
+	const sent = instanceAt(value, error.instancePath);
+	return `${at} ${error.message}${typeof sent === "string" ? `; got ${sent.length}` : ""}`;
+}
+
+function instanceAt(value: unknown, pointer: string): unknown {
+	let current = value;
+	for (const part of pointer.split("/").slice(1)) {
+		if (current === null || typeof current !== "object") return undefined;
+		current = (current as Record<string, unknown>)[part];
+	}
+	return current;
+}
+
+/** The one proposal validator: the worker tool refuses with it synchronously, the host again at admission. */
+export function parseLedgerProposal(value: unknown): LedgerParse<LedgerProposal> {
+	if (!Value.Check(Proposal, value)) return { ok: false, reason: firstError(Proposal, value, "proposal") };
+	const kind = value.body.kind;
+	if (!isProposedKind(kind)) return { ok: false, reason: `unknown proposal kind ${kind}` };
+	const schema = PROPOSED_BODIES[kind];
+	if (!Value.Check(schema, value.body)) return { ok: false, reason: firstError(schema, value.body, kind) };
+	return { ok: true, value: value as LedgerProposal };
+}
+
+/** One entry as stored and sent (spec 2.1). Every field but `collective`, `refs`, `task`, `to` and `body` is host-stamped. */
+const Envelope = Type.Object(
+	{
+		v: Type.Literal(1),
+		seq: Count(1),
+		id: EntryId,
+		at: Text(40),
+		epoch: Count(1),
+		collective: CollectiveId,
+		author: Author,
+		aud: Audience,
+		refs: Type.Optional(Type.Array(EntryId, { minItems: 1, maxItems: 8 })),
+		task: Type.Optional(TaskId),
+		rev: Type.Optional(Count(1)),
+		to: Type.Optional(Type.Array(Type.Union([Type.Literal("main"), SeatId]), { minItems: 1, maxItems: 8 })),
+		body: Type.Object({ kind: Type.String() }),
+		flow: Type.Optional(Digest),
+		prev: Digest,
+	},
+	Strict,
+);
+export type LedgerEntry = Omit<Static<typeof Envelope>, "body" | "aud"> & { aud: LedgerAudience; body: LedgerBody };
+
+/** Null for anything that is not a well-formed entry, so a mirror never renders a malformed one as admitted. */
+export function parseLedgerEntry(value: unknown): LedgerEntry | null {
+	if (!checkRecordSchema(Envelope, value) || value.id !== `e${value.seq}`) return null;
+	const schema = BODY_SCHEMAS[value.body.kind];
+	if (schema === undefined || !checkRecordSchema(schema, value.body)) return null;
+	return value as LedgerEntry;
+}
