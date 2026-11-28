@@ -35,7 +35,13 @@ export function createSessionLedgerTool(dispatch: DispatchContract, flow?: Regis
 					const source = readLedgerSource(id);
 					if (source.entries.length === 0) return null;
 					const page = workerPage(source, { role: "coord", flowAdmits: () => true }, 0, Number.POSITIVE_INFINITY);
-					return { open: openCollectiveOf(id) !== null, watermark: page.head, entries: page.entries, flows: page.flows };
+					return {
+						open: openCollectiveOf(id) !== null,
+						watermark: page.head,
+						entries: page.entries,
+						flows: page.flows,
+						self: "main",
+					};
 				},
 				post(proposal, flowRestrictions) {
 					const refusal = flow?.refusal();

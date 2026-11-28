@@ -239,6 +239,8 @@ export interface AgentLedgerBoard {
 	watermark: number;
 	entries: ReadonlyArray<LedgerWireEntry>;
 	flows: ReadonlyMap<string, FlowRestrictionSet>;
+	/** Who reads it: the worker's seat (`m2`), or `main`. */
+	self: string;
 }
 
 /**

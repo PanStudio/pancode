@@ -20,7 +20,7 @@ import { createWorkerAgentLedgerPort } from "../../src/worker/ledger-mirror.js";
  * would page back arrives through acceptPage.
  */
 
-const LEDGER = { id: "ledger-1", collective: "c1", task: "t2", view: "all" } as const;
+const LEDGER = { id: "ledger-1", collective: "c1", member: "m2", task: "t2", view: "all" } as const;
 
 function workerLedger(ledger: typeof LEDGER | null = LEDGER) {
 	const frames: WorkerControlFrame[] = [];
@@ -183,6 +183,53 @@ describe("ledger tool", () => {
 		ok(!board.output.includes("leaked view"), board.output);
 		strictEqual(f.frames.length, 0, "reads never post");
 		deepStrictEqual(f.cursors, [1, 2, 3]);
+	});
+
+	it("opens the board with the seats the reader can address, its own marked, whatever the read filters", async () => {
+		const f = workerLedger();
+		const host = (seq: number, body: LedgerBody, task?: string): LedgerWireEntry => ({
+			...entry(seq, "m1", body),
+			author: { principal: "host" },
+			...(task === undefined ? {} : { task }),
+		});
+		const def = (title: string) => ({ title, dependsOn: [], writes: [], brief: "0".repeat(64) });
+		const join = (seq: number, member: string): LedgerWireEntry =>
+			host(seq, {
+				kind: "member.join",
+				member,
+				attempt: `a-${member}`,
+				agent: "coder",
+				role: "builder",
+				run: `run-${member}`,
+				node: "local",
+				route: { target: "t", model: "m" },
+				capabilities: { hostFacts: true, readBoard: true, propose: true, peerData: true, directive: true, abort: true },
+			});
+		f.port.acceptPage(
+			f.page({
+				entries: [
+					host(1, {
+						kind: "graph.revise",
+						add: [
+							{ task: "t1", def: def("alpha") },
+							{ task: "t2", def: def("beta") },
+						],
+						revise: [],
+						cancel: [],
+						rewire: [],
+					}),
+					host(2, { kind: "task.assign", member: "m1", attempt: "a-m1" }, "t1"),
+					host(3, { kind: "task.assign", member: "m2", attempt: "a-m2" }, "t2"),
+					host(4, { kind: "task.assign", member: "m3", attempt: "a-m3" }),
+					join(5, "m3"),
+					entry(6, "m1", { kind: "finding", claim: "add returns a plus b" }),
+				],
+			}),
+		);
+		for (const args of [{ action: "read" }, { action: "read", kinds: '["finding"]', since: 5 }]) {
+			const read = await f.call(args);
+			ok(read.kind === "ok" && read.output.startsWith("Seats: m1 alpha, m2 beta (you), m3 coder\n"), JSON.stringify(read));
+		}
 	});
 
 	it("refuses each malformed post by naming the field, and posts nothing", async () => {
