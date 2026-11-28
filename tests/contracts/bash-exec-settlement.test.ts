@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotThrow, match, ok, strictEqual } from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { type spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +18,7 @@ import {
 import { bashShellEnvironment, POSIX_BASH, resolveBashShell } from "../../src/core/bash-shell.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
 import { setRunDeadline } from "../../src/core/termination-phase.js";
-import { win32TaskkillSpec } from "../../src/core/win32-taskkill.js";
+import { signalWin32ProcessTree, win32TaskkillSpec } from "../../src/core/win32-taskkill.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -537,6 +538,28 @@ describe("Windows process-tree taskkill command (C78)", () => {
 			args: ["/PID", "4321", "/T", "/F"],
 			options: { stdio: "ignore", windowsHide: true },
 		});
+	});
+
+	it("is spawned by one owner that falls back to the direct child when taskkill.exe cannot start", () => {
+		const spawned: unknown[][] = [];
+		const killer = new EventEmitter();
+		const spawnKiller = ((...args: unknown[]) => {
+			spawned.push(args);
+			return killer;
+		}) as unknown as typeof spawn;
+		let fallbacks = 0;
+		const fallback = () => {
+			fallbacks += 1;
+		};
+		strictEqual(signalWin32ProcessTree(undefined, "SIGTERM", fallback, spawnKiller), false);
+		strictEqual(signalWin32ProcessTree(0, "SIGTERM", fallback, spawnKiller), false);
+		strictEqual(spawned.length, 0);
+		strictEqual(signalWin32ProcessTree(4321, "SIGKILL", fallback, spawnKiller), true);
+		const forced = win32TaskkillSpec(4321, true);
+		deepStrictEqual(spawned, [[forced.command, forced.args, forced.options]]);
+		strictEqual(fallbacks, 0);
+		killer.emit("error", new Error("spawn taskkill.exe ENOENT"));
+		strictEqual(fallbacks, 1);
 	});
 });
 

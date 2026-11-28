@@ -45,7 +45,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS } from "./tool-env-controls.js";
-import { win32TaskkillSpec } from "./win32-taskkill.js";
+import { signalWin32ProcessTree } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -834,14 +834,13 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
-			if (pid && process.platform === "win32" && Number.isSafeInteger(pid) && pid > 0) {
-				const { command, args, options: taskkillOptions } = win32TaskkillSpec(pid, signalName === "SIGKILL");
-				const killer = spawn(command, args, taskkillOptions);
-				killer.once("error", () => {
+			if (
+				process.platform === "win32" &&
+				signalWin32ProcessTree(pid, signalName, () => {
 					if (!settled && child.exitCode === null) child.kill(signalName);
-				});
+				})
+			)
 				return;
-			}
 			if (pid && process.platform !== "win32") {
 				// A sandboxed payload sits in its own session inside the sandbox, out of
 				// the launcher's group. TERM goes to the payload alone so its own

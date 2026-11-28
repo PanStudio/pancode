@@ -922,7 +922,7 @@ function shownUntil(text: string, from: number): number {
 /**
  * A call whose input is still streaming. Copilot sends a call's arguments as input deltas and again whole with the
  * message; until the deltas parse, `partialJson` holds them and marks the arguments as not yet final, which the
- * tool-call flood check skips (row 385). The message replaces the block, so the mark never reaches the transcript.
+ * tool-call flood check skips. The message replaces the block, so the mark never reaches the transcript.
  */
 type StreamingToolCall = ToolCall & { partialJson?: string };
 
@@ -1104,7 +1104,7 @@ class Step {
 		if (delta.length === 0) return;
 		// The call's arguments become its parsed input once that input is whole JSON; until then they are the partial
 		// arguments and the block carries the text so far as `partialJson`, the mark of a call whose arguments are not
-		// yet final (row 385).
+		// yet final.
 		const block = this.message.content[index] as StreamingToolCall;
 		const input = this.streamedInputs.get(block);
 		if (block.partialJson !== undefined && input !== undefined) {
