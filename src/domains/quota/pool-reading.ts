@@ -122,7 +122,7 @@ export function codexAccess(signal: CodexLimitSignal): { access: QuotaAccess; ov
 const UNITS = { m: 60, h: 3_600, d: 86_400 } as const;
 
 /** Seconds a provider's own window name states: "5h", "7d", "30m" or "weekly". Anything else states none. */
-export function namedWindowSeconds(name: string): number | undefined {
+function namedWindowSeconds(name: string): number | undefined {
 	if (name.toLowerCase() === "weekly") return 7 * 86_400;
 	const match = /^(\d{1,6})([mhd])$/.exec(name);
 	if (!match) return undefined;
