@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { heldLedger, pendingGraphProposals } from "../domains/agentives/index.js";
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type { DispatchContract, DispatchRequest, WorkerGrantView } from "../domains/dispatch/contract.js";
 import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
+import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../domains/dispatch/execution-plan.js";
 import { executePlan } from "../domains/dispatch/execution-scheduler.js";
 import { withDispatchIntentWriteRoots } from "../domains/dispatch/intent.js";
@@ -104,8 +106,14 @@ async function runDetachedCollective(
 	if (preview === undefined || collectives === undefined) {
 		return { kind: "error", message: "dispatch: detached collective requires preview and collectives support" };
 	}
+	const specs = deps.getAgentSpecs();
 	const steps: ExecutionPlanAgentStep[] = requests.map((request, index) => {
-		const isWorkspace = (request.intent?.writeRoots.length ?? 0) > 0;
+		const spec = specs.find((candidate) => candidate.id === request.agentId);
+		const isWorkspace =
+			request.readOnly !== true &&
+			((request.intent?.writeRoots.length ?? 0) > 0 ||
+				spec?.capabilityClass === "workspace-edit" ||
+				spec?.capabilityClass === "artifact-write");
 		return {
 			kind: "agent",
 			id: `task-${index + 1}`,
@@ -149,6 +157,7 @@ async function runDetachedCollective(
 	const providedOwnerId = options?.reservationOwnerId;
 	let providedOwnerUsed = false;
 	let syntheticReserveSeq = 0;
+	const launchedSteps = new Set<string>();
 	const ledgerId = sessionLedgerId(deps.dispatch, sessionId);
 	const readOnlyPlan =
 		options?.readOnlyPlan ?? steps.every((step) => step.scope === "readonly" && (step.writes?.length ?? 0) === 0);
@@ -158,9 +167,48 @@ async function runDetachedCollective(
 		ownerSessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
 		readOnlyPlan,
 		ledgerId,
+		initialStepWrites(step) {
+			const writeRoots = byStep.get(step.id)?.intent?.writeRoots;
+			if (writeRoots !== undefined && writeRoots.length > 0) return [...writeRoots];
+			return step.scope === "workspace" ? ["."] : [];
+		},
 		onCollectiveOpened(handle) {
 			openedHandle = handle;
 			checkStartupReady();
+		},
+		awaitPendingDecisions(handle) {
+			const held = heldLedger(handle.ledgerId);
+			const current = held?.collective(handle.collectiveId);
+			if (
+				held === undefined ||
+				current === undefined ||
+				current.close !== undefined ||
+				pendingGraphProposals(current).length === 0
+			) {
+				return Promise.resolve();
+			}
+			const baselineTaskCount = current.tasks.length;
+			const baselineRevs = new Map(current.tasks.map((task) => [task.id, task.rev]));
+			const shouldWake = (view: ReturnType<typeof held.collective>): boolean => {
+				if (view === undefined || view.close !== undefined) return true;
+				if (pendingGraphProposals(view).length === 0) return true;
+				if (view.tasks.length > baselineTaskCount) return true;
+				return view.tasks.some((task) => task.rev > (baselineRevs.get(task.id) ?? 0));
+			};
+			return new Promise<void>((resolve) => {
+				let settled = false;
+				let unsubscribe = (): void => {};
+				const finish = (): void => {
+					if (settled) return;
+					settled = true;
+					unsubscribe();
+					resolve();
+				};
+				unsubscribe = held.onAppend(() => {
+					if (shouldWake(held.collective(handle.collectiveId))) finish();
+				});
+				if (shouldWake(held.collective(handle.collectiveId))) finish();
+			});
 		},
 		onEditAddStep(step, request) {
 			if (request !== undefined) byStep.set(step.id, structuredClone(request));
@@ -171,13 +219,22 @@ async function runDetachedCollective(
 		onEditReviseStep(step, change) {
 			const existing = byStep.get(step.id);
 			if (existing === undefined) return;
-			byStep.set(step.id, {
+			const next: DispatchRequest = {
 				...existing,
 				task: change.task ?? step.task,
-				...(change.writes !== undefined && existing.intent !== undefined
-					? { intent: withDispatchIntentWriteRoots(existing.intent, change.writes) }
-					: {}),
-			});
+			};
+			if (change.writes !== undefined) {
+				if (existing.intent !== undefined) {
+					next.intent = withDispatchIntentWriteRoots(existing.intent, change.writes);
+				}
+				if (change.writes.length > 0) {
+					next.writeRoots = [...change.writes];
+				} else {
+					delete next.writeRoots;
+					next.readOnly = true;
+				}
+			}
+			byStep.set(step.id, next);
 		},
 		preflight(step) {
 			const request = byStep.get(step.id);
@@ -196,9 +253,13 @@ async function runDetachedCollective(
 		async run(step, handoffs, reservation, place) {
 			const base = byStep.get(step.id);
 			if (base === undefined) throw new Error(`detached plan step '${step.id}' has no request`);
+			const isFirstLaunch = !launchedSteps.has(step.id);
+			launchedSteps.add(step.id);
+			const { reservation: _staleReservation, runIdHint: baseRunIdHint, ...cleanBase } = base;
 			const useReservation = providedOwnerId !== undefined && reservation.ownerId === providedOwnerId;
 			const request: DispatchRequest = {
-				...base,
+				...cleanBase,
+				...(isFirstLaunch && baseRunIdHint !== undefined ? { runIdHint: baseRunIdHint } : {}),
 				predecessorHandoffs: handoffs,
 				...(useReservation ? { reservation } : {}),
 				...place,
@@ -226,7 +287,7 @@ async function runDetachedCollective(
 				})),
 			};
 		},
-		cancel: (assignmentId) => deps.dispatch.abort(assignmentId),
+		cancel: (assignmentId, reason) => deps.dispatch.abort(assignmentId, reason),
 		release: (ownerId) => {
 			if (providedOwnerId !== undefined && ownerId === providedOwnerId) deps.dispatch.reservations?.release(ownerId);
 		},
@@ -252,7 +313,9 @@ async function runDetachedCollective(
 	);
 	await startupPromise;
 	// Keep the background scheduler promise handled after startup succeeds.
-	planPromise.catch(() => {});
+	planPromise.catch((error) => {
+		reportDispatchDiagnostic("detached collective scheduler", error);
+	});
 
 	const runs = initialStepIds.map((id) => startedByStep.get(id) as DetachedBatchRun);
 	const assignmentIds = runs.map((run) => run.assignmentId);
