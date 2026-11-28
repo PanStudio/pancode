@@ -6,21 +6,6 @@ import type { SessionEntry } from "../domains/session/entries.js";
 import type { MessagePathTone } from "../domains/session/message-path-view.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
-import { AccountabilityArtifactProvider, SafetyAuditArtifactProvider } from "./view-artifacts/accountability.js";
-import { DispatchArtifactProvider } from "./view-artifacts/dispatch-results.js";
-import { EvidenceArtifactProvider, RunRecordArtifactProvider } from "./view-artifacts/run-records.js";
-import {
-	CompactionArtifactProvider,
-	MessagePathArtifactProvider,
-	PromptManifestArtifactProvider,
-	ProtectedArtifactProvider,
-	TaskLedgerArtifactProvider,
-} from "./view-artifacts/session-records.js";
-import {
-	ScreenshotArtifactProvider,
-	ToolOutputArtifactProvider,
-	WorkspaceArtifactProvider,
-} from "./view-artifacts/workspace-files.js";
 
 export type ViewArtifactCategory =
 	| "changes"
@@ -151,25 +136,6 @@ export type ViewArtifactVerification =
 export function workspaceArtifactFormat(path: string): ViewArtifactFormat {
 	const lower = path.toLowerCase();
 	return lower.endsWith(".md") || lower.endsWith(".markdown") ? "markdown" : "text";
-}
-
-export function createDefaultArtifactProviders(deps: ArtifactProviderDeps): ArtifactProvider[] {
-	return [
-		{ category: "transcript", list: async () => deps.readTranscript?.() ?? [] },
-		new MessagePathArtifactProvider(deps),
-		new AccountabilityArtifactProvider(deps),
-		new EvidenceArtifactProvider(deps),
-		new RunRecordArtifactProvider(deps),
-		new DispatchArtifactProvider(deps),
-		new TaskLedgerArtifactProvider(deps),
-		new WorkspaceArtifactProvider(deps),
-		new ToolOutputArtifactProvider(deps),
-		new ScreenshotArtifactProvider(deps),
-		new ProtectedArtifactProvider(deps),
-		new CompactionArtifactProvider(deps),
-		new PromptManifestArtifactProvider(deps),
-		new SafetyAuditArtifactProvider(deps),
-	];
 }
 
 function sortViewArtifacts(artifacts: ReadonlyArray<ViewArtifact>): ViewArtifact[] {
