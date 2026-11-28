@@ -22,7 +22,7 @@ import { permissionHoldBackstopAt } from "../lib/worker-wire/protocol.js";
 import { resolveAgentTools, type ToolTelemetry } from "../tools/agent-tools.js";
 import { runObservationPool } from "../tools/observation.js";
 import type { WorkerDecisionBinding } from "../worker/stdin-demux.js";
-import { createEngineAgent, type EngineAgentOptions } from "./agent.js";
+import { createEngineAgent, type EngineAgentOptions, type EnginePrepareNextTurnUpdate } from "./agent.js";
 import { workerCacheFamilyId } from "./apis/cache-family.js";
 import { startClaudeSdkWorkerRun } from "./claude/sdk-runtime.js";
 import { disableCopilotConversationResume } from "./copilot/session-fs.js";
@@ -321,6 +321,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		beforeStreamRequest,
 		beforeToolCall,
 		finishTurn,
+		prepareNextTurnWithContext: () => peerDataTurn(input, phase),
 		// Each round sends through engineStreamSimple, whose guard sees the evicted request.
 		delegateGuardsToolArguments: true,
 		streamFn,
@@ -410,6 +411,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 			scope.workerStopCause ??= cause === "internal" ? "internal" : "parent_cancel";
 			agent.abort();
 		},
+		// Directives only: peer data never takes this path (spec 5.3).
 		steer: (text: string) => {
 			const trimmed = text.trim();
 			if (trimmed.length === 0) return false;
@@ -437,4 +439,15 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 			return true;
 		},
 	};
+}
+
+/**
+ * Messages peers addressed to this run, at a boundary of the running loop only: Pi calls this between turns, never
+ * after the loop ended, so peer data cannot wake an idle run. Only the work phase takes them; a handback or sealed
+ * round is answering for the run, and what waits stays on the board.
+ */
+function peerDataTurn(input: WorkerRunInput, phase: WorkerRunScope["phase"]): EnginePrepareNextTurnUpdate {
+	if (phase.toolsLocked || phase.sealedBy !== null || phase.lastRound !== null) return undefined;
+	const block = input.peerData?.take() ?? null;
+	return block === null ? undefined : { messages: [taskMessage(block)] };
 }

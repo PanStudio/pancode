@@ -232,7 +232,12 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					if (steeringProvenanceClosed) return false;
 					const canonicalText = text.trim();
 					const sequence = steeringProvenance.length + 1;
-					if (canonicalText.length === 0 || !sendToWorker({ type: "steer", text: canonicalText, sequence })) return false;
+					if (canonicalText.length === 0) return false;
+					attempt.directives?.record(sequence, canonicalText);
+					if (!sendToWorker({ type: "steer", text: canonicalText, sequence })) {
+						attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");
+						return false;
+					}
 					steeringProvenance.push({
 						sequence,
 						bytes: Buffer.byteLength(canonicalText, "utf8"),

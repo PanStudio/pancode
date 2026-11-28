@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export type { LedgerReader } from "./audience.js";
 export { visibleTo } from "./audience.js";
+export type { PeerDelivery, PeerDeliveryOptions, PeerRecipient } from "./delivery.js";
+export { createPeerDelivery } from "./delivery.js";
+export type { DirectiveRecorder, DirectiveRecorderOptions } from "./directives.js";
+export { createDirectiveRecorder } from "./directives.js";
 export type {
 	AgentivesState,
 	AttemptView,
