@@ -399,7 +399,8 @@ async function agyDispatch(
 			agentId: "agy-fixture",
 			task: "pick a branch",
 			executionRole: "explorer",
-			requestOrigin: "internal",
+			// Consumer agy acp is attended-only; an internal origin is refused at admission.
+			requestOrigin: "user",
 		});
 		const questions: unknown[] = [];
 		for await (const event of run.events) {
