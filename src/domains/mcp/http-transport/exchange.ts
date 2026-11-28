@@ -248,6 +248,7 @@ async function readHttpAnswer(
 				if (done) return false;
 				const events = parser.push(value);
 				if (events === "oversized") {
+					await reader.cancel().catch(() => {});
 					scope.fatal(
 						new McpError(
 							"protocol",

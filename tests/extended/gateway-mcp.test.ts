@@ -2234,6 +2234,33 @@ describe("remote Streamable HTTP MCP safeguards", () => {
 		}
 	});
 
+	it("cancels an SSE answer whose event exceeds the message cap, though the server keeps it open", async () => {
+		let cancelled = false;
+		const server = remoteMcpFetch((message) => {
+			if (message.method !== "tools/call") return undefined;
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(`data: ${"x".repeat(96 * 1024)}\n\n`));
+				},
+				cancel() {
+					cancelled = true;
+				},
+			});
+			return new Response(body, { headers: { "content-type": "text/event-stream" } });
+		});
+		const client = createMcpClient(
+			{ id: "remote", url: REMOTE_MCP_URL },
+			{ workspaceRoot: "/", fetch: server.fetch, maxLineBytes: 64 * 1024, initializeTimeoutMs: 2_000 },
+		);
+		try {
+			await client.initialize();
+			await rejects(client.callTool("echo", {}), /exceeds the 65536-byte message cap/u);
+			ok(cancelled, "the oversized response body must be cancelled, not only released");
+		} finally {
+			await client.close();
+		}
+	});
+
 	it("reloadDeclarations detects user fileTargets changes even though fileTargets is outside the digest", async () => {
 		const env = await isolatePancodeEnv("pancode-mcp-reload-targets-");
 		try {
