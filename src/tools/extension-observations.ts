@@ -39,7 +39,7 @@ export function subscribeExtensionObservations(
 				cacheWriteTokens: sumFacts([tokens.cacheWrite]),
 				costUsd: pricing.pricedBy === "none" ? null : sumFacts([pricing.usd]),
 				model: p.wireModelId,
-				target: p.targetId,
+				connection: p.targetId,
 			};
 			send({ event: "dispatch_completed", runId: p.runId, agentId: p.agentId, durationMs: p.durationMs, usage });
 		}),
@@ -188,7 +188,7 @@ export function createTurnObservations(observe: (observation: ExtensionObservati
 					cacheWriteTokens: summary.cacheWriteTokens,
 					costUsd: null,
 					model: summary.modelId,
-					target: summary.targetId,
+					connection: summary.targetId,
 				},
 			});
 		},
