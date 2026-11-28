@@ -54,7 +54,7 @@ const base: RunEnvelope = {
 	agentId: "researcher",
 	executionRole: "explorer",
 	task: "Review fixture evidence",
-	targetId: "fixture-target",
+	connectionId: "fixture-target",
 	wireModelId: "fixture-model",
 	runtimeId: "openai-compat",
 	runtimeKind: "http",

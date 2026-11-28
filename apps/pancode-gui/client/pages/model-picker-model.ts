@@ -17,7 +17,7 @@ export interface ModelOption {
 /** Older servers omit this detail; a generic failure must never invent recovery choices. */
 export function modelSelectionRefusal(problem: unknown): {
 	code: "model_not_declared";
-	targetId: string | null;
+	connectionId: string | null;
 	requestedModel: string | null;
 	availableModels: string[];
 	remedy: string;
@@ -28,8 +28,8 @@ export function modelSelectionRefusal(problem: unknown): {
 	if (
 		!("code" in detail) ||
 		detail.code !== "model_not_declared" ||
-		!("targetId" in detail) ||
-		!(detail.targetId === null || (typeof detail.targetId === "string" && detail.targetId.length <= 128)) ||
+		!("connectionId" in detail) ||
+		!(detail.connectionId === null || (typeof detail.connectionId === "string" && detail.connectionId.length <= 128)) ||
 		!("requestedModel" in detail) ||
 		!(
 			detail.requestedModel === null ||
@@ -48,7 +48,7 @@ export function modelSelectionRefusal(problem: unknown): {
 		return null;
 	return {
 		code: detail.code,
-		targetId: detail.targetId,
+		connectionId: detail.connectionId,
 		requestedModel: detail.requestedModel,
 		availableModels: [...new Set(detail.availableModels)],
 		remedy: detail.remedy,
@@ -57,7 +57,7 @@ export function modelSelectionRefusal(problem: unknown): {
 
 /** A refusal's replacements belong only to the exact connection that refused the request. */
 export function modelRefusalChoices(refusal: ReturnType<typeof modelSelectionRefusal>, target: string): string[] {
-	return refusal?.targetId === target ? refusal.availableModels : [];
+	return refusal?.connectionId === target ? refusal.availableModels : [];
 }
 
 /**

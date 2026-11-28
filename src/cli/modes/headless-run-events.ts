@@ -97,7 +97,7 @@ export function assistantError(message: AgentMessage | undefined): string | null
 	const raw = (message as { errorMessage?: unknown }).errorMessage;
 	// A request that never reached the endpoint ends with the setup status's sentence, the one the banner and doctor print.
 	const route = (message as { failureRoute?: Parameters<typeof missingFromFailedCall>[0] }).failureRoute;
-	const unanswered = typeof route?.targetId === "string" ? missingFromFailedCall(route) : null;
+	const unanswered = typeof route?.connectionId === "string" ? missingFromFailedCall(route) : null;
 	const fix = unanswered !== null ? ` ${describeMissing(unanswered).sentence}` : "";
 	// A provider's error can quote the URL it failed on, and from here it reaches stderr, the frame and the run record (#446).
 	if (typeof raw === "string" && raw.length > 0)

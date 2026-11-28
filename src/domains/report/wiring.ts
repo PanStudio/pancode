@@ -6,7 +6,7 @@ import type { ReportTextDeps, ReportTextHost } from "./text-flow.js";
 
 export interface ReportWiringSource {
 	stateDir: string;
-	session: () => { id: string; cwd: string; model: string | null; target: string | null } | null | undefined;
+	session: () => { id: string; cwd: string; model: string | null; connection: string | null } | null | undefined;
 	autonomy: () => string;
 	identitySettings: () => IdentitySettings;
 }
@@ -27,7 +27,7 @@ export function reportWiring(source: ReportWiringSource) {
 				cwd: meta.cwd,
 				facts: {
 					...(meta.model ? { model: meta.model } : {}),
-					...(meta.target ? { runtime: meta.target } : {}),
+					...(meta.connection ? { runtime: meta.connection } : {}),
 					autonomy: source.autonomy(),
 				},
 			};

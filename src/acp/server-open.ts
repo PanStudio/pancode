@@ -27,7 +27,7 @@ import type { AcpServerScope } from "./server-scope.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import { loadFailure } from "./server-tool-updates.js";
 import { trustResultMeta } from "./trust-notice.js";
-import { ACP_MAX_MODEL_ID_BYTES, ACP_MAX_TARGET_ID_BYTES, ACP_SESSION_META_KEY } from "./types.js";
+import { ACP_MAX_CONNECTION_ID_BYTES, ACP_MAX_MODEL_ID_BYTES, ACP_SESSION_META_KEY } from "./types.js";
 
 export async function attachClientMcpServers(
 	options: PancodeAcpServerOptions,
@@ -58,7 +58,7 @@ export async function attachClientMcpServers(
 export function routingSnapshot(options: PancodeAcpServerOptions): AcpRoutingSnapshot {
 	const route = options.routing?.() ?? { target: null, model: null };
 	return {
-		target: safeConfiguredIdentifier(route.target, ACP_MAX_TARGET_ID_BYTES),
+		target: safeConfiguredIdentifier(route.target, ACP_MAX_CONNECTION_ID_BYTES),
 		model: safeConfiguredIdentifier(route.model, ACP_MAX_MODEL_ID_BYTES),
 	};
 }
@@ -99,7 +99,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			}
 			options.chat.resetForSession?.(null);
 			const autonomy = options.autonomy?.() ?? DEFAULT_AUTONOMY_LEVEL;
-			const boundTarget = safeConfiguredIdentifier(meta?.target ?? route.target, ACP_MAX_TARGET_ID_BYTES);
+			const boundTarget = safeConfiguredIdentifier(meta?.connection ?? route.target, ACP_MAX_CONNECTION_ID_BYTES);
 			const boundModel = safeConfiguredIdentifier(meta?.model ?? route.model, ACP_MAX_MODEL_ID_BYTES);
 			const session: AcpServerSession = {
 				id,
@@ -164,7 +164,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 						leafTurnId,
 						id,
 						scope.canonicalCwd,
-						options.session?.history().find((meta) => meta.id === id)?.target ?? null,
+						options.session?.history().find((meta) => meta.id === id)?.connection ?? null,
 					)
 				: undefined,
 		};
@@ -248,7 +248,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 					options.session.leafId(session.id),
 					session.id,
 					scope.canonicalCwd,
-					scope.guards.workspaceMeta(session.id).target,
+					scope.guards.workspaceMeta(session.id).connection,
 				);
 			} catch (error) {
 				throw loadFailure(error);
@@ -317,7 +317,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			try {
 				entries = options.readSessionEntries(id);
 				const leaf = options.session.leafId(id);
-				replay = replayToClient ? prepareAcpReplay(entries, leaf, id, scope.canonicalCwd, stored.target) : undefined;
+				replay = replayToClient ? prepareAcpReplay(entries, leaf, id, scope.canonicalCwd, stored.connection) : undefined;
 			} catch (error) {
 				throw loadFailure(error);
 			}
@@ -334,7 +334,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 					id,
 				);
 				replay = replayToClient
-					? prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.target)
+					? prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.connection)
 					: undefined;
 			} catch (error) {
 				await options.mcpCapabilities?.detachClientServers();
@@ -361,7 +361,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 				cwd: scope.canonicalCwd,
 				autonomy,
 				autonomySource: "settings",
-				target: safeConfiguredIdentifier(recordedRoute.target, ACP_MAX_TARGET_ID_BYTES),
+				target: safeConfiguredIdentifier(recordedRoute.target, ACP_MAX_CONNECTION_ID_BYTES),
 				model: safeConfiguredIdentifier(recordedRoute.model, ACP_MAX_MODEL_ID_BYTES),
 				thinkingLevel: options.settings?.read().thinkingLevel ?? "off",
 				createdAt: stored.createdAt,

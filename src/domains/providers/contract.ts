@@ -16,8 +16,8 @@ import type { ProbeModelStatus, ProbeSurfaceMap, RuntimeDescriptor } from "./typ
  */
 export type ContextWindowProvenance = "configured" | "discovered" | "catalog" | "runtime-default";
 
-const TARGET_HEALTH_STATUSES = ["healthy", "degraded", "unknown", "down"] as const;
-export type ConnectionHealthStatus = (typeof TARGET_HEALTH_STATUSES)[number];
+const CONNECTION_HEALTH_STATUSES = ["healthy", "degraded", "unknown", "down"] as const;
+export type ConnectionHealthStatus = (typeof CONNECTION_HEALTH_STATUSES)[number];
 
 export interface ConnectionHealth {
 	status: ConnectionHealthStatus;

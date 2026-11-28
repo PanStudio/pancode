@@ -1171,7 +1171,7 @@ function prepareProjectLayers(
  * The notice a project layer's `connections` list earns when the user layer has one too: arrays replace on merge, so the
  * operator's own targets, and the stored credentials their entries name, are gone in this checkout.
  */
-export const PROJECT_TARGETS_REPLACE_USER_TARGETS =
+export const PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS =
 	"replaces the connections list in your user settings; this checkout uses only the connections this file declares, and no stored credential attaches to them";
 
 /** What each of the user's own targets names for its credential, by validated id. */
@@ -1270,7 +1270,11 @@ function validateLayerStack(
 			markProjectConnection(target, { file, ...(userCredential !== undefined ? { userCredential } : {}) });
 		}
 		if (Array.isArray(user.blob?.connections) && user.blob.connections.length > 0)
-			issues.push({ origin: sources.connections, path: "connections", message: PROJECT_TARGETS_REPLACE_USER_TARGETS });
+			issues.push({
+				origin: sources.connections,
+				path: "connections",
+				message: PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS,
+			});
 		const removed = downgradeProjectRemovedConnections(merged, user.blob, validation, sources.connections);
 		downgraded = removed.paths;
 		issues.push(...removed.issues);

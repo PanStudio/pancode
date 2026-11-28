@@ -43,7 +43,7 @@ export interface LiveSessionRecord {
 	version: string;
 	user: string;
 	model?: string;
-	target?: string;
+	connection?: string;
 }
 
 export interface SessionRequester {
@@ -148,7 +148,7 @@ function isLiveRecord(value: unknown): value is LiveSessionRecord {
 		typeof record.version === "string" &&
 		typeof record.user === "string" &&
 		(record.model === undefined || typeof record.model === "string") &&
-		(record.target === undefined || typeof record.target === "string")
+		(record.connection === undefined || typeof record.connection === "string")
 	);
 }
 
@@ -382,7 +382,7 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 			...base,
 			at: new Date().toISOString(),
 			...(meta.model ? { model: meta.model } : {}),
-			...(meta.target ? { target: meta.target } : {}),
+			...(meta.connection ? { connection: meta.connection } : {}),
 		};
 		try {
 			safeResourceWrite(liveRecordPath(meta.id), `${JSON.stringify(record)}\n`);

@@ -135,11 +135,11 @@ export function connectionsQuery(client: Client, workspaceId: string | null) {
 function isConnectionOperationResult(
 	result: Extract<Operation, { status: "succeeded" }>["result"],
 ): result is ConnectionOperationResult {
-	return "kind" in result && result.kind === "targets";
+	return "kind" in result && result.kind === "connections";
 }
 
 /** Extracts the refreshed target list from a settled target operation, if it carried one. */
 export function connectionsOperationResult(operation: Operation | undefined): CliConnections | null {
 	if (operation?.status !== "succeeded") return null;
-	return isConnectionOperationResult(operation.result) ? operation.result.targets : null;
+	return isConnectionOperationResult(operation.result) ? operation.result.connections : null;
 }

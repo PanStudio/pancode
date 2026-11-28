@@ -101,11 +101,11 @@ function adoptCachedCapabilities(snapshot: ConnectionModelSnapshot | null): bool
 	return true;
 }
 
-const adoptedTargets = new Set<string>();
+const adoptedConnections = new Set<string>();
 
 function listedFor(id: string, target: ConnectionDescriptor): Partial<CapabilityFlags> | undefined {
-	if (!listed.has(id) && !adoptedTargets.has(target.id)) {
-		adoptedTargets.add(target.id);
+	if (!listed.has(id) && !adoptedConnections.has(target.id)) {
+		adoptedConnections.add(target.id);
 		adoptCachedCapabilities(readConnectionModelSnapshot(target));
 	}
 	const entry = listed.get(id);

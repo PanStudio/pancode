@@ -38,10 +38,10 @@ export function projectSessionInventory(
 			row.title,
 			row.id,
 			summary?.model,
-			summary?.target,
+			summary?.connection,
 			summary?.firstMessagePreview,
 			session?.model,
-			session?.target,
+			session?.connection,
 		]);
 	});
 	shown.sort((a, b) => {

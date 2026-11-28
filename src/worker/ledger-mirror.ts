@@ -38,7 +38,7 @@ const FLOW_SET_MAX_BYTES = 12000;
 interface WorkerAgentLedgerMirror {
 	/** Merge one applied page, deduping by seq. */
 	apply(entries: ReadonlyArray<LedgerWireEntry>, flows: ReadonlyMap<string, FlowRestrictionSet>): void;
-	board(open: boolean): AgentLedgerBoard;
+	board(open: boolean, self: string): AgentLedgerBoard;
 }
 
 function createWorkerAgentLedgerMirror(): WorkerAgentLedgerMirror {
@@ -60,9 +60,10 @@ function createWorkerAgentLedgerMirror(): WorkerAgentLedgerMirror {
 			const cited = new Set([...bySeq.values()].flatMap((entry) => (entry.flow === undefined ? [] : [entry.flow])));
 			for (const digest of sets.keys()) if (!cited.has(digest)) sets.delete(digest);
 		},
-		board(open: boolean): AgentLedgerBoard {
+		board(open: boolean, self: string): AgentLedgerBoard {
 			return {
 				open,
+				self,
 				watermark,
 				entries: [...bySeq.values()].sort((left, right) => left.seq - right.seq),
 				flows: new Map(sets),
@@ -73,7 +74,7 @@ function createWorkerAgentLedgerMirror(): WorkerAgentLedgerMirror {
 
 interface WorkerAgentLedgerPortDeps {
 	/** The spec's ledger field. Absent when this run has no ledger at all. */
-	ledger?: { id: string; collective: string; task: string; view: WorkerLedgerView };
+	ledger?: { id: string; collective: string; member: string; task: string; view: WorkerLedgerView };
 	emitControlFrame: (frame: WorkerControlFrame) => void;
 }
 
@@ -134,7 +135,7 @@ export function createWorkerAgentLedgerPort(deps: WorkerAgentLedgerPortDeps): Wo
 		},
 		read(): AgentLedgerBoard | null {
 			if (ledger === undefined) return null;
-			return mirror.board(!closed);
+			return mirror.board(!closed, ledger.member);
 		},
 		acceptPage(page: WorkerLedgerPage): void {
 			if (ledger === undefined) return;

@@ -280,7 +280,7 @@ function flowEndpointOrigin(identity: string): string | null {
 }
 
 /** The pinned, exact form a `target:<id>` recipient expands to: a JSON tuple, so no component can forge a delimiter. */
-function pinnedTargetRef(targetId: string, runtime: string, endpoint: string | null): string {
+function pinnedConnectionRef(targetId: string, runtime: string, endpoint: string | null): string {
 	return `target:${JSON.stringify([targetId, runtime, endpoint])}`;
 }
 
@@ -386,7 +386,7 @@ function expandRecipients(
 				dangling.push(ref);
 				continue;
 			}
-			recipients.push(pinnedTargetRef(id, binding.runtime, endpoint));
+			recipients.push(pinnedConnectionRef(id, binding.runtime, endpoint));
 			continue;
 		}
 		if (ref.startsWith("mcp:")) {
@@ -654,7 +654,7 @@ function noRecipientRemedy(restriction: FlowRestriction, policy: InformationFlow
 
 function recipientAdmits(ref: string, destination: FlowDestination): boolean {
 	if (destination.kind === "model") {
-		return ref === pinnedTargetRef(destination.targetId, destination.runtime, destination.endpoint);
+		return ref === pinnedConnectionRef(destination.targetId, destination.runtime, destination.endpoint);
 	}
 	if (ref.startsWith("mcp:"))
 		return destination.mcp !== undefined && destination.mcp !== null && ref === destination.mcp;

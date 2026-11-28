@@ -11,7 +11,7 @@ import { classifyCallFailure } from "../../src/core/call-failure.js";
 import { redeclaredConnectionSentence } from "../../src/core/project-connection-urls.js";
 import { applySessionRouting, seedSessionRouting } from "../../src/core/session-routing.js";
 import {
-	PROJECT_TARGETS_REPLACE_USER_TARGETS,
+	PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS,
 	readLayeredSettings,
 	readStrictLayeredSettings,
 } from "../../src/core/settings-layers.js";
@@ -158,7 +158,7 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
 
 	const layered = readLayeredSettings(workspace);
-	const replaced = layered.issues.filter((issue) => issue.message === PROJECT_TARGETS_REPLACE_USER_TARGETS);
+	const replaced = layered.issues.filter((issue) => issue.message === PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS);
 	strictEqual(replaced.length, 1);
 	strictEqual(replaced[0]?.origin, "project.local");
 	const target = layered.settings.connections.find((entry) => entry.id === "litellm");
@@ -223,12 +223,12 @@ test("a refused credential and a placeholder-key 401 each name their real cause,
 	);
 	strictEqual(refused.stage, "auth");
 	strictEqual(refused.errorClass, "credential_refused");
-	const refusedRoute = { targetId: "litellm", stage: refused.stage, errorClass: refused.errorClass };
+	const refusedRoute = { connectionId: "litellm", stage: refused.stage, errorClass: refused.errorClass };
 	strictEqual(providerFailureHeadline(refusedRoute), null, "PanCode's own refusal leads the block");
 	strictEqual(providerFailureAdvice(refusedRoute).includes("pancode configure"), false);
 
 	const placeholder = readProviderFailureRoute({
-		targetId: "bare",
+		connectionId: "bare",
 		stage: "auth",
 		errorClass: "http_401",
 		noCredential: true,
@@ -250,7 +250,7 @@ test("a refused credential and a placeholder-key 401 each name their real cause,
 	strictEqual(providerFailureAdvice(keyless).includes("pancode configure"), false);
 	strictEqual(classifyCallFailure(new Error(signInRefusal), { invoked: false }).errorClass, "credential_refused");
 	// A real key the endpoint refused keeps the old wording.
-	const sent = { targetId: "bare", stage: "auth", errorClass: "http_401" };
+	const sent = { connectionId: "bare", stage: "auth", errorClass: "http_401" };
 	strictEqual(providerFailureHeadline(sent), "The provider refused the credential.");
 });
 

@@ -709,7 +709,7 @@ describe("dispatch ownership rules", () => {
 				createdAt: "2026-09-23T00:00:00Z",
 				endedAt: null,
 				model: null,
-				target: null,
+				connection: null,
 				pancodeVersion: "0.5.4",
 				piMonoVersion: "fixture",
 				platform: "linux",
