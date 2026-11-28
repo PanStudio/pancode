@@ -31,10 +31,10 @@ export type PancodeSessionMetaExtension = {
 	hasModelTurn?: boolean;
 	/**
 	 * The route the session runs on now, from its newest `modelChange` entry,
-	 * discovered at listing like `name`. Absent when it never switched; `target`
+	 * discovered at listing like `name`. Absent when it never switched; `connection`
 	 * and `model` stay the session-start route the ledger's switches fold onto.
 	 */
-	currentTarget?: string;
+	currentConnection?: string;
 	currentModel?: string;
 	/**
 	 * Latest entry timestamp in current.jsonl, falling back to the file's

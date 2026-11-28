@@ -379,13 +379,16 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 				// response bodies, and credentials-adjacent detail, so it stays behind
 				// exactly as `run.failed`'s `outcomeDetail` does. What crosses is
 				// the taxonomy a retry-visibility row needs.
-				const targetId = safeStoredIdentifier(payload.id, ACP_MAX_CONNECTION_ID_BYTES);
+				const connectionId = safeStoredIdentifier(payload.id, ACP_MAX_CONNECTION_ID_BYTES);
 				const status = payload.status?.health?.status;
-				if (targetId === null || !(["healthy", "degraded", "unknown", "down"] as ReadonlyArray<unknown>).includes(status)) {
+				if (
+					connectionId === null ||
+					!(["healthy", "degraded", "unknown", "down"] as ReadonlyArray<unknown>).includes(status)
+				) {
 					return;
 				}
 				forwardEvent("provider.health_changed", null, false, {
-					targetId,
+					connectionId,
 					status,
 					available: payload.status.available === true,
 					latencyMs: safeCount(payload.status.health.latencyMs),

@@ -6,13 +6,13 @@
  * counts those runs instead of claiming the project ran nothing (row 362).
  *
  * Each row is read from disk alone, so the list answers from any terminal. A root's state comes from its seal
- * (`inspectFleetRootSeal`) and its assignment row: `sealed` once the journal carries `fleet_sealed` and the seal
+ * (`inspectFleetRootSeal`) and its owner record: `sealed` once the journal carries `fleet_sealed` and the seal
  * verifies, `seal-failed` when it carries one but the chain, the record or the root's scope seal does not verify,
  * `ended` when the record has an end time but no seal (the journal was off), `running` while the owning process is
  * alive, and `orphaned` when that process is gone without either.
  */
 
-import { assignmentProcessOwnerAlive, getStoredAssignment } from "../domains/dispatch/assignment-store.js";
+import { liveFleetRoot } from "../domains/dispatch/fleet-root-record.js";
 import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { type FleetRunRecord, listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
 import { formatColumns } from "./argv.js";
@@ -52,10 +52,7 @@ function rootRow(record: FleetRunRecord): FleetRootRow {
 	if (seal?.state === "failed") state = "seal-failed";
 	else if (outcome !== null) state = "sealed";
 	else if (record.endedAt !== null) state = "ended";
-	else {
-		const assignment = getStoredAssignment(record.id);
-		state = assignment?.status === "running" && assignmentProcessOwnerAlive(assignment) ? "running" : "orphaned";
-	}
+	else state = liveFleetRoot(record.id) !== null ? "running" : "orphaned";
 	return {
 		rootId: record.id,
 		playbook: record.fleet,

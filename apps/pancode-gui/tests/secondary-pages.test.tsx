@@ -232,7 +232,7 @@ test("saved project tasks can be renamed without resuming and only closed, unhel
 		createdAt: "2026-09-26T12:00:00Z",
 		endedAt: "2026-09-26T13:00:00Z",
 		model: null,
-		target: null,
+		connection: null,
 	};
 	const row = {
 		id: summary.id,

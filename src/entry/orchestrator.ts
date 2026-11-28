@@ -151,7 +151,7 @@ function printJsonSessionHeader(
 		id: meta.id,
 		timestamp: meta.createdAt,
 		cwd: meta.cwd,
-		connection: active.connection ?? meta.target,
+		connection: active.connection ?? meta.connection,
 		model: active.model ?? meta.model,
 		pancodeVersion: meta.pancodeVersion,
 	};

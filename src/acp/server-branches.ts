@@ -322,7 +322,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 			);
 			forkLeaf = restored.leafTurnId;
 			if (replayToClient)
-				replay = prepareAcpReplay(restored.entries, restored.leafTurnId, meta.id, scope.canonicalCwd, meta.target);
+				replay = prepareAcpReplay(restored.entries, restored.leafTurnId, meta.id, scope.canonicalCwd, meta.connection);
 		} catch (error) {
 			options.diagnostics?.(`fork replay failed: ${acpErrorMessage(error)}`);
 			resetForSession(forkLeaf, []);

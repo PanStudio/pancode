@@ -185,7 +185,7 @@ const HealthPayloads = {
 	),
 	"health.provider": Type.Object(
 		{
-			targetId: identifier,
+			connectionId: identifier,
 			status: Type.Union([
 				Type.Literal("healthy"),
 				Type.Literal("degraded"),

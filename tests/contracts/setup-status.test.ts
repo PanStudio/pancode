@@ -73,7 +73,7 @@ test("every surface prints the setup status's sentence for a missing credential 
 	nameMissingCredentialRemedy(credentialMessage);
 	const credentialSurfaces = {
 		failedPrompt: providerFailureAdvice(
-			{ targetId: "oa", stage: "auth", errorClass: "missing_credential" },
+			{ connectionId: "oa", stage: "auth", errorClass: "missing_credential" },
 			"No API key for provider: openai",
 		),
 		run: assistantError(credentialMessage),
@@ -102,7 +102,7 @@ test("every surface prints the setup status's sentence for a missing credential 
 	});
 	process.env.OPENAI_API_KEY = "fake";
 	const route = {
-		targetId: "oa",
+		connectionId: "oa",
 		url: "http://127.0.0.1:9",
 		stage: "transport",
 		errorClass: "network_error",

@@ -120,7 +120,7 @@ export function transcriptBlocks(input: TranscriptExportInput): { blocks: Transc
 			blocks.push({
 				kind: "note",
 				title: "Model changed",
-				text: `${entry.target ? `${entry.target} · ` : ""}${entry.provider} · ${entry.modelId}`,
+				text: `${entry.connection ? `${entry.connection} · ` : ""}${entry.provider} · ${entry.modelId}`,
 			});
 			continue;
 		}

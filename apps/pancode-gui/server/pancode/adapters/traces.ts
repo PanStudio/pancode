@@ -65,7 +65,7 @@ function identityOf(row: ReturnType<typeof readDispatchHistory>["rows"][number])
 	return {
 		agentId: row.agentId,
 		task: row.task,
-		targetId: row.targetId,
+		connectionId: row.connectionId,
 		model: row.wireModelId,
 		runtimeId: row.runtimeId,
 		node: row.node?.id ?? null,
@@ -88,7 +88,7 @@ function matches(query: string, runId: string, identity: TraceIdentity | null): 
 	const needle = query.trim().toLowerCase();
 	if (!needle) return true;
 	const fields = identity
-		? [runId, identity.task, identity.agentId, identity.targetId, identity.model, identity.runtimeId]
+		? [runId, identity.task, identity.agentId, identity.connectionId, identity.model, identity.runtimeId]
 		: [runId];
 	return fields.some((field) => field.toLowerCase().includes(needle));
 }

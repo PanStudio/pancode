@@ -447,7 +447,7 @@ function scanCurrentJsonl(currentPath: string): ScanResult {
 	if (!existsSync(currentPath)) return result;
 	const records = readSessionFileEntries(currentPath).filter((entry) => !isSessionHeader(entry));
 	const entries = collectSessionEntries(records, currentPath);
-	result.route = resumedSessionRoute({ target: null, model: null }, entries);
+	result.route = resumedSessionRoute({ connection: null, model: null }, entries);
 	for (const parsed of entries) {
 		if (parsed.kind === "custom" && parsed.customType === FLOW_RESTRICTION_ENTRY_TYPE) result.flowRestricted = true;
 		if (parsed.kind === "custom" && parsed.customType === MEMORY_OFF_ENTRY_TYPE) result.memoryOff = true;
@@ -499,7 +499,7 @@ function enrichMetaForListing(meta: SessionMeta, currentPath: string): void {
 	const scan = scanCurrentJsonl(currentPath);
 	meta.hasModelTurn = scan.hasModelTurn;
 	if (scan.route.target !== null && scan.route.model !== null) {
-		meta.currentTarget = scan.route.target;
+		meta.currentConnection = scan.route.target;
 		meta.currentModel = scan.route.model;
 	}
 	if (scan.name) meta.name = scan.name;

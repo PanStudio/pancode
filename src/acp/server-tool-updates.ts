@@ -1198,7 +1198,7 @@ export function handleChatEvent(
 			const model = safeStoredIdentifier(message.model, ACP_MAX_MODEL_ID_BYTES);
 			if (model) active.model = model;
 			const accounting = isRecord(message.callAccounting) ? message.callAccounting : undefined;
-			const target = safeStoredIdentifier(accounting?.targetId, ACP_MAX_CONNECTION_ID_BYTES);
+			const target = safeStoredIdentifier(accounting?.connectionId, ACP_MAX_CONNECTION_ID_BYTES);
 			if (target) active.target = target;
 			const apiMs = event.modelTimeMs;
 			const ttftMs = event.ttftMs;

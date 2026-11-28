@@ -540,7 +540,7 @@ const ROLE_WORDS: Readonly<Record<string, string>> = {
 function planPreview(plan: DispatchPlanFacts): PlanPreview {
 	const runs = `${plan.taskCount} ${plan.taskCount === 1 ? "run" : "runs"}`;
 	const rows = plan.tasks.map((task, index) => {
-		const where = [task.target, task.model].filter((value): value is string => value !== undefined);
+		const where = [task.connection, task.model].filter((value): value is string => value !== undefined);
 		if (task.node !== undefined && task.node !== "local")
 			where.push(`on ${task.node}${task.nodeKind === "ssh" ? " over SSH" : ""}`);
 		const notes: string[] = [];

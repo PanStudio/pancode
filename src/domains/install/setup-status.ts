@@ -245,7 +245,7 @@ export function missingFromConnectionStatus(status: {
  * carries. A connection that dropped after the reply began is not an unreachable endpoint and gives null.
  */
 export function missingFromFailedCall(route: {
-	targetId: string;
+	connectionId: string;
 	url?: string;
 	stage?: string;
 	errorClass?: string;
@@ -257,8 +257,8 @@ export function missingFromFailedCall(route: {
 	if (route.stage === "auth" && route.noCredential === true && /^http_\d{3}$/u.test(route.errorClass ?? ""))
 		return {
 			kind: "credential",
-			target: route.targetId,
-			provider: route.targetId,
+			target: route.connectionId,
+			provider: route.connectionId,
 			sendsNone: true,
 			...(route.keyless === true
 				? { keyless: true }
@@ -269,5 +269,5 @@ export function missingFromFailedCall(route: {
 	if (route.stage !== "transport" || route.url === undefined || route.partialReply === true) return null;
 	if (route.errorClass !== "network_error" && route.errorClass !== "timeout") return null;
 	const detail = route.errorClass === "timeout" ? "timed out" : "connection failed";
-	return { kind: "unreachable", target: route.targetId, url: route.url, detail };
+	return { kind: "unreachable", target: route.connectionId, url: route.url, detail };
 }

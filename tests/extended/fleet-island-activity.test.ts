@@ -45,7 +45,7 @@ function cardLines(snapshot: WorkerProgressSnapshot): string {
 	const entry = {
 		runId: "run-1",
 		agentId: "coder",
-		runtime: { kind: "http", targetId: "mini", wireModelId: "ornith1.5-35b-moe-q4km" },
+		runtime: { kind: "http", connectionId: "mini", wireModelId: "ornith1.5-35b-moe-q4km" },
 		text: "",
 		tools: [],
 		attempts: [],

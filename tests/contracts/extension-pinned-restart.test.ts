@@ -40,7 +40,7 @@ async function firstRequestAfterResume(bridge: ReturnType<typeof processFor>, se
 		createdAt: "2026-11-16T00:00:00.000Z",
 		endedAt: null,
 		model: null,
-		target: null,
+		connection: null,
 	} as SessionMeta;
 	let turns = 0;
 	const session = {

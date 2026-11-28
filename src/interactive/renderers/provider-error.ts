@@ -159,7 +159,7 @@ export function presentProviderError(value: string, options: { remedyStated?: bo
 
 /** The route a provider failure happened on, and enough of the failure to say what gets past it. */
 export interface ProviderFailureRoute {
-	targetId: string;
+	connectionId: string;
 	url?: string;
 	/** Absent on a session saved before failures carried their class; the advice then stays general. */
 	stage?: string;
@@ -176,7 +176,7 @@ export interface ProviderFailureRoute {
 export function readProviderFailureRoute(value: unknown): ProviderFailureRoute | null {
 	const route = value as
 		| {
-				targetId?: unknown;
+				connectionId?: unknown;
 				url?: unknown;
 				stage?: unknown;
 				errorClass?: unknown;
@@ -187,9 +187,9 @@ export function readProviderFailureRoute(value: unknown): ProviderFailureRoute |
 		  }
 		| null
 		| undefined;
-	if (typeof route?.targetId !== "string" || route.targetId.length === 0) return null;
+	if (typeof route?.connectionId !== "string" || route.connectionId.length === 0) return null;
 	return {
-		targetId: route.targetId,
+		connectionId: route.connectionId,
 		...(typeof route.url === "string" && route.url.length > 0 ? { url: route.url } : {}),
 		...(typeof route.stage === "string" ? { stage: route.stage } : {}),
 		...(typeof route.errorClass === "string" ? { errorClass: route.errorClass } : {}),
@@ -285,7 +285,7 @@ export function providerFailureRailFacts(
 	if (route.stage === "admission") return { cause: admissionRailCause(route.reason, errorClass) };
 	if (route.stage === "auth") {
 		if (errorClass === "credential_refused") return { cause: { text: "credential withheld", short: "not sent" } };
-		const way = { text: `pancode configure --id ${route.targetId}` };
+		const way = { text: `pancode configure --id ${route.connectionId}` };
 		if (status !== null && route.noCredential === true)
 			return {
 				cause: { text: "needs a credential", short: "needs key" },
@@ -327,20 +327,20 @@ export function providerFailureRailFacts(
 
 /** What failed, what was kept and the next step, worded for this failure rather than for every failure. */
 export function providerFailureAdvice(route: ProviderFailureRoute, text?: string): string {
-	const configure = `pancode configure --id ${route.targetId}`;
+	const configure = `pancode configure --id ${route.connectionId}`;
 	const errorClass = route.errorClass ?? "";
 	if (route.stage === "auth") {
 		if (errorClass === "credential_refused") return `${SWITCH_ROUTE}.`;
 		if (route.noCredential === true && httpStatusOf(errorClass) !== null)
 			return route.keyless === true
-				? `${route.targetId}'s runtime sends no credential ${GLYPH.sep} ${SWITCH_ROUTE} to one that does.`
+				? `${route.connectionId}'s runtime sends no credential ${GLYPH.sep} ${SWITCH_ROUTE} to one that does.`
 				: route.projectFile !== undefined
-					? `Give ${route.targetId} auth.apiKeyEnvVar in ${route.projectFile} ${GLYPH.sep} ${SWITCH_ROUTE}.`
+					? `Give ${route.connectionId} auth.apiKeyEnvVar in ${route.projectFile} ${GLYPH.sep} ${SWITCH_ROUTE}.`
 					: `${configure} adds one ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 		// The setup status's sentence for a route with no credential, so the banner, `run` and `doctor` read the same.
 		const provider = /No API key for provider: (\S+?)\.?(?:\s|$)/u.exec(text ?? "")?.[1];
 		if (provider !== undefined && errorClass !== "credential_expired" && httpStatusOf(errorClass) === null)
-			return `${describeMissing({ kind: "credential", target: route.targetId, provider }, { inSession: true }).sentence} ${GLYPH.sep} ${SWITCH_ROUTE}.`;
+			return `${describeMissing({ kind: "credential", target: route.connectionId, provider }, { inSession: true }).sentence} ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 		return `${configure} replaces it ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 	}
 	const unanswered = missingFromFailedCall(route);
@@ -364,7 +364,7 @@ const ERROR_MARKER = /^\[error\]\s*/u;
  * where the full text lives. A transport failure's own text only restates the headline, so it names the endpoint alone.
  */
 export function providerFailureEvidence(route: ProviderFailureRoute, value: string): string {
-	const where = route.url !== undefined ? `${route.targetId} at ${shownEndpoint(route.url)}` : route.targetId;
+	const where = route.url !== undefined ? `${route.connectionId} at ${shownEndpoint(route.url)}` : route.connectionId;
 	const said =
 		route.stage === "transport"
 			? ""

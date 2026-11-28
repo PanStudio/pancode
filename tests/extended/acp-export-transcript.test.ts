@@ -148,7 +148,7 @@ test("Markdown and HTML exports retain each assistant model and the switch divid
 				role: "assistant",
 				payload: { provider: "litellm", model: "qwopus-fixture", text: "First answer" },
 			},
-			{ kind: "modelChange", provider: "anthropic", modelId: "haiku-fixture", target: "anthropic" },
+			{ kind: "modelChange", provider: "anthropic", modelId: "haiku-fixture", connection: "anthropic" },
 			{
 				kind: "message",
 				role: "assistant",

@@ -78,7 +78,7 @@ test("fleet status --json ends with SIGPIPE status when its reader takes one byt
 				agentId: "scout",
 				executionRole: "explorer",
 				task: `closed reader ${i}`,
-				targetId: "local",
+				connectionId: "local",
 				wireModelId: "model",
 				runtimeId: "openai",
 				runtimeKind: "http",

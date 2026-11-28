@@ -99,7 +99,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			}
 			options.chat.resetForSession?.(null);
 			const autonomy = options.autonomy?.() ?? DEFAULT_AUTONOMY_LEVEL;
-			const boundTarget = safeConfiguredIdentifier(meta?.target ?? route.target, ACP_MAX_CONNECTION_ID_BYTES);
+			const boundTarget = safeConfiguredIdentifier(meta?.connection ?? route.target, ACP_MAX_CONNECTION_ID_BYTES);
 			const boundModel = safeConfiguredIdentifier(meta?.model ?? route.model, ACP_MAX_MODEL_ID_BYTES);
 			const session: AcpServerSession = {
 				id,
@@ -164,7 +164,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 						leafTurnId,
 						id,
 						scope.canonicalCwd,
-						options.session?.history().find((meta) => meta.id === id)?.target ?? null,
+						options.session?.history().find((meta) => meta.id === id)?.connection ?? null,
 					)
 				: undefined,
 		};
@@ -248,7 +248,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 					options.session.leafId(session.id),
 					session.id,
 					scope.canonicalCwd,
-					scope.guards.workspaceMeta(session.id).target,
+					scope.guards.workspaceMeta(session.id).connection,
 				);
 			} catch (error) {
 				throw loadFailure(error);
@@ -317,7 +317,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			try {
 				entries = options.readSessionEntries(id);
 				const leaf = options.session.leafId(id);
-				replay = replayToClient ? prepareAcpReplay(entries, leaf, id, scope.canonicalCwd, stored.target) : undefined;
+				replay = replayToClient ? prepareAcpReplay(entries, leaf, id, scope.canonicalCwd, stored.connection) : undefined;
 			} catch (error) {
 				throw loadFailure(error);
 			}
@@ -334,7 +334,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 					id,
 				);
 				replay = replayToClient
-					? prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.target)
+					? prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.connection)
 					: undefined;
 			} catch (error) {
 				await options.mcpCapabilities?.detachClientServers();

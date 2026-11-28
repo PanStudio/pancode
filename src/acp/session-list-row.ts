@@ -16,7 +16,7 @@ export type SessionListFields = {
 	name?: string;
 	createdAt: string;
 	endedAt: string | null;
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	firstMessagePreview?: string;
 	messageCount?: number;
@@ -37,7 +37,7 @@ export function sessionListFields(meta: SessionMeta): SessionListFields {
 		...(label.length > 0 ? { name: label } : {}),
 		createdAt: safeIso(meta.createdAt),
 		endedAt: meta.endedAt === null ? null : safeIso(meta.endedAt),
-		target: safeConfiguredIdentifier(meta.currentTarget ?? meta.target, ACP_MAX_CONNECTION_ID_BYTES),
+		connection: safeConfiguredIdentifier(meta.currentConnection ?? meta.connection, ACP_MAX_CONNECTION_ID_BYTES),
 		model: safeConfiguredIdentifier(meta.currentModel ?? meta.model, ACP_MAX_MODEL_ID_BYTES),
 		...(meta.firstMessagePreview !== undefined
 			? { firstMessagePreview: safeStoredString(meta.firstMessagePreview, ACP_MAX_LABEL_BYTES) }

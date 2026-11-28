@@ -175,7 +175,7 @@ const AcpMemberJoin = Type.Object(
 		role: shortStr,
 		run: shortStr,
 		node: shortStr,
-		route: Type.Object({ target: medStr, model: medStr }, closed),
+		route: Type.Object({ connection: medStr, model: medStr }, closed),
 		capabilities: AcpMemberCapabilities,
 	},
 	closed,

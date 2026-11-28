@@ -1274,7 +1274,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["state", "targetId", "model", "message"],
+									"required": ["state", "connectionId", "model", "message"],
 									"properties": {
 										"state": {
 											"anyOf": [
@@ -1296,7 +1296,7 @@
 												}
 											]
 										},
-										"targetId": {
+										"connectionId": {
 											"$ref": "#/components/schemas/Union_64e2ef54"
 										},
 										"model": {
@@ -1386,7 +1386,7 @@
 							"schema": {
 								"type": "object",
 								"properties": {
-									"targetId": {
+									"connectionId": {
 										"type": "string",
 										"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 									}
@@ -9683,7 +9683,7 @@
 															"startedAt",
 															"endedAt",
 															"agentId",
-															"targetId",
+															"connectionId",
 															"wireModelId",
 															"outcome",
 															"firstPassSuccess",
@@ -9782,7 +9782,7 @@
 																	}
 																]
 															},
-															"targetId": {
+															"connectionId": {
 																"anyOf": [
 																	{
 																		"type": "string"
@@ -9967,7 +9967,7 @@
 												"startedAt",
 												"endedAt",
 												"agentId",
-												"targetId",
+												"connectionId",
 												"wireModelId",
 												"outcome",
 												"firstPassSuccess",
@@ -10066,7 +10066,7 @@
 														}
 													]
 												},
-												"targetId": {
+												"connectionId": {
 													"anyOf": [
 														{
 															"type": "string"
@@ -10794,7 +10794,7 @@
 																	"required": [
 																		"label",
 																		"agentId",
-																		"targetId",
+																		"connectionId",
 																		"wireModelId",
 																		"executionRole",
 																		"turns",
@@ -10807,7 +10807,7 @@
 																		"agentId": {
 																			"type": "string"
 																		},
-																		"targetId": {
+																		"connectionId": {
 																			"type": "string"
 																		},
 																		"wireModelId": {
@@ -10891,7 +10891,7 @@
 																		"anyOf": [
 																			{
 																				"type": "object",
-																				"required": ["runId", "agentId", "targetId", "wireModelId", "status", "outcome"],
+																				"required": ["runId", "agentId", "connectionId", "wireModelId", "status", "outcome"],
 																				"properties": {
 																					"runId": {
 																						"type": "string"
@@ -10899,7 +10899,7 @@
 																					"agentId": {
 																						"type": "string"
 																					},
-																					"targetId": {
+																					"connectionId": {
 																						"type": "string"
 																					},
 																					"wireModelId": {
@@ -11008,12 +11008,12 @@
 																"anyOf": [
 																	{
 																		"type": "object",
-																		"required": ["agent", "target", "modelFamily", "runtime", "node", "independent"],
+																		"required": ["agent", "connection", "modelFamily", "runtime", "node", "independent"],
 																		"properties": {
 																			"agent": {
 																				"type": "boolean"
 																			},
-																			"target": {
+																			"connection": {
 																				"type": "boolean"
 																			},
 																			"modelFamily": {
@@ -11173,7 +11173,7 @@
 													"agentId",
 													"executionRole",
 													"task",
-													"targetId",
+													"connectionId",
 													"wireModelId",
 													"runtimeId",
 													"startedAt",
@@ -11202,7 +11202,7 @@
 													"task": {
 														"type": "string"
 													},
-													"targetId": {
+													"connectionId": {
 														"type": "string"
 													},
 													"wireModelId": {
@@ -11368,7 +11368,7 @@
 										"agentId",
 										"executionRole",
 										"task",
-										"targetId",
+										"connectionId",
 										"wireModelId",
 										"runtimeId",
 										"startedAt",
@@ -11397,7 +11397,7 @@
 										"task": {
 											"type": "string"
 										},
-										"targetId": {
+										"connectionId": {
 											"type": "string"
 										},
 										"wireModelId": {
@@ -11569,7 +11569,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_bad43ad1"
+															"$ref": "#/components/schemas/Union_1453f1f9"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -11713,7 +11713,15 @@
 														"type": "array",
 														"items": {
 															"type": "object",
-															"required": ["label", "agentId", "targetId", "wireModelId", "executionRole", "turns", "turnsTruncated"],
+															"required": [
+																"label",
+																"agentId",
+																"connectionId",
+																"wireModelId",
+																"executionRole",
+																"turns",
+																"turnsTruncated"
+															],
 															"properties": {
 																"label": {
 																	"type": "string"
@@ -11721,7 +11729,7 @@
 																"agentId": {
 																	"type": "string"
 																},
-																"targetId": {
+																"connectionId": {
 																	"type": "string"
 																},
 																"wireModelId": {
@@ -11805,7 +11813,7 @@
 																"anyOf": [
 																	{
 																		"type": "object",
-																		"required": ["runId", "agentId", "targetId", "wireModelId", "status", "outcome"],
+																		"required": ["runId", "agentId", "connectionId", "wireModelId", "status", "outcome"],
 																		"properties": {
 																			"runId": {
 																				"type": "string"
@@ -11813,7 +11821,7 @@
 																			"agentId": {
 																				"type": "string"
 																			},
-																			"targetId": {
+																			"connectionId": {
 																				"type": "string"
 																			},
 																			"wireModelId": {
@@ -11967,12 +11975,12 @@
 														"anyOf": [
 															{
 																"type": "object",
-																"required": ["agent", "target", "modelFamily", "runtime", "node", "independent"],
+																"required": ["agent", "connection", "modelFamily", "runtime", "node", "independent"],
 																"properties": {
 																	"agent": {
 																		"type": "boolean"
 																	},
-																	"target": {
+																	"connection": {
 																		"type": "boolean"
 																	},
 																	"modelFamily": {
@@ -12502,9 +12510,9 @@
 																					},
 																					"route": {
 																						"type": "object",
-																						"required": ["target", "model"],
+																						"required": ["connection", "model"],
 																						"properties": {
-																							"target": {
+																							"connection": {
 																								"type": "string",
 																								"maxLength": 1024
 																							},
@@ -13274,7 +13282,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_targets_truncated_29a49efb"
+									"$ref": "#/components/schemas/Object_connections_truncated_12012689"
 								}
 							}
 						},
@@ -13990,7 +13998,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_targets_truncated_29a49efb"
+									"$ref": "#/components/schemas/Object_connections_truncated_12012689"
 								}
 							}
 						},
@@ -16706,7 +16714,7 @@
 											},
 											"additionalProperties": false
 										},
-										"targets": {
+										"connections": {
 											"type": "object",
 											"required": ["list", "probe"],
 											"properties": {
@@ -21031,9 +21039,9 @@
 																		},
 																		"route": {
 																			"type": "object",
-																			"required": ["targetId", "model", "nodeId"],
+																			"required": ["connectionId", "model", "nodeId"],
 																			"properties": {
-																				"targetId": {
+																				"connectionId": {
 																					"type": "string",
 																					"maxLength": 520
 																				},
@@ -21882,9 +21890,9 @@
 																		},
 																		"route": {
 																			"type": "object",
-																			"required": ["target", "model"],
+																			"required": ["connection", "model"],
 																			"properties": {
-																				"target": {
+																				"connection": {
 																					"type": "string",
 																					"maxLength": 1024
 																				},
@@ -24119,7 +24127,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_options_target_e10c017b"
+									"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
 								}
 							}
 						},
@@ -24178,9 +24186,9 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["targets", "truncated"],
+									"required": ["connections", "truncated"],
 									"properties": {
-										"targets": {
+										"connections": {
 											"type": "array",
 											"items": {
 												"type": "object",
@@ -24571,7 +24579,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_75e21705"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_9538c2f3"
 								}
 							}
 						},
@@ -25464,7 +25472,7 @@
 									"type": "array",
 									"items": {
 										"type": "object",
-										"required": ["id", "workspaceId", "createdAt", "endedAt", "model", "target"],
+										"required": ["id", "workspaceId", "createdAt", "endedAt", "model", "connection"],
 										"properties": {
 											"id": {
 												"type": "string",
@@ -25497,7 +25505,7 @@
 													}
 												]
 											},
-											"target": {
+											"connection": {
 												"anyOf": [
 													{
 														"type": "string"
@@ -25652,7 +25660,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_75e21705"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_9538c2f3"
 								}
 							}
 						},
@@ -25747,7 +25755,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_75e21705"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_9538c2f3"
 								}
 							}
 						},
@@ -25988,7 +25996,7 @@
 								"schema": {
 									"type": "array",
 									"items": {
-										"$ref": "#/components/schemas/Object_config_contextWork_fleet_75e21705"
+										"$ref": "#/components/schemas/Object_config_contextWork_fleet_9538c2f3"
 									}
 								}
 							}
@@ -26056,7 +26064,7 @@
 													"activity",
 													"title",
 													"model",
-													"target",
+													"connection",
 													"updatedAt",
 													"turnCount",
 													"currentTurnId",
@@ -26146,7 +26154,7 @@
 															}
 														]
 													},
-													"target": {
+													"connection": {
 														"anyOf": [
 															{
 																"type": "string",
@@ -26564,7 +26572,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_75e21705"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_9538c2f3"
 								}
 							}
 						},
@@ -27040,7 +27048,7 @@
 																"required": [
 																	"agentId",
 																	"task",
-																	"targetId",
+																	"connectionId",
 																	"model",
 																	"runtimeId",
 																	"node",
@@ -27059,7 +27067,7 @@
 																	"task": {
 																		"type": "string"
 																	},
-																	"targetId": {
+																	"connectionId": {
 																		"type": "string"
 																	},
 																	"model": {
@@ -27241,7 +27249,7 @@
 													"required": [
 														"agentId",
 														"task",
-														"targetId",
+														"connectionId",
 														"model",
 														"runtimeId",
 														"node",
@@ -27260,7 +27268,7 @@
 														"task": {
 															"type": "string"
 														},
-														"targetId": {
+														"connectionId": {
 															"type": "string"
 														},
 														"model": {
@@ -27430,7 +27438,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_bad43ad1"
+															"$ref": "#/components/schemas/Union_1453f1f9"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -29525,7 +29533,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Union_c6821ea4"
+									"$ref": "#/components/schemas/Union_2f7c0fc3"
 								}
 							}
 						},
@@ -29620,7 +29628,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Union_c6821ea4"
+									"$ref": "#/components/schemas/Union_2f7c0fc3"
 								}
 							}
 						},
@@ -30911,10 +30919,23 @@
 				},
 				"maxItems": 200
 			},
+			"Array_138892ac": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_agent_apply_connection_76e13b62"
+				},
+				"maxItems": 32
+			},
 			"Array_16af9092": {
 				"type": "array",
 				"items": {
 					"$ref": "#/components/schemas/Object_cacheShare_calls_compactions_9c3dc61b"
+				}
+			},
+			"Array_237bb959": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_details_files_finishedAt_412eb00e"
 				}
 			},
 			"Array_2784344f": {
@@ -31071,13 +31092,6 @@
 					"$ref": "#/components/schemas/Object_calls_role_tokens_b6fb4009"
 				}
 			},
-			"Array_5fed751e": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_code_id_layer_882e58bc"
-				},
-				"maxItems": 32
-			},
 			"Array_605e9bdc": {
 				"type": "array",
 				"items": {
@@ -31195,13 +31209,6 @@
 				},
 				"maxItems": 64
 			},
-			"Array_858fdefb": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_b3d248e9"
-				},
-				"maxItems": 32
-			},
 			"Array_881efca5": {
 				"type": "array",
 				"items": {
@@ -31216,6 +31223,13 @@
 					"maxLength": 256
 				},
 				"maxItems": 128
+			},
+			"Array_8a106180": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_code_id_layer_e6d0e236"
+				},
+				"maxItems": 32
 			},
 			"Array_8c587473": {
 				"type": "array",
@@ -31266,13 +31280,6 @@
 					"const": "duck"
 				},
 				"maxItems": 1
-			},
-			"Array_9ea511b0": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_at_fact_id_d293cc5a"
-				},
-				"maxItems": 32
 			},
 			"Array_a1eda968": {
 				"type": "array",
@@ -31325,11 +31332,25 @@
 				},
 				"maxItems": 4
 			},
+			"Array_b2602db8": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_at_fact_id_af04e872"
+				},
+				"maxItems": 32
+			},
 			"Array_b9a36799": {
 				"type": "array",
 				"items": {
 					"$ref": "#/components/schemas/Union_46ebf61c"
 				}
+			},
+			"Array_bb0442ec": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_6597b04a"
+				},
+				"maxItems": 32
 			},
 			"Array_c4986126": {
 				"type": "array",
@@ -31449,12 +31470,6 @@
 				"minItems": 1,
 				"maxItems": 32
 			},
-			"Array_e1c8731f": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_details_files_finishedAt_a21cd794"
-				}
-			},
 			"Array_e24cc061": {
 				"type": "array",
 				"items": {
@@ -31476,13 +31491,6 @@
 					"maxLength": 512
 				},
 				"maxItems": 64
-			},
-			"Array_e6974835": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_agent_apply_dependencies_6396ef67"
-				},
-				"maxItems": 32
 			},
 			"Array_e6b0ffa8": {
 				"type": "array",
@@ -31840,6 +31848,35 @@
 					"power-time"
 				]
 			},
+			"Enum_20fc787f": {
+				"enum": [
+					"vram_capacity_fit_failure",
+					"worker_tool_call_cap_exhausted",
+					"worker_context_exhausted",
+					"worker_turn_timeout",
+					"worker_run_timeout",
+					"worker_output_cap_exhausted",
+					"loop_guard_tools_disabled_exhausted",
+					"exploration_stalled",
+					"result_contract_exhausted",
+					"result_contract_invalid",
+					"worker_final_output_missing",
+					"host_verification_rejected",
+					"obligation_unmet",
+					"worker_not_done",
+					"worker_partial_work",
+					"worker_mutation_blocked",
+					"merge_withheld",
+					"worker_removed_tests",
+					"assurance_compromised",
+					"information_flow_blocked",
+					"acp_auth_required",
+					"acp_account_verification_required",
+					"acp_model_unavailable",
+					"acp_thinking_unavailable",
+					"acp_transport_error"
+				]
+			},
 			"Enum_2f17e4ad": {
 				"enum": ["verified", "failed", "absent", "unknown", "not_applicable"]
 			},
@@ -32033,34 +32070,6 @@
 			},
 			"Enum_7c26d95b": {
 				"enum": ["succeeded", "failed", "timed_out", "stalled", "canceled", "denied_by_policy", "spawn_failed"]
-			},
-			"Enum_88da0a75": {
-				"enum": [
-					"vram_capacity_fit_failure",
-					"worker_tool_call_cap_exhausted",
-					"worker_context_exhausted",
-					"worker_turn_timeout",
-					"worker_run_timeout",
-					"worker_output_cap_exhausted",
-					"loop_guard_tools_disabled_exhausted",
-					"exploration_stalled",
-					"result_contract_exhausted",
-					"result_contract_invalid",
-					"worker_final_output_missing",
-					"host_verification_rejected",
-					"obligation_unmet",
-					"worker_not_done",
-					"worker_partial_work",
-					"worker_mutation_blocked",
-					"merge_withheld",
-					"worker_removed_tests",
-					"assurance_compromised",
-					"information_flow_blocked",
-					"acp_auth_required",
-					"acp_model_unavailable",
-					"acp_thinking_unavailable",
-					"acp_transport_error"
-				]
 			},
 			"Enum_8bfbcdd9": {
 				"enum": [
@@ -32862,7 +32871,7 @@
 										"minimum": 1
 									},
 									"turn": {
-										"$ref": "#/components/schemas/Object_details_files_finishedAt_a21cd794"
+										"$ref": "#/components/schemas/Object_details_files_finishedAt_412eb00e"
 									}
 								},
 								"additionalProperties": false
@@ -33092,7 +33101,7 @@
 										"$ref": "#/components/schemas/Object_connection_model_outputTokensPerSecond_5514233f"
 									},
 									"problem": {
-										"$ref": "#/components/schemas/Union_fbc21a9b"
+										"$ref": "#/components/schemas/Union_f5761a29"
 									},
 									"finishedAt": {
 										"anyOf": [
@@ -33133,7 +33142,7 @@
 								"const": "permission.requested"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_permission_resource_revision_112f6ac5"
+								"$ref": "#/components/schemas/Object_permission_resource_revision_51b42432"
 							}
 						}
 					},
@@ -33161,7 +33170,7 @@
 								"const": "permission.escalated"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_permission_resource_revision_112f6ac5"
+								"$ref": "#/components/schemas/Object_permission_resource_revision_51b42432"
 							}
 						}
 					},
@@ -33189,7 +33198,7 @@
 								"const": "permission.resolved"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_permission_resource_revision_112f6ac5"
+								"$ref": "#/components/schemas/Object_permission_resource_revision_51b42432"
 							}
 						}
 					},
@@ -33217,7 +33226,7 @@
 								"const": "permission.expired"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_permission_resource_revision_112f6ac5"
+								"$ref": "#/components/schemas/Object_permission_resource_revision_51b42432"
 							}
 						}
 					},
@@ -33307,7 +33316,7 @@
 										"minimum": 1
 									},
 									"config": {
-										"$ref": "#/components/schemas/Object_options_target_e10c017b"
+										"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
 									}
 								},
 								"additionalProperties": false
@@ -33534,7 +33543,7 @@
 								"const": "health.compacted"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_c419c0fa"
+								"$ref": "#/components/schemas/Object_item_resource_revision_13f639d2"
 							}
 						}
 					},
@@ -33562,7 +33571,7 @@
 								"const": "health.contextWarning"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_c419c0fa"
+								"$ref": "#/components/schemas/Object_item_resource_revision_13f639d2"
 							}
 						}
 					},
@@ -33590,7 +33599,7 @@
 								"const": "health.toolBudget"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_c419c0fa"
+								"$ref": "#/components/schemas/Object_item_resource_revision_13f639d2"
 							}
 						}
 					},
@@ -33618,7 +33627,7 @@
 								"const": "health.provider"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_c419c0fa"
+								"$ref": "#/components/schemas/Object_item_resource_revision_13f639d2"
 							}
 						}
 					},
@@ -33646,7 +33655,7 @@
 								"const": "health.scopeNotice"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_c419c0fa"
+								"$ref": "#/components/schemas/Object_item_resource_revision_13f639d2"
 							}
 						}
 					},
@@ -33997,7 +34006,7 @@
 										"type": "string"
 									},
 									"operation": {
-										"$ref": "#/components/schemas/Union_c6821ea4"
+										"$ref": "#/components/schemas/Union_2f7c0fc3"
 									}
 								}
 							}
@@ -34602,7 +34611,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agentId_answerBudgetBytes_apiCalls_855f212b": {
+			"Object_agentId_answerBudgetBytes_apiCalls_d4fd6cbb": {
 				"type": "object",
 				"required": [
 					"version",
@@ -34658,7 +34667,7 @@
 					"digest"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_7f946769"
+					"$ref": "#/components/schemas/Shape_8d5148e1"
 				},
 				"additionalProperties": false
 			},
@@ -34936,7 +34945,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agent_apply_dependencies_6396ef67": {
+			"Object_agent_apply_connection_76e13b62": {
 				"type": "object",
 				"required": ["agent", "task", "dependencies"],
 				"properties": {
@@ -34956,7 +34965,7 @@
 						"type": "integer",
 						"minimum": 0
 					},
-					"target": {
+					"connection": {
 						"type": "string",
 						"maxLength": 300
 					},
@@ -35588,11 +35597,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_assurance_obligation_rules_78de37b8": {
+			"Object_assurance_obligation_rules_9cfd70de": {
 				"type": "object",
 				"required": ["version", "obligation", "rules", "assurance"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_5f7ed928"
+					"$ref": "#/components/schemas/Shape_f1f41e36"
 				},
 				"additionalProperties": false
 			},
@@ -35733,19 +35742,19 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_at_fact_id_af04e872": {
+				"type": "object",
+				"required": ["id", "at", "sourceSequence", "fact"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_18bf1d14"
+				},
+				"additionalProperties": false
+			},
 			"Object_at_fact_id_cdcc8a27": {
 				"type": "object",
 				"required": ["id", "at", "sourceSequence", "fact"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_0f2fda0b"
-				},
-				"additionalProperties": false
-			},
-			"Object_at_fact_id_d293cc5a": {
-				"type": "object",
-				"required": ["id", "at", "sourceSequence", "fact"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_92bc19ac"
 				},
 				"additionalProperties": false
 			},
@@ -35998,15 +36007,15 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_availableModels_code_remedy_eb9b94b8": {
+			"Object_availableModels_code_connectionId_350b41be": {
 				"type": "object",
-				"required": ["code", "targetId", "requestedModel", "availableModels", "remedy"],
+				"required": ["code", "connectionId", "requestedModel", "availableModels", "remedy"],
 				"properties": {
 					"code": {
 						"type": "string",
 						"const": "model_not_declared"
 					},
-					"targetId": {
+					"connectionId": {
 						"anyOf": [
 							{
 								"type": "string",
@@ -36117,11 +36126,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_available_latencyMs_status_dcc23dc3": {
+			"Object_available_connectionId_latencyMs_16cee83b": {
 				"type": "object",
-				"required": ["targetId", "status", "available", "latencyMs"],
+				"required": ["connectionId", "status", "available", "latencyMs"],
 				"properties": {
-					"targetId": {
+					"connectionId": {
 						"type": "string",
 						"maxLength": 128
 					},
@@ -36789,7 +36798,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_canStopTurn_decision_escalateAt_b3d248e9": {
+			"Object_canStopTurn_decision_escalateAt_6597b04a": {
 				"type": "object",
 				"required": [
 					"id",
@@ -36804,7 +36813,7 @@
 					"canStopTurn"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_67487041"
+					"$ref": "#/components/schemas/Shape_69d2d882"
 				},
 				"additionalProperties": false
 			},
@@ -36840,27 +36849,27 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_cancellable_finishedAt_id_196f4e51": {
-				"type": "object",
-				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "problem"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_79cf016e"
-				},
-				"additionalProperties": false
-			},
-			"Object_cancellable_finishedAt_id_6f7f6eba": {
-				"type": "object",
-				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "result"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_f2ea14fb"
-				},
-				"additionalProperties": false
-			},
 			"Object_cancellable_finishedAt_id_7631365d": {
 				"type": "object",
 				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_b99de657"
+				},
+				"additionalProperties": false
+			},
+			"Object_cancellable_finishedAt_id_848d82d7": {
+				"type": "object",
+				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "problem"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_a01173e8"
+				},
+				"additionalProperties": false
+			},
+			"Object_cancellable_finishedAt_id_db390a5f": {
+				"type": "object",
+				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "result"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_e7c2f810"
 				},
 				"additionalProperties": false
 			},
@@ -37244,7 +37253,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_code_id_layer_882e58bc": {
+			"Object_code_id_layer_e6d0e236": {
 				"type": "object",
 				"required": ["id", "layer", "status"],
 				"properties": {
@@ -37258,7 +37267,7 @@
 						"$ref": "#/components/schemas/Enum_a76013c0"
 					},
 					"code": {
-						"$ref": "#/components/schemas/Enum_88da0a75"
+						"$ref": "#/components/schemas/Enum_20fc787f"
 					}
 				},
 				"additionalProperties": false
@@ -37395,7 +37404,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_config_contextWork_fleet_75e21705": {
+			"Object_config_contextWork_fleet_9538c2f3": {
 				"type": "object",
 				"required": [
 					"id",
@@ -37412,7 +37421,7 @@
 					"health"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_98ceed93"
+					"$ref": "#/components/schemas/Shape_1742c309"
 				},
 				"additionalProperties": false
 			},
@@ -37603,6 +37612,30 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_connection_options_e6e8e548": {
+				"type": "object",
+				"required": ["options"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_2cb93d56"
+				},
+				"additionalProperties": false
+			},
+			"Object_connections_exitCode_id_a1a5eaf8": {
+				"type": "object",
+				"required": ["kind", "id", "message", "exitCode", "connections"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_440b4102"
+				},
+				"additionalProperties": false
+			},
+			"Object_connections_truncated_12012689": {
+				"type": "object",
+				"required": ["connections", "truncated"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_666f00b4"
+				},
+				"additionalProperties": false
+			},
 			"Object_constraintsValid_decisionHash_durationMs_70378885": {
 				"type": "object",
 				"required": ["decisionHash", "mode", "durationMs", "constraintsValid", "executed"],
@@ -37675,11 +37708,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_costCeilingDisplay_costCeilingUsd_deadlineMs_04799726": {
+			"Object_costCeilingDisplay_costCeilingUsd_deadlineMs_b14e6ac7": {
 				"type": "object",
 				"required": ["topology", "taskCount", "planScale", "hash", "tasks", "truncated"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_73088e00"
+					"$ref": "#/components/schemas/Shape_429762e5"
 				},
 				"additionalProperties": false
 			},
@@ -38017,11 +38050,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_details_files_finishedAt_a21cd794": {
+			"Object_details_files_finishedAt_412eb00e": {
 				"type": "object",
 				"required": ["id", "prompt", "origin", "status", "startedAt", "finishedAt", "stopReason", "usage", "problem"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_209cccb2"
+					"$ref": "#/components/schemas/Shape_566fc4cc"
 				},
 				"additionalProperties": false
 			},
@@ -38502,14 +38535,6 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_exitCode_id_kind_8ab88211": {
-				"type": "object",
-				"required": ["kind", "id", "message", "exitCode", "targets"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_c76a0986"
-				},
-				"additionalProperties": false
-			},
 			"Object_exitCode_id_kind_9f278733": {
 				"type": "object",
 				"required": ["kind", "id", "exitCode", "message", "verification"],
@@ -38911,19 +38936,19 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_item_resource_revision_13f639d2": {
+				"type": "object",
+				"required": ["resource", "revision", "item"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_71fe8256"
+				},
+				"additionalProperties": false
+			},
 			"Object_item_resource_revision_22904cc1": {
 				"type": "object",
 				"required": ["resource", "revision", "item"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_d2ae50e5"
-				},
-				"additionalProperties": false
-			},
-			"Object_item_resource_revision_c419c0fa": {
-				"type": "object",
-				"required": ["resource", "revision", "item"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_79294bbe"
 				},
 				"additionalProperties": false
 			},
@@ -39660,14 +39685,6 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_options_target_e10c017b": {
-				"type": "object",
-				"required": ["options"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_3bde08e9"
-				},
-				"additionalProperties": false
-			},
 			"Object_origin_path_present_1faa671d": {
 				"type": "object",
 				"required": ["origin", "path", "present"],
@@ -39845,11 +39862,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_payload_type_47afdbf2": {
+			"Object_payload_type_3d92112a": {
 				"type": "object",
 				"required": ["type", "payload"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_5c9dc44e"
+					"$ref": "#/components/schemas/Shape_5fba29f6"
 				},
 				"additionalProperties": false
 			},
@@ -39925,11 +39942,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_permission_resource_revision_112f6ac5": {
+			"Object_permission_resource_revision_51b42432": {
 				"type": "object",
 				"required": ["resource", "revision", "permission"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_bb6c0f23"
+					"$ref": "#/components/schemas/Shape_7afe0d4a"
 				},
 				"additionalProperties": false
 			},
@@ -40247,14 +40264,6 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_targets_truncated_29a49efb": {
-				"type": "object",
-				"required": ["targets", "truncated"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_e298b903"
-				},
-				"additionalProperties": false
-			},
 			"Object_text_via_4e0bf981": {
 				"type": "object",
 				"required": ["text"],
@@ -40315,7 +40324,7 @@
 				"type": "object",
 				"required": ["type", "title", "status", "detail", "code", "instance"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_03001f9a"
+					"$ref": "#/components/schemas/Shape_ae9e0d84"
 				},
 				"additionalProperties": false
 			},
@@ -40415,7 +40424,7 @@
 						"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 					},
 					"settled": {
-						"$ref": "#/components/schemas/Union_bad43ad1"
+						"$ref": "#/components/schemas/Union_1453f1f9"
 					},
 					"seal": {
 						"$ref": "#/components/schemas/Union_4dc8870f"
@@ -41206,32 +41215,6 @@
 					"$ref": "#/components/schemas/Array_a697789d"
 				}
 			},
-			"Shape_03001f9a": {
-				"type": {
-					"type": "string"
-				},
-				"title": {
-					"type": "string"
-				},
-				"status": {
-					"type": "integer"
-				},
-				"detail": {
-					"type": "string"
-				},
-				"code": {
-					"$ref": "#/components/schemas/Union_b7eeb5b0"
-				},
-				"instance": {
-					"type": "string"
-				},
-				"modelSelection": {
-					"$ref": "#/components/schemas/Object_availableModels_code_remedy_eb9b94b8"
-				},
-				"control": {
-					"$ref": "#/components/schemas/Object_controller_sessionId_ad59bd8d"
-				}
-			},
 			"Shape_030c98f2": {
 				"autonomy": {
 					"$ref": "#/components/schemas/Object_level_modes_source_c5f9dc23"
@@ -41483,6 +41466,66 @@
 					"$ref": "#/components/schemas/Union_3a2931d1"
 				}
 			},
+			"Shape_1742c309": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"workspaceId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"state": {
+					"$ref": "#/components/schemas/Union_5f624b4c"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"timeline": {
+					"$ref": "#/components/schemas/Array_729f68c8"
+				},
+				"timelineTruncated": {
+					"type": "boolean"
+				},
+				"turns": {
+					"$ref": "#/components/schemas/Array_237bb959"
+				},
+				"recoveredOrphan": {
+					"type": "boolean"
+				},
+				"label": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"config": {
+					"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
+				},
+				"telemetry": {
+					"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_372f426f"
+				},
+				"contextWork": {
+					"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
+				},
+				"permissions": {
+					"$ref": "#/components/schemas/Array_bb0442ec"
+				},
+				"fleet": {
+					"$ref": "#/components/schemas/Array_fdb8a333"
+				},
+				"health": {
+					"$ref": "#/components/schemas/Array_b2602db8"
+				},
+				"jobs": {
+					"$ref": "#/components/schemas/Array_9ab3cd63"
+				}
+			},
 			"Shape_18931e7e": {
 				"path": {
 					"type": "string"
@@ -41541,6 +41584,22 @@
 				},
 				"payload": {
 					"$ref": "#/components/schemas/Object_code_message_77b68ec8"
+				}
+			},
+			"Shape_18bf1d14": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"at": {
+					"type": "string"
+				},
+				"sourceSequence": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"fact": {
+					"$ref": "#/components/schemas/Union_4d7b9f41"
 				}
 			},
 			"Shape_1a6ebc77": {
@@ -41629,74 +41688,6 @@
 				},
 				"firstToken": {
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				}
-			},
-			"Shape_209cccb2": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"prompt": {
-					"type": "string"
-				},
-				"origin": {
-					"$ref": "#/components/schemas/Union_e60bfcab"
-				},
-				"status": {
-					"$ref": "#/components/schemas/Union_8f1f29d6"
-				},
-				"startedAt": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"finishedAt": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"stopReason": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"usage": {
-					"$ref": "#/components/schemas/Union_47e6786f"
-				},
-				"details": {
-					"$ref": "#/components/schemas/Object_connection_model_outputTokensPerSecond_5514233f"
-				},
-				"problem": {
-					"$ref": "#/components/schemas/Union_fbc21a9b"
-				},
-				"images": {
-					"type": "integer",
-					"minimum": 1,
-					"maximum": 4
-				},
-				"files": {
-					"type": "integer",
-					"minimum": 1,
-					"maximum": 4
-				},
-				"queued": {
-					"type": "boolean",
-					"const": true
 				}
 			},
 			"Shape_2199785f": {
@@ -42031,6 +42022,14 @@
 					"type": "boolean"
 				}
 			},
+			"Shape_2cb93d56": {
+				"connection": {
+					"$ref": "#/components/schemas/Union_82090872"
+				},
+				"options": {
+					"$ref": "#/components/schemas/Array_049df995"
+				}
+			},
 			"Shape_2f0f2be2": {
 				"key": {
 					"type": "string",
@@ -42151,14 +42150,6 @@
 				},
 				"provenance": {
 					"$ref": "#/components/schemas/Array_721a7562"
-				}
-			},
-			"Shape_3bde08e9": {
-				"target": {
-					"$ref": "#/components/schemas/Union_82090872"
-				},
-				"options": {
-					"$ref": "#/components/schemas/Array_049df995"
 				}
 			},
 			"Shape_3c6ced13": {
@@ -42320,6 +42311,40 @@
 					"$ref": "#/components/schemas/Object_agentId_connectionId_endpointIdentityHash_3b7956ee"
 				}
 			},
+			"Shape_429762e5": {
+				"topology": {
+					"type": "string",
+					"maxLength": 32
+				},
+				"taskCount": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"planScale": {
+					"type": "boolean"
+				},
+				"hash": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{64}$"
+				},
+				"costCeilingUsd": {
+					"type": "number",
+					"minimum": 0
+				},
+				"costCeilingDisplay": {
+					"type": "string"
+				},
+				"deadlineMs": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"tasks": {
+					"$ref": "#/components/schemas/Array_138892ac"
+				},
+				"truncated": {
+					"type": "boolean"
+				}
+			},
 			"Shape_4372852a": {
 				"v": {
 					"type": "number",
@@ -42351,6 +42376,32 @@
 				},
 				"economy": {
 					"$ref": "#/components/schemas/Object_cash_fees_groups_8bcebca4"
+				}
+			},
+			"Shape_440b4102": {
+				"kind": {
+					"type": "string",
+					"const": "connections"
+				},
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"message": {
+					"type": "string"
+				},
+				"exitCode": {
+					"type": "number",
+					"const": 0
+				},
+				"connections": {
+					"$ref": "#/components/schemas/Object_connections_truncated_12012689"
+				},
+				"probe": {
+					"$ref": "#/components/schemas/Object_component_connectionId_healthy_680b3dda"
+				},
+				"settings": {
+					"$ref": "#/components/schemas/Object_issues_layers_rows_4a05be25"
 				}
 			},
 			"Shape_44473d01": {
@@ -42500,6 +42551,74 @@
 				},
 				"resultContract": {
 					"$ref": "#/components/schemas/Union_aa0baad3"
+				}
+			},
+			"Shape_566fc4cc": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"prompt": {
+					"type": "string"
+				},
+				"origin": {
+					"$ref": "#/components/schemas/Union_e60bfcab"
+				},
+				"status": {
+					"$ref": "#/components/schemas/Union_8f1f29d6"
+				},
+				"startedAt": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"finishedAt": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"stopReason": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"usage": {
+					"$ref": "#/components/schemas/Union_47e6786f"
+				},
+				"details": {
+					"$ref": "#/components/schemas/Object_connection_model_outputTokensPerSecond_5514233f"
+				},
+				"problem": {
+					"$ref": "#/components/schemas/Union_f5761a29"
+				},
+				"images": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4
+				},
+				"files": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4
+				},
+				"queued": {
+					"type": "boolean",
+					"const": true
 				}
 			},
 			"Shape_57ab7aea": {
@@ -42681,15 +42800,6 @@
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 				}
 			},
-			"Shape_5c9dc44e": {
-				"type": {
-					"type": "string",
-					"const": "health.provider"
-				},
-				"payload": {
-					"$ref": "#/components/schemas/Object_available_latencyMs_status_dcc23dc3"
-				}
-			},
 			"Shape_5d0beff8": {
 				"fact": {
 					"$ref": "#/components/schemas/Union_3d73a083"
@@ -42698,19 +42808,13 @@
 					"type": "string"
 				}
 			},
-			"Shape_5f7ed928": {
-				"version": {
-					"type": "number",
-					"const": 1
+			"Shape_5fba29f6": {
+				"type": {
+					"type": "string",
+					"const": "health.provider"
 				},
-				"obligation": {
-					"$ref": "#/components/schemas/Enum_728971a5"
-				},
-				"rules": {
-					"$ref": "#/components/schemas/Array_5fed751e"
-				},
-				"assurance": {
-					"$ref": "#/components/schemas/Enum_bba1ce70"
+				"payload": {
+					"$ref": "#/components/schemas/Object_available_connectionId_latencyMs_16cee83b"
 				}
 			},
 			"Shape_601be062": {
@@ -42820,54 +42924,12 @@
 					"$ref": "#/components/schemas/Object_cost_kwh_f31e53ef"
 				}
 			},
-			"Shape_67487041": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+			"Shape_666f00b4": {
+				"connections": {
+					"$ref": "#/components/schemas/Array_0f419101"
 				},
-				"turnId": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"toolCallId": {
-					"type": "string",
-					"maxLength": 128
-				},
-				"title": {
-					"type": "string",
-					"maxLength": 4096
-				},
-				"kind": {
-					"type": "string",
-					"maxLength": 64
-				},
-				"requestedAt": {
-					"type": "string"
-				},
-				"escalateAt": {
-					"type": "string"
-				},
-				"expiresAt": {
-					"type": "string"
-				},
-				"status": {
-					"$ref": "#/components/schemas/Union_6975f85f"
-				},
-				"decision": {
-					"$ref": "#/components/schemas/Object_actionClass_affectedScope_authorizationCopy_9b53eaff"
-				},
-				"plan": {
-					"$ref": "#/components/schemas/Object_costCeilingDisplay_costCeilingUsd_deadlineMs_04799726"
-				},
-				"worker": {
-					"$ref": "#/components/schemas/Object_agentId_approvalAuthority_fallback_40554659"
-				},
-				"canStopTurn": {
+				"truncated": {
 					"type": "boolean"
-				},
-				"sessionScope": {
-					"type": "string",
-					"maxLength": 1024
 				}
 			},
 			"Shape_6861b9f8": {
@@ -42925,6 +42987,56 @@
 				},
 				"notice": {
 					"type": "string"
+				}
+			},
+			"Shape_69d2d882": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"turnId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"toolCallId": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"title": {
+					"type": "string",
+					"maxLength": 4096
+				},
+				"kind": {
+					"type": "string",
+					"maxLength": 64
+				},
+				"requestedAt": {
+					"type": "string"
+				},
+				"escalateAt": {
+					"type": "string"
+				},
+				"expiresAt": {
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/components/schemas/Union_6975f85f"
+				},
+				"decision": {
+					"$ref": "#/components/schemas/Object_actionClass_affectedScope_authorizationCopy_9b53eaff"
+				},
+				"plan": {
+					"$ref": "#/components/schemas/Object_costCeilingDisplay_costCeilingUsd_deadlineMs_b14e6ac7"
+				},
+				"worker": {
+					"$ref": "#/components/schemas/Object_agentId_approvalAuthority_fallback_40554659"
+				},
+				"canStopTurn": {
+					"type": "boolean"
+				},
+				"sessionScope": {
+					"type": "string",
+					"maxLength": 1024
 				}
 			},
 			"Shape_6b840e60": {
@@ -42996,38 +43108,17 @@
 					"$ref": "#/components/schemas/Union_5e8ad8cd"
 				}
 			},
-			"Shape_73088e00": {
-				"topology": {
+			"Shape_71fe8256": {
+				"resource": {
 					"type": "string",
-					"maxLength": 32
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 				},
-				"taskCount": {
+				"revision": {
 					"type": "integer",
-					"minimum": 0
+					"minimum": 1
 				},
-				"planScale": {
-					"type": "boolean"
-				},
-				"hash": {
-					"type": "string",
-					"pattern": "^[0-9a-f]{64}$"
-				},
-				"costCeilingUsd": {
-					"type": "number",
-					"minimum": 0
-				},
-				"costCeilingDisplay": {
-					"type": "string"
-				},
-				"deadlineMs": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"tasks": {
-					"$ref": "#/components/schemas/Array_e6974835"
-				},
-				"truncated": {
-					"type": "boolean"
+				"item": {
+					"$ref": "#/components/schemas/Object_at_fact_id_af04e872"
 				}
 			},
 			"Shape_77471c2f": {
@@ -43055,51 +43146,6 @@
 				},
 				"display": {
 					"type": "string"
-				}
-			},
-			"Shape_79294bbe": {
-				"resource": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"item": {
-					"$ref": "#/components/schemas/Object_at_fact_id_d293cc5a"
-				}
-			},
-			"Shape_79cf016e": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"kind": {
-					"type": "string"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"cancellable": {
-					"type": "boolean"
-				},
-				"startedAt": {
-					"type": "string"
-				},
-				"progress": {
-					"$ref": "#/components/schemas/Array_62d9e6ab"
-				},
-				"status": {
-					"type": "string",
-					"const": "failed"
-				},
-				"finishedAt": {
-					"type": "string"
-				},
-				"problem": {
-					"$ref": "#/components/schemas/Problem"
 				}
 			},
 			"Shape_7ad29735": {
@@ -43153,6 +43199,19 @@
 					"enum": ["hot", "partial", "cold", "small", "unknown"]
 				}
 			},
+			"Shape_7afe0d4a": {
+				"resource": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"permission": {
+					"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_6597b04a"
+				}
+			},
 			"Shape_7c21800d": {
 				"id": {
 					"type": "string",
@@ -43179,7 +43238,114 @@
 					]
 				}
 			},
-			"Shape_7f946769": {
+			"Shape_7ff493fe": {
+				"ledger": {
+					"type": "string",
+					"maxLength": 256
+				},
+				"epoch": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"seq": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"inherited": {
+					"$ref": "#/components/schemas/Object_8004b369"
+				}
+			},
+			"Shape_8077f3c6": {
+				"committed": {
+					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
+				},
+				"discarded": {
+					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
+				},
+				"failed": {
+					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
+				},
+				"unresolved": {
+					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
+				}
+			},
+			"Shape_80e91d79": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"kind": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"cancellable": {
+					"type": "boolean"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"progress": {
+					"$ref": "#/components/schemas/Array_62d9e6ab"
+				},
+				"status": {
+					"$ref": "#/components/schemas/Union_68efcd2c"
+				}
+			},
+			"Shape_818a279d": {
+				"version": {
+					"type": "number",
+					"const": 1
+				},
+				"restrictions": {
+					"$ref": "#/components/schemas/Array_2d43c8a3"
+				},
+				"advisory": {
+					"$ref": "#/components/schemas/Array_d853a408"
+				}
+			},
+			"Shape_8389efa5": {
+				"contributions": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991
+				},
+				"providerCharge": {
+					"$ref": "#/components/schemas/Union_a23cac85"
+				},
+				"marginalCharge": {
+					"$ref": "#/components/schemas/Union_a23cac85"
+				},
+				"seatCredits": {
+					"$ref": "#/components/schemas/Union_a23cac85"
+				},
+				"energyKwh": {
+					"$ref": "#/components/schemas/Object_absentCount_coverage_estimated_ae225c75"
+				},
+				"energyCost": {
+					"$ref": "#/components/schemas/Union_a23cac85"
+				},
+				"apiEquivalent": {
+					"$ref": "#/components/schemas/Union_a23cac85"
+				},
+				"display": {
+					"$ref": "#/components/schemas/Object_apiEquivalent_energy_extra_994ceeec"
+				},
+				"key": {
+					"type": "string"
+				}
+			},
+			"Shape_8a738d64": {
+				"usd": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				},
+				"pricedBy": {
+					"$ref": "#/components/schemas/Object_catalog_connection-rates_free_7d2fe779"
+				}
+			},
+			"Shape_8d5148e1": {
 				"version": {
 					"type": "number",
 					"const": 1
@@ -43230,7 +43396,7 @@
 					"$ref": "#/components/schemas/Enum_7c26d95b"
 				},
 				"outcomeCode": {
-					"$ref": "#/components/schemas/Union_05a40a95"
+					"$ref": "#/components/schemas/Union_ce243827"
 				},
 				"exitCode": {
 					"anyOf": [
@@ -43380,7 +43546,7 @@
 					"maximum": 1000000
 				},
 				"verdict": {
-					"$ref": "#/components/schemas/Object_assurance_obligation_rules_78de37b8"
+					"$ref": "#/components/schemas/Object_assurance_obligation_rules_9cfd70de"
 				},
 				"envelope": {
 					"$ref": "#/components/schemas/Object_approval_digest_exec_006c41c8"
@@ -43407,113 +43573,6 @@
 				"digest": {
 					"type": "string",
 					"pattern": "^[0-9a-f]{64}$"
-				}
-			},
-			"Shape_7ff493fe": {
-				"ledger": {
-					"type": "string",
-					"maxLength": 256
-				},
-				"epoch": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"seq": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"inherited": {
-					"$ref": "#/components/schemas/Object_8004b369"
-				}
-			},
-			"Shape_8077f3c6": {
-				"committed": {
-					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
-				},
-				"discarded": {
-					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
-				},
-				"failed": {
-					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
-				},
-				"unresolved": {
-					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
-				}
-			},
-			"Shape_80e91d79": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"kind": {
-					"type": "string"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"cancellable": {
-					"type": "boolean"
-				},
-				"startedAt": {
-					"type": "string"
-				},
-				"progress": {
-					"$ref": "#/components/schemas/Array_62d9e6ab"
-				},
-				"status": {
-					"$ref": "#/components/schemas/Union_68efcd2c"
-				}
-			},
-			"Shape_818a279d": {
-				"version": {
-					"type": "number",
-					"const": 1
-				},
-				"restrictions": {
-					"$ref": "#/components/schemas/Array_2d43c8a3"
-				},
-				"advisory": {
-					"$ref": "#/components/schemas/Array_d853a408"
-				}
-			},
-			"Shape_8389efa5": {
-				"contributions": {
-					"type": "integer",
-					"minimum": 0,
-					"maximum": 9007199254740991
-				},
-				"providerCharge": {
-					"$ref": "#/components/schemas/Union_a23cac85"
-				},
-				"marginalCharge": {
-					"$ref": "#/components/schemas/Union_a23cac85"
-				},
-				"seatCredits": {
-					"$ref": "#/components/schemas/Union_a23cac85"
-				},
-				"energyKwh": {
-					"$ref": "#/components/schemas/Object_absentCount_coverage_estimated_ae225c75"
-				},
-				"energyCost": {
-					"$ref": "#/components/schemas/Union_a23cac85"
-				},
-				"apiEquivalent": {
-					"$ref": "#/components/schemas/Union_a23cac85"
-				},
-				"display": {
-					"$ref": "#/components/schemas/Object_apiEquivalent_energy_extra_994ceeec"
-				},
-				"key": {
-					"type": "string"
-				}
-			},
-			"Shape_8a738d64": {
-				"usd": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				},
-				"pricedBy": {
-					"$ref": "#/components/schemas/Object_catalog_connection-rates_free_7d2fe779"
 				}
 			},
 			"Shape_8e977c61": {
@@ -43621,22 +43680,6 @@
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 				}
 			},
-			"Shape_92bc19ac": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"at": {
-					"type": "string"
-				},
-				"sourceSequence": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"fact": {
-					"$ref": "#/components/schemas/Union_afe90f89"
-				}
-			},
 			"Shape_948f483d": {
 				"state": {
 					"enum": ["final", "partial"]
@@ -43667,66 +43710,6 @@
 					"$ref": "#/components/schemas/Union_c6d0123c"
 				}
 			},
-			"Shape_98ceed93": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"workspaceId": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"state": {
-					"$ref": "#/components/schemas/Union_5f624b4c"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"timeline": {
-					"$ref": "#/components/schemas/Array_729f68c8"
-				},
-				"timelineTruncated": {
-					"type": "boolean"
-				},
-				"turns": {
-					"$ref": "#/components/schemas/Array_e1c8731f"
-				},
-				"recoveredOrphan": {
-					"type": "boolean"
-				},
-				"label": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"config": {
-					"$ref": "#/components/schemas/Object_options_target_e10c017b"
-				},
-				"telemetry": {
-					"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_372f426f"
-				},
-				"contextWork": {
-					"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
-				},
-				"permissions": {
-					"$ref": "#/components/schemas/Array_858fdefb"
-				},
-				"fleet": {
-					"$ref": "#/components/schemas/Array_fdb8a333"
-				},
-				"health": {
-					"$ref": "#/components/schemas/Array_9ea511b0"
-				},
-				"jobs": {
-					"$ref": "#/components/schemas/Array_9ab3cd63"
-				}
-			},
 			"Shape_9c1b08b0": {
 				"type": {
 					"type": "string",
@@ -43734,6 +43717,38 @@
 				},
 				"payload": {
 					"$ref": "#/components/schemas/Object_warning_a8b9b759"
+				}
+			},
+			"Shape_a01173e8": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"kind": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"cancellable": {
+					"type": "boolean"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"progress": {
+					"$ref": "#/components/schemas/Array_62d9e6ab"
+				},
+				"status": {
+					"type": "string",
+					"const": "failed"
+				},
+				"finishedAt": {
+					"type": "string"
+				},
+				"problem": {
+					"$ref": "#/components/schemas/Problem"
 				}
 			},
 			"Shape_a20d11ab": {
@@ -43973,6 +43988,32 @@
 				},
 				"audience": {
 					"$ref": "#/components/schemas/Union_f872c97d"
+				}
+			},
+			"Shape_ae9e0d84": {
+				"type": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"status": {
+					"type": "integer"
+				},
+				"detail": {
+					"type": "string"
+				},
+				"code": {
+					"$ref": "#/components/schemas/Union_b7eeb5b0"
+				},
+				"instance": {
+					"type": "string"
+				},
+				"modelSelection": {
+					"$ref": "#/components/schemas/Object_availableModels_code_connectionId_350b41be"
+				},
+				"control": {
+					"$ref": "#/components/schemas/Object_controller_sessionId_ad59bd8d"
 				}
 			},
 			"Shape_af3bc047": {
@@ -44355,19 +44396,6 @@
 					"$ref": "#/components/schemas/Union_036adf36"
 				}
 			},
-			"Shape_bb6c0f23": {
-				"resource": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"permission": {
-					"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_b3d248e9"
-				}
-			},
 			"Shape_bbbde106": {
 				"harness": {
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
@@ -44720,32 +44748,6 @@
 					"$ref": "#/components/schemas/Object_clientId_label_4ff410fa"
 				}
 			},
-			"Shape_c76a0986": {
-				"kind": {
-					"type": "string",
-					"const": "targets"
-				},
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"message": {
-					"type": "string"
-				},
-				"exitCode": {
-					"type": "number",
-					"const": 0
-				},
-				"targets": {
-					"$ref": "#/components/schemas/Object_targets_truncated_29a49efb"
-				},
-				"probe": {
-					"$ref": "#/components/schemas/Object_component_connectionId_healthy_680b3dda"
-				},
-				"settings": {
-					"$ref": "#/components/schemas/Object_issues_layers_rows_4a05be25"
-				}
-			},
 			"Shape_c80eb252": {
 				"contributions": {
 					"type": "integer",
@@ -45030,14 +45032,6 @@
 					"$ref": "#/components/schemas/Array_ac90af3c"
 				}
 			},
-			"Shape_e298b903": {
-				"targets": {
-					"$ref": "#/components/schemas/Array_0f419101"
-				},
-				"truncated": {
-					"type": "boolean"
-				}
-			},
 			"Shape_e2cced2d": {
 				"id": {
 					"type": "integer",
@@ -45107,6 +45101,38 @@
 				},
 				"compactions": {
 					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
+				}
+			},
+			"Shape_e7c2f810": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"kind": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"cancellable": {
+					"type": "boolean"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"progress": {
+					"$ref": "#/components/schemas/Array_62d9e6ab"
+				},
+				"status": {
+					"type": "string",
+					"const": "succeeded"
+				},
+				"finishedAt": {
+					"type": "string"
+				},
+				"result": {
+					"$ref": "#/components/schemas/Union_fa89b5c3"
 				}
 			},
 			"Shape_e82f0e9f": {
@@ -45271,6 +45297,21 @@
 					"$ref": "#/components/schemas/Object_algorithm_value_df4a112f"
 				}
 			},
+			"Shape_f1f41e36": {
+				"version": {
+					"type": "number",
+					"const": 1
+				},
+				"obligation": {
+					"$ref": "#/components/schemas/Enum_728971a5"
+				},
+				"rules": {
+					"$ref": "#/components/schemas/Array_8a106180"
+				},
+				"assurance": {
+					"$ref": "#/components/schemas/Enum_bba1ce70"
+				}
+			},
 			"Shape_f22d01f1": {
 				"type": {
 					"type": "string",
@@ -45278,38 +45319,6 @@
 				},
 				"payload": {
 					"$ref": "#/components/schemas/Object_outcome_trigger_d43aa16b"
-				}
-			},
-			"Shape_f2ea14fb": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"kind": {
-					"type": "string"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"cancellable": {
-					"type": "boolean"
-				},
-				"startedAt": {
-					"type": "string"
-				},
-				"progress": {
-					"$ref": "#/components/schemas/Array_62d9e6ab"
-				},
-				"status": {
-					"type": "string",
-					"const": "succeeded"
-				},
-				"finishedAt": {
-					"type": "string"
-				},
-				"result": {
-					"$ref": "#/components/schemas/Union_200a02f8"
 				}
 			},
 			"Shape_f306c6c8": {
@@ -46399,16 +46408,6 @@
 					}
 				]
 			},
-			"Union_05a40a95": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Enum_88da0a75"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
 			"Union_0657f444": {
 				"anyOf": [
 					{
@@ -46556,6 +46555,16 @@
 					}
 				]
 			},
+			"Union_1453f1f9": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_agentId_answerBudgetBytes_apiCalls_d4fd6cbb"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_1455fb9d": {
 				"anyOf": [
 					{
@@ -46669,19 +46678,6 @@
 					{
 						"type": "string",
 						"const": "warning"
-					}
-				]
-			},
-			"Union_200a02f8": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_id_message_304430bd"
-					},
-					{
-						"$ref": "#/components/schemas/Object_exitCode_id_kind_8ab88211"
-					},
-					{
-						"$ref": "#/components/schemas/Object_exitCode_id_kind_9f278733"
 					}
 				]
 			},
@@ -46929,6 +46925,22 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_2f7c0fc3": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_cancellable_id_kind_c46729e0"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_db390a5f"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_848d82d7"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_7631365d"
 					}
 				]
 			},
@@ -47296,6 +47308,25 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_4d7b9f41": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_payload_type_99f45c99"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_ce32f8dc"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_784a00cd"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_3d92112a"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_9d057ff6"
 					}
 				]
 			},
@@ -48383,25 +48414,6 @@
 					}
 				]
 			},
-			"Union_afe90f89": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_payload_type_99f45c99"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_ce32f8dc"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_784a00cd"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_47afdbf2"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_9d057ff6"
-					}
-				]
-			},
 			"Union_b0281a53": {
 				"anyOf": [
 					{
@@ -48592,16 +48604,6 @@
 					}
 				]
 			},
-			"Union_bad43ad1": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_agentId_answerBudgetBytes_apiCalls_855f212b"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
 			"Union_be300fe4": {
 				"anyOf": [
 					{
@@ -48665,22 +48667,6 @@
 					{
 						"type": "string",
 						"const": "requested-model"
-					}
-				]
-			},
-			"Union_c6821ea4": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_cancellable_id_kind_c46729e0"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_6f7f6eba"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_196f4e51"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_7631365d"
 					}
 				]
 			},
@@ -48753,6 +48739,16 @@
 					{
 						"type": "string",
 						"const": "edit"
+					}
+				]
+			},
+			"Union_ce243827": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Enum_20fc787f"
+					},
+					{
+						"type": "null"
 					}
 				]
 			},
@@ -49212,6 +49208,16 @@
 					}
 				]
 			},
+			"Union_f5761a29": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Problem"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_f6453495": {
 				"anyOf": [
 					{
@@ -49272,6 +49278,19 @@
 					}
 				]
 			},
+			"Union_fa89b5c3": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_id_message_304430bd"
+					},
+					{
+						"$ref": "#/components/schemas/Object_connections_exitCode_id_a1a5eaf8"
+					},
+					{
+						"$ref": "#/components/schemas/Object_exitCode_id_kind_9f278733"
+					}
+				]
+			},
 			"Union_fb55d141": {
 				"anyOf": [
 					{
@@ -49279,16 +49298,6 @@
 						"minLength": 1,
 						"maxLength": 256,
 						"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
-			"Union_fbc21a9b": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Problem"
 					},
 					{
 						"type": "null"
