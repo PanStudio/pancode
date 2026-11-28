@@ -7,7 +7,7 @@ import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { targetRootUrl } from "../common/local-synth.js";
+import { connectionRootUrl } from "../common/local-synth.js";
 import { makeOpenAICompatRuntime } from "../protocol/openai-compat.js";
 
 const defaultCapabilities: CapabilityFlags = {
@@ -35,7 +35,7 @@ const base = makeOpenAICompatRuntime({
 });
 
 async function probeVersion(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string | undefined> {
-	const root = targetRootUrl(target);
+	const root = connectionRootUrl(target);
 	if (!root) return undefined;
 	const headers = {
 		...(ctx.authToken ? { Authorization: `Bearer ${ctx.authToken}` } : {}),

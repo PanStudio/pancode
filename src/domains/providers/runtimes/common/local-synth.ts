@@ -39,7 +39,7 @@ export interface LocalSynthesisInput {
 	defaultCapabilities: CapabilityFlags;
 	apiFamily: RuntimeApiFamily;
 	provider: string;
-	baseUrlForTarget: (targetUrl: string) => string;
+	baseUrlForConnection: (targetUrl: string) => string;
 }
 
 function openAIThinkingFormat(
@@ -88,7 +88,7 @@ export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
 	const { target, wireModelId, kb, defaultCapabilities, apiFamily, provider } = input;
 	const caps = mergeCapabilities(defaultCapabilities, hintCapabilities(kb?.entry), null, target.capabilities ?? null);
 	const rawUrl = target.url ?? "";
-	const baseUrl = rawUrl.length > 0 ? input.baseUrlForTarget(rawUrl) : "";
+	const baseUrl = rawUrl.length > 0 ? input.baseUrlForConnection(rawUrl) : "";
 	const pricing = target.pricing === "free" ? undefined : target.pricing;
 	const headers = target.auth?.headers;
 	const quirks = extractLocalModelQuirks(kb?.entry.quirks);
@@ -156,7 +156,7 @@ function stripRedundantV1(url: string): string {
 export const withV1 = (url: string): string => `${stripRedundantV1(stripTrailingSlash(url))}/v1`;
 export const withAsIs = (url: string): string => stripTrailingSlash(url);
 
-export function targetBaseUrl(target: ConnectionDescriptor): string | null {
+export function connectionBaseUrl(target: ConnectionDescriptor): string | null {
 	return target.url ? stripTrailingSlash(target.url) : null;
 }
 
@@ -169,6 +169,6 @@ export function targetBaseUrl(target: ConnectionDescriptor): string | null {
  * and nothing else, which is why the health check passed and every other read
  * silently returned nothing.
  */
-export function targetRootUrl(target: ConnectionDescriptor): string | null {
+export function connectionRootUrl(target: ConnectionDescriptor): string | null {
 	return target.url ? stripRedundantV1(stripTrailingSlash(target.url)) : null;
 }

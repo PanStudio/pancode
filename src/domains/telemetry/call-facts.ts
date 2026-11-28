@@ -222,7 +222,7 @@ export function sideCallShutdownCause(message: unknown): "shutdown" | undefined 
  * (#434). A declared cache-write rate bills 1h writes at twice the input rate, as Pi's calculateCost does; an omitted
  * one is the documented $0 for every write.
  */
-function targetRatesUsd(counts: CallUsage, rates: NonNullable<EffectivePricing["rates"]>): number | null {
+function connectionRatesUsd(counts: CallUsage, rates: NonNullable<EffectivePricing["rates"]>): number | null {
 	let perMillion = 0;
 	for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) {
 		const rate = rates[key] ?? 0;
@@ -346,7 +346,7 @@ export function callSettlementFromMessage(
 		// A runtime that computed no cost (copilot-sdk marks its seeded zero totalUncomputed) is priced from its settled
 		// counts at the declared rates, so a settlement handed no rates leaves the amount unknown (#434). A runtime that
 		// computed its total from those rates keeps it below.
-		const ratedUsd = rates === null ? null : targetRatesUsd(counts, rates);
+		const ratedUsd = rates === null ? null : connectionRatesUsd(counts, rates);
 		if (ratedUsd !== null) pricing = pricedUsd("connection-rates", ratedUsd);
 	} else if (usd !== null && observed) {
 		// Declared target rates price measured tokens as measured, ranked only below a provider's own cost. The Pi
