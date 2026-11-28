@@ -8,9 +8,11 @@ import { type AcpRequestError, AcpTimeoutError } from "../../src/acp/errors.js";
 import { createAcpInterviewChannel } from "../../src/acp/host-members.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import { createAcpHandshake } from "../../src/acp/server-handshake.js";
+import { safeProbeReason } from "../../src/acp/server-models.js";
 import { type AcpJsonRpcPeerTransport, createStdioServerTransport } from "../../src/acp/transport.js";
 import { readDispatchScopeNotice } from "../../src/core/dispatch-scope-notice.js";
 import type { StartupHint } from "../../src/domains/context/contract.js";
+import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 
 function server(options: { startupHints?: () => ReadonlyArray<StartupHint> } = {}) {
 	const requests = new Map<string, (params: unknown) => unknown>();
@@ -438,4 +440,19 @@ test("ACP sends startup notices once as session metadata, never as reply text", 
 	} finally {
 		await peer.stop();
 	}
+});
+
+test("ACP connection probe counts a serving-window probe as a probe, as the providers domain runs it", () => {
+	const providers = { auth: { statusForConnection: () => ({ available: true }) } } as unknown as ProvidersContract;
+	const status = (runtime: Record<string, unknown> | null) =>
+		({
+			target: { id: "codex", runtime: "openai-codex" },
+			runtime: runtime === null ? null : { auth: "oauth", ...runtime },
+			available: true,
+			health: { status: "healthy" },
+		}) as unknown as ReturnType<ProvidersContract["list"]>[number];
+	strictEqual(safeProbeReason(providers, status({ probeServingWindows: async () => ({ ok: true }) })), null);
+	strictEqual(safeProbeReason(providers, status({ probe: async () => ({ ok: true }) })), null);
+	strictEqual(safeProbeReason(providers, status({})), "unsupported");
+	strictEqual(safeProbeReason(providers, status(null)), "unsupported");
 });
