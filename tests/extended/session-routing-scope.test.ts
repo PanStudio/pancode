@@ -109,7 +109,7 @@ test("keyboard routing gestures move only the session that pressed them", () => 
 	const applied: Array<{ patch: RoutingPatch; scope: string }> = [];
 	const gestures = createRoutingGestures({
 		nextThinkingLevel: () => "high",
-		nextScopedTarget: (direction) =>
+		nextScopedConnection: (direction) =>
 			direction === "forward" ? { target: "beta", model: "beta-default" } : { target: "alpha", model: null },
 		apply: (patch, scope) => applied.push({ patch, scope }),
 	});
@@ -124,7 +124,7 @@ test("keyboard routing gestures move only the session that pressed them", () => 
 
 	const empty = createRoutingGestures({
 		nextThinkingLevel: () => "off",
-		nextScopedTarget: () => null,
+		nextScopedConnection: () => null,
 		apply: () => assert.fail("an empty scope list must not move the route"),
 	});
 	assert.equal(empty.cycleScopedModel("forward"), false);

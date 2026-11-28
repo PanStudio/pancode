@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
-import { isLoopbackUrl } from "../core/project-target-urls.js";
+import { isLoopbackUrl } from "../core/project-connection-urls.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { backgroundPackageRoot } from "../domains/install/install-plan.js";
 import { authStoragePath } from "../domains/providers/auth/index.js";

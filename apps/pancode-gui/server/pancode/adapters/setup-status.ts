@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../../../../../src/core/config.js";
-import { projectChosenTargetUrl } from "../../../../../src/core/project-target-urls.js";
+import { projectChosenConnectionUrl } from "../../../../../src/core/project-connection-urls.js";
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import { describeMissing, setupStatus } from "../../../../../src/domains/install/setup-status.js";
 import {
@@ -27,7 +27,7 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 	const runtime = target ? registry.get(target.runtime) : undefined;
 	const authConnection = target && runtime ? resolveAuthConnection(target, runtime) : undefined;
 	const envVariable = target?.auth?.apiKeyEnvVar?.trim();
-	const projectUrl = target ? projectChosenTargetUrl(target, true) : null;
+	const projectUrl = target ? projectChosenConnectionUrl(target, true) : null;
 	const status = setupStatus({
 		chat: settings.chat,
 		...(target && runtime?.kind === "http" && authConnection

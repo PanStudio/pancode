@@ -3,7 +3,7 @@
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ModelAdmissionReporter } from "../../core/model-admission.js";
-import { residencyTargetKey } from "../../core/residency-target-key.js";
+import { residencyConnectionKey } from "../../core/residency-connection-key.js";
 import { isRecord } from "../../core/type-guards.js";
 import {
 	type ResidencyAdapter,
@@ -329,7 +329,7 @@ export async function ensureLlamaCppResidency(input: LlamaCppResidencyInput): Pr
 	const fetchImpl = routerFetch(input);
 	let snapshot: LlamaCppRouterModel[] = [];
 	const adapter: ResidencyAdapter = {
-		targetKey: residencyTargetKey("llamacpp", input.baseUrl),
+		targetKey: residencyConnectionKey("llamacpp", input.baseUrl),
 		targetId: input.targetId,
 		runtimeId: input.runtimeId,
 		keepModelId: input.keepModelId,

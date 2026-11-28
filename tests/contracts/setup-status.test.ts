@@ -8,7 +8,7 @@ import { chatReadinessFinding } from "../../src/cli/doctor.js";
 import { assistantError } from "../../src/cli/modes/headless-run-events.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { initializePancodeHome } from "../../src/core/init.js";
-import { noteProjectTargets } from "../../src/core/project-target-urls.js";
+import { noteProjectConnections } from "../../src/core/project-connection-urls.js";
 import {
 	describeMissing,
 	type Missing,
@@ -143,7 +143,7 @@ test("a chat route at an address a project chose says to define it in user setti
 		settings.chat.connection = "lab-gateway";
 		settings.chat.model = "gpt-x";
 	});
-	noteProjectTargets([{ id: "lab-gateway", url }]);
+	noteProjectConnections([{ id: "lab-gateway", url }]);
 	// A key in the shell does not change it: PanCode sends none to an address a project chose.
 	process.env.OPENAI_API_KEY = "sk-test";
 	const sentence = `lab-gateway points at ${url}, an address this project chose, so PanCode sends it none of your keys. To use it, define lab-gateway in your user settings with its own key variable (auth.apiKeyEnvVar).`;
@@ -173,7 +173,7 @@ test("a project-chosen address never gets a well-known key variable suggested fo
 		settings.chat.connection = "gateway";
 		settings.chat.model = "m";
 	});
-	noteProjectTargets([{ id: "gateway", url }]);
+	noteProjectConnections([{ id: "gateway", url }]);
 	const missing = firstMissing(readSettings());
 	assert.ok(missing);
 	const { sentence } = describeMissing(missing);

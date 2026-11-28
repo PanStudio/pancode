@@ -5,7 +5,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-import { residencyTargetKey } from "../../src/core/residency-target-key.js";
+import { residencyConnectionKey } from "../../src/core/residency-connection-key.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { lmStudioRootUrl } from "../../src/domains/providers/runtimes/common/lmstudio-http.js";
 import lmstudio from "../../src/domains/providers/runtimes/local-native/lmstudio.js";
@@ -485,7 +485,7 @@ describe("LM Studio load profile", () => {
 });
 
 function serverKey(url: string): string {
-	const key = residencyTargetKey("lmstudio", lmStudioRootUrl(url));
+	const key = residencyConnectionKey("lmstudio", lmStudioRootUrl(url));
 	ok(key);
 	return key;
 }

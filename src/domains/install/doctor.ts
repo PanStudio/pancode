@@ -27,7 +27,7 @@ import {
 } from "../../core/owner-only-acl.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
-import { REDECLARED_TARGET_FIX_LEAD, unsetKeyVariableSentence } from "../../core/project-target-urls.js";
+import { REDECLARED_TARGET_FIX_LEAD, unsetKeyVariableSentence } from "../../core/project-connection-urls.js";
 import type { SettingsScalarRepair } from "../../core/settings-issues.js";
 import { formatSettingsIssues } from "../../core/settings-issues.js";
 import { formatSettingsLayerIssue } from "../../core/settings-layer-diagnostics.js";

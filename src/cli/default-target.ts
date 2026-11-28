@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings } from "../core/config.js";
-import { projectChosenTargetUrl, projectTargetKeyVariable } from "../core/project-target-urls.js";
+import { projectChosenConnectionUrl, projectConnectionKeyVariable } from "../core/project-connection-urls.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { readSettingsDocument } from "../core/settings-document.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
@@ -69,8 +69,8 @@ function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 	const auth = bootAuthStatus(target, runtime);
 	const envVariable = target.auth?.apiKeyEnvVar?.trim();
 	if (auth.required) {
-		const projectKeyNamed = runtime.auth !== "oauth" && projectTargetKeyVariable(target) !== null;
-		const projectUrl = projectKeyNamed ? null : projectChosenTargetUrl(target, true);
+		const projectKeyNamed = runtime.auth !== "oauth" && projectConnectionKeyVariable(target) !== null;
+		const projectUrl = projectKeyNamed ? null : projectChosenConnectionUrl(target, true);
 		facts.credential = {
 			available: auth.available,
 			provider: auth.providerId,
