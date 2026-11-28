@@ -43,6 +43,7 @@ import {
 } from "../../src/engine/instrumented-tui.js";
 import { guardToolArgumentStream } from "../../src/engine/tool-argument-stream.js";
 import { Text, TUI_KEYBINDINGS } from "../../src/engine/tui.js";
+import { PassiveProcessTerminal } from "../../src/engine/tui-primitives.js";
 import type { AgentEvent, AgentTool, EngineModel } from "../../src/engine/types.js";
 import { routeUnattachedToolCalls } from "../../src/engine/unattached-tool-call.js";
 import {
@@ -933,6 +934,8 @@ describe("OSC 7501 program status", () => {
 			{ TMUX: "/s,1,0" },
 			{ ZELLIJ: "0" },
 			{ STY: "1.s" },
+			{ SSH_CONNECTION: "10.0.0.1 54321 10.0.0.2 22" },
+			{ SSH_CLIENT: "10.0.0.1 54321 22" },
 			{ SSH_TTY: "/dev/pts/1" },
 		]) {
 			strictEqual(policy({ ...host, PANCODE_PROGRAM_STATUS: "1" }), "0", JSON.stringify(host));
@@ -990,5 +993,39 @@ describe("OSC 7501 program status", () => {
 		});
 		phase("tool_blocked");
 		deepStrictEqual(muted, []);
+	});
+
+	it("keeps passive alt-screen viewers silent on OSC 7501 even when PI_PROGRAM_STATUS is unset or enabled", () => {
+		const previous = process.env.PI_PROGRAM_STATUS;
+		const originalWrite = process.stdout.write;
+		const writes: string[] = [];
+		process.stdout.write = ((chunk: string | Uint8Array) => {
+			writes.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+			return true;
+		}) as typeof process.stdout.write;
+		const terminal = new PassiveProcessTerminal();
+		try {
+			Reflect.deleteProperty(process.env, "PI_PROGRAM_STATUS");
+			terminal.start(
+				() => {},
+				() => {},
+			);
+			strictEqual(process.env.PI_PROGRAM_STATUS, "0");
+			terminal.stop();
+
+			process.env.PI_PROGRAM_STATUS = "1";
+			terminal.start(
+				() => {},
+				() => {},
+			);
+			strictEqual(process.env.PI_PROGRAM_STATUS, "0");
+			terminal.stop();
+		} finally {
+			process.stdout.write = originalWrite;
+			if (previous === undefined) Reflect.deleteProperty(process.env, "PI_PROGRAM_STATUS");
+			else process.env.PI_PROGRAM_STATUS = previous;
+		}
+		const emitted = writes.join("");
+		ok(!emitted.includes("\x1b]7501;"), `passive viewer must never emit OSC 7501, got: ${JSON.stringify(emitted)}`);
 	});
 });
