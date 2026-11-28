@@ -20,7 +20,7 @@ import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js
 
 type ConnectionAction = "probe" | "use" | "signout" | "remove";
 /** Each connection action, inside a project and with none open. */
-const TARGET_ACTION_ROUTES = {
+const CONNECTION_ACTION_ROUTES = {
 	probe: [routes.targetsProbe, routes.userTargetsProbe],
 	use: [routes.targetsUse, routes.userTargetsUse],
 	signout: [routes.targetsSignOut, routes.userTargetsSignOut],
@@ -48,7 +48,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "targe
 		enabled: resolved && view === "routing",
 	});
 	const tracking = useOperationRequest(client, "targets", (request) => {
-		const [scoped, user] = TARGET_ACTION_ROUTES[request.action as ConnectionAction];
+		const [scoped, user] = CONNECTION_ACTION_ROUTES[request.action as ConnectionAction];
 		const targetId = request.resourceId;
 		return request.workspaceId
 			? client.call(
