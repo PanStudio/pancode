@@ -20,6 +20,7 @@ import { attributeCommitMessage } from "../../core/commit-attribution.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { gitCommitAuthorSetting, resolvePancodeCommitAuthorship } from "../../core/git-commit-attribution.js";
 import { sha256Hex } from "../../core/hash.js";
+import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import { telemetryContext } from "../../core/telemetry/context.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { telemetryJournalPath, telemetryRunDirectory } from "../../core/telemetry/paths.js";
@@ -80,7 +81,6 @@ import {
 } from "./fleet-step-run.js";
 import { keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
 import { decideReviewGate, materializePendingGateDecision, stagePendingGateDecision } from "./gate-decisions.js";
-import { hostVerificationSandbox } from "./host-verification.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
 import { type FleetRunRecord, writeFleetRun, writeFleetRunSync } from "./state.js";
 import type { RunResult } from "./types.js";

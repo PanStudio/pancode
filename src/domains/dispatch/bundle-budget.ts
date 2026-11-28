@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { renderUsdEstimate, renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
 import { resolveAuthTarget, resolveRuntimeAuthTarget } from "../providers/auth/index.js";
 import type { EffectivePricing } from "../providers/catalog.js";
@@ -11,7 +12,6 @@ import { quotaSharedStatePath, readSharedQuotaState } from "../quota/shared-stat
 import {
 	type BudgetSpendPricing,
 	combineBudgetPricing,
-	SESSION_COST_CEILING_REASON,
 	SessionCostCeilingError,
 	sessionCeilingReached,
 } from "../scheduling/budget.js";
