@@ -4,12 +4,12 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openLedger } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { readDurableWorkerRuns } from "../../src/interactive/fleet-run-history.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 async function settledRun(cwd: string, agentId: string): Promise<void> {
-	const ledger = openLedger();
+	const ledger = openRunRegistry();
 	const run = ledger.create({
 		agentId,
 		executionRole: "builder",

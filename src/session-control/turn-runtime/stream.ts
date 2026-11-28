@@ -27,13 +27,13 @@ import {
 	type ToolRound,
 } from "../../engine/provider-payload.js";
 import type { CodexConfiguration } from "../../engine/types.js";
-import { terminalFailureFromAssistantMessage } from "../chat-loop-messages.js";
+import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
 import { prefixBlocksOf } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
-import type { TurnRuntimeDeps } from "../turn-runtime-types.js";
-import { MODEL_SLOTS_SAMPLE_MS, modelRequestSlots } from "../turn-runtime-wait.js";
 import type { CallTelemetry } from "./calls.js";
 import type { AgentBuildScope } from "./scope.js";
+import type { TurnRuntimeDeps } from "./types.js";
+import { MODEL_SLOTS_SAMPLE_MS, modelRequestSlots } from "./wait.js";
 import type { StallWatchdog } from "./watchdog.js";
 
 type MiddlewareChoice = ReturnType<MiddlewareToolChoiceControl["current"]>;

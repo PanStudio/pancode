@@ -41,7 +41,7 @@ import { labelledRunHashes, undeclaredRunHashes } from "./run-hashes.js";
 import { receiptEnvelopeSummary } from "./run-receipt-summary.js";
 import type { RunTelemetryJournal } from "./run-telemetry.js";
 import { runGatewayRoutingLabel, runResponseModelIdObservationLabel } from "./run-upstream.js";
-import type { Ledger } from "./state.js";
+import type { RunRegistry } from "./state.js";
 import type {
 	RunEnvelope,
 	RunOutcome,
@@ -697,7 +697,7 @@ function settledHostVerification(host: RunResultDraft["hostVerification"]): RunA
  * ledger row read terminal, so no reader sees a finished row whose record is not on disk (#428, #434).
  */
 export async function settleRunResult(
-	ledger: Ledger,
+	ledger: RunRegistry,
 	runId: string,
 	draft: RunResultDraft,
 	terminalPatch: Partial<RunEnvelope>,

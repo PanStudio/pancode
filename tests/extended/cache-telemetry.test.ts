@@ -36,7 +36,7 @@ import {
 	type ReceiptJournalRecord,
 	verifyAttemptReceipts,
 } from "../../src/session-control/attempt-receipt.js";
-import { backendCacheVerdict } from "../../src/session-control/chat-loop-messages.js";
+import { backendCacheVerdict } from "../../src/session-control/chat-loop/messages.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { type CaptureScript, chatHarness, startCaptureServer, wireElements } from "../harness/context-capture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";

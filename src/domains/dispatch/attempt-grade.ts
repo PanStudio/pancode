@@ -63,7 +63,7 @@ export async function gradeAttemptResult(
 		finishContractEntries,
 		grantAttempt,
 		inFlightTools,
-		ledgerRef,
+		runRegistryRef,
 		lifecycle,
 		outputCapture,
 		placed,
@@ -129,7 +129,7 @@ export async function gradeAttemptResult(
 	const endedAt = new Date().toISOString();
 	timing.endedAt = endedAt;
 	recordRunTimingBestEffort(
-		() => ledgerRef.update(envelope.id, { timing: { ...timing } }),
+		() => runRegistryRef.update(envelope.id, { timing: { ...timing } }),
 		(error) => reportDispatchDiagnostic(`record final timing for run ${envelope.id}`, error),
 	);
 	const evidence: RunTerminationEvidence = {

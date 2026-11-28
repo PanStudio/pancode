@@ -13,7 +13,7 @@ import { setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { createRequestStructures } from "../../engine/request-structure.js";
 import type { AgentMessage, EngineModel } from "../../engine/types.js";
 import type { resolveAgentTools } from "../../tools/agent-tools.js";
-import { fallbackIdentityPrompt } from "../chat-loop-messages.js";
+import { fallbackIdentityPrompt } from "../chat-loop/messages.js";
 import { stalledRequestEnd } from "../turn-recovery.js";
 import type { AgentRuntime, ChatLoopTarget } from "../turn-state.js";
 import { createStreamAdmission } from "./admission.js";

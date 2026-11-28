@@ -9,11 +9,11 @@ import type { ContextSnapshot } from "../../domains/session/context-accounting.j
 import type { ImageContent } from "../../engine/types.js";
 import type { TurnControlRecord } from "../../lib/turn-control/index.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import { withSettledHistory } from "../message-list-digest.js";
 import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.js";
 import { compactCommandHint, routeCommandHint } from "../surface-hints.js";
 import type { AgentRuntime } from "../turn-state.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /**
  * Why a forced compaction failed, in words: `compaction stream failed: 401: {"message":"invalid api key"}` reads

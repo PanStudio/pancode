@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { createFleetEventJournal } from "../../src/domains/dispatch/fleet-event-journal.js";
-import { openLedger } from "../../src/domains/dispatch/state.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -71,7 +71,7 @@ test("fleet status --json ends with SIGPIPE status when its reader takes one byt
 	const env = await isolatePancodeEnv("cli-status-pipe-");
 	try {
 		ensurePancodeState();
-		const ledger = openLedger({ maxRuns: 1000 });
+		const ledger = openRunRegistry({ maxRuns: 1000 });
 		// Enough running rows that the one document outgrows the pipe buffer, so the write is pending when the reader closes.
 		for (let i = 0; i < 600; i += 1) {
 			const row = ledger.create({

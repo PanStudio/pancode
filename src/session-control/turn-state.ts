@@ -37,7 +37,7 @@ import type { MainRequestRecord } from "../engine/in-prefix-summary.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { SealedCompletion } from "../tools/finish.js";
 import type { AskUserToolPolicy } from "../tools/registry/contract.js";
-import type { ToolMarkupRepromptBudget } from "./chat-loop-messages.js";
+import type { ToolMarkupRepromptBudget } from "./chat-loop/messages.js";
 import { RunEvidenceLog } from "./run-evidence.js";
 import type { ModelRequestFacts } from "./status-types.js";
 
@@ -476,7 +476,7 @@ export type TurnQueuesState = TurnStateView<"continuation" | "runtime" | "stream
 /** turn-prewarm: stays out of a live turn and parents its ledger row under the cursor. */
 export type TurnPrewarmState = TurnStateView<"lastTurnId" | "streaming">;
 
-/** chat-loop-composition: builds the turn modules and hands each its own view; reads and writes what they do. */
+/** chat-loop/composition: builds the turn modules and hands each its own view; reads and writes what they do. */
 export type ChatLoopCompositionState = TurnStateView<
 	| "activeInterruptByAutonomy"
 	| "activeInterruptByJobClock"
@@ -563,13 +563,13 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "turnToolNames"
 >;
 
-/** chat-loop-bus: the safety bus locks the synthesis and tool budget turns. */
+/** chat-loop/bus: the safety bus locks the synthesis and tool budget turns. */
 export type ChatLoopBusState = TurnStateView<
 	"synthesisToolLock" | "toolBudgetLock",
 	"synthesisToolLock" | "toolBudgetLock"
 >;
 
-/** chat-loop-state-machine: reads the turn to admit, settle and record it. */
+/** chat-loop/state-machine: reads the turn to admit, settle and record it. */
 export type ChatLoopStateMachineState = TurnStateView<
 	| "activeUserTurnId"
 	| "continuation"
@@ -584,10 +584,10 @@ export type ChatLoopStateMachineState = TurnStateView<
 	never
 >;
 
-/** chat-loop-steering: reads whether a run is out before a triage round touches it. */
+/** chat-loop/steering: reads whether a run is out before a triage round touches it. */
 export type ChatLoopSteeringState = TurnStateView<"runtime" | "streaming", never>;
 
-/** chat-loop-submit: runs one submitted turn end to end, so it owns the per-turn fields. */
+/** chat-loop/submit: runs one submitted turn end to end, so it owns the per-turn fields. */
 export type ChatLoopSubmitState = TurnStateView<
 	| "activeSkillSurface"
 	| "continuation"

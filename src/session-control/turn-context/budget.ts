@@ -10,7 +10,7 @@ import {
 import { compactionBudget, getCatalogModelForRuntime } from "../../domains/providers/catalog.js";
 import { type ContextSnapshot, snapshotInputTokens } from "../../domains/session/context-accounting.js";
 import { engineInitialSystemPrompt } from "../../engine/agent.js";
-import { toolSignatureFromState } from "../chat-loop-messages.js";
+import { toolSignatureFromState } from "../chat-loop/messages.js";
 import type { MessageListDigests } from "../message-list-digest.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
 import type { LiveContextEstimate } from "../turn-context.js";
