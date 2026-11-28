@@ -132,6 +132,7 @@ export interface InteractiveInputRuntimeDeps {
 		cancelAskUser(): void;
 		toggleFooterDashboardState(): void;
 		toggleDispatchBoardOverlay(): void;
+		openCollectivesOverlayState?(): void;
 		openModelOverlayState(): void;
 		openSkillsHubState(): void;
 		openTreeOverlayState(): void;
@@ -616,6 +617,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 						if (handled) deps.requestRender();
 						return handled;
 					},
+					...(deps.overlay.openCollectivesOverlayState
+						? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
+						: {}),
 					startSlashCommand: (data) => {
 						deps.editor.handleInput?.(data);
 						deps.requestRender();
@@ -723,6 +727,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		closed: "Composer",
 		"permission-confirm": "Permission",
 		"dispatch-board": "Workers",
+		collectives: "Collectives",
 		auth: "Authentication",
 		usage: "Usage",
 		"context-view": "Context",

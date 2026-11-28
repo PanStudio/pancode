@@ -23,6 +23,7 @@ import type {
 	UsageTab,
 } from "../../session-control/slash-command-types.js";
 import type { ArtifactProviderDeps } from "../../session-control/view-artifacts.js";
+import type { openCollectivesOverlay } from "../collectives-overlay.js";
 import type { CommandNotice } from "../command-fallbacks.js";
 import type { OpenContextOverlayOptions, openContextOverlay } from "../context-overlay.js";
 import type { createDispatchBoardView } from "../dispatch-board.js";
@@ -101,6 +102,7 @@ export interface OverlayGeneralOpenersDeps {
 	openSideQuestionOverlay?: typeof openSideQuestionOverlay;
 	openFleetRunApprovalOverlay?: typeof openFleetRunApprovalOverlay;
 	openQueueNavigatorOverlay?: typeof openQueueNavigatorOverlay;
+	openCollectivesOverlay?: typeof openCollectivesOverlay;
 	/**
 	 * The steering queue the navigator works on, and the editor-side actions
 	 * only the application can perform. Absent, the navigator is unavailable.
@@ -191,6 +193,8 @@ export interface OverlayGeneralOpeners {
 	openRewind(): void;
 	openView(initialFilter?: string): void;
 	toggleDispatchBoard(): void;
+	/** `/fleet collectives`, or `c` on Fleet Runs: the session's collectives beside Fleet Runs, read only. */
+	openCollectives(): void;
 	/** The steering queue as a list the operator can reorder, relabel, edit, remove or send now. */
 	openQueueNavigator(): void;
 	openSideQuestion(question: string): void;
