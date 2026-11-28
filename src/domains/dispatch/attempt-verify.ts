@@ -173,9 +173,12 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const failedChecks = assuranceQuality.typedValidations
 		.filter((fact) => !fact.passed)
 		.map((fact) => fact.sourceId.replace(/^[\w-]+:/u, ""));
+	// A test-first step's red is its deliverable, but only a failure the host observed; a claim alone is not red.
+	const expectedRed = req.expect === "red" && assurance === "compromised" && failedChecks.length > 0;
 	const assuranceFact = {
 		value: assurance,
 		...compromisedCause(appliedResultContract, finalText, failedChecks, observedRunEffects.notRunChecks),
+		...(expectedRed ? { expectedRed: true } : {}),
 	};
 	// A worker whose own report lists a failing check does not land on the
 	// operator's branch unless host verification passed. With no declared

@@ -111,6 +111,8 @@ export interface DispatchRequest extends JobSpec {
 	contextSeed?: WorkerContextSeed;
 	/** Coordinator-owned result contract override for a fleet plan step. */
 	resultContractOverride?: ResultContract;
+	/** A fleet test-first step (playbook `expect: red`): a check the host observed failing is its deliverable. */
+	expect?: "red";
 	/** Inline-summary allowance for a mutation-report worker, range-checked at the tool boundary. */
 	resultSummary?: DispatchResultSummaryAllowance;
 	/** Orchestrator-prepared task worktree state. Model arguments cannot author it. */

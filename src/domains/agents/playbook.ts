@@ -51,6 +51,8 @@ export type PlaybookOnFailure = "stop" | "continue";
  */
 const PLAYBOOK_WRITE_BOUNDARY_VERSION = 4;
 const PLAYBOOK_DYNAMIC_STEP_VERSION = 5;
+/** The first version an agent step may declare `expect: red`: the versions whose loops judge the green. */
+const PLAYBOOK_EXPECT_RED_VERSION = 3;
 
 /**
  * Upper bound on any declared loop. A loop is bounded in the playbook, and the
@@ -81,6 +83,11 @@ export interface PlaybookAgentStep {
 	writes?: ReadonlyArray<string>;
 	target?: string;
 	profile?: string;
+	/**
+	 * A test-first step: it writes a test that must fail, and hands it to a step that depends on it. The grade
+	 * passes the failure the host observed on its final tree, and the step fails if the host observed none.
+	 */
+	expect?: "red";
 }
 
 export interface PlaybookGateStep {
@@ -271,6 +278,7 @@ function agentStepSchema(version: PlaybookVersion) {
 			dependencies: Type.Array(Type.String({ minLength: 1 })),
 			...writesSchema(version),
 			...routeSchema(version),
+			...(version >= PLAYBOOK_EXPECT_RED_VERSION ? { expect: Type.Optional(Type.Literal("red")) } : {}),
 		},
 		{ additionalProperties: false },
 	);
@@ -468,6 +476,7 @@ type RawStep = {
 	path?: string;
 	run?: string;
 	roster?: string[];
+	expect?: "red";
 	maxTasks?: number;
 	proposals?: boolean;
 } & Pick<PlaybookAgentStep, "scope"> & { dependencies: string[] };
@@ -564,6 +573,7 @@ function normalizeStep(step: RawStep): PlaybookStep {
 		dependencies: [...step.dependencies],
 		...normalizedWrites(step.writes),
 		...route(step),
+		...(step.expect === "red" ? { expect: "red" as const } : {}),
 	};
 }
 
@@ -589,6 +599,23 @@ function occupiedIds(playbook: Pick<Playbook, "steps">): Map<string, string> {
 		}
 	}
 	return owners;
+}
+
+/**
+ * An expect-red step writes a test and hands it on, so it must be able to write and a later step must depend on
+ * it: a red test is never where a chain ends.
+ */
+function checkExpectRed(playbook: Pick<Playbook, "steps" | "path">, step: PlaybookAgentStep): void {
+	if (step.scope === "readonly") {
+		throw new Error(
+			`playbook ${playbook.path}: step '${step.id}' expects red, so it must write the test; scope readonly cannot`,
+		);
+	}
+	if (!playbook.steps.some((other) => other.dependencies.includes(step.id))) {
+		throw new Error(
+			`playbook ${playbook.path}: step '${step.id}' expects red, so a later step must depend on it and turn its test green`,
+		);
+	}
 }
 
 /**
@@ -626,6 +653,7 @@ export function validatePlaybookGraph(playbook: Pick<Playbook, "steps" | "path">
 				throw new Error(`playbook ${playbook.path}: loop '${step.id}' names unknown gate '${gateId}'`);
 			}
 		}
+		if (step.kind === "agent" && step.expect === "red") checkExpectRed(playbook, step);
 		for (const dependency of step.dependencies) {
 			if (dependency === step.id) throw new Error(`playbook ${playbook.path}: step '${step.id}' depends on itself`);
 			if (!declared.has(dependency)) {

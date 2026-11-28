@@ -75,6 +75,7 @@ function projectedStep(
 			: {}),
 		...(step.kind === "agent" && step.target !== undefined ? { target: step.target } : {}),
 		...(step.kind === "agent" && step.profile !== undefined ? { profile: step.profile } : {}),
+		...(step.kind === "agent" && step.expect === "red" ? { expect: "red" } : {}),
 		...(route !== null ? { route } : {}),
 		scope: executionPlanStepScope(plan, step.scope),
 		writes: [...(step.writes ?? [])],
@@ -237,7 +238,7 @@ export function runPlaybookGraph(args: ReadonlyArray<string>, resolveRoute?: Pla
 							? ` profile=${step.profile}`
 							: "";
 				process.stdout.write(
-					`  ${step.id} kind=${step.kind} ${subject}${route}${routeText(step.route)} scope=${step.scope} writes=${JSON.stringify(step.writes)}${detail}\n`,
+					`  ${step.id} kind=${step.kind} ${subject}${route}${routeText(step.route)} scope=${step.scope} writes=${JSON.stringify(step.writes)}${detail}${step.expect === "red" ? " expect=red" : ""}\n`,
 				);
 			}
 		}
