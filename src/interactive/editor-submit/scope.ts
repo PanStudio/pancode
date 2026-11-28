@@ -15,4 +15,8 @@ export interface EditorSubmitScope {
 	/** Marks the running line's stop request, so its card says the stop went out while the process still runs (HS18). */
 	markEditorBashStop: (() => void) | null;
 	activeEditorBashSettlement: Promise<void> | null;
+	readonly setLiteralText: (text: string) => void;
+	readonly pendingDrafts: Set<string>;
+	readonly captureDraft: () => { key: string; owns: () => boolean };
+	readonly submitEditorText: (text: string) => void;
 }
