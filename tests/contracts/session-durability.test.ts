@@ -354,8 +354,8 @@ describe("session durability boundary", () => {
 		const call = (ids: { callId: string; attemptId: string }) => ({
 			...ids,
 			...{ attempt: 0, roundKind: "normal" as const, toolChoice: "auto" as const },
-			target: {
-				...{ targetId: "local", runtimeId: "openai", api: "openai", requestedModel: "model" },
+			connection: {
+				...{ connectionId: "local", runtimeId: "openai", api: "openai", requestedModel: "model" },
 				reportedModel: { kind: "unknown" as const, reason: "not-observed" as const },
 			},
 		});
