@@ -23,7 +23,8 @@ type ProgramStatusMode = "off" | "query" | "on";
 const IDLE_SETTLE_MS = 250;
 
 function programStatusMode(env: NodeJS.ProcessEnv = process.env): ProgramStatusMode {
-	if (env.PANCODE_PROGRAM_STATUS === "0" || multiplexed(env) || env.SSH_CONNECTION || env.SSH_TTY) return "off";
+	if (env.PANCODE_PROGRAM_STATUS === "0" || multiplexed(env) || env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY)
+		return "off";
 	return env.PANCODE_PROGRAM_STATUS === "1" ? "on" : "query";
 }
 
