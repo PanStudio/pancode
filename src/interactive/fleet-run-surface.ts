@@ -98,8 +98,10 @@ export function fleetRunBoardSurface(deps: FleetRunBoardSurfaceDeps): FleetRunSu
 				deps.fleetPlans?.stepDispatched(rootId, event);
 			},
 			stepSettled: (_rootId, outcome) => deps.fleetPlans?.stepSettled(rootId, outcome),
-			// A gate notice (a loop decision or checkpoint) is progress, not a failure; a write-boundary breach and the rest stay errors.
-			notice: (text, kind) => (kind === "gate" ? (deps.stdout ?? deps.stderr) : deps.stderr)(`plan ${name}: ${text}\n`),
+			// A gate or progress notice (a loop checkpoint, a kept task worktree) is not a failure; a write-boundary breach and
+			// a kind-less notice stay errors.
+			notice: (text, kind) =>
+				(kind === "gate" || kind === "progress" ? (deps.stdout ?? deps.stderr) : deps.stderr)(`plan ${name}: ${text}\n`),
 			settled: (settlement) => {
 				deps.dismissNotification?.("fleet-run:started");
 				// A stop asked for from the board, and a refusal that said this plan runs, are over once it settles.

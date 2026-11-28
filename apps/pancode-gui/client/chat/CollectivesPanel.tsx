@@ -18,6 +18,7 @@ import {
 	memberCapabilitiesSummary,
 	summarizeCollective,
 	summarizeSnapshot,
+	taskStateLabel,
 	taskStateTone,
 	UNENFORCED_ISOLATION_LABEL,
 } from "./collectives-model.js";
@@ -71,7 +72,7 @@ function CollectiveCard({ item }: { item: ScopedCollective }) {
 							{item.tasks.map((task) => (
 								<li key={task.id}>
 									<strong>{task.id}</strong> (r{task.rev}) {task.def.title}{" "}
-									<StatusMark tone={taskStateTone(task.state)} label={task.state} />
+									<StatusMark tone={taskStateTone(task.state)} label={taskStateLabel(task.state)} />
 									{task.skipped ? ` · skipped (${task.skipped})` : ""}
 								</li>
 							))}

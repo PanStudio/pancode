@@ -28,8 +28,11 @@ afterEach(async () => {
 const MODEL = "qwen3:30b-a3b-instruct";
 
 /** An Ollama that records every `/api/chat` body and answers with one done line. */
-async function ollama(): Promise<{ url: string; chats: Array<{ options?: Record<string, unknown> }> }> {
-	const chats: Array<{ options?: Record<string, unknown> }> = [];
+async function ollama(): Promise<{
+	url: string;
+	chats: Array<{ options?: Record<string, unknown>; messages?: Array<Record<string, unknown>> }>;
+}> {
+	const chats: Array<{ options?: Record<string, unknown>; messages?: Array<Record<string, unknown>> }> = [];
 	const server = createServer(async (req, res) => {
 		res.setHeader("content-type", "application/json");
 		if (req.url === "/api/ps") return res.end(JSON.stringify({ models: [] }));
@@ -133,4 +136,70 @@ it("plans a cold model at a configured numCtx", () => {
 	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
 
 	strictEqual(plan(target, 262_144, null).effectiveContextWindow, 65_536);
+});
+
+it("drops thinking blocks from foreign models while keeping same-model thinking and non-thinking content", async () => {
+	const server = await ollama();
+	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", url: server.url, defaultModel: MODEL };
+	const model = ollamaRuntime.synthesizeModel?.(target, MODEL, null) as Model<"ollama-native">;
+	const usage = {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
+	const result = await ollamaNativeApiProvider
+		.stream(model, {
+			messages: [
+				{ role: "user", content: "first question", timestamp: 0 },
+				{
+					role: "assistant",
+					api: "anthropic-messages",
+					provider: "anthropic",
+					model: "claude-sonnet-4-5",
+					content: [
+						{ type: "thinking", thinking: "foreign model reasoning" },
+						{ type: "text", text: "foreign answer" },
+						{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "README.md" } },
+					],
+					usage,
+					stopReason: "toolUse",
+					timestamp: 1,
+				},
+				{
+					role: "toolResult",
+					toolCallId: "call-1",
+					toolName: "read",
+					content: [{ type: "text", text: "readme text" }],
+					isError: false,
+					timestamp: 2,
+				},
+				{
+					role: "assistant",
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					content: [
+						{ type: "thinking", thinking: "same model reasoning" },
+						{ type: "text", text: "same model answer" },
+					],
+					usage,
+					stopReason: "stop",
+					timestamp: 3,
+				},
+				{ role: "user", content: "follow-up", timestamp: 4 },
+			],
+		})
+		.result();
+	strictEqual(result.stopReason, "stop");
+	const sent = server.chats[0]?.messages ?? [];
+	const foreignAssistant = sent[1];
+	const sameAssistant = sent[3];
+	strictEqual(foreignAssistant?.content, "foreign answer");
+	strictEqual("thinking" in (foreignAssistant ?? {}), false);
+	deepStrictEqual(foreignAssistant?.tool_calls, [{ function: { name: "read", arguments: { path: "README.md" } } }]);
+	strictEqual(sameAssistant?.content, "same model answer");
+	strictEqual(sameAssistant?.thinking, "same model reasoning");
 });

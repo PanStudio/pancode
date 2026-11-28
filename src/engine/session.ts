@@ -1053,7 +1053,7 @@ function createWriter(
 			if (recoveredTree.length > 0) {
 				treeDirty = true;
 				tree.length = 0;
-				tree.push(...recoveredTree);
+				for (const node of recoveredTree) tree.push(node);
 			}
 		},
 		async persistTree(): Promise<void> {
