@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
-import { nextOutputStyle } from "../core/defaults.js";
 import { installDiagnosticSink } from "../core/diagnostics.js";
 import { GLYPH } from "../core/glyphs.js";
 import { flushHarnessProfile, hydrateHarnessProfile } from "../core/harness-profile.js";
@@ -10,7 +9,6 @@ import { isRestartHandoff } from "../core/restart-status.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import { immediateSequence } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { openDetachedBatchViews, uncollectedFleetRootViews } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { subscribeExtensionObservations } from "../domains/extensions/bus-observations.js";
 import { holdExitSummaryForLauncher } from "../domains/mux/workspace/exit-summary-handoff.js";
 import type { ThinkingLevel } from "../domains/providers/index.js";
@@ -25,39 +23,34 @@ import {
 	REPORT_OFFER_NOTICE_KEY,
 	REPORT_OFFER_TTL_MS,
 } from "./application/overlays.js";
+import { createAppPanes } from "./application/panes.js";
 import { createAppPresentation } from "./application/presentation.js";
 import { createAppProjection } from "./application/projection.js";
 import type { ApplicationScope } from "./application/scope.js";
 import { createAppSlash } from "./application/slash.js";
 import type { ApplicationController } from "./application-controller.js";
 import { warmTranscriptRender } from "./chat-panel.js";
-import { appendNotice, appendOperatorAside } from "./command-output.js";
+import { appendNotice } from "./command-output.js";
 import { presentContextCommands } from "./context-command-presentation.js";
-import { createDetachedBatchWake, detachedBatchDecisions } from "./detached-batch-wake.js";
 import { renderExitSummary, renderExitWithoutConversation } from "./exit-summary.js";
 import { createExitSummaryCollector } from "./exit-summary-collector.js";
 import type { InteractiveDeps } from "./interactive-deps.js";
-import { type DockKeyOrigin, pressFilesKey } from "./interactive-dock-keys.js";
+import { pressFilesKey } from "./interactive-dock-keys.js";
 import { explainProtectedExit } from "./interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "./interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "./interactive-key-actions.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
 import { resolveAvailableThinkingLevels } from "./interactive-slash-runtime.js";
-import { createInteractiveSubscriptions } from "./interactive-subscriptions.js";
 import { releaseRegularDock, returnToLiveEdge } from "./layout.js";
 import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
-import { paneWatchDecision } from "./pane-policy.js";
 import { describePanesLeftBehind } from "./panes-runtime.js";
 import { slashDraftUnderApprovalNotice } from "./permission-hint.js";
 import { suspendProcessUntilContinued } from "./process-suspend.js";
 import { projectShadowNotice } from "./project-shadow-notice.js";
 import { writeInputWedgeDump } from "./render-trace.js";
-import { renderContextOperationResult } from "./renderers/context-operation.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
-import { workersDockHiddenNotice } from "./watch-pane.js";
-import { WORKER_SETTLED_ENTRY } from "./worker-replay.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
 
 function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArray<ThinkingLevel> {
@@ -293,6 +286,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get appOverlays() {
 			return appOverlays;
 		},
+		get appPanes() {
+			return appPanes;
+		},
 		get interactiveSubscriptions() {
 			return interactiveSubscriptions;
 		},
@@ -325,7 +321,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		detachYaziBridge,
 		agentProgress,
 		terminalColors,
-		desktopNotifications,
 		busNoticeSink,
 		loopJobs,
 		attachController,
@@ -339,7 +334,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const appOverlays = createAppOverlays(scope);
 	const {
 		openResumeOverlayState,
-		toggleDispatchBoardOverlay,
 		cancelSelectedDispatch,
 		steerSelectedDispatch,
 		cancelActiveRun,
@@ -347,247 +341,22 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
 	} = appOverlays;
-	// Built only when a pane host answered detection, so a session with no
-	// panes subscribes to nothing and the bus handlers do not exist at all.
-	// The factories arrive from the `--with-panes` composition root (or a
-	// test); a plain session loads none of the bridge code.
-	const mux = deps.mux;
-	const muxBridge =
-		mux && mux.mode !== "none" && deps.createMuxBridge
-			? deps.createMuxBridge({
-					bus: deps.bus,
-					mux,
-					notificationsPolicy: () => deps.getSettings?.().interface.panes.notifications ?? "failures",
-					log: (level, message) => {
-						if (level === "warning") notify("warning", message, "mux:bridge");
-					},
-					notice: (level, text) => appendNotice(level, text, busNoticeSink),
-				})
-			: null;
-	// Another PanCode that opened this one in a pane reaches it here, as a turn on
-	// the queue rather than as keys in the terminal.
-	const showMachineTurn = (text: string, origin: string): void => {
-		chatRenderer.mutate(() => chatPanel.appendUser(text), "user-submit");
-		appendOperatorAside(origin, {
-			appendReplayBlock: (renderBlock) =>
-				chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "slash-output"),
-			requestRender: () => tui.requestRender(),
-		});
-		tui.requestRender();
-	};
-	const peerInbox =
-		mux && mux.mode === "guest" && deps.createPeerInbox
-			? deps.createPeerInbox({
-					bus: deps.bus,
-					mux,
-					chat: deps.chat,
-					stateDir: pancodeStateDir(),
-					showTurn: showMachineTurn,
-				})
-			: null;
-	// A detached batch that settles, or stops on a decision for the main agent,
-	// after its turn ended starts a turn of its own once the operator is not
-	// mid-draft, so its results never wait for someone to type.
-	const detachedBatchWake = createDetachedBatchWake({
-		openBatches: () => [...openDetachedBatchViews(deps.dispatch), ...uncollectedFleetRootViews(deps.fleetRuns)],
-		pendingDecisions: () => detachedBatchDecisions(deps.dispatch),
-		chat: deps.chat,
-		operatorIdle: () =>
-			scope.overlayLifecycle.getState() === "closed" &&
-			editor.getText().length === 0 &&
-			!scope.leaderArmed &&
-			!scope.shutdownArmed &&
-			!operatorExtensions?.busy &&
-			!editorSubmit.hasActiveEditorBash(),
-		showTurn: showMachineTurn,
-	});
-	// The workers dock: the workers dashboard beside PanCode, opened and hidden by
-	// the workers key, taken over for one run by `w` in the Fleet Runs board,
-	// `/panes show` and the panes tool through the shared operations object.
-	const watchPane =
-		mux && mux.mode !== "none" && deps.createWatchPane
-			? deps.createWatchPane({
-					mux,
-					getOutputStyle: () => deps.getSettings?.().interface.outputDetail ?? "standard",
-					getCwd: () => process.cwd(),
-					getWorkersRatio: () => deps.getSettings?.().interface.panes.workers.ratio ?? 0.34,
-					getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
-					onVisibilityChange: () => {
-						presentation.harnessFacts.bump();
-						footer.refresh();
-						tui.requestRender();
-					},
-				})
-			: null;
-	scope.watchPaneRef = watchPane;
-	const detachWatchPane = watchPane ? deps.attachWatchPane?.(watchPane) : undefined;
-	// The workers key. With a pane host it drives the workers dock the way the
-	// files key drives its own, and Alt+W or q pressed inside the
-	// dashboard arrive through its tap file. Without one it opens the Fleet Runs
-	// board, which `/fleet` and the left arrow on an empty composer also reach.
-	const pressWorkersKey = (origin: DockKeyOrigin): void => {
-		const workers = watchPane;
-		if (!workers || !mux?.available()) {
-			if (origin === "composer") toggleDispatchBoardOverlay();
-			return;
-		}
-		void dockKeys.press("workers", {
-			single: async () => {
-				const result = await workers.toggle();
-				if (result.status === "hidden") {
-					if (origin === "dock") await mux.focusSelf();
-					notify("info", workersDockHiddenNotice(deps.dispatch.snapshot().running.length), "workers:hide");
-				} else if (result.status === "unavailable") {
-					// A dock that would not open or show (a pane too narrow, a refusing host)
-					// falls back to the Fleet Runs board, the workers surface without a dock.
-					const fallback =
-						origin === "composer" && workers.visibility() !== "visible" && scope.overlayLifecycle.getState() === "closed";
-					if (fallback) toggleDispatchBoardOverlay();
-					notify("warning", fallback ? `Fleet Runs board shown; ${result.reason}` : result.reason, "workers:refused");
-				}
-			},
-			double: async () => {
-				await workers.close();
-				await mux.focusSelf();
-				notify("info", "workers dock closed", "workers:close");
-			},
-		});
-	};
-	// Alt+O from the composer, a focused card, and the workers dock pane: one tier cycle (FX-13).
-	const cycleOutputStyle = (): void => {
-		const settings = deps.getSettings?.();
-		if (!settings || !deps.commitSetting) return;
-		presentation.changeOutputStyle(() => {
-			const next = structuredClone(settings) as PancodeSettings;
-			next.interface.outputDetail = nextOutputStyle(next.interface.outputDetail);
-			settingActions.commitSetting?.("interface.outputDetail", next, "session", "keybinding");
-		});
-		footer.refresh();
-	};
-	const detachWorkersDockKey = watchPane?.onDockKey((key) => {
-		if (key === "tier") {
-			cycleOutputStyle();
-			return;
-		}
-		if (key === "key") {
-			pressWorkersKey("dock");
-			return;
-		}
-		// q in the dashboard: park it and hand the keyboard back, without arming
-		// a double tap on the workers key.
-		void watchPane.hide().then(() => mux?.focusSelf());
-	});
-	// Boot composition per `interface.panes.layout`: `workers` opens the workers
-	// dock on its board; `cockpit` adds the files dock. Fire and
-	// forget, and only against a live pane host: a boot must never fall through
-	// to the in-terminal chooser or block the first paint on socket traffic.
-	{
-		const bootSettings = deps.getSettings?.();
-		const layout = bootSettings?.interface.panes.layout ?? "off";
-		if (layout !== "off" && mux?.available()) {
-			void watchPane?.ensureOpen();
-			if (layout === "cockpit" && bootSettings?.interface.panes.files.enabled) void yaziBridge?.open();
-		}
-	}
-	const selectedWatchableRun = (): { runId: string; agentId: string } | null => {
-		if (!watchPane) return null;
-		const row = dispatchBoard.selectedRow();
-		if (!row || row.plan !== undefined) return null;
-		const decision = paneWatchDecision({ source: "workers-view", runStatus: row.status });
-		return decision.open ? { runId: row.runId, agentId: row.agentId } : null;
-	};
-	if (watchPane) {
-		dispatchBoard.setWatchable(
-			(row) => row.plan === undefined && paneWatchDecision({ source: "workers-view", runStatus: row.status }).open,
-		);
-	}
-	/**
-	 * `w` in the workers view. True means the watch pane took the key; false
-	 * means panes are off or nothing selected is watchable under the policy.
-	 */
-	const watchSelectedDispatch = (): boolean => {
-		const selected = selectedWatchableRun();
-		if (!watchPane || !selected) return false;
-		void watchPane.watch(selected.runId).then((result) => {
-			if (result.status === "watching") {
-				if (result.opened) {
-					notify("success", `Watching ${selected.agentId} in a pane`, "panes:watch");
-				}
-			} else {
-				notify("warning", result.reason, "panes:watch");
-			}
-			tui.requestRender();
-		});
-		return true;
-	};
-	/** Arrow keys: the watch pane follows the cursor, but only once it exists. */
-	const followBoardSelection = (): void => {
-		if (!watchPane?.isOpen()) return;
-		const selected = selectedWatchableRun();
-		if (selected) watchPane.follow(selected.runId);
-	};
-	const interactiveSubscriptions = createInteractiveSubscriptions({
-		bus: deps.bus,
-		agentTraits: (agentId) => deps.agents?.getSpec(agentId)?.traits ?? [],
-		supersedeNotices: (scope) => notifications.supersede(scope),
-		dismissNotice: (key) => {
-			notifications.dismiss(key);
-		},
-		getSessionId: () => deps.chat.getSessionId(),
-		contextResult: (operation) => {
-			chatRenderer.mutate(
-				() => chatPanel.appendReplayBlock((width) => renderContextOperationResult(operation, width)),
-				"context-result",
-			);
-		},
-		readWorkerRunResult: (runId) => {
-			const receipt = readWorkerRunResultFacts(runId, deps.stateDir);
-			exitSummary.observeRunResult(runId, receipt);
-			return receipt;
-		},
-		refreshFooter: () => footer.refresh(),
-		fleetOwnsLiveProgress: () => presentation.fleetOwnsLiveProgress(),
-		renderTaskIsland: interactiveTickers.renderTaskIsland,
-		renderContextIsland: interactiveTickers.renderContextIsland,
-		requestRender: () => tui.requestRender(),
-		notify,
-		onDispatchSettled: () => {
-			desktopNotifications.dispatchSettled();
-			detachedBatchWake.poke();
-		},
-		// The reducer mutates one state object per assignment, so the panel is
-		// handed that object rather than a copy: a streamed delta reaches the
-		// screen by invalidating a cached render, not by rebuilding the entry.
-		applyWorkerState: (state) => chatRenderer.mutate(() => chatPanel.applyWorkerState(state), "worker-state"),
-		recordWorkerRun: (fields) => {
-			// A `/run` is an operator action that produced durable state, so it
-			// opens a session the same way a local `!bash` line does. Persistence
-			// is best effort: a failure here costs the block on the next resume,
-			// and must not cost the block on screen now.
-			try {
-				sessionTranscript.ensureSessionForLocalEntry();
-				if (!deps.session?.current()) return;
-				deps.session.appendEntry({ ...fields, parentTurnId: deps.session.leafId() ?? null });
-			} catch {
-				// Best effort; the live block already rendered.
-			}
-		},
-		recordWorkerSettled: (fields) => {
-			try {
-				if (!deps.session?.current()) return;
-				deps.session.appendEntry({
-					kind: "custom",
-					customType: WORKER_SETTLED_ENTRY,
-					parentTurnId: deps.session.leafId() ?? null,
-					display: false,
-					data: fields,
-				});
-			} catch {
-				// Best effort; a resumed card then omits the context fact.
-			}
-		},
-	});
-	scope.adoptLiveWorker = (runId) => interactiveSubscriptions.workers.adopt(runId);
+	const appPanes = createAppPanes(scope);
+	const {
+		mux,
+		muxBridge,
+		showMachineTurn,
+		peerInbox,
+		detachedBatchWake,
+		watchPane,
+		detachWatchPane,
+		pressWorkersKey,
+		cycleOutputStyle,
+		detachWorkersDockKey,
+		watchSelectedDispatch,
+		followBoardSelection,
+		interactiveSubscriptions,
+	} = appPanes;
 	const exitBlocker = (): "editor" | "work" | "settling" | null => {
 		if (editor.getText().length > 0) return "editor";
 		const queue = deps.chat.queuedMessages();

@@ -814,7 +814,7 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/acp/adapter.ts#startAcpDelegationRun", 721],
 	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
 	["src/entry/orchestrator.ts#bootOrchestrator", 953],
-	["src/interactive/interactive-application.ts#createInteractiveApplication", 1175],
+	["src/interactive/interactive-application.ts#createInteractiveApplication", 951],
 	["src/interactive/interactive-presentation.ts#createInteractivePresentation", 1072],
 	["src/interactive/overlay-general-openers.ts#createOverlayGeneralOpeners", 646],
 	["src/interactive/overlay-lifecycle.ts#createOverlayLifecycle", 577],
