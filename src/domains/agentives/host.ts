@@ -26,6 +26,16 @@ const opened = new Map<string, Promise<AgentLedger>>();
 const live = new Map<string, AgentLedger>();
 /** Writers still flushing their close; a reopen waits for them, since a second writer on the files fences the first. */
 const closing = new Map<string, Promise<void>>();
+const appendListeners = new Set<(ledger: string, seq: number) => void>();
+const ledgerUnsubs = new Map<string, () => void>();
+
+/** Subscribe to every host-owned ledger append burst in this process (wakes live view services). */
+export function onHostLedgerAppend(listener: (ledger: string, seq: number) => void): () => void {
+	appendListeners.add(listener);
+	return () => {
+		appendListeners.delete(listener);
+	};
+}
 
 function registryKey(id: string, root: string | undefined): string {
 	return root === undefined ? id : `${root}\n${id}`;
@@ -41,6 +51,20 @@ export function hostLedger(id: string, root?: string): Promise<AgentLedger> {
 			.then(
 				(ledger) => {
 					live.set(key, ledger);
+					ledgerUnsubs.set(
+						key,
+						ledger.onAppend(() => {
+							if (appendListeners.size === 0) return;
+							const seq = ledger.source.entries.at(-1)?.seq ?? 0;
+							for (const listener of [...appendListeners]) {
+								try {
+									listener(id, seq);
+								} catch {
+									// Listener errors stay isolated from the ledger writer.
+								}
+							}
+						}),
+					);
 					return ledger;
 				},
 				(error: unknown) => {
@@ -71,6 +95,8 @@ export async function releaseHostLedger(id: string, root?: string): Promise<void
 	// A caller already resumed with this writer records its collective within the current tick; wait that out.
 	await new Promise<void>((resolve) => setImmediate(resolve));
 	if (live.get(key) !== ledger || (ledger.state === "open" && holdsOpenCollective(ledger))) return;
+	ledgerUnsubs.get(key)?.();
+	ledgerUnsubs.delete(key);
 	live.delete(key);
 	opened.delete(key);
 	const done = ledger.close().finally(() => {

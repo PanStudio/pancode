@@ -55,6 +55,7 @@ export {
 	hostLedger,
 	joinSeat,
 	memberPageSource,
+	onHostLedgerAppend,
 	openCollective,
 	openPeerCollective,
 	readLedgerSource,
