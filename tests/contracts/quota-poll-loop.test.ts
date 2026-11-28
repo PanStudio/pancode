@@ -249,7 +249,7 @@ test("a quota.read that repeats the account's newest failed reading moves no ses
 			"quota.read",
 			{
 				provider: "codex",
-				targetId: "codex",
+				connectionId: "codex",
 				source: "poll",
 				observedAt: at,
 				windows: [],

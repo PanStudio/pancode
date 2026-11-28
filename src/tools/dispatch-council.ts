@@ -10,7 +10,7 @@ import {
 	contestIsolationOf,
 	ledgerOutcomeOf,
 	openCouncilBoard,
-} from "../domains/agentives/contests.js";
+} from "../domains/agentives/index.js";
 import {
 	COUNCIL_SEAT_NOT_RUN_ID,
 	COUNCIL_SEAT_NOT_RUN_WORDS,
@@ -548,7 +548,12 @@ export async function runCouncil(
 				? "enforced"
 				: "unenforced"
 			: observedIsolation;
-		boardCloseOutcome = timedOut.size > 0 || down.size > 0 ? "partial" : "succeeded";
+		boardCloseOutcome =
+			finalMembers.length === 0
+				? "failed"
+				: timedOut.size > 0 || down.size > 0 || members.some((member) => member.failed !== undefined)
+					? "partial"
+					: "succeeded";
 		return {
 			report: { members, synthesis, ...(timedOut.size > 0 ? { partial: { timedOut: [...timedOut].sort() } } : {}) },
 			runs,
@@ -575,6 +580,9 @@ export function councilResult(deps: DispatchToolDeps, outcome: Awaited<ReturnTyp
 	sections.push(
 		`[synthesis] ${outcome.report.synthesis.kind}\n${outcome.report.synthesis.text ?? outcome.report.synthesis.verdict ?? "none"}`,
 	);
+	if (outcome.isolation === "unenforced") {
+		sections.push("isolation: unenforced (sandbox off or unavailable)");
+	}
 	const details: ToolResultDetails = {
 		...dispatchDetails(deps, "council", outcome.runs),
 		council: {

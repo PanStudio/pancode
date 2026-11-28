@@ -91,8 +91,8 @@ function footerSpeed(call: CallRowV1): FooterSpeed {
 			output && generation && generation.value >= RATE_MIN_WINDOW_MS ? output.value / (generation.value / 1000) : null,
 		estimated: output?.estimated === true || generation?.estimated === true,
 		ttft: ttft ? call.timing.ttft.display : null,
-		targetId: call.target.targetId,
-		modelId: call.target.requestedModel,
+		targetId: call.connection.connectionId,
+		modelId: call.connection.requestedModel,
 	};
 }
 
@@ -166,7 +166,7 @@ export function footerTelemetry(view: TelemetryView | null | undefined): FooterT
 			: null,
 		speed: main ? footerSpeed(main) : null,
 		economy: economy.total,
-		economyTargets: economy.groups.target.map((group) => group.key),
+		economyTargets: economy.groups.connection.map((group) => group.key),
 	};
 	spends.set(view, spend);
 	return spend;

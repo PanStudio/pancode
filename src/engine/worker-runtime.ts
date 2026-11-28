@@ -379,7 +379,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		? createWorkerCallTelemetry(
 				input.telemetryContext,
 				{
-					targetId: input.target.id,
+					connectionId: input.target.id,
 					runtimeId: input.runtime.id,
 					api: model.api,
 					requestedModel: model.id,

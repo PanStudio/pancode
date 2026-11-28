@@ -56,7 +56,7 @@ export function replayedStepRun(runId: string, digest: string): StepRun | null {
 		runId,
 		digest: settled.digest,
 		agentId: settled.agentId,
-		targetId: settled.route.targetId,
+		targetId: settled.route.connectionId,
 		wireModelId: settled.route.wireModelId,
 		runtimeId: settled.route.runtimeId,
 		nodeId: settled.node?.id ?? "local",

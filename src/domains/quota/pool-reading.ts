@@ -219,7 +219,7 @@ export function quotaDenial(reading: QuotaReading, nowMs = Date.now()): QuotaDen
 	const validUntil = reading.validUntil ?? null;
 	return {
 		provider: reading.provider,
-		targetId: reading.targetId,
+		targetId: reading.connectionId,
 		pool: reading.accountPseudonym ?? null,
 		window: binding
 			? {

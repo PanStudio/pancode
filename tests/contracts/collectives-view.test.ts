@@ -512,4 +512,49 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 	strictEqual(rendered.includes(`${esc}[`), false);
 	match(rendered, /directives \(1\):/);
 	match(rendered, /grants \(1\):/);
+
+	const mixedCaps = makeSource("sess-caps", [
+		makeEntry(1, "c1", { kind: "collective.open", ...BASE_POLICY }),
+		makeEntry(2, "c1", {
+			kind: "member.join",
+			member: "m1",
+			attempt: "a1",
+			agent: "coder",
+			role: "builder",
+			run: "r1",
+			node: "local",
+			route: { target: "claude-sdk", model: "claude-sonnet-4-6" },
+			capabilities: { hostFacts: true, readBoard: true, propose: true, peerData: false, directive: true, abort: true },
+		}),
+		makeEntry(3, "c1", {
+			kind: "member.join",
+			member: "m2",
+			attempt: "a2",
+			agent: "coder",
+			role: "builder",
+			run: "r2",
+			node: "local",
+			route: { target: "codex-cli", model: "gpt-6-luna" },
+			capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: false, abort: true },
+		}),
+		makeEntry(4, "c1", {
+			kind: "member.join",
+			member: "m3",
+			attempt: "a3",
+			agent: "antigravity",
+			role: "builder",
+			run: "r3",
+			node: "local",
+			route: { target: "antigravity", model: "gemini-3.8-pro" },
+			capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: true, abort: true },
+		}),
+	]);
+	const capsSnap = createCollectivesViewService({ liveSource: () => mixedCaps }).snapshot({
+		ledger: "sess-caps",
+		reader: { role: "coord" },
+	});
+	const capsRendered = renderCollectivesView(capsSnap, { width: 120 }).join("\n");
+	match(capsRendered, /caps: hostFacts=yes readBoard=yes propose=yes peerData=no directive=yes abort=yes/);
+	match(capsRendered, /caps: hostFacts=yes readBoard=no propose=no peerData=no directive=no abort=yes/);
+	match(capsRendered, /caps: hostFacts=yes readBoard=no propose=no peerData=no directive=yes abort=yes/);
 });

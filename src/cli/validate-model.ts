@@ -35,7 +35,7 @@ function sample(models: ReadonlyArray<string>): string {
 	return models.length > SAMPLE_SIZE ? `${shown}, …` : shown;
 }
 
-function describeLiveTarget(live: LiveModelInventory): string {
+function describeLiveConnection(live: LiveModelInventory): string {
 	return live.url ? `connection '${live.targetId}' at ${live.url}` : `connection '${live.targetId}'`;
 }
 
@@ -43,7 +43,7 @@ function describeLiveTarget(live: LiveModelInventory): string {
 function formatUnadvertisedModelReason(modelId: string, live: LiveModelInventory): string {
 	const resident = live.resident.length > 0 ? live.resident.join(", ") : "none";
 	return (
-		`${describeLiveTarget(live)} does not advertise model '${modelId}'. ` +
+		`${describeLiveConnection(live)} does not advertise model '${modelId}'. ` +
 		`Advertised (${live.models.length}): ${sample(live.models)}. Resident instances: ${resident}. ` +
 		"Pass one of the advertised ids with --model, or --force to save a model the connection cannot serve."
 	);

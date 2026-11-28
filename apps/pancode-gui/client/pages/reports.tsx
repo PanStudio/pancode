@@ -43,7 +43,7 @@ export function UsagePage({ client }: { client: Client }) {
 	const cache = query.data ? usageCacheEvidence(query.data) : null;
 	const economy = query.data ? economyView(query.data) : null;
 	const { titles } = useScopeTasks(client, selection.id);
-	const cost = (["model", "target"] as const).flatMap((by) => {
+	const cost = (["model", "connection"] as const).flatMap((by) => {
 		const report = query.data ? costReportOf(query.data, by) : null;
 		return report ? [report] : [];
 	});
