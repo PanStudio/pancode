@@ -88,7 +88,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				run: envelope.id,
 				...(queuedAs === envelope.id ? {} : { alias: queuedAs }),
 				node: LOCAL_RUN_NODE.id,
-				route: { target: targetId, model: wireModelId },
+				route: { connection: targetId, model: wireModelId },
 				capabilities: acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig),
 			});
 		runRegistryRef.update(envelope.id, {

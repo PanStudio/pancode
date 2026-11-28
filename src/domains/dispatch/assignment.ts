@@ -94,17 +94,19 @@ export function applyActiveRouteSelection(req: DispatchRequest, decision: RouteD
 	) {
 		throw new Error("dispatch: active auto selection lacks its trusted authority basis");
 	}
-	const envelope = [decision.selected, ...decision.approvedFallbacks].map((candidate) => ({
-		agentId: candidate.agentId,
-		target: candidate.targetId,
-		model: candidate.modelId,
-		node: candidate.nodeId,
-	}));
+	const envelope = [decision.selected, ...decision.approvedFallbacks].map(
+		(candidate): DispatchFailoverCandidate => ({
+			agentId: candidate.agentId,
+			connection: candidate.targetId,
+			model: candidate.modelId,
+			node: candidate.nodeId,
+		}),
+	);
 	const selected: DispatchRequest = {
 		...req,
 		agentId: decision.selected.agentId,
 		executionRole: decision.selected.executionRole,
-		target: decision.selected.targetId,
+		connection: decision.selected.targetId,
 		model: decision.selected.modelId,
 		workerRuntime: decision.selected.runtimeId,
 		node: decision.selected.nodeId,

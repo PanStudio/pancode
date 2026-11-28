@@ -32,7 +32,7 @@ export interface ApprovedWorkerIdentity {
 	settingsFingerprint: string;
 	specDigest: string;
 	runtimeId: string;
-	targetId: string;
+	connectionId: string;
 	endpointIdentityHash: string;
 	wireModelId: string;
 	/** Fingerprint of the exact tool names the admitted WorkerSpec permits. */
@@ -66,7 +66,7 @@ export function verifyWorkerAttestation(
 		["settings fingerprint", approved.settingsFingerprint, attestation.settingsFingerprint],
 		["WorkerSpec digest", approved.specDigest, attestation.specDigest],
 		["runtime", approved.runtimeId, attestation.runtimeId],
-		["target", approved.targetId, attestation.targetId],
+		["connection", approved.connectionId, attestation.connectionId],
 		["endpoint identity", approved.endpointIdentityHash, attestation.endpointIdentityHash],
 		["wire model", approved.wireModelId, attestation.wireModelId],
 		["tool surface", approved.toolSignature, attestation.toolSignature],
@@ -92,7 +92,7 @@ export function approvedIdentityForSpec(spec: {
 	settingsFingerprint: string;
 	runtimeId: string;
 	wireModelId: string;
-	target: { id: string; url?: string };
+	connection: { id: string; url?: string };
 	envelope: { tools: { direct: ReadonlyArray<string>; gateway: ReadonlyArray<string> } };
 	helperResult?: true;
 	agentId?: string;
@@ -120,8 +120,8 @@ export function approvedIdentityForSpec(spec: {
 		settingsFingerprint: spec.settingsFingerprint,
 		specDigest: workerSpecDigestOf(spec),
 		runtimeId: spec.runtimeId,
-		targetId: spec.target.id,
-		endpointIdentityHash: endpointIdentityHash(spec.target.url),
+		connectionId: spec.connection.id,
+		endpointIdentityHash: endpointIdentityHash(spec.connection.url),
 		wireModelId: spec.wireModelId,
 		toolSignature: toolSignatureOf(toolNames),
 		toolSchemaSignature: attestedToolSchemaSignature(toolNames),

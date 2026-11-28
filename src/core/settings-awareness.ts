@@ -42,7 +42,7 @@ const SAFE_STRING_VALUES = new Set([
 	"fleet.concurrency",
 ]);
 
-/** An allowlisted projection: never serialize targets, auth, URLs, external-agent commands, or arbitrary JSON. */
+/** An allowlisted projection: never serialize connection entries, auth, URLs, external-agent commands, or arbitrary JSON. */
 export function settingsAwareness(
 	settings: Readonly<PancodeSettings>,
 	query = "",
@@ -107,10 +107,10 @@ export function settingsAwareness(
 			fleetDefault: sourced("fleet", route(settings.fleet.default)),
 			profiles: Object.fromEntries(Object.entries(settings.fleet.profiles).map(([name, value]) => [name, route(value)])),
 			agentProfiles: { ...settings.fleet.agentProfiles },
-			targets: settings.connections.map((target) => ({
-				id: target.id,
-				runtime: target.runtime,
-				defaultModel: target.defaultModel ?? null,
+			connections: settings.connections.map((connection) => ({
+				id: connection.id,
+				runtime: connection.runtime,
+				defaultModel: connection.defaultModel ?? null,
 			})),
 			note:
 				"These are configured routes, not backend health or a guarantee of a particular dispatch. Shadow helpers use fleet routing; do not substitute the chat model for the fleet default. Agent/profile bindings, explicit requests, recipe requirements and admission can affect a run. Null means not explicitly configured; a null compaction model uses the chat route. When no memory connection and model are set, the memory tier uses the active chat route because no memory model is set. context.memory.enabled: false turns proactive memory off." +

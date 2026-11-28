@@ -21,18 +21,18 @@ import type { WorkerRunScope } from "./scope.js";
  * same surrogate; `unchanged` (an API key) earns none.
  */
 async function routed(
-	input: Pick<WorkerRunInput, "modelRoute" | "signal" | "target" | "runtime">,
+	input: Pick<WorkerRunInput, "modelRoute" | "signal" | "connection" | "runtime">,
 ): Promise<string | null> {
 	if (input.modelRoute === undefined) return null;
 	const outcome = await requestModelRouteRefresh(input.modelRoute, input.signal);
 	if (outcome === "unchanged") return null;
 	if (outcome === "failed") {
 		throw new Error(
-			`The credential for connection '${input.target.id}' could not be refreshed. Run pancode auth login ${input.runtime.id} again.`,
+			`The credential for connection '${input.connection.id}' could not be refreshed. Run pancode auth login ${input.runtime.id} again.`,
 		);
 	}
 	process.stderr.write(
-		`[worker] the host refreshed the credential for connection '${input.target.id}'; retrying once\n`,
+		`[worker] the host refreshed the credential for connection '${input.connection.id}'; retrying once\n`,
 	);
 	return input.modelRoute.surrogate;
 }
@@ -46,13 +46,13 @@ export function createWorkerAuth(scope: WorkerRunScope) {
 		const rejected = lastAuthResolution;
 		if (!input.authProfile || rejected?.source !== "stored-oauth" || rejected.apiKey === undefined) return routed(input);
 		process.stderr.write(
-			`[worker] refreshing the OAuth credential for connection '${input.target.id}' and retrying once\n`,
+			`[worker] refreshing the OAuth credential for connection '${input.connection.id}' and retrying once\n`,
 		);
 		const refreshed = await openAuthStorage().forceRefreshApiKey(input.authProfile, rejected.apiKey, input.signal);
 		if (!refreshed.available || refreshed.apiKey === undefined) {
 			// Reuse the CLI login syntax, and keep refresh-provider diagnostics out of the remedy (#427).
 			throw new Error(
-				`OAuth credential for connection '${input.target.id}' could not be refreshed. Run pancode auth login ${rejected.providerId} again.`,
+				`OAuth credential for connection '${input.connection.id}' could not be refreshed. Run pancode auth login ${rejected.providerId} again.`,
 			);
 		}
 		lastAuthResolution = refreshed;

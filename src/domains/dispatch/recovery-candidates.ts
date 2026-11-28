@@ -14,7 +14,7 @@ import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validati
 export function sameFailoverCandidate(left: DispatchFailoverCandidate, right: DispatchFailoverCandidate): boolean {
 	return (
 		left.agentId === right.agentId &&
-		left.target === right.target &&
+		left.connection === right.connection &&
 		left.model === right.model &&
 		left.node === right.node
 	);
@@ -46,10 +46,10 @@ export function retryDecisionWithinFailover(decision: RetryDecision, failover: D
 export function effectiveFailoverMode(req: {
 	failover?: DispatchFailoverMode;
 	node?: string;
-	target?: string;
+	connection?: string;
 }): DispatchFailoverMode {
 	if (req.failover !== undefined) return req.failover;
-	return req.node !== undefined || req.target !== undefined ? "none" : "automatic";
+	return req.node !== undefined || req.connection !== undefined ? "none" : "automatic";
 }
 
 export function approvedEnvelopeRejection(approval: ApprovedAssignmentRoute, candidate: RouteCandidate): string | null {
@@ -93,7 +93,7 @@ export function selectApprovedRecoveryCandidates(input: {
 			return false;
 		return input.decision.excludedRouteParts.some((part) => {
 			if (part === "agent") return candidate.agentId !== input.current.agentId;
-			if (part === "connection") return candidate.target !== input.current.target;
+			if (part === "connection") return candidate.connection !== input.current.connection;
 			if (part === "model") return candidate.model !== input.current.model;
 			if (part === "node") return candidate.node !== input.current.node;
 			return false;

@@ -478,7 +478,7 @@ export function resolveDispatchConnection(
 	targetOrder: ReadonlyArray<string>,
 	providers: ProvidersContract,
 ): ResolvedConnection {
-	const explicitTarget = req.target ?? null;
+	const explicitTarget = req.connection ?? null;
 	if (explicitTarget) {
 		// A call naming the route of the profile it would use anyway (an active route decision previews each candidate by
 		// target and model) keeps that profile's thinking level; another route takes only the fleet default's (pc-rc2).

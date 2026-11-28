@@ -52,17 +52,6 @@ function projectCouncils(raw: ReturnType<typeof runHistoryCouncils>) {
 		})),
 	};
 }
-function projectGates(raw: ReturnType<typeof runHistoryGates>) {
-	return {
-		...raw,
-		decisions: raw.decisions.map((decision) => ({
-			...decision,
-			correlation: decision.correlation
-				? (({ target, ...rest }) => ({ ...rest, connection: target }))(decision.correlation)
-				: null,
-		})),
-	};
-}
 function dispatchSummary(row: ReturnType<typeof readDispatchHistory>["rows"][number]): DispatchRun {
 	const { telemetry, evidence } = readRunInspection(row.id);
 	return checked(DispatchRun, { ...dispatchIdentity(row), telemetry, evidence });
@@ -92,7 +81,7 @@ export function readFleet(input: FleetRequest): unknown {
 		const run = readRunInspection(input.id);
 		return { evidence: run.evidence, record: input.full ? run.record : null };
 	}
-	if (input.kind === "gates") return checked(FleetGates, projectGates(runHistoryGates()));
+	if (input.kind === "gates") return checked(FleetGates, runHistoryGates());
 	const ledger = history(readDispatchHistory);
 	ledger.rows = ledger.rows.filter((row) => {
 		try {
@@ -127,7 +116,7 @@ export function readFleet(input: FleetRequest): unknown {
 	const councils = projectCouncils(
 		runHistoryCouncils(rows.filter((row) => row.council && groups.has(row.council.group))),
 	);
-	const gates = projectGates(runHistoryGates());
+	const gates = runHistoryGates();
 	return checked(FleetRootDetail, {
 		run,
 		evidence: readRunInspection(record.id).evidence,

@@ -12,7 +12,7 @@
  *
  * Live model only; never part of CI. Example:
  *   TMPDIR=<scratch> LITELLM_API_KEY=... pnpm run eval:onboarding -- \
- *     --home-template <dir with config/settings.yaml> --target litellm \
+ *     --home-template <dir with config/settings.yaml> --connection litellm \
  *     --model mini/qwen3.8-27b-iq4r-v4 --out <dir> --repeat 3
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -304,7 +304,7 @@ interface Options {
 	surfaces: Surface[];
 	repeat: number;
 	cases: EvalCase[];
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	out: string;
 	pancode: string;
@@ -316,7 +316,7 @@ const HELP = `usage: pnpm run eval:onboarding -- --home-template <dir> --out <di
 
   --home-template <dir>  isolated home to copy per run (config/settings.yaml, optional state/)
   --out <dir>            results directory (homes, fixtures, raw events, results.json, summary.md)
-  --target <id>          chat target for every run (written into each copied home)
+  --connection <id>      chat connection for every run (written into each copied home)
   --model <id>           chat model for every run
   --surface run,acp      surfaces to drive (default both)
   --repeat <n>           runs per case and surface (default 3)
@@ -359,7 +359,7 @@ function parseArgs(argv: string[]): Options {
 		surfaces,
 		repeat: Number.parseInt(value("--repeat") ?? "3", 10),
 		cases,
-		target: value("--target") ?? null,
+		connection: value("--connection") ?? null,
 		model: value("--model") ?? null,
 		out: resolve(out),
 		pancode: resolve(value("--pancode") ?? join(root, "dist", "cli", "index.js")),
@@ -389,11 +389,11 @@ function prepareHome(opts: Options, home: string): NodeJS.ProcessEnv {
 	cpSync(opts.homeTemplate, home, { recursive: true });
 	for (const sub of ["config", "data", "state", "cache"]) mkdirSync(join(home, sub), { recursive: true });
 	const settingsPath = join(home, "config", "settings.yaml");
-	if (opts.target !== null || opts.model !== null) {
+	if (opts.connection !== null || opts.model !== null) {
 		const settings = (existsSync(settingsPath) ? parseYaml(readFileSync(settingsPath, "utf8")) : {}) ?? {};
 		settings.chat = {
 			...(settings.chat ?? {}),
-			...(opts.target !== null ? { target: opts.target } : {}),
+			...(opts.connection !== null ? { connection: opts.connection } : {}),
 			...(opts.model !== null ? { model: opts.model } : {}),
 		};
 		writeFileSync(settingsPath, stringifyYaml(settings));
@@ -479,7 +479,7 @@ function killTree(child: ChildProcess): void {
 
 async function driveRun(opts: Options, evalCase: EvalCase, cwd: string, env: NodeJS.ProcessEnv): Promise<Driven> {
 	const args = [opts.pancode, "run", "--output-format", "stream-json", "--timeout", String(opts.timeoutSec)];
-	if (opts.target !== null) args.push("--target", opts.target);
+	if (opts.connection !== null) args.push("--connection", opts.connection);
 	if (opts.model !== null) args.push("--model", opts.model);
 	if (evalCase.approvesDispatchPlan === true) args.push("--autonomy", "yolo");
 	args.push(evalCase.prompt);
@@ -831,7 +831,7 @@ function summarize(opts: Options, records: RunRecord[]): string {
 	const out = [
 		`# Onboarding eval: ${opts.label}`,
 		"",
-		`model ${opts.target ?? "(home)"}/${opts.model ?? "(home)"}, ${opts.repeat} runs per case and surface; cells are mean ± sd.`,
+		`model ${opts.connection ?? "(home)"}/${opts.model ?? "(home)"}, ${opts.repeat} runs per case and surface; cells are mean ± sd.`,
 		"",
 	];
 	for (const surface of opts.surfaces) {
@@ -892,7 +892,7 @@ function rescore(dir: string): void {
 	const prior = existsSync(join(dir, "results.json"))
 		? (JSON.parse(readFileSync(join(dir, "results.json"), "utf8")) as {
 				label?: string;
-				target?: string | null;
+				connection?: string | null;
 				model?: string | null;
 			})
 		: {};
@@ -902,7 +902,7 @@ function rescore(dir: string): void {
 		surfaces: (["run", "acp"] as const).filter((s) => records.some((r) => r.surface === s)),
 		repeat: Math.max(0, ...records.map((r) => r.rep)),
 		cases: CASES.filter((c) => seen.has(c.id)),
-		target: prior.target ?? null,
+		connection: prior.connection ?? null,
 		model: prior.model ?? null,
 		out: dir,
 		pancode: "",
@@ -911,7 +911,7 @@ function rescore(dir: string): void {
 	};
 	writeFileSync(
 		join(dir, "results.json"),
-		`${JSON.stringify({ label: opts.label, target: opts.target, model: opts.model, records }, null, 1)}\n`,
+		`${JSON.stringify({ label: opts.label, connection: opts.connection, model: opts.model, records }, null, 1)}\n`,
 	);
 	const summary = summarize(opts, records);
 	writeFileSync(join(dir, "summary.md"), `${summary}\n`);
@@ -972,7 +972,7 @@ async function main(): Promise<void> {
 				);
 				writeFileSync(
 					join(opts.out, "results.json"),
-					`${JSON.stringify({ label: opts.label, target: opts.target, model: opts.model, records }, null, 1)}\n`,
+					`${JSON.stringify({ label: opts.label, connection: opts.connection, model: opts.model, records }, null, 1)}\n`,
 				);
 			}
 		}

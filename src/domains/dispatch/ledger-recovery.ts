@@ -19,6 +19,7 @@ import {
 	listFleetRootRecords,
 	ownerGoneFleetDocument,
 	readFleetResult,
+	readFleetRootRecord,
 	writeFleetResult,
 } from "./fleet-root-record.js";
 import { isOpenRunRow } from "./orphan-recovery.js";
@@ -57,11 +58,22 @@ export async function endRecoveredAttempts(
 			const view = ledger.collective(collective);
 			const closable = view !== undefined && view.close === undefined && ledger.state === "open";
 			const live = closable && endSettledAttempts(ledger, view, runs, stateDir);
-			await (closable && !live ? closeCollective(ledgerId, collective) : releaseHostLedger(ledgerId));
+			// Fleet-root collectives belong to their root's owner (when running) or sealOrphanedFleetRoots (when orphaned),
+			// which closes them failed with the owner-gone reason instead of a verdictless close here.
+			const ownedByFleet = closable && ownedByActiveOrOrphanedFleetRoot(view.policy.root);
+			await (closable && !live && !ownedByFleet ? closeCollective(ledgerId, collective) : releaseHostLedger(ledgerId));
 		} catch (error) {
 			reportDispatchDiagnostic(`end the recovered attempts on agent ledger ${ledgerId}`, error);
 		}
 	}
+}
+
+function ownedByActiveOrOrphanedFleetRoot(rootId: string | undefined): boolean {
+	if (rootId === undefined) return false;
+	const record = readFleetRootRecord(rootId);
+	if (record === null) return false;
+	const state = fleetRootState(record, readFleetResult(rootId) !== null);
+	return state === "running" || state === "orphaned";
 }
 
 /**
@@ -100,7 +112,10 @@ export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string
 		if (fleetRootState(record, readFleetResult(record.rootId) !== null) !== "orphaned") continue;
 		const session = record.session ?? null;
 		const ledgerId = normalizeLedgerId(session ?? record.rootId);
-		if ((session === null || registeredLiveOwner(session) === null) && existsSync(ledgerDir(ledgerId))) {
+		let deferred = false;
+		if (session !== null && registeredLiveOwner(session) !== null) {
+			deferred = true;
+		} else if (existsSync(ledgerDir(ledgerId))) {
 			try {
 				const ledger = await hostLedger(ledgerId);
 				const views = ledger.source.entries.flatMap((entry) => {
@@ -108,19 +123,27 @@ export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string
 					return view?.policy.root === record.rootId && view.close === undefined ? [view] : [];
 				});
 				let closed = false;
-				for (const view of ledger.state === "open" ? views : []) {
-					if (endSettledAttempts(ledger, view, runs, stateDir)) continue;
-					await closeCollective(ledgerId, view.id, false, {
-						outcome: "failed",
-						reason: `owner pid ${record.pid} on ${record.host} exited before fleet root ${record.rootId} reached a verdict`,
-					});
-					closed = true;
+				if (ledger.state !== "open" && views.length > 0) {
+					deferred = true;
+				} else {
+					for (const view of views) {
+						if (endSettledAttempts(ledger, view, runs, stateDir)) {
+							deferred = true;
+							continue;
+						}
+						await closeCollective(ledgerId, view.id, false, {
+							outcome: "failed",
+							reason: `owner pid ${record.pid} on ${record.host} exited before fleet root ${record.rootId} reached a verdict`,
+						});
+						closed = true;
+					}
 				}
 				if (!closed) await releaseHostLedger(ledgerId);
 			} catch (error) {
 				reportDispatchDiagnostic(`close the orphaned fleet root ${record.rootId} on agent ledger ${ledgerId}`, error);
 			}
 		}
+		if (deferred) continue;
 		try {
 			writeFleetResult(record.rootId, ownerGoneFleetDocument(record));
 			sealed += 1;

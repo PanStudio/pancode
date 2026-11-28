@@ -212,7 +212,8 @@ async function probeTable(
 	};
 	try {
 		const table = await run(["--probe"]);
-		const json = (JSON.parse(await run(["--probe", "--json"])) as { targets: Array<Record<string, unknown>> }).targets;
+		const json = (JSON.parse(await run(["--probe", "--json"])) as { connections: Array<Record<string, unknown>> })
+			.connections;
 		return { table, json };
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -229,7 +230,7 @@ it("shows the serving window beside the model maximum in targets --probe", async
 	const { table, json } = await probeTable(url);
 
 	match(table, /ctx 32768 \(serving; model max 262144\)/);
-	const row = json.find((entry) => (entry.target as { id: string }).id === "local-ollama");
+	const row = json.find((entry) => (entry.connection as { id: string }).id === "local-ollama");
 	strictEqual((row?.capabilities as { contextWindow: number }).contextWindow, 262_144);
 	strictEqual(row?.contextWindowProvenance, "discovered");
 	const states = row?.discoveredModelStates as Record<string, { contextLength?: number }>;
@@ -243,7 +244,7 @@ it("shows the cold cap beside the model maximum when nothing is resident", async
 
 	match(table, /ctx 131072 \(cold; model max 262144\)/);
 	strictEqual(table.includes("unverified runtime default"), false);
-	const row = json.find((entry) => (entry.target as { id: string }).id === "local-ollama");
+	const row = json.find((entry) => (entry.connection as { id: string }).id === "local-ollama");
 	strictEqual((row?.capabilities as { contextWindow: number }).contextWindow, 262_144);
 });
 

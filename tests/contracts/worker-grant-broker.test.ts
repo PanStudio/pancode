@@ -398,7 +398,11 @@ async function runGrantWorker(
 				agentId: "coder",
 				systemPrompt: "Run the marker script when asked.",
 				task: "Run ./mark.sh.",
-				target: { id: "fixture", runtime: "litellm", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+				connection: {
+					id: "fixture",
+					runtime: "litellm",
+					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+				},
 				runtime: litellm,
 				wireModelId: "fixture",
 				apiKey: "fixture",

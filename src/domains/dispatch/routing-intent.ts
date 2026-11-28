@@ -20,7 +20,7 @@ export interface RoutingIntent {
 }
 
 export interface RoutingPins {
-	target?: string;
+	connection?: string;
 	model?: string;
 	node?: string;
 }
@@ -66,7 +66,7 @@ export function parseRoutingIntent(value: unknown, pins: RoutingPins = {}): Rout
 	if (value !== undefined && !isRecord(value)) return { ok: false, errors: ["routing must be an object"] };
 	const input = value === undefined ? {} : value;
 	for (const key of Object.keys(input)) if (!KEYS.has(key)) errors.push(`routing unknown key: ${key}`);
-	const pinned = pins.target !== undefined || pins.model !== undefined || pins.node !== undefined;
+	const pinned = pins.connection !== undefined || pins.model !== undefined || pins.node !== undefined;
 	const posture = input.posture ?? (pinned ? "manual" : "balanced");
 	if (typeof posture !== "string" || !POSTURES.has(posture as RoutingPosture)) {
 		errors.push("routing.posture must be one of: manual|quality|balanced|latency|economy");

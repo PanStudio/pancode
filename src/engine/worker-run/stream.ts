@@ -330,7 +330,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 						? { kind: "required", toolName: middlewareChoice.toolName }
 						: undefined,
 				],
-				input.target.id,
+				input.connection.id,
 			);
 			let requestContext: Context = controlled.context;
 			if (helperToolAvailable && nativeToolChanges) {
@@ -488,7 +488,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 						}) ?? source
 					);
 				},
-				input.target.id,
+				input.connection.id,
 			);
 		};
 		// A token the server rejects as expired earns one locked refresh and one

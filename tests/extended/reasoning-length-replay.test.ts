@@ -201,7 +201,11 @@ test("real worker preserves the length-limited thought through contract repair a
 				agentId: "replay-fixture",
 				systemPrompt: "Compute the requested value.",
 				task: "Finish the computation.",
-				target: { id: "fixture", runtime: "litellm", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+				connection: {
+					id: "fixture",
+					runtime: "litellm",
+					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+				},
 				runtime: litellm,
 				wireModelId: modelId,
 				apiKey: "fixture",

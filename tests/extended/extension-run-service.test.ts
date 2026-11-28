@@ -110,14 +110,14 @@ function harness(
 		ceilings: { maxConcurrent: 2, autonomy: ["default"], maxCostUsd: 2, maxTimeoutSeconds: 600, ...ceilings },
 		launch: { file: "node", args: ["/pancode.js"], env: { PANCODE_SELF: "1" } },
 		sourceEnv: { PATH: "/bin", SECRET_TOKEN: "x", ...env },
-		envPolicy: { targets: [], passEnv: [] },
+		envPolicy: { connections: [], passEnv: [] },
 		yoloRefusal: () => yolo,
 		...(readOnly ? { readOnly: () => true } : {}),
 		resolvePlace: (place) =>
 			place === "workspace"
 				? { cwd: "/w", workspaceRoot: "/w" }
 				: "path" in place
-					? { cwd: place.path, workspaceRoot: place.path, envPolicy: { targets: [], passEnv: ["PLACE_ONLY"] } }
+					? { cwd: place.path, workspaceRoot: place.path, envPolicy: { connections: [], passEnv: ["PLACE_ONLY"] } }
 					: { cwd: `/t/${place.worktree}`, workspaceRoot: "/t" },
 		tempRoot,
 		...extra,
@@ -1004,24 +1004,24 @@ describe("an installed extension's work services", () => {
 });
 
 describe("extension run service: routes a run may leave to the operator", () => {
-	const TARGETS = [
+	const CONNECTIONS = [
 		{ id: "chat", runtime: "openai-compatible", auth: { apiKeyEnvVar: "CHAT_KEY" } },
 		{ id: "other", runtime: "openai-compatible", auth: { apiKeyEnvVar: "OTHER_KEY" } },
 	] as const;
-	function routed(defaultTarget: string | null, placeTarget?: string) {
+	function routed(defaultConnection: string | null, placeConnection?: string) {
 		const tempRoot = mkdtempSync(join(tmpdir(), "run-service-route-"));
 		const calls: Call[] = [];
 		const service = createExtensionRunService({
 			ceilings: { maxConcurrent: 2, autonomy: ["default"], maxCostUsd: null, maxTimeoutSeconds: 600 },
 			launch: { file: "node", args: ["/pancode.js"] },
 			sourceEnv: { PATH: "/bin", CHAT_KEY: "c", OTHER_KEY: "o" },
-			envPolicy: { targets: [...TARGETS], passEnv: [], defaultTarget },
+			envPolicy: { connections: [...CONNECTIONS], passEnv: [], defaultConnection: defaultConnection },
 			yoloRefusal: () => null,
 			resolvePlace: () => ({
 				cwd: "/w",
 				workspaceRoot: "/w",
-				...(placeTarget !== undefined
-					? { envPolicy: { targets: [...TARGETS], passEnv: [], defaultTarget: placeTarget } }
+				...(placeConnection !== undefined
+					? { envPolicy: { connections: [...CONNECTIONS], passEnv: [], defaultConnection: placeConnection } }
 					: {}),
 			}),
 			tempRoot,
@@ -1034,7 +1034,7 @@ describe("extension run service: routes a run may leave to the operator", () => 
 		return { service, calls, cleanup: () => rmSync(tempRoot, { recursive: true, force: true }) };
 	}
 
-	it("omits --connection and --model when a run names neither, and passes the default target's credentials", async () => {
+	it("omits --connection and --model when a run names neither, and passes the default connection's credentials", async () => {
 		const h = routed("chat");
 		try {
 			const { id } = await h.service.start({ prompt: "go", timeoutSeconds: 60, delegate: false });
@@ -1050,7 +1050,7 @@ describe("extension run service: routes a run may leave to the operator", () => 
 		}
 	});
 
-	it("takes the default target of a place that brings its own settings", async () => {
+	it("takes the default connection of a place that brings its own settings", async () => {
 		const h = routed("chat", "other");
 		try {
 			await h.service.wait((await h.service.start({ prompt: "go", timeoutSeconds: 60 })).id);

@@ -109,7 +109,7 @@ function joinBody(member: string, attempt: string, run: string, agent = "coder")
 		role: "worker",
 		run,
 		node: "local",
-		route: { target: "default", model: "test-model" },
+		route: { connection: "default", model: "test-model" },
 		capabilities: {
 			hostFacts: true,
 			readBoard: true,

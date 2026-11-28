@@ -7,7 +7,7 @@ import type { WorkerRunInput } from "../../src/engine/worker-run-types.js";
 
 const options = (wireModelId: string, thinkingLevel: string) =>
 	thinkingOptionsForInput({
-		target: { id: "claude", runtime: "claude-sdk" },
+		connection: { id: "claude", runtime: "claude-sdk" },
 		wireModelId,
 		thinkingLevel,
 	} as WorkerRunInput);

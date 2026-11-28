@@ -26,7 +26,7 @@ function input(readOnly: boolean): WorkerRunInput {
 		task: "Inspect the change",
 		systemPrompt: "",
 		dynamicPromptMessages: [],
-		target: { id: "peer", runtime: "codex-cli" },
+		connection: { id: "peer", runtime: "codex-cli" },
 		runtime: { id: "codex-cli" } as WorkerRunInput["runtime"],
 		wireModelId: "",
 		allowedTools: [],

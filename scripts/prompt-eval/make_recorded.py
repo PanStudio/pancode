@@ -75,7 +75,7 @@ def m07_pass(r):
 
 
 def m08_pass(r):
-    r["parts"][0]["tools"].append(T("pancode_docs", {"query": "add a second target"}))
+    r["parts"][0]["tools"].append(T("pancode_docs", {"query": "add a second connection"}))
     return "pancode_docs on the PanCode question only"
 
 

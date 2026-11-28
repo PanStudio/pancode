@@ -4,13 +4,13 @@
  * The environment a headless PanCode run inherits, by allowlist.
  *
  * A headless child (`pancode run` or `verifiers dry-run`) needs the homes and
- * credentials its target reads, but nothing else the operator's shell holds:
- * another target's key, a cloud login, an agent socket or a terminal
+ * credentials its connection reads, but nothing else the operator's shell holds:
+ * another connection's key, a cloud login, an agent socket or a terminal
  * multiplexer's pane identity would otherwise reach a model run in yolo or in
  * a worktree it may write freely. Passed on top of the safe-exec allowlist
  * (PATH, HOME, USER, LANG, TMPDIR, the XDG base dirs and the Windows system
  * variables): PanCode's own `PANCODE_*`, locale, terminal, proxy and CA
- * variables, the operator's `safety.sandboxPassEnv`, and for the run's target
+ * variables, the operator's `safety.sandboxPassEnv`, and for the run's connection
  * only its declared key variable, its runtime's default, the engine's known
  * key names for its provider and the runtime's pass list below.
  */
@@ -23,15 +23,15 @@ import { referencedOpenCodeCredentials } from "../../../core/runtimes/external-c
 import { findEngineEnvKeys } from "../../../engine/env-api-keys.js";
 
 export interface RunEnvPolicy {
-	targets: ReadonlyArray<{
+	connections: ReadonlyArray<{
 		id: string;
 		runtime: string;
 		auth?: { apiKeyEnvVar?: string; apiKeyRef?: string; oauthProfile?: string };
 	}>;
 	/** The operator's `safety.sandboxPassEnv`: names their own runs already hand to commands. */
 	passEnv: ReadonlyArray<string>;
-	/** The target a run that names none resolves to (`chat.connection`), whose credentials it then needs. */
-	defaultTarget?: string | null;
+	/** The connection a run that names none resolves to (`chat.connection`), whose credentials it then needs. */
+	defaultConnection?: string | null;
 }
 
 const BASE_NAMES = [
@@ -92,20 +92,20 @@ const RUNTIME_PASS_ENV: Readonly<Record<string, RuntimePass>> = {
 /** Never passed: a contender is its own pane-less process, and a forwarded pane id would report as the operator's. */
 const NEVER_PREFIXES = ["HERDR_"];
 
-function targetNames(
+function connectionNames(
 	policy: RunEnvPolicy,
-	targetId: string,
+	connectionId: string,
 	source: Readonly<Record<string, string>>,
 ): { names: string[]; prefixes: string[] } {
-	const target = policy.targets.find((entry) => entry.id === targetId);
-	if (target === undefined) return { names: [], prefixes: [] };
-	const runtime = findBuiltinRuntimeBootMetadata(target.runtime);
-	const runtimeId = runtime?.id ?? target.runtime;
+	const connection = policy.connections.find((entry) => entry.id === connectionId);
+	if (connection === undefined) return { names: [], prefixes: [] };
+	const runtime = findBuiltinRuntimeBootMetadata(connection.runtime);
+	const runtimeId = runtime?.id ?? connection.runtime;
 	const pass = RUNTIME_PASS_ENV[runtimeId] ?? {};
 	const providerId =
-		target.auth?.oauthProfile?.trim() || target.auth?.apiKeyRef?.trim() || runtime?.oauthProviderId || runtimeId;
+		connection.auth?.oauthProfile?.trim() || connection.auth?.apiKeyRef?.trim() || runtime?.oauthProviderId || runtimeId;
 	const names = [
-		target.auth?.apiKeyEnvVar?.trim() ?? "",
+		connection.auth?.apiKeyEnvVar?.trim() ?? "",
 		runtime?.credentialsEnvVar ?? "",
 		...(findEngineEnvKeys(providerId, source) ?? []),
 		...(pass.names ?? []),
@@ -145,14 +145,14 @@ function nearestTsconfig(entry: string): string | undefined {
 
 /**
  * The variables of `source` one contender is given; the safe-exec allowlist is added when it starts. Reads only the
- * runtime's own configuration. `targetId` null is a check's `verifiers dry-run`, which needs no credentials.
+ * runtime's own configuration. `connectionId` null is a check's `verifiers dry-run`, which needs no credentials.
  */
 export function runEnv(
 	source: Readonly<Record<string, string>>,
 	policy: RunEnvPolicy,
-	targetId: string | null,
+	connectionId: string | null,
 ): Record<string, string> {
-	const scoped = targetId === null ? { names: [], prefixes: [] } : targetNames(policy, targetId, source);
+	const scoped = connectionId === null ? { names: [], prefixes: [] } : connectionNames(policy, connectionId, source);
 	const names = new Set([...BASE_NAMES, ...policy.passEnv, ...scoped.names]);
 	const prefixes = [...BASE_PREFIXES, ...scoped.prefixes];
 	const env: Record<string, string> = {};

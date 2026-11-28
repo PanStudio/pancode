@@ -22,7 +22,7 @@ def tmproot():
     return t
 
 
-def make_home(profile, target, model, seed, safety=()):
+def make_home(profile, connection, model, seed, safety=()):
     """Copy a credential-free seed home, pin chat and fleet to the run's route, set prompts.profile.
     `safety` lines (two-space indented YAML) go under the seed's `safety:` block."""
     h = tempfile.mkdtemp(prefix="evh-", dir=tmproot())
@@ -41,8 +41,8 @@ def make_home(profile, target, model, seed, safety=()):
         out.append(l)
         if l.startswith("safety:"):
             out += list(safety)
-    out += [f"chat:\n  target: {target}\n  model: {model}\n  thinkingLevel: low",
-            f"fleet:\n  default: {{ target: {target}, model: {model}, thinkingLevel: low }}\n  limits: {{ toolCallsPerRun: 60 }}",
+    out += [f"chat:\n  connection: {connection}\n  model: {model}\n  thinkingLevel: low",
+            f"fleet:\n  default: {{ connection: {connection}, model: {model}, thinkingLevel: low }}\n  limits: {{ toolCallsPerRun: 60 }}",
             f"prompts:\n  profile: {profile}"]
     open(p, "w").write("\n".join(out) + "\n")
     return h
@@ -126,8 +126,8 @@ def parse_headless(jsonl):
             "blocked": blocked, "acp_methods": []}
 
 
-def run_headless(cli, home, ws, prompt, target, model, extra=(), timeout=900):
-    cmd = ["node", cli, *extra, "run", "--output-format", "stream-json", "--target", target, "--model", model, "--timeout", str(timeout), "--", prompt]
+def run_headless(cli, home, ws, prompt, connection, model, extra=(), timeout=900):
+    cmd = ["node", cli, *extra, "run", "--output-format", "stream-json", "--connection", connection, "--model", model, "--timeout", str(timeout), "--", prompt]
     t0 = time.time()
     try:
         p = subprocess.run(cmd, cwd=ws, env=env_for(home), capture_output=True, text=True, timeout=timeout + 60)
@@ -140,7 +140,7 @@ def run_headless(cli, home, ws, prompt, target, model, extra=(), timeout=900):
     return part, out
 
 
-def run_acp(cli, home, ws, prompt, target, model, timeout=900):
+def run_acp(cli, home, ws, prompt, connection, model, timeout=900):
     """One attended turn over ACP. The client advertises interviews and answers every ask_user round with a
     cancel, so the agent sees a person who closed the card; that is enough to score whether it asked."""
     errf = tempfile.TemporaryFile(mode="w+", dir=tmproot())

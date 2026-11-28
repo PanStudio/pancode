@@ -10,6 +10,7 @@ import { isHoareResultContract } from "../agents/result-contract-types.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { persistWorkerContextSeed } from "../context/worker/store.js";
 import { mainGrantsUnavailable, withoutExecuteAutonomy } from "../safety/worker-permit.js";
+import { acpDelegationRoute } from "./acp-delegation-lifecycle.js";
 import {
 	approvedRouteObservation,
 	consumeActiveRouteApproval,
@@ -62,10 +63,8 @@ export function openAttemptAdmission(
 	const requestedAt = new Date(now()).toISOString();
 	const timing: RunPhaseMarks = { requestedAt };
 	const settings = getEffectiveSettings();
-	const isAcpAgent = settings?.integrations.externalAgents?.entries?.some((entry) => entry.id === req.agentId) ?? false;
-	if (isAcpAgent && !req.delegationAgentId) {
-		req.delegationAgentId = req.agentId;
-	}
+	const peerRoute = acpDelegationRoute(req, settings);
+	if (peerRoute !== null) Object.assign(req, peerRoute);
 
 	const validation = routeValidationProjection(req);
 	const validated = validateJobSpec(validation.jobSpec);
@@ -293,7 +292,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	}
 	const effectiveRoute = {
 		agentId: req.agentId,
-		target: lifecycle.target.target.id,
+		connection: lifecycle.target.target.id,
 		model: lifecycle.target.wireModelId,
 		node: placement?.node?.id ?? "local",
 	};

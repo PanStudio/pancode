@@ -77,7 +77,7 @@ function preflightAgentStep(
 		...(decisionRefs.length > 0 ? { decisionRefs } : {}),
 		lineage: { parentRunId: input.resume?.record.id ?? fleetRootId, rootRunId: fleetRootId, attempt: 0, depth: 1 },
 		...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-		...(step.connection !== undefined ? { target: step.connection } : {}),
+		...(step.connection !== undefined ? { connection: step.connection } : {}),
 		...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 	};
 	const resolution = input.dispatch.preview?.(request);
