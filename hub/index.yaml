@@ -177,7 +177,7 @@ entries:
       each run ended, its gates, refusals and tokens.
     version: 0.1.0
     sourceUrl: packs/extensions/campaign
-    sha256: 41ff48bc6c5ae30a18c31dcb07323fd77bc498d099b81ce01bf80b4963ac0ceb
+    sha256: 4525409701e79bc460d58b2992ac779ada980729ecf23b99df7801b4956b5a49
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e

@@ -112,7 +112,8 @@ Gates and refusals come from the entry's session ledger and journal, tokens from
 `pancode telemetry tokens` reads, and completion and verification from the run's `run_end` frame.
 
 With `--grader`, GRADE shows the checks that passed over those declared, and `entry.json` keeps each check's
-`execution`, `validation`, exit code and duration under `grade`; a check that did not pass gets a note.
+`execution`, `validation`, exit code, duration and `passed` under `grade` (a plain command check, whose `validation` is
+`exit-code`, passes when it exits 0); a check that did not pass gets a note.
 
 CONTEXT shows the peak estimated context against the route's effective window, and a note lists what the context
 engine did. Both come from every session journal under the entry's home (its main session and any worker's), kept in

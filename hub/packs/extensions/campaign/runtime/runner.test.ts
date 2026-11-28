@@ -228,10 +228,12 @@ describe("campaign run", () => {
 				const project = (place as { path: string }).path;
 				assert.equal(readFileSync(join(project, "hidden.test.txt"), "utf8"), "hidden");
 				assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "seed");
-				return [{ id: "hidden" }, { id: "edge" }];
+				return [{ id: "hidden" }, { id: "edge" }, { id: "command" }];
 			},
 			async check(id: string) {
 				judged.push(id);
+				// A plain command check carries `exit-code`; its exit code 0 is the pass.
+				if (id === "command") return { execution: "succeeded", validation: "exit-code", exitCode: 0, durationMs: 5 };
 				const passed = id === "hidden";
 				return {
 					execution: "succeeded",
@@ -249,14 +251,15 @@ describe("campaign run", () => {
 			verify,
 		);
 		const [entry] = result.entries;
-		assert.deepEqual(judged, ["hidden", "edge"]);
+		assert.deepEqual(judged, ["hidden", "edge", "command"]);
 		assert.deepEqual(entry?.grade, {
 			checks: [
-				{ id: "hidden", execution: "succeeded", validation: "passed", exitCode: 0, durationMs: 5 },
-				{ id: "edge", execution: "succeeded", validation: "failed", exitCode: 1, durationMs: 5 },
+				{ id: "hidden", execution: "succeeded", validation: "passed", exitCode: 0, durationMs: 5, passed: true },
+				{ id: "edge", execution: "succeeded", validation: "failed", exitCode: 1, durationMs: 5, passed: false },
+				{ id: "command", execution: "succeeded", validation: "exit-code", exitCode: 0, durationMs: 5, passed: true },
 			],
-			passed: 1,
-			total: 2,
+			passed: 2,
+			total: 3,
 			error: null,
 		});
 		assert.deepEqual(entry?.context, {
