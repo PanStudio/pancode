@@ -377,6 +377,7 @@ function launchAcpTransport(input: AcpDelegationRunInput): LaunchedAcpTransport 
 				launchArgs: antigravity.args,
 				toolGovernance: input.agent.toolGovernance ?? "pancode-policy",
 				profileDir: antigravity.profileDir,
+				entryEnv: Object.keys(input.agent.env ?? {}),
 			})
 		: null;
 	if (agy) Object.assign(transportOptions, agy.transportHooks);
@@ -960,6 +961,14 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 				throw new Error(`ACP protocol version ${initialized.protocolVersion} is not supported`);
 			}
 			agy?.admit(initialized);
+			// agy's own Google sign-in answers this from its stored login; without one it names the login command.
+			const authenticate = agy?.authenticate() ?? null;
+			if (authenticate !== null) {
+				await transport.request<unknown>("authenticate", authenticate, connectTimeoutMs).catch((error: unknown) => {
+					throw agy?.authFailure(error) ?? error;
+				});
+				requireActive();
+			}
 			const sessionNew = agy?.sessionNew(input.cwd, input.systemPrompt) ?? {
 				params: { cwd: input.cwd, mcpServers: [] },
 				systemPromptSent: false,
@@ -1060,12 +1069,23 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 				recordUsage(promptResponse?.usage ?? promptResponse?.tokenUsage, "run", "complete", selectedModelId);
 			}
 			const peerFailure = authFailure ?? mapper.reportedFailure();
-			// The quota fails only a turn agy closed as end_turn with no failure of its own; any other end stands.
-			const usageLimit =
-				peerFailure === null && promptResponse?.stopReason === "end_turn" ? sideband.usageLimit : undefined;
+			// The store fails only a turn agy closed as end_turn (or, for quota, refusal) with no failure of its own;
+			// any other end stands. agy maps only the provider's QUOTA_EXHAUSTED to refusal, so it fails on quota even
+			// when the store said nothing.
+			const ended = peerFailure === null ? promptResponse?.stopReason : undefined;
+			const refused = agy !== null && ended === "refusal";
+			const storeFails = ended === "end_turn" || refused;
+			const validationRequired = storeFails ? sideband.validationRequired : undefined;
+			const usageLimit = storeFails
+				? (sideband.usageLimit ?? (refused && validationRequired === undefined ? agy?.refusalLimit() : undefined))
+				: undefined;
+			const storeFailure =
+				usageLimit?.message ??
+				validationRequired?.message ??
+				(ended === "end_turn" ? sideband.apiError?.message : undefined);
 			const reportedFailure =
 				peerFailure ??
-				usageLimit?.message ??
+				storeFailure ??
 				(typeof promptResponse?.stopReason === "string" && promptResponse.stopReason.length > 0
 					? null
 					: "ACP prompt response missing stopReason");
@@ -1088,6 +1108,9 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 					? { failureMessage: reportedFailure ?? `ACP stopReason=${stopReason}` }
 					: {}),
 				...(authFailure !== null && reportedFailure === authFailure ? { failureCode: "acp_auth_required" as const } : {}),
+				...(validationRequired !== undefined && reportedFailure === validationRequired.message
+					? { failureCode: "acp_account_verification_required" as const }
+					: {}),
 				...(usageLimit !== undefined ? { usageLimit } : {}),
 				delegation: {
 					acpSessionId: sessionId,

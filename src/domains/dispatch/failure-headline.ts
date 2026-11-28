@@ -49,6 +49,7 @@ const OUTCOME_LABELS: Readonly<Record<string, string>> = {
 	assurance_compromised: "result not trusted",
 	information_flow_blocked: "route not allowed for this data",
 	acp_auth_required: "agent needs sign-in",
+	acp_account_verification_required: "agent's account needs verification",
 	acp_model_unavailable: "agent does not offer that model",
 	acp_thinking_unavailable: "agent does not offer that thinking level",
 	acp_transport_error: "lost the connection to the agent",
