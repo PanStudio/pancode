@@ -310,8 +310,8 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		scope.modelCall = beginCall(
 			{
 				...(objects && Object.keys(objects).length > 0 ? { objects } : {}),
-				target: {
-					targetId: scope.localRuntime.targetId,
+				connection: {
+					connectionId: scope.localRuntime.targetId,
 					runtimeId: scope.localRuntime.runtimeId,
 					api: scope.localRuntime.agent.state.model.api,
 					requestedModel: scope.localRuntime.wireModelId,

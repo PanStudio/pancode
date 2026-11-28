@@ -800,7 +800,7 @@ export function messageCallSpends(
 }
 
 function observationOf(call: CallSettled): ResponseModelIdObservation {
-	const model = call.target.reportedModel;
+	const model = call.connection.reportedModel;
 	return model.kind === "measured"
 		? { state: "reported", reportedModelId: model.value }
 		: model.kind === "unknown" && model.reason === "provider-omitted"
@@ -854,7 +854,7 @@ export function sumRunUsage(messages: ReadonlyArray<AgentMessage>): RunUsageSumm
 				summary.lastResponseModelIdObservation = observation;
 				addResponseModelIdObservationCount(summary.responseModelIdObservationCounts, observation);
 				summary.lastDifferingResponseModelId =
-					observation.state === "reported" && observation.reportedModelId !== call.target.requestedModel
+					observation.state === "reported" && observation.reportedModelId !== call.connection.requestedModel
 						? observation.reportedModelId
 						: null;
 			}

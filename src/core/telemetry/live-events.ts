@@ -102,7 +102,7 @@ export type DeclaredRuntimeNotice = RuntimeNoticePayload & { readonly [declaredR
  */
 export interface MemoryStepCompletedPayload {
 	endpointKey: string;
-	targetId: string;
+	connectionId: string;
 }
 
 /**

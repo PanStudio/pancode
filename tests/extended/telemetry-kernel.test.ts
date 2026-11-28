@@ -122,8 +122,8 @@ test("an abandoned attempt settles once, as never sent before its send stage and
 	const release = registerTelemetrySink("abandon-session", { enqueue: (record) => Boolean(records.push(record)) });
 	try {
 		const started = {
-			target: {
-				targetId: "target",
+			connection: {
+				connectionId: "target",
 				runtimeId: "runtime",
 				api: "api",
 				requestedModel: "model",
@@ -166,14 +166,14 @@ test("a call journals the thinking level it asked for and the effort its payload
 	const release = registerTelemetrySink("effort-session", { enqueue: (record) => Boolean(records.push(record)) });
 	try {
 		const ctx = { sessionId: "effort-session", agent: { role: "main" as const, id: "effort-session" } };
-		const target = {
-			targetId: "target",
+		const connection = {
+			connectionId: "target",
 			runtimeId: "runtime",
 			api: "openai-responses",
 			requestedModel: "model",
 			reportedModel: { kind: "unknown", reason: "not-observed" } as const,
 		};
-		const call = beginCall({ target, roundKind: "normal", toolChoice: "auto", thinkingLevel: "off" }, ctx);
+		const call = beginCall({ connection, roundKind: "normal", toolChoice: "auto", thinkingLevel: "off" }, ctx);
 		const sent = async (payloads: unknown[]): Promise<Record<string, unknown>> => {
 			const message = { role: "assistant", content: [], stopReason: "stop", usage: { input: 5, output: 1 } };
 			const stream = observePayloadBytes(MODEL, {} as StreamOptions, (options) => {
@@ -245,8 +245,8 @@ test("an aborted message cannot claim a send its attempt's stages never reached 
 	const release = registerTelemetrySink("unsent-session", { enqueue: (record) => Boolean(records.push(record)) });
 	try {
 		const started = {
-			target: {
-				targetId: "target",
+			connection: {
+				connectionId: "target",
 				runtimeId: "runtime",
 				api: "api",
 				requestedModel: "model",
@@ -339,7 +339,7 @@ test("call schemas distinguish measured zero, unknown, absent, and never sent", 
 		callId: newCallId(),
 		attemptId: newAttemptId(),
 		attempt: 0,
-		target: { targetId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
+		connection: { connectionId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
 		roundKind: "normal",
 		toolChoice: "auto",
 		disposition: "settled",
@@ -577,7 +577,7 @@ test("economics: a record without them reads as not captured, and validators ref
 
 	const quota = {
 		provider: "openai-codex",
-		targetId: "codex",
+		connectionId: "codex",
 		source: "poll",
 		observedAt: "2026-05-01T00:00:00.000Z",
 		windows: [

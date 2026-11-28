@@ -211,8 +211,8 @@ it("dispatch preserves the explicit capture option with journal history disabled
 					attempt: 0,
 					roundKind: "normal",
 					toolChoice: "auto",
-					target: {
-						targetId: "fixture",
+					connection: {
+						connectionId: "fixture",
 						runtimeId: "fixture",
 						api: "fixture",
 						requestedModel: "fixture",
@@ -452,8 +452,8 @@ it("a worker killed mid-call keeps the calls it settled and settles its open att
 					attempt: 0,
 					roundKind: "normal",
 					toolChoice: "auto",
-					target: {
-						targetId: "fixture",
+					connection: {
+						connectionId: "fixture",
 						runtimeId: "fixture",
 						api: "fixture",
 						requestedModel: "fixture",
