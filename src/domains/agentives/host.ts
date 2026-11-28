@@ -284,6 +284,19 @@ export async function closeCollective(
 	try {
 		const view = ledger.collective(collective);
 		if (view === undefined || view.close !== undefined || ledger.state !== "open") return;
+		// The call that would have admitted a member's graph.propose has ended, so main's silence is its refusal.
+		for (const proposal of view.board.proposals) {
+			if (proposal.status !== "pending") continue;
+			const lapsed = ledger.propose(
+				{ principal: "main" },
+				{
+					collective,
+					refs: [proposal.id],
+					body: { kind: "review", passed: false, evidence: "collective closed before main decided" },
+				},
+			);
+			if (!lapsed.ok) throw new Error(`proposal ${proposal.id} could not lapse: ${lapsed.reason}`);
+		}
 		// Nothing decides or runs a request once its collective closes, so the ledger may not leave one open. A broker
 		// that outlived its run already recorded the end; this covers a host that died first.
 		for (const grant of view.grants) {
