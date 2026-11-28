@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { closeAgentLedger, openAgentLedger } from "./agent-ledger-store.js";
 import type { DelegationPlan } from "./delegation-plan.js";
-import { type ExecutionHandoff, projectExecutionHandoffs } from "./execution-handoff.js";
+import type { ExecutionHandoff } from "./execution-handoff.js";
 import {
 	type ExecutionPlan,
 	type ExecutionPlanAgentStep,
@@ -11,6 +11,17 @@ import {
 	type ExecutionPlanStep,
 	executionPlanAncestors,
 } from "./execution-plan.js";
+import { closeBoundary, dependencyBlocks, handoffsFor, openBoundary } from "./scheduler/edges.js";
+import {
+	isPlanFailure,
+	isUnneeded,
+	loopOf,
+	loopOutcomes,
+	loopResolved,
+	replayPrefix,
+	settleCheck,
+} from "./scheduler/loops.js";
+import { isWorkspaceMutator, recordCompletion, type SchedulerRun } from "./scheduler/run.js";
 
 export interface ExecutionStepResult extends ExecutionHandoff {
 	/** Coordinator-owned immutable recovery reference captured before loop repair. */
@@ -179,17 +190,6 @@ export interface ExecutionPlanResult {
 	writeBoundaries: ReadonlyArray<ExecutionWriteBoundaryOutcome>;
 }
 
-/**
- * A step whose completion can change what a verification measured. A
- * verification does not invalidate itself, and a commit records the tree
- * without editing it; everything else that may write does invalidate.
- */
-function isWorkspaceMutator(step: ExecutionPlanStep): boolean {
-	if (step.scope !== "workspace") return false;
-	if (step.kind !== "code") return true;
-	return step.verification !== true && step.commitFrom === undefined;
-}
-
 /** A token writer either declares a non-empty agent boundary or may mutate workspace state. */
 function isExecutionPlanWriter(step: ExecutionPlanStep): boolean {
 	if (step.kind === "agent" && (step.writes?.length ?? 0) > 0) return true;
@@ -210,15 +210,15 @@ export function hasConcurrentAgentSteps(
 	);
 }
 
-export async function executePlan(
-	initialPlan: ExecutionPlan,
+/**
+ * The agent steps this run admits, after refusing a plan the adapter cannot carry out: code steps, agent-checked
+ * loops and write boundaries each need their adapter hook, and every agent step needs its approved authority.
+ */
+function schedulableAgentSteps(
+	plan: ExecutionPlan,
 	adapter: ExecutionSchedulerAdapter,
-	signal?: AbortSignal,
-): Promise<ExecutionPlanResult> {
-	let plan = initialPlan;
-	const replayed = adapter.replayed ?? new Map<string, ExecutionStepResult>();
-	const stepsById = new Map(plan.steps.map((step) => [step.id, step]));
-	const loopsById = new Map(plan.loops.map((loop) => [loop.id, loop]));
+	replayed: ReadonlyMap<string, ExecutionStepResult>,
+): ExecutionPlanAgentStep[] {
 	const agentSteps: ExecutionPlanAgentStep[] = [];
 	for (const step of plan.steps) {
 		if (step.kind === "code") {
@@ -243,42 +243,65 @@ export async function executePlan(
 	if (enforcesBoundaries && (adapter.beginWriteBoundary === undefined || adapter.verifyWriteBoundary === undefined)) {
 		throw new Error("execution plan: steps declare write boundaries and this scheduler cannot verify them");
 	}
+	return agentSteps;
+}
+
+/**
+ * Open the agent ledger a plan's steps coordinate on. A board serves agent steps that can run at the same time. A
+ * build and its loop repairs are ordered, so on build-test the board only made every worker spend a round posting a
+ * claim nobody would read; such a plan gets none.
+ */
+async function openPlanLedger(
+	plan: ExecutionPlan,
+	agentSteps: ReadonlyArray<ExecutionPlanAgentStep>,
+): Promise<{ id: string; sequence: number } | undefined> {
+	if (!hasConcurrentAgentSteps(plan, agentSteps)) return undefined;
+	const id = `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`;
+	await openAgentLedger(id);
+	return { id, sequence: 0 };
+}
+
+export async function executePlan(
+	initialPlan: ExecutionPlan,
+	adapter: ExecutionSchedulerAdapter,
+	signal?: AbortSignal,
+): Promise<ExecutionPlanResult> {
+	const run: SchedulerRun = {
+		plan: initialPlan,
+		adapter,
+		replayed: adapter.replayed ?? new Map<string, ExecutionStepResult>(),
+		stepsById: new Map(initialPlan.steps.map((step) => [step.id, step])),
+		loopsById: new Map(initialPlan.loops.map((loop) => [loop.id, loop])),
+		results: new Map(),
+		skipped: new Set(),
+		unneeded: new Set(),
+		needsDecision: [],
+		canceledSteps: new Set(),
+		checkPassed: new Map(),
+		loopFindings: new Map(),
+		attemptsRun: new Map(),
+		repairsRun: new Map(),
+		writeBoundaries: [],
+		sequence: 0,
+		completedAt: new Map(),
+		lastMutationSeq: 0,
+	};
+	const { replayed, stepsById, results, skipped, unneeded, needsDecision, canceledSteps } = run;
+	const { attemptsRun, repairsRun, writeBoundaries, completedAt, checkPassed } = run;
+	const agentSteps = schedulableAgentSteps(run.plan, adapter, replayed);
 	// Resolve every hard admission fact before reservation or spawn. Code steps
 	// are outside admission entirely: they reserve nothing and spawn no worker.
 	// Loop attempts are admitted up front too, because the bound is the ceiling
 	// an operator approved and a repair must never be admitted mid-run.
-	// A board serves agent steps that can run at the same time. A build and its
-	// loop repairs are ordered, so on build-test the board only made every
-	// worker spend a round posting a claim nobody would read.
-	const ledgerId = hasConcurrentAgentSteps(plan, agentSteps)
-		? `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`
-		: null;
-	const ledger = ledgerId === null ? undefined : { id: ledgerId, sequence: 0 };
 	const admissions = agentSteps.map((step) => adapter.preflight(step));
-	const reservation = adapter.reserve(plan, admissions);
+	const reservation = adapter.reserve(run.plan, admissions);
 	const reservationOwners = new Set([reservation.ownerId]);
 	const reservationByStep = new Map(agentSteps.map((step) => [step.id, reservation.ownerId]));
-	const results = new Map<string, ExecutionStepResult>();
-	const skipped = new Set<string>();
-	const unneeded = new Set<string>();
-	const needsDecision: string[] = [];
 	const running = new Map<string, { assignmentId: string | null; canceled: boolean }>();
 	const cleanupErrors: unknown[] = [];
 	const memberIds = new Set<string>();
-	const canceledSteps = new Set<string>();
-	/** Per-check verdict, so a loop's resolution is recomputed from live results. */
-	const checkPassed = new Map<string, boolean>();
-	/** Findings a failed agent verification threaded to its repair attempt. */
-	const loopFindings = new Map<string, string>();
-	const attemptsRun = new Map<string, number>();
-	const repairsRun = new Map<string, number>();
 	const revalidations = new Map<string, number>();
 	const revalidated: string[] = [];
-	const writeBoundaries: ExecutionWriteBoundaryOutcome[] = [];
-	/** Monotonic completion order, the only clock staleness needs. */
-	let sequence = 0;
-	const completedAt = new Map<string, number>();
-	let lastMutationSeq = 0;
 	let stopped = false;
 	// Code steps carry no assignment id, so `cancel` cannot reach them. They are
 	// aborted through this signal, which the runner turns into a process-group
@@ -299,173 +322,6 @@ export async function executePlan(
 		for (const owned of running.values()) cancelOne(owned);
 	};
 	signal?.addEventListener("abort", cancelOwned, { once: true });
-
-	const loopOf = (step: ExecutionPlanStep): ExecutionPlanLoop | null =>
-		step.loop === undefined ? null : (loopsById.get(step.loop.loopId) ?? null);
-	const loopResolved = (loop: ExecutionPlanLoop): boolean =>
-		loop.checkStepIds.some((id) => results.has(id) && checkPassed.get(id) === true);
-
-	const recordCompletion = (step: ExecutionPlanStep, result: ExecutionStepResult): void => {
-		sequence += 1;
-		completedAt.set(step.id, sequence);
-		results.set(step.id, result);
-		if (isWorkspaceMutator(step)) lastMutationSeq = sequence;
-	};
-	const replayPrefix = async (): Promise<void> => {
-		for (const step of plan.steps) {
-			const result = replayed.get(step.id);
-			if (result === undefined) continue;
-			if (!result.succeeded || !result.integrityValid) {
-				throw new Error(`execution plan: replayed step '${step.id}' is not a completed successful step`);
-			}
-			recordCompletion(step, result);
-			if (step.loop?.role === "check" && step.kind === "code") {
-				checkPassed.set(step.id, result.succeeded);
-				attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
-			}
-			if (step.loop?.role === "check" && step.kind === "agent") {
-				const loop = loopsById.get(step.loop.loopId);
-				const decide = adapter.decideLoop;
-				if (loop === undefined || decide === undefined) {
-					throw new Error(`execution plan: replayed loop check '${step.id}' has no decider`);
-				}
-				const decision = await decide({
-					loop,
-					step,
-					attempt: step.loop.attempt,
-					terminalAttempt: step.loop.attempt >= loop.maxAttempts,
-					result,
-					priorResults: results,
-				});
-				checkPassed.set(step.id, decision.resolved);
-				attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
-				if (decision.findings !== null) loopFindings.set(`${loop.id}:${step.loop.attempt}`, decision.findings);
-				if (decision.needsDecision !== undefined && decision.needsDecision !== null) {
-					needsDecision.push(decision.needsDecision);
-				}
-			}
-			if (step.loop?.role === "repair") {
-				repairsRun.set(step.loop.loopId, (repairsRun.get(step.loop.loopId) ?? 0) + 1);
-			}
-		}
-	};
-
-	/**
-	 * A failed predecessor normally disqualifies its dependents. Two deliberate
-	 * exceptions carry a failure across an edge instead of severing it:
-	 *
-	 *   - A failed code step under `onFailure: continue`. The red suite's
-	 *     verbatim output is the input to the step that repairs it.
-	 *   - A failed verification inside a bounded loop, for that loop's own
-	 *     repair attempt. That edge is the loop's designed failure path, so it
-	 *     carries the red result regardless of the plan's failure policy. Only
-	 *     an integrity-invalid result severs it, since a run that cannot be
-	 *     trusted is not evidence of anything, or an unrepairable one, since a
-	 *     repair cannot change its verdict.
-	 *
-	 * An edge out of a verification is answered by the loop, never by the
-	 * verification's own exit status. A gate agent that ran perfectly and
-	 * returned `fail` is a successful run and an unmet condition, so reading
-	 * `succeeded` here would let a rejected review flow downstream as approval.
-	 */
-	const dependencyBlocks = (dependency: string, dependent: ExecutionPlanStep): boolean => {
-		if (unneeded.has(dependency)) return false;
-		if (skipped.has(dependency)) return true;
-		const result = results.get(dependency);
-		// A boundary violation severs every edge, including a loop's own repair
-		// path. The tree was rolled back or left for an operator; either way the
-		// answer is not "try again", it is "this step is not allowed to do that".
-		if (result?.boundaryViolated === true) return true;
-		const source = stepsById.get(dependency);
-		const loop = source?.loop?.role === "check" ? loopOf(source) : null;
-		if (loop !== null) {
-			// Inside the loop, only an untrustworthy result severs the chain; the
-			// verdict itself is what the next attempt exists to answer.
-			if (dependent.loop?.loopId === loop.id)
-				return result !== undefined && (!result.integrityValid || result.unrepairable === true);
-			return !loopResolved(loop);
-		}
-		if (result === undefined) return true;
-		if (!result.integrityValid) return true;
-		if (result.succeeded) return false;
-		return !(source?.kind === "code" && plan.onFailure === "continue");
-	};
-
-	/**
-	 * Handoffs from predecessors that produced a result. Only loop members may
-	 * be absent: a resolved loop leaves its later attempts declared and unrun.
-	 * Any other missing predecessor stays in the list so projection still fails
-	 * loudly rather than quietly handing a step less context than it declared.
-	 */
-	const handoffsFor = (step: ExecutionPlanStep): ExecutionHandoff[] => {
-		const available = step.dependencies.filter((id) => results.has(id) || stepsById.get(id)?.loop === undefined);
-		if (step.loop?.role !== "repair") return projectExecutionHandoffs(available, results);
-		// A gate's continuation findings, not its raw transcript, are what the
-		// repair attempt is answering. They replace the transcript before
-		// projection so the handoff byte budget bounds them too.
-		const findings = loopFindings.get(`${step.loop.loopId}:${step.loop.attempt}`);
-		const checkId = loopsById.get(step.loop.loopId)?.checkStepIds[step.loop.attempt - 1];
-		const checked = checkId === undefined ? undefined : results.get(checkId);
-		if (findings === undefined || checkId === undefined || checked === undefined) {
-			return projectExecutionHandoffs(available, results);
-		}
-		return projectExecutionHandoffs(available, new Map(results).set(checkId, { ...checked, output: findings }));
-	};
-
-	const isUnneeded = (step: ExecutionPlanStep): boolean => {
-		const loop = loopOf(step);
-		if (loop === null) return false;
-		// Every later attempt of a resolved loop is declared but unnecessary. The
-		// first verification always runs: it is the question the loop exists to
-		// ask.
-		if (step.loop?.role === "check" && step.loop.attempt === 1) return false;
-		return loopResolved(loop);
-	};
-
-	/**
-	 * Open an enforcement window over the steps of one scheduling unit. The
-	 * snapshot is taken before anything spawns, so every change the window
-	 * produces is inside it.
-	 */
-	const openBoundary = (window: string, steps: ReadonlyArray<ExecutionPlanStep>): string[] | null => {
-		const enforced = steps.filter((step) => step.writes !== undefined).map((step) => step.id);
-		if (enforced.length === 0 || adapter.beginWriteBoundary === undefined) return null;
-		adapter.beginWriteBoundary(window, enforced);
-		return enforced;
-	};
-
-	/**
-	 * Close the window before any result crosses an edge. A blamed step fails
-	 * whatever its exit status said: writing outside the declared boundary is
-	 * not a thing a successful run gets to have done, and it is not something a
-	 * loop repair can be asked to fix, so the failure is carried on the result
-	 * rather than folded into the loop's verdict.
-	 */
-	const closeBoundary = async (
-		window: string,
-		enforced: ReadonlyArray<string> | null,
-		settled: ReadonlyArray<{ step: ExecutionPlanStep; result: ExecutionStepResult }>,
-	): Promise<Array<{ step: ExecutionPlanStep; result: ExecutionStepResult }>> => {
-		const verify = adapter.verifyWriteBoundary;
-		if (enforced === null || verify === undefined) return [...settled];
-		const outcome = await verify(window, enforced);
-		writeBoundaries.push(outcome);
-		if (!outcome.violated) return [...settled];
-		const blamed = new Set(outcome.failedStepIds);
-		return settled.map(({ step, result }) =>
-			blamed.has(step.id)
-				? {
-						step,
-						result: {
-							...result,
-							succeeded: false,
-							boundaryViolated: true,
-							...(outcome.detail !== null ? { failureReason: outcome.detail } : {}),
-						},
-					}
-				: { step, result },
-		);
-	};
 
 	const runCodeStepNode = async (
 		step: ExecutionPlanCodeStep,
@@ -490,12 +346,12 @@ export async function executePlan(
 		for (const id of wave) {
 			const step = stepsById.get(id);
 			if (step === undefined || unneeded.has(id) || skipped.has(id)) continue;
-			for (const ancestor of executionPlanAncestors(plan, id)) {
+			for (const ancestor of executionPlanAncestors(run.plan, id)) {
 				const source = stepsById.get(ancestor);
 				if (source?.kind !== "code" || source.verification !== true) continue;
 				const result = results.get(ancestor);
 				if (result === undefined || !result.succeeded || !result.integrityValid) continue;
-				if ((completedAt.get(ancestor) ?? 0) >= lastMutationSeq) continue;
+				if ((completedAt.get(ancestor) ?? 0) >= run.lastMutationSeq) continue;
 				candidates.add(ancestor);
 			}
 		}
@@ -512,15 +368,15 @@ export async function executePlan(
 			revalidations.set(id, spent + 1);
 			revalidated.push(id);
 			const window = `revalidate-${id}-${spent + 1}`;
-			const enforced = openBoundary(window, [step]);
-			const ran = await runCodeStepNode(step, handoffsFor(step));
-			const [checked] = await closeBoundary(window, enforced, [{ step, result: ran }]);
+			const enforced = openBoundary(run, window, [step]);
+			const ran = await runCodeStepNode(step, handoffsFor(run, step));
+			const [checked] = await closeBoundary(run, window, enforced, [{ step, result: ran }]);
 			const result = checked?.result ?? ran;
-			recordCompletion(step, result);
+			recordCompletion(run, step, result);
 			// A revalidation is a settle of its step like any other, so the record
 			// and every surface reading it hold the verdict the dependents will see.
 			await adapter.onStepSettled?.(step, result);
-			const loop = loopOf(step);
+			const loop = loopOf(run, step);
 			if (step.loop?.role === "check") {
 				checkPassed.set(step.id, result.succeeded && result.integrityValid);
 				if (loop !== null) attemptsRun.set(loop.id, (attemptsRun.get(loop.id) ?? 0) + 1);
@@ -528,7 +384,7 @@ export async function executePlan(
 			// A revalidation that comes back red is terminal: the loop that
 			// produced the original green has no attempts left to spend on it.
 			if (!result.succeeded || !result.integrityValid) {
-				if (plan.onFailure === "stop") {
+				if (run.plan.onFailure === "stop") {
 					stopped = true;
 					codeAbort.abort();
 
@@ -539,79 +395,16 @@ export async function executePlan(
 		return halt;
 	};
 
-	/** Stop-policy verdict for one settled step. */
-	const isPlanFailure = (step: ExecutionPlanStep, result: ExecutionStepResult): boolean => {
-		if (result.boundaryViolated === true) return true;
-		if (result.succeeded && result.integrityValid) return false;
-		if (step.loop?.role !== "check" || !result.integrityValid || result.unrepairable === true) return true;
-		const loop = loopOf(step);
-		// A red verification with attempts left is the loop working as declared.
-		return loop === null || step.loop.attempt >= loop.maxAttempts;
-	};
-
-	const settleCheck = async (step: ExecutionPlanStep, result: ExecutionStepResult): Promise<void> => {
-		const loop = loopOf(step);
-		if (loop === null || step.loop?.role !== "check") return;
-		const attempt = step.loop.attempt;
-		attemptsRun.set(loop.id, (attemptsRun.get(loop.id) ?? 0) + 1);
-		// A verification that wrote outside its boundary answered nothing: its
-		// verdict describes a tree that has since been rolled back under it.
-		if (result.boundaryViolated === true) {
-			checkPassed.set(step.id, false);
-			return;
-		}
-		if (loop.checkKind === "code") {
-			checkPassed.set(step.id, result.succeeded && result.integrityValid);
-			return;
-		}
-		const decide = adapter.decideLoop;
-		if (decide === undefined) throw new Error(`execution plan: loop '${loop.id}' has no decider`);
-		if (!result.integrityValid) {
-			checkPassed.set(step.id, false);
-			return;
-		}
-		const decision = await decide({
-			loop,
-			step,
-			attempt,
-			terminalAttempt: attempt >= loop.maxAttempts,
-			result,
-			priorResults: results,
-		});
-		checkPassed.set(step.id, decision.resolved);
-		if (decision.findings !== null) loopFindings.set(`${loop.id}:${attempt}`, decision.findings);
-		if (decision.needsDecision !== undefined && decision.needsDecision !== null) {
-			needsDecision.push(decision.needsDecision);
-		}
-	};
-
-	const loopOutcomes = (): ExecutionLoopOutcome[] =>
-		plan.loops.map((loop) => {
-			const attempts = attemptsRun.get(loop.id) ?? 0;
-			const repairs = repairsRun.get(loop.id) ?? 0;
-			if (loopResolved(loop)) return { loopId: loop.id, resolved: true, attempts, repairs, reason: "resolved" };
-			if ([...loop.checkStepIds, ...loop.repairStepIds].some((id) => canceledSteps.has(id)))
-				return { loopId: loop.id, resolved: false, attempts, repairs, reason: "loop_canceled" };
-			if (attempts === 0) return { loopId: loop.id, resolved: false, attempts, repairs, reason: "loop_not_reached" };
-			const ran = loop.checkStepIds.filter((id) => results.has(id)).length;
-			const brokenMember = [...loop.checkStepIds, ...loop.repairStepIds].some((id) => {
-				const result = results.get(id);
-				return result !== undefined && !result.integrityValid;
-			});
-			const reason: ExecutionLoopReason =
-				!brokenMember && ran >= loop.maxAttempts ? "loop_bound_exhausted" : "loop_step_failed";
-			return { loopId: loop.id, resolved: false, attempts, repairs, reason };
-		});
-
+	let ledger: { id: string; sequence: number } | undefined;
 	let outcome: ExecutionPlanResult | undefined;
 	let primaryError: unknown;
 	let failed = false;
 	try {
-		if (ledgerId !== null) await openAgentLedger(ledgerId);
-		await replayPrefix();
+		ledger = await openPlanLedger(run.plan, agentSteps);
+		await replayPrefix(run);
 		let waveIndex = 0;
-		while (waveIndex < plan.waves.length) {
-			const wave = plan.waves[waveIndex];
+		while (waveIndex < run.plan.waves.length) {
+			const wave = run.plan.waves[waveIndex];
 			if (wave === undefined) break;
 			if (stopped || signal?.aborted) break;
 			if (await revalidateFor(wave)) break;
@@ -619,18 +412,18 @@ export async function executePlan(
 				const step = stepsById.get(id);
 				if (!step) throw new Error(`execution plan: unknown scheduled step '${id}'`);
 				if (results.has(id)) return [];
-				if (isUnneeded(step)) {
+				if (isUnneeded(run, step)) {
 					unneeded.add(step.id);
 					return [];
 				}
-				if (step.dependencies.some((dependency) => dependencyBlocks(dependency, step))) {
+				if (step.dependencies.some((dependency) => dependencyBlocks(run, dependency, step))) {
 					skipped.add(step.id);
 					return [];
 				}
-				return [{ step, handoffs: handoffsFor(step) }];
+				return [{ step, handoffs: handoffsFor(run, step) }];
 			});
 			const admissionGroups: Array<typeof admitted> = [];
-			if (plan.writers === 1) {
+			if (run.plan.writers === 1) {
 				const readers = admitted.filter(({ step }) => !isExecutionPlanWriter(step));
 				const writers = admitted.filter(({ step }) => isExecutionPlanWriter(step));
 				if (writers.length === 0) admissionGroups.push(readers);
@@ -649,6 +442,7 @@ export async function executePlan(
 				);
 				const boundaryWindow = groupIndex === 0 ? `wave-${waveIndex}` : `wave-${waveIndex}-writer-${groupIndex + 1}`;
 				const enforced = openBoundary(
+					run,
 					boundaryWindow,
 					group.map((entry) => entry.step),
 				);
@@ -658,7 +452,7 @@ export async function executePlan(
 					cancelOwned();
 				};
 				const onSettled = (step: ExecutionPlanStep, result: ExecutionStepResult): void => {
-					if (isPlanFailure(step, result) && plan.onFailure === "stop") cancelOwned();
+					if (isPlanFailure(run, step, result) && run.plan.onFailure === "stop") cancelOwned();
 				};
 				const terminals: Array<Promise<PromiseSettledResult<{ step: ExecutionPlanStep; result: ExecutionStepResult }>[]>> =
 					[];
@@ -738,7 +532,7 @@ export async function executePlan(
 				// contaminated.
 				let settled: typeof ran;
 				try {
-					settled = await closeBoundary(boundaryWindow, enforced, ran);
+					settled = await closeBoundary(run, boundaryWindow, enforced, ran);
 				} catch (error) {
 					if (failures.length === 0) throw error;
 					throw new AggregateError([...failures, error], "execution plan failure and boundary verification failed", {
@@ -746,7 +540,7 @@ export async function executePlan(
 					});
 				}
 				for (const { step, result } of settled) {
-					recordCompletion(step, result);
+					recordCompletion(run, step, result);
 					try {
 						await adapter.onStepSettled?.(step, result);
 					} catch (error) {
@@ -764,7 +558,7 @@ export async function executePlan(
 				// Loop continuation is decided after the wave settles, so a gate's
 				// verdict is read from a sealed result rather than from a live stream.
 				for (const { step, result } of settled) {
-					if (!canceledSteps.has(step.id)) await settleCheck(step, result);
+					if (!canceledSteps.has(step.id)) await settleCheck(run, step, result);
 					else if (step.loop?.role === "check")
 						attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
 				}
@@ -772,10 +566,15 @@ export async function executePlan(
 				// under a stop policy, whether the verdict came from an exit code or
 				// from a gate that answered "no" perfectly well.
 				const exhausted = settled.some(({ step }) => {
-					const loop = step.loop?.role === "check" ? loopOf(step) : null;
-					return loop !== null && step.loop !== undefined && step.loop.attempt >= loop.maxAttempts && !loopResolved(loop);
+					const loop = step.loop?.role === "check" ? loopOf(run, step) : null;
+					return (
+						loop !== null && step.loop !== undefined && step.loop.attempt >= loop.maxAttempts && !loopResolved(run, loop)
+					);
 				});
-				if ((exhausted || settled.some(({ step, result }) => isPlanFailure(step, result))) && plan.onFailure === "stop") {
+				if (
+					(exhausted || settled.some(({ step, result }) => isPlanFailure(run, step, result))) &&
+					run.plan.onFailure === "stop"
+				) {
 					stopped = true;
 				}
 			}
@@ -792,9 +591,9 @@ export async function executePlan(
 					) {
 						continue;
 					}
-					const spliced = await adapter.spliceAfter(plan, step, settled);
+					const spliced = await adapter.spliceAfter(run.plan, step, settled);
 					if (spliced === null) continue;
-					const previousIds = new Set(plan.steps.map((entry) => entry.id));
+					const previousIds = new Set(run.plan.steps.map((entry) => entry.id));
 					const additions = spliced.steps.filter((entry) => !previousIds.has(entry.id));
 					// A splice also rewires the plan step's dependents onto the new
 					// tasks, so every step is refreshed, not only the additions.
@@ -808,17 +607,17 @@ export async function executePlan(
 						reservationOwners.add(additionalReservation.ownerId);
 						for (const addition of newAgentSteps) reservationByStep.set(addition.id, additionalReservation.ownerId);
 					}
-					plan = spliced;
+					run.plan = spliced;
 				}
 			}
 			waveIndex += 1;
 		}
 		outcome = {
-			planHash: plan.hash,
+			planHash: run.plan.hash,
 			results,
 			skipped: [...skipped],
 			unneeded: [...unneeded],
-			loops: loopOutcomes(),
+			loops: loopOutcomes(run),
 			revalidated: [...revalidated],
 			needsDecision: [...needsDecision],
 			writeBoundaries: [...writeBoundaries],
@@ -853,9 +652,9 @@ export async function executePlan(
 				cleanupErrors.push(error);
 			}
 		}
-		if (ledgerId !== null) {
+		if (ledger !== undefined) {
 			try {
-				await closeAgentLedger(ledgerId);
+				await closeAgentLedger(ledger.id);
 			} catch (error) {
 				cleanupErrors.push(error);
 			}
