@@ -390,3 +390,81 @@ it("Enter sends a typed /thinking level as typed, never the sibling its letters 
 	editor.handleInput("\r");
 	assert.deepEqual(submitted, ["/thinking high", "/thinking high"]);
 });
+
+it("Enter on a Tab path menu or slash-argument menu completes without submitting, while runsBare commands still run", async () => {
+	const previous = getKeybindings();
+	createKeybindingManager(DEFAULT_SETTINGS, {});
+	cleanups.push(() => setKeybindings(previous));
+	const terminal = new Proxy({ columns: 80, rows: 24 }, { get: (target, key) => Reflect.get(target, key) ?? noop });
+	const editor = new PancodeEditor(new TuiMainScreen(terminal as unknown as Terminal), {});
+	const submitted: string[] = [];
+	editor.onSubmit = (text) => {
+		submitted.push(text);
+		editor.setText("");
+	};
+	const suggest = async (lines: string[], _line: number, col: number) => {
+		const before = (lines[0] ?? "").slice(0, col);
+		if (before.endsWith("/tmp/fi")) {
+			return {
+				prefix: "/tmp/fi",
+				items: [
+					{ value: "/tmp/file-a.txt", label: "file-a.txt" },
+					{ value: "/tmp/file-b.txt", label: "file-b.txt" },
+				],
+			};
+		}
+		if (before === "/comp") {
+			return {
+				prefix: "/comp",
+				items: [{ value: "compact", label: "/compact", path: "compact", kind: "command", runsBare: true }],
+			};
+		}
+		if (before === "/mod") {
+			return {
+				prefix: "/mod",
+				items: [{ value: "model", label: "/model", path: "model", kind: "command", runsBare: false }],
+			};
+		}
+		return null;
+	};
+	editor.setAutocompleteProvider({
+		getSuggestions: suggest,
+		getForceFileSuggestions: suggest,
+		applyCompletion: (lines: string[], _line: number, col: number, item: { value: string; kind?: string }, prefix: string) => {
+			const line = lines[0] ?? "";
+			const replacement = item.kind === "command" ? `/${item.value} ` : item.value;
+			const next = `${line.slice(0, col - prefix.length)}${replacement}${line.slice(col)}`;
+			return { lines: [next], cursorLine: 0, cursorCol: col - prefix.length + replacement.length };
+		},
+	} as unknown as Parameters<PancodeEditor["setAutocompleteProvider"]>[0]);
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+	const openTab = async (text: string) => {
+		editor.setText(text);
+		editor.handleInput("\t");
+		await settle();
+		assert.equal(editor.isShowingAutocomplete(), true, text);
+	};
+
+	// Absolute path Tab menu (pi #12309/#12312): completes without submitting.
+	await openTab("look at /tmp/fi");
+	editor.handleInput("\r");
+	assert.equal(editor.getText(), "look at /tmp/file-a.txt");
+	assert.deepEqual(submitted, []);
+
+	// Slash-argument path menu: completes without submitting.
+	await openTab("/export /tmp/fi");
+	editor.handleInput("\r");
+	assert.equal(editor.getText(), "/export /tmp/file-a.txt");
+	assert.deepEqual(submitted, []);
+
+	// Non-runsBare command row: completes and stays in the editor.
+	await openTab("/mod");
+	editor.handleInput("\r");
+	assert.equal(editor.getText(), "/model ");
+	assert.deepEqual(submitted, []);
+
+	// runsBare command row: completes and submits.
+	await openTab("/comp");
+	editor.handleInput("\r");
+	assert.deepEqual(submitted, ["/compact"]);
+});
