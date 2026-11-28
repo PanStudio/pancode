@@ -52,13 +52,13 @@ ensurePiAiRegistered();
 registerPancodeApiProviders();
 
 function openAICompatModel(url: string): EngineModel {
-	const target: ConnectionDescriptor = { id: "compat", runtime: "openai-compat", url, defaultModel: MODEL };
-	return openAICompatRuntime.synthesizeModel(target, MODEL, null) as EngineModel;
+	const connection: ConnectionDescriptor = { id: "compat", runtime: "openai-compat", url, defaultModel: MODEL };
+	return openAICompatRuntime.synthesizeModel(connection, MODEL, null) as EngineModel;
 }
 
 function ollamaModel(url: string): EngineModel {
-	const target: ConnectionDescriptor = { id: "ollama", runtime: "ollama", url, defaultModel: MODEL };
-	return ollamaRuntime.synthesizeModel(target, MODEL, null) as EngineModel;
+	const connection: ConnectionDescriptor = { id: "ollama", runtime: "ollama", url, defaultModel: MODEL };
+	return ollamaRuntime.synthesizeModel(connection, MODEL, null) as EngineModel;
 }
 
 async function compatFixture(rawArguments?: string): Promise<string> {
@@ -311,8 +311,8 @@ describe("targets --probe --tools", () => {
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		cleanups.push(() => closeServer(server));
 		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-		const target = { id: "local-ollama", runtime: "ollama", url, defaultModel: OLLAMA_MODEL };
-		return { url, target, resident, releases };
+		const connection = { id: "local-ollama", runtime: "ollama", url, defaultModel: OLLAMA_MODEL };
+		return { url, connection, resident, releases };
 	}
 
 	type ToolProbeJson = { connections: Array<{ toolProbe?: ToolCallVerification }> };
@@ -321,7 +321,7 @@ describe("targets --probe --tools", () => {
 		const ollama = await ollamaServer();
 
 		const out = JSON.parse(
-			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.target),
+			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.connection),
 		) as ToolProbeJson;
 
 		strictEqual(out.connections[0]?.toolProbe?.status, "verified");
@@ -333,7 +333,7 @@ describe("targets --probe --tools", () => {
 		const ollama = await ollamaServer({ resident: true });
 
 		const out = JSON.parse(
-			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.target),
+			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.connection),
 		) as ToolProbeJson;
 
 		strictEqual(out.connections[0]?.toolProbe?.status, "verified");
@@ -347,8 +347,8 @@ describe("targets --probe --tools", () => {
 		const bounded = await ollamaServer({ chatDelayMs: 5_500 });
 
 		const [passed, timedOut] = await Promise.all([
-			runTargets(slow.url, ["--probe", "--tools", "--json"], slow.target),
-			runTargets(bounded.url, ["--probe", "--tools", "--tools-timeout", "1", "--json"], bounded.target),
+			runTargets(slow.url, ["--probe", "--tools", "--json"], slow.connection),
+			runTargets(bounded.url, ["--probe", "--tools", "--tools-timeout", "1", "--json"], bounded.connection),
 		]).then((outputs) => outputs.map((output) => (JSON.parse(output) as ToolProbeJson).connections[0]?.toolProbe));
 
 		strictEqual(passed?.error, undefined);
@@ -384,11 +384,11 @@ describe("runtime resolution with a tool probe result", () => {
 		const resolved = resolveRuntimeConnection(providers, { connectionId: "local", wireModelId: MODEL });
 
 		ok(resolved.ok);
-		strictEqual(resolved.target.toolsVerification?.status, "failed");
-		strictEqual(resolved.target.toolsVerification?.source, "probe");
+		strictEqual(resolved.connection.toolsVerification?.status, "failed");
+		strictEqual(resolved.connection.toolsVerification?.source, "probe");
 		const warning = resolved.diagnostics.find((entry) => entry.code === "tools-probe-failed");
 		match(warning?.message ?? "", /not streamed/);
-		strictEqual(runtimeConnectionSnapshot(resolved.target).toolsVerification?.status, "failed");
+		strictEqual(runtimeConnectionSnapshot(resolved.connection).toolsVerification?.status, "failed");
 	});
 
 	it("ignores a probe of another model", () => {
@@ -397,6 +397,6 @@ describe("runtime resolution with a tool probe result", () => {
 		const resolved = resolveRuntimeConnection(providers, { connectionId: "local", wireModelId: MODEL });
 
 		ok(resolved.ok);
-		strictEqual(resolved.target.toolsVerification, undefined);
+		strictEqual(resolved.connection.toolsVerification, undefined);
 	});
 });

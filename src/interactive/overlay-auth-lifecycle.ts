@@ -105,7 +105,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 		if (fromState !== "closed" && fromState !== "settings") return;
 		const returnTo = fromState === "settings" ? { state: fromState, handle: deps.getOverlayHandle() } : null;
 		const resolved = resolveConnectionReference(reference);
-		if (!resolved?.target) {
+		if (!resolved?.connection) {
 			deps.notify(
 				"warning",
 				`connect: unknown connection ${reference}. Add it with pancode configure.`,
@@ -113,10 +113,10 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 			);
 			return;
 		}
-		const target = resolved.target;
+		const connection = resolved.connection;
 		const runtime = resolved.runtime;
 		const authConnection = resolved.authConnection;
-		const connectionId = target.id;
+		const connectionId = connection.id;
 		const runtimeId = runtime.id;
 		await new Promise<void>((resolveAuthFlow) => {
 			const dialog = openAuthDialogFactory(deps.tui, `Connect ${connectionId}`, () => finish(true));
@@ -230,14 +230,14 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				}
 			};
 
-			const requiresManagedAuth = connectionRequiresAuth(target, runtime);
-			const authStatus = deps.providers.auth.statusForConnection(target, runtime);
+			const requiresManagedAuth = connectionRequiresAuth(connection, runtime);
+			const authStatus = deps.providers.auth.statusForConnection(connection, runtime);
 			// Only a key PanCode stored can be replaced from here; an environment or per-target key lives elsewhere.
 			const storedKey = requiresManagedAuth && runtime.auth === "api-key" && authStatus.source === "stored-api-key";
 			const refusedKeyIntro = (reason: string | null): string =>
 				`The stored API key was refused${reason ? ` (${reason})` : ""}. Enter a replacement key; Esc keeps the stored one.`;
 			if (storedKey) {
-				const lastHealth = deps.providers.list?.().find((entry) => entry.target.id === connectionId)?.health;
+				const lastHealth = deps.providers.list?.().find((entry) => entry.connection.id === connectionId)?.health;
 				if (options?.replaceKey || lastHealth?.credentialRefused === true) {
 					runKeyFlow(() =>
 						enterApiKey(

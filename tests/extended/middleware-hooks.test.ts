@@ -507,10 +507,10 @@ describe("middleware hook boundary", () => {
 			const settings = structuredClone(DEFAULT_SETTINGS);
 			settings.chat.prewarm = false;
 			const stubContext = dispatchStubContext({ settings });
-			const target = settings.connections[0];
-			ok(target);
-			settings.chat.connection = target.id;
-			settings.chat.model = target.defaultModel ?? "gpt-4o";
+			const connection = settings.connections[0];
+			ok(connection);
+			settings.chat.connection = connection.id;
+			settings.chat.model = connection.defaultModel ?? "gpt-4o";
 			const entries: SessionEntry[] = [];
 			let leaf: string | null = null;
 			const journals = createSessionJournals(pancodeStateDir(), () => {
@@ -525,7 +525,7 @@ describe("middleware hook boundary", () => {
 			const loop: ReturnType<typeof createChatLoop> = createChatLoop({
 				getSettings: () => settings,
 				providers: stubContext.getContract("providers") as ProvidersContract,
-				knownTargets: () => new Set([target.id]),
+				knownTargets: () => new Set([connection.id]),
 				session: {
 					current: () => ({ id: loopSession, cwd: scratchEnv.dir, cwdHash: "md12-repo" }),
 					tree: () => ({ leafId: leaf }),

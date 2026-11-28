@@ -776,7 +776,7 @@ function systemOneRows(
 	live: () => Readonly<PancodeSettings>,
 ): SettingsCenterItem[] {
 	const engineNames = Object.keys(live().systemOne.engines);
-	const targetNames = settings.connections.map((target) => target.id);
+	const targetNames = settings.connections.map((connection) => connection.id);
 	const useChoices = [...new Set(["jev", "memory", "main", ...engineNames, ...targetNames])];
 	const { use } = settings.systemOne;
 	return [

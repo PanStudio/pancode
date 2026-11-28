@@ -34,16 +34,17 @@ async function warmWorkerConnection(
 	status: ConnectionStatus,
 	modelId: string,
 ): Promise<void> {
-	const { target, runtime } = status;
-	if (!runtime || target.cache?.warm?.startup !== true || target.cache.retention === "none") return;
-	if (target.pricing && target.pricing !== "free" && Object.values(target.pricing).some((rate) => rate > 0)) return;
-	const identity = JSON.stringify(target);
+	const { connection, runtime } = status;
+	if (!runtime || connection.cache?.warm?.startup !== true || connection.cache.retention === "none") return;
+	if (connection.pricing && connection.pricing !== "free" && Object.values(connection.pricing).some((rate) => rate > 0))
+		return;
+	const identity = JSON.stringify(connection);
 	const signal = AbortSignal.any([
 		input.signal,
-		AbortSignal.timeout(Math.min(2000, target.cache.warm.maxDurationMs ?? 2000)),
+		AbortSignal.timeout(Math.min(2000, connection.cache.warm.maxDurationMs ?? 2000)),
 	]);
-	const auth = await input.providers.auth.resolveForConnection(target, runtime, { signal });
-	const deployment = await (input.observe ?? observeCacheDeployment)(target, modelId, {
+	const auth = await input.providers.auth.resolveForConnection(connection, runtime, { signal });
+	const deployment = await (input.observe ?? observeCacheDeployment)(connection, modelId, {
 		signal,
 		...(auth.apiKey ? { routerApiKey: auth.apiKey } : {}),
 	});
@@ -53,25 +54,26 @@ async function warmWorkerConnection(
 	) {
 		telemetryHub().emit("prewarm.decided", {
 			round: "worker",
-			connectionId: target.id,
+			connectionId: connection.id,
 			model: modelId,
 			ran: false,
 			reason: deployment.reason,
 		});
 		return;
 	}
-	if (signal.aborted || input.isBusy() || JSON.stringify(input.providers.getConnection(target.id)) !== identity) return;
+	if (signal.aborted || input.isBusy() || JSON.stringify(input.providers.getConnection(connection.id)) !== identity)
+		return;
 	if ((endpointCapacityUsage()[deployment.endpoint] ?? 0) > 0) return;
 	const model = runtime.synthesizeModel(
-		target,
+		connection,
 		modelId,
 		input.providers.knowledgeBase?.lookup(modelId, runtime.id) ?? null,
 	);
 	const release = registerForegroundStream(deployment.endpoint);
 	const telemetry = input.callJournal?.(
-		target.id,
+		connection.id,
 		runtime.id,
-		resolveEffectivePricing(target, runtime, modelId).pricedBy,
+		resolveEffectivePricing(connection, runtime, modelId).pricedBy,
 	);
 	let result: PrewarmRoundResult;
 	try {
@@ -81,16 +83,16 @@ async function warmWorkerConnection(
 			state: { systemPrompt: "", messages: [], tools: [], thinkingLevel: "off" },
 			...(auth.apiKey === undefined ? {} : { apiKey: auth.apiKey }),
 			signal,
-			maxInputTokens: Math.min(256, target.cache.warm.maxInputTokens ?? 256),
+			maxInputTokens: Math.min(256, connection.cache.warm.maxInputTokens ?? 256),
 			canSend: () =>
-				!signal.aborted && !input.isBusy() && JSON.stringify(input.providers.getConnection(target.id)) === identity,
+				!signal.aborted && !input.isBusy() && JSON.stringify(input.providers.getConnection(connection.id)) === identity,
 		});
 	} finally {
 		release();
 	}
 	telemetryHub().emit("prewarm.settled", {
 		round: "worker",
-		connectionId: target.id,
+		connectionId: connection.id,
 		model: modelId,
 		ttftMs: result.timing.ttftMs,
 		apiMs: result.timing.apiMs,
@@ -119,19 +121,19 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 	for (const route of routes) {
 		if (signal.aborted || isBusy()) return;
 		if (!route.connection || route.connection === settings.chat.connection || ("node" in route && route.node)) continue;
-		const status = providers.list().find((entry) => entry.target.id === route.connection);
+		const status = providers.list().find((entry) => entry.connection.id === route.connection);
 		if (!status?.available || !status.runtime || status.runtime.kind !== "http") continue;
 		if (
 			status.runtime.tier !== "local-native" &&
 			!(
 				status.runtime.id === "litellm" &&
-				status.target.cache?.deployment?.backend === "lmstudio" &&
-				status.target.cache.warm?.startup === true
+				status.connection.cache?.deployment?.backend === "lmstudio" &&
+				status.connection.cache.warm?.startup === true
 			)
 		)
 			continue;
 		const endpoint =
-			canonicalEndpointUrl(status.target.cache?.deployment?.controlUrl) ?? canonicalEndpointKey(status.target);
+			canonicalEndpointUrl(status.connection.cache?.deployment?.controlUrl) ?? canonicalEndpointKey(status.connection);
 		if (!endpoint || mainEndpoints.has(endpoint) || endpoints.has(endpoint)) continue;
 		endpoints.add(endpoint);
 		if (remaining-- <= 0) break;
@@ -144,7 +146,7 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 				});
 			}
 			if (signal.aborted || isBusy()) return;
-			const model = route.model ?? status.target.defaultModel;
+			const model = route.model ?? status.connection.defaultModel;
 			if (model) await warmWorkerConnection(input, status, model);
 		} catch {
 			// Foreground admission retries normally. An optional warm is never a notice.

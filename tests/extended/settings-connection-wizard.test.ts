@@ -114,7 +114,7 @@ class ScriptedWizard extends ConnectionWizardSurface {
 			value = this.inspect && !this.inspected ? "details" : this.save ? "save" : "cancel";
 			this.inspected = true;
 			ok(
-				!readSettings().connections.some((target) => target.id === "wizard-one") || this.runtime === "wizard-two",
+				!readSettings().connections.some((connection) => connection.id === "wizard-one") || this.runtime === "wizard-two",
 				"Add remains a draft until Save",
 			);
 		} else value = options.choices[0]?.value;
@@ -156,36 +156,40 @@ test("the dock hosts shared target add and URL/runtime/model editing through Sav
 			0,
 			add.render(200).map(stripTerminalSequences).join("\n"),
 		);
-		const target = readSettings().connections.find((entry) => entry.id === "wizard-one");
+		const connection = readSettings().connections.find((entry) => entry.id === "wizard-one");
 		ok(
-			target,
+			connection,
 			JSON.stringify({
-				targets: readSettings().connections,
+				connections: readSettings().connections,
 				seen: add.seen,
 				rows: add.render(200).map(stripTerminalSequences),
 			}),
 		);
-		strictEqual(target.runtime, "wizard-one");
-		strictEqual(target.url, "http://localhost:9911");
-		strictEqual(target.defaultModel, "model-a");
+		strictEqual(connection.runtime, "wizard-one");
+		strictEqual(connection.url, "http://localhost:9911");
+		strictEqual(connection.defaultModel, "model-a");
 		// Add opens on the current first question, and the category list is one row of it, not the first screen (CLI-11).
 		match(add.seen[0] ?? "", /What do you have\?/u);
 		match(add.seen[1] ?? "", /Where does your model come from\?/u);
 		match(add.seen.join("\n"), /Machine observations.*usable CPUs.*available memory.*automatic local workers/u);
 		match(add.seen.join("\n"), /Connection address.*No generation request was sent/u);
 		updateSettings((settings) => {
-			settings.chat.connection = target.id;
+			settings.chat.connection = connection.id;
 			settings.chat.model = "model-a";
 		});
 		const edit = new ScriptedWizard("wizard-two", "localhost:9922", "model-b");
-		strictEqual(await edit.start({ mode: "edit", target }), 0, edit.render(200).map(stripTerminalSequences).join("\n"));
+		strictEqual(
+			await edit.start({ mode: "edit", connection }),
+			0,
+			edit.render(200).map(stripTerminalSequences).join("\n"),
+		);
 		const settings = readSettings();
-		const updated = settings.connections.find((entry) => entry.id === target.id);
+		const updated = settings.connections.find((entry) => entry.id === connection.id);
 		ok(updated);
 		strictEqual(updated.runtime, "wizard-two");
 		strictEqual(updated.url, "http://localhost:9922");
 		strictEqual(updated.defaultModel, "model-b");
-		strictEqual(settings.chat.connection, target.id);
+		strictEqual(settings.chat.connection, connection.id);
 		strictEqual(settings.chat.model, "model-a", "editing the target does not rewrite chat's explicit model");
 		match(edit.seen.join("\n"), /Which provider/);
 	} finally {
@@ -311,7 +315,7 @@ test("Add in the dock sends one test request and saves on its answer, without th
 		strictEqual(server.requests.length, 1, add.reports.join("\n"));
 		match(add.reports.join("\n"), /Testing wizard-one \/ model-a \.\.\. answered in/u);
 		ok(!add.seen.some((heading) => heading.includes("Review what PanCode could verify")));
-		ok(readSettings().connections.some((target) => target.id === "wizard-one"));
+		ok(readSettings().connections.some((connection) => connection.id === "wizard-one"));
 	} finally {
 		await closeServer(server.server);
 		env.restore();
@@ -346,7 +350,7 @@ test("closing setup during a probe cannot save a late target (#385)", async () =
 			wizard.cancel();
 			release();
 			strictEqual(await pending, 130);
-			ok(!readSettings().connections.some((target) => target.id === "wizard-one"));
+			ok(!readSettings().connections.some((connection) => connection.id === "wizard-one"));
 		} finally {
 			if (original) runtime.probe = original;
 			else delete runtime.probe;
@@ -375,12 +379,12 @@ test("Connect by URL saves a connection from a URL and a model inside the hosted
 		const wizard = new ScriptedWizard("", url, "model-b");
 		strictEqual(await wizard.start({ mode: "url" }), 0, wizard.render(200).map(stripTerminalSequences).join("\n"));
 		const settings = readSettings();
-		const target = settings.connections.find((entry) => entry.url === url);
-		ok(target, JSON.stringify({ targets: settings.connections, seen: wizard.seen }));
-		strictEqual(settings.chat.connection, target.id);
+		const connection = settings.connections.find((entry) => entry.url === url);
+		ok(connection, JSON.stringify({ connections: settings.connections, seen: wizard.seen }));
+		strictEqual(settings.chat.connection, connection.id);
 		strictEqual(settings.chat.model, "model-b");
 		const screen = wizard.render(200).map(stripTerminalSequences).join("\n");
-		match(screen, new RegExp(`Connected: ${target.id} / model-b`));
+		match(screen, new RegExp(`Connected: ${connection.id} / model-b`));
 		ok(!screen.includes("Start PanCode"), screen);
 	} finally {
 		server.close();
@@ -436,7 +440,7 @@ test("Remove target saved globally drops the key the target owned and keeps the 
 		parent.hide();
 	}
 	deepStrictEqual(
-		settings.connections.map((target) => target.id),
+		settings.connections.map((connection) => connection.id),
 		[],
 	);
 	deepStrictEqual([...stored], ["openai"]);

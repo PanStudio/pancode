@@ -106,13 +106,13 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 		// Check the same credential authority as the runtime, without resolving or
 		// echoing a secret. Desktop services do not inherit a terminal's API keys.
 		const connectionId = routingSnapshot(options).target;
-		const target = connectionId ? options.providers?.getConnection(connectionId) : undefined;
-		const runtime = target ? options.providers?.getRuntime(target.runtime) : undefined;
+		const connection = connectionId ? options.providers?.getConnection(connectionId) : undefined;
+		const runtime = connection ? options.providers?.getRuntime(connection.runtime) : undefined;
 		if (
-			target &&
+			connection &&
 			runtime &&
 			options.providers &&
-			!options.providers.auth.statusForConnection(target, runtime).available
+			!options.providers.auth.statusForConnection(connection, runtime).available
 		) {
 			throw new AcpRequestError(-32000, "credentials for the selected connection are unavailable", {
 				code: "prompt_not_admitted",

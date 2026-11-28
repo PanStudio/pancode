@@ -80,7 +80,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	function configuredEndpointCapacities(): Readonly<Record<string, EndpointCapacity>> {
 		return resolveEndpointCapacities({
 			statuses: providers.list(),
-			targets: getEffectiveSettings()?.connections ?? [],
+			connections: getEffectiveSettings()?.connections ?? [],
 			runtimeFor: (runtimeId) => providers.getRuntime(runtimeId),
 		});
 	}
@@ -103,22 +103,22 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	const probedDefaultBoundEndpoints = new Set<string>();
 	function probeEndpointsAtDefaultBound(): void {
 		const capacities = configuredEndpointCapacities();
-		for (const target of getEffectiveSettings()?.connections ?? []) {
-			const key = canonicalEndpointKey(target);
+		for (const connection of getEffectiveSettings()?.connections ?? []) {
+			const key = canonicalEndpointKey(connection);
 			if (key === null || capacities[key]?.source !== "local-native-default") continue;
 			if (probedDefaultBoundEndpoints.has(key)) continue;
 			probedDefaultBoundEndpoints.add(key);
-			void providers.probeConnection(target.id, { reasoning: false }).catch(() => undefined);
+			void providers.probeConnection(connection.id, { reasoning: false }).catch(() => undefined);
 		}
 	}
 
 	function endpointCapacityForConnection(connectionId: string): EndpointCapacity | null {
-		const status = providers.list().find((entry) => entry.target.id === connectionId);
-		const target = status?.target ?? providers.getConnection(connectionId);
-		if (target === null || target === undefined) return null;
+		const status = providers.list().find((entry) => entry.connection.id === connectionId);
+		const connection = status?.connection ?? providers.getConnection(connectionId);
+		if (connection === null || connection === undefined) return null;
 		const endpoint =
 			status === undefined
-				? endpointCapacityFor({ target, runtime: providers.getRuntime(target.runtime) })
+				? endpointCapacityFor({ connection, runtime: providers.getRuntime(connection.runtime) })
 				: endpointCapacityForStatus(status);
 		if (endpoint === null) return null;
 		return configuredEndpointCapacities()[endpoint.key] ?? endpoint;

@@ -13,21 +13,21 @@ export const FUNDING_SIGNAL_LABELS: Record<FundingSignal, string> = {
 
 /** Read only the selected target's local route and credential state. Never refresh a login or query a provider. */
 export function connectionFundingEvidence(
-	target: ConnectionDescriptor,
-	runtime = getRuntimeRegistry().get(target.runtime),
+	connection: ConnectionDescriptor,
+	runtime = getRuntimeRegistry().get(connection.runtime),
 ): { hint: string; observation?: FundingObservation } {
 	if (!runtime) return { hint: "unknown runtime" };
 	if (runtime.tier === "local-native") {
 		return {
 			hint: FUNDING_SIGNAL_LABELS["local-native"],
-			observation: makeFundingObservation("local-native", runtime.id, target.url),
+			observation: makeFundingObservation("local-native", runtime.id, connection.url),
 		};
 	}
 	if (runtime.auth === "none" || runtime.auth === "claude-cli") {
 		return { hint: runtime.tier === "subscription" ? "external subscription login; identity unverified" : "unknown" };
 	}
 	const auth = openAuthStorage();
-	const authConnection = resolveAuthConnection(target, runtime);
+	const authConnection = resolveAuthConnection(connection, runtime);
 	const status = auth.statusForConnection(authConnection, { includeFallback: false });
 	if (status.available && status.source === "stored-oauth") {
 		const ref = status.storedRef ?? authConnection.providerId;
@@ -36,7 +36,7 @@ export function connectionFundingEvidence(
 		if (auth.damageReason() === null && stored?.type === "oauth" && stored.expires > Date.now()) {
 			return {
 				hint: FUNDING_SIGNAL_LABELS["oauth-login"],
-				observation: makeFundingObservation("oauth-login", runtime.id, target.url, {
+				observation: makeFundingObservation("oauth-login", runtime.id, connection.url, {
 					ref,
 					updatedAt: stored.updatedAt,
 					expires: stored.expires,

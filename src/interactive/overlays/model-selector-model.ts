@@ -204,13 +204,13 @@ function fallbackCapabilityDecisions(status: ConnectionStatus, caps: CapabilityF
 function providersWithStatusFallback(providers: ProvidersContract, status: ConnectionStatus): ProvidersContract {
 	return {
 		...providers,
-		getConnection: (id) => providers.getConnection(id) ?? (id === status.target.id ? status.target : null),
+		getConnection: (id) => providers.getConnection(id) ?? (id === status.connection.id ? status.connection : null),
 		getRuntime: (id) => providers.getRuntime(id) ?? (status.runtime && id === status.runtime.id ? status.runtime : null),
 	};
 }
 
 interface OverlayRuntimeResolution {
-	target: ResolvedRuntimeConnection | null;
+	connection: ResolvedRuntimeConnection | null;
 	diagnostics: RuntimeResolutionDiagnostic[];
 	capabilities: CapabilityFlags;
 	capabilityDecisions: RuntimeCapabilityDecision;
@@ -227,7 +227,7 @@ function resolveOverlayRuntimeConnection(input: {
 	requestedThinkingLevel?: ThinkingLevel;
 }): OverlayRuntimeResolution {
 	const resolution = resolveRuntimeConnection(providersWithStatusFallback(input.providers, input.status), {
-		connectionId: input.status.target.id,
+		connectionId: input.status.connection.id,
 		wireModelId: input.wireModelId,
 		requestedThinkingLevel: input.requestedThinkingLevel ?? "off",
 		use: "orchestrator",
@@ -237,22 +237,22 @@ function resolveOverlayRuntimeConnection(input: {
 	});
 	if (resolution.ok) {
 		return {
-			target: resolution.target,
+			connection: resolution.connection,
 			diagnostics: resolution.diagnostics,
-			capabilities: resolution.target.capabilities,
-			capabilityDecisions: resolution.target.capabilityDecisions,
-			thinking: resolution.target.modelRuntime.thinking.display,
+			capabilities: resolution.connection.capabilities,
+			capabilityDecisions: resolution.connection.capabilityDecisions,
+			thinking: resolution.connection.modelRuntime.thinking.display,
 			thinkingNote: thinkingEffectNote({
-				...resolution.target.modelRuntime.thinking,
-				model: resolution.target.modelRuntime.modelId,
+				...resolution.connection.modelRuntime.thinking,
+				model: resolution.connection.modelRuntime.modelId,
 			}),
-			streaming: resolution.target.capabilityDecisions.streaming,
+			streaming: resolution.connection.capabilityDecisions.streaming,
 		};
 	}
 	const capabilities = input.status.capabilities;
 	const decisions = fallbackCapabilityDecisions(input.status, capabilities);
 	return {
-		target: null,
+		connection: null,
 		diagnostics: resolution.diagnostics,
 		capabilities,
 		capabilityDecisions: decisions,
@@ -267,8 +267,8 @@ function modelBucket(status: ConnectionStatus): ModelBucket {
 	if (
 		tier === "protocol" ||
 		tier === "local-native" ||
-		status.target.url?.includes("127.0.0.1") ||
-		status.target.url?.includes("localhost")
+		status.connection.url?.includes("127.0.0.1") ||
+		status.connection.url?.includes("localhost")
 	) {
 		return "local";
 	}
@@ -286,7 +286,7 @@ function shortRuntimeName(name: string): string {
 function authLabel(deps: { providers: ProvidersContract; status: ConnectionStatus }): string {
 	const { providers, status } = deps;
 	if (!status.runtime) return "unknown";
-	const auth = providers.auth.statusForConnection(status.target, status.runtime);
+	const auth = providers.auth.statusForConnection(status.connection, status.runtime);
 	if (!auth.available) return "disconnected";
 	if (auth.source === "environment") return auth.detail ? `env:${auth.detail}` : "environment";
 	if (auth.source === "none") return "not required";
@@ -349,20 +349,20 @@ export function buildModelItems(deps: {
 			return status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime);
 		})
 		.sort((a, b) => {
-			const aActive = a.target.id === activeTarget ? 0 : 1;
-			const bActive = b.target.id === activeTarget ? 0 : 1;
+			const aActive = a.connection.id === activeTarget ? 0 : 1;
+			const bActive = b.connection.id === activeTarget ? 0 : 1;
 			return (
 				aActive - bActive ||
 				statusPriority(a) - statusPriority(b) ||
-				(a.runtime?.displayName ?? a.target.runtime).localeCompare(b.runtime?.displayName ?? b.target.runtime) ||
-				a.target.id.localeCompare(b.target.id)
+				(a.runtime?.displayName ?? a.connection.runtime).localeCompare(b.runtime?.displayName ?? b.connection.runtime) ||
+				a.connection.id.localeCompare(b.connection.id)
 			);
 		});
 	const scopeSet = new Set(deps.settings.chat.modelPicker.cycleSet ?? []);
 	const rows: ModelRow[] = [];
 	for (const status of list) {
-		const { target } = status;
-		const runtimeName = status.runtime?.displayName ?? target.runtime;
+		const { connection } = status;
+		const runtimeName = status.runtime?.displayName ?? connection.runtime;
 		const runtimeShortName = shortRuntimeName(runtimeName);
 		const candidates = chatModelCandidatesForStatus(status);
 		const sourceNote = modelListNoteForStatus(status);
@@ -370,7 +370,7 @@ export function buildModelItems(deps: {
 		const bucket = modelBucket(status);
 		const singleTarget = list.length === 1;
 		if (candidates.length === 0) {
-			const fallbackModel = target.defaultModel?.trim() ?? "";
+			const fallbackModel = connection.defaultModel?.trim() ?? "";
 			const resolution =
 				fallbackModel.length > 0
 					? resolveOverlayRuntimeConnection({
@@ -383,12 +383,12 @@ export function buildModelItems(deps: {
 			const rowCaps = resolution?.capabilities ?? status.capabilities;
 			const decisions = resolution?.capabilityDecisions ?? fallbackCapabilityDecisions(status, rowCaps);
 			const row: ModelRow = {
-				value: target.id,
-				target: target.id,
+				value: connection.id,
+				target: connection.id,
 				model: "",
 				runtimeName,
 				runtimeShortName,
-				runtimeId: status.runtime?.id ?? target.runtime,
+				runtimeId: status.runtime?.id ?? connection.runtime,
 				apiFamily: status.runtime?.apiFamily ?? "unknown",
 				bucket,
 				source: "missing",
@@ -405,17 +405,21 @@ export function buildModelItems(deps: {
 				thinkingNote: resolution?.thinkingNote ?? null,
 				streaming: decisions.streaming,
 				diagnostics: resolution?.diagnostics ?? [
-					{ severity: "error", code: "model-not-configured", message: `connection '${target.id}' has no model configured` },
+					{
+						severity: "error",
+						code: "model-not-configured",
+						message: `connection '${connection.id}' has no model configured`,
+					},
 				],
 				badges: capabilityBadges(rowCaps),
 				context: contextDecisionLabel(decisions),
 				maxTokens: maxTokensDecisionLabel(decisions),
-				active: target.id === activeTarget,
-				scoped: scopeSet.has(target.id),
+				active: connection.id === activeTarget,
+				scoped: scopeSet.has(connection.id),
 				favorite: false,
 				recent: false,
 				defaultModel: false,
-				visibleByDefault: target.id === activeTarget || scopeSet.has(target.id),
+				visibleByDefault: connection.id === activeTarget || scopeSet.has(connection.id),
 				selectable: false,
 			};
 			rows.push(row);
@@ -423,7 +427,7 @@ export function buildModelItems(deps: {
 		}
 		for (const candidate of candidates) {
 			const wireModel = candidate.id;
-			const rowRef = `${target.id}/${wireModel}`;
+			const rowRef = `${connection.id}/${wireModel}`;
 			const resolution = resolveOverlayRuntimeConnection({
 				providers: deps.providers,
 				status,
@@ -434,22 +438,22 @@ export function buildModelItems(deps: {
 			const decisions = resolution.capabilityDecisions;
 			const badges = capabilityBadges(rowCaps);
 			const exactScopeHit = scopeSet.has(rowRef);
-			const targetScopeHit = scopeSet.has(target.id);
+			const targetScopeHit = scopeSet.has(connection.id);
 			const scopeHit = exactScopeHit || targetScopeHit;
-			const active = target.id === activeTarget && wireModel === activeModel;
+			const active = connection.id === activeTarget && wireModel === activeModel;
 			const favorite = favoriteSet.has(rowRef) || exactScopeHit;
 			const recent = recentSet.has(rowRef);
-			const defaultModel = wireModel === target.defaultModel;
+			const defaultModel = wireModel === connection.defaultModel;
 			const targetScopedFocus = targetScopeHit && (active || defaultModel);
 			const focusPinned = singleTarget && candidate.source === "configured";
 			const row: ModelRow = {
 				value: rowRef,
-				target: target.id,
+				target: connection.id,
 				model: wireModel,
 				...(candidate.label ? { displayName: candidate.label } : {}),
 				runtimeName,
 				runtimeShortName,
-				runtimeId: status.runtime?.id ?? target.runtime,
+				runtimeId: status.runtime?.id ?? connection.runtime,
 				apiFamily: status.runtime?.apiFamily ?? "unknown",
 				bucket,
 				source: candidate.source,
@@ -487,7 +491,7 @@ export function buildModelItems(deps: {
 		}
 	}
 	const summary = buildSummary(rows, list.length, activeRef);
-	const activeStatus = list.find((status) => status.target.id === activeTarget);
+	const activeStatus = list.find((status) => status.connection.id === activeTarget);
 	const notice = activeStatus
 		? newerModelNotice(activeTarget, activeModel, activeStatus.discoveredModels, activeStatus.discoveredModelCreatedAt)
 		: null;

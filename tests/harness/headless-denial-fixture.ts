@@ -33,7 +33,7 @@ export async function runtimeFixture(cwd: string) {
 		contextWindow: 131072,
 		maxTokens: 4096,
 	};
-	const target = {
+	const connection = {
 		id: "fixture",
 		runtime: "fixture",
 		url: "https://fixture.invalid",
@@ -45,7 +45,7 @@ export async function runtimeFixture(cwd: string) {
 		name: "Fixture",
 		api: "openai-completions",
 		provider: "fixture",
-		baseUrl: target.url,
+		baseUrl: connection.url,
 		reasoning: false,
 		input: ["text"],
 		contextWindow: 131072,
@@ -63,12 +63,12 @@ export async function runtimeFixture(cwd: string) {
 		synthesizeModel: () => structuredClone(model),
 	};
 	const providers = {
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		list: () => [
 			{
-				target,
+				connection,
 				runtime,
 				capabilities,
 				available: true,

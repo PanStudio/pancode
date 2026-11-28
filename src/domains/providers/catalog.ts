@@ -168,22 +168,22 @@ function hasNonZeroRate(cost: Model<Api>["cost"]): boolean {
 
 /** Resolve rates and who priced them together so callers cannot price from a different source. */
 export function resolveEffectivePricing(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: PricingRuntime,
 	wireModelId: string,
 ): EffectivePricing {
-	if (target.pricing && target.pricing !== "free") {
+	if (connection.pricing && connection.pricing !== "free") {
 		const rates = {
-			input: target.pricing.input,
-			output: target.pricing.output,
-			cacheRead: target.pricing.cacheRead ?? target.pricing.input,
-			cacheWrite: target.pricing.cacheWrite ?? 0,
+			input: connection.pricing.input,
+			output: connection.pricing.output,
+			cacheRead: connection.pricing.cacheRead ?? connection.pricing.input,
+			cacheWrite: connection.pricing.cacheWrite ?? 0,
 		};
 		return Object.values(rates).every((rate) => rate === 0)
 			? { rates, pricedBy: "free", freeRule: "zero-rates" }
 			: { rates, pricedBy: "connection-rates" };
 	}
-	if (target.pricing === "free") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "declared" };
+	if (connection.pricing === "free") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "declared" };
 	// A runtime that is local by kind (LM Studio, llama.cpp, Ollama, vLLM, SGLang,
 	// Lemonade) bills nothing: 109 of 142 campaign receipts read "unknown" only
 	// because those targets declare no price. Proxies such as LiteLLM are protocol
@@ -237,7 +237,7 @@ export function catalogThinkingLevelsForRuntime(
 }
 
 export interface CatalogBackedSynthesisInput {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -273,9 +273,10 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 		capabilitiesFromCatalogModel(input.defaultCapabilities, builtin, input.runtimeId),
 		hintCapabilities(input.kb?.entry),
 		null,
-		input.target.capabilities ?? null,
+		input.connection.capabilities ?? null,
 	);
-	const api = input.preferCatalogTransport && input.target.url === undefined ? (builtin?.api ?? input.api) : input.api;
+	const api =
+		input.preferCatalogTransport && input.connection.url === undefined ? (builtin?.api ?? input.api) : input.api;
 	// A catalog endpoint, compatibility flags, and effort map describe one API.
 	// Explicit endpoints keep the runtime's API contract, even when a catalog
 	// model has moved to another transport (for example OpenRouter Claude).
@@ -285,18 +286,18 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 		delete catalogFields.compat;
 		delete catalogFields.thinkingLevelMap;
 	}
-	const pricing = input.target.pricing === "free" ? FREE_RATES : input.target.pricing;
-	const targetHeaders = input.target.auth?.headers;
+	const pricing = input.connection.pricing === "free" ? FREE_RATES : input.connection.pricing;
+	const targetHeaders = input.connection.auth?.headers;
 	const model: Model<Api> & {
 		pancode?: { cache?: NonNullable<ConnectionDescriptor["cache"]>; mainThreadCacheRetention?: "long" };
 	} = {
 		...catalogFields,
 		id: input.wireModelId,
-		name: `${input.wireModelId} (${input.target.id})`,
+		name: `${input.wireModelId} (${input.connection.id})`,
 		api,
 		provider: input.provider,
 		baseUrl:
-			input.target.url ??
+			input.connection.url ??
 			(input.preferCatalogTransport && !sameTransport ? undefined : builtin?.baseUrl) ??
 			input.defaultBaseUrl,
 		reasoning: caps.reasoning,
@@ -317,11 +318,11 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 			: structuredClone(builtin?.cost ?? FREE_RATES),
 		contextWindow: caps.contextWindow,
 		maxTokens: caps.maxTokens,
-		...(input.target.cache === undefined && input.mainThreadCacheRetention === undefined
+		...(input.connection.cache === undefined && input.mainThreadCacheRetention === undefined
 			? {}
 			: {
 					pancode: {
-						...(input.target.cache === undefined ? {} : { cache: structuredClone(input.target.cache) }),
+						...(input.connection.cache === undefined ? {} : { cache: structuredClone(input.connection.cache) }),
 						...(input.mainThreadCacheRetention === undefined
 							? {}
 							: { mainThreadCacheRetention: input.mainThreadCacheRetention }),

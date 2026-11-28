@@ -1135,16 +1135,16 @@ export async function runDoctorRuntimeChecks(): Promise<DoctorFinding[]> {
 	);
 	if (candidates.length === 0) return [];
 	const results = await Promise.all(
-		candidates.map(async (target): Promise<DoctorFinding | null> => {
-			const url = target.url;
+		candidates.map(async (connection): Promise<DoctorFinding | null> => {
+			const url = connection.url;
 			if (!url) return null;
 			const fingerprint = await fingerprintNativeRuntime(url);
 			if (!fingerprint) return null;
 			return {
 				ok: true,
 				level: "warn",
-				name: `connection ${target.id}`,
-				detail: `${fingerprint.displayName} detected at ${url}; run \`pancode connections convert ${target.id} --runtime ${fingerprint.runtimeId}\` for proper resident-model lifecycle`,
+				name: `connection ${connection.id}`,
+				detail: `${fingerprint.displayName} detected at ${url}; run \`pancode connections convert ${connection.id} --runtime ${fingerprint.runtimeId}\` for proper resident-model lifecycle`,
 			};
 		}),
 	);
@@ -1160,31 +1160,31 @@ interface ConfiguredModelRole {
 
 function configuredModelRoles(
 	settings: ReturnType<typeof readSettings>,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 ): ConfiguredModelRole[] {
 	const roles: ConfiguredModelRole[] = [];
-	if (target.defaultModel)
+	if (connection.defaultModel)
 		roles.push({
 			role: "defaultModel",
-			model: target.defaultModel,
-			path: `connections[${settings.connections.indexOf(target)}].defaultModel`,
+			model: connection.defaultModel,
+			path: `connections[${settings.connections.indexOf(connection)}].defaultModel`,
 		});
-	if (settings.chat.connection === target.id && settings.chat.model) {
+	if (settings.chat.connection === connection.id && settings.chat.model) {
 		roles.push({ role: "chat.model", model: settings.chat.model });
 	}
-	if (settings.context.memory.connection === target.id && settings.context.memory.model) {
+	if (settings.context.memory.connection === connection.id && settings.context.memory.model) {
 		roles.push({ role: "memory.model", model: settings.context.memory.model, path: "context.memory.model" });
 	}
-	if (settings.fleet.default.connection === target.id && settings.fleet.default.model) {
+	if (settings.fleet.default.connection === connection.id && settings.fleet.default.model) {
 		roles.push({ role: "fleet.default.model", model: settings.fleet.default.model });
 	}
 	for (const [name, profile] of Object.entries(settings.fleet.profiles)) {
-		if (profile.connection === target.id && profile.model)
+		if (profile.connection === connection.id && profile.model)
 			roles.push({ role: `fleet.profiles.${name}.model`, model: profile.model });
 	}
 	for (const [name, roster] of Object.entries(settings.fleet.rosters)) {
 		for (const [index, member] of roster.members.entries()) {
-			if (member.connection === target.id && member.model)
+			if (member.connection === connection.id && member.model)
 				roles.push({
 					role: `fleet.rosters.${name}.${member.label}.model`,
 					model: member.model,
@@ -1203,7 +1203,7 @@ function configuredModelRoles(
 const DOCTOR_MODEL_PROBE_TIMEOUT_MS = 2_500;
 
 async function doctorProbeContext(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	signal: AbortSignal,
 ): Promise<ProbeContext> {
@@ -1214,14 +1214,14 @@ async function doctorProbeContext(
 	};
 	try {
 		const auth = openAuthStorage();
-		const authConnection = resolveAuthConnection(target, runtime);
+		const authConnection = resolveAuthConnection(connection, runtime);
 		// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
 		if (auth.statusForConnection(authConnection, { includeFallback: false }).refused) {
 			ctx.credentialsPresent = new Set();
 			ctx.credentialRefused = true;
 			return ctx;
 		}
-		if (!connectionRequiresAuth(target, runtime)) return ctx;
+		if (!connectionRequiresAuth(connection, runtime)) return ctx;
 		const stored = auth.get(authConnection.providerId);
 		// Standard doctor is read-only: resolving an expired OAuth credential
 		// would refresh it and persist the new token. Let the passive probe
@@ -1253,11 +1253,11 @@ interface DoctorProbeObservation {
 
 /** Passive endpoint result and any model inventory it returned. Null means no check exists, not success. */
 async function probeAdvertisedModels(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 ): Promise<DoctorProbeObservation | null> {
 	const passiveProbe = runtime.probe;
-	const passiveTarget = { ...target };
+	const passiveTarget = { ...connection };
 	// llama.cpp router /props?model=<id> can load an unloaded model. Metadata
 	// checks must not select weights or displace an already resident model.
 	if (runtime.id.startsWith("llamacpp")) delete passiveTarget.defaultModel;
@@ -1269,7 +1269,7 @@ async function probeAdvertisedModels(
 		try {
 			probe = await Promise.race([
 				(async () =>
-					passiveProbe.call(runtime, passiveTarget, await doctorProbeContext(target, runtime, controller.signal)))(),
+					passiveProbe.call(runtime, passiveTarget, await doctorProbeContext(connection, runtime, controller.signal)))(),
 				new Promise<ProbeResult>((resolve) => {
 					timer = setTimeout(() => {
 						controller.abort();
@@ -1399,21 +1399,21 @@ export async function runDoctorModelChecks(
 	// Kept per target so each bound System One engine can report its own round trip.
 	const observations = new Map<string, DoctorProbeObservation | null>();
 	const results = await Promise.all(
-		settings.connections.map(async (target): Promise<DoctorFinding[]> => {
-			const runtime = registry.get(target.runtime);
+		settings.connections.map(async (connection): Promise<DoctorFinding[]> => {
+			const runtime = registry.get(connection.runtime);
 			if (!runtime) {
-				const replacement = closestRuntimeId(registry, target.runtime);
+				const replacement = closestRuntimeId(registry, connection.runtime);
 				return [
 					{
 						ok: false,
-						name: `connection ${target.id}`,
-						detail: `runtime '${target.runtime}' is unknown; ${replacement ? `use '${replacement}' instead` : "choose a registered runtime from `pancode configure --list`"} in settings.yaml`,
+						name: `connection ${connection.id}`,
+						detail: `runtime '${connection.runtime}' is unknown; ${replacement ? `use '${replacement}' instead` : "choose a registered runtime from `pancode configure --list`"} in settings.yaml`,
 					},
 				];
 			}
-			const roles = configuredModelRoles(settings, target);
-			const active = connectionIsActive(settings, target.id);
-			const requiredCredential = connectionRequiresAuth(target, runtime);
+			const roles = configuredModelRoles(settings, connection);
+			const active = connectionIsActive(settings, connection.id);
+			const requiredCredential = connectionRequiresAuth(connection, runtime);
 			let credentialAvailable = !requiredCredential;
 			let projectKeyUnset: string | null = null;
 			let credentialDetail = requiredCredential
@@ -1424,7 +1424,7 @@ export async function runDoctorModelChecks(
 						? `sign-in is the \`${runtime.externalLogin}\` the runtime reads; PanCode stores no credential`
 						: "no credential required";
 			try {
-				const authConnection = resolveAuthConnection(target, runtime);
+				const authConnection = resolveAuthConnection(connection, runtime);
 				const status = openAuthStorage().statusForConnection(authConnection, {
 					includeFallback: false,
 				});
@@ -1432,12 +1432,12 @@ export async function runDoctorModelChecks(
 				const stored = openAuthStorage().get(status.providerId);
 				if (requiredCredential && !status.available && authConnection.projectKeyEnvVar) {
 					projectKeyUnset = authConnection.projectKeyEnvVar;
-					credentialDetail = `required credential not found: ${unsetKeyVariableSentence(target.id, authConnection.projectKeyEnvVar).replace(/\.$/u, "")}; this project sends only that variable to ${target.url ?? "its url"}`;
+					credentialDetail = `required credential not found: ${unsetKeyVariableSentence(connection.id, authConnection.projectKeyEnvVar).replace(/\.$/u, "")}; this project sends only that variable to ${connection.url ?? "its url"}`;
 				} else if (requiredCredential && status.refused && status.detail) {
 					credentialDetail = `no credential sent: ${status.detail.replace(/\.$/u, "")}`;
 				} else if (status.source === "stored-oauth" && stored?.type === "oauth" && stored.expires <= Date.now()) {
 					credentialAvailable = !requiredCredential;
-					credentialDetail = `stored sign-in expired; operator sign-in required: run \`pancode auth login ${target.id}\``;
+					credentialDetail = `stored sign-in expired; operator sign-in required: run \`pancode auth login ${connection.id}\``;
 				} else if (
 					requiredCredential &&
 					!status.available &&
@@ -1445,7 +1445,7 @@ export async function runDoctorModelChecks(
 					authConnection.credentialRefusal === undefined
 				) {
 					// The chat row names the same command; without it this row fell back to `pancode configure`.
-					credentialDetail = `required credential not found (run \`pancode auth login ${target.id}\`)`;
+					credentialDetail = `required credential not found (run \`pancode auth login ${connection.id}\`)`;
 				} else if (status.available && status.source !== "not-required")
 					credentialDetail =
 						status.source === "stored-api-key" && status.detail && status.detail !== status.providerId
@@ -1456,22 +1456,22 @@ export async function runDoctorModelChecks(
 				credentialDetail = `credential status unreadable: ${error instanceof Error ? error.message : String(error)}`;
 			}
 			// The project's URL gets no request until the variable it named is set, the passive check included.
-			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(target, runtime);
-			observations.set(target.id, observation);
-			const where = target.url ?? `${runtime.displayName} provider endpoint`;
-			const connection: DoctorFinding =
+			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(connection, runtime);
+			observations.set(connection.id, observation);
+			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
+			const connectionFinding: DoctorFinding =
 				projectKeyUnset !== null
 					? {
 							ok: !active,
 							...(!active ? { level: "warn" as const } : {}),
-							name: `connection ${target.id}`,
+							name: `connection ${connection.id}`,
 							detail: `${credentialDetail}, so no request was sent. Set ${projectKeyUnset}, then rerun \`pancode doctor\`.`,
 						}
 					: observation === null
 						? {
 								ok: credentialAvailable || !active,
 								...(credentialAvailable ? { level: "info" as const } : !active ? { level: "warn" as const } : {}),
-								name: `connection ${target.id}`,
+								name: `connection ${connection.id}`,
 								detail: `${credentialDetail}; ${
 									runtime.kind !== "http" && typeof runtime.probe === "function"
 										? "standard doctor does not run this runtime’s subprocess check; endpoint reachability is not verified"
@@ -1482,7 +1482,7 @@ export async function runDoctorModelChecks(
 							? {
 									ok: credentialAvailable || !active,
 									...(!credentialAvailable && !active ? { level: "warn" as const } : {}),
-									name: `connection ${target.id}`,
+									name: `connection ${connection.id}`,
 									detail: `${runtime.id === "alcf" ? "ALCF catalog reachable; configured inference URL not checked" : `${where} reachable`}${
 										observation.probe.latencyMs === undefined ? "" : ` in ${observation.probe.latencyMs}ms`
 									}; ${credentialDetail}; passive metadata only, no generation was attempted${
@@ -1497,23 +1497,23 @@ export async function runDoctorModelChecks(
 								? {
 										ok: true,
 										level: "warn" as const,
-										name: `connection ${target.id}`,
+										name: `connection ${connection.id}`,
 										detail: `${where} was checked with the keychain closed and saw no login; ${copilotKeychainOnlyDetail(options.copilotKeychainLogin)}. This was a passive metadata check; no generation was attempted.`,
 									}
 								: {
 										ok: !active,
 										...(!active ? { level: "warn" as const } : {}),
-										name: `connection ${target.id}`,
+										name: `connection ${connection.id}`,
 										detail: `${where} was not verified: ${observation.probe.error ?? "no reply"}. ${credentialDetail}. This was a passive metadata check; no generation was attempted.`,
 									};
 			const cache = (observation?.cacheAdvisories ?? []).map(
-				(detail): DoctorFinding => ({ ok: true, level: "warn", name: `cache ${target.id}`, detail }),
+				(detail): DoctorFinding => ({ ok: true, level: "warn", name: `cache ${connection.id}`, detail }),
 			);
-			if (roles.length === 0) return [connection, ...cache];
+			if (roles.length === 0) return [connectionFinding, ...cache];
 
 			const catalog = listKnownModelsForRuntime(runtime.id);
 			const live = observation?.probe.ok === true && observation.advertised.length > 0;
-			const snapshot = readConnectionModelSnapshot(target, { cacheDir: resolvePancodeDirs().cache });
+			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
 			const cachedModels = snapshot?.models ?? [];
 			const catalogOnly = !runtimeListsModelsLive(runtime) && catalog.length > 0;
 			const advertised = live
@@ -1522,8 +1522,8 @@ export async function runDoctorModelChecks(
 					? catalog
 					: cachedModels.length > 0
 						? cachedModels
-						: (target.wireModels ?? []).length > 0
-							? (target.wireModels ?? [])
+						: (connection.wireModels ?? []).length > 0
+							? (connection.wireModels ?? [])
 							: catalog;
 			const source = live
 				? `live list from ${runtime.id === "alcf" ? "the ALCF catalog (inference URL not checked)" : where}`
@@ -1531,18 +1531,18 @@ export async function runDoctorModelChecks(
 					? "provider catalog, not this account's live model list"
 					: cachedModels.length > 0
 						? `cached list from ${snapshot?.observedAt}, not verified live now`
-						: (target.wireModels ?? []).length > 0
+						: (connection.wireModels ?? []).length > 0
 							? "list recorded by configure, not verified live now"
 							: catalog.length > 0
 								? "provider catalog, not this account's live model list"
 								: "";
 			if (advertised.length === 0) {
 				return [
-					connection,
+					connectionFinding,
 					{
 						ok: true,
 						level: "warn",
-						name: `model ${target.id}`,
+						name: `model ${connection.id}`,
 						detail: `${roles.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} could not be checked: no live, cached, configured, or catalog model list is available; open Configure → Connections after the endpoint is up`,
 					},
 					...cache,
@@ -1551,11 +1551,11 @@ export async function runDoctorModelChecks(
 			const missing = roles.filter((entry) => !advertised.includes(entry.model));
 			if (missing.length === 0) {
 				return [
-					connection,
+					connectionFinding,
 					{
 						ok: true,
 						...(live ? {} : { level: "info" as const }),
-						name: `model ${target.id}`,
+						name: `model ${connection.id}`,
 						detail: `${roles.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} found in ${source}`,
 					},
 					...cache,
@@ -1566,11 +1566,11 @@ export async function runDoctorModelChecks(
 			if (runtime.servesUnlistedModels) {
 				const listed = roles.filter((entry) => advertised.includes(entry.model));
 				return [
-					connection,
+					connectionFinding,
 					{
 						ok: true,
 						level: "info",
-						name: `model ${target.id}`,
+						name: `model ${connection.id}`,
 						detail: `${listed.length > 0 ? `${listed.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} found in ${source}; ` : ""}${missing.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} not listed in ${source}; ${runtime.displayName} serves models it does not list, so PanCode sends ${missing.length === 1 ? "it" : "them"} as typed and the provider answers for ${missing.length === 1 ? "it" : "them"}. No repair proposed.`,
 					},
 					...cache,
@@ -1584,7 +1584,7 @@ export async function runDoctorModelChecks(
 			const row: DoctorFinding = {
 				ok: !active || !live,
 				...(!active || !live ? { level: "warn" as const } : {}),
-				name: `model ${target.id}`,
+				name: `model ${connection.id}`,
 				detail: `${missing.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} not found in ${source} (${advertised.length} ids). Resident instances: ${resident}.`,
 			};
 			for (const entry of missing) {
@@ -1596,7 +1596,7 @@ export async function runDoctorModelChecks(
 				}
 			}
 			row.detail += " Run `pancode doctor --fix`.";
-			return [connection, row, ...cache];
+			return [connectionFinding, row, ...cache];
 		}),
 	);
 	const findings = [...replacedTargets, ...results.flat()];
@@ -1694,18 +1694,18 @@ async function systemOneEngineFindings(
 	for (const name of names) {
 		const engine = Object.hasOwn(settings.systemOne.engines, name) ? settings.systemOne.engines[name] : undefined;
 		if (engine === undefined || engine.kind !== "systemone") continue;
-		const target = settings.connections.find((entry) => entry.id === engine.connection);
-		const runtime = target === undefined ? null : runtimes.get(target.runtime);
-		if (target === undefined || runtime === null || runtime.decide === undefined) continue;
+		const connection = settings.connections.find((entry) => entry.id === engine.connection);
+		const runtime = connection === undefined ? null : runtimes.get(connection.runtime);
+		if (connection === undefined || runtime === null || runtime.decide === undefined) continue;
 		const profile = profileFor(engine.profile);
-		const declared = target.capabilities?.contextWindow;
+		const declared = connection.capabilities?.contextWindow;
 		const window = engineWindow(profile, declared ?? runtime.defaultCapabilities.contextWindow);
 		const source =
 			declared === undefined
-				? `the ${runtime.id} runtime default; set capabilities.contextWindow on connection ${target.id}`
+				? `the ${runtime.id} runtime default; set capabilities.contextWindow on connection ${connection.id}`
 				: window !== declared
-					? `connection ${target.id} declares ${declared}, profile ceiling ${profile.windowCeiling}`
-					: `declared on connection ${target.id}`;
+					? `connection ${connection.id} declares ${declared}, profile ceiling ${profile.windowCeiling}`
+					: `declared on connection ${connection.id}`;
 		const counting =
 			profile.tokenizer === undefined
 				? ""
@@ -1713,8 +1713,8 @@ async function systemOneEngineFindings(
 					? `; options counted with ${profile.tokenizer.label}`
 					: `; options byte-bounded until ${profile.tokenizer.label} is cached on first use`;
 		const head = `profile ${profile.id}; window ${window === null ? "unbounded" : `${window} tokens`} (${source})${counting}`;
-		const where = target.url ?? `${runtime.displayName} endpoint`;
-		const observation = observations.get(target.id);
+		const where = connection.url ?? `${runtime.displayName} endpoint`;
+		const observation = observations.get(connection.id);
 		const rowName = `system one (experimental) engine ${name}`;
 		const confirm = `\`pancode systemone check ${name} --live\` asks one decision`;
 		if (observation === undefined || observation === null) {

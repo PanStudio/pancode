@@ -292,7 +292,7 @@ describe("System One's thinking switch reaches the wire", () => {
 		t.after(() => fetchMock.mock.restore());
 		const channel = createHttpChannel({
 			engine: "test",
-			target: { id: "zbook", runtime: "lemonade", url: "http://127.0.0.1:13305/api/v1" } as never,
+			connection: { id: "zbook", runtime: "lemonade", url: "http://127.0.0.1:13305/api/v1" } as never,
 			runtime: { id: "lemonade", auth: "none" } as never,
 			model: "m",
 			baseUrl: "http://127.0.0.1:13305/api/v1",
@@ -317,7 +317,7 @@ describe("System One's thinking switch reaches the wire", () => {
 		t.after(() => fetchMock.mock.restore());
 		const channel = createHttpChannel({
 			engine: "test",
-			target: { id: "router", runtime: "openrouter" } as never,
+			connection: { id: "router", runtime: "openrouter" } as never,
 			runtime: { id: "openrouter", auth: "none" } as never,
 			model: "m",
 			baseUrl: "https://openrouter.ai/api/v1",

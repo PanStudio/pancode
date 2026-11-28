@@ -106,7 +106,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 			const rejected = agentRuntime.lastAuthResolution;
 			if (!deps.auth || rejected?.source !== "stored-oauth" || rejected.apiKey === undefined) return false;
 			scope.refreshingAuth = true;
-			const { target, runtime } = agentRuntime.runtimeResolution;
+			const { connection, runtime } = agentRuntime.runtimeResolution;
 			const persistFailure = (errorMessage: string): void => {
 				const model = agentRuntime.agent.state.model;
 				const message = {
@@ -133,17 +133,17 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				phase: "retrying",
 				attempt: 1,
 				maxAttempts: 1,
-				errorMessage: `Refreshing OAuth authentication for connection '${target.id}' and retrying once.`,
+				errorMessage: `Refreshing OAuth authentication for connection '${connection.id}' and retrying once.`,
 			});
 			pruneFailedAssistantFromContext(agentRuntime.agent);
 			let refusal: string | null = null;
 			try {
-				const refreshed = await deps.auth.resolveForConnection(target, runtime, {
+				const refreshed = await deps.auth.resolveForConnection(connection, runtime, {
 					rejectedApiKey: rejected.apiKey,
 					...(signal ? { signal } : {}),
 				});
 				if (cancelled()) return true;
-				if (refreshed.refused) refusal = refreshed.detail ?? `credential refused for connection '${target.id}'`;
+				if (refreshed.refused) refusal = refreshed.detail ?? `credential refused for connection '${connection.id}'`;
 				if (refusal !== null || !refreshed.available || refreshed.apiKey === undefined) {
 					throw new Error(refreshed.detail ?? "OAuth credential could not be refreshed.");
 				}
@@ -153,7 +153,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				// A refusal is not fixed by logging in, so it keeps its own reason.
 				const errorMessage =
 					refusal ??
-					`OAuth credential for connection '${target.id}' could not be refreshed. Run pancode auth login ${rejected.providerId} again.`;
+					`OAuth credential for connection '${connection.id}' could not be refreshed. Run pancode auth login ${rejected.providerId} again.`;
 				persistFailure(errorMessage);
 				return true;
 			}

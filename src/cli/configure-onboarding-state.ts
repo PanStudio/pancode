@@ -184,10 +184,10 @@ export function draftDescriptor(
 	withModel: boolean,
 ): ConnectionDescriptor {
 	if (answers.detectedChatRoute) {
-		const target = structuredClone(answers.detectedChatRoute.target);
-		if (withModel && answers.model) target.defaultModel = answers.model;
-		else delete target.defaultModel;
-		return target;
+		const connection = structuredClone(answers.detectedChatRoute.connection);
+		if (withModel && answers.model) connection.defaultModel = answers.model;
+		else delete connection.defaultModel;
+		return connection;
 	}
 	const apiKeyRef =
 		answers.credential === "stored"
@@ -231,7 +231,7 @@ export function offeredRow(route: OfferedRoute): { label: string; hint: string }
 					? `${name}, saved in your settings`
 					: route.kind === "project"
 						? `${name}, from this project's settings`
-						: `A model server at ${route.target.url ?? route.source} (${name})`;
+						: `A model server at ${route.connection.url ?? route.source} (${name})`;
 	const model =
 		route.model === undefined
 			? "choose a model next"

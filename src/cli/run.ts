@@ -125,7 +125,9 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
  */
 export function explicitConnectionMissing(connectionId: string): boolean {
 	try {
-		return !readStrictLayeredSettings(process.cwd()).settings.connections.some((target) => target.id === connectionId);
+		return !readStrictLayeredSettings(process.cwd()).settings.connections.some(
+			(connection) => connection.id === connectionId,
+		);
 	} catch {
 		return false;
 	}
@@ -154,7 +156,8 @@ export async function borrowHeadlessRoute(
 	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
 	if (projectTargets) return null;
 	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
-	if (connectionId !== undefined && settings.connections.some((target) => target.id === connectionId)) return null;
+	if (connectionId !== undefined && settings.connections.some((connection) => connection.id === connectionId))
+		return null;
 	const { headlessChatRoute } = await import("./detect-chat-routes.js");
 	const found = await headlessChatRoute(settings, connectionId, {
 		...(model !== undefined ? { model } : {}),
@@ -171,21 +174,21 @@ export async function borrowHeadlessRoute(
 		return null;
 	}
 	if (found.kind === "several") {
-		const list = found.routes.map((route) => `${route.target.id} from ${route.source}`).join(", ");
+		const list = found.routes.map((route) => `${route.connection.id} from ${route.source}`).join(", ");
 		writeRunDiagnostic(`pancode run: several routes are usable (${list}); choose one with --connection <id>\n`);
 		return 2;
 	}
 	if (found.kind === "needs-model") {
 		const { route } = found;
 		writeRunDiagnostic(
-			`pancode run: using ${route.target.id} from ${route.source} needs --model <id> (no default model for ${route.runtime.id})\n`,
+			`pancode run: using ${route.connection.id} from ${route.source} needs --model <id> (no default model for ${route.runtime.id})\n`,
 		);
 		return 2;
 	}
 	const { route } = found;
 	return {
 		settings: found.settings,
-		notice: `no chat route is saved; using ${route.target.id} / ${route.model} from ${route.source} for this run`,
+		notice: `no chat route is saved; using ${route.connection.id} / ${route.model} from ${route.source} for this run`,
 	};
 }
 
@@ -980,7 +983,7 @@ async function runDispatch(
 		const profileConnectionId = parsed.agentProfile
 			? settings.fleet?.profiles?.[parsed.agentProfile]?.connection
 			: undefined;
-		const runtimeByTarget = new Map(settings.connections.map((target) => [target.id, target.runtime] as const));
+		const runtimeByTarget = new Map(settings.connections.map(({ id, runtime }) => [id, runtime] as const));
 		const runtimeConnectionId = parsed.agentRuntime
 			? [settings.fleet?.default, ...Object.values(settings.fleet?.profiles ?? {})].find(
 					(profile) => profile?.connection && runtimeByTarget.get(profile.connection) === parsed.agentRuntime,
@@ -996,18 +999,19 @@ async function runDispatch(
 			writeRunDiagnostic("pancode run: --api-key supplied but no connection resolved; pass --connection <id>\n");
 			return await stopDomains(2);
 		}
-		const target = providers.getConnection(connectionId);
-		if (!target) {
+		const connection = providers.getConnection(connectionId);
+		if (!connection) {
 			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${connectionId}' not found\n`);
 			return await stopDomains(2);
 		}
 		// Dispatch refuses this target the same way, with exit 1, when no key is supplied.
-		const runtime = providers.getRuntime(target.runtime);
+		const runtime = providers.getRuntime(connection.runtime);
 		if (!runtime) {
-			writeRunDiagnostic(`pancode run: cannot use connection '${target.id}': ${runtimeNotRegistered(target.runtime)}\n`);
+			const reason = runtimeNotRegistered(connection.runtime);
+			writeRunDiagnostic(`pancode run: cannot use connection '${connection.id}': ${reason}\n`);
 			return await stopDomains(1);
 		}
-		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(connection, runtime, options.apiKey);
 	}
 
 	const noSkills = options.noSkills === true || parsed.noSkills === true;
@@ -1100,12 +1104,12 @@ async function runDispatch(
 		try {
 			const preview = dispatch.preview?.(dispatchReq);
 			// The one previewed route; admission rechecks the route it resolves.
-			const target = preview !== undefined ? runProviders.getConnection(preview.connectionId) : null;
-			const runtime = target ? runProviders.getRuntime(target.runtime) : null;
+			const connection = preview !== undefined ? runProviders.getConnection(preview.connectionId) : null;
+			const runtime = connection ? runProviders.getRuntime(connection.runtime) : null;
 			const refusal =
-				preview !== undefined && target && runtime
+				preview !== undefined && connection && runtime
 					? requirePricedRefusal(
-							resolveEffectivePricing(target, runtime, preview.wireModelId).pricedBy,
+							resolveEffectivePricing(connection, runtime, preview.wireModelId).pricedBy,
 							`${preview.connectionId}/${preview.wireModelId}`,
 						)
 					: undefined;

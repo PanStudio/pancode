@@ -56,7 +56,7 @@ export type Missing =
 export interface Candidate<TargetDraft = unknown> {
 	source: "env-key" | "stored-login" | "configured-connection" | "local-server" | "project";
 	label: string;
-	target: TargetDraft;
+	connection: TargetDraft;
 	model?: string;
 	/** Who runs the listener behind a local-server candidate, when it can be read. */
 	owner?: string;
@@ -94,7 +94,7 @@ export interface SetupConnectionFacts {
 export interface SetupFacts<TargetDraft = unknown> {
 	chat: { connection?: string | null; model?: string | null };
 	/** Facts for the target `chat.connection` names; absent when it names none. */
-	target?: SetupConnectionFacts;
+	connection?: SetupConnectionFacts;
 	candidates?: ReadonlyArray<Candidate<TargetDraft>>;
 }
 
@@ -105,51 +105,51 @@ export interface SetupFacts<TargetDraft = unknown> {
  */
 export function setupStatus<TargetDraft = unknown>(facts: SetupFacts<TargetDraft>): SetupStatus<TargetDraft> {
 	const chosen = facts.chat.connection?.trim();
-	const target = facts.target;
-	if (!chosen || target === undefined || target.id !== chosen) {
+	const connection = facts.connection;
+	if (!chosen || connection === undefined || connection.id !== chosen) {
 		return { stage: "choose", candidates: [...(facts.candidates ?? [])] };
 	}
-	const model = facts.chat.model?.trim() || target.defaultModel?.trim() || undefined;
+	const model = facts.chat.model?.trim() || connection.defaultModel?.trim() || undefined;
 	const route: RouteFact = {
-		target: target.id,
-		runtime: target.runtime,
+		target: connection.id,
+		runtime: connection.runtime,
 		...(model !== undefined ? { model } : {}),
-		...(target.url !== undefined ? { url: target.url } : {}),
+		...(connection.url !== undefined ? { url: connection.url } : {}),
 	};
 	const missing: Missing[] = [];
-	if (!target.drivesChat) {
-		missing.push({ kind: "runtime", target: target.id, runtime: target.runtime });
+	if (!connection.drivesChat) {
+		missing.push({ kind: "runtime", target: connection.id, runtime: connection.runtime });
 	} else {
-		if (model === undefined) missing.push({ kind: "model", target: target.id });
-		const credential = target.credential;
+		if (model === undefined) missing.push({ kind: "model", target: connection.id });
+		const credential = connection.credential;
 		if (credential !== undefined && !credential.available) {
 			missing.push(
 				credential.redeclared !== undefined
 					? {
 							kind: "credential",
-							target: target.id,
+							target: connection.id,
 							provider: credential.provider,
 							redeclared: credential.redeclared,
 						}
 					: credential.projectUrl !== undefined
 						? {
 								kind: "credential",
-								target: target.id,
+								target: connection.id,
 								provider: credential.provider,
 								projectUrl: credential.projectUrl,
 							}
 						: credential.envVariable !== undefined
-							? { kind: "env", target: target.id, variable: credential.envVariable }
-							: { kind: "credential", target: target.id, provider: credential.provider },
+							? { kind: "env", target: connection.id, variable: credential.envVariable }
+							: { kind: "credential", target: connection.id, provider: credential.provider },
 			);
 		}
-		if (target.probe !== undefined && !target.probe.ok && target.url !== undefined) {
-			missing.push({ kind: "unreachable", target: target.id, url: target.url, detail: target.probe.detail });
+		if (connection.probe !== undefined && !connection.probe.ok && connection.url !== undefined) {
+			missing.push({ kind: "unreachable", target: connection.id, url: connection.url, detail: connection.probe.detail });
 		}
-		if (target.modelOffered === false && model !== undefined) {
-			missing.push({ kind: "model", target: target.id, model });
+		if (connection.modelOffered === false && model !== undefined) {
+			missing.push({ kind: "model", target: connection.id, model });
 		}
-		if (missing.length === 0 && target.answered === false) missing.push({ kind: "untested", target: target.id });
+		if (missing.length === 0 && connection.answered === false) missing.push({ kind: "untested", target: connection.id });
 	}
 	return missing.length > 0 ? { stage: "needs", route, missing } : { stage: "ready", route };
 }
@@ -222,20 +222,27 @@ export function describeMissing(
  * Reads only the status fields: `reason` is the domain's `missing auth (ENV or store:PROVIDER)` text.
  */
 export function missingFromConnectionStatus(status: {
-	target: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } };
+	connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } };
 	available: boolean;
 	reason: string;
 	health: { status: string; lastError: string | null };
 }): Missing | null {
-	const target = status.target;
+	const connection = status.connection;
 	if (!status.available) {
 		const provider = /^missing auth \((?:\S+ or )?store:([^)\s]+)\)$/u.exec(status.reason.trim())?.[1];
 		if (provider === undefined) return null;
-		const variable = target.auth?.apiKeyEnvVar?.trim();
-		return variable ? { kind: "env", target: target.id, variable } : { kind: "credential", target: target.id, provider };
+		const variable = connection.auth?.apiKeyEnvVar?.trim();
+		return variable
+			? { kind: "env", target: connection.id, variable }
+			: { kind: "credential", target: connection.id, provider };
 	}
-	if (status.health.status === "down" && target.url !== undefined) {
-		return { kind: "unreachable", target: target.id, url: target.url, detail: status.health.lastError ?? "no reply" };
+	if (status.health.status === "down" && connection.url !== undefined) {
+		return {
+			kind: "unreachable",
+			target: connection.id,
+			url: connection.url,
+			detail: status.health.lastError ?? "no reply",
+		};
 	}
 	return null;
 }

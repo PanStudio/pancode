@@ -110,7 +110,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	const isLocalRuntime = (): boolean => {
 		const connectionId = currentTarget().connectionId;
 		if (!connectionId) return false;
-		const entry = deps.providers.list().find((candidate) => candidate.target.id === connectionId);
+		const entry = deps.providers.list().find((candidate) => candidate.connection.id === connectionId);
 		return entry?.runtime?.tier === "local-native";
 	};
 

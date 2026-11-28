@@ -159,9 +159,9 @@ export interface TurnRuntime {
 	/** Where the run's current model call stands: what decides whether a route pick can still move it. */
 	callWait(): RunningCallWait;
 	/** Resolve a route without touching the live agent. Throws as `ensureRuntime` does on a route that cannot run. */
-	previewRoute(route?: { target: string; model: string }): { target: ChatLoopConnection; model: EngineModel } | null;
+	previewRoute(route?: { target: string; model: string }): { connection: ChatLoopConnection; model: EngineModel } | null;
 	/** Put a settled agent on another route for its next call, keeping its conversation, subscribers and run. */
-	rebindRoute(target: ChatLoopConnection): void;
+	rebindRoute(connection: ChatLoopConnection): void;
 	/**
 	 * Install on the session tool surface so admission verdicts reach the panel.
 	 * The engine's `tool_execution_end` carries only `isError` and result text,

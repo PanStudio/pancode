@@ -56,7 +56,7 @@ export type SystemOneInstance = SystemOne;
 interface Usable {
 	readonly name: string;
 	readonly cfg: PancodeSettings["systemOne"]["engines"][string];
-	readonly target: ConnectionDescriptor;
+	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 }
 
@@ -64,11 +64,11 @@ const CREDENTIAL_CHECK_MS = 5_000;
 
 /** Whether an optional ask would wait behind work already on this endpoint. It counts as background memory counts. */
 function slotsFullOn(providers: SystemOneDeps["providers"], destination: EngineDestination): boolean {
-	const target = providers.getConnection(destination.connectionId);
-	if (target === null) return false;
-	const endpointKey = modelEndpointKey(target, destination.wireModelId);
+	const connection = providers.getConnection(destination.connectionId);
+	if (connection === null) return false;
+	const endpointKey = modelEndpointKey(connection, destination.wireModelId);
 	if (endpointKey === null) return false;
-	const capacity = endpointCapacityFor({ target, runtime: providers.getRuntime(target.runtime) });
+	const capacity = endpointCapacityFor({ connection, runtime: providers.getRuntime(connection.runtime) });
 	return modelStreamUsage(foregroundStreamUsage(), endpointKey) >= backgroundMemoryAdmissionLimit(capacity);
 }
 
@@ -115,21 +115,21 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 		if (resolved.kind !== "engine") return { problem: `'${name}' is not a route` };
 		const cfg = resolved.engine;
 		const effective = effectiveSystemOne(settings, [name]);
-		const target =
+		const connection =
 			deps.providers.getConnection(cfg.connection) ?? effective.connections.find((entry) => entry.id === cfg.connection);
-		if (!target) return { problem: `connection '${cfg.connection}' is not configured`, cfg };
-		const runtime = deps.providers.getRuntime(target.runtime);
-		if (!runtime) return { problem: `runtime '${target.runtime}' is not registered`, cfg };
+		if (!connection) return { problem: `connection '${cfg.connection}' is not configured`, cfg };
+		const runtime = deps.providers.getRuntime(connection.runtime);
+		if (!runtime) return { problem: `runtime '${connection.runtime}' is not registered`, cfg };
 		const problem = ENGINE_KINDS[cfg.kind].problem(
-			{ name, cfg, target, runtime, ...(deps.oneShot !== undefined ? { oneShot: deps.oneShot } : {}) },
+			{ name, cfg, connection, runtime, ...(deps.oneShot !== undefined ? { oneShot: deps.oneShot } : {}) },
 			missingKey,
 		);
-		return problem !== null ? { problem, cfg } : { usable: { name, cfg, target, runtime } };
+		return problem !== null ? { problem, cfg } : { usable: { name, cfg, connection, runtime } };
 	}
 
 	function digestOf(usable: Usable): string {
-		const { name, cfg, target, runtime } = usable;
-		return sha256Hex(JSON.stringify({ name, cfg, target, runtime: runtime.id, port: deps.oneShot !== undefined }));
+		const { name, cfg, connection, runtime } = usable;
+		return sha256Hex(JSON.stringify({ name, cfg, connection, runtime: runtime.id, port: deps.oneShot !== undefined }));
 	}
 
 	function engineFor(usable: Usable): { digest: string; engine: DecisionEngine } {

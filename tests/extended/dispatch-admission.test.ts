@@ -1349,16 +1349,16 @@ describe("dispatch admission boundary", () => {
 	});
 
 	it("uses operator capacity, then discovered capacity, then the conservative local default", () => {
-		const target = { id: "local", runtime: "llamacpp", url: "http://localhost:8080/v1" };
+		const connection = { id: "local", runtime: "llamacpp", url: "http://localhost:8080/v1" };
 		const runtime = { id: "llamacpp", tier: "local-native" as const };
 		strictEqual(
 			capacityLimit(
-				endpointCapacityFor({ target: { ...target, maxConcurrentRequests: 3 }, runtime, discoveredSlots: 2 }, {}),
+				endpointCapacityFor({ connection: { ...connection, maxConcurrentRequests: 3 }, runtime, discoveredSlots: 2 }, {}),
 			),
 			3,
 		);
-		strictEqual(capacityLimit(endpointCapacityFor({ target, runtime, discoveredSlots: 2 }, {})), 2);
-		strictEqual(capacityLimit(endpointCapacityFor({ target, runtime }, {})), 1);
+		strictEqual(capacityLimit(endpointCapacityFor({ connection, runtime, discoveredSlots: 2 }, {})), 2);
+		strictEqual(capacityLimit(endpointCapacityFor({ connection, runtime }, {})), 1);
 	});
 
 	it("names the root or action that exceeds the orchestrator scope in a subset denial", () => {

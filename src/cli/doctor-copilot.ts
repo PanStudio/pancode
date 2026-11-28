@@ -57,7 +57,9 @@ export async function copilotSignInReport(): Promise<CopilotSignInReport | null>
 	let active: boolean;
 	try {
 		const settings = readSettings();
-		targets = settings.connections.filter((target) => target.runtime === "copilot-sdk").map((target) => target.id);
+		targets = settings.connections
+			.filter((connection) => connection.runtime === "copilot-sdk")
+			.map((connection) => connection.id);
 		active = targets.some((id) => connectionIsActive(settings, id));
 	} catch {
 		// An unreadable settings file has its own doctor row.

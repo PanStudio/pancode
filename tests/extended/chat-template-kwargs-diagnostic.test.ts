@@ -83,11 +83,11 @@ describe("contracts/chat-template kwargs the runtime cannot carry", () => {
 		ok(message.includes("lmstudio"), message);
 		ok(message.includes("marks them unsupported"), message);
 		ok(runtimeResolutionWarnings(resolved.diagnostics).includes(message));
-		deepStrictEqual(resolved.target.modelRuntime.request.undeliverableChatTemplateKwargs, {
+		deepStrictEqual(resolved.connection.modelRuntime.request.undeliverableChatTemplateKwargs, {
 			keys: ["force_nonempty_content"],
 			declaredUnsupported: true,
 		});
-		strictEqual(resolved.target.modelRuntime.request.reasoningEffort, "none");
+		strictEqual(resolved.connection.modelRuntime.request.reasoningEffort, "none");
 	});
 
 	it("says nothing on llama.cpp, which carries the kwargs", () => {
@@ -102,8 +102,8 @@ describe("contracts/chat-template kwargs the runtime cannot carry", () => {
 			resolved.diagnostics.some((entry) => entry.code === "chat-template-kwargs-undeliverable"),
 			false,
 		);
-		strictEqual(resolved.target.modelRuntime.request.chatTemplateKwargs?.force_nonempty_content, true);
-		strictEqual(resolved.target.modelRuntime.request.undeliverableChatTemplateKwargs, undefined);
+		strictEqual(resolved.connection.modelRuntime.request.chatTemplateKwargs?.force_nonempty_content, true);
+		strictEqual(resolved.connection.modelRuntime.request.undeliverableChatTemplateKwargs, undefined);
 	});
 });
 
@@ -116,9 +116,9 @@ describe("template-option advisory presentation", () => {
 			getRuntime: () => lmstudio,
 			list: () => base.list().map((status) => ({ ...status, runtime: lmstudio })),
 		};
-		const target = providers.getConnection("fleet");
-		ok(target);
-		target.url = fixture.url;
+		const connection = providers.getConnection("fleet");
+		ok(connection);
+		connection.url = fixture.url;
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat.connection = "fleet";
 		settings.chat.model = fixture.modelId;

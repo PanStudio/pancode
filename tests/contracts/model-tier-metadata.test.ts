@@ -82,15 +82,15 @@ describe("model tier", () => {
 
 		const heuristic = resolveRuntimeConnection(providers, { connectionId: "tier-heuristic" });
 		ok(heuristic.ok);
-		strictEqual(heuristic.target.modelTier, "small");
+		strictEqual(heuristic.connection.modelTier, "small");
 		const override = resolveRuntimeConnection(providers, { connectionId: "tier-override" });
 		ok(override.ok);
-		strictEqual(override.target.modelTier, "frontier");
-		const snapshot = runtimeConnectionSnapshot(override.target);
+		strictEqual(override.connection.modelTier, "frontier");
+		const snapshot = runtimeConnectionSnapshot(override.connection);
 		strictEqual(snapshot.modelTier, "frontier");
-		deepStrictEqual(snapshotModelInfo(snapshot), runtimeModelInfo(override.target));
-		strictEqual(runtimeModelInfo(override.target).id, "llama-3.1-8b");
-		strictEqual(runtimeModelInfo(override.target).connection, "tier-override");
+		deepStrictEqual(snapshotModelInfo(snapshot), runtimeModelInfo(override.connection));
+		strictEqual(runtimeModelInfo(override.connection).id, "llama-3.1-8b");
+		strictEqual(runtimeModelInfo(override.connection).connection, "tier-override");
 	});
 });
 

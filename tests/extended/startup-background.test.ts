@@ -13,9 +13,14 @@ function fixture(startup = false) {
 	settings.fleet.default = { connection: "worker", model: "model", thinkingLevel: "off" };
 	settings.fleet.profiles = {};
 	settings.fleet.rosters = {};
-	const target = { id: "worker", runtime: "llamacpp", url: "http://127.0.0.1:9876/v1", cache: { warm: { startup } } };
+	const connection = {
+		id: "worker",
+		runtime: "llamacpp",
+		url: "http://127.0.0.1:9876/v1",
+		cache: { warm: { startup } },
+	};
 	const status = {
-		target,
+		connection,
 		available: true,
 		health: { lastCheckAt: null },
 		runtime: { tier: "local-native", kind: "http", synthesizeModel: () => ({ id: "model" }) },
@@ -26,7 +31,7 @@ function fixture(startup = false) {
 	const controller = new AbortController();
 	const providers = {
 		list: () => [status],
-		getConnection: (id: string) => (id === "worker" ? target : { id: "main", url: "http://127.0.0.1:9875/v1" }),
+		getConnection: (id: string) => (id === "worker" ? connection : { id: "main", url: "http://127.0.0.1:9875/v1" }),
 		probeConnection: async (id: string, options: { reasoning: boolean; tools: boolean }) => {
 			deepStrictEqual([options.reasoning, options.tools], [false, false]);
 			probes.push(id);
@@ -51,7 +56,7 @@ function fixture(startup = false) {
 	};
 	return {
 		input,
-		target,
+		connection,
 		status,
 		probes,
 		controller,
@@ -109,7 +114,7 @@ test("a turn or target change during preparation prevents the optional model cal
 		const f = fixture(true);
 		f.input.observe = async () => {
 			if (kind === "busy") f.busy();
-			else f.target.url = "http://127.0.0.1:9999/v1";
+			else f.connection.url = "http://127.0.0.1:9999/v1";
 			return { warm: "bounded", endpoint: "http://127.0.0.1:9876" } as never;
 		};
 		await prepareWorkerConnections(f.input);

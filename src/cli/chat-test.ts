@@ -16,7 +16,7 @@ const CHAT_TEST_TIMEOUT_MS = 15_000;
 
 export interface ChatTestRequest {
 	runtime: RuntimeDescriptor;
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	model: string;
 	/** A key the person typed or named this session; absent reads the stored credential. */
 	apiKey?: string;
@@ -38,11 +38,11 @@ export const sendChatTest: SendChatTest = async (request) => {
 			"../domains/providers/auth/index.js"
 		);
 		const { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } = await import("../domains/providers/side-call-auth.js");
-		const { runtime, target } = request;
+		const { runtime, connection } = request;
 		const auth =
 			request.apiKey !== undefined
 				? { apiKey: request.apiKey }
-				: !connectionRequiresAuth(target, runtime)
+				: !connectionRequiresAuth(connection, runtime)
 					? { apiKey: LOCAL_API_KEY_FALLBACK }
 					: await resolveSideCallAuth(
 							{
@@ -52,13 +52,13 @@ export const sendChatTest: SendChatTest = async (request) => {
 									options?: { signal?: AbortSignal; rejectedApiKey?: string },
 								) => openAuthStorage().resolveForConnection(resolveAuthConnection(t, r), options ?? {}),
 							} as never,
-							target,
+							connection,
 							runtime,
 							LOCAL_API_KEY_FALLBACK,
 							signal,
 						);
 		const result = await runOutOfTurnRound({
-			model: runtime.synthesizeModel(target, request.model, null),
+			model: runtime.synthesizeModel(connection, request.model, null),
 			messages: [],
 			systemPrompt: "Reply with OK.",
 			userText: "ping",

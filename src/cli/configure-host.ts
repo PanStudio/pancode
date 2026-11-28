@@ -39,7 +39,7 @@ export type HostedConnectionOptions =
 			/** The test request before saving: on unless false; a function replaces it in tests. */
 			verify?: boolean | SendChatTest;
 	  }
-	| { mode: "edit"; target: ConnectionDescriptor };
+	| { mode: "edit"; connection: ConnectionDescriptor };
 
 /** Loaded on target setup so the instant shell never evaluates wizard code. */
 export async function runHostedConnectionWizard(

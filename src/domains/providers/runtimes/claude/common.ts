@@ -37,7 +37,7 @@ export const claudeCodeCapabilities: CapabilityFlags = {
 };
 
 export function synthesizeClaudeDelegatedModel(input: {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -45,7 +45,7 @@ export function synthesizeClaudeDelegatedModel(input: {
 	apiFamily: RuntimeApiFamily;
 }): Model<Api> {
 	return synthesizeCatalogBackedModel({
-		target: input.target,
+		connection: input.connection,
 		wireModelId: input.wireModelId,
 		kb: input.kb,
 		defaultCapabilities: input.defaultCapabilities,

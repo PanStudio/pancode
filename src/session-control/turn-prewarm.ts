@@ -247,51 +247,51 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const refusal = admissionRefusal();
 		if (refusal) return { ran: false, reason: refusal };
 		const connectionId = deps.getSettings().chat.connection;
-		const target = connectionId ? deps.providers.getConnection(connectionId) : null;
-		if (!target) return { ran: false, reason: "unresolved" };
-		const targetSettings = JSON.stringify(target);
+		const connection = connectionId ? deps.providers.getConnection(connectionId) : null;
+		if (!connection) return { ran: false, reason: "unresolved" };
+		const targetSettings = JSON.stringify(connection);
 		const started = Date.now();
-		if (target.cache?.deployment?.backend === "lmstudio" && target.cache.warm?.startup !== true)
+		if (connection.cache?.deployment?.backend === "lmstudio" && connection.cache.warm?.startup !== true)
 			return { ran: false, reason: "disabled", detail: "local-warming-not-enabled" };
-		if (target.cache?.retention === "none") return { ran: false, reason: "disabled" };
-		if (target.pricing && target.pricing !== "free" && Object.values(target.pricing).some((rate) => rate > 0))
+		if (connection.cache?.retention === "none") return { ran: false, reason: "disabled" };
+		if (connection.pricing && connection.pricing !== "free" && Object.values(connection.pricing).some((rate) => rate > 0))
 			return { ran: false, reason: "deployment", detail: "paid-warming-disabled" };
-		const cooldown = Math.max(1000, target.cache?.warm?.cooldownMs ?? 60000);
+		const cooldown = Math.max(1000, connection.cache?.warm?.cooldownMs ?? 60000);
 		if (Date.now() - lastFinished < cooldown) return { ran: false, reason: "cooldown" };
 		const observe = deps.observeDeployment ?? observeCacheDeployment;
-		const descriptor = deps.providers.getRuntime(target.runtime);
+		const descriptor = deps.providers.getRuntime(connection.runtime);
 		if (!descriptor) return { ran: false, reason: "unresolved" };
-		const auth = await deps.providers.auth.resolveForConnection(target, descriptor, { signal: controller.signal });
+		const auth = await deps.providers.auth.resolveForConnection(connection, descriptor, { signal: controller.signal });
 		if (auth.refused) return { ran: false, reason: "unresolved", detail: "credential-refused" };
 		const observeOptions: Parameters<typeof observeCacheDeployment>[2] = {
 			signal: controller.signal,
 			...(auth.apiKey ? { routerApiKey: auth.apiKey } : {}),
 		};
-		const selectedModel = deps.getSettings().chat.model ?? target.defaultModel ?? "";
+		const selectedModel = deps.getSettings().chat.model ?? connection.defaultModel ?? "";
 		const stillSelected = () =>
-			JSON.stringify(deps.providers.getConnection(target.id)) === targetSettings &&
-			deps.getSettings().chat.connection === target.id &&
-			(deps.getSettings().chat.model ?? target.defaultModel ?? "") === selectedModel;
+			JSON.stringify(deps.providers.getConnection(connection.id)) === targetSettings &&
+			deps.getSettings().chat.connection === connection.id &&
+			(deps.getSettings().chat.model ?? connection.defaultModel ?? "") === selectedModel;
 		const canSend = () =>
 			!admissionRefusal() && !detached.has(controller) && !controller.signal.aborted && stillSelected();
-		let deployment: CacheDeploymentObservation = await observe(target, selectedModel, observeOptions);
+		let deployment: CacheDeploymentObservation = await observe(connection, selectedModel, observeOptions);
 		if (
 			deployment.warm !== "bounded" &&
 			!(
 				deployment.backend === "lmstudio" &&
 				deployment.reason === "model-not-loaded" &&
-				target.cache?.warm?.startup === true
+				connection.cache?.warm?.startup === true
 			)
 		) {
 			// A round a submit or a switch let go of no longer speaks for the selected target.
 			if (detached.has(controller) || controller.signal.aborted || !stillSelected())
 				return { ran: false, reason: "superseded" };
-			const backend = deployment.reason === "deployment-unbound" ? warmableBackend(target.runtime) : null;
+			const backend = deployment.reason === "deployment-unbound" ? warmableBackend(connection.runtime) : null;
 			return {
 				ran: false,
 				reason: "deployment",
 				detail: deployment.reason,
-				...(backend ? { unbound: { connectionId: target.id, backend } } : {}),
+				...(backend ? { unbound: { connectionId: connection.id, backend } } : {}),
 			};
 		}
 
@@ -302,9 +302,9 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const runtime = prepared.runtime;
 		const origin = deps.session?.current() ?? null;
 		if (
-			runtime.connectionId !== target.id ||
+			runtime.connectionId !== connection.id ||
 			runtime.wireModelId !== selectedModel ||
-			runtime.runtimeId !== target.runtime
+			runtime.runtimeId !== connection.runtime
 		)
 			return { ran: false, reason: "superseded" };
 		if (
@@ -326,7 +326,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		if (
 			deployment.backend === "lmstudio" &&
 			deployment.reason === "model-not-loaded" &&
-			target.cache?.warm?.startup === true &&
+			connection.cache?.warm?.startup === true &&
 			!admissionRefusal() &&
 			!controller.signal.aborted &&
 			!detached.has(controller) &&
@@ -337,7 +337,10 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 			// Wake-up is a tiny separate request; exact-prefix work follows only
 			// after residency is observed. Neither operation gates TUI startup.
 			const release = registerForegroundStream(deployment.endpoint);
-			const deadline = setTimeout(() => controller.abort(), Math.min(target.cache.warm.maxDurationMs ?? 30000, 120000));
+			const deadline = setTimeout(
+				() => controller.abort(),
+				Math.min(connection.cache.warm.maxDurationMs ?? 30000, 120000),
+			);
 			try {
 				const wake = await round({
 					...deps.callJournal?.(runtime, origin),
@@ -345,12 +348,12 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 					state: { systemPrompt: "", messages: [], tools: [], thinkingLevel: "off" },
 					...(auth.apiKey ? { apiKey: auth.apiKey } : {}),
 					signal: controller.signal,
-					maxInputTokens: Math.min(256, target.cache.warm.maxInputTokens ?? 256),
+					maxInputTokens: Math.min(256, connection.cache.warm.maxInputTokens ?? 256),
 					canSend,
 				});
 				telemetryHub().emit("prewarm.settled", {
 					round: "model-wake",
-					connectionId: target.id,
+					connectionId: connection.id,
 					model: selectedModel,
 					ttftMs: wake.timing.ttftMs,
 					apiMs: wake.timing.apiMs,
@@ -362,7 +365,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				clearTimeout(deadline);
 				release();
 			}
-			deployment = await observe(target, selectedModel, observeOptions);
+			deployment = await observe(connection, selectedModel, observeOptions);
 		}
 
 		if (deployment.warm !== "bounded") return { ran: false, reason: "deployment", detail: deployment.reason };
@@ -381,7 +384,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		if (detached.has(controller) || controller.signal.aborted) return { ran: false, reason: "superseded" };
 		// Binding/residency can change during preparation. Discovery itself never
 		// loads models and missing evidence leaves ordinary inference untouched.
-		deployment = await observe(target, runtime.wireModelId, observeOptions);
+		deployment = await observe(connection, runtime.wireModelId, observeOptions);
 		if (deployment.warm !== "bounded") return { ran: false, reason: "deployment", detail: deployment.reason };
 		const finalRefusal = admissionRefusal();
 		if (finalRefusal) return { ran: false, reason: finalRefusal };
@@ -416,7 +419,10 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const releaseBackend =
 			runtime.runtimeId === "litellm" && deployment.endpoint ? registerForegroundStream(deployment.endpoint) : null;
 		let result: Awaited<ReturnType<typeof round>>;
-		const deadline = setTimeout(() => controller.abort(), Math.min(target.cache?.warm?.maxDurationMs ?? 30000, 120000));
+		const deadline = setTimeout(
+			() => controller.abort(),
+			Math.min(connection.cache?.warm?.maxDurationMs ?? 30000, 120000),
+		);
 		try {
 			result = await round({
 				...deps.callJournal?.(runtime, origin),
@@ -431,7 +437,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 				signal: controller.signal,
 				maxInputTokens:
-					target.cache?.warm?.maxInputTokens ?? defaultWarmInputTokens(runtime.agent.state.model.contextWindow),
+					connection.cache?.warm?.maxInputTokens ?? defaultWarmInputTokens(runtime.agent.state.model.contextWindow),
 				canSend,
 			});
 		} finally {

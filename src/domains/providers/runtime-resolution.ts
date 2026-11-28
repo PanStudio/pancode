@@ -107,7 +107,7 @@ export interface RuntimeCapabilityDecision {
 
 export interface ResolvedRuntimeConnection {
 	connectionId: string;
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	runtimeId: string;
 	runtimeKind: RuntimeKind;
@@ -183,7 +183,7 @@ export interface RuntimeConnectionSnapshot {
 }
 
 export type RuntimeConnectionResolution =
-	| { ok: true; target: ResolvedRuntimeConnection; diagnostics: RuntimeResolutionDiagnostic[] }
+	| { ok: true; connection: ResolvedRuntimeConnection; diagnostics: RuntimeResolutionDiagnostic[] }
 	| { ok: false; diagnostics: RuntimeResolutionDiagnostic[] };
 
 export interface ResolveRuntimeConnectionInput {
@@ -207,15 +207,15 @@ function hasError(diagnostics: ReadonlyArray<RuntimeResolutionDiagnostic>): bool
 
 function statusFor(
 	providers: ProvidersContract,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	_wireModelId: string,
 ): ConnectionStatus {
-	const existing = providers.list().find((entry) => entry.target.id === target.id);
+	const existing = providers.list().find((entry) => entry.connection.id === connection.id);
 	if (existing) return existing;
-	const capabilities: CapabilityFlags = { ...runtime.defaultCapabilities, ...(target.capabilities ?? {}) };
+	const capabilities: CapabilityFlags = { ...runtime.defaultCapabilities, ...(connection.capabilities ?? {}) };
 	return {
-		target,
+		connection,
 		runtime,
 		available: true,
 		reason: "synthetic-status",
@@ -384,11 +384,11 @@ function probeReasoningApplies(status: ConnectionStatus, wireModelId: string): b
  * no live catalog yet.
  */
 function unknownModelDiagnostic(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	status: ConnectionStatus,
 	wireModelId: string,
 ): RuntimeResolutionDiagnostic | null {
-	const configured = (target.wireModels ?? []).map((id) => id.trim()).filter((id) => id.length > 0);
+	const configured = (connection.wireModels ?? []).map((id) => id.trim()).filter((id) => id.length > 0);
 	const probed = hasLiveModelCatalog(status);
 	const live = probed ? status.discoveredModels : null;
 	if (configured.length === 0 && live === null) return null;
@@ -405,13 +405,13 @@ function unknownModelDiagnostic(
 		return diagnostic(
 			"warning",
 			"model-catalog-unreadable",
-			`connection '${target.id}' returned no model list, so PanCode could not check whether '${wireModelId}' is served there; requests will send the id as-is. Re-read the catalog with: pancode connections --probe`,
+			`connection '${connection.id}' returned no model list, so PanCode could not check whether '${wireModelId}' is served there; requests will send the id as-is. Re-read the catalog with: pancode connections --probe`,
 		);
 	}
 	return diagnostic(
 		"warning",
 		"model-not-in-catalog",
-		`model '${wireModelId}' is not in connection '${target.id}' ${sources.join(" or ")}; requests will send the id as-is. Fix the settings entry or add the model to the server if this is unintended.`,
+		`model '${wireModelId}' is not in connection '${connection.id}' ${sources.join(" or ")}; requests will send the id as-is. Fix the settings entry or add the model to the server if this is unintended.`,
 	);
 }
 
@@ -420,7 +420,7 @@ function modelCapabilitiesFor(
 	status: ConnectionStatus,
 	wireModelId: string,
 ): ModelCapabilitiesResolution {
-	const detectedReasoning = providers.getDetectedReasoning(status.target.id, wireModelId);
+	const detectedReasoning = providers.getDetectedReasoning(status.connection.id, wireModelId);
 	return {
 		capabilities: resolveModelCapabilities(status, wireModelId, providers.knowledgeBase, { detectedReasoning }),
 		reasoningAuthoritative: detectedReasoning !== null || probeReasoningApplies(status, wireModelId),
@@ -440,8 +440,8 @@ export function resolveRuntimeConnection(
 		};
 	}
 
-	const target = providers.getConnection(connectionId);
-	if (!target) {
+	const connection = providers.getConnection(connectionId);
+	if (!connection) {
 		return {
 			ok: false,
 			diagnostics: [
@@ -450,11 +450,11 @@ export function resolveRuntimeConnection(
 		};
 	}
 
-	const runtime = providers.getRuntime(target.runtime);
+	const runtime = providers.getRuntime(connection.runtime);
 	if (!runtime) {
 		return {
 			ok: false,
-			diagnostics: [diagnostic("error", "runtime-not-registered", runtimeNotRegistered(target.runtime))],
+			diagnostics: [diagnostic("error", "runtime-not-registered", runtimeNotRegistered(connection.runtime))],
 		};
 	}
 
@@ -485,7 +485,7 @@ export function resolveRuntimeConnection(
 		};
 	}
 
-	const wireModelId = input.wireModelId?.trim() || target.defaultModel?.trim();
+	const wireModelId = input.wireModelId?.trim() || connection.defaultModel?.trim();
 	if (!wireModelId) {
 		return {
 			ok: false,
@@ -493,8 +493,8 @@ export function resolveRuntimeConnection(
 		};
 	}
 
-	const status = statusFor(providers, target, runtime, wireModelId);
-	const unknownModel = unknownModelDiagnostic(target, status, wireModelId);
+	const status = statusFor(providers, connection, runtime, wireModelId);
+	const unknownModel = unknownModelDiagnostic(connection, status, wireModelId);
 	if (unknownModel) diagnostics.push(unknownModel);
 
 	const requestedThinkingLevel = input.requestedThinkingLevel ?? "off";
@@ -508,7 +508,7 @@ export function resolveRuntimeConnection(
 	const observedLoadedContextWindow = loadedContextWindowForModel(status, wireModelId);
 	const loadedContextWindow = observedLoadedContextWindow;
 	const contextWindowDetails = resolveContextWindowDetails(
-		target,
+		connection,
 		runtime,
 		wireModelId,
 		providers.knowledgeBase,
@@ -523,7 +523,7 @@ export function resolveRuntimeConnection(
 	);
 	capabilities.contextWindow = contextWindowDetails.effectiveContextWindow;
 	const maxOutputTokensField = resolveMaxOutputTokensField(
-		target,
+		connection,
 		runtime,
 		wireModelId,
 		providers.knowledgeBase,
@@ -537,7 +537,7 @@ export function resolveRuntimeConnection(
 		diagnostics.push(diagnostic("warning", "context-window-unverified", contextWindowDetails.provenanceNotice));
 	}
 	// The server's report stands over an operator claim; say so where the resolved capabilities are shown.
-	for (const flag of ignoredCapabilityRaises(modelProbe, target.capabilities)) {
+	for (const flag of ignoredCapabilityRaises(modelProbe, connection.capabilities)) {
 		diagnostics.push(
 			diagnostic(
 				"info",
@@ -548,7 +548,7 @@ export function resolveRuntimeConnection(
 	}
 
 	const modelRuntime = resolveConnectionRuntimeCapabilities(
-		target,
+		connection,
 		runtime,
 		wireModelId,
 		capabilities,
@@ -573,16 +573,16 @@ export function resolveRuntimeConnection(
 	if (hasError(diagnostics)) return { ok: false, diagnostics };
 
 	const resolved: ResolvedRuntimeConnection = {
-		connectionId: target.id,
-		target,
+		connectionId: connection.id,
+		connection,
 		runtime,
 		runtimeId: runtime.id,
 		runtimeKind: runtime.kind,
 		apiFamily: runtime.apiFamily,
 		auth: runtime.auth,
-		authRequired: connectionRequiresAuth(target, runtime),
+		authRequired: connectionRequiresAuth(connection, runtime),
 		wireModelId,
-		...pricingBasisFields(resolveEffectivePricing(target, runtime, wireModelId)),
+		...pricingBasisFields(resolveEffectivePricing(connection, runtime, wireModelId)),
 		requestedThinkingLevel,
 		effectiveThinkingLevel: modelRuntime.thinking.effectiveLevel,
 		capabilities,
@@ -595,9 +595,9 @@ export function resolveRuntimeConnection(
 	};
 	if (runtime.tier !== undefined) resolved.runtimeTier = runtime.tier;
 	resolved.modelTier = resolvedModelTier(providers, resolved);
-	resolved.promptCaching = promptCachingFor(target, runtime);
+	resolved.promptCaching = promptCachingFor(connection, runtime);
 	if (toolsVerification) resolved.toolsVerification = toolsVerification;
-	return { ok: true, target: resolved, diagnostics };
+	return { ok: true, connection: resolved, diagnostics };
 }
 
 /**
@@ -637,8 +637,8 @@ function resolvedModelTier(
  * leaves retention to `PANCODE_ANTHROPIC_CACHE_RETENTION` and that says
  * none, the same order `effectiveCacheRetention` applies per request.
  */
-function promptCachingFor(target: ConnectionDescriptor, runtime: RuntimeDescriptor): boolean {
-	const retention = target.cache?.retention;
+function promptCachingFor(connection: ConnectionDescriptor, runtime: RuntimeDescriptor): boolean {
+	const retention = connection.cache?.retention;
 	if (retention !== undefined) return retention !== "none";
 	return !(runtime.apiFamily === "anthropic-messages" && process.env.PANCODE_ANTHROPIC_CACHE_RETENTION === "none");
 }
@@ -652,11 +652,12 @@ function toolsVerificationFor(status: ConnectionStatus, wireModelId: string): To
 	return out;
 }
 
-function modelHintPatch(target: ResolvedRuntimeConnection, model: unknown): Partial<CapabilityFlags> {
+function modelHintPatch(connection: ResolvedRuntimeConnection, model: unknown): Partial<CapabilityFlags> {
 	if (!model || typeof model !== "object") return {};
 	const record = model as Record<string, unknown>;
 	const patch: Partial<CapabilityFlags> = {};
-	if (!target.modelReasoningAuthoritative && typeof record.reasoning === "boolean") patch.reasoning = record.reasoning;
+	if (!connection.modelReasoningAuthoritative && typeof record.reasoning === "boolean")
+		patch.reasoning = record.reasoning;
 	// No vision patch: a synthesized model's input list comes from the runtime defaults, catalog and
 	// knowledge base without the live probe, so it can only discard what the resolution already knows.
 	return patch;
@@ -677,79 +678,82 @@ function withoutStaleRuntimeDiagnostics(
 
 /** The model a runtime builds for this route, and the resolution its hints refine: one synthesis for a live agent and a preview. */
 export function synthesizeConnectionModel(
-	target: ResolvedRuntimeConnection,
+	connection: ResolvedRuntimeConnection,
 	knowledgeBase?: KnowledgeBase | null,
 ): {
 	model: ReturnType<ResolvedRuntimeConnection["runtime"]["synthesizeModel"]>;
 	runtimeResolution: ResolvedRuntimeConnection;
 } {
-	const kbHit = knowledgeBase?.lookup(target.wireModelId, target.runtime.id) ?? null;
-	const model = target.runtime.synthesizeModel(target.target, target.wireModelId, kbHit);
-	const runtimeResolution = refineRuntimeConnectionWithModelHints(target, model, knowledgeBase);
+	const kbHit = knowledgeBase?.lookup(connection.wireModelId, connection.runtime.id) ?? null;
+	const model = connection.runtime.synthesizeModel(connection.connection, connection.wireModelId, kbHit);
+	const runtimeResolution = refineRuntimeConnectionWithModelHints(connection, model, knowledgeBase);
 	applyModelCapabilityPatch(model, runtimeResolution.capabilities);
 	return { model, runtimeResolution };
 }
 
 export function refineRuntimeConnectionWithModelHints(
-	target: ResolvedRuntimeConnection,
+	connection: ResolvedRuntimeConnection,
 	model: unknown,
 	knowledgeBase?: KnowledgeBase | null,
 ): ResolvedRuntimeConnection {
-	const patch = modelHintPatch(target, model);
+	const patch = modelHintPatch(connection, model);
 	const hintRecord = model && typeof model === "object" ? (model as Record<string, unknown>) : undefined;
 	// Pi's cloud catalog is a labeled model maximum. A synthesized local model
 	// repeats runtime defaults and cannot establish a serving window.
 	const modelHintContextWindow =
-		target.runtime.tier === "cloud" ? nonNegativeFiniteNumber(hintRecord?.contextWindow) : undefined;
+		connection.runtime.tier === "cloud" ? nonNegativeFiniteNumber(hintRecord?.contextWindow) : undefined;
 	const modelHintMaxOutputTokens =
-		target.runtime.tier === "cloud" ? positiveWindow(nonNegativeFiniteNumber(hintRecord?.maxTokens)) : undefined;
+		connection.runtime.tier === "cloud" ? positiveWindow(nonNegativeFiniteNumber(hintRecord?.maxTokens)) : undefined;
 	const windowHintDiffers =
 		modelHintContextWindow !== undefined &&
 		modelHintContextWindow > 0 &&
-		modelHintContextWindow !== target.contextWindowDetails.modelMaximum.value;
-	const maxOutputHintFillsUnknown = target.maxOutputTokensField.value === null && modelHintMaxOutputTokens !== undefined;
-	if (Object.keys(patch).length === 0 && !windowHintDiffers && !maxOutputHintFillsUnknown) return target;
-	const capabilities: CapabilityFlags = { ...target.capabilities, ...patch };
+		modelHintContextWindow !== connection.contextWindowDetails.modelMaximum.value;
+	const maxOutputHintFillsUnknown =
+		connection.maxOutputTokensField.value === null && modelHintMaxOutputTokens !== undefined;
+	if (Object.keys(patch).length === 0 && !windowHintDiffers && !maxOutputHintFillsUnknown) return connection;
+	const capabilities: CapabilityFlags = { ...connection.capabilities, ...patch };
 	const maxOutputTokensField: ResolvedNumericField = maxOutputHintFillsUnknown
 		? { value: modelHintMaxOutputTokens, source: "model-hint", kind: "model-maximum", observedAt: null }
-		: target.maxOutputTokensField;
+		: connection.maxOutputTokensField;
 	capabilities.maxTokens = maxOutputTokensField.value ?? 0;
 	const contextWindowDetails = resolveContextWindowDetails(
-		target.target,
-		target.runtime,
-		target.wireModelId,
+		connection.connection,
+		connection.runtime,
+		connection.wireModelId,
 		knowledgeBase ?? null,
-		target.contextWindowDetails.probedContextWindow,
+		connection.contextWindowDetails.probedContextWindow,
 		// A synthesized model hint carries the model's declared window, never the
 		// one the backend has open. Re-resolving without the loaded number would
 		// hand the planner the declared window back on the first refinement.
-		target.contextWindowDetails.loadedContextWindow,
+		connection.contextWindowDetails.loadedContextWindow,
 		modelHintContextWindow,
-		target.contextWindowDetails.contextWindowSlots,
-		target.contextWindowDetails.servingLimit.observedAt,
-		target.contextWindowDetails.contextWindowSource === "loaded"
-			? target.contextWindowDetails.servingLimit.observedAt
+		connection.contextWindowDetails.contextWindowSlots,
+		connection.contextWindowDetails.servingLimit.observedAt,
+		connection.contextWindowDetails.contextWindowSource === "loaded"
+			? connection.contextWindowDetails.servingLimit.observedAt
 			: null,
-		target.contextWindowDetails.modelMaximum.source === "probe" ? target.contextWindowDetails.modelMaximum.value : null,
-		target.contextWindowDetails.modelMaximum.observedAt,
+		connection.contextWindowDetails.modelMaximum.source === "probe"
+			? connection.contextWindowDetails.modelMaximum.value
+			: null,
+		connection.contextWindowDetails.modelMaximum.observedAt,
 	);
 	capabilities.contextWindow = contextWindowDetails.effectiveContextWindow;
 
 	const modelRuntime = resolveModelRuntimeCapabilities({
-		connectionId: target.connectionId,
-		runtimeId: target.runtimeId,
-		apiFamily: target.apiFamily,
-		modelId: target.wireModelId,
+		connectionId: connection.connectionId,
+		runtimeId: connection.runtimeId,
+		apiFamily: connection.apiFamily,
+		modelId: connection.wireModelId,
 		capabilities,
-		...(target.modelRuntime.quirks ? { quirks: target.modelRuntime.quirks } : {}),
-		configuredThinkingLevel: target.requestedThinkingLevel,
+		...(connection.modelRuntime.quirks ? { quirks: connection.modelRuntime.quirks } : {}),
+		configuredThinkingLevel: connection.requestedThinkingLevel,
 	});
-	const decisions = capabilityDecisions(target.runtime, capabilities);
-	const diagnostics = withoutStaleRuntimeDiagnostics(target.diagnostics, decisions);
-	appendThinkingDiagnostics(diagnostics, modelRuntime, target.requestedThinkingLevel);
+	const decisions = capabilityDecisions(connection.runtime, capabilities);
+	const diagnostics = withoutStaleRuntimeDiagnostics(connection.diagnostics, decisions);
+	appendThinkingDiagnostics(diagnostics, modelRuntime, connection.requestedThinkingLevel);
 	appendChatTemplateKwargsDiagnostics(diagnostics, modelRuntime);
 	return {
-		...target,
+		...connection,
 		capabilities,
 		capabilityDecisions: decisions,
 		modelRuntime,
@@ -760,38 +764,38 @@ export function refineRuntimeConnectionWithModelHints(
 	};
 }
 
-export function runtimeConnectionSnapshot(target: ResolvedRuntimeConnection): RuntimeConnectionSnapshot {
+export function runtimeConnectionSnapshot(connection: ResolvedRuntimeConnection): RuntimeConnectionSnapshot {
 	const snapshot: RuntimeConnectionSnapshot = {
-		connectionId: target.connectionId,
-		runtimeId: target.runtimeId,
-		runtimeKind: target.runtimeKind,
-		apiFamily: target.apiFamily,
-		auth: target.auth,
-		authRequired: target.authRequired,
-		wireModelId: target.wireModelId,
-		requestedThinkingLevel: target.requestedThinkingLevel,
-		effectiveThinkingLevel: target.effectiveThinkingLevel,
-		capabilities: { ...target.capabilityDecisions },
-		contextWindowField: { ...target.contextWindowDetails.servingLimit },
-		modelMaximumField: { ...target.contextWindowDetails.modelMaximum },
-		maxOutputTokensField: { ...target.maxOutputTokensField },
+		connectionId: connection.connectionId,
+		runtimeId: connection.runtimeId,
+		runtimeKind: connection.runtimeKind,
+		apiFamily: connection.apiFamily,
+		auth: connection.auth,
+		authRequired: connection.authRequired,
+		wireModelId: connection.wireModelId,
+		requestedThinkingLevel: connection.requestedThinkingLevel,
+		effectiveThinkingLevel: connection.effectiveThinkingLevel,
+		capabilities: { ...connection.capabilityDecisions },
+		contextWindowField: { ...connection.contextWindowDetails.servingLimit },
+		modelMaximumField: { ...connection.contextWindowDetails.modelMaximum },
+		maxOutputTokensField: { ...connection.maxOutputTokensField },
 		thinking: {
-			mechanism: target.modelRuntime.thinking.mechanism,
-			class: reasoningClassForMechanism(target.modelRuntime.thinking.mechanism),
-			display: target.modelRuntime.thinking.display,
-			supportedLevels: [...target.modelRuntime.thinking.supportedLevels],
-			budgetEnforcement: target.modelRuntime.thinking.budgetEnforcement,
-			noticeKind: target.modelRuntime.thinking.noticeKind,
-			notice: target.modelRuntime.thinking.notice,
+			mechanism: connection.modelRuntime.thinking.mechanism,
+			class: reasoningClassForMechanism(connection.modelRuntime.thinking.mechanism),
+			display: connection.modelRuntime.thinking.display,
+			supportedLevels: [...connection.modelRuntime.thinking.supportedLevels],
+			budgetEnforcement: connection.modelRuntime.thinking.budgetEnforcement,
+			noticeKind: connection.modelRuntime.thinking.noticeKind,
+			notice: connection.modelRuntime.thinking.notice,
 		},
-		request: { ...target.modelRuntime.request },
-		response: { ...target.modelRuntime.response },
-		diagnostics: target.diagnostics.map((entry) => ({ ...entry })),
+		request: { ...connection.modelRuntime.request },
+		response: { ...connection.modelRuntime.response },
+		diagnostics: connection.diagnostics.map((entry) => ({ ...entry })),
 	};
-	if (target.runtimeTier !== undefined) snapshot.runtimeTier = target.runtimeTier;
-	if (target.modelTier !== undefined) snapshot.modelTier = target.modelTier;
-	if (target.promptCaching !== undefined) snapshot.promptCaching = target.promptCaching;
-	if (target.toolsVerification !== undefined) snapshot.toolsVerification = { ...target.toolsVerification };
+	if (connection.runtimeTier !== undefined) snapshot.runtimeTier = connection.runtimeTier;
+	if (connection.modelTier !== undefined) snapshot.modelTier = connection.modelTier;
+	if (connection.promptCaching !== undefined) snapshot.promptCaching = connection.promptCaching;
+	if (connection.toolsVerification !== undefined) snapshot.toolsVerification = { ...connection.toolsVerification };
 	return snapshot;
 }
 
@@ -829,7 +833,7 @@ function positiveWindow(value: number | null | undefined): number | undefined {
 }
 
 function resolveMaxOutputTokensField(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	modelId: string,
 	knowledgeBase: KnowledgeBase | null,
@@ -837,7 +841,7 @@ function resolveMaxOutputTokensField(
 	observedAt: string | null,
 ): ResolvedNumericField {
 	const live = positiveWindow(probedMaxTokens);
-	const configured = positiveWindow(target.capabilities?.maxTokens);
+	const configured = positiveWindow(connection.capabilities?.maxTokens);
 	const modelMaximum =
 		positiveWindow(knowledgeBase?.lookup(modelId, runtime.id)?.entry.modelMaxOutput) ??
 		positiveWindow(getCatalogModelForRuntime(runtime.id, modelId)?.maxTokens);
@@ -857,7 +861,7 @@ function resolveMaxOutputTokensField(
 
 /** Keep a declared model maximum apart from the window this route serves. */
 export function resolveContextWindowDetails(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	wireModelId: string,
 	knowledgeBase: KnowledgeBase | null,
@@ -905,8 +909,8 @@ export function resolveContextWindowDetails(
 
 	const loadedWindow = positiveWindow(loadedContextWindow);
 	const probeWindow = positiveWindow(probedContextWindow);
-	const overrideWindow = positiveWindow(target.capabilities?.contextWindow);
-	const requestedWindow = positiveWindow(runtime.requestedContextWindow?.(target));
+	const overrideWindow = positiveWindow(connection.capabilities?.contextWindow);
+	const requestedWindow = positiveWindow(runtime.requestedContextWindow?.(connection));
 	// Only a model maximum is capped here. A loaded window, an override, and a
 	// requested window each name what the server serves, and none of them is cold.
 	const coldCap = (maximum: number): number =>

@@ -139,10 +139,10 @@ export function createTurnContextCache(shared: TurnContextScope) {
 		// A memory step on another endpoint disturbs nothing here, so the stamp is
 		// gated on the step having called the very server this session streams to.
 		shared.deps.bus?.subscribe("memory.step_completed", (payload: MemoryStepCompletedPayload) => {
-			const target = shared.state.runtime?.runtimeResolution.target;
-			if (target === undefined) return;
+			const connection = shared.state.runtime?.runtimeResolution.connection;
+			if (connection === undefined) return;
 			// Behind a model-routed gateway only a step on this session's own model shares its backend.
-			const own = [canonicalEndpointKey(target), modelEndpointKey(target, shared.state.runtime?.wireModelId)];
+			const own = [canonicalEndpointKey(connection), modelEndpointKey(connection, shared.state.runtime?.wireModelId)];
 			if (!own.includes(payload.endpointKey)) return;
 			noteColdReason("background_memory");
 		}) ?? null,

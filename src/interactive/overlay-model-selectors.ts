@@ -163,7 +163,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				: scope === "project"
 					? `active and saved for this project: ${swap}${timing}`
 					: `active this session: ${swap}${timing}`;
-		const down = deps.providers.list().find((status) => status.target.id === ref.target)?.health.status === "down";
+		const down = deps.providers.list().find((status) => status.connection.id === ref.target)?.health.status === "down";
 		const runtime = resolveModelRuntimeCapabilitiesForProviders(
 			deps.providers,
 			ref.target,
@@ -244,7 +244,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			deps.historyTokens?.(),
 			deps.routeLeavesCache?.({ target: ref.target, model: ref.model }) ?? false,
 		);
-		const status = deps.providers.list().find((entry) => entry.target.id === ref.target);
+		const status = deps.providers.list().find((entry) => entry.connection.id === ref.target);
 		const residency = status
 			? modelResidencySentence(modelResidencyWord(status, ref.model), ref.model, ref.target)
 			: null;

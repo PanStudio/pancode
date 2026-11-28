@@ -46,9 +46,9 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 		settings.fleet.default.model = fixture.modelId;
 		const context = dispatchStubContext({ settings });
 		const providers = createProvidersBundle(context);
-		const target = settings.connections[0];
-		ok(target);
-		providers.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
+		const connection = settings.connections[0];
+		ok(connection);
+		providers.contract.auth.setRuntimeOverrideForConnection(connection, litellm, "fixture");
 		const specs: WorkerSpec[] = [];
 		const bundle = makeDispatchBundle(
 			{

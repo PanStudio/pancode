@@ -255,7 +255,7 @@ describe("provider transport boundary", () => {
 
 	it("sends one normalized OpenAI-compatible request and returns the streamed answer", async () => {
 		const model = synthesizeOpenAICompatModel({
-			target: {
+			connection: {
 				id: "local",
 				runtime: "openai-compat",
 				url: "http://localhost:1234/v1/",
@@ -319,7 +319,7 @@ describe("provider transport boundary", () => {
 	it("reports the response model id, cache-read count and llama.cpp timings only when the stream carried them", async () => {
 		const done = async (chunks: ReadonlyArray<Record<string, unknown>>) => {
 			const model = synthesizeOpenAICompatModel({
-				target: { id: "local", runtime: "llamacpp", url: "http://llama.invalid:8080", lifecycle: "user-managed" },
+				connection: { id: "local", runtime: "llamacpp", url: "http://llama.invalid:8080", lifecycle: "user-managed" },
 				wireModelId: "wire-model",
 				kb: null,
 				defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
@@ -570,10 +570,10 @@ describe("provider transport boundary", () => {
 			strictEqual(headers.get("authorization"), null);
 			return new Response(JSON.stringify({ data: [{ id: "claude-model" }] }));
 		});
-		const target = { id: "keyed", runtime: "anthropic-compat", url: "http://localhost:8080" };
+		const connection = { id: "keyed", runtime: "anthropic-compat", url: "http://localhost:8080" };
 		const ctx = { credentialsPresent: new Set<string>(), httpTimeoutMs: 100, authToken: "target-test-key" };
-		strictEqual((await anthropicCompatRuntime.probe?.(target, ctx))?.ok, true);
-		deepStrictEqual(await anthropicCompatRuntime.probeModels?.(target, ctx), ["claude-model"]);
+		strictEqual((await anthropicCompatRuntime.probe?.(connection, ctx))?.ok, true);
+		deepStrictEqual(await anthropicCompatRuntime.probeModels?.(connection, ctx), ["claude-model"]);
 	});
 
 	it("loads configured runtime packages for providers and worker rehydration", async () => {
@@ -631,13 +631,13 @@ describe("provider transport boundary", () => {
 		const stub = await startGeminiStub();
 		const saved = { GOOGLE_API_KEY: process.env.GOOGLE_API_KEY, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
 		try {
-			const target = { id: "gem", runtime: "google", url: `${stub.url}/v1beta` };
+			const connection = { id: "gem", runtime: "google", url: `${stub.url}/v1beta` };
 			const ctx = (authToken?: string) => ({
 				credentialsPresent: new Set<string>(),
 				httpTimeoutMs: 2000,
 				...(authToken ? { authToken } : {}),
 			});
-			const listed = await googleRuntime.probe?.(target, ctx("gem-test-key"));
+			const listed = await googleRuntime.probe?.(connection, ctx("gem-test-key"));
 			strictEqual(listed?.ok, true);
 			deepStrictEqual(listed?.models, ["gemini-a", "gemini-b"]);
 			deepStrictEqual(listed?.modelLabels, { "gemini-b": "Gemini B" });
@@ -646,7 +646,7 @@ describe("provider transport boundary", () => {
 				{ path: "/v1beta/models?pageSize=1000&pageToken=page-2", key: "gem-test-key" },
 			]);
 
-			const refused = await googleRuntime.probe?.(target, ctx("bad-key"));
+			const refused = await googleRuntime.probe?.(connection, ctx("bad-key"));
 			strictEqual(refused?.ok, false);
 			strictEqual(refused?.authFailed, true);
 			strictEqual(refused?.failureKind, "authentication");
@@ -655,7 +655,7 @@ describe("provider transport boundary", () => {
 			delete process.env.GOOGLE_API_KEY;
 			delete process.env.GEMINI_API_KEY;
 			const before = stub.requests.length;
-			const keyless = await googleRuntime.probe?.(target, ctx());
+			const keyless = await googleRuntime.probe?.(connection, ctx());
 			strictEqual(keyless?.failureKind, "missing");
 			strictEqual(stub.requests.length, before, "a keyless listing must not reach the API");
 		} finally {
@@ -716,7 +716,7 @@ describe("provider transport boundary", () => {
 			try {
 				const providers = loaded.getContract("providers");
 				await providers?.probeAllLive();
-				const status = providers?.list().find((entry) => entry.target.id === "gem");
+				const status = providers?.list().find((entry) => entry.connection.id === "gem");
 				strictEqual(status?.health.status, "degraded");
 				strictEqual(status?.health.lastError, "default model 'gemini-unlisted' is not advertised by the connection");
 			} finally {

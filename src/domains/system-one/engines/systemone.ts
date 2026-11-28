@@ -19,7 +19,7 @@ import { resolveToken } from "./shared.js";
 
 export interface SystemOneEngineInput {
 	readonly name: string;
-	readonly target: ConnectionDescriptor;
+	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string | null;
 	readonly host: EngineHost;
@@ -47,10 +47,10 @@ function convert(raw: DecisionAnswer, question: Question): EngineReply["answers"
 const NO_CREDENTIALS: ReadonlySet<string> = new Set();
 
 export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngine {
-	const { name, target, runtime, model, host } = input;
+	const { name, connection, runtime, model, host } = input;
 	const decide = runtime.decide;
 	if (decide === undefined) throw new Error(`runtime '${runtime.id}' does not answer typed decisions`);
-	const asked = model ?? target.defaultModel ?? runtime.decisionAlias?.defaultModel ?? null;
+	const asked = model ?? connection.defaultModel ?? runtime.decisionAlias?.defaultModel ?? null;
 	const profile = profileFor(input.profile);
 	// A profile's tokenizer counts options once it is cached; until then its byte proof applies.
 	void profile.tokenizer?.load().catch(() => {
@@ -62,20 +62,20 @@ export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngi
 		profile: profile.id,
 		capabilities: engineCapabilities(
 			profile,
-			target.capabilities?.contextWindow ?? runtime.defaultCapabilities.contextWindow,
+			connection.capabilities?.contextWindow ?? runtime.defaultCapabilities.contextWindow,
 		),
 		destination: {
-			connectionId: target.id,
+			connectionId: connection.id,
 			runtimeId: runtime.id,
 			wireModelId: asked,
-			...(target.url !== undefined ? { url: target.url } : {}),
+			...(connection.url !== undefined ? { url: connection.url } : {}),
 		},
 		async decide(request: EngineRequest): Promise<EngineReply> {
 			// The same admission an LLM engine passes opens this round trip's journal call, so its tokens reach
 			// telemetry, cost and usage readers and the decided event cites it (bt-33, #429).
 			const recordUsage = await host.admitLlmRequest?.({
 				engine: name,
-				connectionId: target.id,
+				connectionId: connection.id,
 				model: asked ?? "default",
 				signal: request.signal,
 			});
@@ -83,7 +83,7 @@ export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngi
 			const send = async (): Promise<DecideResult> => {
 				const call = telemetryCallInContext();
 				call?.stage("auth", "start");
-				const authToken = await resolveToken(host, target, runtime, request.signal);
+				const authToken = await resolveToken(host, connection, runtime, request.signal);
 				call?.stage("auth", "end");
 				request.signal.throwIfAborted();
 				const ctx: ProbeContext = {
@@ -99,7 +99,7 @@ export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngi
 				call?.stage("send", "start");
 				return decide.call(
 					runtime,
-					target,
+					connection,
 					{
 						state: request.state,
 						questions: request.questions as Record<string, DecisionQuestion>,
@@ -144,12 +144,12 @@ export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngi
 				if (answer !== null) answers[id] = answer;
 			}
 			if (Object.keys(answers).length === 0) {
-				throw new Error(`System One (${target.id}) returned no usable answer`);
+				throw new Error(`System One (${connection.id}) returned no usable answer`);
 			}
 			// The wire reports "unknown" when a server names no model. The requested
 			// id is no substitute: a server that does not echo its build could be anything.
 			const reported = result.model.trim();
-			const build = reported.length > 0 && reported !== "unknown" ? reported : `${target.id}/${asked ?? "default"}`;
+			const build = reported.length > 0 && reported !== "unknown" ? reported : `${connection.id}/${asked ?? "default"}`;
 			return {
 				build,
 				answers,

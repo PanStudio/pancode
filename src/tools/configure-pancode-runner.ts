@@ -211,7 +211,7 @@ function changePath(change: ConfigurePancodeChange): string {
 
 function valueAt(settings: Readonly<PancodeSettings>, change: ConfigurePancodeChange): unknown {
 	return change.kind === "target"
-		? settings.connections.find((target) => target.id === change.id)
+		? settings.connections.find((connection) => connection.id === change.id)
 		: getAtPath(settings, change.path);
 }
 
@@ -220,16 +220,16 @@ function applyChange(settings: PancodeSettings, change: ConfigurePancodeChange):
 		applyControlValue(settings, change.path, change.value, settingsRuntimeFacts());
 		return;
 	}
-	const index = settings.connections.findIndex((target) => target.id === change.id);
-	if (index < 0) settings.connections.push(structuredClone(change.target));
-	else settings.connections[index] = structuredClone(change.target);
+	const index = settings.connections.findIndex((connection) => connection.id === change.id);
+	if (index < 0) settings.connections.push(structuredClone(change.connection));
+	else settings.connections[index] = structuredClone(change.connection);
 }
 
 /** The target a `connections.<id>` path names: a saved id as written, or a new id without dots. */
 function connectionIdOf(saved: PancodeSettings, path: string): { id: string } | { error: string } | null {
 	if (!path.startsWith("connections.")) return null;
 	const id = path.slice("connections.".length);
-	if (saved.connections.some((target) => target.id === id)) return { id };
+	if (saved.connections.some((connection) => connection.id === id)) return { id };
 	if (CONNECTION_PATH.test(path)) return { id };
 	return {
 		error: `path ${JSON.stringify(path)} names no connection; use connections.<id> with a JSON object value, for example connections.gw with {"url":"http://host:4000/v1"}`,
@@ -245,12 +245,12 @@ function buildChange(
 	if (connectionId !== null && "error" in connectionId) return connectionId;
 	if (connectionId !== null) {
 		const merged = mergeConnection(
-			saved.connections.find((target) => target.id === connectionId.id),
+			saved.connections.find((connection) => connection.id === connectionId.id),
 			connectionId.id,
 			value,
 		);
 		if ("error" in merged) return merged;
-		const change: ConfigurePancodeChange = { kind: "target", id: connectionId.id, target: merged.target };
+		const change: ConfigurePancodeChange = { kind: "target", id: connectionId.id, connection: merged.connection };
 		const candidate = structuredClone(saved);
 		applyChange(candidate, change);
 		return { change, candidate };
@@ -276,7 +276,7 @@ function mergeConnection(
 	existing: ConnectionDescriptor | undefined,
 	id: string,
 	value: string,
-): { target: ConnectionDescriptor } | { error: string } {
+): { connection: ConnectionDescriptor } | { error: string } {
 	let patch: unknown;
 	try {
 		patch = JSON.parse(value);
@@ -295,16 +295,16 @@ function mergeConnection(
 			error: `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`,
 		};
 	}
-	const target: ConnectionDescriptor = existing ? structuredClone(existing) : { id, runtime: "" };
+	const connection: ConnectionDescriptor = existing ? structuredClone(existing) : { id, runtime: "" };
 	if ("runtime" in fields) {
 		if (typeof fields.runtime !== "string" || findBuiltinRuntimeBootMetadata(fields.runtime) === null) {
 			return {
 				error: `unknown runtime ${JSON.stringify(fields.runtime)}; pancode configure --list names the runtimes`,
 			};
 		}
-		target.runtime = fields.runtime;
+		connection.runtime = fields.runtime;
 	}
-	if (target.runtime === "") return { error: `a new connection needs a runtime, for example {"runtime":"litellm"}` };
+	if (connection.runtime === "") return { error: `a new connection needs a runtime, for example {"runtime":"litellm"}` };
 	if ("url" in fields) {
 		const url = fields.url;
 		if (typeof url !== "string") return { error: "url is a string" };
@@ -320,12 +320,12 @@ function mergeConnection(
 		if ([...parsed.searchParams.keys()].some((key) => SECRET_QUERY.test(key))) {
 			return { error: "the url must not carry a key or token in its query" };
 		}
-		target.url = url;
+		connection.url = url;
 	}
 	for (const key of ["defaultModel"] as const) {
 		if (key in fields) {
 			if (typeof fields[key] !== "string" || fields[key] === "") return { error: `${key} is a non-empty string` };
-			target[key] = fields[key] as string;
+			connection[key] = fields[key] as string;
 		}
 	}
 	if ("wireModels" in fields) {
@@ -333,18 +333,21 @@ function mergeConnection(
 		if (!Array.isArray(models) || !models.every((model) => typeof model === "string")) {
 			return { error: "wireModels is an array of model id strings" };
 		}
-		target.wireModels = [...(models as string[])];
+		connection.wireModels = [...(models as string[])];
 	}
 	if ("modelRouter" in fields) {
 		if (typeof fields.modelRouter !== "boolean") return { error: "modelRouter is true or false" };
-		target.modelRouter = fields.modelRouter;
+		connection.modelRouter = fields.modelRouter;
 	}
 	if ("capabilities" in fields) {
 		const capabilities = fields.capabilities;
 		if (capabilities === null || typeof capabilities !== "object" || Array.isArray(capabilities)) {
 			return { error: "capabilities is a JSON object" };
 		}
-		target.capabilities = { ...(target.capabilities ?? {}), ...(capabilities as ConnectionDescriptor["capabilities"]) };
+		connection.capabilities = {
+			...(connection.capabilities ?? {}),
+			...(capabilities as ConnectionDescriptor["capabilities"]),
+		};
 	}
 	if ("auth" in fields) {
 		const auth = fields.auth;
@@ -356,7 +359,7 @@ function mergeConnection(
 				error: `configure_pancode never stores credentials; auth may name only apiKeyEnvVar (an environment variable NAME) or oauthProfile. The operator stores a key with pancode auth login ${id}.`,
 			};
 		}
-		const next = { ...(target.auth ?? {}) };
+		const next = { ...(connection.auth ?? {}) };
 		if ("apiKeyEnvVar" in entries) {
 			if (typeof entries.apiKeyEnvVar !== "string" || !ENV_NAME.test(entries.apiKeyEnvVar)) {
 				return {
@@ -371,24 +374,24 @@ function mergeConnection(
 			}
 			next.oauthProfile = entries.oauthProfile;
 		}
-		target.auth = next;
+		connection.auth = next;
 	}
-	return { target };
+	return { connection };
 }
 
 /** What the operator runs when PanCode may only propose. */
 function operatorSteps(change: ConfigurePancodeChange): string {
 	if (change.kind === "target") {
-		const target = change.target;
+		const connection = change.connection;
 		const flags = [
-			`--id ${target.id}`,
-			`--runtime ${target.runtime}`,
-			...(target.url ? [`--url ${target.url}`] : []),
-			...(target.defaultModel ? [`--model ${target.defaultModel}`] : []),
-			...(target.auth?.apiKeyEnvVar ? [`--api-key-env ${target.auth.apiKeyEnvVar}`] : []),
-			...(target.modelRouter ? ["--model-router"] : []),
+			`--id ${connection.id}`,
+			`--runtime ${connection.runtime}`,
+			...(connection.url ? [`--url ${connection.url}`] : []),
+			...(connection.defaultModel ? [`--model ${connection.defaultModel}`] : []),
+			...(connection.auth?.apiKeyEnvVar ? [`--api-key-env ${connection.auth.apiKeyEnvVar}`] : []),
+			...(connection.modelRouter ? ["--model-router"] : []),
 		];
-		return `Operator steps: run \`pancode configure ${flags.join(" ")}\`, or open /settings in an interactive PanCode session at autonomy default and ask Panos to apply this proposal there. A key is stored by the operator with \`pancode auth login ${target.id}\`.`;
+		return `Operator steps: run \`pancode configure ${flags.join(" ")}\`, or open /settings in an interactive PanCode session at autonomy default and ask Panos to apply this proposal there. A key is stored by the operator with \`pancode auth login ${connection.id}\`.`;
 	}
 	return `Operator steps: open /settings in an interactive PanCode session and set ${change.path}, or ask Panos there at autonomy default to apply this proposal, or edit it with \`pancode configure --edit\`.`;
 }

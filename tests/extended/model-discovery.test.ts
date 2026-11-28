@@ -18,7 +18,7 @@ function makeStatus(
 	models: string[] = ["model-a"],
 ): ConnectionStatus {
 	return {
-		target: { id: "test-target", runtime: "test-runtime", defaultModel: "model-a" },
+		connection: { id: "test-target", runtime: "test-runtime", defaultModel: "model-a" },
 		runtime: null,
 		available: true,
 		reason: "test",
@@ -55,7 +55,7 @@ describe("contracts/model-discovery", () => {
 		deepStrictEqual(chatPickerModels({ models, modelCapabilities }), ["dynamo/qwen3.8-27b"]);
 		const status: ConnectionStatus = {
 			...makeStatus("probe", models),
-			target: { id: "gw", runtime: "litellm", defaultModel: "zbook/nomic-embed-text-GGUF" },
+			connection: { id: "gw", runtime: "litellm", defaultModel: "zbook/nomic-embed-text-GGUF" },
 			probeModelCapabilities: modelCapabilities,
 		};
 		deepStrictEqual(

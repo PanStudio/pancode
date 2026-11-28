@@ -31,13 +31,13 @@ it("embeds ordered typed modalities, prefixes text and isolates exact profile re
 		server.closeAllConnections();
 		server.close();
 	});
-	const target = {
+	const connection = {
 		id: "fixture",
 		runtime: "litellm",
 		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
 	};
 	const service = createEmbeddingService({
-		route: { target, model: "gemma", modalities: ["text", "image", "audio", "mixed"] },
+		route: { connection, model: "gemma", modalities: ["text", "image", "audio", "mixed"] },
 	});
 	const profile = { ...embeddingGemma2Q8Profile({ model: "gemma", assetIdentity: "sha256:fixture" }), dimensions: 2 };
 	const image = { kind: "image", mimeType: "image/png", data: "YWJj" } as const;
@@ -81,7 +81,7 @@ it("embeds ordered typed modalities, prefixes text and isolates exact profile re
 		(e: unknown) => e instanceof EmbeddingError && e.code === "unsupported",
 	);
 	await assert.rejects(service.embed({ profile, task: "query", inputs: [{ ...image, data: "bad!" }] }), /base64/);
-	const release = registerForegroundStream(canonicalEndpointKey(target) ?? "invalid");
+	const release = registerForegroundStream(canonicalEndpointKey(connection) ?? "invalid");
 	await assert.rejects(
 		service.embed({ profile, task: "query", priority: "background", inputs: [{ kind: "text", text: "find" }] }),
 		(e: unknown) => e instanceof EmbeddingError && e.code === "paused",
@@ -105,12 +105,12 @@ it("rejects malformed responses and cancels transport without retrying", async (
 		server.closeAllConnections();
 		server.close();
 	});
-	const target = {
+	const connection = {
 		id: "fixture",
 		runtime: "llamacpp-embed",
 		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
 	};
-	const service = createEmbeddingService({ route: { target, model: "gemma", modalities: ["text"] } });
+	const service = createEmbeddingService({ route: { connection, model: "gemma", modalities: ["text"] } });
 	const profile = { ...embeddingGemma2Q8Profile({ model: "gemma", assetIdentity: "fixture" }), dimensions: 2 };
 	const request = { profile, task: "query", inputs: [{ kind: "text", text: "find" }] } as const;
 	await assert.rejects(service.embed(request), /differs/);
@@ -141,7 +141,7 @@ it("rejects malformed responses and cancels transport without retrying", async (
 	});
 	const background = service.embed({ ...request, priority: "background" });
 	await started;
-	const release = registerForegroundStream(canonicalEndpointKey(target) ?? "invalid");
+	const release = registerForegroundStream(canonicalEndpointKey(connection) ?? "invalid");
 	await assert.rejects(background, (e: unknown) => e instanceof EmbeddingError && e.code === "paused");
 	release();
 	assert.equal(calls, 9);

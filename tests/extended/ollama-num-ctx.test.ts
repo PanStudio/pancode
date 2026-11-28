@@ -44,8 +44,8 @@ async function ollama(): Promise<{
 	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, chats };
 }
 
-async function chat(target: ConnectionDescriptor): Promise<void> {
-	const model = ollamaRuntime.synthesizeModel?.(target, MODEL, null) as Model<"ollama-native">;
+async function chat(connection: ConnectionDescriptor): Promise<void> {
+	const model = ollamaRuntime.synthesizeModel?.(connection, MODEL, null) as Model<"ollama-native">;
 	const result = await ollamaNativeApiProvider
 		.stream(model, { messages: [{ role: "user", content: "hello", timestamp: 0 }] })
 		.result();
@@ -69,26 +69,26 @@ it("sends no num_ctx when none is configured, so a shared server is not made to 
 	strictEqual("num_ctx" in (server.chats[0]?.options ?? {}), false);
 });
 
-function plan(target: ConnectionDescriptor, maximum: number | null, loaded: number | null) {
-	return resolveContextWindowDetails(target, ollamaRuntime, MODEL, null, maximum, loaded);
+function plan(connection: ConnectionDescriptor, maximum: number | null, loaded: number | null) {
+	return resolveContextWindowDetails(connection, ollamaRuntime, MODEL, null, maximum, loaded);
 }
 
 it("plans against numCtx over the loaded window the next request will replace", () => {
-	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
+	const connection: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
 
-	const details = plan(target, 262_144, 32_768);
+	const details = plan(connection, 262_144, 32_768);
 
 	strictEqual(details.effectiveContextWindow, 65_536);
 	strictEqual(details.contextWindowSource, "connection-override");
 });
 
 it("caps numCtx at the model maximum and at a smaller explicit window", () => {
-	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 524_288 } };
-	const capped = plan(target, 262_144, null);
+	const connection: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 524_288 } };
+	const capped = plan(connection, 262_144, null);
 	strictEqual(capped.effectiveContextWindow, 262_144);
 	strictEqual(capped.contextWindowSource, "probe");
 
-	const overridden = plan({ ...target, capabilities: { contextWindow: 40_960 } }, 262_144, null);
+	const overridden = plan({ ...connection, capabilities: { contextWindow: 40_960 } }, 262_144, null);
 	strictEqual(overridden.effectiveContextWindow, 40_960);
 });
 
@@ -100,16 +100,16 @@ it("keeps the loaded window in charge when numCtx is unset", () => {
 });
 
 it("validates connections[].ollama.numCtx as a positive integer", () => {
-	const target = (ollama: unknown) => ({
+	const connection = (ollama: unknown) => ({
 		connections: [{ id: "o", runtime: "ollama", url: "http://127.0.0.1:11434", ollama }],
 	});
 
-	const valid = validateSettings(target({ numCtx: 65_536 }));
+	const valid = validateSettings(connection({ numCtx: 65_536 }));
 	deepStrictEqual(valid.issues, []);
 	deepStrictEqual(valid.settings.connections[0]?.ollama, { numCtx: 65_536 });
 
 	for (const bad of [{ numCtx: 0 }, { numCtx: 1.5 }, { numCtx: "65536" }, { numCtx: 1, keepAlive: 1 }]) {
-		const result = validateSettings(target(bad));
+		const result = validateSettings(connection(bad));
 		strictEqual(result.issues.length > 0, true, JSON.stringify(bad));
 	}
 });
@@ -133,15 +133,15 @@ it("plans a loaded model at its loaded window, not the cold cap", () => {
 });
 
 it("plans a cold model at a configured numCtx", () => {
-	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
+	const connection: ConnectionDescriptor = { id: "o", runtime: "ollama", ollama: { numCtx: 65_536 } };
 
-	strictEqual(plan(target, 262_144, null).effectiveContextWindow, 65_536);
+	strictEqual(plan(connection, 262_144, null).effectiveContextWindow, 65_536);
 });
 
 it("drops thinking blocks from foreign models while keeping same-model thinking and non-thinking content", async () => {
 	const server = await ollama();
-	const target: ConnectionDescriptor = { id: "o", runtime: "ollama", url: server.url, defaultModel: MODEL };
-	const model = ollamaRuntime.synthesizeModel?.(target, MODEL, null) as Model<"ollama-native">;
+	const connection: ConnectionDescriptor = { id: "o", runtime: "ollama", url: server.url, defaultModel: MODEL };
+	const model = ollamaRuntime.synthesizeModel?.(connection, MODEL, null) as Model<"ollama-native">;
 	const usage = {
 		input: 0,
 		output: 0,

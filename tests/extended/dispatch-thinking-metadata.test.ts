@@ -28,8 +28,8 @@ async function setup(beforeMetadata?: () => Promise<void>) {
 	settings.fleet.default.model = fixture.modelId;
 	const context = dispatchStubContext({ settings });
 	const providers = createProvidersBundle(context);
-	for (const target of settings.connections)
-		providers.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
+	for (const connection of settings.connections)
+		providers.contract.auth.setRuntimeOverrideForConnection(connection, litellm, "fixture");
 	await providers.extension.start();
 	const specs: WorkerSpec[] = [];
 	const probes: Array<ReturnType<typeof providers.contract.probeConnection>> = [];
@@ -216,9 +216,9 @@ test("a URL changed while metadata is pending cannot silently reroute the worker
 	});
 	try {
 		changeRoute = () => {
-			const target = f.settings.connections[0];
-			ok(target);
-			target.url = `${f.fixture.url}/changed`;
+			const connection = f.settings.connections[0];
+			ok(connection);
+			connection.url = `${f.fixture.url}/changed`;
 		};
 		await rejects(f.dispatch.dispatch(f.request), /worker route changed during model metadata preparation/u);
 		strictEqual(f.specs.length, 0);

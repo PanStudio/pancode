@@ -303,8 +303,8 @@ export async function executeSemanticRequest(
 	const config = context.settings.context.semantic;
 	context.signal.throwIfAborted();
 	if (request.command === "configure") {
-		const target = context.settings.connections.find((entry) => entry.id === request.target);
-		if (!target || !["llamacpp-embed", "litellm"].includes(target.runtime))
+		const connection = context.settings.connections.find((entry) => entry.id === request.target);
+		if (!connection || !["llamacpp-embed", "litellm"].includes(connection.runtime))
 			throw new Error("--connection must name a configured llama.cpp embedding or LiteLLM connection");
 		if (request.profile && request.profile !== "embeddinggemma-2-q8-768")
 			throw new Error("Only profile embeddinggemma-2-q8-768 is supported by this bridge");

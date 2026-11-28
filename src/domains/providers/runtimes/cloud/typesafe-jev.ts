@@ -48,19 +48,19 @@ interface TypeSafeModelsResponse {
 	models?: Array<{ name?: unknown; description?: unknown }>;
 }
 
-function authHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
-	const headers: Record<string, string> = { ...(target.auth?.headers ?? {}) };
-	const envName = target.auth?.apiKeyEnvVar ?? "TYPESAFE_API_KEY";
+function authHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
+	const headers: Record<string, string> = { ...(connection.auth?.headers ?? {}) };
+	const envName = connection.auth?.apiKeyEnvVar ?? "TYPESAFE_API_KEY";
 	const key = ctx.authToken ?? (ctx.credentialsPresent.has(envName) ? process.env[envName]?.trim() : undefined);
 	if (key) headers.authorization = `Bearer ${key}`;
 	return headers;
 }
 
-async function fetchModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+async function fetchModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 	const opts = {
-		url: `${systemOneBaseUrl(target, TYPESAFE_BASE_URL)}/models`,
+		url: `${systemOneBaseUrl(connection, TYPESAFE_BASE_URL)}/models`,
 		timeoutMs: ctx.httpTimeoutMs,
-		headers: authHeaders(target, ctx),
+		headers: authHeaders(connection, ctx),
 	} as const;
 	const result = await (ctx.signal
 		? probeJson<TypeSafeModelsResponse>({ ...opts, signal: ctx.signal })
@@ -77,7 +77,7 @@ async function fetchModels(target: ConnectionDescriptor, ctx: ProbeContext): Pro
 	const out: ProbeResult = { ok: true, models };
 	if (result.latencyMs !== undefined) out.latencyMs = result.latencyMs;
 	if (Object.keys(modelLabels).length > 0) out.modelLabels = modelLabels;
-	const configured = target.defaultModel?.trim();
+	const configured = connection.defaultModel?.trim();
 	if (configured && models.length > 0 && !models.includes(configured)) {
 		if (KNOWN_MODELS.includes(configured)) {
 			// TypeSafe serves the pin without listing it; report it as served so the
@@ -104,16 +104,16 @@ const typesafeJevRuntime: RuntimeDescriptor = {
 	// Not a conversational target; the configure wizard must not offer it.
 	hidden: true,
 	decisionAlias: { name: "jev", defaultModel: DEFAULT_MODEL, profile: "jev" },
-	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		return fetchModels(target, ctx);
+	probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		return fetchModels(connection, ctx);
 	},
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const result = await fetchModels(target, ctx);
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const result = await fetchModels(connection, ctx);
 		return result.ok && result.models ? [...result.models] : [];
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,
@@ -123,12 +123,12 @@ const typesafeJevRuntime: RuntimeDescriptor = {
 			defaultBaseUrl: TYPESAFE_BASE_URL,
 		});
 	},
-	decide(target: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
+	decide(connection: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
 		return postSystemOne(
 			{
-				baseUrl: systemOneBaseUrl(target, TYPESAFE_BASE_URL),
-				headers: authHeaders(target, ctx),
-				model: opts.model ?? target.defaultModel ?? DEFAULT_MODEL,
+				baseUrl: systemOneBaseUrl(connection, TYPESAFE_BASE_URL),
+				headers: authHeaders(connection, ctx),
+				model: opts.model ?? connection.defaultModel ?? DEFAULT_MODEL,
 				label: "TypeSafe",
 			},
 			opts,

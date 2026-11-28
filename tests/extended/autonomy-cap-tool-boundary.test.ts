@@ -37,8 +37,8 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
 // stop deferred to the tool boundary lets the started call finish and ends
 // the turn before its next model request.
 
-const target = { id: "cap-boundary-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
-const model = litellm.synthesizeModel(target, "cap-boundary-model", null) as Model<"openai-completions">;
+const connection = { id: "cap-boundary-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
+const model = litellm.synthesizeModel(connection, "cap-boundary-model", null) as Model<"openai-completions">;
 const CAP_REASON = "[PanCode] yolo paused: the 5M-token cap was reached.";
 
 let env: IsolatedPancodeEnv;
@@ -120,10 +120,10 @@ function fixture(
 ) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = model.id;
 	settings.chat.thinkingLevel = "off";
-	settings.connections = [{ ...target, defaultModel: model.id }];
+	settings.connections = [{ ...connection, defaultModel: model.id }];
 	const runtime: RuntimeDescriptor = {
 		...litellm,
 		auth: "none",
@@ -144,7 +144,7 @@ function fixture(
 		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => session.readEntries(),
 		toolRegistry: registry,

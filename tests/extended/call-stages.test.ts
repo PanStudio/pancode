@@ -63,7 +63,7 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 		defaultCapabilities: capabilities,
 		synthesizeModel: (_target: unknown, id: string) => faux.getModel(id),
 	} as unknown as RuntimeDescriptor;
-	const target = {
+	const connection = {
 		id: "chat-target",
 		runtime: "fixture",
 		url: "https://chat.invalid/v1",
@@ -73,9 +73,9 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 	};
 	const providers = {
 		list: () => [
-			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
+			{ connection, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
@@ -127,7 +127,7 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 		throw new Error("fixture journal unavailable");
 	});
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = "chat";
 	settings.chat.thinkingLevel = "off";
 	settings.chat.prewarm = false;
@@ -141,7 +141,7 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 			registerHook: () => {},
 			runHook: () => ({ effects: [], ruleIds: [] }),
 		} as unknown as MiddlewareContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		createAgent: (options) => {
 			const created = createEngineAgent(options);
 			agent = created.agent;
@@ -501,7 +501,7 @@ it("a main call journals the model change and the Codex transport resets the hos
 		defaultCapabilities: capabilities,
 		synthesizeModel: (_target: unknown, id: string) => faux.getModel(id),
 	} as unknown as RuntimeDescriptor;
-	const target = {
+	const connection = {
 		id: "chat-target",
 		runtime: "fixture",
 		url: "https://chat.invalid/v1",
@@ -511,7 +511,7 @@ it("a main call journals the model change and the Codex transport resets the hos
 	const providers = {
 		list: () => [
 			{
-				target,
+				connection,
 				runtime,
 				available: true,
 				capabilities,
@@ -519,7 +519,7 @@ it("a main call journals the model change and the Codex transport resets the hos
 				discoveredModelsSource: "probe",
 			},
 		],
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
@@ -560,7 +560,7 @@ it("a main call journals the model change and the Codex transport resets the hos
 		throw new Error("fixture journal unavailable");
 	});
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = "chat";
 	settings.chat.thinkingLevel = "off";
 	settings.chat.prewarm = false;
@@ -573,7 +573,7 @@ it("a main call journals the model change and the Codex transport resets the hos
 			registerHook: () => {},
 			runHook: () => ({ effects: [], ruleIds: [] }),
 		} as unknown as MiddlewareContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		telemetry: {
 			acquireTelemetrySession: journals.acquire,
 		} as unknown as TelemetryContract,
@@ -647,12 +647,12 @@ it("a turn after a tool call holds no request until its own goes out, so nothing
 		defaultCapabilities: capabilities,
 		synthesizeModel: (_target: unknown, id: string) => faux.getModel(id),
 	} as unknown as RuntimeDescriptor;
-	const target = { id: "chat-target", runtime: "fixture", url: "https://chat.invalid/v1", defaultModel: "chat" };
+	const connection = { id: "chat-target", runtime: "fixture", url: "https://chat.invalid/v1", defaultModel: "chat" };
 	const providers = {
 		list: () => [
-			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
+			{ connection, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
@@ -693,7 +693,7 @@ it("a turn after a tool call holds no request until its own goes out, so nothing
 		throw new Error("fixture journal unavailable");
 	});
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = "chat";
 	settings.chat.thinkingLevel = "off";
 	settings.chat.prewarm = false;
@@ -707,7 +707,7 @@ it("a turn after a tool call holds no request until its own goes out, so nothing
 			registerHook: () => {},
 			runHook: () => ({ effects: [], ruleIds: [] }),
 		} as unknown as MiddlewareContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		createAgent: (options) => {
 			const created = createEngineAgent(options);
 			// Subscribed after the loop's own listener, whose turn_start handling is synchronous up to its first await.
@@ -779,12 +779,12 @@ it("admission sizes each main request on one history walk, as one publication do
 		defaultCapabilities: capabilities,
 		synthesizeModel: (_target: unknown, id: string) => faux.getModel(id),
 	} as unknown as RuntimeDescriptor;
-	const target = { id: "chat-target", runtime: "fixture", url: "https://chat.invalid/v1", defaultModel: "chat" };
+	const connection = { id: "chat-target", runtime: "fixture", url: "https://chat.invalid/v1", defaultModel: "chat" };
 	const providers = {
 		list: () => [
-			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
+			{ connection, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
@@ -825,7 +825,7 @@ it("admission sizes each main request on one history walk, as one publication do
 		throw new Error("fixture journal unavailable");
 	});
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = "chat";
 	settings.chat.thinkingLevel = "off";
 	settings.chat.prewarm = false;
@@ -845,7 +845,7 @@ it("admission sizes each main request on one history walk, as one publication do
 			registerHook: () => {},
 			runHook: () => ({ effects: [], ruleIds: [] }),
 		} as unknown as MiddlewareContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		createAgent: (options) => {
 			const admit = options?.beforeStreamRequest;
 			ok(admit, "the main runtime admits its requests");

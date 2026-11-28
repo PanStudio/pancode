@@ -120,8 +120,8 @@ function safeConnectionModels(status: ReturnType<ProvidersContract["list"]>[numb
 
 export function connectionModelCandidates(status: ReturnType<ProvidersContract["list"]>[number]): string[] {
 	const candidates = [
-		status.target.defaultModel,
-		...(status.target.wireModels ?? []),
+		status.connection.defaultModel,
+		...(status.connection.wireModels ?? []),
 		...status.discoveredModels,
 		...modelIdsForStatus(status),
 		status.runtime?.defaultModel,
@@ -170,13 +170,13 @@ export type AcpSafeConnectionProjection = AcpConnection;
 export function safeConnectionProjection(
 	status: ReturnType<ProvidersContract["list"]>[number],
 ): AcpSafeConnectionProjection | null {
-	const id = safeStoredIdentifier(status.target.id, ACP_MAX_CONNECTION_ID_BYTES);
-	const runtime = safeStoredIdentifier(status.target.runtime, 64);
+	const id = safeStoredIdentifier(status.connection.id, ACP_MAX_CONNECTION_ID_BYTES);
+	const runtime = safeStoredIdentifier(status.connection.runtime, 64);
 	if (id === null || runtime === null) return null;
 	let url: string | null = null;
-	if (status.target.url !== undefined) {
+	if (status.connection.url !== undefined) {
 		try {
-			const endpoint = new URL(status.target.url);
+			const endpoint = new URL(status.connection.url);
 			if (endpoint.protocol === "http:" || endpoint.protocol === "https:") {
 				endpoint.username = "";
 				endpoint.password = "";
@@ -196,9 +196,9 @@ export function safeConnectionProjection(
 		runtime,
 		models,
 		isOrchestrator: status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime),
-		...(status.target.url !== undefined ? { url } : {}),
-		...(status.target.defaultModel !== undefined
-			? { defaultModel: safeStoredIdentifier(status.target.defaultModel, ACP_MAX_MODEL_ID_BYTES) }
+		...(status.connection.url !== undefined ? { url } : {}),
+		...(status.connection.defaultModel !== undefined
+			? { defaultModel: safeStoredIdentifier(status.connection.defaultModel, ACP_MAX_MODEL_ID_BYTES) }
 			: {}),
 		...(typeof status.available === "boolean" ? { available: status.available } : {}),
 		...(status.health?.status !== undefined ? { health: status.health.status } : {}),
@@ -220,7 +220,10 @@ export function safeProbeReason(
 	// A runtime whose separately installed component is missing never asked the provider, so it is no reachability verdict.
 	if (!status.available && probeMissingComponent(status) !== null) return "component-missing";
 	try {
-		if (status.runtime.auth !== "none" && !providers.auth.statusForConnection(status.target, status.runtime).available) {
+		if (
+			status.runtime.auth !== "none" &&
+			!providers.auth.statusForConnection(status.connection, status.runtime).available
+		) {
 			return "not-configured";
 		}
 	} catch {
@@ -264,7 +267,7 @@ export const sessionThinking = (
 		requestedThinkingLevel: level,
 		use: "orchestrator",
 	});
-	return resolved.ok ? resolved.target.modelRuntime.thinking : null;
+	return resolved.ok ? resolved.connection.modelRuntime.thinking : null;
 };
 
 const sessionModelChoices = (
@@ -272,7 +275,7 @@ const sessionModelChoices = (
 	session: AcpServerSession,
 	current: string,
 ): string[] => {
-	const status = options.providers?.list().find((item) => item.target.id === session.target);
+	const status = options.providers?.list().find((item) => item.connection.id === session.target);
 	const models = status === undefined ? [] : safeConnectionModels(status);
 	if (!models.includes(current)) models.unshift(current);
 	return models.slice(0, ACP_CONNECTION_MODEL_LIMIT);
@@ -310,7 +313,7 @@ export const configOptions = (
 			options: options.providers
 				.list()
 				.filter((status) => status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime))
-				.map((status) => ({ value: status.target.id, name: status.target.id })),
+				.map((status) => ({ value: status.connection.id, name: status.connection.id })),
 		});
 	}
 	if (session.model !== null) {

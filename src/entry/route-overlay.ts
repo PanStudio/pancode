@@ -19,8 +19,8 @@ export function applyRouteOverlay(
 	if (overrides.target !== undefined) {
 		next.chat.connection = overrides.target;
 		if (overrides.model === undefined && (previousTarget !== overrides.target || !next.chat.model)) {
-			const target = next.connections.find((entry) => entry.id === overrides.target);
-			if (target) next.chat.model = target.defaultModel ?? null;
+			const connection = next.connections.find((entry) => entry.id === overrides.target);
+			if (connection) next.chat.model = connection.defaultModel ?? null;
 		}
 	}
 	if (overrides.model !== undefined) next.chat.model = overrides.model;

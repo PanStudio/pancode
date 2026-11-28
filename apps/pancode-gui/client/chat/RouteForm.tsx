@@ -55,7 +55,7 @@ export function RouteForm({
 	const thinkingNoteId = useId();
 	const recoveryId = useId();
 	const scopeId = useId();
-	const targets = useQuery({
+	const connections = useQuery({
 		queryKey: ["session-connections", sessionId],
 		queryFn: () => client.call(routes.sessionConnections, input),
 		enabled: list,
@@ -71,7 +71,7 @@ export function RouteForm({
 	const thinkingLevels = modelThinkingLevels(
 		config,
 		requested?.model ?? "",
-		targets.data?.connections.find((row) => row.id === requested?.target)?.thinkingLevels,
+		connections.data?.connections.find((row) => row.id === requested?.target)?.thinkingLevels,
 		requested?.target === (config?.connection ?? ""),
 	);
 	const draft = draftWithSupportedThinking(requested, thinkingLevels);
@@ -93,7 +93,7 @@ export function RouteForm({
 		staleTime: 5 * 60_000,
 		retry: false,
 	});
-	const catalogFor = (target: string) => targets.data?.connections.find((row) => row.id === target)?.models ?? null;
+	const catalogFor = (target: string) => connections.data?.connections.find((row) => row.id === target)?.models ?? null;
 	const models = chosenTarget === "" ? null : catalogFor(chosenTarget);
 	const [recoveryRequired, setRecoveryRequired] = useState(false);
 	const refresh = useMutation({
@@ -170,7 +170,7 @@ export function RouteForm({
 		answeredAt: catalogCheck.dataUpdatedAt,
 		error: catalogCheck.error?.message ?? null,
 	});
-	const choices = routePickerChoices(config, draft, targets.data?.connections);
+	const choices = routePickerChoices(config, draft, connections.data?.connections);
 	const thinkingNote = thinkingControlNote(config, draft, thinkingLevels);
 	const refusal = modelSelectionRefusal(save.error instanceof ApiProblem ? save.error.problem : null);
 	const recoveryModels = modelRefusalChoices(refusal, draft.target);
@@ -334,7 +334,7 @@ export function RouteForm({
 					Cancel
 				</button>
 			</div>
-			{targets.error ? <p role="alert">{targets.error.message}</p> : null}
+			{connections.error ? <p role="alert">{connections.error.message}</p> : null}
 		</div>
 	);
 }

@@ -60,19 +60,22 @@ function emptyHealth(): ConnectionHealth {
 }
 
 /** Before any probe, a request setup sent to this target's default model and saw answered is a passed check. */
-function startingHealth(target: ConnectionDescriptor): ConnectionHealth {
-	const check = target.defaultModel ? readConnectionCheck(target) : null;
-	if (check === null || check.model !== target.defaultModel) return emptyHealth();
+function startingHealth(connection: ConnectionDescriptor): ConnectionHealth {
+	const check = connection.defaultModel ? readConnectionCheck(connection) : null;
+	if (check === null || check.model !== connection.defaultModel) return emptyHealth();
 	return { status: "healthy", lastCheckAt: check.answeredAt, lastError: null, latencyMs: check.latencyMs };
 }
 
 function availabilityFor(
 	desc: RuntimeDescriptor,
-	target: ConnectionDescriptor,
-	authStatusFor: (target: ConnectionDescriptor, runtime: RuntimeDescriptor) => { available: boolean; reason: string },
+	connection: ConnectionDescriptor,
+	authStatusFor: (
+		connection: ConnectionDescriptor,
+		runtime: RuntimeDescriptor,
+	) => { available: boolean; reason: string },
 ): { available: boolean; reason: string } {
 	if (desc.auth === "api-key" || desc.auth === "oauth") {
-		return authStatusFor(target, desc);
+		return authStatusFor(connection, desc);
 	}
 	return { available: true, reason: desc.auth };
 }
@@ -100,15 +103,15 @@ function positiveWindow(value: unknown): number | undefined {
  */
 function capabilitiesFor(
 	desc: RuntimeDescriptor,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	probe: ProbeMerge,
 	kb: KnowledgeBase,
 ): MergedCapabilities {
-	const kbHit = target.defaultModel ? kb.lookup(target.defaultModel, desc.id) : null;
-	const catalogModel = target.defaultModel ? getCatalogModelForRuntime(desc.id, target.defaultModel) : undefined;
+	const kbHit = connection.defaultModel ? kb.lookup(connection.defaultModel, desc.id) : null;
+	const catalogModel = connection.defaultModel ? getCatalogModelForRuntime(desc.id, connection.defaultModel) : undefined;
 	const base = capabilitiesFromCatalogModel(desc.defaultCapabilities, catalogModel);
-	const probeCaps = probeCapabilitiesForModel({ target, ...probe }, target.defaultModel);
-	const userOverride = target.capabilities ?? null;
+	const probeCaps = probeCapabilitiesForModel({ connection, ...probe }, connection.defaultModel);
+	const userOverride = connection.capabilities ?? null;
 	const merged = mergeCapabilities(base, hintCapabilities(kbHit?.entry), probeCaps, userOverride);
 	const { capabilities, withheld } = withholdUnreportedServingWindow(desc, merged, probeCaps, userOverride);
 	return {
@@ -191,7 +194,7 @@ export interface ProbeMerge {
  */
 export function mergeProbeResult(
 	desc: RuntimeDescriptor,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	probe: ProbeResult | null,
 	previous: ConnectionStatus | undefined,
 	cachedModels: ReadonlyArray<string> = [],
@@ -200,7 +203,7 @@ export function mergeProbeResult(
 	cachedModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>>,
 ): ProbeMerge {
 	const probeSucceeded = probe?.ok ?? false;
-	const preserveCatalog = previous !== undefined && sameProbeIdentity(previous.target, target);
+	const preserveCatalog = previous !== undefined && sameProbeIdentity(previous.connection, connection);
 	// Successful metadata replaces the factual snapshot, including absent fields.
 	// Only catalog candidates may survive a successful but empty metadata read.
 	const preservePrevious = !probeSucceeded && preserveCatalog;
@@ -317,10 +320,10 @@ export function mergeProbeResult(
  * when there is no live evidence either way.
  */
 function unservedDefaultModelReason(
-	target: Pick<ConnectionDescriptor, "defaultModel">,
+	connection: Pick<ConnectionDescriptor, "defaultModel">,
 	merge: Pick<ProbeMerge, "discoveredModels" | "discoveredModelsSource" | "discoveredModelStates">,
 ): string | null {
-	const model = target.defaultModel;
+	const model = connection.defaultModel;
 	if (!model) return null;
 	if (merge.discoveredModelsSource !== "probe" || merge.discoveredModels.length === 0) return null;
 	if (merge.discoveredModels.includes(model)) return null;
@@ -349,11 +352,11 @@ function reasoningCacheKey(connectionId: string, modelId: string): string {
 
 function authStatusFor(
 	authStore: AuthStore,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 ): { available: boolean; reason: string } {
-	const authConnection = resolveAuthConnection(target, runtime);
-	if (!connectionRequiresAuth(target, runtime)) {
+	const authConnection = resolveAuthConnection(connection, runtime);
+	if (!connectionRequiresAuth(connection, runtime)) {
 		return { available: true, reason: "auth:not-required" };
 	}
 	const status = authStore.statusForConnection(authConnection, { includeFallback: false });
@@ -380,7 +383,7 @@ function authStatusFor(
 
 async function buildProbeContextForConnection(
 	authStore: AuthStore,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	desc: RuntimeDescriptor,
 	signal?: AbortSignal,
 	fresh?: boolean,
@@ -391,7 +394,7 @@ async function buildProbeContextForConnection(
 		...(signal ? { signal } : {}),
 		...(fresh === true ? { fresh: true as const } : {}),
 	};
-	const authConnection = resolveAuthConnection(target, desc);
+	const authConnection = resolveAuthConnection(connection, desc);
 	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
 	const authStatus = authStore.statusForConnection(authConnection, { includeFallback: false });
 	// The variable a trusted project named is unset: its URL gets no request at all, discovery included.
@@ -401,7 +404,7 @@ async function buildProbeContextForConnection(
 		probeCtx.credentialRefused = true;
 		return probeCtx;
 	}
-	if (!connectionRequiresAuth(target, desc)) return probeCtx;
+	if (!connectionRequiresAuth(connection, desc)) return probeCtx;
 	try {
 		const resolution = await authStore.resolveForConnection(authConnection, {
 			includeFallback: false,
@@ -417,18 +420,18 @@ async function buildProbeContextForConnection(
 function buildConnectionStatus(
 	authStore: AuthStore,
 	kb: KnowledgeBase,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	desc: RuntimeDescriptor | null,
 	probe: ProbeResult | null,
 	previous?: ConnectionStatus,
 ): ConnectionStatus {
-	if (previous && !sameProbeIdentity(previous.target, target)) previous = undefined;
+	if (previous && !sameProbeIdentity(previous.connection, connection)) previous = undefined;
 	if (!desc) {
 		const out: ConnectionStatus = {
-			target,
+			connection,
 			runtime: null,
 			available: false,
-			reason: runtimeNotRegistered(target.runtime),
+			reason: runtimeNotRegistered(connection.runtime),
 			health: previous?.health ?? emptyHealth(),
 			capabilities: previous?.capabilities ?? EMPTY_CAPABILITIES,
 			probeCapabilities: previous?.probeCapabilities ?? null,
@@ -443,12 +446,12 @@ function buildConnectionStatus(
 		if (previous?.toolProbe) out.toolProbe = previous.toolProbe;
 		return out;
 	}
-	const availability = availabilityFor(desc, target, (t, r) => authStatusFor(authStore, t, r));
-	const cachedSnapshot = readConnectionModelSnapshot(target);
+	const availability = availabilityFor(desc, connection, (t, r) => authStatusFor(authStore, t, r));
+	const cachedSnapshot = readConnectionModelSnapshot(connection);
 	const cachedModels = cachedSnapshot?.models ?? [];
 	const merge = mergeProbeResult(
 		desc,
-		target,
+		connection,
 		probe,
 		previous,
 		cachedModels,
@@ -456,22 +459,22 @@ function buildConnectionStatus(
 		cachedSnapshot?.modelCreatedAt,
 		desc.listsModelCapabilities ? cachedSnapshot?.modelCapabilities : undefined,
 	);
-	const { capabilities, contextWindowProvenance } = capabilitiesFor(desc, target, merge, kb);
+	const { capabilities, contextWindowProvenance } = capabilitiesFor(desc, connection, merge, kb);
 	const healthProbe = probe?.modelsSource === "cache" ? null : probe;
 	const healthy = healthProbe !== null ? healthProbe.ok : null;
-	const unservedDefault = healthProbe?.ok ? unservedDefaultModelReason(target, merge) : null;
+	const unservedDefault = healthProbe?.ok ? unservedDefaultModelReason(connection, merge) : null;
 	// A failed probe is still failed health evidence. Separately, permit a
 	// configured HTTP inference attempt; the inference endpoint can differ.
 	const allowHttpInferenceAttempt =
 		desc.kind === "http" &&
-		Boolean(target.url?.trim()) &&
+		Boolean(connection.url?.trim()) &&
 		!probe?.authFailed &&
 		probe?.failureKind !== "authentication" &&
 		probe?.failureKind !== "missing";
 	const catalogOnlyFailure = probe?.failureKind === "catalog-unavailable";
 	const health: ConnectionHealth =
 		healthProbe === null
-			? (previous?.health ?? startingHealth(target))
+			? (previous?.health ?? startingHealth(connection))
 			: {
 					status: healthy ? (unservedDefault === null ? "healthy" : "degraded") : catalogOnlyFailure ? "degraded" : "down",
 					lastCheckAt: new Date().toISOString(),
@@ -482,7 +485,7 @@ function buildConnectionStatus(
 	const available = availability.available && (probe === null || probe.ok || allowHttpInferenceAttempt);
 	const reason = probe !== null && !probe.ok ? (probe.error ?? "probe failed") : availability.reason;
 	const out: ConnectionStatus = {
-		target,
+		connection,
 		runtime: desc,
 		available,
 		reason,
@@ -507,7 +510,7 @@ function buildConnectionStatus(
 async function runToolProbeForConnection(
 	kb: KnowledgeBase,
 	modelId: string | null,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	desc: RuntimeDescriptor,
 	probeCtx: ProbeContext,
 	timeoutMs: number,
@@ -532,11 +535,11 @@ async function runToolProbeForConnection(
 	if (desc.kind !== "http") return skipped(`runtime kind '${desc.kind}' does not stream through the engine`);
 	let model: ReturnType<RuntimeDescriptor["synthesizeModel"]>;
 	try {
-		model = desc.synthesizeModel(target, modelId, kb.lookup(modelId, desc.id));
+		model = desc.synthesizeModel(connection, modelId, kb.lookup(modelId, desc.id));
 	} catch (err) {
 		return skipped(`model synthesis failed: ${err instanceof Error ? err.message : String(err)}`);
 	}
-	const apiKey = connectionRequiresAuth(target, desc) ? probeCtx.authToken : LOCAL_API_KEY_FALLBACK;
+	const apiKey = connectionRequiresAuth(connection, desc) ? probeCtx.authToken : LOCAL_API_KEY_FALLBACK;
 	// The probe can load and pin a cold model, and `connections` never runs the
 	// orchestrator's release on exit, so the release happens here for every
 	// caller, on success, failure, and abort. It is scoped to this server and
@@ -550,7 +553,7 @@ async function runToolProbeForConnection(
 				...(apiKey !== undefined ? { apiKey } : {}),
 				...(probeCtx.signal ? { signal: probeCtx.signal } : {}),
 			}),
-		releaseScopeFor([target.url, model.baseUrl], [modelId, model.id]),
+		releaseScopeFor([connection.url, model.baseUrl], [modelId, model.id]),
 	);
 	const out: ToolCallVerification = {
 		status: result.ok ? "verified" : "failed",
@@ -569,17 +572,17 @@ async function runToolProbeForConnection(
 
 function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 	return {
-		statusForConnection(target, runtime) {
-			if (!connectionRequiresAuth(target, runtime)) {
-				return authNotRequiredStatus(resolveAuthConnection(target, runtime).providerId);
+		statusForConnection(connection, runtime) {
+			if (!connectionRequiresAuth(connection, runtime)) {
+				return authNotRequiredStatus(resolveAuthConnection(connection, runtime).providerId);
 			}
-			return authStore.statusForConnection(resolveAuthConnection(target, runtime), { includeFallback: false });
+			return authStore.statusForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false });
 		},
-		resolveForConnection(target, runtime, options) {
-			if (!connectionRequiresAuth(target, runtime)) {
-				return Promise.resolve(authNotRequiredStatus(resolveAuthConnection(target, runtime).providerId));
+		resolveForConnection(connection, runtime, options) {
+			if (!connectionRequiresAuth(connection, runtime)) {
+				return Promise.resolve(authNotRequiredStatus(resolveAuthConnection(connection, runtime).providerId));
 			}
-			return authStore.resolveForConnection(resolveAuthConnection(target, runtime), {
+			return authStore.resolveForConnection(resolveAuthConnection(connection, runtime), {
 				includeFallback: false,
 				...(options?.signal ? { signal: options.signal } : {}),
 				...(options?.rejectedApiKey !== undefined ? { rejectedApiKey: options.rejectedApiKey } : {}),
@@ -609,11 +612,11 @@ function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 		getOAuthProviders() {
 			return authStore.getOAuthProviders();
 		},
-		setRuntimeOverrideForConnection(target, _runtime, key) {
-			authStore.setRuntimeOverride(target.id, key);
+		setRuntimeOverrideForConnection(connection, _runtime, key) {
+			authStore.setRuntimeOverride(connection.id, key);
 		},
-		clearRuntimeOverrideForConnection(target, _runtime) {
-			authStore.clearRuntimeOverride(target.id);
+		clearRuntimeOverrideForConnection(connection, _runtime) {
+			authStore.clearRuntimeOverride(connection.id);
 		},
 	};
 }
@@ -642,66 +645,66 @@ export function createProvidersBundle(
 
 	function currentProbeConnection(probed: ConnectionDescriptor): ConnectionDescriptor | undefined {
 		if (stopped) return undefined;
-		return readConfig().connections.find((target) => sameProbeIdentity(probed, target));
+		return readConfig().connections.find((connection) => sameProbeIdentity(probed, connection));
 	}
 
 	function buildStatus(
-		target: ConnectionDescriptor,
+		connection: ConnectionDescriptor,
 		desc: RuntimeDescriptor | null,
 		probe: ProbeResult | null,
 		previous?: ConnectionStatus,
 	): ConnectionStatus {
-		return buildConnectionStatus(authStore, kb, target, desc, probe, previous);
+		return buildConnectionStatus(authStore, kb, connection, desc, probe, previous);
 	}
 
 	async function probeConnectionInternal(
-		target: ConnectionDescriptor,
+		connection: ConnectionDescriptor,
 		live: boolean,
 		options?: LiveProbeOptions,
 	): Promise<ConnectionStatus | null> {
 		options?.signal?.throwIfAborted();
 		if (stopped) return null;
 		// A probe owns the descriptor it started with across asynchronous I/O.
-		const owned = structuredClone(target);
-		keepConnectionOrigins([target], [owned]);
-		target = owned;
-		const previous = statuses.get(target.id);
-		const desc = registry.get(target.runtime);
+		const owned = structuredClone(connection);
+		keepConnectionOrigins([connection], [owned]);
+		connection = owned;
+		const previous = statuses.get(connection.id);
+		const desc = registry.get(connection.runtime);
 		if (!desc) {
-			const status = buildStatus(target, null, null, previous);
-			statuses.set(target.id, status);
-			context.bus.emit("provider.health_changed", { id: target.id, status });
+			const status = buildStatus(connection, null, null, previous);
+			statuses.set(connection.id, status);
+			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
 		// A runtime with no probe may still report serving windows. That source is
 		// supplementary, so its failure below never marks the target down.
 		const probeRuntime = desc.probe ?? desc.probeServingWindows;
 		if (!live || typeof probeRuntime !== "function") {
-			const status = buildStatus(target, desc, null, previous);
-			statuses.set(target.id, status);
+			const status = buildStatus(connection, desc, null, previous);
+			statuses.set(connection.id, status);
 			return status;
 		}
 		let probeCtx: ProbeContext;
 		try {
-			probeCtx = await buildProbeContextForConnection(authStore, target, desc, options?.signal, options?.fresh);
+			probeCtx = await buildProbeContextForConnection(authStore, connection, desc, options?.signal, options?.fresh);
 		} catch (err) {
 			options?.signal?.throwIfAborted();
-			if (!currentProbeConnection(target)) return null;
+			if (!currentProbeConnection(connection)) return null;
 			const status = buildStatus(
-				target,
+				connection,
 				desc,
 				{ ok: false, error: err instanceof Error ? err.message : String(err) },
 				previous,
 			);
-			statuses.set(target.id, status);
-			context.bus.emit("provider.health_changed", { id: target.id, status });
+			statuses.set(connection.id, status);
+			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
 		options?.signal?.throwIfAborted();
-		if (!currentProbeConnection(target)) return null;
+		if (!currentProbeConnection(connection)) return null;
 		let probeResult: ProbeResult;
 		try {
-			probeResult = await probeRuntime.call(desc, target, probeCtx);
+			probeResult = await probeRuntime.call(desc, connection, probeCtx);
 		} catch (err) {
 			probeResult = { ok: false, error: err instanceof Error ? err.message : String(err) };
 		}
@@ -713,7 +716,7 @@ export function createProvidersBundle(
 			};
 		}
 		// The capability rows describe the model the chat role runs on this target, not just its default.
-		const selectedModelId = probeResult.ok ? probeCandidateModelId(target) : null;
+		const selectedModelId = probeResult.ok ? probeCandidateModelId(connection) : null;
 		const selectedCapabilities = selectedModelId ? probeResult.modelCapabilities?.[selectedModelId] : undefined;
 		if (selectedModelId && selectedCapabilities && probeResult.capabilityModelId !== selectedModelId) {
 			// Serving slots belong to the endpoint, not the model; per-model rows never carry them.
@@ -725,22 +728,22 @@ export function createProvidersBundle(
 			};
 		}
 		options?.signal?.throwIfAborted();
-		if (!currentProbeConnection(target)) return null;
+		if (!currentProbeConnection(connection)) return null;
 		if (probeResult.ok && typeof desc.probeModels === "function" && !probeResult.models) {
 			try {
-				const ids = await desc.probeModels(target, probeCtx);
+				const ids = await desc.probeModels(connection, probeCtx);
 				probeResult = { ...probeResult, models: ids };
 			} catch {
 				// model discovery is best-effort; keep probe as-is.
 			}
 		}
 		options?.signal?.throwIfAborted();
-		if (!currentProbeConnection(target)) return null;
+		if (!currentProbeConnection(connection)) return null;
 		if (options?.reasoning === true) {
 			const note = (outcome: string): void => {
 				probeResult = { ...probeResult, notes: [...(probeResult.notes ?? []), outcome] };
 			};
-			const candidateModelId = probeCandidateModelId(target);
+			const candidateModelId = probeCandidateModelId(connection);
 			if (!probeResult.ok) {
 				note("Reasoning qualification not run: metadata probe failed.");
 			} else if (typeof desc.probeReasoning !== "function") {
@@ -749,12 +752,12 @@ export function createProvidersBundle(
 				note("Reasoning qualification not run: no chat or default model is configured.");
 			} else {
 				try {
-					const result = await desc.probeReasoning(target, candidateModelId, probeCtx);
+					const result = await desc.probeReasoning(connection, candidateModelId, probeCtx);
 					options?.signal?.throwIfAborted();
-					if (!currentProbeConnection(target)) return null;
+					if (!currentProbeConnection(connection)) return null;
 					if (result.reasoning === true && !result.error) {
 						note(`Reasoning qualification observed reasoning output for '${candidateModelId}'.`);
-						reasoningCache.set(reasoningCacheKey(target.id, candidateModelId), true);
+						reasoningCache.set(reasoningCacheKey(connection.id, candidateModelId), true);
 						const capabilityModelId = probeResult.capabilityModelId ?? null;
 						if (capabilityModelId === null || capabilityModelId === candidateModelId) {
 							probeResult = {
@@ -788,14 +791,14 @@ export function createProvidersBundle(
 		if (probeResult.ok && options?.tools === true) {
 			toolProbe = await runToolProbeForConnection(
 				kb,
-				probeCandidateModelId(target),
-				target,
+				probeCandidateModelId(connection),
+				connection,
 				desc,
 				probeCtx,
 				options.toolsTimeoutMs ?? DEFAULT_TOOL_PROBE_TIMEOUT_MS,
 			);
 			options.signal?.throwIfAborted();
-			if (!currentProbeConnection(target)) return null;
+			if (!currentProbeConnection(connection)) return null;
 			const modelId = toolProbe.modelId;
 			const capabilityModelId = probeResult.capabilityModelId ?? null;
 			if (toolProbe.status === "verified" && modelId && (capabilityModelId === null || capabilityModelId === modelId)) {
@@ -812,25 +815,25 @@ export function createProvidersBundle(
 		}
 		// Cancellation, target edits/removal, and shutdown revoke publication.
 		options?.signal?.throwIfAborted();
-		const current = currentProbeConnection(target);
+		const current = currentProbeConnection(connection);
 		if (!current) return null;
 		const status = buildStatus(current, desc, probeResult, previous);
 		if (toolProbe) status.toolProbe = toolProbe;
-		statuses.set(target.id, status);
-		recordProbedModelSnapshot(target, desc, probeResult);
+		statuses.set(connection.id, status);
+		recordProbedModelSnapshot(connection, desc, probeResult);
 		// Durable so the next process resolves this endpoint's real slot count
 		// instead of the conservative default. Fire and forget: the probe's answer
 		// is already in `statuses`, and a failed write must not fail the probe.
 		void recordEndpointSlotsFromStatus(status);
-		context.bus.emit("provider.health_changed", { id: target.id, status });
+		context.bus.emit("provider.health_changed", { id: connection.id, status });
 		return status;
 	}
 
 	/** The only models an inference probe may touch: the chat model on this target, else its default. */
-	function probeCandidateModelId(target: ConnectionDescriptor): string | null {
+	function probeCandidateModelId(connection: ConnectionDescriptor): string | null {
 		const settings = options.getSettings?.() ?? readConfig();
-		const orchestratorModel = settings.chat.connection === target.id ? settings.chat.model : null;
-		return orchestratorModel ?? target.defaultModel ?? null;
+		const orchestratorModel = settings.chat.connection === connection.id ? settings.chat.model : null;
+		return orchestratorModel ?? connection.defaultModel ?? null;
 	}
 
 	async function probeReasoningForModelInternal(
@@ -842,18 +845,18 @@ export function createProvidersBundle(
 		const settings = readConfig();
 		const configuredTarget = settings.connections.find((ep) => ep.id === connectionId);
 		if (!configuredTarget) return null;
-		const target = structuredClone(configuredTarget);
-		keepConnectionOrigins([configuredTarget], [target]);
-		const desc = registry.get(target.runtime);
+		const connection = structuredClone(configuredTarget);
+		keepConnectionOrigins([configuredTarget], [connection]);
+		const desc = registry.get(connection.runtime);
 		if (!desc || typeof desc.probeReasoning !== "function") return null;
 		const cached = reasoningCache.get(reasoningCacheKey(connectionId, modelId)) ?? null;
 		if (options?.active !== true) return cached;
 		options.signal?.throwIfAborted();
-		const probeCtx = await buildProbeContextForConnection(authStore, target, desc, options.signal);
-		if (!currentProbeConnection(target)) return null;
+		const probeCtx = await buildProbeContextForConnection(authStore, connection, desc, options.signal);
+		if (!currentProbeConnection(connection)) return null;
 		try {
-			const result = await desc.probeReasoning(target, modelId, probeCtx);
-			if (!currentProbeConnection(target) || options.signal?.aborted) return null;
+			const result = await desc.probeReasoning(connection, modelId, probeCtx);
+			if (!currentProbeConnection(connection) || options.signal?.aborted) return null;
 			if (result.reasoning === true && !result.error) {
 				reasoningCache.set(reasoningCacheKey(connectionId, modelId), true);
 				return true;
@@ -894,17 +897,17 @@ export function createProvidersBundle(
 		}
 		const next = new Map<string, ConnectionStatus>();
 		for (const previous of statuses.values()) {
-			const current = settings.connections.find((target) => target.id === previous.target.id);
-			if (!current || !sameProbeIdentity(previous.target, current)) {
+			const current = settings.connections.find((connection) => connection.id === previous.connection.id);
+			if (!current || !sameProbeIdentity(previous.connection, current)) {
 				for (const key of reasoningCache.keys()) {
-					if (key.startsWith(`${previous.target.id}:`)) reasoningCache.delete(key);
+					if (key.startsWith(`${previous.connection.id}:`)) reasoningCache.delete(key);
 				}
 			}
 		}
-		for (const target of settings.connections) {
-			const desc = registry.get(target.runtime);
-			const status = buildStatus(target, desc, null, statuses.get(target.id));
-			next.set(target.id, status);
+		for (const connection of settings.connections) {
+			const desc = registry.get(connection.runtime);
+			const status = buildStatus(connection, desc, null, statuses.get(connection.id));
+			next.set(connection.id, status);
 		}
 		statuses.clear();
 		for (const [id, status] of next) {
@@ -963,9 +966,9 @@ export function createProvidersBundle(
 		probeAllLive,
 		async probeConnection(id, options) {
 			const settings = readConfig();
-			const target = settings.connections.find((ep) => ep.id === id);
-			if (!target) return null;
-			return probeConnectionInternal(target, true, options);
+			const connection = settings.connections.find((ep) => ep.id === id);
+			if (!connection) return null;
+			return probeConnectionInternal(connection, true, options);
 		},
 		getDetectedReasoning(connectionId, modelId) {
 			const cached = reasoningCache.get(reasoningCacheKey(connectionId, modelId));
@@ -990,7 +993,7 @@ export function createProvidersBundle(
 				use: "orchestrator",
 				requireTools: false,
 			});
-			return resolved.ok ? runtimeModelInfo(resolved.target) : null;
+			return resolved.ok ? runtimeModelInfo(resolved.connection) : null;
 		},
 	};
 

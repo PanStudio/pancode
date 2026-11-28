@@ -129,11 +129,11 @@ function applyAnswers(
 	descriptor: ConnectionDescriptor,
 	chatEligible: boolean,
 ): void {
-	const current = settings.connections.find((target) => target.id === descriptor.id);
+	const current = settings.connections.find((connection) => connection.id === descriptor.id);
 	if (answers.mode === "edit") {
 		if (JSON.stringify(current) !== JSON.stringify(answers.existing))
 			throw new Error("This connection changed during setup; reopen Edit to keep those changes.");
-	} else if (current && JSON.stringify(current) !== JSON.stringify(answers.detectedChatRoute?.target)) {
+	} else if (current && JSON.stringify(current) !== JSON.stringify(answers.detectedChatRoute?.connection)) {
 		throw new Error(`Connection '${descriptor.id}' already exists; use Edit a connection.`);
 	}
 	assertOrchestratorReplacementEligible(settings, descriptor);
@@ -159,7 +159,7 @@ export async function runOnboardingWizard(
 				/** Send one short test request before Save; a function replaces the real request in tests. */
 				verify?: boolean | SendChatTest;
 		  }
-		| { mode: "edit"; target: ConnectionDescriptor } = {
+		| { mode: "edit"; connection: ConnectionDescriptor } = {
 		mode: "first",
 	},
 	host?: ConfigureWizardHost,
@@ -195,7 +195,7 @@ export async function runOnboardingWizard(
 
 	presenter.header(
 		options.mode === "edit"
-			? `Edit connection: ${options.target.id}`
+			? `Edit connection: ${options.connection.id}`
 			: options.mode === "first"
 				? "Welcome to PanCode"
 				: "Add a connection",
@@ -221,7 +221,7 @@ export async function runOnboardingWizard(
 			`Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode settings only ${wizard.sendTest ? "after the test message" : "at the review"}, except a browser sign-in you complete.`,
 		);
 
-	const existing = options.mode === "edit" ? options.target : undefined;
+	const existing = options.mode === "edit" ? options.connection : undefined;
 	const offered: OfferedRoute[] = [];
 	if (options.mode === "first" && !options.runtime) {
 		const settings = readSettings();
@@ -230,13 +230,13 @@ export async function runOnboardingWizard(
 			const { collectSetupCandidates } = await import("./detect-chat-routes.js");
 			const registry = getRuntimeRegistry();
 			for (const candidate of await collectSetupCandidates(settings)) {
-				const runtime = registry.get(candidate.target.runtime);
+				const runtime = registry.get(candidate.connection.runtime);
 				if (!runtime) continue;
 				offered.push({
 					kind: candidate.source,
 					source: candidate.label,
 					runtime,
-					target: candidate.target,
+					connection: candidate.connection,
 					...(candidate.model !== undefined ? { model: candidate.model } : {}),
 					...(candidate.owner !== undefined ? { owner: candidate.owner } : {}),
 				});
@@ -384,7 +384,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 	// The id was derived when the runtime was chosen; another window can have taken it since.
 	if (answers.mode !== "edit" && answers.runtime && answers.connectionId !== undefined) {
 		const taken = readSettings().connections;
-		if (taken.some((target) => target.id === answers.connectionId))
+		if (taken.some((connection) => connection.id === answers.connectionId))
 			answers.connectionId = deriveConnectionId(answers.runtime.id, taken);
 	}
 	const connectionId = answers.connectionId;

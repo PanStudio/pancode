@@ -19,8 +19,8 @@ import { type ChatLoopEvent, createChatLoop } from "../../src/session-control/ch
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
-const target = { id: "stall-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
-const model = litellm.synthesizeModel(target, "stall-model", null) as Model<"openai-completions">;
+const connection = { id: "stall-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
+const model = litellm.synthesizeModel(connection, "stall-model", null) as Model<"openai-completions">;
 const capabilities = {
 	chat: true,
 	tools: false,
@@ -102,7 +102,7 @@ function fixture(
 ) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = model.id;
 	settings.chat.thinkingLevel = "off";
 	settings.chat.retry = {
@@ -117,7 +117,7 @@ function fixture(
 	const runtimeId = budget ? "openai-compat" : litellm.id;
 	settings.connections = [
 		{
-			...target,
+			...connection,
 			runtime: runtimeId,
 			defaultModel: model.id,
 			...(budget && !budget.providerCosted ? { pricing: { input: 1, output: 1 } } : {}),
@@ -155,7 +155,7 @@ function fixture(
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		bus: context.bus,
 		...(scheduling ? { scheduling } : {}),
 		...(budget?.headless ? { headless: true } : {}),

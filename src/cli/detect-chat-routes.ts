@@ -29,7 +29,7 @@ import {
 export interface DetectedChatRoute {
 	source: string;
 	runtime: RuntimeDescriptor;
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	model?: string;
 }
 
@@ -144,28 +144,28 @@ export async function detectChatRoutes(
 		const support = buildProviderSupportEntry(runtime);
 		return preferredModelFor({ models: support.modelHints, source: "catalog" }, support);
 	};
-	for (const target of settings.connections) {
-		const runtime = runtimes.find((entry) => entry.id === target.runtime);
+	for (const connection of settings.connections) {
+		const runtime = runtimes.find((entry) => entry.id === connection.runtime);
 		if (!runtime) continue;
 		// A copilot-sdk target holds no key of its own: it rides the Copilot sign-in, which headless keeps closed.
 		if (headless && runtime.id === "copilot-sdk") continue;
 		if (
-			connectionRequiresAuth(target, runtime) &&
-			!auth.statusForConnection(resolveAuthConnection(target, runtime), { includeFallback: false }).available
+			connectionRequiresAuth(connection, runtime) &&
+			!auth.statusForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false }).available
 		)
 			continue;
-		const model = target.defaultModel ?? curatedModel(runtime);
-		routes.push({ source: `settings (${target.id})`, runtime, target, ...(model ? { model } : {}) });
+		const model = connection.defaultModel ?? curatedModel(runtime);
+		routes.push({ source: `settings (${connection.id})`, runtime, connection, ...(model ? { model } : {}) });
 	}
 	for (const runtime of runtimes) {
 		const env = runtime.credentialsEnvVar;
 		const model = curatedModel(runtime);
 		if (runtime.auth !== "api-key" || !env || !process.env[env]?.trim() || runtime.requiredUrl) continue;
-		const target = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), {
+		const connection = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), {
 			...(model ? { model } : {}),
 			apiKeyEnv: env,
 		});
-		routes.push({ source: env, runtime, target, ...(model ? { model } : {}) });
+		routes.push({ source: env, runtime, connection, ...(model ? { model } : {}) });
 	}
 	for (const runtime of runtimes) {
 		const provider = runtime.oauthProviderId ?? runtime.id;
@@ -173,30 +173,30 @@ export async function detectChatRoutes(
 		const model = curatedModel(runtime);
 		if (!credential || runtime.requiredUrl || (runtime.auth !== "api-key" && runtime.auth !== "oauth")) continue;
 		if ((credential.type === "oauth") !== (runtime.auth === "oauth")) continue;
-		const target = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), {
+		const connection = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), {
 			...(model ? { model } : {}),
 			...(credential.type === "oauth" ? { oauthProfile: provider } : { apiKeyRef: provider }),
 		});
 		routes.push({
 			source: `PanCode stored ${credential.type === "oauth" ? "login" : "API key"} (${provider})`,
 			runtime,
-			target,
+			connection,
 			...(model ? { model } : {}),
 		});
 	}
 	// Headless keeps the Copilot keychain closed and must not send prompts to whoever owns a loopback port.
 	if (headless) return routes;
 	const copilot = runtimes.find((entry) => entry.id === "copilot-sdk");
-	if (copilot && !settings.connections.some((target) => target.runtime === copilot.id)) {
+	if (copilot && !settings.connections.some((connection) => connection.runtime === copilot.id)) {
 		const login = await detectCopilotLogin(3_000);
 		if (login) {
-			const target = buildDescriptor(copilot, deriveConnectionId(copilot.id, settings.connections), {
+			const connection = buildDescriptor(copilot, deriveConnectionId(copilot.id, settings.connections), {
 				model: login.model,
 			});
 			routes.push({
 				source: `copilot login (${login.account.login})`,
 				runtime: copilot,
-				target,
+				connection,
 				model: login.model,
 			});
 		}
@@ -215,8 +215,8 @@ export async function detectChatRoutes(
 		const runtime =
 			sharing.length > 1 ? (sharing.find((entry) => entry.id === "openai-compat") ?? sharing[0]) : sharing[0];
 		if (!runtime || !model) continue;
-		const target = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), { url, model });
-		routes.push({ source: url, runtime, target, model });
+		const connection = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), { url, model });
+		routes.push({ source: url, runtime, connection, model });
 	}
 	return routes;
 }
@@ -233,7 +233,7 @@ const CANDIDATE_RANK: Record<Candidate["source"], number> = {
 function candidateSource(route: DetectedChatRoute): Candidate["source"] {
 	if (route.source.startsWith("settings (")) return "configured-connection";
 	if (route.source === route.runtime.credentialsEnvVar) return "env-key";
-	if (route.target.url !== undefined && route.source === route.target.url) return "local-server";
+	if (route.connection.url !== undefined && route.source === route.connection.url) return "local-server";
 	return "stored-login";
 }
 
@@ -253,7 +253,7 @@ export async function collectSetupCandidates(
 	const seen = new Set<string>();
 	const candidates: Candidate<ConnectionDescriptor>[] = [];
 	for (const { route, source } of ranked) {
-		const endpoint = `${route.runtime.id}|${route.target.url ?? ""}`;
+		const endpoint = `${route.runtime.id}|${route.connection.url ?? ""}`;
 		if (seen.has(endpoint)) continue;
 		seen.add(endpoint);
 		const owner =
@@ -261,7 +261,7 @@ export async function collectSetupCandidates(
 		candidates.push({
 			source,
 			label: route.source,
-			target: route.target,
+			connection: route.connection,
 			...(route.model ? { model: route.model } : {}),
 			...(owner ? { owner } : {}),
 		});
@@ -274,8 +274,8 @@ export function useDetectedChatRoute(
 	route: DetectedChatRoute & { model: string },
 ): { settings: PancodeSettings; persisted: boolean } {
 	const apply = (draft: PancodeSettings) => {
-		applyConnection(draft, route.target);
-		setOrchestratorPointer(draft, route.target, route.model);
+		applyConnection(draft, route.connection);
+		setOrchestratorPointer(draft, route.connection, route.model);
 	};
 	let persisted = false;
 	if (!settings.chat.connection) {
@@ -317,7 +317,7 @@ export function describeAdoptedRoute({
 
 /** A route found by probing a default loopback port, which any local user can own. */
 function isProbedLoopback(route: DetectedChatRoute): boolean {
-	return route.target.url !== undefined && route.source === route.target.url;
+	return route.connection.url !== undefined && route.source === route.connection.url;
 }
 
 /**
@@ -381,8 +381,8 @@ export async function adoptDetectedChatRoute(
 		(candidate) =>
 			candidate.model &&
 			(memoryTarget === undefined ||
-				(candidate.target.id !== memoryTarget.id &&
-					(memoryTarget.url === undefined || candidate.target.url !== memoryTarget.url))),
+				(candidate.connection.id !== memoryTarget.id &&
+					(memoryTarget.url === undefined || candidate.connection.url !== memoryTarget.url))),
 	);
 	const found = candidates[0];
 	if (!found?.model) return null;
@@ -431,7 +431,7 @@ export async function headlessChatRoute(
 	const routes: DetectedChatRoute[] = [];
 	let reservedForMemory: string | undefined;
 	for (const candidate of await detectChatRoutes(settings, readLoopbackJson, { headless: true })) {
-		if (candidate.target.id === memoryTarget) {
+		if (candidate.connection.id === memoryTarget) {
 			reservedForMemory = memoryTarget;
 			continue;
 		}
@@ -441,7 +441,7 @@ export async function headlessChatRoute(
 		if (!fromSettings && routes.some((route) => route.runtime.id === candidate.runtime.id)) continue;
 		routes.push(candidate);
 	}
-	const chosen = connectionId === undefined ? routes : routes.filter((route) => route.target.id === connectionId);
+	const chosen = connectionId === undefined ? routes : routes.filter((route) => route.connection.id === connectionId);
 	const route = chosen[0];
 	if (!route)
 		return routes.length === 0 && reservedForMemory !== undefined
@@ -451,7 +451,7 @@ export async function headlessChatRoute(
 	const chosenModel = model ?? route.model;
 	if (!chosenModel) return { kind: "needs-model", route };
 	const session = structuredClone(settings) as PancodeSettings;
-	applyConnection(session, route.target);
-	setOrchestratorPointer(session, route.target, chosenModel);
+	applyConnection(session, route.connection);
+	setOrchestratorPointer(session, route.connection, chosenModel);
 	return { kind: "one", route: { ...route, model: chosenModel }, settings: session };
 }

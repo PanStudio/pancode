@@ -381,22 +381,22 @@ test("production callbacks use gateway capacity evidence and count foreground, l
 	t.after(() => env.restore());
 	const { settings, providers } = routingFixture();
 	const callbacks = createBackgroundMemoryRouting(providers, () => settings, null);
-	const target = settings.connections[0];
+	const connection = settings.connections[0];
 	const status = providers.list()[0];
-	assert.ok(target);
+	assert.ok(connection);
 	assert.ok(status);
-	const key = canonicalEndpointKey(target);
+	const key = canonicalEndpointKey(connection);
 	assert.ok(key);
 	const release = registerForegroundStream(key);
 	t.after(release);
 	assert.ok(callbacks.getModelClient());
 	assert.equal(callbacks.backgroundEndpointBusy(), true, "unknown memory capacity defaults to one occupied slot");
 	for (const slots of [1, 2, 4]) {
-		target.maxConcurrentRequests = slots;
+		connection.maxConcurrentRequests = slots;
 		assert.ok(callbacks.getModelClient());
 		assert.equal(callbacks.backgroundEndpointBusy(), slots === 1, `one active chat request with ${slots} slots`);
 	}
-	target.maxConcurrentRequests = 2;
+	connection.maxConcurrentRequests = 2;
 	callbacks.getModelClient();
 	const reservation = createDispatchReservation({
 		topology: "parallel",
@@ -421,7 +421,7 @@ test("production callbacks use gateway capacity evidence and count foreground, l
 	assert.equal(callbacks.backgroundEndpointBusy(), true, "active workers use capacity");
 	releaseCapacityLease(lease.leaseId);
 	assert.equal(callbacks.backgroundEndpointBusy(), false);
-	delete target.maxConcurrentRequests;
+	delete connection.maxConcurrentRequests;
 	status.probeCapabilities = { parallelSlots: 1 };
 	callbacks.getModelClient();
 	assert.equal(callbacks.backgroundEndpointBusy(), true, "current discovery is authoritative");

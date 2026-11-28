@@ -275,12 +275,12 @@ test("two targets on one slot key are one destination", () => {
 		({ id, runtime: "openai-compatible", url, defaultModel: "m" }) as unknown as NonNullable<
 			ReturnType<Parameters<typeof onJudgeDestination>[0]["getConnection"]>
 		>;
-	const targets = new Map([
+	const connections = new Map([
 		["judge", target("judge", "http://10.0.0.5:8080/v1")],
 		["alias", target("alias", "http://10.0.0.5:8080/v1")],
 		["other", target("other", "http://10.0.0.6:8080/v1")],
 	]);
-	const providers = { getConnection: (id: string) => targets.get(id) ?? null };
+	const providers = { getConnection: (id: string) => connections.get(id) ?? null };
 	const judge = { connectionId: "judge", model: "m" };
 	const at = (connectionId: string): EngineDestination => ({ connectionId, runtimeId: "r", wireModelId: "m" });
 	strictEqual(onJudgeDestination(providers, judge, at("judge")), true);

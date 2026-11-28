@@ -150,7 +150,7 @@ async function resolveCompactionModel(
 	}
 	if (!connectionId || !wireModelId) return null;
 	await prepareBackgroundModelMetadata(providers, connectionId, signal);
-	const status = providers.list().find((entry) => entry.target.id === connectionId);
+	const status = providers.list().find((entry) => entry.connection.id === connectionId);
 	if (!status?.available) {
 		throw new Error(
 			"context.compaction.model connection is unavailable; check the selected connection with pancode connections",
@@ -169,11 +169,11 @@ async function resolveCompactionModel(
 		// Keep the failure actionable without echoing arbitrary provider/config text.
 		throw new Error("context.compaction.model cannot run as a summarizer; select an available HTTP chat model");
 	}
-	const route = resolved.target;
+	const route = resolved.connection;
 	let model: EngineModel;
 	try {
 		model = route.runtime.synthesizeModel(
-			route.target,
+			route.connection,
 			route.wireModelId,
 			providers.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null,
 		);
@@ -184,22 +184,22 @@ async function resolveCompactionModel(
 	applyModelCapabilityPatch(model, refined.capabilities);
 	const sideAuth = await resolveSideCallAuth(
 		providers.auth,
-		route.target,
+		route.connection,
 		route.runtime,
 		LOCAL_API_KEY_FALLBACK,
 		signal,
 	);
-	if (connectionRequiresAuth(route.target, route.runtime) && !sideAuth.apiKey) {
+	if (connectionRequiresAuth(route.connection, route.runtime) && !sideAuth.apiKey) {
 		throw new Error(
 			"context.compaction.model authentication is unavailable; authenticate the selected connection with pancode auth",
 		);
 	}
-	const endpointKey = modelEndpointKey(route.target, route.wireModelId);
+	const endpointKey = modelEndpointKey(route.connection, route.wireModelId);
 	// Discovered slots from this process's probe outrank a persisted prior, and a bound any target sets on the same
 	// gateway binds every model behind it (MD10).
 	const endpointBound =
 		endpointCapacityFor({
-			target: route.target,
+			connection: route.connection,
 			runtime: route.runtime,
 			discoveredSlots: status.probeCapabilities?.parallelSlots,
 		}) ??
@@ -207,7 +207,7 @@ async function resolveCompactionModel(
 	return {
 		model,
 		...pricingBasisFields(route),
-		rates: resolveEffectivePricing(route.target, route.runtime, route.wireModelId).rates,
+		rates: resolveEffectivePricing(route.connection, route.runtime, route.wireModelId).rates,
 		connectionId: route.connectionId,
 		runtimeId: route.runtime.id,
 		...(route.runtime.tier !== undefined ? { runtimeTier: route.runtime.tier } : {}),
@@ -216,7 +216,7 @@ async function resolveCompactionModel(
 		endpointKey,
 		endpointLimit: endpointBound?.limit ?? null,
 		...sideAuth,
-		...(route.target.auth?.headers ? { headers: route.target.auth.headers } : {}),
+		...(route.connection.auth?.headers ? { headers: route.connection.auth.headers } : {}),
 	};
 }
 

@@ -82,8 +82,8 @@ export interface TurnRuntimeScope {
 		modelId: string,
 		signal: AbortSignal | undefined,
 	) => Promise<ModelRouteRefusal | null>;
-	readonly synthesizeModel: (target: ChatLoopConnection) => EngineModel;
-	readonly ensureReasoningProbe: (target: ChatLoopConnection) => void;
+	readonly synthesizeModel: (connection: ChatLoopConnection) => EngineModel;
+	readonly ensureReasoningProbe: (connection: ChatLoopConnection) => void;
 	readonly emitThinkingClampNotice: (resolution: ChatLoopConnection["runtimeResolution"]) => void;
 }
 

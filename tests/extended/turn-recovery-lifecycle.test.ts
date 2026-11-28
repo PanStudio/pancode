@@ -449,13 +449,13 @@ test("Stop fences deferred preparation and compaction before model calls or late
 				settings.chat.thinkingLevel = "off";
 				settings.context.workingSet.enabled = false;
 				const context = dispatchStubContext({ settings });
-				const target = settings.connections[0];
-				ok(target);
-				settings.chat.connection = target.id;
-				settings.chat.model = target.defaultModel ?? "gpt-4o";
+				const connection = settings.connections[0];
+				ok(connection);
+				settings.chat.connection = connection.id;
+				settings.chat.model = connection.defaultModel ?? "gpt-4o";
 				process.env.PANCODE_FORCE_COMPACT = phase === "compaction" ? "1" : "0";
 				const session = createSessionBundle(context).contract;
-				session.create({ cwd: scratch.dir, target: target.id, model: settings.chat.model });
+				session.create({ cwd: scratch.dir, target: connection.id, model: settings.chat.model });
 				const entered = deferred<void>();
 				const prepared = deferred<CompiledSessionPrompt>();
 				const compacted = deferred<CompactResult>();
@@ -468,7 +468,7 @@ test("Stop fences deferred preparation and compaction before model calls or late
 				const loop = createChatLoop({
 					getSettings: () => settings,
 					providers: context.getContract("providers") as ProvidersContract,
-					knownTargets: () => new Set([target.id]),
+					knownTargets: () => new Set([connection.id]),
 					session,
 					bus: context.bus,
 					readSessionEntries: () => session.readEntries(),
@@ -508,7 +508,7 @@ test("Stop fences deferred preparation and compaction before model calls or late
 					loop.cancel();
 					if (phase === "compaction") strictEqual(compactionSignal?.aborted, true);
 					if (navigate) {
-						session.create({ cwd: scratch.dir, target: target.id, model: settings.chat.model });
+						session.create({ cwd: scratch.dir, target: connection.id, model: settings.chat.model });
 						loop.resetForSession(null);
 					}
 					const currentId = session.current()?.id;

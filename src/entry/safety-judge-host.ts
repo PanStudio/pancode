@@ -214,13 +214,13 @@ export function createSafetyJudgeCompletion(deps: {
 	flowRefusal: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 }): SafetyJudgeCompletion {
 	return async (request) => {
-		const target = deps.providers.getConnection(request.connectionId);
-		if (target === null) throw new Error(`connection '${request.connectionId}' is not configured`);
-		const wireModelId = request.model ?? target.defaultModel ?? null;
+		const connection = deps.providers.getConnection(request.connectionId);
+		if (connection === null) throw new Error(`connection '${request.connectionId}' is not configured`);
+		const wireModelId = request.model ?? connection.defaultModel ?? null;
 		if (wireModelId === null) throw new Error(`connection '${request.connectionId}' names no model to ask`);
-		const refusal = deps.flowRefusal({ connectionId: target.id, runtimeId: target.runtime, wireModelId });
+		const refusal = deps.flowRefusal({ connectionId: connection.id, runtimeId: connection.runtime, wireModelId });
 		if (refusal !== null) throw new Error(refusal);
-		const endpointKey = modelEndpointKey(target, wireModelId);
+		const endpointKey = modelEndpointKey(connection, wireModelId);
 		const release = endpointKey === null ? () => {} : registerForegroundStream(endpointKey);
 		try {
 			const answer = await deps.oneShot()({

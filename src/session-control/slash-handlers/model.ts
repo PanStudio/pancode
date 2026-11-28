@@ -89,10 +89,10 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				// "reported" means the host's own notice already said what landed.
 				if (ctx.applyModelRef?.(result.ref) === "applied") {
 					const suffix = result.ref.thinkingLevel ? ` thinking=${result.ref.thinkingLevel}` : "";
-					const status = ctx.providers.list().find((candidate) => candidate.target.id === result.ref?.target);
+					const status = ctx.providers.list().find((candidate) => candidate.connection.id === result.ref?.target);
 					const caps = status ? resolveModelCapabilities(status, result.ref.model, ctx.providers.knowledgeBase) : null;
 					const imageInput = caps === null ? "unknown" : acceptsImageInput({ vision: caps.vision }) ? "yes" : "no";
-					const tierLabel = copilotContextTierLabel(status?.target);
+					const tierLabel = copilotContextTierLabel(status?.connection);
 					const tier = tierLabel ? ` · ${tierLabel}` : "";
 					ctx.notice(
 						"success",

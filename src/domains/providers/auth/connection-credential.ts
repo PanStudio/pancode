@@ -8,10 +8,13 @@ export type ConnectionCredentialPlan =
 	| { action: "remove"; key: string }
 	| { action: "keep"; key: string; owner: { runtime: string } | { targets: ReadonlyArray<string> } };
 
-function credentialKeyOf(target: ConnectionDescriptor, runtimes: ReadonlyArray<RuntimeAuthMetadata>): string | null {
-	const runtime = runtimes.find((entry) => entry.id === target.runtime);
-	if (runtime) return connectionRequiresAuth(target, runtime) ? connectionCredentialKey(target, runtime) : null;
-	return target.auth?.oauthProfile?.trim() || target.auth?.apiKeyRef?.trim() || null;
+function credentialKeyOf(
+	connection: ConnectionDescriptor,
+	runtimes: ReadonlyArray<RuntimeAuthMetadata>,
+): string | null {
+	const runtime = runtimes.find((entry) => entry.id === connection.runtime);
+	if (runtime) return connectionRequiresAuth(connection, runtime) ? connectionCredentialKey(connection, runtime) : null;
+	return connection.auth?.oauthProfile?.trim() || connection.auth?.apiKeyRef?.trim() || null;
 }
 
 function ownKeyPlan(
@@ -24,14 +27,14 @@ function ownKeyPlan(
 	const runtime = runtimes.find((entry) => (entry.oauthProviderId ?? entry.id) === key || entry.id === key);
 	if (runtime) return { action: "keep", key, owner: { runtime: runtime.id } };
 	const targets = remaining
-		.filter((target) => target.id !== removed.id && credentialKeyOf(target, runtimes) === key)
-		.map((target) => target.id);
+		.filter((connection) => connection.id !== removed.id && credentialKeyOf(connection, runtimes) === key)
+		.map((connection) => connection.id);
 	if (targets.length > 0) return { action: "keep", key, owner: { targets } };
 	return { action: "remove", key };
 }
 
-function keyVariableOf(target: ConnectionDescriptor): string | null {
-	return target.auth?.apiKeyEnvVar?.trim() || null;
+function keyVariableOf(connection: ConnectionDescriptor): string | null {
+	return connection.auth?.apiKeyEnvVar?.trim() || null;
 }
 
 /** The desktop app's stored copy of the key variable the target names (`env:<VAR>`), while no other target names it. */
@@ -43,8 +46,8 @@ function envCopyPlan(
 	if (variable === null) return null;
 	const key = envKeyCopyRef(variable);
 	const targets = remaining
-		.filter((target) => target.id !== removed.id && keyVariableOf(target) === variable)
-		.map((target) => target.id);
+		.filter((connection) => connection.id !== removed.id && keyVariableOf(connection) === variable)
+		.map((connection) => connection.id);
 	if (targets.length > 0) return { action: "keep", key, owner: { targets } };
 	return { action: "remove", key };
 }

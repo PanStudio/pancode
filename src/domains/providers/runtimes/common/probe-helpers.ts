@@ -555,9 +555,9 @@ function parseLlamaCppServerFlags(args: ReadonlyArray<string>): LlamaCppServerFl
 
 function selectedModelEntry(
 	entries: ReadonlyArray<{ id: string; status?: unknown }>,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 ): { id: string; status?: unknown } | null {
-	const expected = target.defaultModel?.trim();
+	const expected = connection.defaultModel?.trim();
 	if (expected) return entries.find((entry) => entry.id === expected) ?? null;
 	return entries[0] ?? null;
 }
@@ -573,11 +573,11 @@ function statusNotes(id: string, status: unknown): string[] {
 
 export async function probeLlamaCppModelStatus(
 	base: string,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	ctx: ProbeContext,
 ): Promise<LlamaCppStatusEnrichment> {
 	const entries = await probeOpenAIModelEntries(base, ctx);
-	const selected = selectedModelEntry(entries, target);
+	const selected = selectedModelEntry(entries, connection);
 	if (!selected) return {};
 	const loadState = modelStateFromOpenAIModelEntry({ id: selected.id, status: selected.status })?.state;
 	const withState = (enrichment: LlamaCppStatusEnrichment): LlamaCppStatusEnrichment =>
@@ -621,10 +621,10 @@ export async function probeLlamaCppModelStatus(
  */
 export async function detectModelMismatch(
 	base: string,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	ctx: ProbeContext,
 ): Promise<string | null> {
-	const expected = target.defaultModel?.trim();
+	const expected = connection.defaultModel?.trim();
 	if (!expected) return null;
 	const ids = await probeOpenAIModels(base, ctx);
 	if (ids.length === 0) return null;

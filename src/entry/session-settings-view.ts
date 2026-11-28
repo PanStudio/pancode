@@ -96,9 +96,9 @@ function advanceScopedTarget(
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 	const filteredScope = scope.filter((entry) => {
 		const [connectionId] = entry.split("/");
-		const target = settings.connections.find((e) => e.id === connectionId);
-		if (!target) return false;
-		const runtime = registry.get(target.runtime);
+		const connection = settings.connections.find((e) => e.id === connectionId);
+		if (!connection) return false;
+		const runtime = registry.get(connection.runtime);
 		return runtime !== null && isOrchestratorEligibleRuntime(runtime);
 	});
 	if (filteredScope.length === 0) return null;
@@ -217,7 +217,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			session,
 			level,
 			session.leafId(meta.id),
-			resolved?.ok ? resolved.target.effectiveThinkingLevel : undefined,
+			resolved?.ok ? resolved.connection.effectiveThinkingLevel : undefined,
 		);
 	};
 	// Recomputed on every read from live state, so a compaction summary that

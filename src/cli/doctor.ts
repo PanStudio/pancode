@@ -145,21 +145,21 @@ function configuredAutonomy(): AutonomyLevel {
  * its prices are visible. The default tier, the common case, adds no row.
  */
 function copilotTierFindings(): DoctorFinding[] {
-	let targets: ReadonlyArray<{ id: string; runtime: string; contextTier?: "default" | "long_context" }>;
+	let connections: ReadonlyArray<{ id: string; runtime: string; contextTier?: "default" | "long_context" }>;
 	try {
-		targets = readSettings().connections;
+		connections = readSettings().connections;
 	} catch {
 		// An unreadable settings file has its own doctor row.
 		return [];
 	}
-	return targets.flatMap((target) => {
-		const label = copilotContextTierLabel(target);
+	return connections.flatMap((connection) => {
+		const label = copilotContextTierLabel(connection);
 		return label
 			? [
 					{
 						ok: true,
 						level: "info" as const,
-						name: `copilot tier ${target.id}`,
+						name: `copilot tier ${connection.id}`,
 						detail: `${label} (contextTier: long_context): the model's long-context prompt budget and prices apply`,
 					},
 				]

@@ -38,14 +38,14 @@ for (const outcome of ["recovered", "exhausted", "usable-prose", "cancelled"] as
 		settings.chat.model = wire.modelId;
 		settings.chat.thinkingLevel = "off";
 		settings.chat.prewarm = false;
-		const target = { id: "fixture", runtime: "litellm", url: wire.url, capabilities: { reasoning: false } };
+		const connection = { id: "fixture", runtime: "litellm", url: wire.url, capabilities: { reasoning: false } };
 		const providers = {
-			getConnection: () => target,
+			getConnection: () => connection,
 			getRuntime: () => ({ ...litellm, auth: "none" }),
 			getDetectedReasoning: () => false,
 			list: () => [
 				{
-					target,
+					connection,
 					runtime: litellm,
 					capabilities: litellm.defaultCapabilities,
 					available: true,
@@ -60,7 +60,7 @@ for (const outcome of ["recovered", "exhausted", "usable-prose", "cancelled"] as
 			getSettings: () => settings,
 			providers,
 			bus,
-			knownTargets: () => new Set([target.id]),
+			knownTargets: () => new Set([connection.id]),
 			createAgent: (options) => {
 				handle = createEngineAgent(options);
 				return handle;

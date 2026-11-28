@@ -255,7 +255,7 @@ export function createTurnContextBudget(
 			agentRuntime?.agent.state.model ??
 				getCatalogModelForRuntime(
 					accounting.runtimeId ??
-						settings.connections.find((target) => target.id === accounting.connectionId)?.runtime ??
+						settings.connections.find((connection) => connection.id === accounting.connectionId)?.runtime ??
 						"",
 					accounting.modelId ?? "",
 				),

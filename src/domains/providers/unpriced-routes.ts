@@ -42,7 +42,7 @@ export function unpricedRunRoutes(
 			...Object.values(settings.fleet.rosters).flatMap((roster) => roster.members),
 		);
 	}
-	if (reach === "all") routes.push(...settings.connections.map((target) => ({ connection: target.id })));
+	if (reach === "all") routes.push(...settings.connections.map((connection) => ({ connection: connection.id })));
 	const compaction = settings.context.compaction.model;
 	if (compaction) {
 		try {
@@ -54,11 +54,12 @@ export function unpricedRunRoutes(
 	}
 	const unpriced = new Set<string>();
 	for (const route of routes) {
-		const target = resolveConnection(providers, route.connection);
-		const runtime = target ? providers.getRuntime(target.runtime) : null;
-		const model = route.model ?? target?.defaultModel;
-		if (!target || !runtime || !model) continue;
-		if (resolveEffectivePricing(target, runtime, model).pricedBy === "none") unpriced.add(`${target.id}/${model}`);
+		const connection = resolveConnection(providers, route.connection);
+		const runtime = connection ? providers.getRuntime(connection.runtime) : null;
+		const model = route.model ?? connection?.defaultModel;
+		if (!connection || !runtime || !model) continue;
+		if (resolveEffectivePricing(connection, runtime, model).pricedBy === "none")
+			unpriced.add(`${connection.id}/${model}`);
 	}
 	return [...unpriced];
 }

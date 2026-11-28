@@ -138,7 +138,7 @@ function connectableJson(rows: ReadonlyArray<ConnectableProviderRow>): Array<Rec
 }
 
 function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnType<typeof openAuthStorage>): string[][] {
-	const targets = readSettings().connections;
+	const connections = readSettings().connections;
 	return rows.flatMap((row) => {
 		if (row.login)
 			return [statusCells(row.entry.runtimeId, row.entry.label, "seat", row.login.present, row.login.detail)];
@@ -159,15 +159,15 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 		const runtime = getRuntimeRegistry().get(row.entry.runtimeId);
 		if (!runtime) return [runtimeRow];
 		const runtimeProviderId = resolveRuntimeAuthConnection(runtime).providerId;
-		const targetRows = targets.flatMap((target) => {
-			if (target.runtime !== runtime.id || !connectionRequiresAuth(target, runtime)) return [];
-			const authConnection = resolveAuthConnection(target, runtime);
+		const targetRows = connections.flatMap((connection) => {
+			if (connection.runtime !== runtime.id || !connectionRequiresAuth(connection, runtime)) return [];
+			const authConnection = resolveAuthConnection(connection, runtime);
 			if (authConnection.providerId === runtimeProviderId) return [];
 			const targetStatus = auth.statusForConnection(authConnection, { includeFallback: false });
 			return [
 				[
 					authConnection.providerId,
-					`${row.entry.label} (connection ${target.id})`,
+					`${row.entry.label} (connection ${connection.id})`,
 					targetStatus.credentialType ?? "-",
 					targetStatus.available ? "present" : "absent",
 					targetStatus.detail ?? targetStatus.source,
@@ -244,10 +244,10 @@ function statusForResolvedConnection(
 	resolved: NonNullable<ReturnType<typeof resolveCliProviderReference>>,
 	auth: ReturnType<typeof openAuthStorage>,
 ): AuthStatus {
-	if (resolved.target && !connectionRequiresAuth(resolved.target, resolved.runtime)) {
+	if (resolved.connection && !connectionRequiresAuth(resolved.connection, resolved.runtime)) {
 		return authNotRequiredStatus(resolved.authConnection.providerId);
 	}
-	if (!resolved.target && resolved.runtime.auth !== "api-key" && resolved.runtime.auth !== "oauth") {
+	if (!resolved.connection && resolved.runtime.auth !== "api-key" && resolved.runtime.auth !== "oauth") {
 		return authNotRequiredStatus(resolved.authConnection.providerId);
 	}
 	return auth.statusForConnection(resolved.authConnection, { includeFallback: false });
@@ -654,7 +654,7 @@ function runLogout(args: ReadonlyArray<string>): Promise<number> | number {
 	const auth = openAuthStorage();
 	warnIfCredentialsDamaged(auth);
 	const status = statusForResolvedConnection(resolved, auth);
-	if (!status.available && auth.damageReason() === null && resolved.target === null) {
+	if (!status.available && auth.damageReason() === null && resolved.connection === null) {
 		// Logout by runtime id never drops a target's own key; name those targets.
 		const keyed = readSettings()
 			.connections.filter((t) => t.runtime === resolved.runtime.id && connectionRequiresAuth(t, resolved.runtime))

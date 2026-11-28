@@ -568,7 +568,7 @@ export function openConnectionWizard(tui: TUI, options: ConnectionWizardOptions,
 			const step = body.stepNumber();
 			const name =
 				options.mode === "edit"
-					? `Edit connection: ${options.target.id}`
+					? `Edit connection: ${options.connection.id}`
 					: options.mode === "url"
 						? "Connect by URL"
 						: "Add connection";

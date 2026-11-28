@@ -71,7 +71,7 @@ interface Charge {
 }
 
 /** The host admission over a target priced at {@link PRICING}; `gate` runs inside each paid admission, numbered from 1. */
-function ledger(target: ConnectionDescriptor, gate?: (admission: number) => Promise<void>) {
+function ledger(connection: ConnectionDescriptor, gate?: (admission: number) => Promise<void>) {
 	const stateDir = mkdtempSync(join(tmpdir(), "pancode-system-one-paid-"));
 	directories.push(stateDir);
 	let admitted = 0;
@@ -89,7 +89,7 @@ function ledger(target: ConnectionDescriptor, gate?: (admission: number) => Prom
 		acquireTelemetrySession: journals.acquire,
 	};
 	const admit = createSideRequestAdmission({
-		providers: { getConnection: (id) => (id === target.id ? target : null) },
+		providers: { getConnection: (id) => (id === connection.id ? connection : null) },
 		scheduling: scheduling as SchedulingContract,
 		telemetry: telemetry as unknown as TelemetryContract,
 		getCeilingUsd: () => 1,
@@ -193,8 +193,8 @@ describe("System One paid requests: admission and accounting", () => {
 	});
 
 	it("admits each HTTP request, the schema retry included, and charges the usage of a decision that failed", async () => {
-		const target = paidTarget("llamacpp", "http://accounting.test");
-		const { admit, charges: journaled, admitted, calls } = ledger(target);
+		const connection = paidTarget("llamacpp", "http://accounting.test");
+		const { admit, charges: journaled, admitted, calls } = ledger(connection);
 		const slotsHeld: number[] = [];
 		const bodies = fakeFetch(async (body) => {
 			slotsHeld.push(Object.keys(foregroundStreamUsage()).length);
@@ -204,7 +204,7 @@ describe("System One paid requests: admission and accounting", () => {
 		});
 		const engine = createLlmEngine({
 			name: "paid",
-			target,
+			connection,
 			runtime: llamacppRuntime,
 			model: null,
 			host: { ...host, admitLlmRequest: admit },
@@ -235,8 +235,8 @@ describe("System One paid requests: admission and accounting", () => {
 	});
 
 	it("journals a typed-wire round trip as a system-one call carrying the wire's usage, cache read a known zero (bt-33, bt-42)", async () => {
-		const target = paidTarget("typesafe-jev", "http://jev.test/v1");
-		const { admit, charges: journaled, admitted, calls } = ledger(target);
+		const connection = paidTarget("typesafe-jev", "http://jev.test/v1");
+		const { admit, charges: journaled, admitted, calls } = ledger(connection);
 		fakeFetch(async () =>
 			json(200, {
 				model: "jev-1.14.0",
@@ -246,7 +246,7 @@ describe("System One paid requests: admission and accounting", () => {
 		);
 		const engine = createSystemOneEngine({
 			name: "jev",
-			target,
+			connection,
 			runtime: typesafeJevRuntime,
 			model: null,
 			host: { ...host, admitLlmRequest: admit },
@@ -270,8 +270,8 @@ describe("System One paid requests: admission and accounting", () => {
 	});
 
 	it("admits each one-shot attempt, the schema retry included, and charges the answer's usage", async () => {
-		const target = paidTarget("llamacpp", "http://one-shot.test");
-		const { admit, charges: journaled, admitted } = ledger(target);
+		const connection = paidTarget("llamacpp", "http://one-shot.test");
+		const { admit, charges: journaled, admitted } = ledger(connection);
 		const bodies = fakeFetch(async (body) =>
 			body.response_format !== undefined
 				? json(400, SCHEMA_REJECTION)
@@ -285,7 +285,7 @@ describe("System One paid requests: admission and accounting", () => {
 		let charge: Awaited<ReturnType<typeof admit>> | undefined;
 		// The composition root's one-shot port wires these two hooks to the admission the same way.
 		const result = await runOutOfTurnRound({
-			model: llamacppRuntime.synthesizeModel(target, "m", null) as never,
+			model: llamacppRuntime.synthesizeModel(connection, "m", null) as never,
 			messages: [],
 			systemPrompt: "Answer with one letter.",
 			userText: "A) yes\nB) no",
@@ -295,7 +295,7 @@ describe("System One paid requests: admission and accounting", () => {
 			runtimeId: "llamacpp",
 			responseSchema: { name: "system_one_vote", schema: { type: "object", properties: { answer: { type: "string" } } } },
 			beforeRequest: async () => {
-				charge = await admit({ connectionId: target.id, model: "m", signal });
+				charge = await admit({ connectionId: connection.id, model: "m", signal });
 			},
 			onUsage: (usage) => charge?.(usage),
 		});

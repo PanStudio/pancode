@@ -87,11 +87,11 @@ function authHeaders(ctx: ProbeContext): Record<string, string> {
 	return { Authorization: `Bearer ${ctx.authToken}`, Accept: "application/json" };
 }
 
-async function discover(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-	if (!target.url) return { ok: false, error: "ALCF connection has no url" };
-	const cluster = clusterFromUrl(target.url);
+async function discover(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	if (!connection.url) return { ok: false, error: "ALCF connection has no url" };
+	const cluster = clusterFromUrl(connection.url);
 	if (!cluster) {
-		return { ok: false, error: `cannot determine ALCF cluster from url ${target.url}` };
+		return { ok: false, error: `cannot determine ALCF cluster from url ${connection.url}` };
 	}
 	if (!ctx.authToken) {
 		return { ok: false, error: "ALCF requires Globus auth; run `pancode auth login alcf`." };
@@ -153,16 +153,16 @@ const alcfRuntime: RuntimeDescriptor = {
 	},
 	knownModels: KNOWN_MODELS,
 	defaultCapabilities,
-	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		return discover(target, ctx);
+	probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		return discover(connection, ctx);
 	},
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const result = await discover(target, ctx);
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const result = await discover(connection, ctx);
 		return result.models ?? [];
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const model = synthesizeOpenAICompatModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

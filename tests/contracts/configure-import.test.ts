@@ -41,7 +41,7 @@ test("a setup file accepts targets and defaults, and refuses a secret or a trust
 	registerBuiltinRuntimes(getRuntimeRegistry());
 	const parsed = parseSetupFile(LAB);
 	assert.ok(parsed.ok);
-	assert.equal(parsed.file.targets[0]?.auth?.apiKeyEnvVar, "LAB_API_KEY");
+	assert.equal(parsed.file.connections[0]?.auth?.apiKeyEnvVar, "LAB_API_KEY");
 	assert.deepEqual(parsed.file.chat, { target: "lab" });
 
 	const refused = parseSetupFile(`connections:
@@ -110,7 +110,7 @@ test("importing adds the target and both defaults, re-importing is a no-op, and 
 	assert.match(first.text(), /prompts go to https:\/\/llm\.lab\.example\.edu/);
 	assert.match(first.text(), /LAB_API_KEY/);
 	const saved = readSettings();
-	assert.equal(saved.connections.find((target) => target.id === "lab")?.runtime, "litellm");
+	assert.equal(saved.connections.find((connection) => connection.id === "lab")?.runtime, "litellm");
 	assert.equal(saved.chat.connection, "lab");
 	assert.equal(saved.chat.model, "qwen3-coder");
 	assert.equal(saved.fleet.default.connection, "lab");
@@ -120,26 +120,32 @@ test("importing adds the target and both defaults, re-importing is a no-op, and 
 	assert.match(again.text(), /already imported; nothing changed/);
 
 	updateSettings((settings) => {
-		const lab = settings.connections.find((target) => target.id === "lab");
+		const lab = settings.connections.find((connection) => connection.id === "lab");
 		if (lab) lab.url = "https://other.example.edu";
 	});
 	const parsed = parseSetupFile(LAB);
 	assert.ok(parsed.ok);
 	assert.deepEqual(planImport(readSettings(), parsed.file, false).collisions, ["lab"]);
 	assert.equal(await runConfigureImport(file, { yes: true, replace: false, out: capture().out }), 1);
-	assert.equal(readSettings().connections.find((target) => target.id === "lab")?.url, "https://other.example.edu");
+	assert.equal(
+		readSettings().connections.find((connection) => connection.id === "lab")?.url,
+		"https://other.example.edu",
+	);
 	assert.equal(await runConfigureImport(file, { yes: true, replace: true, out: capture().out }), 0);
-	assert.equal(readSettings().connections.find((target) => target.id === "lab")?.url, "https://llm.lab.example.edu");
+	assert.equal(
+		readSettings().connections.find((connection) => connection.id === "lab")?.url,
+		"https://llm.lab.example.edu",
+	);
 
 	// No terminal to answer and no --yes: the file is read and previewed, then refused with nothing written.
 	updateSettings((settings) => {
-		settings.connections = settings.connections.filter((target) => target.id !== "lab");
+		settings.connections = settings.connections.filter((connection) => connection.id !== "lab");
 	});
 	const unattended = capture();
 	assert.equal(await runConfigureImport(file, { yes: false, replace: false, out: unattended.out }), 2);
 	assert.match(unattended.text(), /prompts go to https:\/\/llm\.lab\.example\.edu/);
 	assert.equal(
-		readSettings().connections.some((target) => target.id === "lab"),
+		readSettings().connections.some((connection) => connection.id === "lab"),
 		false,
 	);
 	// A missing file says so (exit 1) rather than asking for --yes.

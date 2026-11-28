@@ -23,7 +23,7 @@ export function agentRoleToolWarnings(providers: ProvidersContract, settings: Re
 		const wireModelId = role.model?.trim();
 		if (!connectionId || !wireModelId) continue;
 		try {
-			const status = providers.list().find((entry) => entry.target.id === connectionId);
+			const status = providers.list().find((entry) => entry.connection.id === connectionId);
 			if (!status) continue;
 			const capabilities = resolveModelCapabilities(status, wireModelId, providers.knowledgeBase);
 			if (supportsAgentRoleTools(capabilities)) continue;
@@ -31,8 +31,8 @@ export function agentRoleToolWarnings(providers: ProvidersContract, settings: Re
 			// the flag is only the runtime's conservative floor. Dispatch admission
 			// probes the route itself before it refuses a worker.
 			const declared =
-				status.target.capabilities?.tools ??
-				providers.knowledgeBase?.lookup(wireModelId, status.runtime?.id ?? status.target.runtime)?.entry.capabilities
+				status.connection.capabilities?.tools ??
+				providers.knowledgeBase?.lookup(wireModelId, status.runtime?.id ?? status.connection.runtime)?.entry.capabilities
 					?.tools;
 			if (
 				declared === undefined &&

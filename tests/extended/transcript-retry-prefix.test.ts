@@ -222,15 +222,15 @@ test("a calibrated route's silent request is cut at the adaptive limit and leave
 	const project = join(env.dir, "project");
 	mkdirSync(project);
 	process.chdir(project);
-	const target = { id: "md11-fixture", runtime: "openai-compat", url: "http://fixture.invalid:4000" };
-	const model = litellm.synthesizeModel(target, "md11-model", null) as Model<"openai-completions">;
-	for (let sample = 0; sample < 20; sample += 1) recordFirstTokenMs(target.id, model.id, 2_000);
+	const connection = { id: "md11-fixture", runtime: "openai-compat", url: "http://fixture.invalid:4000" };
+	const model = litellm.synthesizeModel(connection, "md11-model", null) as Model<"openai-completions">;
+	for (let sample = 0; sample < 20; sample += 1) recordFirstTokenMs(connection.id, model.id, 2_000);
 	// Mark the route as one where "none" re-renders the prompt, the way the payload layer learns it: a text-only round
 	// whose cache read collapsed. Its next text-only round is compliance-first, held whole until it completes.
 	const routeModel = { ...model, input: ["text" as const], contextWindow: 131072, maxTokens: 4096 };
 	const markRound = async (cacheRead: number, round: Parameters<typeof applyToolRounds>[3]) => {
 		const readTool = { name: "read", description: "read", parameters: Type.Object({}) };
-		const controlled = applyToolRounds(routeModel, { messages: [], tools: [readTool] }, undefined, round, target.id);
+		const controlled = applyToolRounds(routeModel, { messages: [], tools: [readTool] }, undefined, round, connection.id);
 		const reply = {
 			role: "assistant" as const,
 			content: [{ type: "text" as const, text: "ok" }],
@@ -257,7 +257,7 @@ test("a calibrated route's silent request is cut at the adaptive limit and leave
 				stream.end(reply);
 				return stream;
 			},
-			target.id,
+			connection.id,
 		).result();
 	};
 	await markRound(8192, []);
@@ -316,14 +316,14 @@ test("a calibrated route's silent request is cut at the adaptive limit and leave
 	};
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = model.id;
 	settings.chat.thinkingLevel = "off";
 	settings.chat.retry = { ...settings.chat.retry, enabled: true, baseDelayMs: 1, streamStallMs: 180_000 };
-	settings.connections = [{ ...target, defaultModel: model.id }];
+	settings.connections = [{ ...connection, defaultModel: model.id }];
 	const runtime: RuntimeDescriptor = {
 		...litellm,
-		id: target.runtime,
+		id: connection.runtime,
 		tier: "cloud",
 		auth: "none",
 		defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true, contextWindow: 131072, maxTokens: 4096 },
@@ -350,7 +350,7 @@ test("a calibrated route's silent request is cut at the adaptive limit and leave
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		toolRegistry: registry,
 		middlewareToolChoice: toolChoice,
 		bus: context.bus,

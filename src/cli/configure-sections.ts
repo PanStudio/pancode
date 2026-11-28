@@ -152,7 +152,7 @@ async function runConnectionWizard(io: SectionIo, options: Parameters<typeof run
 		return;
 	}
 	const changed = readSettings().connections.find(
-		(target) => JSON.stringify(target) !== JSON.stringify(before.find((entry) => entry.id === target.id)),
+		(connection) => JSON.stringify(connection) !== JSON.stringify(before.find((entry) => entry.id === connection.id)),
 	);
 	if (changed) io.ok(`Connection ${changed.id} saved`);
 }
@@ -210,22 +210,22 @@ async function declareFundingPool(rl: ConfigurePrompts): Promise<FundingPool> {
 
 async function configureConnectionFunding(io: SectionIo): Promise<void> {
 	const settings = readSettings();
-	const targets = settings.connections.map((target) => target.id);
+	const targets = settings.connections.map((connection) => connection.id);
 	if (targets.length === 0) {
 		io.warn("Add a connection before binding a funding pool.");
 		return;
 	}
 	const id = await io.rl.choose("Connection for funding", targets, targets[0] ?? "");
-	const target = settings.connections.find((entry) => entry.id === id);
-	if (target === undefined) throw new Error("choose a configured connection");
-	const evidence = connectionFundingEvidence(target);
+	const connection = settings.connections.find((entry) => entry.id === id);
+	if (connection === undefined) throw new Error("choose a configured connection");
+	const evidence = connectionFundingEvidence(connection);
 	const declared = Object.keys(settings.funding).filter((key) => settings.funding[key]?.scheme === "declared");
 	const choices = [
 		"unknown / skip",
 		"declare and bind a new pool",
 		...(declared.length > 0 ? ["bind an existing declared pool"] : []),
 		...(evidence.observation !== undefined ? ["record detected scheme in a new pool"] : []),
-		...(target.funding !== undefined ? ["remove binding"] : []),
+		...(connection.funding !== undefined ? ["remove binding"] : []),
 	];
 	const action = await io.rl.choose(
 		`Funding for ${id}; hint: ${evidence.hint} (not a billing plan)`,
@@ -291,12 +291,12 @@ const CONTENT_PARTS = {
 		fields: () => {
 			const settings = readSettings();
 			const rows: Array<readonly [string, string]> = [];
-			for (const target of settings.connections) {
+			for (const connection of settings.connections) {
 				rows.push([
-					target.id,
-					`${target.runtime} · ${target.url ?? "provider default"} · ${target.defaultModel ?? "no default model"}`,
+					connection.id,
+					`${connection.runtime} · ${connection.url ?? "provider default"} · ${connection.defaultModel ?? "no default model"}`,
 				]);
-				rows.push([`Funding for ${target.id}`, describeConnectionFunding(target, settings.funding)]);
+				rows.push([`Funding for ${connection.id}`, describeConnectionFunding(connection, settings.funding)]);
 			}
 			return rows.length ? rows : [["Connections", "No connections yet. Choose Add a connection to connect a provider."]];
 		},
@@ -322,19 +322,19 @@ const CONTENT_PARTS = {
 				place: "connections",
 				hint: "endpoint, credentials, model, capabilities",
 				run: async (io) => {
-					const targets = readSettings().connections;
-					if (targets.length === 0) return;
+					const connections = readSettings().connections;
+					if (connections.length === 0) return;
 					const id = await io.rl.choose(
 						"Connection to edit",
-						targets.map((target) => target.id),
-						targets[0]?.id ?? "",
+						connections.map((connection) => connection.id),
+						connections[0]?.id ?? "",
 					);
-					const target = targets.find((entry) => entry.id === id);
-					if (!target) return;
+					const connection = connections.find((entry) => entry.id === id);
+					if (!connection) return;
 					if (canRunOnboarding(io.streams)) {
-						await runConnectionWizard(io, { mode: "edit", target });
+						await runConnectionWizard(io, { mode: "edit", connection });
 					} else {
-						const runtime = getRuntimeRegistry().get(target.runtime);
+						const runtime = getRuntimeRegistry().get(connection.runtime);
 						if (runtime) await runConnectionSetupInteractive(io.rl, runtime, { ...emptyArgs(), id });
 					}
 				},
@@ -343,7 +343,7 @@ const CONTENT_PARTS = {
 				label: "Rename a connection",
 				place: "connections",
 				run: async (io) => {
-					const ids = readSettings().connections.map((target) => target.id);
+					const ids = readSettings().connections.map((connection) => connection.id);
 					if (ids.length === 0) return;
 					const id = await io.rl.choose("Connection to rename", ids, ids[0] ?? "");
 					const name = await ask(io.rl, "New connection id", id);
@@ -361,7 +361,7 @@ const CONTENT_PARTS = {
 				place: "connections",
 				run: async (io) => {
 					const settings = readSettings();
-					const ids = settings.connections.map((target) => target.id);
+					const ids = settings.connections.map((connection) => connection.id);
 					if (ids.length === 0) {
 						io.warn("No connections to remove.");
 						return;

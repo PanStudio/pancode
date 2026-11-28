@@ -102,7 +102,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 
 	type TriageModel = Omit<SideCallAuth, "apiKey"> & {
 		model: EngineModel;
-		target: AgentRuntime["runtimeResolution"]["target"];
+		connection: AgentRuntime["runtimeResolution"]["connection"];
 		connectionId: string;
 		runtimeId: string;
 		wireModelId: string;
@@ -133,7 +133,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			requireOutputBudget: false,
 		});
 		if (!resolved.ok) return "off";
-		return refineRuntimeConnectionWithModelHints(resolved.target, model, deps.providers.knowledgeBase)
+		return refineRuntimeConnectionWithModelHints(resolved.connection, model, deps.providers.knowledgeBase)
 			.effectiveThinkingLevel;
 	};
 
@@ -146,19 +146,19 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			const resolution = runtime.runtimeResolution;
 			const sideAuth = await resolveSideCallAuth(
 				deps.providers.auth,
-				resolution.target,
+				resolution.connection,
 				resolution.runtime,
 				LOCAL_SIDE_QUESTION_API_KEY,
 				signal,
 			);
 			return {
 				model: runtime.agent.state.model,
-				target: resolution.target,
+				connection: resolution.connection,
 				connectionId: runtime.connectionId,
 				runtimeId: resolution.runtime.id,
 				wireModelId: runtime.wireModelId,
 				...pricingBasisFields(resolution),
-				rates: resolveEffectivePricing(resolution.target, resolution.runtime, resolution.wireModelId).rates,
+				rates: resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId).rates,
 				apiKey: sideAuth.apiKey,
 				...sideAuth,
 				thinkingLevel: triageThinkingLevel(
@@ -178,24 +178,24 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			requireOutputBudget: false,
 		});
 		if (!resolved.ok) return null;
-		const route = resolved.target;
+		const route = resolved.connection;
 		const kbHit = deps.providers.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
-		const model = route.runtime.synthesizeModel(route.target, route.wireModelId, kbHit);
+		const model = route.runtime.synthesizeModel(route.connection, route.wireModelId, kbHit);
 		const sideAuth = await resolveSideCallAuth(
 			deps.providers.auth,
-			route.target,
+			route.connection,
 			route.runtime,
 			LOCAL_SIDE_QUESTION_API_KEY,
 			signal,
 		);
 		return {
 			model,
-			target: route.target,
+			connection: route.connection,
 			connectionId: route.connectionId,
 			runtimeId: route.runtimeId,
 			wireModelId: route.wireModelId,
 			...pricingBasisFields(route),
-			rates: resolveEffectivePricing(route.target, route.runtime, route.wireModelId).rates,
+			rates: resolveEffectivePricing(route.connection, route.runtime, route.wireModelId).rates,
 			apiKey: sideAuth.apiKey,
 			...sideAuth,
 			thinkingLevel: triageThinkingLevel(triage.thinkingLevel, route.connectionId, route.wireModelId, model),
@@ -251,7 +251,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			// Each attempt passes the session cost ceiling as `/btw` does, and is refused there rather than parked: an
 			// automatic round never waits on the operator, and a refused one leaves the queue as they left it.
 			const result: SideQuestionResult = await withEndpointKeySlot(
-				modelEndpointKey(resolved.target, resolved.wireModelId),
+				modelEndpointKey(resolved.connection, resolved.wireModelId),
 				(slot) =>
 					runOutOfTurnRound({
 						...sideCallJournal(resolved, "helper", origin),

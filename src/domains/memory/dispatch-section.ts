@@ -32,7 +32,7 @@ function dispatchMemoryRuntimeId(
 	const boundProfileName = route.workerProfile ?? settings.fleet.agentProfiles[route.agentId];
 	const boundProfile = boundProfileName ? settings.fleet.profiles[boundProfileName] : undefined;
 	const configuredRuntime = (connectionId: string | null | undefined): string | undefined =>
-		settings.connections.find((target) => target.id === connectionId)?.runtime;
+		settings.connections.find((connection) => connection.id === connectionId)?.runtime;
 	if (route.target !== undefined) return configuredRuntime(route.target);
 	if (boundProfileName === undefined) return route.workerRuntime;
 	const profileRuntimeId = configuredRuntime(boundProfile?.connection);

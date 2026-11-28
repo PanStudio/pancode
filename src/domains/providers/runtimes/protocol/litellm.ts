@@ -66,15 +66,15 @@ const defaultCapabilities: CapabilityFlags = {
 };
 
 /** The server root. This runtime's own paths carry `/v1` where they need it. */
-function rootUrl(target: ConnectionDescriptor): string | null {
-	if (!target.url) return null;
-	const trimmed = stripTrailingSlash(target.url);
+function rootUrl(connection: ConnectionDescriptor): string | null {
+	if (!connection.url) return null;
+	const trimmed = stripTrailingSlash(connection.url);
 	return trimmed.endsWith("/v1") ? trimmed.slice(0, -"/v1".length) : trimmed;
 }
 
-function bearerHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
-	const headers: Record<string, string> = { ...(target.auth?.headers ?? {}) };
-	const envName = target.auth?.apiKeyEnvVar;
+function bearerHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
+	const headers: Record<string, string> = { ...(connection.auth?.headers ?? {}) };
+	const envName = connection.auth?.apiKeyEnvVar;
 	const fromEnv = envName && ctx.credentialsPresent.has(envName) ? process.env[envName]?.trim() : undefined;
 	const token = ctx.authToken?.trim() || fromEnv;
 	if (token) headers.authorization = `Bearer ${token}`;
@@ -285,10 +285,10 @@ const litellmRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	defaultCapabilities,
 
-	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = rootUrl(target);
+	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		const base = rootUrl(connection);
 		if (!base) return { ok: false, error: "connection has no url" };
-		const headers = bearerHeaders(target, ctx);
+		const headers = bearerHeaders(connection, ctx);
 
 		// Liveness is supplementary: a reverse proxy may restrict this public
 		// endpoint while the authenticated inference listing remains usable.
@@ -321,7 +321,7 @@ const litellmRuntime: RuntimeDescriptor = {
 		if (live.latencyMs !== undefined) result.latencyMs = live.latencyMs;
 		if (Object.keys(catalog.modelCapabilities).length > 0) {
 			result.modelCapabilities = catalog.modelCapabilities;
-			const selected = target.defaultModel?.trim();
+			const selected = connection.defaultModel?.trim();
 			const selectedCaps = selected ? catalog.modelCapabilities[selected] : undefined;
 			if (selected && selectedCaps) {
 				result.discoveredCapabilities = selectedCaps;
@@ -330,7 +330,7 @@ const litellmRuntime: RuntimeDescriptor = {
 		}
 		const notes: string[] = [...(catalog.notes ?? [])];
 		if (!live.ok) notes.push("Unauthenticated liveness check failed; authenticated model listing succeeded.");
-		const configured = target.defaultModel?.trim();
+		const configured = connection.defaultModel?.trim();
 		if (configured && !catalog.models.includes(configured)) {
 			notes.push(`configured model '${configured}' is not in the gateway catalog`);
 		}
@@ -357,15 +357,15 @@ const litellmRuntime: RuntimeDescriptor = {
 		return result;
 	},
 
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = rootUrl(target);
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const base = rootUrl(connection);
 		if (!base) return [];
-		const catalog = await fetchCatalog(base, ctx, bearerHeaders(target, ctx));
+		const catalog = await fetchCatalog(base, ctx, bearerHeaders(connection, ctx));
 		// This string-array surface cannot distinguish hints from live IDs.
 		return catalog.listed ? catalog.models : [];
 	},
 
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
 			// A LiteLLM target is a model router whether or not settings said so. The
 			// residency layer reads this to stay observe-only: the models behind an
@@ -374,7 +374,7 @@ const litellmRuntime: RuntimeDescriptor = {
 			// take them. The one exception is an operator's `lmstudio.load` profile:
 			// PanCode then loads on the LM Studio server the gateway declares for the
 			// route (engine/apis/lmstudio.ts), never on the gateway itself.
-			target: { ...target, modelRouter: true },
+			connection: { ...connection, modelRouter: true },
 			wireModelId,
 			kb,
 			defaultCapabilities,

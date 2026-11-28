@@ -82,9 +82,9 @@ for (const role of ["chat", "fleet", "memory"] as const) {
 		await assignConnection(io, role);
 		assert.equal(route().model, null, "inheritance must remain null in the saved document");
 		updateSettings((settings) => {
-			const target = settings.connections.find((target) => target.id === "chosen");
-			assert.ok(target);
-			target.defaultModel = "chosen-other";
+			const connection = settings.connections.find((connection) => connection.id === "chosen");
+			assert.ok(connection);
+			connection.defaultModel = "chosen-other";
 		});
 		const settings = readSettings();
 		const effective =

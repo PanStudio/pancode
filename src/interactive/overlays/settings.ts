@@ -1469,11 +1469,13 @@ function settingsFileResolver(cwd: string): (origin: SettingValueOrigin) => stri
 export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): SettingsOverlayHandle {
 	let wizard: OverlayHandle | null = null;
 	const launchWizard = (connectionId?: string, byUrl = false): void => {
-		const target = connectionId ? deps.getSettings().connections.find((entry) => entry.id === connectionId) : undefined;
-		if (connectionId && !target) return;
+		const connection = connectionId
+			? deps.getSettings().connections.find((entry) => entry.id === connectionId)
+			: undefined;
+		if (connectionId && !connection) return;
 		wizard?.hide();
-		const options: ConnectionWizardOptions = target
-			? { mode: "edit", target: structuredClone(target) }
+		const options: ConnectionWizardOptions = connection
+			? { mode: "edit", connection: structuredClone(connection) }
 			: byUrl
 				? { mode: "url" }
 				: { mode: "add" };
@@ -1494,7 +1496,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		const connectionId = plan.rowId.slice("connections.".length);
 		const removed = plan.original.connections.find((target) => target.id === connectionId);
 		const remaining = deps.getSettings().connections;
-		if (!removed || remaining.some((target) => target.id === connectionId)) return null;
+		if (!removed || remaining.some((connection) => connection.id === connectionId)) return null;
 		return applyConnectionCredentialPlan(
 			planConnectionCredentialRemoval(removed as ConnectionDescriptor, remaining, getRuntimeRegistry().list()),
 			{

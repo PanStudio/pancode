@@ -143,10 +143,10 @@ export class ConnectionsService {
 						);
 					throw error;
 				}
-				let targets: CliConnections;
+				let connections: CliConnections;
 				let settings: Awaited<ReturnType<SettingsService["settings"]>> | undefined;
 				try {
-					targets = probedConnections ?? (await this.list(workspaceId));
+					connections = probedConnections ?? (await this.list(workspaceId));
 					if (action === "use") settings = await this.settings.settings(workspaceId ?? undefined);
 				} catch (error) {
 					if (action === "probe") throw error;
@@ -167,7 +167,7 @@ export class ConnectionsService {
 							: action === "signout"
 								? `Signed out of ${id}. Its stored credential is removed; the connection stays configured and needs a new sign-in before it is used.`
 								: "User connection settings updated.",
-					connections: targets,
+					connections: connections,
 					...(probe ? { probe } : {}),
 					...(settings ? { settings } : {}),
 				};

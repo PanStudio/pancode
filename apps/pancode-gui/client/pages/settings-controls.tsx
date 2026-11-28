@@ -562,7 +562,7 @@ export function SettingsControlsView({
 			targetLabel: targetControl?.label ?? targetPath,
 			inventory: {
 				pending: inventory.isPending,
-				targets: inventory.data?.connections ?? null,
+				connections: inventory.data?.connections ?? null,
 				error: inventory.error?.message ?? null,
 			},
 			check:

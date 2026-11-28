@@ -53,10 +53,10 @@ for (const continuation of [false, true])
 			const settings = structuredClone(DEFAULT_SETTINGS);
 			settings.chat.prewarm = false;
 			const context = dispatchStubContext({ settings });
-			const target = settings.connections[0];
-			ok(target);
-			settings.chat.connection = target.id;
-			settings.chat.model = target.defaultModel ?? "gpt-4o";
+			const connection = settings.connections[0];
+			ok(connection);
+			settings.chat.connection = connection.id;
+			settings.chat.model = connection.defaultModel ?? "gpt-4o";
 			const entries: SessionEntry[] = [];
 			let leaf: string | null = null;
 			const session = {
@@ -107,7 +107,7 @@ for (const continuation of [false, true])
 			const loop = createChatLoop({
 				getSettings: () => settings,
 				providers: context.getContract("providers") as ProvidersContract,
-				knownTargets: () => new Set([target.id]),
+				knownTargets: () => new Set([connection.id]),
 				session,
 				readSessionEntries: () => entries,
 				middleware,
@@ -228,16 +228,16 @@ it("the worker honesty rail exempts detached collection but still warns on ordin
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	ok(target);
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	let source: "injected" | "monitor" | "pending" | "ordinary" = "injected";
 	const warnings: string[] = [];
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		middleware: createMiddlewareBundle({ registrations: [createUnbackedWorkerClaimRegistration()] }).contract,
 		turnControl: {
 			async run({ userTurnId }) {
@@ -334,10 +334,10 @@ async function cancelBeforeAdmission(sealAfterMs: number, check: (run: Cancelled
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	ok(target);
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	const entries: SessionEntry[] = [];
 	const session = {
 		current: () => ({ id: "outcome-session", cwd: scratch.dir, cwdHash: "outcome-repo" }),
@@ -358,7 +358,7 @@ async function cancelBeforeAdmission(sealAfterMs: number, check: (run: Cancelled
 		outcomeDispatch: { getRun: () => ({ id: "scout-1" }) as unknown as ReturnType<DispatchContract["getRun"]> },
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => entries,
 		turnControl: {

@@ -359,8 +359,8 @@ function routeTier(
 	if (targetStatus?.runtime?.tier !== undefined) return targetStatus.runtime.tier;
 	if (!connectionId || typeof providers.getConnection !== "function" || typeof providers.getRuntime !== "function")
 		return undefined;
-	const target = providers.getConnection(connectionId);
-	return target ? providers.getRuntime(target.runtime)?.tier : undefined;
+	const connection = providers.getConnection(connectionId);
+	return connection ? providers.getRuntime(connection.runtime)?.tier : undefined;
 }
 
 function isContextActivitySnapshot(activity: HarnessContextActivity): activity is ContextActivitySnapshot {
@@ -432,8 +432,8 @@ function sameConnectionStatus(a: ConnectionStatus | null, b: ConnectionStatus | 
 	if (a === b) return true;
 	if (!a || !b) return false;
 	return (
-		a.target.id === b.target.id &&
-		a.target.defaultModel === b.target.defaultModel &&
+		a.connection.id === b.connection.id &&
+		a.connection.defaultModel === b.connection.defaultModel &&
 		a.available === b.available &&
 		a.reason === b.reason &&
 		a.health?.status === b.health?.status &&
@@ -580,7 +580,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	const currentTargetStatus = (settings: Readonly<PancodeSettings> | undefined): ConnectionStatus | null => {
 		const connectionId = settings?.chat?.connection;
 		if (!connectionId) return null;
-		return producers.providers.list().find((candidate) => candidate.target.id === connectionId) ?? null;
+		return producers.providers.list().find((candidate) => candidate.connection.id === connectionId) ?? null;
 	};
 
 	const computeThinking = (
@@ -638,7 +638,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 
 	const modelIdentity = (): { readonly connectionId: string | undefined; readonly modelId: string | undefined } => {
 		const chat = producers.getSettings?.().chat;
-		const modelId = chat?.model ?? currentTargetStatus(producers.getSettings?.())?.target.defaultModel ?? undefined;
+		const modelId = chat?.model ?? currentTargetStatus(producers.getSettings?.())?.connection.defaultModel ?? undefined;
 		return { connectionId: chat?.connection ?? undefined, modelId };
 	};
 
@@ -678,9 +678,9 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	const liveDispatchRows = (): ReadonlyArray<DispatchBoardRow> =>
 		producers.getLiveDispatchRows?.() ?? producers.getDispatchRows?.() ?? EMPTY_ROWS;
 	const connectionHealthKey = (): string => {
-		const target = currentTargetStatus(producers.getSettings?.());
-		if (!target) return "";
-		return `${target.target.id}|${target.available ? 1 : 0}|${target.health?.status ?? ""}|${target.reason ?? ""}`;
+		const connection = currentTargetStatus(producers.getSettings?.());
+		if (!connection) return "";
+		return `${connection.connection.id}|${connection.available ? 1 : 0}|${connection.health?.status ?? ""}|${connection.reason ?? ""}`;
 	};
 
 	const thinking = (): HarnessThinkingFacts => {
@@ -693,7 +693,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		const targetStatus = currentTargetStatus(settings);
 		const connectionId = settings?.chat?.connection ?? null;
 		const modelId = settings?.chat?.model ?? null;
-		const effectiveModelId = modelId ?? targetStatus?.target.defaultModel ?? null;
+		const effectiveModelId = modelId ?? targetStatus?.connection.defaultModel ?? null;
 		return {
 			connectionId,
 			modelId,
@@ -785,18 +785,18 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		const settings = producers.getSettings?.();
 		const chat = settings?.chat;
 		if (!chat?.connection) return null;
-		const target = currentTargetStatus(settings);
-		if (!target || target.health === undefined || typeof target.reason !== "string") return null;
+		const connection = currentTargetStatus(settings);
+		if (!connection || connection.health === undefined || typeof connection.reason !== "string") return null;
 		const last = producers.getLastTurnSummary?.() ?? null;
 		const onRoute = last !== null && last.connectionId === chat.connection && last.modelId === chat.model;
-		const missing = missingFromConnectionStatus(target);
+		const missing = missingFromConnectionStatus(connection);
 		return {
 			connectionId: chat.connection,
-			available: target.available,
-			reason: target.reason,
-			health: target.health.status,
+			available: connection.available,
+			reason: connection.reason,
+			health: connection.health.status,
 			lastStop: onRoute ? last.stopReason : null,
-			...(chat.model && modelResidencyForStatus(target, chat.model) === "absent" ? { notResident: true } : {}),
+			...(chat.model && modelResidencyForStatus(connection, chat.model) === "absent" ? { notResident: true } : {}),
 			...(onRoute && last.failure !== undefined ? { lastFailure: last.failure } : {}),
 			...(missing !== null ? { missing } : {}),
 		};

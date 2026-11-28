@@ -33,7 +33,7 @@ interface RoleDefault {
 }
 
 export interface SetupFile {
-	targets: ConnectionDescriptor[];
+	connections: ConnectionDescriptor[];
 	chat?: RoleDefault;
 	fleet?: RoleDefault;
 	notes?: string;
@@ -89,12 +89,12 @@ export function parseSetupFile(text: string): SetupFileParse {
 
 	const validated = validateSettings({ version: 2, connections: raw.connections });
 	for (const issue of validated.issues) errors.push(`${issue.path}: ${issue.message}`);
-	const targets = validated.settings.connections;
-	const ids = targets.map((target) => target.id);
-	for (const [index, target] of targets.entries()) {
-		if (!getRuntimeRegistry().get(target.runtime))
-			errors.push(`connections[${index}].runtime: '${target.runtime}' is not a runtime this PanCode build knows`);
-		if (ids.indexOf(target.id) !== index) errors.push(`connections[${index}].id: '${target.id}' appears twice`);
+	const connections = validated.settings.connections;
+	const ids = connections.map((connection) => connection.id);
+	for (const [index, connection] of connections.entries()) {
+		if (!getRuntimeRegistry().get(connection.runtime))
+			errors.push(`connections[${index}].runtime: '${connection.runtime}' is not a runtime this PanCode build knows`);
+		if (ids.indexOf(connection.id) !== index) errors.push(`connections[${index}].id: '${connection.id}' appears twice`);
 	}
 	const chat = roleDefault(errors, "chat", raw.chat, ids);
 	const fleet = roleDefault(errors, "fleet", raw.fleet, ids);
@@ -102,7 +102,7 @@ export function parseSetupFile(text: string): SetupFileParse {
 	return {
 		ok: true,
 		file: {
-			targets,
+			connections,
 			...(chat ? { chat } : {}),
 			...(fleet ? { fleet } : {}),
 			...(typeof raw.notes === "string" && raw.notes.trim() ? { notes: raw.notes.trim() } : {}),
@@ -124,9 +124,10 @@ function isPrivateHost(url: string): boolean {
 }
 
 /** A plain-http address that leaves this machine and its private network sends prompts in the clear. */
-function plainHttpWarning(target: ConnectionDescriptor): string | null {
-	if (target.url === undefined || !target.url.startsWith("http://") || isPrivateHost(target.url)) return null;
-	return `warning: ${target.id} uses plain http to a public address; prompts and keys cross the network unencrypted`;
+function plainHttpWarning(connection: ConnectionDescriptor): string | null {
+	if (connection.url === undefined || !connection.url.startsWith("http://") || isPrivateHost(connection.url))
+		return null;
+	return `warning: ${connection.id} uses plain http to a public address; prompts and keys cross the network unencrypted`;
 }
 
 export interface ImportPlan {
@@ -140,7 +141,7 @@ export interface ImportPlan {
 }
 
 function roleModel(file: SetupFile, role: RoleDefault): string | null {
-	return role.model ?? file.targets.find((target) => target.id === role.target)?.defaultModel ?? null;
+	return role.model ?? file.connections.find((connection) => connection.id === role.target)?.defaultModel ?? null;
 }
 
 export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile, replace: boolean): ImportPlan {
@@ -152,12 +153,12 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 		setsChat: false,
 		setsFleet: false,
 	};
-	for (const target of file.targets) {
-		const saved = settings.connections.find((entry) => entry.id === target.id);
-		if (saved === undefined) plan.added.push(target);
-		else if (isDeepStrictEqual(saved, target)) plan.unchanged.push(target);
-		else if (replace) plan.replaced.push(target);
-		else plan.collisions.push(target.id);
+	for (const connection of file.connections) {
+		const saved = settings.connections.find((entry) => entry.id === connection.id);
+		if (saved === undefined) plan.added.push(connection);
+		else if (isDeepStrictEqual(saved, connection)) plan.unchanged.push(connection);
+		else if (replace) plan.replaced.push(connection);
+		else plan.collisions.push(connection.id);
 	}
 	if (file.chat)
 		plan.setsChat =
@@ -171,8 +172,8 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 
 /** Apply a planned import in place: the file's targets and its two defaults, nothing else. */
 function applySetupFile(settings: PancodeSettings, file: SetupFile): void {
-	for (const target of file.targets) applyConnection(settings, target);
-	const byId = (id: string) => file.targets.find((target) => target.id === id) as ConnectionDescriptor;
+	for (const connection of file.connections) applyConnection(settings, connection);
+	const byId = (id: string) => file.connections.find((connection) => connection.id === id) as ConnectionDescriptor;
 	if (file.chat) setOrchestratorPointer(settings, byId(file.chat.target), roleModel(file, file.chat));
 	if (file.fleet) setWorkerDefaultPointer(settings, byId(file.fleet.target), roleModel(file, file.fleet));
 }
@@ -210,24 +211,24 @@ async function readSetupSource(source: string): Promise<string> {
 	return text;
 }
 
-function keySource(target: ConnectionDescriptor): string {
-	if (target.auth?.apiKeyEnvVar) return `key from $${target.auth.apiKeyEnvVar}`;
-	if (target.auth?.oauthProfile) return `sign-in profile ${target.auth.oauthProfile}`;
+function keySource(connection: ConnectionDescriptor): string {
+	if (connection.auth?.apiKeyEnvVar) return `key from $${connection.auth.apiKeyEnvVar}`;
+	if (connection.auth?.oauthProfile) return `sign-in profile ${connection.auth.oauthProfile}`;
 	return "no key named; PanCode uses a stored login if there is one";
 }
 
 function describePlan(file: SetupFile, plan: ImportPlan): string[] {
 	const lines: string[] = [];
 	if (file.notes) lines.push(file.notes, "");
-	const verb = (target: ConnectionDescriptor) => (plan.replaced.includes(target) ? "replace" : "add");
-	for (const target of [...plan.added, ...plan.replaced]) {
-		lines.push(`  ${verb(target)} connection ${target.id} (${target.runtime})`);
-		lines.push(`    prompts go to ${target.url ?? "the provider's default address"}`);
-		lines.push(`    model ${target.defaultModel ?? "not set"}; ${keySource(target)}`);
-		const warning = plainHttpWarning(target);
+	const verb = (connection: ConnectionDescriptor) => (plan.replaced.includes(connection) ? "replace" : "add");
+	for (const connection of [...plan.added, ...plan.replaced]) {
+		lines.push(`  ${verb(connection)} connection ${connection.id} (${connection.runtime})`);
+		lines.push(`    prompts go to ${connection.url ?? "the provider's default address"}`);
+		lines.push(`    model ${connection.defaultModel ?? "not set"}; ${keySource(connection)}`);
+		const warning = plainHttpWarning(connection);
 		if (warning) lines.push(`    ${warning}`);
 	}
-	for (const target of plan.unchanged) lines.push(`  keep connection ${target.id} (already saved, unchanged)`);
+	for (const connection of plan.unchanged) lines.push(`  keep connection ${connection.id} (already saved, unchanged)`);
 	if (plan.setsChat && file.chat)
 		lines.push(`  chat uses ${file.chat.target} / ${roleModel(file, file.chat) ?? "its default model"}`);
 	if (plan.setsFleet && file.fleet)
@@ -237,9 +238,9 @@ function describePlan(file: SetupFile, plan: ImportPlan): string[] {
 
 /** One line per imported target: ready, or what it still needs, in the setup-status words. */
 function statusLines(settings: Readonly<PancodeSettings>, file: SetupFile): string[] {
-	return file.targets.map((target) => {
-		const missing = firstMissing({ ...settings, chat: { ...settings.chat, connection: target.id } });
-		if (missing === null) return `  ${target.id}: ready`;
+	return file.connections.map((connection) => {
+		const missing = firstMissing({ ...settings, chat: { ...settings.chat, connection: connection.id } });
+		if (missing === null) return `  ${connection.id}: ready`;
 		const described = describeMissing(missing);
 		return `  ${described.sentence}${described.command ? ` Run: ${described.command}` : ""}`;
 	});
@@ -324,7 +325,7 @@ export async function runConfigureImport(source: string, options: ImportOptions)
 		process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}; nothing changed\n`);
 		return 1;
 	}
-	out.write(`Imported ${file.targets.length === 1 ? "1 connection" : `${file.targets.length} connections`}.\n`);
+	out.write(`Imported ${file.connections.length === 1 ? "1 connection" : `${file.connections.length} connections`}.\n`);
 	out.write(`${status.join("\n")}\n`);
 	return 0;
 }

@@ -17,12 +17,12 @@ import {
 } from "./common.js";
 
 async function probeClaudeSdkModels(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	ctx: ProbeContext,
 	listModels = listClaudeSdkModels,
 ): Promise<ProbeResult> {
 	ctx.signal?.throwIfAborted();
-	const snapshot = readConnectionModelSnapshot(target);
+	const snapshot = readConnectionModelSnapshot(connection);
 	if (snapshot && snapshot.models.length > 0) {
 		return {
 			ok: true,
@@ -32,7 +32,7 @@ async function probeClaudeSdkModels(
 		};
 	}
 	try {
-		const rows = await listModels(target, ctx);
+		const rows = await listModels(connection, ctx);
 		const models: string[] = [];
 		const modelLabels: Record<string, string> = {};
 		const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
@@ -57,7 +57,7 @@ async function probeClaudeSdkModels(
 		}
 		ctx.signal?.throwIfAborted();
 		// #416: doctor and direct listing callers also need to seed the shared TTL cache.
-		recordConnectionModelSnapshot(target, models, { modelLabels });
+		recordConnectionModelSnapshot(connection, models, { modelLabels });
 		return { ok: true, models, modelLabels, modelCapabilities };
 	} catch (err) {
 		return {
@@ -91,9 +91,9 @@ const claudeSdkRuntime = {
 		grantPauseResume: false,
 		cancellation: true,
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeClaudeDelegatedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities: claudeCodeCapabilities,

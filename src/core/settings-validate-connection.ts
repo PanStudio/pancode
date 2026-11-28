@@ -495,57 +495,57 @@ export function validateConnection(
 	if (!("id" in value)) issues.add(`${path}.id`, "required");
 	if (!("runtime" in value)) issues.add(`${path}.runtime`, "required");
 	if (id === undefined || runtime === undefined) return null;
-	const target: PancodeSettings["connections"][number] = { id, runtime };
+	const connection: PancodeSettings["connections"][number] = { id, runtime };
 	if ("url" in value) {
 		const v = expectString(issues, `${path}.url`, value.url);
-		if (v !== undefined) target.url = v;
+		if (v !== undefined) connection.url = v;
 	}
 	if ("auth" in value) {
 		const v = validateAuth(issues, `${path}.auth`, value.auth);
-		if (v !== undefined) target.auth = v;
+		if (v !== undefined) connection.auth = v;
 	}
 	if ("wireModels" in value) {
 		const v = expectStringArray(issues, `${path}.wireModels`, value.wireModels);
-		if (v !== undefined && v.length > 0) target.wireModels = v;
+		if (v !== undefined && v.length > 0) connection.wireModels = v;
 	}
 	if ("defaultModel" in value) {
 		const v = expectString(issues, `${path}.defaultModel`, value.defaultModel);
-		if (v !== undefined) target.defaultModel = v;
-	} else if (target.wireModels?.[0]) {
-		target.defaultModel = target.wireModels[0];
+		if (v !== undefined) connection.defaultModel = v;
+	} else if (connection.wireModels?.[0]) {
+		connection.defaultModel = connection.wireModels[0];
 	}
 	if ("capabilities" in value) {
 		const v = validateCapabilities(issues, `${path}.capabilities`, value.capabilities);
-		if (v !== undefined) target.capabilities = v;
+		if (v !== undefined) connection.capabilities = v;
 	}
 	if ("lifecycle" in value) {
 		const v = expectEnum(issues, `${path}.lifecycle`, value.lifecycle, ["user-managed", "pancode-managed"] as const);
-		if (v !== undefined) target.lifecycle = v;
+		if (v !== undefined) connection.lifecycle = v;
 	}
 	if ("modelRouter" in value) {
 		const v = expectBoolean(issues, `${path}.modelRouter`, value.modelRouter);
-		if (v !== undefined) target.modelRouter = v;
+		if (v !== undefined) connection.modelRouter = v;
 	}
 	if ("pricing" in value) {
 		const v = validatePricing(issues, `${path}.pricing`, value.pricing);
-		if (v !== undefined) target.pricing = v;
+		if (v !== undefined) connection.pricing = v;
 	}
 	if ("funding" in value) {
 		const binding = validateFundingBinding(issues, `${path}.funding`, value.funding, funding);
-		if (binding !== undefined) target.funding = binding;
+		if (binding !== undefined) connection.funding = binding;
 	}
 	if ("cache" in value) {
 		if (!isRecord(value.cache)) issues.add(`${path}.cache`, "expected a map");
 		else {
 			issues.unknownKeys(`${path}.cache`, value.cache, ["retention", "deployment", "warm"]);
-			target.cache = {};
+			connection.cache = {};
 			if ("retention" in value.cache) {
 				const retention = expectEnum(issues, `${path}.cache.retention`, value.cache.retention, [
 					"none",
 					"short",
 					"long",
 				] as const);
-				if (retention !== undefined) target.cache.retention = retention;
+				if (retention !== undefined) connection.cache.retention = retention;
 			}
 			if ("deployment" in value.cache) {
 				const binding = value.cache.deployment;
@@ -583,7 +583,7 @@ export function validateConnection(
 						typeof binding.model === "string" &&
 						(typeof binding.build === "string" || backend === "lmstudio")
 					) {
-						target.cache.deployment = {
+						connection.cache.deployment = {
 							backend,
 							controlUrl: binding.controlUrl,
 							model: binding.model,
@@ -602,17 +602,17 @@ export function validateConnection(
 						"maxDurationMs",
 						"cooldownMs",
 					]);
-					target.cache.warm = {};
+					connection.cache.warm = {};
 					if ("startup" in value.cache.warm) {
 						const startup = expectBoolean(issues, `${path}.cache.warm.startup`, value.cache.warm.startup);
-						if (startup !== undefined) target.cache.warm.startup = startup;
+						if (startup !== undefined) connection.cache.warm.startup = startup;
 					}
 					for (const key of ["maxInputTokens", "maxDurationMs", "cooldownMs"] as const) {
 						const bound = value.cache.warm[key];
 						if (bound === undefined) continue;
 						if (typeof bound !== "number" || !Number.isSafeInteger(bound) || bound < 1)
 							issues.add(`${path}.cache.warm.${key}`, "expected a positive safe integer");
-						else target.cache.warm[key] = bound;
+						else connection.cache.warm[key] = bound;
 					}
 				}
 			}
@@ -620,11 +620,11 @@ export function validateConnection(
 	}
 	if ("lmstudio" in value) {
 		const v = validateLmStudioSettings(issues, `${path}.lmstudio`, value.lmstudio);
-		if (v !== undefined) target.lmstudio = v;
+		if (v !== undefined) connection.lmstudio = v;
 	}
 	if ("litellm" in value) {
 		const v = validateLiteLLMSettings(issues, `${path}.litellm`, value.litellm);
-		if (v !== undefined) target.litellm = v;
+		if (v !== undefined) connection.litellm = v;
 	}
 	if ("ollama" in value) {
 		if (!isRecord(value.ollama)) {
@@ -636,24 +636,24 @@ export function validateConnection(
 				const parsed = expectInteger(issues, `${path}.ollama.numCtx`, value.ollama.numCtx, { min: 1 });
 				if (parsed !== undefined) ollama.numCtx = parsed;
 			}
-			if (Object.keys(ollama).length > 0) target.ollama = ollama;
+			if (Object.keys(ollama).length > 0) connection.ollama = ollama;
 		}
 	}
 	if ("maxConcurrentRequests" in value) {
 		const v = expectInteger(issues, `${path}.maxConcurrentRequests`, value.maxConcurrentRequests, { min: 1 });
-		if (v !== undefined) target.maxConcurrentRequests = v;
+		if (v !== undefined) connection.maxConcurrentRequests = v;
 	}
 	if ("trustedUnmediated" in value) {
 		const v = expectBoolean(issues, `${path}.trustedUnmediated`, value.trustedUnmediated);
-		if (v !== undefined) target.trustedUnmediated = v;
+		if (v !== undefined) connection.trustedUnmediated = v;
 	}
 	if ("contextTier" in value) {
 		if (runtime !== "copilot-sdk") {
 			issues.add(`${path}.contextTier`, `applies only to copilot-sdk connections, not runtime ${describe(runtime)}`);
 		} else {
 			const v = expectEnum(issues, `${path}.contextTier`, value.contextTier, COPILOT_CONTEXT_TIERS);
-			if (v !== undefined) target.contextTier = v;
+			if (v !== undefined) connection.contextTier = v;
 		}
 	}
-	return target;
+	return connection;
 }

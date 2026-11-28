@@ -121,7 +121,7 @@ test("/thinking resolves a typed level through the settings clamp and refuses wo
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat = { ...settings.chat, connection: "mini", model, thinkingLevel: "medium" };
 		const status = {
-			target: { id: "mini", runtime: "litellm", defaultModel: model },
+			connection: { id: "mini", runtime: "litellm", defaultModel: model },
 			runtime: null,
 			capabilities: { ...EMPTY_CAPABILITIES, ...hit.entry.capabilities },
 		};
@@ -171,13 +171,13 @@ test("actual gateway probe to engine stream disables reasoning while retaining g
 		const modelId = runtime === "flm" ? "Qwen/Qwen3.5-4B" : "Qwen/Qwen3.8-27B";
 		const fixture = await startGatewayThinkingFixture(runtime, modelId);
 		try {
-			const target = { id: "gateway", runtime: "litellm", url: fixture.url, defaultModel: fixture.modelId };
-			const probe = await litellm.probe?.(target, { credentialsPresent: new Set(), httpTimeoutMs: 1000 });
+			const connection = { id: "gateway", runtime: "litellm", url: fixture.url, defaultModel: fixture.modelId };
+			const probe = await litellm.probe?.(connection, { credentialsPresent: new Set(), httpTimeoutMs: 1000 });
 			ok(probe?.ok);
 			// JSON round-trip reproduces the capability projection carried to workers.
 			const caps = JSON.parse(JSON.stringify(probe.modelCapabilities?.[fixture.modelId]));
 			const model = applyModelCapabilityPatch(
-				litellm.synthesizeModel(target, fixture.modelId, kb.lookup(fixture.modelId)),
+				litellm.synthesizeModel(connection, fixture.modelId, kb.lookup(fixture.modelId)),
 				caps,
 			) as Model<"openai-completions">;
 			for (const level of ["off", "low", "off"] as const) {
@@ -241,14 +241,14 @@ test("reported Qwen3.8 route sends only its upstream effort vocabulary through L
 	for (const modelId of ["local/qwen3.8-27b-q4_k_m", "local/qwen3.8-27b-q6_k"]) {
 		const fixture = await startGatewayThinkingFixture("llama.cpp", modelId);
 		try {
-			const target = { id: "blade-gateway", runtime: "litellm", url: fixture.url, defaultModel: modelId };
-			const probe = await litellm.probe?.(target, { credentialsPresent: new Set(), httpTimeoutMs: 1000 });
+			const connection = { id: "blade-gateway", runtime: "litellm", url: fixture.url, defaultModel: modelId };
+			const probe = await litellm.probe?.(connection, { credentialsPresent: new Set(), httpTimeoutMs: 1000 });
 			ok(probe?.ok);
 			const hit = kb.lookup(modelId);
 			ok(hit);
 			strictEqual(hit.entry.family, "qwen3.8-27b");
 			const model = applyModelCapabilityPatch(
-				litellm.synthesizeModel(target, modelId, hit),
+				litellm.synthesizeModel(connection, modelId, hit),
 				probe.modelCapabilities?.[modelId],
 			) as Model<"openai-completions">;
 			for (const [level, effort] of [

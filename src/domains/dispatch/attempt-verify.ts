@@ -64,9 +64,9 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			task: req.task,
 			agentAudience: lifecycle.agentAudience,
 			requestOrigin: lifecycle.requestOrigin,
-			connectionId: lifecycle.target.target.id,
-			wireModelId: lifecycle.target.wireModelId,
-			runtimeId: lifecycle.target.runtime.id,
+			connectionId: lifecycle.connection.connection.id,
+			wireModelId: lifecycle.connection.wireModelId,
+			runtimeId: lifecycle.connection.runtime.id,
 			runtimeKind: lifecycle.runtimeKind,
 			event: { type: HOST_VERIFICATION_EVENT, message },
 		});

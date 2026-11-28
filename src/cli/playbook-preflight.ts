@@ -60,7 +60,7 @@ export function playbookPreflightDiagnostic(
 		agentSpec: (id: string) => AgentSpec | null | undefined;
 	},
 ): string | null {
-	const targets = new Set(deps.settings.connections.map((target) => target.id));
+	const targets = new Set(deps.settings.connections.map((connection) => connection.id));
 	const profiles = new Set(Object.keys(deps.settings.fleet?.profiles ?? {}));
 	// A step that names its own target or profile does not use its agent's fleet.agentProfiles binding.
 	const routed = new Set<string>();

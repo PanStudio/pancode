@@ -105,7 +105,7 @@ const cases = [
 describe("OpenRouter catalog transport", () => {
 	for (const fixture of cases) {
 		it(`constructs and dispatches the ${fixture.name} request`, async () => {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "router",
 				runtime: "openrouter",
 				...("url" in fixture ? { url: fixture.url } : {}),
@@ -113,7 +113,7 @@ describe("OpenRouter catalog transport", () => {
 				capabilities: { contextWindow: 123456 },
 				pricing: { input: 2, output: 3 },
 			};
-			const model = openrouter.synthesizeModel(target, fixture.id, null);
+			const model = openrouter.synthesizeModel(connection, fixture.id, null);
 			const catalog = getCatalogModelForRuntime("openrouter", fixture.id);
 			strictEqual(model.api, fixture.api);
 			strictEqual(model.baseUrl, fixture.base);

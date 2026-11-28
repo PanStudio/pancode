@@ -207,7 +207,7 @@ function findCurrentStatus(
 ): ConnectionStatus | null {
 	const connectionId = settings?.chat?.connection ?? null;
 	if (!connectionId) return null;
-	return statuses.find((status) => status.target.id === connectionId) ?? null;
+	return statuses.find((status) => status.connection.id === connectionId) ?? null;
 }
 
 /**
@@ -927,8 +927,8 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const settings = this.deps.getSettings?.();
 		const statuses = this.deps.providers.list();
 		const current = findCurrentStatus(statuses, settings);
-		const targetLabel = current?.target.id ?? settings?.chat?.connection ?? null;
-		const modelLabel = settings?.chat?.model ?? current?.target.defaultModel ?? null;
+		const targetLabel = current?.connection.id ?? settings?.chat?.connection ?? null;
+		const modelLabel = settings?.chat?.model ?? current?.connection.defaultModel ?? null;
 		const workspace = this.deps.getWorkspaceSnapshot?.() ?? null;
 		const cwd = workspace?.cwd ?? process.cwd();
 		const { route, routeReason } = deriveRoute(current, targetLabel, modelLabel);
@@ -1076,8 +1076,8 @@ export function createBootWelcome(
 	submitKeyLabel: string | null,
 	getKeyLabel?: WelcomeDashboardDeps["getKeyLabel"],
 ): Component {
-	const target = settings.connections.find((entry) => entry.id === settings.chat.connection);
-	const model = settings.chat.model ?? target?.defaultModel ?? null;
+	const connection = settings.connections.find((entry) => entry.id === settings.chat.connection);
+	const model = settings.chat.model ?? connection?.defaultModel ?? null;
 	const version = readPancodeVersionLabel();
 	const mode = richWelcomeEnabled(settings.interface.demo) ? "launchpad" : "session";
 	const stats: WelcomeDashboardStats = {
@@ -1088,7 +1088,7 @@ export function createBootWelcome(
 		workspace: null,
 		targetLabel: settings.chat.connection ?? null,
 		modelLabel: model,
-		route: target && model ? "checking" : "unset",
+		route: connection && model ? "checking" : "unset",
 		routeReason: null,
 		projectContext: "checking",
 		submitKeyLabel,

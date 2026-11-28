@@ -48,13 +48,13 @@ function routeReading(input: StatusInput, resolved: ChoiceResolution): { active:
 	const refusal = input.refusedEngines?.get(resolved.name);
 	if (refusal !== undefined) return { problem: refusal };
 	const effective = effectiveSystemOne(input.settings, [resolved.name]);
-	const target = effective.connections.find((entry) => entry.id === resolved.engine.connection);
-	const runtimeId = target?.runtime ?? "";
+	const connection = effective.connections.find((entry) => entry.id === resolved.engine.connection);
+	const runtimeId = connection?.runtime ?? "";
 	const required = findBuiltinRuntimeBootMetadata(runtimeId)?.credentialsEnvVar;
 	if (required !== undefined && input.hasCredential?.(runtimeId, required) === false) {
 		return { problem: `${required} is not set` };
 	}
-	const destination = `${resolved.engine.connection}/${resolved.engine.model ?? target?.defaultModel ?? "connection default"}`;
+	const destination = `${resolved.engine.connection}/${resolved.engine.model ?? connection?.defaultModel ?? "connection default"}`;
 	return { active: `${resolved.name} → ${destination}` };
 }
 

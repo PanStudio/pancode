@@ -44,7 +44,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		const route = deps.getSettings?.().chat;
 		if (notice.key !== routeAppliedNoticeKey(route?.connection, route?.model)) return false;
 		if (notice.level !== "warning") return true;
-		return deps.providers.list().find((status) => status.target.id === route?.connection)?.health.status === "down";
+		return deps.providers.list().find((status) => status.connection.id === route?.connection)?.health.status === "down";
 	};
 	const notifications = factories.createNotificationCenter({
 		onChange: () => {

@@ -34,7 +34,7 @@ function unsupported(reason: string): string {
 }
 
 interface IsolationFacts {
-	target: Pick<ResolvedConnection, "target" | "runtime" | "wireModelId">;
+	connection: Pick<ResolvedConnection, "connection" | "runtime" | "wireModelId">;
 	/** Null or a local node. */
 	localPlacement: boolean;
 	/** The backend the run's sandbox placement resolved, and why its seccomp baseline or network namespace is missing, if either is. */
@@ -43,9 +43,9 @@ interface IsolationFacts {
 }
 
 /** The provider origin the worker's model and probes address, from the same synthesis the worker runs. */
-function workerModelOrigin(target: IsolationFacts["target"]): { api: string; origin: string } | null {
+function workerModelOrigin(connection: IsolationFacts["connection"]): { api: string; origin: string } | null {
 	try {
-		const model = target.runtime.synthesizeModel(target.target, target.wireModelId, null);
+		const model = connection.runtime.synthesizeModel(connection.connection, connection.wireModelId, null);
 		if (!model.baseUrl) return null;
 		return { api: model.api, origin: new URL(model.baseUrl).origin };
 	} catch {
@@ -55,7 +55,7 @@ function workerModelOrigin(target: IsolationFacts["target"]): { api: string; ori
 
 /** Why this launch cannot run with process isolation, or null when it can. The check is static; credentials come later. */
 export function workerIsolationRefusal(facts: IsolationFacts): string | null {
-	const { runtime, target } = facts.target;
+	const { runtime, connection } = facts.connection;
 	const platform = facts.platform ?? process.platform;
 	if (platform !== "linux") return unsupported(`${SETTING} requires Linux bwrap; this host is ${platform}`);
 	if (runtime.auth === "claude-cli") return unsupported(`${runtime.id} is a CLI peer that owns its process and login`);
@@ -73,15 +73,15 @@ export function workerIsolationRefusal(facts: IsolationFacts): string | null {
 		return unsupported(`${SETTING} needs a network namespace (${facts.sandbox.networkIsolation})`);
 	if (runtime.tier === "local-native")
 		return unsupported(`${runtime.id} is a local model server whose residency control needs host loopback`);
-	if (!connectionRequiresAuth(target, runtime))
-		return unsupported(`connection ${target.id} needs no credential, so there is nothing to keep on the host`);
-	const route = workerModelOrigin(facts.target);
-	if (route === null) return unsupported(`connection ${target.id} has no model URL to route`);
+	if (!connectionRequiresAuth(connection, runtime))
+		return unsupported(`connection ${connection.id} needs no credential, so there is nothing to keep on the host`);
+	const route = workerModelOrigin(facts.connection);
+	if (route === null) return unsupported(`connection ${connection.id} has no model URL to route`);
 	if (!ROUTED_APIS.has(route.api))
 		return unsupported(`${runtime.id} speaks ${route.api}, whose authentication the model route does not carry`);
 	const host = new URL(route.origin).hostname.replace(/^\[|\]$/gu, "");
 	if (isLoopbackUrl(route.origin) || (isIP(host) !== 0 && isDeniedEgressAddress(host)))
-		return unsupported(`connection ${target.id} is served from ${route.origin}, a local or private address`);
+		return unsupported(`connection ${connection.id} is served from ${route.origin}, a local or private address`);
 	return null;
 }
 
@@ -106,9 +106,9 @@ export interface OpenWorkerModelRoute {
 	close(): void;
 }
 
-function noCredential(target: ConnectionDescriptor, detail: string | null): Error {
+function noCredential(connection: ConnectionDescriptor, detail: string | null): Error {
 	return new Error(
-		`dispatch: worker isolation could not resolve a credential for connection ${target.id}${detail ? `: ${detail}` : ""}`,
+		`dispatch: worker isolation could not resolve a credential for connection ${connection.id}${detail ? `: ${detail}` : ""}`,
 	);
 }
 
@@ -118,20 +118,20 @@ function noCredential(target: ConnectionDescriptor, detail: string | null): Erro
  */
 export async function openWorkerModelRoute(
 	providers: Pick<ProvidersContract, "auth">,
-	target: IsolationFacts["target"],
+	connection: IsolationFacts["connection"],
 	signal?: AbortSignal,
 ): Promise<OpenWorkerModelRoute> {
-	const upstream = workerModelOrigin(target);
-	if (upstream === null) throw new Error(`dispatch: connection ${target.target.id} has no model URL to route`);
+	const upstream = workerModelOrigin(connection);
+	if (upstream === null) throw new Error(`dispatch: connection ${connection.connection.id} has no model URL to route`);
 	const resolve = async (rejectedApiKey?: string) => {
-		const auth = await providers.auth.resolveForConnection(target.target, target.runtime, {
+		const auth = await providers.auth.resolveForConnection(connection.connection, connection.runtime, {
 			...(signal !== undefined ? { signal } : {}),
 			...(rejectedApiKey !== undefined ? { rejectedApiKey } : {}),
 		});
-		if (!auth.available || !auth.apiKey) throw noCredential(target.target, auth.detail);
+		if (!auth.available || !auth.apiKey) throw noCredential(connection.connection, auth.detail);
 		return {
 			apiKey: auth.apiKey,
-			...(target.target.auth?.headers !== undefined ? { headers: target.target.auth.headers } : {}),
+			...(connection.connection.auth?.headers !== undefined ? { headers: connection.connection.auth.headers } : {}),
 		};
 	};
 	const first = await resolve();
@@ -139,7 +139,7 @@ export async function openWorkerModelRoute(
 	const surrogate = modelRouteSurrogate(upstream.api, first.apiKey);
 	if (surrogate === null)
 		throw new Error(
-			`dispatch: worker isolation needs the ChatGPT account in the ${target.runtime.id} login of connection ${target.target.id}; sign in again with /login ${target.runtime.id}`,
+			`dispatch: worker isolation needs the ChatGPT account in the ${connection.runtime.id} login of connection ${connection.connection.id}; sign in again with /login ${connection.runtime.id}`,
 		);
 	const route = createModelRoute({ origin: upstream.origin, surrogate, resolve });
 	return {
@@ -154,11 +154,11 @@ export async function openWorkerModelRoute(
 export function workerIsolationSpawn(
 	route: OpenWorkerModelRoute,
 	spec: Pick<WorkerSpec, "sandbox" | "taskWorktree">,
-	target: IsolationFacts["target"],
+	connection: IsolationFacts["connection"],
 ): WorkerIsolationOptions {
 	if (spec.sandbox === undefined)
 		throw new Error(`dispatch: ${unsupported(`${SETTING} runs the worker under bwrap, and safety.sandbox is off`)}`);
-	const credentialEnv = [target.target.auth?.apiKeyEnvVar, target.runtime.credentialsEnvVar].filter(
+	const credentialEnv = [connection.connection.auth?.apiKeyEnvVar, connection.runtime.credentialsEnvVar].filter(
 		(name): name is string => typeof name === "string" && name.length > 0,
 	);
 	return {

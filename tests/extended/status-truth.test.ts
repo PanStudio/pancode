@@ -2729,7 +2729,7 @@ test("a folded test command keeps the runner's pass and fail lines, not the todo
 
 test("Connect asks for a replacement key when the target refused the stored one, and the refusal names Connect", async () => {
 	const { createOverlayAuthLifecycle } = await import("../../src/interactive/overlay-auth-lifecycle.js");
-	const target = {
+	const connection = {
 		id: "keyed",
 		runtime: "openai-compat",
 		url: "http://127.0.0.1:9",
@@ -2740,7 +2740,7 @@ test("Connect asks for a replacement key when the target refused the stored one,
 	let listedRefused = false;
 	let probes = 0;
 	const statusOf = (refused: boolean) => ({
-		target,
+		connection,
 		runtime,
 		available: !refused,
 		reason: refused ? "HTTP 401: Unauthorized" : "",
@@ -2784,7 +2784,7 @@ test("Connect asks for a replacement key when the target refused the stored one,
 				damageReason: () => null,
 			},
 		} as never,
-		getSettings: () => ({ connections: [target] }) as never,
+		getSettings: () => ({ connections: [connection] }) as never,
 		notify: (_level, text) => notices.push(text),
 		refreshFooter() {},
 		renderContextIsland() {},

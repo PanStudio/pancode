@@ -36,7 +36,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 			requireTools: false,
 			requireOutputBudget: true,
 		});
-		return resolved.ok ? resolved.target : null;
+		return resolved.ok ? resolved.connection : null;
 	};
 
 	/**
@@ -164,7 +164,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		const { model, runtimeResolution } = synthesized;
 		return routeCompaction(
 			{
-				connectionId: resolved.target.id,
+				connectionId: resolved.connection.id,
 				wireModelId: resolved.wireModelId,
 				runtimeResolution: {
 					...runtimeResolution,

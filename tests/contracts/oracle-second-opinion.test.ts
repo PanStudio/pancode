@@ -85,7 +85,7 @@ function oracleHost(options: { refusePinned?: boolean; profiles?: Record<string,
 		},
 	} as unknown as AcpCommandHost["dispatch"];
 	const status = (id: string, defaultModel: string, wireModels: string[] = []) => ({
-		target: { id, runtime: "openai-compat", defaultModel, wireModels },
+		connection: { id, runtime: "openai-compat", defaultModel, wireModels },
 		runtime: null,
 		available: true,
 		reason: "",

@@ -54,9 +54,9 @@ export function settingInactiveNote(
 	)
 		return "Inactive until connection, model and assetIdentity are pinned with pancode semantic configure.";
 	if (path === "chat.prewarm" && settings.chat.prewarm) {
-		const target = settings.connections.find((entry) => entry.id === settings.chat.connection);
-		const localNative = target ? facts.localNative(target.runtime) : false;
-		if (!localNative && !(target?.runtime === "litellm" && target.cache?.deployment))
+		const connection = settings.connections.find((entry) => entry.id === settings.chat.connection);
+		const localNative = connection ? facts.localNative(connection.runtime) : false;
+		if (!localNative && !(connection?.runtime === "litellm" && connection.cache?.deployment))
 			return "Inactive on this chat route; prompt pre-warm requires a local native runtime or a declared LiteLLM cache deployment.";
 	}
 	return null;
@@ -421,10 +421,10 @@ export function applyControlValue(
 	const routeRoots = ["chat", "fleet.default", "context.memory"];
 	const routeRoot = routeRoots.find((root) => path === `${root}.connection`);
 	if (routeRoot) {
-		if (value !== null && !candidate.connections.some((target) => target.id === value))
+		if (value !== null && !candidate.connections.some((connection) => connection.id === value))
 			throw new Error("Choose an existing connection id from Connections.");
-		const target = candidate.connections.find((target) => target.id === value);
-		if (routeRoot !== "fleet.default" && target && facts.workerOnly(target.runtime))
+		const connection = candidate.connections.find((connection) => connection.id === value);
+		if (routeRoot !== "fleet.default" && connection && facts.workerOnly(connection.runtime))
 			throw new Error("Chat and memory need an HTTP/native connection; this connection is for workers only.");
 		if (getAtPath(settings, path) !== value) setAtPath(candidate, `${routeRoot}.model`, null);
 	}
@@ -441,7 +441,7 @@ export function applyControlValue(
 		throw new Error("Use local, a configured remote node id, or clear the field for automatic placement.");
 	if (path === "fleet.profiles") {
 		for (const [name, profile] of Object.entries(candidate.fleet.profiles ?? {})) {
-			if (!candidate.connections.some((target) => target.id === profile?.connection))
+			if (!candidate.connections.some((connection) => connection.id === profile?.connection))
 				throw new Error(`Profile ${name} must name an existing connection.`);
 		}
 	}

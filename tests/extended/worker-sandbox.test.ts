@@ -1938,17 +1938,17 @@ function cloudRuntime(overrides: Partial<RuntimeDescriptor> = {}, api = "openai-
 		apiFamily: "openai-responses",
 		auth: "api-key",
 		defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true },
-		synthesizeModel: (target: ConnectionDescriptor) =>
-			({ id: target.defaultModel, provider: "openai", api, baseUrl: "https://api.example.test/v1" }) as never,
+		synthesizeModel: (connection: ConnectionDescriptor) =>
+			({ id: connection.defaultModel, provider: "openai", api, baseUrl: "https://api.example.test/v1" }) as never,
 		...overrides,
 	};
 }
 
 describe("process isolation admission", () => {
-	const target: ConnectionDescriptor = { id: "cloud", runtime: "openai", defaultModel: "m" };
+	const connection: ConnectionDescriptor = { id: "cloud", runtime: "openai", defaultModel: "m" };
 	const facts = (runtime: RuntimeDescriptor, more: { localPlacement?: boolean; platform?: NodeJS.Platform } = {}) =>
 		workerIsolationRefusal({
-			target: { target, runtime, wireModelId: "m" },
+			connection: { connection, runtime, wireModelId: "m" },
 			localPlacement: more.localPlacement ?? true,
 			platform: more.platform ?? "linux",
 		});
@@ -1971,7 +1971,7 @@ describe("process isolation admission", () => {
 			match(refusal ?? "", /Set safety\.workerIsolation to children/u);
 		const placed = (sandbox: { backend: "bwrap" | "none"; degraded?: string; networkIsolation?: string }) =>
 			workerIsolationRefusal({
-				target: { target, runtime: cloudRuntime(), wireModelId: "m" },
+				connection: { connection, runtime: cloudRuntime(), wireModelId: "m" },
 				localPlacement: true,
 				sandbox,
 				platform: "linux",

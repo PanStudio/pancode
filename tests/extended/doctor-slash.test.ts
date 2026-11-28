@@ -179,7 +179,7 @@ describe("collectDoctorFindings with the session's providers", () => {
 
 	it("runs the tool probe through the injected contract only for a deep run", async () => {
 		const { contract, probes } = providers({
-			target: { id: "session-target", runtime: "ollama" },
+			connection: { id: "session-target", runtime: "ollama" },
 			available: true,
 			reason: "",
 			health: { status: "healthy" },

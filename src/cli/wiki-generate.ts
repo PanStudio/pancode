@@ -1138,10 +1138,10 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const connectionId =
 			route.target ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
 		if (!connectionId) return UNRESOLVED_DOCUMENTER_MODEL;
-		const target = providers.getConnection(connectionId);
-		const requestedModel = route.model ?? profile?.model ?? workers?.default?.model ?? target?.defaultModel ?? null;
+		const connection = providers.getConnection(connectionId);
+		const requestedModel = route.model ?? profile?.model ?? workers?.default?.model ?? connection?.defaultModel ?? null;
 		if (!requestedModel) return UNRESOLVED_DOCUMENTER_MODEL;
-		const status = providers.list().find((entry) => entry.target.id === connectionId);
+		const status = providers.list().find((entry) => entry.connection.id === connectionId);
 		return status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;
 	} catch {
 		return UNRESOLVED_DOCUMENTER_MODEL;

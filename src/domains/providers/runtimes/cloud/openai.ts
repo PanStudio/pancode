@@ -32,9 +32,9 @@ const openaiRuntime: RuntimeDescriptor = {
 	credentialsEnvVar: "OPENAI_API_KEY",
 	defaultModel: "gpt-6-luna",
 	defaultCapabilities,
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

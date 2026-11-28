@@ -306,28 +306,28 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const placement = previewNode(req);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
-		const targets = readWorkerConnections(settings);
-		const target = resolveDispatchConnection(
+		const connections = readWorkerConnections(settings);
+		const connection = resolveDispatchConnection(
 			req,
 			recipe,
-			targets.workerDefault,
-			targets.workerProfiles,
-			targets.agentBindings,
-			targets.targetOrder,
+			connections.workerDefault,
+			connections.workerProfiles,
+			connections.agentBindings,
+			connections.targetOrder,
 			providers,
 		);
-		assertWorkerContextRequest(req, target.runtime.kind === "http");
-		enforceCapabilityGate(target.target.id, target.modelCapabilities, req.requiredCapabilities);
-		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, target.runtime);
+		assertWorkerContextRequest(req, connection.runtime.kind === "http");
+		enforceCapabilityGate(connection.connection.id, connection.modelCapabilities, req.requiredCapabilities);
+		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, connection.runtime);
 		if (mcpRuntimeRefusal !== null) throw new Error(mcpRuntimeRefusal);
-		assertDenyToolsEnforceable(target.runtime, req.denyTools);
+		assertDenyToolsEnforceable(connection.runtime, req.denyTools);
 		// Preview resolves the envelope the run will: one function, so the card shows what the run gets (M7).
 		const stage = resolveDispatchEnvelopeStage({
 			req,
 			recipe,
 			spec: agentSpec,
 			admission,
-			target,
+			connection,
 			settings,
 			liveSettings: withLiveAutonomy(settings),
 			pathScope,
@@ -337,42 +337,47 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		});
 		const effectiveTools = stage.tools;
 		const previewPermit = stage.permit;
-		assertPostRuntimeToolCompatibility(req.agentId, agentSpec, stage.envelope, target);
-		assertTurnConstraintCompatibility(req, effectiveTools, target.runtime.kind === "http", agents.listSpecs());
-		if (!judgeRoutedPermit(previewPermit, settings)) assertMainGrantRoutable(req, target.runtime, previewPermit);
-		assertRuntimeCanHonorWorkerPermissionMode(target.runtime, workerPermissionModeForPermit(previewPermit.allowance));
-		assertResponseSchemaEnforceable(target.runtime, target.modelCapabilities, req.responseSchema, effectiveTools.length);
-		assertWriteRootsEnforceable(target.runtime, stage.envelope.write.roots);
+		assertPostRuntimeToolCompatibility(req.agentId, agentSpec, stage.envelope, connection);
+		assertTurnConstraintCompatibility(req, effectiveTools, connection.runtime.kind === "http", agents.listSpecs());
+		if (!judgeRoutedPermit(previewPermit, settings)) assertMainGrantRoutable(req, connection.runtime, previewPermit);
+		assertRuntimeCanHonorWorkerPermissionMode(connection.runtime, workerPermissionModeForPermit(previewPermit.allowance));
+		assertResponseSchemaEnforceable(
+			connection.runtime,
+			connection.modelCapabilities,
+			req.responseSchema,
+			effectiveTools.length,
+		);
+		assertWriteRootsEnforceable(connection.runtime, stage.envelope.write.roots);
 		assertProtectedArtifactsEnforceable(
-			target.runtime.id,
-			target.runtime.kind !== "subprocess",
+			connection.runtime.id,
+			connection.runtime.kind !== "subprocess",
 			getProtectedArtifactState(),
 		);
-		assertWorkerHooksCarried(target.runtime, effectiveTools);
+		assertWorkerHooksCarried(connection.runtime, effectiveTools);
 		const budget = resolveEffectiveWorkerBudget({
 			req,
 			recipeId: recipe.id,
 			declared: agentSpec.budget,
 			allowedTools: effectiveTools,
 			settings,
-			runtime: target.runtime,
+			runtime: connection.runtime,
 			readOnly: stage.readOnly,
 		});
-		const endpoint = rt.capacity.endpointCapacityForConnection(target.target.id);
-		const outputBoundTokens = admissionMaxOutputTokens(settings, target.modelCapabilities);
-		const costUpperBoundUsd = conservativeRouteAdmissionEstimateUsd(target.effectivePricing, outputBoundTokens, req);
-		const costUpperBoundKnown = target.effectivePricing.pricedBy !== "none";
+		const endpoint = rt.capacity.endpointCapacityForConnection(connection.connection.id);
+		const outputBoundTokens = admissionMaxOutputTokens(settings, connection.modelCapabilities);
+		const costUpperBoundUsd = conservativeRouteAdmissionEstimateUsd(connection.effectivePricing, outputBoundTokens, req);
+		const costUpperBoundKnown = connection.effectivePricing.pricedBy !== "none";
 		const resolution: DispatchPlanTaskResolution = {
 			agentId: req.agentId,
 			specFingerprint: agentSpecFingerprint(agentSpec),
-			connectionId: target.target.id,
-			wireModelId: target.wireModelId,
-			runtimeId: target.runtime.id,
+			connectionId: connection.connection.id,
+			wireModelId: connection.wireModelId,
+			runtimeId: connection.runtime.id,
 			...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
 			node: placement.node,
-			thinkingLevel: target.thinkingLevel,
+			thinkingLevel: connection.thinkingLevel,
 			toolSignature: toolSignatureOf(effectiveTools),
-			endpointIdentityHash: endpointIdentityHash(target.target.url),
+			endpointIdentityHash: endpointIdentityHash(connection.connection.url),
 			settingsFingerprint: computeSettingsFingerprint(settings ?? null),
 			costUpperBoundUsd,
 			costUpperBoundKnown,
@@ -382,7 +387,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				costUpperBoundUsd,
 				outputBoundTokens,
 				budget,
-				nativeWorker: target.runtime.kind === "http",
+				nativeWorker: connection.runtime.kind === "http",
 				responseSeconds: (settings ?? DEFAULT_SETTINGS).safety.limits.workerResponseTimeoutMs / 1000,
 				wallMs: resolveRunWall({
 					capMs: runWallCapMs((settings ?? DEFAULT_SETTINGS).fleet.limits, req.requestOrigin),
@@ -391,7 +396,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				}).wallMs,
 			}),
 			writes: writeModeLine(stage.envelope.write),
-			...(target.routeSource !== undefined ? { route: target.routeSource } : {}),
+			...(connection.routeSource !== undefined ? { route: connection.routeSource } : {}),
 			...(stage.envelope.withheld.length > 0 ? { withheld: withheldLines(stage.envelope.withheld) } : {}),
 		};
 		return {
@@ -401,7 +406,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				mcp: admission.mcp ?? null,
 				permit: previewPermit,
 			},
-			pricing: target.effectivePricing,
+			pricing: connection.effectivePricing,
 		};
 	}
 

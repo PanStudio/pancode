@@ -79,10 +79,10 @@ export function createTurnContextUsage(
 	> = {
 		inspectLiveBudget(): BudgetInspection {
 			const connectionId = shared.deps.getSettings().chat?.connection;
-			const target = !shared.state.runtime && connectionId ? shared.deps.providers.getConnection(connectionId) : null;
+			const connection = !shared.state.runtime && connectionId ? shared.deps.providers.getConnection(connectionId) : null;
 			const runtime =
 				shared.state.runtime?.runtimeResolution.runtime ??
-				(target ? shared.deps.providers.getRuntime(target.runtime) : null);
+				(connection ? shared.deps.providers.getRuntime(connection.runtime) : null);
 			if (runtime && (!isOrchestratorEligibleRuntime(runtime) || runtime.externalAgentLoop))
 				return {
 					status: "unsupported",
@@ -182,7 +182,7 @@ export function createTurnContextUsage(
 					settings.context.compaction.maxTokens,
 					getCatalogModelForRuntime(
 						(shared.state.runtime ? undefined : shared.currentContextSnapshot?.runtimeId) ??
-							settings.connections.find((target) => target.id === settings.chat.connection)?.runtime ??
+							settings.connections.find((connection) => connection.id === settings.chat.connection)?.runtime ??
 							"",
 						settings.chat.model ?? "",
 					),

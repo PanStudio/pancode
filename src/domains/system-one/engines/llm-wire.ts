@@ -88,13 +88,13 @@ function stripSlash(url: string): string {
 }
 
 /** The chat base (the URL `/chat/completions` hangs off), or null when the target names no server. */
-export function chatBaseUrl(runtimeId: string, target: ConnectionDescriptor): string | null {
+export function chatBaseUrl(runtimeId: string, connection: ConnectionDescriptor): string | null {
 	const style = CHAT_WIRES[runtimeId];
 	if (style === undefined) return null;
-	if (style !== "v1") return stripSlash(target.url ?? style.fallback);
-	if (!target.url) return null;
+	if (style !== "v1") return stripSlash(connection.url ?? style.fallback);
+	if (!connection.url) return null;
 	// A URL already naming the `/v1` mount point is the same server as its root.
-	const root = stripSlash(target.url.replace(/^ws:/u, "http:").replace(/^wss:/u, "https:"));
+	const root = stripSlash(connection.url.replace(/^ws:/u, "http:").replace(/^wss:/u, "https:"));
 	return `${root.endsWith("/v1") ? root.slice(0, -"/v1".length) : root}/v1`;
 }
 
@@ -203,7 +203,7 @@ const thinkingRejections = new Set<string>();
 export interface HttpChannelInput {
 	/** The engine this channel answers for. */
 	readonly engine: string;
-	readonly target: ConnectionDescriptor;
+	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string;
 	readonly baseUrl: string;
@@ -212,26 +212,31 @@ export interface HttpChannelInput {
 }
 
 export function createHttpChannel(input: HttpChannelInput): Channel {
-	const { target, runtime, model, baseUrl, host, signal } = input;
+	const { connection, runtime, model, baseUrl, host, signal } = input;
 	const dialect = responseSchemaDialectFor(runtime.id);
 	const rejectionKey = `${runtime.id}|${baseUrl}|${model}`;
 	// One credential lookup per call, however many requests the call makes.
 	let token: Promise<string | undefined> | null = null;
 
 	async function post(body: Record<string, unknown>): Promise<ChatCompletion> {
-		const recordUsage = await host.admitLlmRequest?.({ engine: input.engine, connectionId: target.id, model, signal });
+		const recordUsage = await host.admitLlmRequest?.({
+			engine: input.engine,
+			connectionId: connection.id,
+			model,
+			signal,
+		});
 		const tracking = trackCallFetch();
 		const request = async () => {
 			// This wire bypasses the engine seam, so it marks its own auth and send for the call it runs in (#429).
 			const call = telemetryCallInContext();
 			call?.stage("auth", "start");
-			token ??= resolveToken(host, target, runtime, signal);
+			token ??= resolveToken(host, connection, runtime, signal);
 			const bearer = await token;
 			call?.stage("auth", "end");
 			signal.throwIfAborted();
 			const headers: Record<string, string> = {
 				...(runtime.id === "openrouter" ? OPENROUTER_HEADERS : {}),
-				...(target.auth?.headers ?? {}),
+				...(connection.auth?.headers ?? {}),
 				"content-type": "application/json",
 				...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
 			};

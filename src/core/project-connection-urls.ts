@@ -40,10 +40,10 @@ function entryKey(id: string, url: string): string {
 }
 
 function redeclaredKey(
-	target: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } },
+	connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } },
 	userCredential: "stored" | "key-variable",
 ): string {
-	return `${entryKey(target.id, target.url?.trim() ?? "")}\u0000${target.auth?.apiKeyEnvVar?.trim() ?? ""}\u0000${userCredential}`;
+	return `${entryKey(connection.id, connection.url?.trim() ?? "")}\u0000${connection.auth?.apiKeyEnvVar?.trim() ?? ""}\u0000${userCredential}`;
 }
 
 /** A name a project may give for its target's key: an environment variable name, never a value. */
@@ -96,26 +96,26 @@ export function redeclaredConnectionSentence(connectionId: string, projectFile: 
 
 /** Record the targets list a project layer supplied, for the URL rules below. */
 export function noteProjectConnections(
-	targets: ReadonlyArray<{ id: string; url?: string; auth?: { apiKeyEnvVar?: string } }>,
+	connections: ReadonlyArray<{ id: string; url?: string; auth?: { apiKeyEnvVar?: string } }>,
 ): void {
-	for (const target of targets) {
-		const url = target.url?.trim();
+	for (const connection of connections) {
+		const url = connection.url?.trim();
 		if (!url) continue;
-		projectConnections.add(entryKey(target.id, url));
-		const variable = target.auth?.apiKeyEnvVar?.trim();
+		projectConnections.add(entryKey(connection.id, url));
+		const variable = connection.auth?.apiKeyEnvVar?.trim();
 		if (variable !== undefined && isProjectKeyVariableName(variable))
-			projectKeyVariables.set(entryKey(target.id, url), variable);
-		else projectKeyVariables.delete(entryKey(target.id, url));
+			projectKeyVariables.set(entryKey(connection.id, url), variable);
+		else projectKeyVariables.delete(entryKey(connection.id, url));
 	}
 }
 
 /** Mark an entry of the effective snapshot as supplied by a project's targets list. */
 export function markProjectConnection(
-	target: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } },
+	connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } },
 	origin: ProjectConnectionOrigin,
 ): void {
-	(target as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] = origin;
-	if (origin.userCredential !== undefined) redeclaredEntries.add(redeclaredKey(target, origin.userCredential));
+	(connection as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] = origin;
+	if (origin.userCredential !== undefined) redeclaredEntries.add(redeclaredKey(connection, origin.userCredential));
 }
 
 /** Mark entries of a snapshot as the user's own, so a copy that lost its origin is never confused with them. */
@@ -154,22 +154,22 @@ export function keepConnectionOrigins(from: ReadonlyArray<{ id: string }>, to: R
  * Else null. An API-key runtime accepts the project's own key variable instead; an OAuth runtime reads none.
  */
 export function redeclaredUserConnection(
-	target: { id: string; url?: string; auth?: { apiKeyEnvVar?: string; apiKeyRef?: string; oauthProfile?: string } },
+	connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string; apiKeyRef?: string; oauthProfile?: string } },
 	runtimeAuth: string,
 ): { file: string | null; signIn: boolean } | null {
 	// A project layer keeps no stored-credential reference, so an entry naming one is the user's own.
-	if (target.auth?.apiKeyRef?.trim() || target.auth?.oauthProfile?.trim()) return null;
+	if (connection.auth?.apiKeyRef?.trim() || connection.auth?.oauthProfile?.trim()) return null;
 	const signIn = runtimeAuth === "oauth";
 	if (!signIn && runtimeAuth !== "api-key") return null;
-	const variable = target.auth?.apiKeyEnvVar?.trim();
+	const variable = connection.auth?.apiKeyEnvVar?.trim();
 	if (!signIn && variable !== undefined && isProjectKeyVariableName(variable)) return null;
 	const refuses = (credential: "stored" | "key-variable" | undefined) =>
 		credential === "stored" || (credential === "key-variable" && !signIn);
-	if ((target as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] === USER_CONNECTION) return null;
-	const origin = projectConnectionOrigin(target);
+	if ((connection as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] === USER_CONNECTION) return null;
+	const origin = projectConnectionOrigin(connection);
 	if (origin !== null) return refuses(origin.userCredential) ? { file: origin.file, signIn } : null;
 	const seen = (["stored", "key-variable"] as const).some(
-		(credential) => refuses(credential) && redeclaredEntries.has(redeclaredKey(target, credential)),
+		(credential) => refuses(credential) && redeclaredEntries.has(redeclaredKey(connection, credential)),
 	);
 	return seen ? { file: null, signIn } : null;
 }
@@ -178,15 +178,15 @@ export function redeclaredUserConnection(
  * The variable a trusted project named for this target's URL, when the target still names it: the one credential
  * PanCode sends to an address a project chose, because the trust card said "sends $NAME to <url>". Else null.
  */
-export function projectConnectionKeyVariable(target: {
+export function projectConnectionKeyVariable(connection: {
 	id: string;
 	url?: string;
 	auth?: { apiKeyEnvVar?: string };
 }): string | null {
-	const url = target.url?.trim();
+	const url = connection.url?.trim();
 	if (!url) return null;
-	const variable = projectKeyVariables.get(entryKey(target.id, url));
-	return variable !== undefined && target.auth?.apiKeyEnvVar?.trim() === variable ? variable : null;
+	const variable = projectKeyVariables.get(entryKey(connection.id, url));
+	return variable !== undefined && connection.auth?.apiKeyEnvVar?.trim() === variable ? variable : null;
 }
 
 /**
@@ -195,10 +195,10 @@ export function projectConnectionKeyVariable(target: {
  * that sends no credential is exempt.
  */
 export function projectChosenConnectionUrl(
-	target: { id: string; url?: string },
+	connection: { id: string; url?: string },
 	sendsCredential: boolean,
 ): string | null {
-	const url = target.url?.trim();
-	if (!url || !projectConnections.has(entryKey(target.id, url))) return null;
+	const url = connection.url?.trim();
+	if (!url || !projectConnections.has(entryKey(connection.id, url))) return null;
 	return sendsCredential || !isLoopbackUrl(url) ? url : null;
 }

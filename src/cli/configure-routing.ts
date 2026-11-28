@@ -37,11 +37,11 @@ function saveRoute(role: "chat" | "fleet" | "memory", target: string | null, mod
 
 export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fleet" | "memory"): Promise<void> {
 	const settings = readSettings();
-	const targets = settings.connections.filter((target) => {
-		const runtime = getRuntimeRegistry().get(target.runtime);
+	const connections = settings.connections.filter((connection) => {
+		const runtime = getRuntimeRegistry().get(connection.runtime);
 		return role === "fleet" || (runtime !== null && isOrchestratorEligibleRuntime(runtime));
 	});
-	if (targets.length === 0 && role !== "memory") {
+	if (connections.length === 0 && role !== "memory") {
 		io.warn("No eligible connections yet. Open Connections and add one first.");
 		return;
 	}
@@ -52,17 +52,17 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 				? settings.fleet.default.connection
 				: settings.context.memory.connection;
 	const label = role === "chat" ? "Chat" : role === "fleet" ? "Fleet" : "Proactive memory";
-	const targetChoices = targets.map(
-		(target) =>
-			`${target.id} · ${getRuntimeRegistry().get(target.runtime)?.displayName ?? target.runtime} · ${
-				target.defaultModel ?? "no default model"
+	const targetChoices = connections.map(
+		(connection) =>
+			`${connection.id} · ${getRuntimeRegistry().get(connection.runtime)?.displayName ?? connection.runtime} · ${
+				connection.defaultModel ?? "no default model"
 			}`,
 	);
 	const chatRoute = "Chat route · no memory model set";
 	const currentChoice =
 		role === "memory" && !currentTarget
 			? chatRoute
-			: (targetChoices[targets.findIndex((target) => target.id === currentTarget)] ?? targetChoices[0] ?? "");
+			: (targetChoices[connections.findIndex((connection) => connection.id === currentTarget)] ?? targetChoices[0] ?? "");
 	const choice = await io.rl.choose(
 		`${label} connection`,
 		role === "memory" ? [chatRoute, ...targetChoices] : targetChoices,
@@ -74,21 +74,21 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		io.ok("Proactive memory uses the chat route because no memory model is set");
 		return;
 	}
-	const target = targets[targetChoices.indexOf(choice)];
+	const connection = connections[targetChoices.indexOf(choice)];
 	if (choice === null) return;
-	if (!target) {
+	if (!connection) {
 		io.warn("Choose one of the listed connections; nothing changed.");
 		return;
 	}
-	const runtime = getRuntimeRegistry().get(target.runtime);
+	const runtime = getRuntimeRegistry().get(connection.runtime);
 	if (!runtime) {
 		io.warn(
-			`Connection ${target.id} cannot be routed: ${runtimeNotRegistered(target.runtime)}; repair it in Connections first.`,
+			`Connection ${connection.id} cannot be routed: ${runtimeNotRegistered(connection.runtime)}; repair it in Connections first.`,
 		);
 		return;
 	}
-	io.out.write(`  Checking ${target.id} for selectable models…\n`);
-	const inventory = await resolveSupportedWireModels(runtime, target, target);
+	io.out.write(`  Checking ${connection.id} for selectable models…\n`);
+	const inventory = await resolveSupportedWireModels(runtime, connection, connection);
 	const note = inventoryNote(runtime, inventory);
 	io.out.write(
 		`  Model list: ${
@@ -96,14 +96,15 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		}\n`,
 	);
 	const defaultIsSelectable =
-		target.defaultModel !== undefined && (inventory.source !== "probe" || inventory.models.includes(target.defaultModel));
+		connection.defaultModel !== undefined &&
+		(inventory.source !== "probe" || inventory.models.includes(connection.defaultModel));
 	if (inventory.models.length === 0 && !defaultIsSelectable) {
 		io.warn(
-			`No selectable models could be read for ${target.id}. Open Connections, edit it, and retry after the endpoint is available.`,
+			`No selectable models could be read for ${connection.id}. Open Connections, edit it, and retry after the endpoint is available.`,
 		);
 		return;
 	}
-	const useDefault = `Use connection default · ${target.defaultModel ?? "automatic"}`;
+	const useDefault = `Use connection default · ${connection.defaultModel ?? "automatic"}`;
 	const modelChoices = chatPickerModels(inventory).map((model) => {
 		const display = inventory.labels?.[model];
 		return display && display !== model ? `${model} — ${display}` : model;
@@ -116,7 +117,7 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 				? settings.fleet.default.model
 				: settings.context.memory.model;
 	const initial =
-		currentModel === null || currentModel === target.defaultModel
+		currentModel === null || currentModel === connection.defaultModel
 			? defaultIsSelectable
 				? useDefault
 				: (modelChoices[0] ?? "")
@@ -129,6 +130,6 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		io.warn("Choose a model from the listed inventory; nothing changed.");
 		return;
 	}
-	saveRoute(role, target.id, model);
-	io.ok(`${label} set to ${target.id}/${model ?? target.defaultModel ?? "automatic"}`);
+	saveRoute(role, connection.id, model);
+	io.ok(`${label} set to ${connection.id}/${model ?? connection.defaultModel ?? "automatic"}`);
 }

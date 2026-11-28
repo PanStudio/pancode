@@ -203,12 +203,12 @@ function parseSnapshot(value: unknown): ConnectionModelSnapshot | null {
  */
 function projectToReaderTier(
 	snapshot: ConnectionModelSnapshot,
-	target: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
+	connection: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
 ): ConnectionModelSnapshot {
 	const capabilities = snapshot.modelCapabilities;
 	const windows = snapshot.modelContextWindows;
 	if (!capabilities || (!windows && snapshot.runtimeId !== "copilot-sdk")) return snapshot;
-	const tier = copilotContextTierOf(target);
+	const tier = copilotContextTierOf(connection);
 	const projected: Record<string, CachedModelCapabilities> = {};
 	for (const [id, caps] of Object.entries(capabilities)) {
 		const { contextWindow: _writersTier, ...rest } = caps;
@@ -221,21 +221,21 @@ function projectToReaderTier(
 
 /** Read a fresh snapshot only when it still describes this target identity. */
 export function readConnectionModelSnapshot(
-	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
+	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	options: ConnectionModelCacheOptions = {},
 ): ConnectionModelSnapshot | null {
-	const path = connectionModelSnapshotPath(target.id, options.cacheDir);
+	const path = connectionModelSnapshotPath(connection.id, options.cacheDir);
 	if (!existsSync(path)) return null;
 	try {
 		const snapshot = parseSnapshot(JSON.parse(readFileSync(path, "utf8")) as unknown);
 		if (snapshot === null) return null;
-		if (snapshot.connectionId !== target.id || snapshot.runtimeId !== target.runtime) return null;
-		if (snapshot.url !== (target.url ?? null)) return null;
+		if (snapshot.connectionId !== connection.id || snapshot.runtimeId !== connection.runtime) return null;
+		if (snapshot.url !== (connection.url ?? null)) return null;
 		const observedMs = Date.parse(snapshot.observedAt);
 		const nowMs = options.nowMs ?? Date.now();
 		const ttlMs = options.ttlMs ?? CONNECTION_MODEL_CACHE_TTL_MS;
 		if (observedMs > nowMs || nowMs - observedMs >= ttlMs) return null;
-		return projectToReaderTier(snapshot, target);
+		return projectToReaderTier(snapshot, connection);
 	} catch {
 		return null;
 	}
@@ -243,19 +243,19 @@ export function readConnectionModelSnapshot(
 
 /** Best-effort atomic replacement of one target's disposable probe snapshot. */
 export function recordConnectionModelSnapshot(
-	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
+	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	models: ReadonlyArray<string>,
 	options: Pick<
 		ConnectionModelCacheOptions,
 		"cacheDir" | "nowMs" | "modelLabels" | "modelCreatedAt" | "modelCapabilities" | "modelContextWindows"
 	> = {},
 ): boolean {
-	if (target.id.length === 0 || target.runtime.length === 0) return false;
+	if (connection.id.length === 0 || connection.runtime.length === 0) return false;
 	const snapshot: ConnectionModelSnapshot = {
 		version: CONNECTION_MODEL_CACHE_VERSION,
-		connectionId: target.id,
-		runtimeId: target.runtime,
-		url: target.url ?? null,
+		connectionId: connection.id,
+		runtimeId: connection.runtime,
+		url: connection.url ?? null,
 		models: normalizedModels(models),
 		observedAt: new Date(options.nowMs ?? Date.now()).toISOString(),
 	};
@@ -270,7 +270,7 @@ export function recordConnectionModelSnapshot(
 	try {
 		// Every successful probe confirms the same list. Rewriting it costs a synchronous fsync on the probe path,
 		// so a snapshot that already says the same and is not yet half way to expiry stands as written.
-		const existing = readConnectionModelSnapshot(target, {
+		const existing = readConnectionModelSnapshot(connection, {
 			...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
 			...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
 			ttlMs: CONNECTION_MODEL_CACHE_TTL_MS / 2,
@@ -278,7 +278,7 @@ export function recordConnectionModelSnapshot(
 		if (existing !== null && sameSnapshotContent(existing, snapshot)) return true;
 		// The writer's root check; reads resolve the root without creating it.
 		const cacheDir = options.cacheDir ?? pancodeCacheDir();
-		safeResourceWrite(connectionModelSnapshotPath(target.id, cacheDir), `${JSON.stringify(snapshot, null, 2)}\n`, {
+		safeResourceWrite(connectionModelSnapshotPath(connection.id, cacheDir), `${JSON.stringify(snapshot, null, 2)}\n`, {
 			encoding: "utf8",
 		});
 		return true;
@@ -292,12 +292,12 @@ export function recordConnectionModelSnapshot(
  * records nothing, and a partial rewrite would drop the capabilities a later process needs to answer from it.
  */
 export function recordProbedModelSnapshot(
-	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
+	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
 	probe: ProbeResult,
 ): void {
 	if (!probe.ok || probe.modelsSource === "cache" || probe.models === undefined || probe.models.length === 0) return;
-	recordConnectionModelSnapshot(target, probe.models, {
+	recordConnectionModelSnapshot(connection, probe.models, {
 		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
 		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),
