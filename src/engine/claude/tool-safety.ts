@@ -184,6 +184,7 @@ export const CLAUDE_SDK_BRIDGED_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.Context,
 	ToolNames.Artifact,
 	ToolNames.Verify,
+	ToolNames.Ledger,
 ]);
 
 const BRIDGED_TOOL_PREFIX = `mcp__${CLAUDE_SDK_PANCODE_SERVER}__`;

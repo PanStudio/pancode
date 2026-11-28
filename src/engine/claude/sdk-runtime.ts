@@ -32,6 +32,7 @@ import { mainGrantsUnavailable } from "../../domains/safety/worker-permit.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
+import type { AgentLedgerPort } from "../../lib/worker-wire/protocol.js";
 import { WORKER_EXIT_PERMISSION_REQUIRED, type WorkerBudget } from "../../lib/worker-wire/spec-contract.js";
 import { toolCallFacts } from "../../tools/agent-tools.js";
 import { bindExternalUsage } from "../external-call-telemetry.js";
@@ -56,6 +57,15 @@ import {
 	emitClaudeToolPermissionDecision,
 	mapClaudeToolCall,
 } from "./tool-safety.js";
+
+function bridgedAgentLedger(
+	input: Pick<WorkerRunInput, "agentLedger" | "flowRestrictions">,
+): AgentLedgerPort | undefined {
+	const ledger = input.agentLedger;
+	if (ledger === undefined || input.flowRestrictions === undefined) return ledger;
+	const inheritedFlow = input.flowRestrictions;
+	return { ...ledger, post: (entry, flow) => ledger.post(entry, flow ?? inheritedFlow) };
+}
 
 const DEFAULT_CLAUDE_TOOLS = { type: "preset", preset: "claude_code" } as const;
 
@@ -847,10 +857,12 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 						`Claude SDK does not export createSdkMcpServer, so this worker cannot carry ${bridgedTools.join(", ")}.`,
 					);
 				}
+				const agentLedger = bridgedAgentLedger(input);
 				const bridge = createPancodeToolBridge(createSdkMcpServer, {
 					allowedTools: allowedToolSet,
 					safety,
 					emit,
+					...(agentLedger !== undefined ? { agentLedger } : {}),
 					budgetEconomics: async () => workerEconomicsView(input.limits),
 					agentId: input.agentId,
 					task: input.task,
