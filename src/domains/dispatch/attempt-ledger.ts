@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import type { LedgerEntry, LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
+import type { LedgerEntry, LedgerProposal, LedgerRefusalCode, LedgerWireEntry } from "../../lib/worker-wire/agentives.js";
+import type { LedgerDelivery } from "../../lib/worker-wire/peer-data.js";
 import {
 	type AgentLedger,
 	type AttemptEnd,
 	assignSeat,
+	createPeerDelivery,
 	endSeat,
 	hostLedger,
 	joinSeat,
@@ -37,6 +39,8 @@ export interface AttemptLedgerSeat {
 	readonly board: boolean;
 	ingress: LedgerIngress | null;
 	run: string | null;
+	/** Ledger head when this attempt joined, bounding peer-data delivery so pre-join messages are never replayed. */
+	joinedAtSeq: number | null;
 }
 
 export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
@@ -58,7 +62,7 @@ export async function seatAttempt(
 			.collective(ref.collective)
 			?.attempts.some((view) => view.id === held?.attempt && view.member === held.member && view.end === undefined);
 		const { member, attempt } = open === true && held !== undefined ? held : assignSeat(ledger, ref);
-		return { ledger, ref, member, attempt, board, ingress: null, run: null };
+		return { ledger, ref, member, attempt, board, ingress: null, run: null, joinedAtSeq: null };
 	} catch (error) {
 		reportDispatchDiagnostic(`seat run on agent ledger ${ref.id}`, error);
 		return null;
@@ -77,7 +81,7 @@ export function seatRequest(
 export function holdRetrySeat(seat: AttemptLedgerSeat | null): AttemptLedgerSeat | null {
 	if (seat === null) return null;
 	try {
-		return { ...seat, ...assignSeat(seat.ledger, seat.ref), ingress: null, run: null };
+		return { ...seat, ...assignSeat(seat.ledger, seat.ref), ingress: null, run: null, joinedAtSeq: null };
 	} catch (error) {
 		reportDispatchDiagnostic(`hold retry seat on agent ledger ${seat.ref.id}`, error);
 		return null;
@@ -99,6 +103,7 @@ export function joinAttemptSeat(seat: AttemptLedgerSeat, join: Omit<SeatJoin, "m
 	try {
 		seat.ingress = joinSeat(seat.ledger, seat.ref.collective, { ...join, member: seat.member, attempt: seat.attempt });
 		seat.run = join.run;
+		seat.joinedAtSeq = seat.ledger.source.entries.at(-1)?.seq ?? 0;
 		return true;
 	} catch (error) {
 		reportDispatchDiagnostic(`join run ${join.run} to agent ledger ${seat.ref.id}`, error);
@@ -157,10 +162,24 @@ function postView(entry: LedgerEntry, agentOf: (member: string | undefined) => s
 /** The member's own page source and a wake on every append. Returns the unsubscribe. */
 export function followSeat(
 	seat: AttemptLedgerSeat,
-	link: { attach(source: ReturnType<typeof memberPageSource>): void; wake(): void },
+	link: {
+		attach(
+			source: ReturnType<typeof memberPageSource>,
+			deliver?: (entries: ReadonlyArray<LedgerWireEntry>) => LedgerDelivery[],
+		): void;
+		wake(): void;
+	},
 	flowAdmits: (set: FlowRestrictionSet) => boolean,
+	options?: { deliverPeerData?: boolean },
 ): () => void {
 	if (!seat.board) return () => {};
+	const deliver =
+		options?.deliverPeerData === true
+			? createPeerDelivery({
+					recipient: { kind: "member", collective: seat.ref.collective, member: seat.member },
+					after: seat.joinedAtSeq ?? seat.ledger.source.entries.at(-1)?.seq ?? 0,
+				}).select
+			: undefined;
 	link.attach(
 		memberPageSource(seat.ledger, {
 			role: "member",
@@ -168,6 +187,7 @@ export function followSeat(
 			member: seat.member,
 			flowAdmits,
 		}),
+		deliver,
 	);
 	return seat.ledger.onAppend(() => link.wake());
 }
