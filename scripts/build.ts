@@ -4,9 +4,9 @@ import { spawn } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
 import { buildColor, buildVerbose } from "./build-output.js";
 
-// `pnpm run build`: tsup, then the source pack, the code map and the
-// preparsed YAML. Loading through tsx keeps tsup from writing a temporary
-// bundled config into the checkout. Build and watch share the same entry and
+// `pnpm run build`: the generated runtime-registration.mjs, tsup, then the
+// source pack, the code map and the preparsed YAML. Loading through tsx keeps
+// tsup from writing a temporary bundled config into the checkout. Build and watch share the same entry and
 // asset policy; watch rebuilds the bundles only.
 if (process.argv.includes("--build-worker")) {
 	const [{ build }, { default: config }] = await Promise.all([import("tsup"), import("../tsup.config.js")]);
@@ -18,6 +18,8 @@ if (process.argv.includes("--build-worker")) {
 		...(process.argv.includes("--watch") ? { watch: true } : {}),
 	});
 } else {
+	// The runtime child loads the generated module from src/, and the bundle imports it too.
+	(await import("./build-runtime-registration.js")).writeRuntimeRegistration();
 	const verbose = buildVerbose() || process.argv.includes("--watch");
 	const color = buildColor();
 	// tsup's silent option also drops warnings. Capture its ordinary output in

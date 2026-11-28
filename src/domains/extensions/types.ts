@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type {
+	ExtensionCompletion,
+	ExtensionCompletionRequest,
+	ExtensionEmbeddingRequest,
+} from "@pancode/sdk/extension";
+import type {
+	ExtensionBlobRequest,
 	ExtensionCapabilities,
 	ExtensionDiagnostic,
 	ExtensionRuntimeDeclarationV2,
 	PancodeExtensionManifest,
 } from "@pancode/sdk/pack";
+import type { EmbeddingResponse } from "../providers/embedding/types.js";
 
 export type ExtensionScope = "user" | "project";
 
@@ -245,4 +252,25 @@ export interface ExtensionModelAssignment {
 	/** A budget the operator lowered below the declared one. */
 	sessionTokens?: number;
 	assignedAt: string;
+}
+
+/** What one runtime's calls run for. */
+export interface ExtensionServiceBinding {
+	extensionId: string;
+	scope: ExtensionLoadScope;
+	sessionId: string | null;
+	workspace: string;
+	declaration: ExtensionRuntimeDeclarationV2;
+	/** Read at each call: a session may turn read-only while a runtime is up. */
+	readOnly: () => boolean;
+}
+
+export interface ExtensionServiceHost {
+	embed?(request: ExtensionEmbeddingRequest, signal: AbortSignal, workspace: string): Promise<EmbeddingResponse>;
+	complete?(
+		binding: ExtensionServiceBinding,
+		request: ExtensionCompletionRequest,
+		signal: AbortSignal,
+	): Promise<ExtensionCompletion>;
+	blobs?(binding: ExtensionServiceBinding, request: ExtensionBlobRequest, signal: AbortSignal): Promise<unknown>;
 }

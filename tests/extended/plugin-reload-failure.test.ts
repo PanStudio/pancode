@@ -11,6 +11,7 @@ import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { PluginsReloadedPayload } from "../../src/core/telemetry/live-events.js";
 import { createAgentsBundle } from "../../src/domains/agents/extension.js";
 import type { ConfigContract } from "../../src/domains/config/index.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { clearPluginSnapshots, disablePlugin, installPlugin, removePlugin } from "../../src/domains/plugins/index.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
@@ -39,7 +40,7 @@ it("refreshes agent recipes and prompt inputs only on plugin resource reload", a
 		},
 	};
 	const agents = createAgentsBundle(context, { loadSkills });
-	const prompts = createPromptsBundle(context, { noContextFiles: true });
+	const prompts = createPromptsBundle(context, { fleetInventory: renderFleetInventory, noContextFiles: true });
 	try {
 		const cwd = join(env.dir, "workspace");
 		mkdirSync(cwd);

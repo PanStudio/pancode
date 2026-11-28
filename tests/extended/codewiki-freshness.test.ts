@@ -152,7 +152,10 @@ describe("codewiki global freshness", () => {
 				writeFileSync(join(cwd, externalChange === "add" ? "c.ts" : "b.ts"), "export function externalAfterLonger() {}\n");
 			}
 			writeFileSync(join(cwd, "a.ts"), "export function agentAfterLonger() {}\n");
-			const bundle = createContextBundle({ bus: createTelemetryHub(), getContract: () => undefined });
+			const bundle = createContextBundle(
+				{ bus: createTelemetryHub(), getContract: () => undefined },
+				{ memoryCount: () => 0 },
+			);
 			bundle.contract.noteFileChanges(["a.ts"], cwd);
 			await bundle.extension.stop?.();
 			const indexed = readCodewiki(cwd);
@@ -181,7 +184,10 @@ describe("codewiki global freshness", () => {
 			const previous = readPancodeState(cwd)?.fingerprint;
 			if (missingState) unlinkSync(join(cwd, ".pancode", "state.json"));
 			writeFileSync(join(cwd, "b.ts"), "export function externalAfterLonger() {}\n");
-			const bundle = createContextBundle({ bus: createTelemetryHub(), getContract: () => undefined });
+			const bundle = createContextBundle(
+				{ bus: createTelemetryHub(), getContract: () => undefined },
+				{ memoryCount: () => 0 },
+			);
 			bundle.contract.noteFileChanges(["a.ts"], cwd);
 			await bundle.extension.stop?.();
 			if (!missingState) deepStrictEqual(readPancodeState(cwd)?.fingerprint, previous);
@@ -201,7 +207,10 @@ describe("codewiki global freshness", () => {
 		await ensureCodewikiOnDisk(cwd);
 		const artifactBefore = statSync(codemapPath(cwd), { bigint: true });
 		const stateBefore = readFileSync(join(cwd, ".pancode", "state.json"), "utf8");
-		const bundle = createContextBundle({ bus: createTelemetryHub(), getContract: () => undefined });
+		const bundle = createContextBundle(
+			{ bus: createTelemetryHub(), getContract: () => undefined },
+			{ memoryCount: () => 0 },
+		);
 		bundle.contract.noteFileChanges(["a.ts", "README.md"], cwd);
 		await bundle.extension.stop?.();
 		strictEqual(statSync(codemapPath(cwd), { bigint: true }).mtimeNs, artifactBefore.mtimeNs);
@@ -402,7 +411,10 @@ describe("codewiki global freshness", () => {
 	it("fences reset behind in-flight writers and lets nothing resurrect the artifact afterwards", async () => {
 		const cwd = isolated.dir;
 		writeFileSync(join(cwd, "a.ts"), "export const one = 1;\n");
-		const bundle = createContextBundle({ bus: createTelemetryHub(), getContract: () => undefined });
+		const bundle = createContextBundle(
+			{ bus: createTelemetryHub(), getContract: () => undefined },
+			{ memoryCount: () => 0 },
+		);
 		// A build admitted before the reset commits first, under the same lease
 		// and queue; the reset then removes what it wrote, and an incremental
 		// queued after the reset is a no-op because there is no artifact to update.
@@ -419,7 +431,7 @@ describe("codewiki global freshness", () => {
 		strictEqual(existsSync(statePath(cwd)), false);
 		// Session start on a never-indexed directory stays that way too.
 		const bus = createTelemetryHub();
-		const started = createContextBundle({ bus, getContract: () => undefined });
+		const started = createContextBundle({ bus, getContract: () => undefined }, { memoryCount: () => 0 });
 		await started.extension.start?.();
 		bus.emit("session.started", {} as never);
 		await new Promise((resolve) => setTimeout(resolve, 50));

@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
-import { sessionFleetNode } from "../dispatch/fleet-placement-preference.js";
-import {
-	fleetNodeSandboxSummary,
-	fleetPreflightVerdict,
-	readFleetPreflightRecords,
-} from "../dispatch/fleet-preflight.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
+import { sessionFleetNode } from "./fleet-placement-preference.js";
+import { fleetNodeSandboxSummary, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
 
 /** Stable observations keep worker activity and ticking ages out of the cached system prompt. */
 export function renderFleetInventory(

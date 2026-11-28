@@ -11,9 +11,9 @@ import { normalizeDispatchIntent } from "../../src/domains/dispatch/intent.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { compile } from "../../src/domains/prompts/compiler.js";
 import { agentCatalogPurpose, catalogPurpose } from "../../src/domains/prompts/extension.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
 import { dispatchRequestsFromArgs } from "../../src/tools/dispatch-arguments.js";
 import {

@@ -10,6 +10,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { readSettings, semanticUsable } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { pancodeCacheDir, pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { readRunRecording } from "../dispatch/index.js";
 import { inspectRunEvidence, type RunEvidence } from "../evidence/index.js";
@@ -25,7 +26,6 @@ import {
 	embeddingProfileIdentity,
 	qualifyEmbeddingProfile,
 } from "../providers/embedding/index.js";
-import { findBuiltinRuntimeBootMetadata } from "../providers/runtimes/boot-manifest.js";
 import { createSafetyPolicyEngine } from "../safety/policy-engine.js";
 import {
 	type ExtractionResult,

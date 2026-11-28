@@ -14,33 +14,7 @@
 		"node": ">=22.19.0"
 	},
 	"files": [
-		"dist",
 		"README.md",
 		"LICENSE"
-	],
-	"exports": {
-		"./extension": {
-			"types": "./dist/extension/index.d.ts",
-			"import": "./dist/extension/index.js"
-		},
-		"./pack": {
-			"types": "./dist/pack/index.d.ts",
-			"import": "./dist/pack/index.js"
-		},
-		"./testing": {
-			"types": "./dist/testing/index.d.ts",
-			"import": "./dist/testing/index.js"
-		},
-		"./tool": {
-			"types": "./dist/tool/index.d.ts",
-			"import": "./dist/tool/index.js"
-		},
-		"./mcp-server": {
-			"types": "./dist/mcp-server/index.d.ts",
-			"import": "./dist/mcp-server/index.js"
-		}
-	},
-	"scripts": {
-		"build": "tsup"
-	}
+	]
 }
