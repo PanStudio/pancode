@@ -187,8 +187,8 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				? undefined
 				: { kind: entry.kind, ...(entry.origin !== undefined ? { origin: entry.origin } : {}) };
 		},
-		promptCachePayloadForAssistant: (usage, backend, anthropicResponse, transport, responsesDiagnostic) =>
-			context.promptCachePayloadForAssistant(usage, backend, anthropicResponse, transport, responsesDiagnostic),
+		promptCachePayloadForAssistant: (...args) => context.promptCachePayloadForAssistant(...args),
+		emitNotice: (text, level, key) => emitNotice(text, level, key),
 		telemetry: deps.telemetry,
 	});
 	const outcomeCollector = deps.turnOutcomeCollector ?? createTurnOutcomeCollector();
