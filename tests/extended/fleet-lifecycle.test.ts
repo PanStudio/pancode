@@ -19,6 +19,7 @@ import { rememberSessionFleetNode } from "../../src/domains/dispatch/fleet-place
 import {
 	FLEET_PREFLIGHT_MAX_AGE_MS,
 	fleetPreflightVerdict,
+	readFleetPreflightRecords,
 	recordFleetPreflight,
 	runFleetNodePreflight,
 } from "../../src/domains/dispatch/fleet-preflight.js";
@@ -589,6 +590,64 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 		// carrying only another one did not come from that script.
 		strictEqual(legacy.ok, false);
 		strictEqual(legacy.checks.reachable, false);
+	});
+
+	it("discards pre-rename fleet-preflight stores whose target facts lack connectionId", async () => {
+		scratch = await newScratchPancodeHome("pancode-preflight-connectionid-");
+		const ssh = join(scratch, "ssh");
+		writeFileSync(
+			ssh,
+			`#!/bin/sh
+printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=11 12' 'state=ok'
+`,
+		);
+		chmodSync(ssh, 0o755);
+		const node = { id: "node-a", host: "node-a.invalid" };
+		const record = await runFleetNodePreflight(node, scratch, { sshBinary: ssh });
+		strictEqual(record.ok, true);
+		const storeFile = join(scratch, "state", "fleet-preflight.json");
+		const legacyFact = {
+			nodeId: node.id,
+			targetId: "local-lm",
+			reachable: "true",
+			runtimeCompatible: "true",
+			modelAvailable: "true",
+			modelResident: "true",
+			endpointIdentityHash: "hash-a",
+			wireModelId: "model-a",
+			probedAt: record.checkedAt,
+			probeDurationMs: 12,
+		};
+
+		writeFileSync(storeFile, JSON.stringify({ version: 4, records: [{ ...record, targets: [legacyFact] }] }), "utf8");
+		deepStrictEqual(readFleetPreflightRecords(), []);
+		strictEqual(fleetPreflightVerdict(node, scratch).ok, false);
+
+		writeFileSync(storeFile, JSON.stringify({ version: 5, records: [{ ...record, targets: [legacyFact] }] }), "utf8");
+		deepStrictEqual(readFleetPreflightRecords(), []);
+
+		const currentRecord = {
+			...record,
+			targets: [
+				{
+					nodeId: node.id,
+					connectionId: "local-lm",
+					reachable: "true" as const,
+					runtimeCompatible: "true" as const,
+					modelAvailable: "true" as const,
+					modelResident: "true" as const,
+					endpointIdentityHash: "hash-a",
+					wireModelId: "model-a",
+					probedAt: record.checkedAt,
+					probeDurationMs: 12,
+				},
+			],
+		};
+		recordFleetPreflight([currentRecord]);
+		const stored = JSON.parse(readFileSync(storeFile, "utf8")) as { version: number };
+		strictEqual(stored.version, 5);
+		strictEqual(readFleetPreflightRecords()[0]?.targets[0]?.connectionId, "local-lm");
+		deepStrictEqual(fleetPreflightVerdict(node, scratch), { ok: true, reason: null });
 	});
 
 	it("formats fleet run approval budget line with shared cost formatting", () => {
