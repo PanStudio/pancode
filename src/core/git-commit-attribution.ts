@@ -5,7 +5,6 @@ import {
 	chmodSync,
 	existsSync,
 	constants as fsConstants,
-	mkdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
@@ -26,6 +25,7 @@ import type { GitCommitAuthorSetting } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "./internal-git.js";
 import { gitExecFileSync } from "./internal-git-run.js";
+import { makeDirectorySync } from "./make-directory.js";
 import { installWindowsLauncher, windowsLaunchFile } from "./windows-launcher.js";
 import { pancodeStateDir } from "./xdg.js";
 
@@ -856,7 +856,7 @@ function managedHooksDirectory(): string | null {
 	const directory = join(pancodeStateDir(), "git-hooks", `v${MANAGED_HOOK_VERSION}`);
 	// Intact hooks are used as found: an isolated worker sees them read-only, where even a chmod fails.
 	if (managedHooksDirectoryIsIntact(directory)) return directory;
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
+	makeDirectorySync(directory, 0o700);
 	for (const name of MANAGED_HOOK_NAMES) installManagedScript(join(directory, name), MANAGED_HOOK_SCRIPT);
 	return directory;
 }
@@ -908,7 +908,7 @@ function managedGitShimDirectory(): { directory: string; launcherIssue: string |
 	} catch {
 		// Missing or damaged: installed below.
 	}
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
+	makeDirectorySync(directory, 0o700);
 	for (const [path, script] of files) installManagedScript(path, script);
 	return withLauncher();
 }
