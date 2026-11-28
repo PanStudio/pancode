@@ -108,7 +108,7 @@ describe("The hub pack authoring templates", () => {
 					},
 				}),
 			);
-			// Missing required description, invalid audience
+			// Missing required description; a plugin recipe may not declare an audience
 			writeFileSync(
 				join(pkgDir, "agents", "bad-agent.md"),
 				"---\nversion: 1\nname: bad-agent\naudience: invalid-audience\n---\nPersona body without required fields.\n",
@@ -257,7 +257,6 @@ tools:
   required: [read]
   optional: []
 skills: [external-unsupported-skill]
-audience: custom
 category: science
 capabilityClass: read-only
 latencyClass: balanced
@@ -543,7 +542,6 @@ tools:
   required: [read, context]
   optional: []
 skills: [schema-validator]
-audience: custom
 category: science
 capabilityClass: read-only
 latencyClass: balanced

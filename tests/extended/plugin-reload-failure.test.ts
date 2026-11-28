@@ -20,7 +20,7 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 const recipe = readFileSync(
 	fileURLToPath(new URL("../../src/domains/agents/builtins/researcher.md", import.meta.url)),
 	"utf8",
-).replace("audience: shadow", "audience: custom");
+).replace("audience: shadow\n", "");
 
 it("refreshes agent recipes and prompt inputs only on plugin resource reload", async () => {
 	const env = await isolatePancodeEnv("pancode-reload-ownership-");
