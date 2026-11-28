@@ -2035,6 +2035,40 @@ describe("gateway MCP capabilities", () => {
 	});
 });
 
+type RemoteMcpMessage = { id?: number | string; method: string; params?: Record<string, unknown> };
+
+/**
+ * A modern MCP server at REMOTE_MCP_URL reached through fetch. `answer` may
+ * replace the reply to any request; otherwise it answers discovery, a one-tool
+ * list and an `ok` call result as JSON, and accepts notifications with 202.
+ */
+function remoteMcpFetch(answer: (message: RemoteMcpMessage) => Response | undefined = () => undefined): {
+	fetch: typeof fetch;
+	methods: string[];
+} {
+	const methods: string[] = [];
+	const fetchFn = (async (_input: string | URL | Request, init?: RequestInit) => {
+		const message = JSON.parse(String(init?.body)) as RemoteMcpMessage;
+		methods.push(message.method);
+		if (message.id === undefined) return new Response(null, { status: 202 });
+		const replaced = answer(message);
+		if (replaced !== undefined) return replaced;
+		const result =
+			message.method === "server/discover"
+				? { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } }
+				: message.method === "tools/list"
+					? { tools: [{ name: "echo", inputSchema: { type: "object" } }] }
+					: { content: [{ type: "text", text: "ok" }] };
+		return new Response(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	}) as typeof fetch;
+	return { fetch: fetchFn, methods };
+}
+
+const REMOTE_MCP_URL = "http://127.0.0.1:49999/mcp";
+
 describe("remote Streamable HTTP MCP safeguards", () => {
 	it("encodes non-ASCII and sentinel Mcp-Name values, reports remote authorityNote, and blocks unapproved HeaderMismatch retries", async () => {
 		const env = await isolatePancodeEnv("pancode-mcp-http-safeguards-");
@@ -2163,6 +2197,40 @@ describe("remote Streamable HTTP MCP safeguards", () => {
 			}
 		} finally {
 			env.restore();
+		}
+	});
+
+	it("matches an answer that echoes PanCode's numeric request id as a string, and ends its stream", async () => {
+		let answered = 0;
+		let cancelled = 0;
+		const server = remoteMcpFetch((message) => {
+			const result =
+				message.method === "server/discover"
+					? { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } }
+					: { content: [{ type: "text", text: "ok" }] };
+			const frame = JSON.stringify({ jsonrpc: "2.0", id: String(message.id), result });
+			answered += 1;
+			// The server keeps each answer stream open; only the client knows the request is answered.
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(`event: message\ndata: ${frame}\n\n`));
+				},
+				cancel() {
+					cancelled += 1;
+				},
+			});
+			return new Response(body, { headers: { "content-type": "text/event-stream" } });
+		});
+		const client = createMcpClient(
+			{ id: "remote", url: REMOTE_MCP_URL },
+			{ workspaceRoot: "/", fetch: server.fetch, initializeTimeoutMs: 2_000, requestTimeoutMs: 2_000 },
+		);
+		try {
+			await client.initialize();
+			strictEqual((await client.callTool("echo", {})).text, "ok");
+			strictEqual(cancelled, answered, "each answered stream is cancelled");
+		} finally {
+			await client.close();
 		}
 	});
 
