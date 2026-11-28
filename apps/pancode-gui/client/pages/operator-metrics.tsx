@@ -95,6 +95,8 @@ function Share({ value }: { value: Metric | undefined }) {
 	);
 }
 
+const GROUPING_WORD = { model: "model", target: "connection" } as const;
+
 function ModelMetrics({ client, cost }: { client: Client; cost: readonly CostReportV1[] }) {
 	const [by, setBy] = useState<"model" | "target">("model");
 	const [search, setSearch] = useState("");
@@ -110,10 +112,10 @@ function ModelMetrics({ client, cost }: { client: Client; cost: readonly CostRep
 				<fieldset className="operator-switch">
 					<legend className="sr-only">Group recorded usage</legend>
 					<button type="button" aria-pressed={by === "model"} onClick={() => setBy("model")}>
-						Per model
+						{`Per ${GROUPING_WORD.model}`}
 					</button>
 					<button type="button" aria-pressed={by === "target"} onClick={() => setBy("target")}>
-						Per connection
+						{`Per ${GROUPING_WORD.target}`}
 					</button>
 				</fieldset>
 				<input
@@ -127,7 +129,7 @@ function ModelMetrics({ client, cost }: { client: Client; cost: readonly CostRep
 			</header>
 			{rows.length ? (
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users need focus to scroll the dense table.
-				<section className="operator-scroll" aria-label={`Recorded usage by ${by}`} tabIndex={0}>
+				<section className="operator-scroll" aria-label={`Recorded usage by ${GROUPING_WORD[by]}`} tabIndex={0}>
 					<table className="operator-table">
 						<thead>
 							<tr>
