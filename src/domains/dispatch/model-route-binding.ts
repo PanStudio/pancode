@@ -124,7 +124,7 @@ export async function openWorkerModelRoute(
 	const upstream = workerModelOrigin(target);
 	if (upstream === null) throw new Error(`dispatch: connection ${target.target.id} has no model URL to route`);
 	const resolve = async (rejectedApiKey?: string) => {
-		const auth = await providers.auth.resolveForTarget(target.target, target.runtime, {
+		const auth = await providers.auth.resolveForConnection(target.target, target.runtime, {
 			...(signal !== undefined ? { signal } : {}),
 			...(rejectedApiKey !== undefined ? { rejectedApiKey } : {}),
 		});

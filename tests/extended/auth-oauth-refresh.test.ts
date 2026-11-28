@@ -157,9 +157,9 @@ describe("contracts/auth OAuth refresh", () => {
 		const storage = open();
 		// The same delegation the providers extension gives the auth contract.
 		const auth = {
-			resolveForTarget: (target, runtime, options) =>
-				storage.resolveForTarget(resolveAuthTarget(target, runtime), { includeFallback: false, ...options }),
-		} as Pick<ProvidersContract["auth"], "resolveForTarget"> as ProvidersContract["auth"];
+			resolveForConnection: (target, runtime, options) =>
+				storage.resolveForConnection(resolveAuthTarget(target, runtime), { includeFallback: false, ...options }),
+		} as Pick<ProvidersContract["auth"], "resolveForConnection"> as ProvidersContract["auth"];
 		const sideAuth = await resolveSideCallAuth(
 			auth,
 			{ id: "codex", runtime: "openai-codex" } as ConnectionDescriptor,

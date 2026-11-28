@@ -4,7 +4,11 @@
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import type { CompiledSessionPrompt } from "../../domains/prompts/compiler.js";
-import { modelEndpointKey, registerForegroundStream, runtimeTargetSnapshot } from "../../domains/providers/index.js";
+import {
+	modelEndpointKey,
+	registerForegroundStream,
+	runtimeConnectionSnapshot,
+} from "../../domains/providers/index.js";
 import type { ContextSnapshot } from "../../domains/session/context-accounting.js";
 import { replaceEngineMessages } from "../../engine/agent.js";
 import type { AnthropicMessagesCompat } from "../../engine/types.js";
@@ -191,7 +195,7 @@ export async function commitSubmittedTurn(
 		staticCompositionHash: promptHash,
 		promptSignature: promptHash,
 		toolSignature,
-		runtimeResolution: runtimeTargetSnapshot(agentRuntime.runtimeResolution),
+		runtimeResolution: runtimeConnectionSnapshot(agentRuntime.runtimeResolution),
 		sessionId: deps.session?.current()?.id ?? null,
 		cwd: process.cwd(),
 	};

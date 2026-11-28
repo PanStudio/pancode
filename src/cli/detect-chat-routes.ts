@@ -151,7 +151,7 @@ export async function detectChatRoutes(
 		if (headless && runtime.id === "copilot-sdk") continue;
 		if (
 			targetRequiresAuth(target, runtime) &&
-			!auth.statusForTarget(resolveAuthTarget(target, runtime), { includeFallback: false }).available
+			!auth.statusForConnection(resolveAuthTarget(target, runtime), { includeFallback: false }).available
 		)
 			continue;
 		const model = target.defaultModel ?? curatedModel(runtime);

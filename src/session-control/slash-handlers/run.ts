@@ -446,7 +446,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 /** The main chat route, live: a session-scoped `/model` switch is what the host reports. */
 function oracleMainModel(ctx: SlashCommandContext): { target: string | null; model: string | null } {
 	const target = ctx.getChatTarget?.() ?? null;
-	const model = ctx.getChatModel?.() ?? (target ? (ctx.providers.getTarget(target)?.defaultModel ?? null) : null);
+	const model = ctx.getChatModel?.() ?? (target ? (ctx.providers.getConnection(target)?.defaultModel ?? null) : null);
 	return { target, model };
 }
 

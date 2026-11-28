@@ -19,12 +19,12 @@ import { parseDuration } from "../core/duration.js";
 import { readLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
-import type { ProvidersContract, TargetStatus } from "../domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import { missingVllmHarmonyFlags } from "../domains/providers/harmony-server.js";
 import {
 	endpointCapacityForStatus,
+	isConnectionEligibleRuntime,
 	isOrchestratorEligibleRuntime,
-	isTargetEligibleRuntime,
 	runtimeListsModelsLive,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
@@ -222,7 +222,7 @@ export async function runTargetsCommand(args: ReadonlyArray<string>): Promise<nu
 				tools: parsed.tools,
 				...(parsed.toolsTimeoutMs !== undefined ? { toolsTimeoutMs: parsed.toolsTimeoutMs } : {}),
 			};
-			if (parsed.target !== undefined) await providers.probeTarget(parsed.target, probeOptions);
+			if (parsed.target !== undefined) await providers.probeConnection(parsed.target, probeOptions);
 			else await providers.probeAllLive(probeOptions);
 		} catch (err) {
 			process.stderr.write(`connections: live probe failed: ${err instanceof Error ? err.message : String(err)}\n`);
@@ -240,7 +240,7 @@ export async function runTargetsCommand(args: ReadonlyArray<string>): Promise<nu
 
 	if (parsed.json) {
 		const settings = readSettings();
-		const candidateFor = (status: TargetStatus): string | null => {
+		const candidateFor = (status: ConnectionStatus): string | null => {
 			const orchestratorModel = settings.chat?.connection === status.target.id ? (settings.chat?.model ?? null) : null;
 			return orchestratorModel ?? status.target.defaultModel ?? null;
 		};
@@ -358,7 +358,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 			);
 			return 1;
 		}
-		if (!(role === "fleet" ? isTargetEligibleRuntime(runtime) : isOrchestratorEligibleRuntime(runtime))) {
+		if (!(role === "fleet" ? isConnectionEligibleRuntime(runtime) : isOrchestratorEligibleRuntime(runtime))) {
 			printError(
 				`cannot use connection '${selectedTarget.id}' for ${labels[role]}: runtime '${selectedTarget.runtime}' is not eligible`,
 			);
@@ -512,7 +512,7 @@ function resolveDispatchProfileTarget(
 		printError(`cannot use connection '${target.id}' as ${role} because ${runtimeNotRegistered(target.runtime)}`);
 		return { exitCode: 1 };
 	}
-	if (!isTargetEligibleRuntime(runtime)) {
+	if (!isConnectionEligibleRuntime(runtime)) {
 		printError(
 			`cannot use connection '${target.id}' as ${role} because runtime '${runtime.id}' is not a fleet-dispatch connection`,
 		);
@@ -1052,7 +1052,7 @@ function notesLines(notes: string, width: number): string[] {
 
 const CAPABILITY_LEGEND = "caps: C chat, T tools, R reasoning, V vision, E embeddings, K rerank, F fill-in-the-middle";
 
-function renderTable(providers: ProvidersContract, entries: ReadonlyArray<TargetStatus>): void {
+function renderTable(providers: ProvidersContract, entries: ReadonlyArray<ConnectionStatus>): void {
 	const sorted = [...entries].sort(compareStatusByTier);
 	const table = formatTargetTable(
 		sorted.map((status) => targetTableRow(providers, status)),
@@ -1076,7 +1076,7 @@ function renderTable(providers: ProvidersContract, entries: ReadonlyArray<Target
 		process.stdout.write(`${chalk.dim(line)}\n`);
 }
 
-function targetTableRow(providers: ProvidersContract, status: TargetStatus): TargetTableRow {
+function targetTableRow(providers: ProvidersContract, status: ConnectionStatus): TargetTableRow {
 	return {
 		id: status.target.id,
 		runtime: status.runtime ? status.runtime.id : status.target.runtime,
@@ -1102,17 +1102,17 @@ function healthColor(status: string): (text: string) => string {
 	}
 }
 
-function formatUrl(status: TargetStatus): string {
+function formatUrl(status: ConnectionStatus): string {
 	if (status.target.url) return status.target.url;
 	return "(built-in)";
 }
 
-function formatAuth(providers: ProvidersContract, status: TargetStatus): string {
+function formatAuth(providers: ProvidersContract, status: ConnectionStatus): string {
 	if (!status.runtime) return "-";
 	if (status.runtime.externalAgentLoop !== undefined && status.runtime.auth !== "claude-cli") return "operator session";
 	if (status.runtime.auth !== "api-key" && status.runtime.auth !== "oauth")
 		return status.runtime.externalLogin ?? status.runtime.auth;
-	const auth = providers.auth.statusForTarget(status.target, status.runtime);
+	const auth = providers.auth.statusForConnection(status.target, status.runtime);
 	if (!auth.available) return "disconnected";
 	if (auth.source === "environment") return auth.detail ? `env:${auth.detail}` : "environment";
 	return auth.source.replace("stored-", "");
@@ -1137,7 +1137,7 @@ function capabilityBadges(caps: CapabilityFlags): string {
  * no states (cloud targets); "resident: none" when states are known and
  * nothing is loaded, so a cold box is distinguishable from an unknown one.
  */
-function residentModelsSummary(states: TargetStatus["discoveredModelStates"]): string | null {
+function residentModelsSummary(states: ConnectionStatus["discoveredModelStates"]): string | null {
 	if (!states) return null;
 	const entries = Object.entries(states);
 	if (entries.length === 0) return null;
@@ -1153,8 +1153,8 @@ function residentModelsSummary(states: TargetStatus["discoveredModelStates"]): s
  * a user can plan against and one they cannot.
  */
 function formatContextWindow(
-	status: Pick<TargetStatus, "capabilities" | "contextWindowProvenance"> &
-		Partial<Pick<TargetStatus, "target" | "discoveredModelStates" | "runtime">>,
+	status: Pick<ConnectionStatus, "capabilities" | "contextWindowProvenance"> &
+		Partial<Pick<ConnectionStatus, "target" | "discoveredModelStates" | "runtime">>,
 ): string {
 	const window = status.capabilities.contextWindow;
 	const modelState = status.target?.defaultModel
@@ -1194,7 +1194,7 @@ function formatContextWindow(
 		: `ctx ${window}`;
 }
 
-function formatNotes(status: TargetStatus): string {
+function formatNotes(status: ConnectionStatus): string {
 	const parts: string[] = [];
 	const diagnostic = healthDiagnostic(status);
 	// The health diagnosis leads because gateway, context, and residency facts
@@ -1215,7 +1215,7 @@ function formatNotes(status: TargetStatus): string {
 	return parts.join(" ");
 }
 
-function formatToolProbe(probe: TargetStatus["toolProbe"]): string | null {
+function formatToolProbe(probe: ConnectionStatus["toolProbe"]): string | null {
 	if (!probe) return null;
 	const model = probe.modelId ?? "no model";
 	// The level leads so the table's narrow notes column still shows it (#435).
@@ -1226,13 +1226,13 @@ function formatToolProbe(probe: TargetStatus["toolProbe"]): string | null {
 }
 
 /** Why a target cannot serve: a down target's probe error and its remedy are kept, not cut to the notes column. */
-function healthDiagnostic(status: TargetStatus): string | null {
+function healthDiagnostic(status: ConnectionStatus): string | null {
 	if (!status.runtime) return status.reason;
 	const failing = status.health.status === "degraded" || status.health.status === "down";
 	return failing && status.health.lastError ? status.health.lastError : null;
 }
 
-function statusTier(status: TargetStatus): ProviderOutputTier {
+function statusTier(status: ConnectionStatus): ProviderOutputTier {
 	return status.runtime?.tier ?? "unknown";
 }
 
@@ -1266,7 +1266,7 @@ function tierRank(tier: ProviderOutputTier): number {
 	}
 }
 
-function compareStatusByTier(a: TargetStatus, b: TargetStatus): number {
+function compareStatusByTier(a: ConnectionStatus, b: ConnectionStatus): number {
 	return (
 		tierRank(statusTier(a)) - tierRank(statusTier(b)) ||
 		a.target.id.localeCompare(b.target.id) ||
@@ -1275,22 +1275,22 @@ function compareStatusByTier(a: TargetStatus, b: TargetStatus): number {
 }
 
 interface SerializedStatus {
-	connection: TargetStatus["target"];
-	runtime: TargetStatus["runtime"];
+	connection: ConnectionStatus["target"];
+	runtime: ConnectionStatus["runtime"];
 	available: boolean;
 	reason: string;
-	health: TargetStatus["health"];
-	capabilities: TargetStatus["capabilities"];
-	contextWindowProvenance?: TargetStatus["contextWindowProvenance"];
-	probeCapabilities?: TargetStatus["probeCapabilities"];
-	probeModelId?: TargetStatus["probeModelId"];
-	probeNotes?: TargetStatus["probeNotes"];
-	probeSurfaces?: TargetStatus["probeSurfaces"];
-	toolProbe?: TargetStatus["toolProbe"];
-	discoveredModels: TargetStatus["discoveredModels"];
-	discoveredModelLabels?: TargetStatus["discoveredModelLabels"];
-	discoveredModelsSource?: TargetStatus["discoveredModelsSource"];
-	discoveredModelStates?: TargetStatus["discoveredModelStates"];
+	health: ConnectionStatus["health"];
+	capabilities: ConnectionStatus["capabilities"];
+	contextWindowProvenance?: ConnectionStatus["contextWindowProvenance"];
+	probeCapabilities?: ConnectionStatus["probeCapabilities"];
+	probeModelId?: ConnectionStatus["probeModelId"];
+	probeNotes?: ConnectionStatus["probeNotes"];
+	probeSurfaces?: ConnectionStatus["probeSurfaces"];
+	toolProbe?: ConnectionStatus["toolProbe"];
+	discoveredModels: ConnectionStatus["discoveredModels"];
+	discoveredModelLabels?: ConnectionStatus["discoveredModelLabels"];
+	discoveredModelsSource?: ConnectionStatus["discoveredModelsSource"];
+	discoveredModelStates?: ConnectionStatus["discoveredModelStates"];
 	tier: ProviderOutputTier;
 	detectedReasoning: boolean | null;
 	reasoningCandidateModelId: string | null;
@@ -1298,7 +1298,7 @@ interface SerializedStatus {
 }
 
 function serializeStatus(
-	status: TargetStatus,
+	status: ConnectionStatus,
 	extras: { detectedReasoning: boolean | null; candidateModelId: string | null } = {
 		detectedReasoning: null,
 		candidateModelId: null,

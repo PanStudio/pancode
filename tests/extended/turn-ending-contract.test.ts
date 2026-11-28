@@ -238,7 +238,7 @@ describe("turn_end effects inside one chat-loop run", () => {
 					probeCapabilities: null,
 				},
 			],
-			getTarget: () => target,
+			getConnection: () => target,
 			getRuntime: () => runtime,
 			getDetectedReasoning: () => false,
 		} as unknown as ProvidersContract;

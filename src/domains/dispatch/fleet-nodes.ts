@@ -107,7 +107,7 @@ async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflight
 		const credentialed = pinned.has(target.id);
 		const headers: Record<string, string> = credentialed ? { ...target.auth?.headers } : {};
 		if (runtime && credentialed && targetRequiresAuth(target, runtime)) {
-			const resolution = await auth.resolveForTarget(resolveAuthTarget(target, runtime), {
+			const resolution = await auth.resolveForConnection(resolveAuthTarget(target, runtime), {
 				includeFallback: false,
 				refresh: false,
 			});

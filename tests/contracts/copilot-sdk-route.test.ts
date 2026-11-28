@@ -40,7 +40,7 @@ import { endpointCapacityFor, registerForegroundStream } from "../../src/domains
 import { toContextOverflowError } from "../../src/domains/providers/errors.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
 import { resolveModelRuntimeCapabilitiesForModel } from "../../src/domains/providers/model-runtime-capabilities.js";
-import { resolveRuntimeTarget } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
 import { readTargetModelSnapshot, recordTargetModelSnapshot } from "../../src/domains/providers/target-model-cache.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
@@ -1184,7 +1184,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 		return bundle;
 	};
 	const resolve = (providers: ProvidersContract, use: "orchestrator" | "dispatch") => {
-		const resolved = resolveRuntimeTarget(providers, {
+		const resolved = resolveRuntimeConnection(providers, {
 			targetId: target.id,
 			wireModelId: "worker-levels",
 			requestedThinkingLevel: "medium",
@@ -1211,7 +1211,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 
 		const main = await freshProcess();
 		bundles.push(main);
-		await main.contract.probeTarget(target.id);
+		await main.contract.probeConnection(target.id);
 		const mainAgent = resolve(main.contract, "orchestrator");
 
 		strictEqual(mainAgent.effectiveThinkingLevel, "medium");
@@ -1706,7 +1706,7 @@ test("a side call leaves one spare session, and the next side call of its config
 	const origin = { id: "judge-transport", cwdHash: "judgehash" };
 	const journals = createSessionJournals(pancodeStateDir(), () => {});
 	const admit = createSideRequestAdmission({
-		providers: { getTarget: () => ({ id: "copilot", runtime: "copilot-sdk" }) } as never,
+		providers: { getConnection: () => ({ id: "copilot", runtime: "copilot-sdk" }) } as never,
 		telemetry: {
 			acquireTelemetrySession: journals.acquire,
 			settledSessionSpend: async () => ({ usd: 0 }),

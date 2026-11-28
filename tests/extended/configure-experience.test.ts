@@ -297,7 +297,7 @@ test("standard doctor reads stored sign-in tokens without refreshing or changing
 		});
 	const file = join(home.dir, "config/credentials.yaml");
 	const before = readFileSync(file, "utf8");
-	const resolution = t.mock.method(AuthStorage.prototype, "resolveForTarget", async () => {
+	const resolution = t.mock.method(AuthStorage.prototype, "resolveForConnection", async () => {
 		assert.fail("standard doctor must not enter the OAuth refresh path");
 	});
 	const findings = await runDoctorModelChecks();

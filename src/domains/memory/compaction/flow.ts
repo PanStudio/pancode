@@ -18,7 +18,7 @@ import { pricingBasisFields } from "../../../core/telemetry/pricing.js";
 import { sessionPaths } from "../../../engine/session.js";
 import type { AgentMessage, EngineModel } from "../../../engine/types.js";
 import type { EffectivePricing } from "../../providers/catalog.js";
-import type { ProvidersContract, ResolvedRuntimeTarget, RuntimeTier } from "../../providers/index.js";
+import type { ProvidersContract, ResolvedRuntimeConnection, RuntimeTier } from "../../providers/index.js";
 import {
 	applyModelCapabilityPatch,
 	endpointCapacitiesForStatuses,
@@ -26,11 +26,11 @@ import {
 	LOCAL_API_KEY_FALLBACK,
 	modelEndpointKey,
 	prepareBackgroundModelMetadata,
-	refineRuntimeTargetWithModelHints,
+	refineRuntimeConnectionWithModelHints,
 	registerForegroundStream,
 	resolveEffectivePricing,
 	resolveModelReference,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 	resolveSideCallAuth,
 	routerEndpointKey,
 	targetRequiresAuth,
@@ -104,8 +104,8 @@ export type CompactionReplay = (
 
 export interface CompactionResolution extends SideCallAuth {
 	model: EngineModel;
-	pricedBy: ResolvedRuntimeTarget["pricedBy"];
-	freeRule?: ResolvedRuntimeTarget["freeRule"];
+	pricedBy: ResolvedRuntimeConnection["pricedBy"];
+	freeRule?: ResolvedRuntimeConnection["freeRule"];
 	/** The summarizer route's rates, so its target-rates calls are priced from their settled counts (#434). */
 	rates?: EffectivePricing["rates"];
 	targetId: string;
@@ -120,7 +120,7 @@ export interface CompactionResolution extends SideCallAuth {
 	endpointLimit: number | null;
 	wireModelId: string;
 	/** What the summarizer route resolves for the summary's request with thinking off; above off on an always-on model. */
-	effectiveThinkingLevel: ResolvedRuntimeTarget["effectiveThinkingLevel"];
+	effectiveThinkingLevel: ResolvedRuntimeConnection["effectiveThinkingLevel"];
 	headers?: Record<string, string>;
 	apiKey?: string;
 }
@@ -156,7 +156,7 @@ async function resolveCompactionModel(
 			"context.compaction.model connection is unavailable; check the selected connection with pancode connections",
 		);
 	}
-	const resolved = resolveRuntimeTarget(providers, {
+	const resolved = resolveRuntimeConnection(providers, {
 		targetId,
 		wireModelId,
 		use: "orchestrator",
@@ -180,7 +180,7 @@ async function resolveCompactionModel(
 	} catch {
 		throw new Error("context.compaction.model could not be prepared; check the selected connection/model configuration");
 	}
-	const refined = refineRuntimeTargetWithModelHints(route, model, providers.knowledgeBase);
+	const refined = refineRuntimeConnectionWithModelHints(route, model, providers.knowledgeBase);
 	applyModelCapabilityPatch(model, refined.capabilities);
 	const sideAuth = await resolveSideCallAuth(
 		providers.auth,

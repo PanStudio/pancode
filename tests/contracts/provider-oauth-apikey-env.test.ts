@@ -52,13 +52,17 @@ test("a key stored for the desktop app is its variable's own, for two targets on
 		delete process.env.A_KEY;
 		delete process.env.B_KEY;
 
-		strictEqual((await auth.resolveForTarget(target("a", "A_KEY"))).apiKey, "sk-a");
-		strictEqual((await auth.resolveForTarget(target("b", "B_KEY"))).apiKey, "sk-b");
-		strictEqual((await auth.resolveForTarget(target("c"))).apiKey, "sk-login", "the auth login key is kept");
-		strictEqual(auth.statusForTarget(target("a", "A_KEY")).detail, "A_KEY is not set; using its stored copy");
+		strictEqual((await auth.resolveForConnection(target("a", "A_KEY"))).apiKey, "sk-a");
+		strictEqual((await auth.resolveForConnection(target("b", "B_KEY"))).apiKey, "sk-b");
+		strictEqual((await auth.resolveForConnection(target("c"))).apiKey, "sk-login", "the auth login key is kept");
+		strictEqual(auth.statusForConnection(target("a", "A_KEY")).detail, "A_KEY is not set; using its stored copy");
 
 		process.env.A_KEY = "sk-a-rotated";
-		strictEqual((await auth.resolveForTarget(target("a", "A_KEY"))).apiKey, "sk-a-rotated", "the variable comes first");
+		strictEqual(
+			(await auth.resolveForConnection(target("a", "A_KEY"))).apiKey,
+			"sk-a-rotated",
+			"the variable comes first",
+		);
 	} finally {
 		for (const [name, value] of Object.entries(saved)) {
 			if (value === undefined) delete process.env[name];

@@ -5,12 +5,12 @@ import { loadDomains } from "../core/domain-loader.js";
 import { formatCount } from "../core/format-time.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
-import type { ProvidersContract, TargetStatus } from "../domains/providers/contract.js";
+import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import {
 	modelCandidatesForStatus,
 	modelListNoteForStatus,
 	resolveModelCapabilities,
-	resolveRuntimeTarget,
+	resolveRuntimeConnection,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { printError } from "./argv.js";
@@ -131,7 +131,7 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 	return 0;
 }
 
-function collectRows(entries: ReadonlyArray<TargetStatus>, providers: ProvidersContract): ModelRow[] {
+function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: ProvidersContract): ModelRow[] {
 	const rows: ModelRow[] = [];
 	for (const status of entries) {
 		const runtimeId = status.runtime?.id ?? status.target.runtime;
@@ -170,7 +170,7 @@ function collectRows(entries: ReadonlyArray<TargetStatus>, providers: ProvidersC
 	return rows;
 }
 
-function resolveRowCapabilities(status: TargetStatus, modelId: string | null, providers: ProvidersContract) {
+function resolveRowCapabilities(status: ConnectionStatus, modelId: string | null, providers: ProvidersContract) {
 	return resolveModelCapabilities(status, modelId, providers.knowledgeBase, {
 		detectedReasoning: modelId ? providers.getDetectedReasoning(status.target.id, modelId) : null,
 	});
@@ -181,12 +181,12 @@ function resolveRowCapabilities(status: TargetStatus, modelId: string | null, pr
  * dispatch can drive resolves for dispatch.
  */
 function routeThinkingLevels(
-	status: TargetStatus,
+	status: ConnectionStatus,
 	modelId: string,
 	providers: ProvidersContract,
 ): string[] | undefined {
 	for (const use of ["orchestrator", "dispatch"] as const) {
-		const resolved = resolveRuntimeTarget(providers, { targetId: status.target.id, wireModelId: modelId, use });
+		const resolved = resolveRuntimeConnection(providers, { targetId: status.target.id, wireModelId: modelId, use });
 		if (resolved.ok) return [...resolved.target.modelRuntime.thinking.supportedLevels];
 	}
 	return undefined;

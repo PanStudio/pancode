@@ -56,7 +56,7 @@ export function createTurnContextUsage(shared: TurnContextScope) {
 	> = {
 		inspectLiveBudget(): BudgetInspection {
 			const targetId = shared.deps.getSettings().chat?.connection;
-			const target = !shared.state.runtime && targetId ? shared.deps.providers.getTarget(targetId) : null;
+			const target = !shared.state.runtime && targetId ? shared.deps.providers.getConnection(targetId) : null;
 			const runtime =
 				shared.state.runtime?.runtimeResolution.runtime ??
 				(target ? shared.deps.providers.getRuntime(target.runtime) : null);

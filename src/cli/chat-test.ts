@@ -44,11 +44,11 @@ export const sendChatTest: SendChatTest = async (request) => {
 					? { apiKey: LOCAL_API_KEY_FALLBACK }
 					: await resolveSideCallAuth(
 							{
-								resolveForTarget: (
+								resolveForConnection: (
 									t: ConnectionDescriptor,
 									r: RuntimeDescriptor,
 									options?: { signal?: AbortSignal; rejectedApiKey?: string },
-								) => openAuthStorage().resolveForTarget(resolveAuthTarget(t, r), options ?? {}),
+								) => openAuthStorage().resolveForConnection(resolveAuthTarget(t, r), options ?? {}),
 							} as never,
 							target,
 							runtime,

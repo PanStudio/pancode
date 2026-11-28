@@ -21,7 +21,7 @@ import { formatControlValue, orderSettingsEntries, type SettingControl } from ".
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { getVersionInfo } from "../domains/install/version.js";
-import { targetFundingEvidence } from "../domains/providers/funding-evidence.js";
+import { connectionFundingEvidence } from "../domains/providers/funding-evidence.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import {
 	describeLocalCapacity,
@@ -218,7 +218,7 @@ async function configureTargetFunding(io: SectionIo): Promise<void> {
 	const id = await io.rl.choose("Connection for funding", targets, targets[0] ?? "");
 	const target = settings.connections.find((entry) => entry.id === id);
 	if (target === undefined) throw new Error("choose a configured connection");
-	const evidence = targetFundingEvidence(target);
+	const evidence = connectionFundingEvidence(target);
 	const declared = Object.keys(settings.funding).filter((key) => settings.funding[key]?.scheme === "declared");
 	const choices = [
 		"unknown / skip",
@@ -271,7 +271,7 @@ async function configureTargetFunding(io: SectionIo): Promise<void> {
 		}
 		if (pool !== undefined) {
 			if (Object.hasOwn(draft.funding, binding.pool)) throw new Error(`pool ${binding.pool} already exists`);
-			if (binding.detection && targetFundingEvidence(current).observation?.loginStamp !== binding.detection.loginStamp)
+			if (binding.detection && connectionFundingEvidence(current).observation?.loginStamp !== binding.detection.loginStamp)
 				throw new Error("the connection login or route changed; reopen funding to check it again");
 			draft.funding[binding.pool] = pool;
 		} else if (draft.funding[binding.pool]?.scheme !== "declared") {

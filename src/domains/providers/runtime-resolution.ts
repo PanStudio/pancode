@@ -7,8 +7,8 @@ import { targetRequiresAuth } from "./auth/index.js";
 import { ignoredCapabilityRaises } from "./capabilities.js";
 import type { EffectivePricing } from "./catalog.js";
 import { getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
-import type { ProvidersContract, TargetStatus } from "./contract.js";
-import { isOrchestratorEligibleRuntime, isTargetEligibleRuntime } from "./eligibility.js";
+import type { ConnectionStatus, ProvidersContract } from "./contract.js";
+import { isConnectionEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
 import {
 	applyModelCapabilityPatch,
 	probeCapabilitiesForModel,
@@ -19,8 +19,8 @@ import {
 	type ReasoningClass,
 	type ResolvedModelRuntimeCapabilities,
 	reasoningClassForMechanism,
+	resolveConnectionRuntimeCapabilities,
 	resolveModelRuntimeCapabilities,
-	resolveTargetRuntimeCapabilities,
 } from "./model-runtime-capabilities.js";
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
@@ -105,7 +105,7 @@ export interface RuntimeCapabilityDecision {
 	maxTokens: number;
 }
 
-export interface ResolvedRuntimeTarget {
+export interface ResolvedRuntimeConnection {
 	targetId: string;
 	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
@@ -148,7 +148,7 @@ export interface ToolsVerification {
 	error?: string;
 }
 
-export interface RuntimeTargetSnapshot {
+export interface RuntimeConnectionSnapshot {
 	targetId: string;
 	runtimeId: string;
 	runtimeKind: RuntimeKind;
@@ -182,11 +182,11 @@ export interface RuntimeTargetSnapshot {
 	toolsVerification?: ToolsVerification;
 }
 
-export type RuntimeTargetResolution =
-	| { ok: true; target: ResolvedRuntimeTarget; diagnostics: RuntimeResolutionDiagnostic[] }
+export type RuntimeConnectionResolution =
+	| { ok: true; target: ResolvedRuntimeConnection; diagnostics: RuntimeResolutionDiagnostic[] }
 	| { ok: false; diagnostics: RuntimeResolutionDiagnostic[] };
 
-export interface ResolveRuntimeTargetInput {
+export interface ResolveRuntimeConnectionInput {
 	targetId?: string | null;
 	wireModelId?: string | null;
 	requestedThinkingLevel?: ThinkingLevel;
@@ -210,7 +210,7 @@ function statusFor(
 	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	_wireModelId: string,
-): TargetStatus {
+): ConnectionStatus {
 	const existing = providers.list().find((entry) => entry.target.id === target.id);
 	if (existing) return existing;
 	const capabilities: CapabilityFlags = { ...runtime.defaultCapabilities, ...(target.capabilities ?? {}) };
@@ -235,11 +235,11 @@ function requiredCapabilitySupported(capabilities: CapabilityFlags, name: string
 function streamingDecision(runtime: RuntimeDescriptor): boolean {
 	// HTTP/native runtimes stream through pi-ai/pi-agent-core. The sanctioned
 	// Claude Code worker runtimes stream through their SDK/CLI worker runners.
-	return isTargetEligibleRuntime(runtime);
+	return isConnectionEligibleRuntime(runtime);
 }
 
 function runtimeSupportsUse(runtime: RuntimeDescriptor, use: RuntimeResolutionUse): boolean {
-	if (use === "dispatch") return isTargetEligibleRuntime(runtime);
+	if (use === "dispatch") return isConnectionEligibleRuntime(runtime);
 	return isOrchestratorEligibleRuntime(runtime);
 }
 
@@ -257,7 +257,7 @@ function capabilityDecisions(runtime: RuntimeDescriptor, capabilities: Capabilit
 
 function appendCapabilityDiagnostics(
 	diagnostics: RuntimeResolutionDiagnostic[],
-	input: ResolveRuntimeTargetInput,
+	input: ResolveRuntimeConnectionInput,
 	capabilities: CapabilityFlags,
 	decisions: RuntimeCapabilityDecision,
 	targetId: string,
@@ -366,7 +366,7 @@ interface ModelCapabilitiesResolution {
 	reasoningAuthoritative: boolean;
 }
 
-function probeReasoningApplies(status: TargetStatus, wireModelId: string): boolean {
+function probeReasoningApplies(status: ConnectionStatus, wireModelId: string): boolean {
 	return probeCapabilitiesForModel(status, wireModelId)?.reasoning !== undefined;
 }
 
@@ -379,7 +379,7 @@ function probeReasoningApplies(status: TargetStatus, wireModelId: string): boole
  */
 function unknownModelDiagnostic(
 	target: ConnectionDescriptor,
-	status: TargetStatus,
+	status: ConnectionStatus,
 	wireModelId: string,
 ): RuntimeResolutionDiagnostic | null {
 	const configured = (target.wireModels ?? []).map((id) => id.trim()).filter((id) => id.length > 0);
@@ -411,7 +411,7 @@ function unknownModelDiagnostic(
 
 function modelCapabilitiesFor(
 	providers: ProvidersContract,
-	status: TargetStatus,
+	status: ConnectionStatus,
 	wireModelId: string,
 ): ModelCapabilitiesResolution {
 	const detectedReasoning = providers.getDetectedReasoning(status.target.id, wireModelId);
@@ -421,10 +421,10 @@ function modelCapabilitiesFor(
 	};
 }
 
-export function resolveRuntimeTarget(
+export function resolveRuntimeConnection(
 	providers: ProvidersContract,
-	input: ResolveRuntimeTargetInput,
-): RuntimeTargetResolution {
+	input: ResolveRuntimeConnectionInput,
+): RuntimeConnectionResolution {
 	const diagnostics: RuntimeResolutionDiagnostic[] = [];
 	const targetId = input.targetId?.trim();
 	if (!targetId) {
@@ -434,7 +434,7 @@ export function resolveRuntimeTarget(
 		};
 	}
 
-	const target = providers.getTarget(targetId);
+	const target = providers.getConnection(targetId);
 	if (!target) {
 		return {
 			ok: false,
@@ -452,7 +452,7 @@ export function resolveRuntimeTarget(
 		};
 	}
 
-	if (!isTargetEligibleRuntime(runtime)) {
+	if (!isConnectionEligibleRuntime(runtime)) {
 		return {
 			ok: false,
 			diagnostics: [
@@ -541,7 +541,7 @@ export function resolveRuntimeTarget(
 		);
 	}
 
-	const modelRuntime = resolveTargetRuntimeCapabilities(
+	const modelRuntime = resolveConnectionRuntimeCapabilities(
 		target,
 		runtime,
 		wireModelId,
@@ -566,7 +566,7 @@ export function resolveRuntimeTarget(
 
 	if (hasError(diagnostics)) return { ok: false, diagnostics };
 
-	const resolved: ResolvedRuntimeTarget = {
+	const resolved: ResolvedRuntimeConnection = {
 		targetId: target.id,
 		target,
 		runtime,
@@ -606,7 +606,7 @@ const settledModelTiers = new Map<string, ModelTier>();
 function resolvedModelTier(
 	providers: ProvidersContract,
 	resolved: Pick<
-		ResolvedRuntimeTarget,
+		ResolvedRuntimeConnection,
 		"targetId" | "runtimeId" | "wireModelId" | "contextWindowDetails" | "runtimeTier"
 	>,
 ): ModelTier {
@@ -638,7 +638,7 @@ function promptCachingFor(target: ConnectionDescriptor, runtime: RuntimeDescript
 }
 
 /** The live tool-call probe's answer for this exact model, when one ran and was not skipped. */
-function toolsVerificationFor(status: TargetStatus, wireModelId: string): ToolsVerification | null {
+function toolsVerificationFor(status: ConnectionStatus, wireModelId: string): ToolsVerification | null {
 	const probe = status.toolProbe;
 	if (!probe || probe.modelId !== wireModelId || probe.status === "skipped") return null;
 	const out: ToolsVerification = { source: "probe", status: probe.status, checkedAt: probe.checkedAt };
@@ -646,7 +646,7 @@ function toolsVerificationFor(status: TargetStatus, wireModelId: string): ToolsV
 	return out;
 }
 
-function modelHintPatch(target: ResolvedRuntimeTarget, model: unknown): Partial<CapabilityFlags> {
+function modelHintPatch(target: ResolvedRuntimeConnection, model: unknown): Partial<CapabilityFlags> {
 	if (!model || typeof model !== "object") return {};
 	const record = model as Record<string, unknown>;
 	const patch: Partial<CapabilityFlags> = {};
@@ -670,25 +670,25 @@ function withoutStaleRuntimeDiagnostics(
 }
 
 /** The model a runtime builds for this route, and the resolution its hints refine: one synthesis for a live agent and a preview. */
-export function synthesizeTargetModel(
-	target: ResolvedRuntimeTarget,
+export function synthesizeConnectionModel(
+	target: ResolvedRuntimeConnection,
 	knowledgeBase?: KnowledgeBase | null,
 ): {
-	model: ReturnType<ResolvedRuntimeTarget["runtime"]["synthesizeModel"]>;
-	runtimeResolution: ResolvedRuntimeTarget;
+	model: ReturnType<ResolvedRuntimeConnection["runtime"]["synthesizeModel"]>;
+	runtimeResolution: ResolvedRuntimeConnection;
 } {
 	const kbHit = knowledgeBase?.lookup(target.wireModelId, target.runtime.id) ?? null;
 	const model = target.runtime.synthesizeModel(target.target, target.wireModelId, kbHit);
-	const runtimeResolution = refineRuntimeTargetWithModelHints(target, model, knowledgeBase);
+	const runtimeResolution = refineRuntimeConnectionWithModelHints(target, model, knowledgeBase);
 	applyModelCapabilityPatch(model, runtimeResolution.capabilities);
 	return { model, runtimeResolution };
 }
 
-export function refineRuntimeTargetWithModelHints(
-	target: ResolvedRuntimeTarget,
+export function refineRuntimeConnectionWithModelHints(
+	target: ResolvedRuntimeConnection,
 	model: unknown,
 	knowledgeBase?: KnowledgeBase | null,
-): ResolvedRuntimeTarget {
+): ResolvedRuntimeConnection {
 	const patch = modelHintPatch(target, model);
 	const hintRecord = model && typeof model === "object" ? (model as Record<string, unknown>) : undefined;
 	// Pi's cloud catalog is a labeled model maximum. A synthesized local model
@@ -754,8 +754,8 @@ export function refineRuntimeTargetWithModelHints(
 	};
 }
 
-export function runtimeTargetSnapshot(target: ResolvedRuntimeTarget): RuntimeTargetSnapshot {
-	const snapshot: RuntimeTargetSnapshot = {
+export function runtimeConnectionSnapshot(target: ResolvedRuntimeConnection): RuntimeConnectionSnapshot {
+	const snapshot: RuntimeConnectionSnapshot = {
 		targetId: target.targetId,
 		runtimeId: target.runtimeId,
 		runtimeKind: target.runtimeKind,

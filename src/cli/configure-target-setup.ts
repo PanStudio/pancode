@@ -19,7 +19,7 @@ import {
 import { prepareCopilotSdk } from "../domains/providers/copilot-setup.js";
 import {
 	buildProviderSupportEntry,
-	configuredTargetsForRuntime,
+	configuredConnectionsForRuntime,
 	describeRuntimeModels,
 	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
@@ -231,7 +231,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			);
 		}
 	}
-	const authStatus = auth.statusForTarget(
+	const authStatus = auth.statusForConnection(
 		existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime),
 		{ includeFallback: false },
 	);
@@ -393,7 +393,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	printSummary(settings, descriptor, probe);
 	if (
 		runtime.auth === "oauth" &&
-		!auth.statusForTarget(existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime), {
+		!auth.statusForConnection(existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime), {
 			includeFallback: false,
 		}).available
 	) {
@@ -564,7 +564,7 @@ export async function runTargetSetupInteractive(
 	const settings = readSettings();
 	let support = buildProviderSupportEntry(runtime);
 	const initialRuntimeId = runtime.id;
-	const existingForRuntime = configuredTargetsForRuntime(settings, initialRuntimeId);
+	const existingForRuntime = configuredConnectionsForRuntime(settings, initialRuntimeId);
 	const existing = defaults.id
 		? (settings.connections.find((entry) => entry.id === defaults.id && entry.runtime === initialRuntimeId) ?? null)
 		: null;
@@ -642,7 +642,7 @@ export async function runTargetSetupInteractive(
 	let apiKeyRef: string | undefined = existing?.auth?.apiKeyRef;
 	let oauthProfile: string | undefined =
 		runtime.auth === "oauth" ? (existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id) : undefined;
-	const authStatus = auth.statusForTarget(
+	const authStatus = auth.statusForConnection(
 		existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime),
 		{ includeFallback: false },
 	);

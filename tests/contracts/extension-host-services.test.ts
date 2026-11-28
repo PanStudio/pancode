@@ -125,11 +125,11 @@ function fixtureRoutes(compat?: object): { faux: Faux; providers: ProvidersContr
 		list: () => [
 			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getTarget: (id: string) => (id === target.id ? target : undefined),
+		getConnection: (id: string) => (id === target.id ? target : undefined),
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
-			resolveForTarget: async () => ({
+			resolveForConnection: async () => ({
 				providerId: "fixture",
 				available: true,
 				credentialType: "oauth",
@@ -162,7 +162,7 @@ function binding(workspace: string, overrides: Partial<ExtensionServiceBinding> 
 
 /** The assignment the operator made while `target` resolved where it does now. */
 function assignedNow(routes: ReturnType<typeof fixtureRoutes>): NonNullable<ExtensionHostServicesDeps["assignment"]> {
-	const target = routes.providers.getTarget("fixture");
+	const target = routes.providers.getConnection("fixture");
 	ok(target);
 	const endpoint = modelEndpointKey(target, "chat");
 	ok(endpoint);
