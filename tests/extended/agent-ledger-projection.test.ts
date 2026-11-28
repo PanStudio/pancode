@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join as joinPath } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { telemetryRunsDirectory } from "../../src/core/telemetry/paths.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	closeCollective,
 	foldLedger,
+	ledgerDir,
 	openPeerCollective,
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
@@ -16,10 +21,15 @@ import {
 	renderAgentLedgerSection,
 } from "../../src/domains/dispatch/agent-ledger.js";
 import { endAttemptSeat, joinAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
+import { endRecoveredAttempts } from "../../src/domains/dispatch/ledger-recovery.js";
+import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
 import { finishRunResult, settleFinishedRun } from "../../src/domains/dispatch/run-settlement.js";
+import { openRunTelemetry, settleOrphanedRunJournal } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
+import { pruneSessionLedgers } from "../../src/domains/session/ledger-retention.js";
+import { seedForkCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { closeWhenSettled } from "../../src/tools/dispatch-ledger.js";
@@ -376,6 +386,144 @@ test("two collectives on one session ledger render apart, and a backgrounded one
 			undefined,
 		);
 		await closeCollective("session-1", beta.collective);
+	} finally {
+		env.restore();
+	}
+});
+
+test("startup recovery ends a dead host's ledger attempts with their settled runs and closes what nothing still runs", async () => {
+	const env = await isolatePancodeEnv("pancode-ledger-recovery-");
+	try {
+		const registry = openRunRegistry({ maxRuns: 10 });
+		const row = (task: string, sessionId: string | null) =>
+			registry.create({
+				agentId: "scout",
+				executionRole: "explorer",
+				task,
+				targetId: "local",
+				wireModelId: "model",
+				runtimeId: "openai",
+				runtimeKind: "http",
+				sessionId,
+				cwd: env.dir,
+			});
+		const dead = row("dead host", "s-dead");
+		const alive = row("still running", "s-dead");
+		const sessionless = row("no session", null);
+		const join = {
+			agent: "scout",
+			role: "explorer",
+			node: "local",
+			route: { target: "t", model: "m" },
+			capabilities: {
+				hostFacts: false,
+				readBoard: false,
+				propose: false,
+				peerData: false,
+				directive: false,
+				abort: false,
+			},
+		};
+		const seated = async (ledger: string, runId: string | null, tasks = 1) => {
+			const peers = await openPeerCollective({
+				ledger,
+				origin: "crashed",
+				tasks: Array.from({ length: tasks }, (_, at) => ({ title: `t${at}`, brief: "Inspect" })),
+			});
+			const seat = await seatAttempt({ id: ledger, collective: peers.collective, task: peers.tasks[0] ?? "" });
+			assert.ok(seat);
+			if (runId !== null) joinAttemptSeat(seat, { ...join, run: runId });
+			if (tasks > 1) await seatAttempt({ id: ledger, collective: peers.collective, task: peers.tasks[1] ?? "" });
+			if (runId !== null)
+				registry.update(runId, {
+					status: "running",
+					pid: runId === alive.id ? process.pid : 999_999,
+					heartbeatAt: dead.startedAt,
+					ledgerLocator: { ledger, collective: peers.collective, member: seat.member },
+				});
+			return peers.collective;
+		};
+		const crashed = await seated("s-dead", dead.id, 2);
+		const running = await seated("s-dead", alive.id);
+		const orphan = await seated("g-sessionless", sessionless.id);
+		await registry.persist();
+		const directory = joinPath(telemetryRunsDirectory(pancodeStateDir()), dead.id);
+		const journal = await openRunTelemetry(
+			{ sessionId: "s-dead", runId: dead.id, agent: { role: "worker", id: dead.id } },
+			directory,
+		);
+		journal.feed({ kind: "open", runId: dead.id, agentId: "scout" }, 1_000_000);
+		await journal.close();
+
+		const runs = openRunRegistry({ maxRuns: 10 });
+		const recovered = recoverAbandonedRuns(runs);
+		const settlement = recovered.unsettled.find(({ runId }) => runId === dead.id)?.settlement;
+		assert.ok(settlement);
+		await settleOrphanedRunJournal(directory, settlement);
+		await endRecoveredAttempts(runs, [dead.id, alive.id, sessionless.id], pancodeStateDir());
+
+		const collectives = (ledger: string) => foldLedger(readLedgerSource(ledger).entries).collectives;
+		const view = collectives("s-dead").find((collective) => collective.id === crashed);
+		const ended = view?.attempts.find((attempt) => attempt.run === dead.id)?.end;
+		assert.equal(ended?.outcome, "stalled");
+		assert.match(ended?.settlement ?? "", /^[0-9a-f]{64}$/u);
+		assert.equal(view?.attempts.find((attempt) => attempt.run === undefined)?.end?.outcome, "abandoned");
+		assert.ok(view?.close, "the dead host's collective closes");
+		assert.equal(collectives("s-dead").find((collective) => collective.id === running)?.close, undefined);
+		assert.equal(collectives("g-sessionless").find((collective) => collective.id === orphan)?.close, undefined);
+		await closeCollective("s-dead", running);
+		await closeCollective("g-sessionless", orphan);
+	} finally {
+		env.restore();
+	}
+});
+
+test("deleting a session prunes its ledger and each deleted ancestor's no recorded fork still reads, never a sessionless one", async () => {
+	const env = await isolatePancodeEnv("pancode-ledger-retention-");
+	try {
+		const stateDir = pancodeStateDir();
+		const sessionDir = (id: string) => joinPath(stateDir, "sessions", "w", id);
+		const ledgers = ["session-p", "session-f", "session-g", "session-u", "ledger-x"];
+		for (const id of ledgers.slice(0, 4)) mkdirSync(sessionDir(id), { recursive: true });
+		for (const [id, parent] of [
+			["session-f", "session-p"],
+			["session-g", "session-f"],
+		] as const) {
+			seedForkCallJournal(stateDir, id, {
+				parentSessionId: parent,
+				parentCwdHash: "w",
+				parentTurnId: `turn-${parent}`,
+				parentTurnAt: new Date().toISOString(),
+			});
+		}
+		for (const id of ledgers) {
+			const peers = await openPeerCollective({
+				ledger: id,
+				origin: "dispatch",
+				tasks: [{ title: "scout", brief: "Inspect" }],
+			});
+			await closeCollective(id, peers.collective);
+		}
+		const kept = () => ledgers.filter((id) => existsSync(ledgerDir(id)));
+		const remove = async (id: string) => {
+			rmSync(sessionDir(id), { recursive: true });
+			await pruneSessionLedgers(stateDir, id);
+		};
+
+		await remove("session-p");
+		await remove("session-f");
+		assert.deepEqual(kept(), ledgers, "the recorded fork session-g still reads both deleted ancestors");
+
+		const running = await openPeerCollective({
+			ledger: "session-g",
+			origin: "dispatch",
+			tasks: [{ title: "scout", brief: "Inspect" }],
+		});
+		await remove("session-g");
+		assert.deepEqual(kept(), ["session-g", "session-u", "ledger-x"], "a writer with an open collective keeps its files");
+		await closeCollective("session-g", running.collective);
+		await pruneSessionLedgers(stateDir, "session-g");
+		assert.deepEqual(kept(), ["session-u", "ledger-x"]);
 	} finally {
 		env.restore();
 	}

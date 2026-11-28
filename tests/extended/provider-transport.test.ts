@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -27,9 +27,6 @@ import { listProviderSupportEntries } from "../../src/domains/providers/index.js
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
 import { loadPluginRuntimes } from "../../src/domains/providers/plugins.js";
 import { createRuntimeRegistry, getRuntimeRegistry } from "../../src/domains/providers/registry.js";
-import antigravityCodeRuntime, {
-	parseAntigravityModelCatalogDetails,
-} from "../../src/domains/providers/runtimes/antigravity/antigravity-code.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
 import claudeCodeRuntime from "../../src/domains/providers/runtimes/claude/claude-code.js";
 import googleRuntime from "../../src/domains/providers/runtimes/cloud/google.js";
@@ -44,12 +41,6 @@ import {
 } from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/types/capability-flags.js";
 import { extractLocalModelQuirks } from "../../src/domains/providers/types/local-model-quirks.js";
-import {
-	antigravitySubprocessConfig,
-	buildAgyArgs,
-	buildAgyStdinLine,
-	parseAntigravityStreamLine,
-} from "../../src/engine/antigravity/subprocess-runtime.js";
 import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
 import { restoreTruncatedErrorBody } from "../../src/engine/provider-error-body.js";
 import type { OverlayHandle, TUI } from "../../src/engine/tui.js";
@@ -235,88 +226,11 @@ describe("provider transport boundary", () => {
 		strictEqual(claudeCodeRuntime.externalAgentLoop?.network, "externally-governed-unobserved");
 		strictEqual(claudeCodeRuntime.externalAgentLoop?.budget, "external-one-shot");
 		strictEqual(claudeCodeRuntime.externalAgentLoop?.generatingRetry, "allowed");
-		strictEqual(claudeCodeRuntime.externalAgentLoop?.modelCatalog, "static");
 		const registry = createRuntimeRegistry();
 		registerBuiltinRuntimes(registry);
 		const groups = new Map(listProviderSupportEntries(registry.list()).map((entry) => [entry.runtimeId, entry.group]));
 		strictEqual(groups.get("claude-code"), "subscription");
-		strictEqual(groups.get("antigravity-code"), "external-worker");
-	});
-
-	it("keeps Antigravity dispatch-only and consumes its structured CLI contracts", () => {
-		strictEqual(antigravityCodeRuntime.kind, "subprocess");
-		strictEqual(isOrchestratorEligibleRuntime(antigravityCodeRuntime), false);
-		strictEqual(antigravityCodeRuntime.outputParser, "antigravity-stream-json");
-		strictEqual(antigravityCodeRuntime.apiFamily, "external-agent-subprocess");
-		strictEqual(antigravityCodeRuntime.externalAgentLoop?.tools, "externally-governed-unobserved");
-		strictEqual(antigravityCodeRuntime.externalAgentLoop?.budget, "external-one-shot");
-		strictEqual(antigravityCodeRuntime.externalAgentLoop?.generatingRetry, "forbidden");
-		deepStrictEqual(
-			parseAntigravityModelCatalogDetails(
-				JSON.stringify({
-					status: "SUCCESS",
-					command: {
-						name: "models",
-						data: {
-							models: [
-								{ id: "gemini-live-high", label: "Gemini Live (High)" },
-								{ id: "gemini-live-low", label: "Gemini Live (Low)" },
-							],
-						},
-					},
-				}),
-			).models,
-			["gemini-live-high", "gemini-live-low"],
-		);
-		throws(() => parseAntigravityModelCatalogDetails('{"status":"SUCCESS"}'), /unsupported model catalog/);
-		deepStrictEqual(
-			parseAntigravityStreamLine(
-				'{"event":"step_update","step_update":{"conversation_id":"c-1","step_type":"agent_response","text_delta":"hello"}}',
-			),
-			{
-				event: "text",
-				conversationId: "c-1",
-				delta: "hello",
-			},
-		);
-		deepStrictEqual(parseAntigravityStreamLine('{"event":"result","result":{"status":"SUCCESS","response":"hello"}}'), {
-			event: "result",
-			result: { status: "SUCCESS", response: "hello" },
-		});
-	});
-
-	it("launches Antigravity with explicit structured and autonomy controls", () => {
-		const base = {
-			systemPrompt: "Use primary sources.",
-			agentId: "researcher",
-			task: "Compare the two standards.",
-			target: { id: "agy-research", runtime: "antigravity-code" },
-			runtime: antigravityCodeRuntime,
-			wireModelId: "gemini-3.8-flash-high",
-			allowedTools: [],
-			budget: { mode: "advisory" as const, toolCalls: 18, synthesis: true, hardCap: 50 },
-			readOnly: true as const,
-		};
-		const args = buildAgyArgs(base);
-		deepStrictEqual(args.slice(0, 9), [
-			"--mode",
-			"plan",
-			"--sandbox",
-			"--input-format",
-			"stream-json",
-			"--output-format",
-			"stream-json",
-			"--disable-slash-commands",
-			"--model",
-		]);
-		ok(!args.includes("--print"));
-		ok(!args.some((arg) => arg.includes("Compare the two standards.")));
-		deepStrictEqual(JSON.parse(buildAgyStdinLine(base)), {
-			event: "user",
-			message: { content: "Use primary sources.\n\nCompare the two standards." },
-		});
-		strictEqual(antigravitySubprocessConfig(false).externalMode, "accept-edits");
-		strictEqual(antigravitySubprocessConfig(true).externalMode, "plan+sandbox");
+		strictEqual(groups.get("pi-cli"), "external-worker");
 	});
 
 	it("projects only model quirks consumed by the engine", () => {
