@@ -102,9 +102,33 @@ describe("contracts/result-shaping", () => {
 		const tailResult = shapeToolResult(tailSpec, { kind: "ok", output: oversize }, { sessionId: "blocked-session" });
 		strictEqual(tailResult.kind, "ok");
 		match(tailResult.output, /Could not save full output:/);
+		match(tailResult.modelContext ?? "", /Could not save full output:/);
 		const tailSize = (tailResult.details as { resultSize?: { offloadPath?: string; offloadError?: string } })?.resultSize;
 		strictEqual(tailSize?.offloadPath, undefined);
 		strictEqual(typeof tailSize?.offloadError, "string");
 		strictEqual((tailSize?.offloadError?.length ?? 0) > 0, true);
+
+		// When presentation fits but context truncates, the second offload attempt's failure must still reach modelContext and retrieval metadata.
+		const contextOnlySpec: ToolSpec = {
+			...baseSpec,
+			metadata: {
+				objective: "test",
+				uiLabel: "test",
+				resultSizePolicy: { kind: "truncate", maxBytes: 16_384, followUpHint: "Narrow the output." },
+				resultDisposition: {
+					presentation: { ...toolPresentationPolicy("bash", undefined), maxBytes: 16_384, overflow: "tail" },
+					context: { mode: "bounded", maxBytes: 512, excerpt: "tail" },
+				},
+			},
+		};
+		const contextOnlyResult = shapeToolResult(
+			contextOnlySpec,
+			{ kind: "ok", output: oversize },
+			{ sessionId: "blocked-session" },
+		);
+		strictEqual(contextOnlyResult.kind, "ok");
+		match(contextOnlyResult.modelContext ?? "", /Could not save full output:/);
+		const disposition = (contextOnlyResult.details as { resultDisposition?: { retrieval?: string } })?.resultDisposition;
+		match(disposition?.retrieval ?? "", /Could not save full output:/);
 	});
 });
