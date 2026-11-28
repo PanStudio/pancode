@@ -207,7 +207,7 @@ export interface WorkerAttestation {
 	/** Worker-computed digest of the specification document it received. */
 	specDigest: string;
 	runtimeId: string;
-	targetId: string;
+	connectionId: string;
 	/** Hash of the resolved endpoint, so no receipt or log carries a raw URL. */
 	endpointIdentityHash: string;
 	wireModelId: string;
@@ -529,7 +529,7 @@ export function parseWorkerHookResult(value: unknown): WorkerHookResultFrame | n
  * the admitted target, so no credential ever travels on the control lane.
  */
 export interface WorkerModelLoad {
-	targetId: string;
+	connectionId: string;
 	modelId: string;
 	/** Other names the server answered for the same model, such as a `:latest` tag. */
 	aliasIds: ReadonlyArray<string>;
@@ -777,7 +777,7 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 	if (rawPgid !== null && !(typeof rawPgid === "number" && Number.isFinite(rawPgid))) {
 		return { ok: false, reason: "announce processGroupId must be a finite number or null" };
 	}
-	for (const key of ["host", "runtimeId", "targetId", "wireModelId"] as const) {
+	for (const key of ["host", "runtimeId", "connectionId", "wireModelId"] as const) {
 		if (typeof record[key] !== "string" || (record[key] as string).length === 0) {
 			return { ok: false, reason: `announce ${key} must be a non-empty string` };
 		}
@@ -806,7 +806,7 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 			settingsFingerprint: record.settingsFingerprint as string,
 			specDigest: record.specDigest as string,
 			runtimeId: record.runtimeId as string,
-			targetId: record.targetId as string,
+			connectionId: record.connectionId as string,
 			endpointIdentityHash: record.endpointIdentityHash as string,
 			wireModelId: record.wireModelId as string,
 			toolSignature: record.toolSignature as string,
@@ -826,13 +826,14 @@ function parseModelLoad(value: unknown): FrameParseResult<WorkerModelLoad> {
 		return { ok: false, reason: "model_loaded load is not an object" };
 	}
 	const record = value as Record<string, unknown>;
-	if (!isModelLoadId(record.targetId)) return { ok: false, reason: "model_loaded targetId is missing or too long" };
+	if (!isModelLoadId(record.connectionId))
+		return { ok: false, reason: "model_loaded connectionId is missing or too long" };
 	if (!isModelLoadId(record.modelId)) return { ok: false, reason: "model_loaded modelId is missing or too long" };
 	const aliases = record.aliasIds ?? [];
 	if (!Array.isArray(aliases) || aliases.length > WORKER_MODEL_LOAD_ALIAS_MAX || !aliases.every(isModelLoadId)) {
 		return { ok: false, reason: "model_loaded aliasIds must be a short list of model ids" };
 	}
-	return { ok: true, value: { targetId: record.targetId, modelId: record.modelId, aliasIds: [...aliases] } };
+	return { ok: true, value: { connectionId: record.connectionId, modelId: record.modelId, aliasIds: [...aliases] } };
 }
 
 const GRANT_TEXT_MAX_CHARS = 1024;

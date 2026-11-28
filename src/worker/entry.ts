@@ -181,7 +181,7 @@ function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 			settingsFingerprint: spec.settingsFingerprint,
 			specDigest,
 			runtimeId: spec.runtimeId,
-			targetId: spec.target.id,
+			connectionId: spec.target.id,
 			endpointIdentityHash: endpointIdentityHash(spec.target.url),
 			wireModelId: spec.wireModelId,
 			toolSignature: toolSignatureOf(toolNames),
@@ -211,7 +211,7 @@ async function main(): Promise<number> {
 	setModelLoadReportSink((load) => {
 		emitControlFrame({
 			kind: "model_loaded",
-			load: { targetId: load.targetId, modelId: load.modelId, aliasIds: load.aliasIds },
+			load: { connectionId: load.targetId, modelId: load.modelId, aliasIds: load.aliasIds },
 		});
 	});
 	const demux = createWorkerStdinDemux();

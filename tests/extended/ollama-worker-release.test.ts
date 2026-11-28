@@ -129,7 +129,7 @@ it("releases at orchestrator exit a model a dispatched worker reported loading (
 	const fixture = await ollamaFixture();
 	fixture.resident.add(MODEL);
 	fixture.resident.add("operator:latest");
-	await dispatchReportingWorker(fixture.url, { targetId: "ollama-t", modelId: MODEL, aliasIds: [] });
+	await dispatchReportingWorker(fixture.url, { connectionId: "ollama-t", modelId: MODEL, aliasIds: [] });
 	deepStrictEqual(fixture.releases, [], "a worker exit releases nothing by itself");
 	await releasePancodeLoadedModelsOnExit();
 	deepStrictEqual(fixture.releases, [{ model: MODEL, keep_alive: 0 }]);
@@ -139,7 +139,7 @@ it("releases at orchestrator exit a model a dispatched worker reported loading (
 it("ignores a worker report naming a target the dispatch did not admit (#379)", { timeout: 30_000 }, async () => {
 	const fixture = await ollamaFixture();
 	fixture.resident.add(MODEL);
-	await dispatchReportingWorker(fixture.url, { targetId: "elsewhere", modelId: MODEL, aliasIds: [] });
+	await dispatchReportingWorker(fixture.url, { connectionId: "elsewhere", modelId: MODEL, aliasIds: [] });
 	await releasePancodeLoadedModelsOnExit();
 	deepStrictEqual(fixture.releases, []);
 });
@@ -147,15 +147,16 @@ it("ignores a worker report naming a target the dispatch did not admit (#379)", 
 it("parses a model load report as ids only and refuses an unbounded one (#379)", () => {
 	const line = (load: unknown) => `${CONTROL_FRAME_PREFIX}${JSON.stringify({ kind: "model_loaded", load })}`;
 	const parsed = parseControlFrame(
-		line({ targetId: "ollama-t", modelId: MODEL, aliasIds: [], headers: { authorization: "Bearer secret" } }),
+		line({ connectionId: "ollama-t", modelId: MODEL, aliasIds: [], headers: { authorization: "Bearer secret" } }),
 	);
 	deepStrictEqual(parsed, {
 		ok: true,
-		value: { kind: "model_loaded", load: { targetId: "ollama-t", modelId: MODEL, aliasIds: [] } },
+		value: { kind: "model_loaded", load: { connectionId: "ollama-t", modelId: MODEL, aliasIds: [] } },
 	});
 	strictEqual(
-		parseControlFrame(line({ targetId: "ollama-t", modelId: MODEL, aliasIds: Array(9).fill(MODEL) })).ok,
+		parseControlFrame(line({ connectionId: "ollama-t", modelId: MODEL, aliasIds: Array(9).fill(MODEL) })).ok,
 		false,
 	);
-	strictEqual(parseControlFrame(line({ targetId: "ollama-t", modelId: "m".repeat(257), aliasIds: [] })).ok, false);
+	strictEqual(parseControlFrame(line({ connectionId: "ollama-t", modelId: "m".repeat(257), aliasIds: [] })).ok, false);
+	strictEqual(parseControlFrame(line({ targetId: "ollama-t", modelId: MODEL, aliasIds: [] })).ok, false);
 });
