@@ -278,6 +278,23 @@ describe("The hub lifecycle plans", () => {
 		);
 	});
 
+	it("returns the pack changelog newer than the replaced version, up to the one written, from hub update", () => {
+		const release = (version: string) => {
+			const location = source({ name: "noted", version });
+			writeFileSync(
+				path.join(location, "CHANGELOG.md"),
+				"# Changelog\n\n## [Unreleased]\n- next\n\n## [3.0.0] - 2026-03-01\n- three\n\n## [2.0.0] - 2026-02-01\n- two\n\n## 1.1.0\n- one-one\n\n## [1.0.0] - 2026-01-01\n- first\n",
+			);
+			return location;
+		};
+		catalog([release("1.0.0")]);
+		install("plugin:noted");
+		catalog([release("2.0.0")]);
+		const result = cli(["update", "plugin:noted", "--user"]);
+		equal(result.code, 0, JSON.stringify(result.json));
+		equal(result.json.changelog, "## [2.0.0] - 2026-02-01\n- two\n\n## 1.1.0\n- one-one");
+	});
+
 	it("retains only the three newest edited recovery copies", () => {
 		const location = source({ name: "recover" });
 		catalog([location]);
