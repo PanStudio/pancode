@@ -9,6 +9,7 @@ import { PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../src/core/pancode-repo.js"
 import { agentSkillToolPolicy, withModelSkillActivation } from "../../src/core/skill-activation.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { loadRecipesFromDir } from "../../src/domains/agents/registry.js";
+import { loadSkills, modelVisibleSkills } from "../../src/domains/hub/skills/loader.js";
 import { createSkillsReminderRegistration } from "../../src/domains/middleware/skills-reminder.js";
 import {
 	clearPluginSnapshots,
@@ -19,7 +20,6 @@ import {
 } from "../../src/domains/plugins/index.js";
 import type { SessionPromptInputs } from "../../src/domains/prompts/compiler.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
-import { loadSkills, modelVisibleSkills } from "../../src/domains/resources/skills/loader.js";
 import { AUTONOMY_LEVELS, modelMayActivateSkills } from "../../src/lib/autonomy/autonomy.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { trustProjectPackages } from "../harness/project-trust.js";

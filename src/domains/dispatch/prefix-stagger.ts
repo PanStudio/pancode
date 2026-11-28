@@ -174,5 +174,6 @@ export function startAfterPrefixHold(
 		send: (value) => real?.send?.(value) ?? false,
 		lastChannelFailure: () => real?.lastChannelFailure?.() ?? null,
 		attestation: () => real?.attestation?.() ?? null,
+		ledger: () => real?.ledger?.() ?? null,
 	};
 }

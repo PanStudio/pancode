@@ -75,6 +75,16 @@ export function renderFleetCheckTask(input: {
 }
 
 /**
+ * What a test-first (`expect: red`) step is told: its test is meant to fail, and the host holds it to that. Its
+ * grade passes only a failure the host observed, so the test must run through the host's validation.
+ */
+export const FLEET_EXPECT_RED_DIRECTIVE = [
+	"This step is test-first. Write the test the request calls for and stop before any change that makes it pass; a later step of this chain makes it pass.",
+	"Run the new test with the verify tool or the repo's test command, as your last check, and see it fail for the reason the request gives, not for a typo or a missing import. Report that run as a validation that did not pass.",
+	"The host must observe a check fail on your final tree. A test that already passes states nothing, and this step then fails.",
+].join(" ");
+
+/**
  * The task body, the node's own step and its answer directive. The body tells every node to do only its own
  * step, so the step must be named: unnamed, a documenter treated documentation as another node's job.
  */

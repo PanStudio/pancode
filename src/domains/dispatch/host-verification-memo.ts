@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { PLAYBOOK_COMMAND_BASE_ENV, type PlaybookCommand } from "../agents/playbook-commands.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
@@ -91,7 +92,7 @@ export function readMemo(stateDir: string): MemoFile {
 
 function writeMemo(stateDir: string, memo: MemoFile): void {
 	const target = memoPath(stateDir);
-	mkdirSync(dirname(target), { recursive: true });
+	makeDirectorySync(dirname(target));
 	const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
 	writeFileSync(temporary, JSON.stringify(memo, null, 2), "utf8");
 	renameSync(temporary, target);

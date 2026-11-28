@@ -14,6 +14,8 @@ import { createContextDomainModule } from "../../domains/context/module.js";
 import type { WorktreeBootRecovery } from "../../domains/dispatch/boot-recovery.js";
 import { createDispatchDomainModule } from "../../domains/dispatch/module.js";
 import { ExtensionsDomainModule } from "../../domains/extensions/module.js";
+import { createHubDomainModule } from "../../domains/hub/module.js";
+import { loadSkills } from "../../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
 import { MemoryRuntime } from "../../domains/memory/index.js";
@@ -22,8 +24,6 @@ import { createMiddlewareDomain } from "../../domains/middleware/module.js";
 import { PluginsDomainModule } from "../../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../../domains/prompts/module.js";
 import { createProvidersDomainModule } from "../../domains/providers/module.js";
-import { createResourcesDomainModule } from "../../domains/resources/module.js";
-import { loadSkills } from "../../domains/resources/skills/loader.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";
 import type { GitHookDriftGuard } from "../../domains/safety/hook-drift.js";
 import { EMPTY_INFORMATION_FLOW_POLICY, type FlowRestrictionSet } from "../../domains/safety/index.js";
@@ -146,7 +146,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			ExtensionsDomainModule,
 			PluginsDomainModule,
 			InteropDomainModule,
-			createResourcesDomainModule({
+			createHubDomainModule({
 				reservedPromptNames: new Set(BUILTIN_SLASH_COMMANDS.map((entry) => entry.name)),
 				skills: () => ({
 					disableDiscovery: options.noSkills === true || options.headless?.noSkills === true,

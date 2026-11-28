@@ -513,13 +513,13 @@ const DEFAULT_DEPENDENCIES: UpgradeDependencies = {
 // The first-party packs that ship with PanCode load lazily: only a post-install
 // reaches them, and the hub modules are heavy for every other upgrade path.
 async function previewDefaultPacks(presenter: InstallPresenter): Promise<void> {
-	const { pendingDefaultPacks } = await import("../domains/resources/hub-defaults.js");
+	const { pendingDefaultPacks } = await import("../domains/hub/hub-defaults.js");
 	const pending = pendingDefaultPacks();
 	if (pending.length > 0) presenter.note(`Would install the default packs ${pending.join(", ")}.`);
 }
 
 async function giveDefaultPacks(presenter: InstallPresenter): Promise<void> {
-	const { applyDefaultPacks } = await import("../domains/resources/hub-defaults.js");
+	const { applyDefaultPacks } = await import("../domains/hub/hub-defaults.js");
 	await applyDefaultPacks(presenter);
 }
 

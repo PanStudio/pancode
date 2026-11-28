@@ -38,9 +38,9 @@ export interface ResourceLoaderOptions {
 
 export interface ResourcesLoader {
 	skills(cwd?: string): ResourceList<Skill>;
-	/** Skills for naming only; see {@link ResourcesContract.skillsForDisplay}. */
+	/** Skills for naming only; see {@link HubContract.skillsForDisplay}. */
 	skillsForDisplay(cwd?: string): ResourceList<Skill>;
-	/** See {@link ResourcesContract.skillsStillVerified}. */
+	/** See {@link HubContract.skillsStillVerified}. */
 	skillsStillVerified(skills: ReadonlyArray<Skill>, cwd?: string): Skill[];
 	parsePendingSkillRequests(
 		text: string,
@@ -48,7 +48,7 @@ export interface ResourcesLoader {
 		options?: SkillExpansionOptions,
 	): { text: string; pendingSkillRequests: PendingSkillRequest[] };
 	prompts(cwd?: string): ResourceList<PromptTemplate>;
-	/** Prompt templates for display only; see {@link ResourcesContract.promptsForDisplay}. */
+	/** Prompt templates for display only; see {@link HubContract.promptsForDisplay}. */
 	promptsForDisplay(cwd?: string): ResourceList<PromptTemplate>;
 	expandPromptTemplate(text: string, cwd?: string, options?: PromptTemplateExpansionOptions): PromptTemplateExpansion;
 	reload(): Promise<void>;

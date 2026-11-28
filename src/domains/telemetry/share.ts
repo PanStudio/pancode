@@ -11,6 +11,7 @@ import { Value } from "typebox/value";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { cwdHash } from "../../core/cwd-hash.js";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectory } from "../../core/make-directory.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import type { ContentClass, Tier } from "../../core/telemetry/enums.js";
 import type { SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
@@ -1101,7 +1102,7 @@ export interface ShareImport {
  */
 async function containedDirectory(root: string, segments: ReadonlyArray<string>): Promise<string> {
 	// The state directory itself is the operator's own; only what lies below it comes from the walk.
-	await mkdir(root, { recursive: true, mode: 0o700 });
+	await makeDirectory(root, 0o700);
 	let directory = root;
 	for (const segment of segments) {
 		directory = join(directory, segment);
@@ -1164,7 +1165,7 @@ export async function importShareArchive(stateDir: string, archive: Buffer): Pro
 		}
 		const staging = join(parent, `${scope.id}.partial-${randomBytes(6).toString("hex")}`);
 		try {
-			await mkdir(join(staging, "objects"), { recursive: true, mode: 0o700 });
+			await makeDirectory(join(staging, "objects"), 0o700);
 			for (const segment of scope.files.segments)
 				await writeFile(join(staging, segment.name), segment.bytes, { mode: 0o600, flag: "wx" });
 			for (const object of scope.files.objects)

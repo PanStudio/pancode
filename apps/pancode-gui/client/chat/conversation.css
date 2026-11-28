@@ -5,7 +5,7 @@
    comfortable measure, it overlays instead. */
 
 .conversation {
-	--chat-gutter: var(--space-8);
+	--chat-gutter: var(--space-6);
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -51,7 +51,7 @@
 
 @media (max-width: 1050px) {
 	.conversation {
-		--chat-gutter: var(--space-6);
+		--chat-gutter: var(--space-5);
 	}
 }
 @media (max-width: 650px) {
@@ -71,8 +71,8 @@
 	top: 0;
 	z-index: var(--layer-sticky);
 	display: block;
-	height: 18px;
-	margin-bottom: -18px;
+	height: var(--space-4);
+	margin-bottom: calc(var(--space-4) * -1);
 	background: linear-gradient(to bottom, var(--paper), transparent);
 	pointer-events: none;
 }
@@ -95,7 +95,7 @@
 	margin: 0;
 	min-width: 18rem;
 	padding: var(--space-2);
-	gap: 2px;
+	gap: var(--space-1);
 }
 .output-detail__legend {
 	float: left;
@@ -130,7 +130,7 @@
 	flex: 1;
 	min-width: 0;
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 }
 .output-detail__option small {
 	color: var(--ink-muted);

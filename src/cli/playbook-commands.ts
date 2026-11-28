@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { discoverDeclaredProjectCommands } from "./verifier-authoring.js";
@@ -53,7 +54,7 @@ export function runPlaybookCommands(argv: ReadonlyArray<string>): number {
 			`#     description: ${quoted(`Discovered from ${entry.provenance.path}: ${entry.provenance.detail}`)}`,
 		);
 	}
-	mkdirSync(dirname(destination), { recursive: true });
+	makeDirectorySync(dirname(destination));
 	writeFileSync(destination, `${lines.join("\n")}\n`, { flag: "wx" });
 	process.stdout.write(json ? `${JSON.stringify(jsonDocument({ path: destination }))}\n` : `${destination}\n`);
 	return 0;

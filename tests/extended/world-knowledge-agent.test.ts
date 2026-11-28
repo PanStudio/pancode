@@ -13,7 +13,7 @@ import { nodeResultContractFilesystem } from "../../src/domains/agents/result-co
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { classifyAgentTask } from "../../src/domains/dispatch/agent-candidates.js";
 import { budgetEnforcementForRuntime } from "../../src/domains/dispatch/worker-spec.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 
 function worldResult(discovery: "performed" | "caller-supplied-only" | "unavailable") {
 	return JSON.stringify({

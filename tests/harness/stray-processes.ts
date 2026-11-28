@@ -140,7 +140,7 @@ export async function stopProcessesCarrying(
 	if (strays.length === 0) return strays;
 	const hosts = strays.filter((stray) => stray.herdrHost && stray.socketPath);
 	if (hosts.length > 0) {
-		const { createMuxClient } = await import("../../src/domains/mux/index.js");
+		const { createMuxClient } = await import("../../src/domains/panes/index.js");
 		await Promise.all(
 			hosts.map(async (host) => {
 				const client = createMuxClient({

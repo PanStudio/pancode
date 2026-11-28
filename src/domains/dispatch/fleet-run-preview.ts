@@ -251,7 +251,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 		diagnostics.push(describeError(error));
 		return fail();
 	}
-	const ledger = hasConcurrentAgentSteps(plan) ? { id: "fleet-preview", sequence: 0 } : undefined;
+	const ledger = hasConcurrentAgentSteps(plan) ? { id: "fleet-preview" } : undefined;
 	const routes = new Map<string, FleetRunPreviewRoute>();
 	if (input.resolveRoute !== undefined) {
 		for (const step of plan.steps) {

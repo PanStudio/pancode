@@ -3,7 +3,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
-import type { ResourcesContract } from "../../src/domains/resources/contract.js";
+import type { HubContract } from "../../src/domains/hub/contract.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { appendOperatorAside, type CommandOutputSink } from "../../src/interactive/command-output.js";
 import { expandInteractiveSubmitAsync } from "../../src/interactive/interactive-deps.js";
@@ -28,7 +28,7 @@ function sink(): { sink: CommandOutputSink; blocks: Array<(width: number) => str
 
 const TEMPLATE_BODY = Array.from({ length: 32 }, (_, index) => `line ${index + 1} of the template body`).join("\n");
 
-function fakeResources(): ResourcesContract {
+function fakeResources(): HubContract {
 	return {
 		parsePendingSkillRequests: (text: string) => ({ text, pendingSkillRequests: [] }),
 		expandPromptTemplate: (text: string) =>
@@ -41,7 +41,7 @@ function fakeResources(): ResourcesContract {
 						template: { name: "interview:daisy" },
 					}
 				: { expanded: false, text, args: [], diagnostics: [] },
-	} as unknown as ResourcesContract;
+	} as unknown as HubContract;
 }
 
 test("a prompt template turn paints the typed line and a note, and sends the body", async () => {

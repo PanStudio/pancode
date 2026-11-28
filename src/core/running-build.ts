@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { runningBuildId } from "./build-info.js";
+import { makeDirectorySync } from "./make-directory.js";
 import { PACKAGE_NAME, resolvePackageRoot } from "./package-root.js";
 import { processAlive, processBirthToken, processStartedAtMs } from "./process-identity.js";
 import { safeResourceWriteAsync } from "./safe-resource-write.js";
@@ -101,7 +102,7 @@ function holdBuildFiles(record: RunningBuild): string | null {
 	if (!existsSync(join(record.root, ".git"))) return null;
 	try {
 		const directory = join(record.root, "dist", "builds", "holds");
-		mkdirSync(directory, { recursive: true });
+		makeDirectorySync(directory);
 		const hold = join(directory, `${record.pid}.json`);
 		settleQuietly(safeResourceWriteAsync(hold, `${JSON.stringify({ pid: record.pid, build: record.build })}\n`));
 		return hold;
@@ -125,7 +126,7 @@ export function registerRunningBuild(surface: "gui" | "tui" | "acp" | "run"): vo
 	const directory = join(resolvePancodeDirs().state, "running-builds");
 	const file = join(directory, `${process.pid}.json`);
 	try {
-		mkdirSync(directory, { recursive: true, mode: 0o700 });
+		makeDirectorySync(directory, 0o700);
 		const record: RunningBuild = {
 			pid: process.pid,
 			birth: processBirthToken(),

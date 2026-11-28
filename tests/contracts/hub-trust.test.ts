@@ -28,17 +28,6 @@ import { validateExtensionPackage } from "../../src/domains/extensions/authoring
 import { parseExtensionManifest } from "../../src/domains/extensions/discovery.js";
 import { OperatorExtensions } from "../../src/domains/extensions/operator-extensions.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
-import { loadMcpServerConfig } from "../../src/domains/mcp/index.js";
-import { bundledHubIndexPath, fetchPluginCommit, parseHubIndexRows } from "../../src/domains/plugins/catalog.js";
-import type { HubTier } from "../../src/domains/plugins/hub-types.js";
-import {
-	clearPluginSnapshots,
-	installPlugin,
-	listInstalledPlugins,
-	PLUGIN_SCHEMA,
-	pluginContentDigest,
-	readPluginInstallRecord,
-} from "../../src/domains/plugins/index.js";
 import {
 	commitHubInstallPlan,
 	confirmHubRemote,
@@ -46,14 +35,14 @@ import {
 	hubInstallPath,
 	planHubInstall,
 	syncHub,
-} from "../../src/domains/resources/hub.js";
+} from "../../src/domains/hub/hub.js";
 import {
 	HUB_INDEX_PAYLOAD_TYPE,
 	HUB_KEYS_PAYLOAD_TYPE,
 	hubKeyId,
 	hubPublicKeyBase64,
 	signHubEnvelope,
-} from "../../src/domains/resources/hub-signature.js";
+} from "../../src/domains/hub/hub-signature.js";
 import {
 	autoRefreshRemoteIndex,
 	HUB_CERTIFICATE_ASSET,
@@ -65,7 +54,18 @@ import {
 	readHubTrustState,
 	refreshRemoteIndex,
 	remoteIndexRows,
-} from "../../src/domains/resources/hub-trust.js";
+} from "../../src/domains/hub/hub-trust.js";
+import { loadMcpServerConfig } from "../../src/domains/mcp/index.js";
+import { bundledHubIndexPath, fetchPluginCommit, parseHubIndexRows } from "../../src/domains/plugins/catalog.js";
+import type { HubTier } from "../../src/domains/plugins/hub-types.js";
+import {
+	clearPluginSnapshots,
+	installPlugin,
+	listInstalledPlugins,
+	PLUGIN_SCHEMA,
+	pluginContentDigest,
+	readPluginInstallRecord,
+} from "../../src/domains/plugins/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const SAMPLE_KIT = path.resolve(import.meta.dirname, "../fixtures/plugins/sample-kit");

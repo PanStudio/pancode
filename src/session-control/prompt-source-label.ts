@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { ResourceSourceInfo } from "../domains/resources/collision.js";
+import type { ResourceSourceInfo } from "../domains/hub/collision.js";
 
 /**
  * The package a prompt came from, in the words the operator installed it by.

@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { stringify } from "yaml";
 import { type ChangedFile, type HubReviewDeps, reviewHubChanges } from "../../scripts/hub-review.js";
 import type { RegistryRow } from "../../scripts/pin-hub-remote.js";
-import { validateHubPack } from "../../src/domains/resources/hub-validation.js";
+import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
 
 let root: string;
 

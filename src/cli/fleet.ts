@@ -20,12 +20,13 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type PancodeSettings, readSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
 import { sha256Hex } from "../core/hash.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
@@ -87,14 +88,14 @@ import { configureRunEventJournal } from "../domains/dispatch/run-event-journal.
 import { WRITE_BOUNDARY_VIOLATION_REASON } from "../domains/dispatch/write-boundary.js";
 import { preflightWriteBoundaries } from "../domains/dispatch/write-boundary-enforcer.js";
 import { ExtensionsDomainModule } from "../domains/extensions/module.js";
+import { HubDomainModule } from "../domains/hub/module.js";
+import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { foregroundStreamUsage } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
-import { ResourcesDomainModule } from "../domains/resources/module.js";
-import { loadSkills } from "../domains/resources/skills/loader.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
@@ -435,7 +436,7 @@ async function runFleetTracked(
 		ExtensionsDomainModule,
 		PluginsDomainModule,
 		InteropDomainModule,
-		ResourcesDomainModule,
+		HubDomainModule,
 		ContextDomainModule,
 		ProvidersDomainModule,
 		SafetyDomainModule,
@@ -998,7 +999,7 @@ async function runFleetDetached(args: ReadonlyArray<string>, options: FleetRunOp
 	// A detached root always resolves its exit by 6.5, so `fleet wait` returns the code a structured run would.
 	if (!options.formatGiven) childArgs.push("--output-format", "json");
 	const logPath = fleetRootLogPath(rootId);
-	mkdirSync(dirname(logPath), { recursive: true });
+	makeDirectorySync(dirname(logPath));
 	const log = openSync(logPath, "a", 0o600);
 	const ended: { code: number | null | undefined; error: Error | null } = { code: undefined, error: null };
 	let child: ReturnType<typeof spawn>;

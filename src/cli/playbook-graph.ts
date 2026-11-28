@@ -75,6 +75,7 @@ function projectedStep(
 			: {}),
 		...(step.kind === "agent" && step.connection !== undefined ? { connection: step.connection } : {}),
 		...(step.kind === "agent" && step.profile !== undefined ? { profile: step.profile } : {}),
+		...(step.kind === "agent" && step.expect === "red" ? { expect: "red" } : {}),
 		...(route !== null ? { route } : {}),
 		scope: executionPlanStepScope(plan, step.scope),
 		writes: [...(step.writes ?? [])],
@@ -94,7 +95,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		{ ExtensionsDomainModule },
 		{ PluginsDomainModule },
 		{ InteropDomainModule },
-		{ ResourcesDomainModule },
+		{ HubDomainModule },
 		{ ContextDomainModule },
 		{ ProvidersDomainModule },
 		{ SafetyDomainModule },
@@ -115,13 +116,13 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		import("../domains/extensions/module.js"),
 		import("../domains/plugins/module.js"),
 		import("../domains/interop/module.js"),
-		import("../domains/resources/module.js"),
+		import("../domains/hub/module.js"),
 		import("../domains/context/module.js"),
 		import("../domains/providers/module.js"),
 		import("../domains/safety/module.js"),
 		import("../domains/prompts/module.js"),
 		import("../domains/agents/module.js"),
-		import("../domains/resources/skills/loader.js"),
+		import("../domains/hub/skills/loader.js"),
 		import("./worker-extension-hooks.js"),
 		import("../domains/telemetry/module.js"),
 		import("../domains/scheduling/module.js"),
@@ -138,7 +139,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		ExtensionsDomainModule,
 		PluginsDomainModule,
 		InteropDomainModule,
-		ResourcesDomainModule,
+		HubDomainModule,
 		ContextDomainModule,
 		ProvidersDomainModule,
 		SafetyDomainModule,
@@ -237,7 +238,7 @@ export function runPlaybookGraph(args: ReadonlyArray<string>, resolveRoute?: Pla
 							? ` profile=${step.profile}`
 							: "";
 				process.stdout.write(
-					`  ${step.id} kind=${step.kind} ${subject}${route}${routeText(step.route)} scope=${step.scope} writes=${JSON.stringify(step.writes)}${detail}\n`,
+					`  ${step.id} kind=${step.kind} ${subject}${route}${routeText(step.route)} scope=${step.scope} writes=${JSON.stringify(step.writes)}${detail}${step.expect === "red" ? " expect=red" : ""}\n`,
 				);
 			}
 		}

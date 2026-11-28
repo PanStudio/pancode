@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { dirname } from "node:path";
-import { renderHerdrThemeBlock } from "../domains/mux/yazi/theme.js";
+import { renderHerdrThemeBlock } from "../domains/panes/yazi/theme.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { runProgramsCommand } from "./programs.js";

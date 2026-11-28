@@ -4,7 +4,6 @@ import {
 	closeSync,
 	copyFileSync,
 	existsSync,
-	mkdirSync,
 	mkdtempSync,
 	openSync,
 	readdirSync,
@@ -16,6 +15,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
 import { ensureProjectIgnore } from "../../../core/project-root.js";
 import type { ContextActivityPayload } from "../../../core/telemetry/live-events.js";
@@ -230,7 +230,7 @@ type WikiLock = { ok: true; release: () => void } | { ok: false; problem: string
 function acquireWikiLock(cwd: string): WikiLock {
 	const dir = pancodeDir(cwd);
 	ensureProjectIgnore(cwd);
-	mkdirSync(dir, { recursive: true });
+	makeDirectorySync(dir);
 	const lockPath = join(dir, WIKI_LOCK_FILE);
 	const release = (): void => {
 		try {
@@ -292,7 +292,7 @@ function seedStaging(cwd: string, stagingDir: string): void {
 	const source = wikiDir(cwd);
 	for (const relPath of wikiMarkdownFilesInDir(source)) {
 		const target = join(stagingDir, relPath);
-		mkdirSync(dirname(target), { recursive: true });
+		makeDirectorySync(dirname(target));
 		try {
 			copyFileSync(join(source, relPath), target);
 		} catch {
@@ -311,7 +311,7 @@ function seedStaging(cwd: string, stagingDir: string): void {
  */
 function adoptOrCreateStaging(cwd: string): { dir: string; adopted: boolean } {
 	const dir = pancodeDir(cwd);
-	mkdirSync(dir, { recursive: true });
+	makeDirectorySync(dir);
 	let entries: import("node:fs").Dirent[];
 	try {
 		entries = readdirSync(dir, { withFileTypes: true });

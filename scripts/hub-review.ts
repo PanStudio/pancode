@@ -20,9 +20,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { reviewExtensionEnvelope } from "../src/domains/extensions/envelope-review.js";
+import { type HubPackValidationResult, validateHubPack } from "../src/domains/hub/hub-validation.js";
 import { fetchPluginCommit, type PluginSource } from "../src/domains/plugins/catalog.js";
 import type { HubRowSource, HubTier } from "../src/domains/plugins/hub-types.js";
-import { type HubPackValidationResult, validateHubPack } from "../src/domains/resources/hub-validation.js";
 import { buildRegistryRow, packLicense, type RegistryRow, rowFileProblems } from "./pin-hub-remote.js";
 
 const ROW_FILE = /^hub\/community\/([^/]+)\/([^/]+)\.yaml$/;

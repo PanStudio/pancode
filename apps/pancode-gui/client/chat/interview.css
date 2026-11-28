@@ -86,9 +86,9 @@
 .interview-dialog__steps li > button {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	width: 100%;
-	padding: 10px;
+	padding: var(--space-3);
 	border: 1px solid transparent;
 	background: transparent;
 	text-align: left;
@@ -125,7 +125,7 @@
 	align-items: center;
 	justify-content: center;
 	gap: var(--space-2);
-	margin: var(--space-6) 0 0;
+	margin: var(--space-5) 0 0;
 	width: 100%;
 	font-size: var(--text-exact);
 	min-height: 44px;
@@ -157,10 +157,10 @@
 }
 .interview-dialog__choices {
 	padding: 0;
-	margin: var(--space-6) 0 var(--space-5);
+	margin: var(--space-5) 0 var(--space-5);
 	border: 0;
 	display: grid;
-	gap: 10px;
+	gap: var(--space-3);
 }
 .interview-dialog__choices legend {
 	margin-bottom: var(--space-3);
@@ -169,9 +169,9 @@
 }
 .interview-dialog__choices label {
 	display: flex;
-	gap: 14px;
+	gap: var(--space-4);
 	align-items: flex-start;
-	padding: 14px 16px;
+	padding: var(--space-4) var(--space-4);
 	border: 1px solid var(--line);
 	border-radius: var(--radius-md);
 	background: transparent;
@@ -200,7 +200,7 @@
 }
 .interview-dialog__choices label > span {
 	display: grid;
-	gap: 6px;
+	gap: var(--space-2);
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
@@ -216,7 +216,7 @@
 }
 .interview-dialog__text {
 	display: grid;
-	gap: 10px;
+	gap: var(--space-3);
 	font-size: var(--text-meta);
 	color: var(--ink-muted);
 }
@@ -225,7 +225,7 @@
 	resize: vertical;
 	min-height: 104px;
 	max-height: 240px;
-	padding: 14px;
+	padding: var(--space-4);
 	box-sizing: border-box;
 	font: inherit;
 	line-height: var(--leading-body);
@@ -233,7 +233,7 @@
 .interview-dialog__clear {
 	margin-top: var(--space-3);
 	background: transparent;
-	padding: 6px 0;
+	padding: var(--space-2) 0;
 	border: 0;
 	text-decoration: underline;
 	color: var(--ink-muted);
@@ -259,13 +259,13 @@
 	font-size: var(--text-meta);
 }
 .interview-dialog__review article button {
-	padding: 6px 10px;
+	padding: var(--space-2) var(--space-3);
 	font-size: var(--text-exact);
 }
 .interview-dialog__chosen {
 	display: inline-block;
 	margin: 0 var(--space-2) var(--space-2) 0;
-	padding: 6px 10px;
+	padding: var(--space-2) var(--space-3);
 	border: 1px solid var(--accent);
 	border-radius: var(--radius-sm);
 	color: var(--accent);
@@ -294,7 +294,7 @@
 	display: flex;
 	gap: var(--space-3);
 	flex-wrap: wrap;
-	margin-top: var(--space-6);
+	margin-top: var(--space-5);
 }
 .interview-dialog__footer {
 	display: flex;
@@ -316,13 +316,13 @@
 }
 .interview-dialog__footer > div {
 	display: flex;
-	gap: 10px;
+	gap: var(--space-3);
 }
 .interview-dialog__footer button {
 	min-height: 36px;
 	display: inline-flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 }
 .interview-dialog__footer .icon {
 	width: 16px;
@@ -362,7 +362,7 @@
 		flex: none;
 	}
 	.interview-dialog__steps li > button {
-		padding: 6px;
+		padding: var(--space-2);
 		font-size: var(--text-exact);
 	}
 	.interview-dialog__review-link {

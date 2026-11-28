@@ -6,10 +6,10 @@ import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import type { HubContract } from "../domains/hub/index.js";
+import type { McpSubmitReader } from "../domains/hub/submit-expansion.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
-import type { ResourcesContract } from "../domains/resources/index.js";
-import type { McpSubmitReader } from "../domains/resources/submit-expansion.js";
 import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { SessionContract, TaskBoardSnapshot } from "../domains/session/index.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
@@ -123,7 +123,7 @@ export interface InteractivePresentationDeps {
 	/** Pending boot submissions remain visible until serial admission removes them. */
 	bootPending?: Component;
 	getSettings?: () => Readonly<PancodeSettings>;
-	resources?: Pick<ResourcesContract, "skillsForDisplay" | "promptsForDisplay">;
+	resources?: Pick<HubContract, "skillsForDisplay" | "promptsForDisplay">;
 	/** MCP prompts as slash rows, `@<id>:` resource completion and prompt argument values. */
 	mcpSubmit?: McpSubmitReader;
 	agents?: Pick<AgentsContract, "listSpecs">;

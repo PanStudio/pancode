@@ -14,14 +14,7 @@ import {
 	skillInstallOfferTag,
 } from "../../src/core/skill-activation.js";
 import { SkillOfferSchema } from "../../src/core/telemetry/host-schemas.js";
-import {
-	createMarketplaceOfferRegistration,
-	MARKETPLACE_OFFER_REGISTRATION_ID,
-	type MarketplaceOfferDeps,
-	type SkillOfferRecord,
-} from "../../src/domains/middleware/marketplace-offer.js";
-import type { MiddlewareEffect, MiddlewareHookInput } from "../../src/domains/middleware/types.js";
-import { discoverMarketplaceSkills, type MarketplaceSkill } from "../../src/domains/resources/skills/marketplace.js";
+import { discoverMarketplaceSkills, type MarketplaceSkill } from "../../src/domains/hub/skills/marketplace.js";
 import {
 	assertPromotionInstallSource,
 	declineKey,
@@ -30,7 +23,14 @@ import {
 	readPromotionDeclines,
 	recordPromotionNeverDecline,
 	scorePromotionEntry,
-} from "../../src/domains/resources/skills/promotion.js";
+} from "../../src/domains/hub/skills/promotion.js";
+import {
+	createMarketplaceOfferRegistration,
+	MARKETPLACE_OFFER_REGISTRATION_ID,
+	type MarketplaceOfferDeps,
+	type SkillOfferRecord,
+} from "../../src/domains/middleware/marketplace-offer.js";
+import type { MiddlewareEffect, MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 
 const roots: string[] = [];
 

@@ -37,8 +37,8 @@ import {
 } from "../../src/domains/extensions/state.js";
 import type { ExtensionSurfaceEvent } from "../../src/domains/extensions/surface-model.js";
 import { isLoadableExtension } from "../../src/domains/extensions/types.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
 import { disablePlugin, enablePlugin, installPlugin, removePlugin } from "../../src/domains/plugins/state.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { createSlashCommandAutocompleteProvider } from "../../src/interactive/slash-autocomplete.js";
 import { createAmbientSurfaces } from "../../src/interactive/surfaces/ambient.js";

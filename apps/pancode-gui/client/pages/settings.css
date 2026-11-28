@@ -3,7 +3,7 @@
 .settings-filter {
 	display: block;
 	max-width: 45rem;
-	margin-block: var(--space-6);
+	margin-block: var(--space-5);
 	font-size: var(--text-meta);
 }
 .settings-filter input {
@@ -19,8 +19,8 @@
 .settings-tabs {
 	display: flex;
 	flex-wrap: nowrap;
-	gap: 0 var(--space-6);
-	margin-block: var(--space-6) var(--space-8);
+	gap: 0 var(--space-5);
+	margin-block: var(--space-5) var(--space-6);
 	overflow-x: auto;
 	overscroll-behavior-x: contain;
 	scrollbar-width: none;
@@ -313,7 +313,7 @@
 	color: var(--status-fail-fg);
 }
 .routing-guide {
-	margin-top: var(--space-6);
+	margin-top: var(--space-5);
 	padding: var(--space-5);
 	background: var(--well);
 	border-left: 2px solid var(--accent);
@@ -359,7 +359,7 @@
 	gap: var(--space-1);
 }
 .routing-capabilities__chip {
-	padding: 2px var(--space-2);
+	padding: var(--space-1) var(--space-2);
 	background: var(--accent-soft);
 	color: var(--accent);
 	font-size: var(--text-instrument);

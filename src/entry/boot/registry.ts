@@ -16,7 +16,7 @@ import { pancodeStateDir } from "../../core/xdg.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import type { MiddlewareContract } from "../../domains/middleware/contract.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/tool-choice-control.js";
-import type { MuxContract } from "../../domains/mux/contract.js";
+import type { MuxContract } from "../../domains/panes/contract.js";
 import { reportWiring } from "../../domains/report/wiring.js";
 import { type AutonomyWindow, describeOpenDecision } from "../../domains/safety/autonomy-window.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";

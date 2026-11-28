@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainManifest } from "../../core/domain-loader.js";
 
-export const MuxManifest: DomainManifest<"mux"> = {
-	name: "mux",
+export const PanesManifest: DomainManifest<"panes"> = {
+	name: "panes",
 	dependsOn: ["providers"],
 };

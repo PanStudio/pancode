@@ -108,7 +108,7 @@
 .wb-back {
 	display: inline-flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	min-width: 0;
 	color: var(--ink);
 	text-decoration: none;
@@ -120,7 +120,7 @@
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
-	gap: 2px var(--space-2);
+	gap: var(--space-1) var(--space-2);
 	min-width: 0;
 }
 .wb-brand__identity > span {
@@ -138,8 +138,8 @@
 	font-weight: 500;
 	font-size: var(--text-meta);
 	color: var(--ink-muted);
-	padding: 6px 8px;
-	margin-left: -8px;
+	padding: var(--space-2) var(--space-2);
+	margin-left: calc(var(--space-2) * -1);
 	border-radius: var(--radius-sm);
 }
 .wb-back:hover {
@@ -224,15 +224,15 @@
 
 .wb-side__actions {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 	margin: 0;
 }
 .wb-action {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	height: 42px;
-	padding: 0 10px;
+	padding: 0 var(--space-3);
 	width: 100%;
 	text-align: left;
 }
@@ -272,7 +272,7 @@
 	align-items: center;
 	justify-content: space-between;
 	margin: var(--space-4) 0 var(--space-1);
-	padding: 0 var(--space-1) 0 10px;
+	padding: 0 var(--space-1) 0 var(--space-3);
 }
 .wb-side__heading h2,
 .wb-side__label {
@@ -283,21 +283,21 @@
 	color: var(--ink-muted);
 }
 .wb-side__label {
-	padding: var(--space-4) 10px var(--space-1);
+	padding: var(--space-4) var(--space-3) var(--space-1);
 }
 .wb-side__label:first-child {
 	padding-top: var(--space-2);
 }
 .wb-side__heading > div {
 	display: flex;
-	gap: 2px;
+	gap: var(--space-1);
 }
 .wb-side__filter {
 	padding: 0 var(--space-1) var(--space-2);
 }
 .wb-side__filter input {
 	height: 30px;
-	padding: 0 10px;
+	padding: 0 var(--space-3);
 	font-size: var(--text-meta);
 	border: 1px solid var(--line);
 	border-radius: var(--radius-sm);
@@ -305,7 +305,7 @@
 }
 .wb-side__sections {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 	align-content: start;
 	flex: 1;
 	min-height: 0;
@@ -341,11 +341,11 @@
 .wb-project__toggle {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	flex: 1;
 	min-width: 0;
 	height: var(--wb-row);
-	padding: 0 10px;
+	padding: 0 var(--space-3);
 	text-align: left;
 	color: var(--ink-muted);
 	font-weight: 500;
@@ -381,7 +381,7 @@
 	padding: 0;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: 1px;
+	gap: var(--space-1);
 }
 .wb-tasks > li {
 	min-width: 0;
@@ -409,7 +409,7 @@
 	flex: 1;
 	min-width: 0;
 	height: var(--wb-row);
-	padding: 0 10px 0 12px;
+	padding: 0 var(--space-3) 0 var(--space-3);
 	text-align: left;
 	color: var(--ink);
 }
@@ -477,7 +477,7 @@
 	display: block;
 	width: 100%;
 	height: 28px;
-	padding: 0 10px 0 34px;
+	padding: 0 var(--space-3) 0 var(--space-6);
 	text-align: left;
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
@@ -491,7 +491,7 @@
 }
 .wb-note {
 	margin: 0;
-	padding: 6px 10px 6px 34px;
+	padding: var(--space-2) var(--space-3) var(--space-2) var(--space-6);
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
 	list-style: none;
@@ -509,13 +509,13 @@
 	height: var(--icon-sm);
 }
 .wb-side__tasks > .wb-note {
-	padding-left: 10px;
+	padding-left: var(--space-3);
 }
 .wb-side__empty {
 	display: grid;
 	justify-items: start;
 	gap: var(--space-2);
-	padding: var(--space-3) 10px;
+	padding: var(--space-3) var(--space-3);
 }
 .wb-side__empty > .wb-note {
 	padding: 0;
@@ -560,7 +560,7 @@
 	display: grid;
 	flex: 1;
 	min-width: 0;
-	gap: 2px;
+	gap: var(--space-1);
 	line-height: var(--leading-tight);
 }
 .wb-runtime__identity strong {
@@ -648,7 +648,7 @@
 .wb-main[data-mode="settings"] {
 	display: block;
 	overflow-y: auto;
-	padding: var(--space-10) var(--space-10) var(--space-16);
+	padding: var(--space-7) var(--space-7) var(--space-8);
 	scrollbar-gutter: stable;
 }
 .wb-main[data-mode="settings"] > * {
@@ -680,7 +680,7 @@
 }
 .wb-bar__lead {
 	display: none;
-	gap: 2px;
+	gap: var(--space-1);
 }
 .wb[data-sidebar="collapsed"] .wb-bar__lead {
 	display: flex;
@@ -707,7 +707,7 @@
 	display: flex;
 	flex: none;
 	align-items: center;
-	gap: 2px;
+	gap: var(--space-1);
 }
 /* A filled action in the bar is cut to the bar's control height. */
 .wb-bar > .primary {
@@ -727,11 +727,11 @@
 .wb-chip {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: var(--space-2);
 	height: 26px;
 	min-height: 0;
 	max-width: 14rem;
-	padding: 0 10px;
+	padding: 0 var(--space-3);
 	border: 1px solid var(--line);
 	border-radius: var(--radius-sm);
 	background: var(--wb-faint);
@@ -850,7 +850,7 @@ button.wb-chip:hover:not(:disabled) {
 }
 .wb-bar .wb-chip--status[data-tone="approval"] {
 	height: 26px;
-	padding-inline: 10px;
+	padding-inline: var(--space-3);
 	border-color: var(--action-line);
 	border-radius: var(--radius-sm);
 	background: var(--action-tint);
@@ -922,7 +922,7 @@ button.wb-chip:hover:not(:disabled) {
 		font-size: 0;
 	}
 	.wb-bar > .wb-icon.wb-icon--text {
-		padding-inline: 6px;
+		padding-inline: var(--space-2);
 	}
 }
 /* At phone width such a bar also closes its gaps, so the sidebar and New task buttons, the title, four controls
@@ -964,7 +964,7 @@ button.wb-chip:hover:not(:disabled) {
 }
 /* The two figures sit as one reading: the ring and its share, then the spend. */
 .wb-bar .wb-chip--meter + .wb-chip--figure {
-	margin-inline-start: -4px;
+	margin-inline-start: calc(var(--space-1) * -1);
 }
 
 /* ---- phones: the rail becomes a drawer ------------------------------------- */
@@ -1022,7 +1022,7 @@ button.wb-chip:hover:not(:disabled) {
 		min-height: 48px;
 	}
 	.wb-main[data-mode="settings"] {
-		padding: var(--space-8) var(--space-4) var(--space-12);
+		padding: var(--space-6) var(--space-4) var(--space-7);
 	}
 	.wb-stage[data-mode="settings"] .wb-float {
 		display: block;
@@ -1052,12 +1052,12 @@ button.wb-chip:hover:not(:disabled) {
 	top: calc(100% + 6px);
 	z-index: var(--layer-menu);
 	display: grid;
-	gap: 1px;
+	gap: var(--space-1);
 	/* As wide as its longest item, so each item is one line; the cap keeps a long project name on screen. */
 	width: max-content;
 	min-width: 12.5rem;
 	max-width: min(28rem, calc(100vw - var(--space-4)));
-	padding: 5px;
+	padding: var(--space-1);
 	border: 1px solid var(--line-float);
 	border-radius: var(--radius-md);
 	background: var(--overlay);
@@ -1099,10 +1099,10 @@ button.wb-chip:hover:not(:disabled) {
 .wb-menu__item {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	width: 100%;
 	min-height: 40px;
-	padding: var(--space-2) 10px;
+	padding: var(--space-2) var(--space-3);
 	border: 0;
 	border-radius: var(--radius-sm);
 	background: transparent;
@@ -1145,7 +1145,7 @@ button.wb-chip:hover:not(:disabled) {
 	color: inherit;
 }
 .wb-menu__item:not([data-tone="danger"]) + .wb-menu__item[data-tone="danger"] {
-	margin-top: 5px;
+	margin-top: var(--space-1);
 }
 .wb-menu__item:not([data-tone="danger"]) + .wb-menu__item[data-tone="danger"]::before {
 	content: "";
@@ -1211,13 +1211,13 @@ button.wb-chip:hover:not(:disabled) {
 @media (max-width: 390px) {
 	:where(summary) {
 		min-block-size: 24px;
-		padding-block: 3px;
+		padding-block: var(--space-1);
 	}
 }
 
 .wb-icon.wb-icon--text {
 	display: inline-flex;
-	gap: 6px;
+	gap: var(--space-2);
 	width: auto;
 	padding: 0 var(--space-2);
 }
@@ -1266,14 +1266,14 @@ button.wb-chip:hover:not(:disabled) {
 /* The bleed sits on the heading, not the button: a negative margin on the button made the heading's
    shrink-to-fit width 12 px narrower than the button's own box, so max-width cut the title with room to spare. */
 .wb-bar__title--rename {
-	margin-inline: -6px;
+	margin-inline: calc(var(--space-2) * -1);
 }
 .wb-bar__rename {
 	display: block;
 	max-width: 100%;
 	min-height: 0;
 	margin: 0;
-	padding: 2px 6px;
+	padding: var(--space-1) var(--space-2);
 	overflow: hidden;
 	border: 1px solid transparent;
 	border-radius: var(--radius-sm);
@@ -1314,7 +1314,7 @@ button.wb-chip:hover:not(:disabled) {
 .wb-task__confirm button {
 	min-height: 0;
 	height: 24px;
-	padding: 0 9px;
+	padding: 0 var(--space-2);
 	font-size: var(--text-exact);
 }
 .wb-task__confirm .wb-task__delete {
@@ -1398,7 +1398,7 @@ button.wb-chip:hover:not(:disabled) {
 }
 .wb-machine__choice {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 	min-width: 0;
 }
 .wb-machine__choice small {
@@ -1418,6 +1418,6 @@ button.wb-chip:hover:not(:disabled) {
 	color: var(--status-fail-fg);
 }
 .wb-machine .wb-note {
-	padding: var(--space-2) 10px;
+	padding: var(--space-2) var(--space-3);
 	margin: 0;
 }

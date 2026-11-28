@@ -12,6 +12,8 @@ import { mcpCommandOutput } from "../../src/cli/mcp.js";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { withModelSkillActivation } from "../../src/core/skill-activation.js";
 import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
+import { buildSkillCatalogView, loadSkills } from "../../src/domains/hub/index.js";
+import { expandSubmitText, type McpSubmitReader } from "../../src/domains/hub/submit-expansion.js";
 import {
 	approveMcpSurface,
 	canonicalProjectRoot,
@@ -31,8 +33,6 @@ import { mcpCatalogPath, readMcpServerCatalog, writeMcpServerCatalog } from "../
 import { mcpSkillFrontmatterMismatch, parseMcpSkillEntry } from "../../src/domains/mcp/skills.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareHookRegistration } from "../../src/domains/middleware/runtime.js";
-import { buildSkillCatalogView, loadSkills } from "../../src/domains/resources/index.js";
-import { expandSubmitText, type McpSubmitReader } from "../../src/domains/resources/submit-expansion.js";
 import type { ActionClass } from "../../src/domains/safety/action-classifier.js";
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";

@@ -16,7 +16,6 @@ import * as fs from "node:fs";
 import {
 	closeSync,
 	existsSync,
-	mkdirSync,
 	openSync,
 	readdirSync,
 	readFileSync,
@@ -30,6 +29,7 @@ import * as os from "node:os";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import { dirname, isAbsolute, join, sep } from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { PACKAGE_NAME } from "../../core/package-root.js";
 import { processBirthToken } from "../../core/process-identity.js";
 import { packageManagerLaunch } from "../../core/self-update.js";
@@ -516,7 +516,7 @@ export function installHold(target: Pick<DeferredTarget, "hold" | "root">): Inst
 /** Opens a new log for one update run beside the earlier ones; at most LOG_RETENTION stay. */
 export function createUpdateLog(cacheDir: string, fingerprint: string): string {
 	const logDir = join(cacheDir, "update-logs");
-	mkdirSync(logDir, { recursive: true, mode: 0o700 });
+	makeDirectorySync(logDir, 0o700);
 	pruneLogs(logDir, fingerprint);
 	const stamp = new Date()
 		.toISOString()

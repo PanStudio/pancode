@@ -75,6 +75,8 @@ export interface ExecutionPlanAgentStep {
 	};
 	/** The plan step that admitted this dynamically authored task. */
 	planParentId?: string;
+	/** A test-first step whose run must leave a check the host observed failing (playbook `expect: red`). */
+	expect?: "red";
 }
 
 /**

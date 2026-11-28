@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, type FSWatcher, mkdirSync, openSync, readSync, statSync, watch, writeFileSync } from "node:fs";
+import { closeSync, type FSWatcher, openSync, readSync, statSync, watch, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { makeDirectorySync } from "../../core/make-directory.js";
 
 /** Backstop for filesystems that deliver no change events; the watcher is the fast path. */
 const TAP_FILE_POLL_MS = 250;
@@ -23,7 +24,7 @@ export interface TapFileWatcher {
  * arrive in milliseconds; a slow interval catches the rest.
  */
 export function watchTapFile(path: string, onTap: (line: string) => void, maxLine = TAP_LINE_MAX): TapFileWatcher {
-	mkdirSync(dirname(path), { recursive: true });
+	makeDirectorySync(dirname(path));
 	writeFileSync(path, "");
 	let offset = 0;
 	let decoder = new StringDecoder("utf8");
