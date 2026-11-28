@@ -19,11 +19,13 @@ import type { InteractiveDeps } from "../interactive-deps.js";
 import type { InteractivePresentation } from "../interactive-presentation.js";
 import type { createProcessInteractiveShell, getActiveRenderTrace } from "../interactive-shell.js";
 import type { InteractiveSlashRuntime } from "../interactive-slash-runtime.js";
+import type { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import type { createSessionFileRecorder } from "../session-file.js";
 import type { SessionTranscript } from "../session-transcript.js";
 import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";
+import type { createAppEditor } from "./editor.js";
 import type { createAppExtensions } from "./extensions.js";
 import type { createAppPresentation } from "./presentation.js";
 import type { createAppProjection } from "./projection.js";
@@ -96,4 +98,6 @@ export interface ApplicationScope {
 	readonly applicationController: ApplicationController;
 	readonly detachedBatchWake: ReturnType<typeof createDetachedBatchWake>;
 	readonly appProjection: ReturnType<typeof createAppProjection>;
+	readonly appEditor: ReturnType<typeof createAppEditor>;
+	readonly interactiveSubscriptions: ReturnType<typeof createInteractiveSubscriptions>;
 }
