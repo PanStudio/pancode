@@ -5,7 +5,6 @@ import { isAbsolute } from "node:path";
 import { DEFAULT_CANCEL_GRACE_MS } from "../../acp/adapter.js";
 import { DEFAULT_TERMINATION_GRACE_MS, DEFAULT_TERMINATION_WAIT_MS } from "../../acp/transport.js";
 import { asAssignmentId } from "./assignment.js";
-import { cancelStoredAssignment, getStoredAssignment, subscribeStoredAssignments } from "./assignment-store.js";
 import { suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { DISPATCH_DRAIN_GRACE_MS } from "./bundle-support.js";
@@ -20,6 +19,7 @@ import {
 } from "./detached-batches.js";
 import { dispatchBatch } from "./dispatch-batch.js";
 import { decideGrantAsMain } from "./grant-decision.js";
+import { ledgerAssignment } from "./ledger-assignment.js";
 import { createLiveCollectiveRegistry } from "./live-collectives.js";
 import {
 	getDispatchReservation,
@@ -27,6 +27,7 @@ import {
 	rollbackDispatchReservation,
 	rollbackUnconsumedDispatchReservation,
 } from "./reservation-store.js";
+import { subscribeRunRegistry } from "./state.js";
 import { type RunResult, runKindSupportsLiveSteering } from "./types.js";
 import { WORKER_PROCESS_CLEANUP_BOUND_MS } from "./worker-spawn.js";
 
@@ -113,7 +114,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				context.bus.subscribe("approval.resolved", listener),
 			];
 			try {
-				unsubscribes.push(subscribeStoredAssignments(listener));
+				unsubscribes.push(assignments.onSettle(listener), subscribeRunRegistry(listener));
 			} catch (error) {
 				for (const unsubscribe of unsubscribes) unsubscribe();
 				throw error;
@@ -143,7 +144,24 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		},
 		assignments: {
 			get: (id) => assignments.get(rt.control.assignmentRootFor(id)),
-			getStored: (id) => getStoredAssignment(rt.control.assignmentRootFor(id)),
+			getStored(id) {
+				const root = rt.control.assignmentRootFor(id);
+				const recorded = ledgerAssignment(root, rt.runs.ledger?.get(root)?.ledgerLocator);
+				const live = assignments.get(root);
+				// A dispatch that never got a ledger seat is known only to the process that holds it.
+				if (recorded === null) {
+					return live === null
+						? null
+						: {
+								assignmentId: live.id,
+								attempts: live.attempts.map((attempt) => attempt.runId),
+								terminalRunId: live.status === "running" ? null : (live.terminalReceipt?.runId ?? null),
+								status: live.status,
+							};
+				}
+				// An attempt's end lands before this process decides whether to retry it, so its own live assignment answers.
+				return live?.status === "running" ? { ...recorded, terminalRunId: null, status: "running" } : recorded;
+			},
 			flushWrites: rt.runs.flushDurableWrites,
 		},
 		async drainMember(runId) {
@@ -190,7 +208,6 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			if (reason?.cause === "steer") rt.control.steerCanceledRoots.add(rootRunId);
 			const queued = rt.capacity.pendingCapacity.get(rootRunId);
 			if (queued !== undefined && rt.capacity.capacityAdmission.cancel(rootRunId)) {
-				rt.runs.persistAssignment(cancelStoredAssignment(rootRunId), `${rootRunId}:cancel-queued`);
 				context.bus.emit(
 					"run.aborted",
 					{
@@ -204,10 +221,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				);
 			}
 			const assignment = assignments.get(rootRunId);
-			if (assignment?.status === "running") {
-				assignments.cancel(assignment.id);
-				rt.runs.persistAssignment(cancelStoredAssignment(rootRunId), `${rootRunId}:cancel`);
-			}
+			if (assignment?.status === "running") assignments.cancel(assignment.id);
 			rt.retry.writeRootPark.revoke(
 				(parked) => (rt.control.controlRootsByAttempt.get(parked.runId) ?? parked.lineage.rootRunId) === rootRunId,
 				"the run was cancelled",

@@ -5,7 +5,6 @@ import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { engineRetryDelayMs } from "../../engine/ai.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
 import { asAssignmentId } from "./assignment.js";
-import { recordAssignmentAttempt, registerAssignment } from "./assignment-store.js";
 import { holdRetrySeat, suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ActiveRun, RetryQueueEntry, RetryScheduleResult } from "./bundle-types.js";
@@ -310,7 +309,6 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		const controlAttempt = rt.control.controlAttempts.get(run.runId);
 		if (controlAttempt !== undefined && run.lineage.depth > 0) controlAttempt.receipt = receipt;
 		const assignment = assignments.open(run.lineage.rootRunId, assignmentPolicyFor(run.req));
-		rt.runs.persistAssignment(registerAssignment(assignment.id), `${assignment.id}:open`);
 		const reasonKey = retryReasonKey(rt.control.controlRootFor(run.runId), run.lineage.attempt);
 		const retryReason = run.lineage.attempt > 0 ? (retryReasons.get(reasonKey) ?? "retry") : null;
 		retryReasons.delete(reasonKey);
@@ -322,7 +320,6 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			runDigest: receipt.digest,
 			retryReason,
 		});
-		rt.runs.persistAssignment(recordAssignmentAttempt(assignment.id, run.runId), `${assignment.id}:attempt:${run.runId}`);
 		if (writeRootPark.park(run, receipt)) return true;
 		const retry = maybeScheduleRetry(
 			run,

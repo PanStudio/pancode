@@ -3,25 +3,17 @@
 
 import { existsSync } from "node:fs";
 import { pancodeStateDir } from "../../core/xdg.js";
-import {
-	readSettledRun,
-	telemetryBundlePath,
-	telemetryJournalPath,
-	telemetryRunDirectory,
-} from "../telemetry/index.js";
-import { reconcileOrphanAssignments } from "./assignment-reconcile.js";
-import { assignmentProcessOwnerAlive, listStoredAssignments, settleStoredAssignment } from "./assignment-store.js";
+import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
 import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
-import { assignmentStatusForOutcome } from "./outcome.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 
 export function createStartupRecovery(rt: DispatchRuntime) {
 	const { options } = rt;
-	// The ledger scan and assignment reconcile, after restart worktree recovery (start()).
+	// The ledger scan, after restart worktree recovery (start()).
 	let startupRecovery: Promise<void> = Promise.resolve();
 	let startupRecovered = false;
 
@@ -91,46 +83,6 @@ export function createStartupRecovery(rt: DispatchRuntime) {
 		} catch (error) {
 			// Recovery is best-effort; a failed scan never blocks startup.
 			reportDispatchDiagnostic("ledger recovery", error);
-		}
-		// Reconcile durable assignments orphaned in `running` by a crash: the
-		// in-memory registry and retry queue do not survive restart, so an
-		// orphan can never settle without this pass. Resolves each against
-		// durable ledger evidence so wait/collect never hang on it.
-		try {
-			const reconciled = await reconcileOrphanAssignments({
-				listRunning: () => listStoredAssignments().filter((record) => record.status === "running"),
-				ownerAlive: assignmentProcessOwnerAlive,
-				lookupAttempt: (runId) => {
-					// The run's record decides, as it does for a live run's assignment; the row only when none landed.
-					const settled = readSettledRun(pancodeStateDir(), runId)?.settled;
-					if (settled !== undefined)
-						return {
-							runId,
-							terminal: true,
-							succeeded: settled.outcome === "succeeded",
-							terminalStatus: assignmentStatusForOutcome(settled.outcome),
-						};
-					const envelope = runLedger.get(runId) ?? null;
-					if (!envelope) return null;
-					return {
-						runId,
-						terminal: envelope.status !== "running",
-						succeeded: envelope.outcome === "succeeded",
-						...(envelope.outcome !== null && envelope.outcome !== undefined
-							? { terminalStatus: assignmentStatusForOutcome(envelope.outcome) }
-							: {}),
-					};
-				},
-				settle: (assignmentId, terminalRunId, status, owner) =>
-					settleStoredAssignment(assignmentId, terminalRunId, status, owner),
-			});
-			if ((reconciled.recovered > 0 || reconciled.abandoned > 0) && process.env.PANCODE_INTERACTIVE !== "1") {
-				process.stderr.write(
-					`[dispatch] assignment reconcile: recovered=${reconciled.recovered} abandoned=${reconciled.abandoned}\n`,
-				);
-			}
-		} catch {
-			// Reconciliation is best-effort; a failure never blocks startup.
 		}
 	}
 
