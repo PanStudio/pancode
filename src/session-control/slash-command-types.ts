@@ -152,6 +152,8 @@ type SlashCommandVariant =
 	/** `/fleet run <playbook> [task words]`: compile the plan, show it for approval, dispatch on accept. */
 	| { kind: "fleet-run"; name: string; vars: Record<string, string>; task?: string; resume?: string }
 	| { kind: "fleet" }
+	/** `/fleet collectives`: the session's collectives beside Fleet Runs, read only. */
+	| { kind: "fleet-collectives" }
 	/** `/loop`: a bounded recurring job, or one of its control verbs. The words are parsed by loop-command.ts. */
 	| { kind: "loop"; command: LoopCommand }
 	| { kind: "agents"; connect?: boolean }
@@ -630,6 +632,7 @@ interface SessionCommandContext {
 	applyModelRef?: (ref: ResolvedModelRef) => "applied" | "reported";
 	openSettings?: (area?: SettingsAreaId) => void;
 	openFleetRuns?: () => void;
+	openCollectives?: () => void;
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume?: (target?: string) => void;
 	renameSession?: (name?: string) => void;

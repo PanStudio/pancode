@@ -69,6 +69,7 @@ import type {
 	GitHooksChangedPayload,
 	InternalGitDriftPayload,
 	JobClockResumedPayload,
+	LedgerAppendedPayload,
 	LoopBlockedPayload,
 	MemoryGuardianChangedPayload,
 	MiddlewareHookFailedPayload,
@@ -614,6 +615,7 @@ export const EVENTS = {
 	"run.failed": live<DispatchFailedPayload>(),
 	"run.foreign_observed": live<ForeignRunObservedPayload>(),
 	"approval.foreign_changed": live<ForeignApprovalChangedPayload>(),
+	"ledger.appended": live<LedgerAppendedPayload>(),
 	"compaction.started": live<CompactionPayload>(),
 	"compaction.ended": live<CompactionPayload>(),
 	"middleware.hook_failed": journal(MiddlewareHookFailedSchema, {
