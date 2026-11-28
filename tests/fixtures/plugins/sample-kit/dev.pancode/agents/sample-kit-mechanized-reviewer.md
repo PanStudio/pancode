@@ -6,6 +6,7 @@ tools:
   required: [read, context, verify]
   optional: [grep, find, ls, code_nav]
 skills: [sample-kit-method]
+audience: custom
 category: quality
 capabilityClass: verification
 latencyClass: deep
