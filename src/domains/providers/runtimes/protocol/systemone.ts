@@ -108,7 +108,7 @@ const systemOneRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "openai-completions",
 			provider: "systemone",
-			baseUrlForTarget: withAsIs,
+			baseUrlForConnection: withAsIs,
 		});
 	},
 	decide(target: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {

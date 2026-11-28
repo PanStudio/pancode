@@ -37,7 +37,7 @@ function run(runId: string, fields: Fields = {}): RunEvidence {
 			startedAt: at,
 			endedAt: at,
 			agentId: "worker",
-			targetId: "local",
+			connectionId: "local",
 			runtimeId: "openai",
 			wireModelId: "model",
 			outcome: fields.succeeded === false ? "failed" : "succeeded",

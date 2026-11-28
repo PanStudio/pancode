@@ -14,7 +14,7 @@ async function settledRun(cwd: string, agentId: string): Promise<void> {
 		agentId,
 		executionRole: "builder",
 		task: `${agentId} task`,
-		targetId: "local",
+		connectionId: "local",
 		wireModelId: "model",
 		runtimeId: "openai",
 		runtimeKind: "http",

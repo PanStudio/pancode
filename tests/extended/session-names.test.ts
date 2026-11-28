@@ -66,7 +66,7 @@ test("saved names survive reopen and a child rename preserves the parent's trans
 	}
 
 	assert.equal(session.current()?.id, original.id);
-	assert.equal(session.current()?.target, "gateway");
+	assert.equal(session.current()?.connection, "gateway");
 	assert.equal(session.current()?.model, "solver");
 	assert.deepEqual(
 		session.readEntries().filter((entry) => entry.kind === "message"),
@@ -89,7 +89,7 @@ test("saved names survive reopen and a child rename preserves the parent's trans
 		session.readEntries().filter((entry) => entry.kind === "message"),
 		conversation,
 	);
-	assert.equal(session.current()?.target, "gateway");
+	assert.equal(session.current()?.connection, "gateway");
 	assert.equal(session.current()?.model, "solver");
 });
 

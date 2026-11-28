@@ -53,7 +53,7 @@ type HistoryRow = {
 	id: string;
 	createdAt: string;
 	endedAt: string | null;
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	name?: string;
 	firstMessagePreview?: string;

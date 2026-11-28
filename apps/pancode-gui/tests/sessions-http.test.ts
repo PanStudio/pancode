@@ -559,9 +559,9 @@ test("saved history redacts URL credentials in names and previews and reports th
 		JSON.stringify({
 			...meta1,
 			name: "Check https://alice:supersecret@api.example.com/v1",
-			target: "initial-target",
+			connection: "initial-target",
 			model: "initial-model",
-			currentTarget: "switched-target",
+			currentConnection: "switched-target",
 			currentModel: "switched-model",
 		}),
 	);
@@ -589,7 +589,7 @@ test("saved history redacts URL credentials in names and previews and reports th
 	const first = history.find((row) => row.id === "seeded-1");
 	const second = history.find((row) => row.id === "seeded-2");
 	assert.equal(first?.name, "Check https://alice:[redacted]@api.example.com/v1");
-	assert.equal(first?.target, "switched-target");
+	assert.equal(first?.connection, "switched-target");
 	assert.equal(first?.model, "switched-model");
 	assert.equal(second?.firstMessagePreview, "Inspect https://bob:[redacted]@db.internal/query");
 	assert.doesNotMatch(JSON.stringify(history), /supersecret|topsecret/);

@@ -126,7 +126,7 @@ test("prewarm on a local target that binds no cache.deployment says so once inst
 			ran: false,
 			reason: "deployment",
 			detail: "deployment-unbound",
-			unbound: { targetId: "local", backend: "llamacpp" },
+			unbound: { connectionId: "local", backend: "llamacpp" },
 		});
 		f.warm.schedule("resume");
 		await f.warm.settled();

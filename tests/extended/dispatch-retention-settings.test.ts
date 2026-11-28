@@ -59,7 +59,7 @@ function addRun(ledger: RunRegistry, id: string, finished = true): void {
 		agentId: "coder",
 		executionRole: "builder",
 		task: "retention fixture",
-		targetId: "local",
+		connectionId: "local",
 		wireModelId: "fixture",
 		runtimeId: "openai",
 		runtimeKind: "http",

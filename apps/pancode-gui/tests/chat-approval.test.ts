@@ -695,7 +695,7 @@ const PLAN_FACTS = {
 	costCeilingUsd: 2.5,
 	costCeilingDisplay: "$2.50",
 	tasks: [
-		{ agent: "scout", task: "Survey the samples", target: "mini", model: "gemma", dependencies: [] },
+		{ agent: "scout", task: "Survey the samples", connection: "mini", model: "gemma", dependencies: [] },
 		{
 			agent: "builder",
 			task: "Write the report",

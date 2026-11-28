@@ -111,7 +111,7 @@ describe("/fork session isolation", () => {
 			strictEqual(h.replayLeaf(), "a1");
 			strictEqual(child.parentSessionId, parent.id);
 			strictEqual(child.parentTurnId, "a1");
-			deepStrictEqual([child.cwd, child.model, child.target], [parent.cwd, parent.model, parent.target]);
+			deepStrictEqual([child.cwd, child.model, child.connection], [parent.cwd, parent.model, parent.connection]);
 			append("child-u", "a1", "user");
 			append("child-a", "child-u", "assistant");
 			await session.checkpoint();

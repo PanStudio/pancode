@@ -55,7 +55,7 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 	if (status.stage === "choose")
 		return {
 			state: "unconfigured",
-			targetId: null,
+			connectionId: null,
 			model: null,
 			message: "Connect a model to start your first conversation.",
 		};
@@ -69,14 +69,14 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 	if (first !== undefined)
 		return {
 			state: "needs-credentials",
-			targetId: status.route.target,
+			connectionId: status.route.target,
 			model,
 			thinkingLevel,
 			message: describeMissing(first).sentence,
 		};
 	return {
 		state: model ? "ready" : "needs-model",
-		targetId: status.route.target,
+		connectionId: status.route.target,
 		model,
 		thinkingLevel,
 		message: model

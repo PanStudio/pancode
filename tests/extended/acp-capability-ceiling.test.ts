@@ -45,7 +45,7 @@ test("an ACP client's session and prompt ceilings narrow the operator's limits a
 				createdAt: "2026-10-16T00:00:00.000Z",
 				endedAt: null,
 				model: null,
-				target: null,
+				connection: null,
 			} as SessionMeta;
 			return current;
 		},
@@ -208,7 +208,7 @@ test("a slash command under an ACP ceiling runs only as a read or a bounded turn
 				createdAt: "2026-10-16T00:00:00.000Z",
 				endedAt: null,
 				model: null,
-				target: null,
+				connection: null,
 			} as SessionMeta;
 			return current;
 		},
@@ -359,7 +359,7 @@ test("a fleet run under an ACP ceiling is refused when the ceiling is read-only 
 					createdAt: "2026-10-16T00:00:00.000Z",
 					endedAt: null,
 					model: null,
-					target: null,
+					connection: null,
 				} as SessionMeta;
 				return current;
 			},
@@ -470,7 +470,7 @@ test("a read-only ceiling refuses task writes, /oracle, a shell line, a memory p
 					createdAt: "2026-10-16T00:00:00.000Z",
 					endedAt: null,
 					model: null,
-					target: null,
+					connection: null,
 				} as SessionMeta;
 				return current;
 			},

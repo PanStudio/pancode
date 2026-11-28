@@ -51,7 +51,7 @@ export type { RetryStatusPhase };
 
 /** One route as a status row names it. */
 export interface MovedRoute {
-	targetId: string;
+	connectionId: string;
 	modelId: string;
 }
 

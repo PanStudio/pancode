@@ -409,7 +409,7 @@ test("the session tree projection keeps the active path whole when it cuts", () 
 	const leafId = `n${Math.floor(total / 2)}`;
 	const tree = projectSessionTree({
 		sessionId: "s",
-		meta: { id: "s", cwd: "/w", createdAt: AT(0), endedAt: null, model: null, target: null },
+		meta: { id: "s", cwd: "/w", createdAt: AT(0), endedAt: null, model: null, connection: null },
 		leafId,
 		nodesById: nodes,
 		rootIds: ["n0"],

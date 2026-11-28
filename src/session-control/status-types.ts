@@ -115,7 +115,7 @@ export interface TurnSummary {
 
 /** The class of a failed provider call, enough for the status rail to give the same way out as the transcript. */
 export interface TurnFailureFacts {
-	targetId: string;
+	connectionId: string;
 	stage?: string;
 	errorClass?: string;
 	partialReply?: boolean;

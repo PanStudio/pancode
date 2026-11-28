@@ -131,14 +131,14 @@ test("keyboard routing gestures move only the session that pressed them", () => 
 });
 
 test("a resumed session's route is the last one it recorded", () => {
-	const meta = { target: "alpha", model: "alpha-default" };
+	const meta = { connection: "alpha", model: "alpha-default" };
 	assert.deepEqual(resumedSessionRoute(meta, []), { target: "alpha", model: "alpha-default" });
 	assert.deepEqual(
 		resumedSessionRoute(meta, [
 			entry({ kind: "message", role: "user", payload: { text: "hi" } }),
-			entry({ kind: "modelChange", provider: "openai-compat", modelId: "alpha-large", target: "alpha" }),
+			entry({ kind: "modelChange", provider: "openai-compat", modelId: "alpha-large", connection: "alpha" }),
 			entry({ kind: "thinkingLevelChange", thinkingLevel: "medium" }),
-			entry({ kind: "modelChange", provider: "openai-compat", modelId: "beta-default", target: "beta" }),
+			entry({ kind: "modelChange", provider: "openai-compat", modelId: "beta-default", connection: "beta" }),
 			entry({ kind: "thinkingLevelChange", thinkingLevel: "high" }),
 		]),
 		{ target: "beta", model: "beta-default", thinkingLevel: "high" },
@@ -147,7 +147,7 @@ test("a resumed session's route is the last one it recorded", () => {
 		target: "alpha",
 		model: "alpha-default",
 	});
-	assert.deepEqual(resumedSessionRoute({ target: null, model: null }, []), { target: null, model: null });
+	assert.deepEqual(resumedSessionRoute({ connection: null, model: null }, []), { target: null, model: null });
 });
 
 test("resume plans a session-only route change and names a target that is gone", () => {
@@ -164,7 +164,7 @@ test("resume plans a session-only route change and names a target that is gone",
 
 	// A first row the route clamped (bt-37) carries the selection; when the live selection is that one, the same
 	// route clamps it the same way, so nothing moves and the route keeps its saved source.
-	const clamped = resumedSessionRoute({ target: "alpha", model: "alpha-default" }, [
+	const clamped = resumedSessionRoute({ connection: "alpha", model: "alpha-default" }, [
 		entry({ kind: "thinkingLevelChange", thinkingLevel: "off", requestedThinkingLevel: "low" }),
 	]);
 	assert.deepEqual(clamped, { target: "alpha", model: "alpha-default", thinkingLevel: "off", thinkingSelection: "low" });
@@ -178,7 +178,7 @@ test("resume plans a session-only route change and names a target that is gone",
 	});
 	// A later explicit row replaces the clamped one and its selection.
 	assert.deepEqual(
-		resumedSessionRoute({ target: "alpha", model: "alpha-default" }, [
+		resumedSessionRoute({ connection: "alpha", model: "alpha-default" }, [
 			entry({ kind: "thinkingLevelChange", thinkingLevel: "off", requestedThinkingLevel: "low" }),
 			entry({ kind: "thinkingLevelChange", thinkingLevel: "medium" }),
 		]),
@@ -213,7 +213,7 @@ test("restoring a resumed route patches the session and records a route the sess
 		const notice = restoreResumedSessionRoute(
 			{
 				session: {
-					current: () => ({ id: "s1", target: "alpha", model: "alpha-default" }) as SessionMeta,
+					current: () => ({ id: "s1", connection: "alpha", model: "alpha-default" }) as SessionMeta,
 					readEntries: () => recorded,
 					leafId: () => "leaf-1",
 					appendEntry: (row) => {
@@ -236,7 +236,7 @@ test("restoring a resumed route patches the session and records a route the sess
 		return { notice, chat: live.chat, appended, thinkingPersisted };
 	};
 	const moved = restore([
-		entry({ kind: "modelChange", provider: "openai-compat", modelId: "beta-default", target: "beta" }),
+		entry({ kind: "modelChange", provider: "openai-compat", modelId: "beta-default", connection: "beta" }),
 	]);
 	assert.equal(moved.notice, null);
 	assert.equal(moved.chat.connection, "beta");
@@ -244,18 +244,24 @@ test("restoring a resumed route patches the session and records a route the sess
 	assert.equal(moved.thinkingPersisted, 1);
 
 	const gone = restore([
-		entry({ kind: "modelChange", provider: "openai-compat", modelId: "gamma-model", target: "gamma" }),
+		entry({ kind: "modelChange", provider: "openai-compat", modelId: "gamma-model", connection: "gamma" }),
 	]);
 	assert.equal(
 		gone.notice,
 		"resumed session ran on gamma/gamma-model, which is no longer configured; continuing on alpha/alpha-default.",
 	);
 	assert.deepEqual(gone.appended, [
-		{ kind: "modelChange", parentTurnId: "leaf-1", provider: "openai-compat", modelId: "alpha-default", target: "alpha" },
+		{
+			kind: "modelChange",
+			parentTurnId: "leaf-1",
+			provider: "openai-compat",
+			modelId: "alpha-default",
+			connection: "alpha",
+		},
 	]);
 
 	const pinned = restore(
-		[entry({ kind: "modelChange", provider: "openai-compat", modelId: "beta-default", target: "beta" })],
+		[entry({ kind: "modelChange", provider: "openai-compat", modelId: "beta-default", connection: "beta" })],
 		{
 			route: true,
 		},
@@ -290,7 +296,7 @@ test("a thinking change is recorded in the session it took effect in", async () 
 	let turns = 0;
 	const session = {
 		current: () => current,
-		create: (input?: { cwd?: string; model?: string; target?: string }) => {
+		create: (input?: { cwd?: string; model?: string; connection?: string }) => {
 			current = {
 				id: "session-thinking",
 				cwd: input?.cwd ?? process.cwd(),
@@ -298,7 +304,7 @@ test("a thinking change is recorded in the session it took effect in", async () 
 				createdAt: "2026-09-23T00:00:00.000Z",
 				endedAt: null,
 				model: input?.model ?? null,
-				target: input?.target ?? null,
+				connection: input?.connection ?? null,
 			} as SessionMeta;
 			return current;
 		},

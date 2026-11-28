@@ -233,18 +233,23 @@ test("a held follower receives the board posts made during its hold once its wor
 		spawnWorker: () => {
 			const next = { ...fakeWorker(), sent: [] as unknown[] };
 			spawned.push(next);
-			// A pager stand-in: each wake pulls everything past its cursor, as the real one does under credit.
+			// A pager stand-in: attach and each wake pull everything past its cursor, as the real one does under credit.
 			let source: LedgerPageSource | null = null;
 			let cursor = 0;
+			const pump = (): void => {
+				if (source === null) return;
+				const page = source(cursor);
+				cursor = page.head;
+				if (page.entries.length > 0) next.sent.push(page.entries);
+			};
 			const link: WorkerLedgerLink = {
 				attach: (bound) => {
-					source ??= bound;
+					if (source !== null) return;
+					source = bound;
+					pump();
 				},
 				wake: () => {
-					if (source === null) return true;
-					const page = source(cursor);
-					cursor = page.head;
-					if (page.entries.length > 0) next.sent.push(page.entries);
+					pump();
 					return true;
 				},
 				ack: () => undefined,

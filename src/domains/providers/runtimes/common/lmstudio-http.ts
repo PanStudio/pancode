@@ -6,7 +6,7 @@ import { isRecord } from "../../../../core/type-guards.js";
 import type { ThinkingLevel } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { ProbeContext } from "../../types/runtime-descriptor.js";
-import { targetRootUrl } from "./local-synth.js";
+import { connectionRootUrl } from "./local-synth.js";
 
 export interface LmStudioLoadedInstance {
 	id: string;
@@ -73,7 +73,7 @@ function nonEmptyString(value: unknown): string | undefined {
 }
 
 export function lmStudioRootUrl(url: string): string {
-	const normalized = targetRootUrl({ id: "lmstudio", runtime: "lmstudio", url });
+	const normalized = connectionRootUrl({ id: "lmstudio", runtime: "lmstudio", url });
 	if (!normalized) return "";
 	if (normalized.startsWith("ws://")) return `http://${normalized.slice("ws://".length)}`;
 	if (normalized.startsWith("wss://")) return `https://${normalized.slice("wss://".length)}`;
@@ -236,7 +236,7 @@ export function invalidateLmStudioCatalog(target: ConnectionDescriptor): void {
 	catalogsByHost.delete(lmStudioRootUrl(target.url ?? ""));
 }
 
-function peerTargetsFor(target: ConnectionDescriptor, instanceId: string): string[] {
+function peerConnectionsFor(target: ConnectionDescriptor, instanceId: string): string[] {
 	const rootUrl = lmStudioRootUrl(target.url ?? "");
 	const peers: string[] = [];
 	for (const catalog of catalogsByHost.values()) {
@@ -263,7 +263,7 @@ export function resolveLmStudioInstance(
 				wireModelId: explicit.id,
 				model,
 				instance: explicit,
-				peerTargets: peerTargetsFor(target, explicit.id),
+				peerTargets: peerConnectionsFor(target, explicit.id),
 				state: "instance",
 			};
 		}
@@ -274,7 +274,7 @@ export function resolveLmStudioInstance(
 		const preferred = configuredDefault
 			? model.loadedInstances.find((instance) => instance.id === configuredDefault)
 			: undefined;
-		const local = model.loadedInstances.find((instance) => peerTargetsFor(target, instance.id).length === 0);
+		const local = model.loadedInstances.find((instance) => peerConnectionsFor(target, instance.id).length === 0);
 		const instance = preferred ?? local ?? model.loadedInstances[0];
 		if (!instance) return { requestedId, wireModelId: requestedId, model, peerTargets: [], state: "jit" };
 		return {
@@ -282,7 +282,7 @@ export function resolveLmStudioInstance(
 			wireModelId: instance.id,
 			model,
 			instance,
-			peerTargets: peerTargetsFor(target, instance.id),
+			peerTargets: peerConnectionsFor(target, instance.id),
 			state: "instance",
 		};
 	}

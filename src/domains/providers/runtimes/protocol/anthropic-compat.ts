@@ -12,7 +12,7 @@ import type {
 	RuntimeDescriptor,
 	RuntimeTier,
 } from "../../types/runtime-descriptor.js";
-import { synthLocalModel, targetBaseUrl, withAsIs } from "../common/local-synth.js";
+import { connectionBaseUrl, synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
 
 export interface AnthropicCompatSpec {
@@ -33,7 +33,7 @@ export interface AnthropicCompatSynthesisInput {
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
 	provider: string;
-	baseUrlForTarget?: (targetUrl: string) => string;
+	baseUrlForConnection?: (targetUrl: string) => string;
 }
 
 function synthesizeAnthropicCompatModel(input: AnthropicCompatSynthesisInput): Model<Api> {
@@ -44,7 +44,7 @@ function synthesizeAnthropicCompatModel(input: AnthropicCompatSynthesisInput): M
 		defaultCapabilities: input.defaultCapabilities,
 		apiFamily: "anthropic-messages",
 		provider: input.provider,
-		baseUrlForTarget: input.baseUrlForTarget ?? withAsIs,
+		baseUrlForConnection: input.baseUrlForConnection ?? withAsIs,
 	});
 }
 
@@ -66,12 +66,12 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 		defaultCapabilities: spec.defaultCapabilities,
 		...(spec.hidden === true ? { hidden: true } : {}),
 		async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-			const base = targetBaseUrl(target);
+			const base = connectionBaseUrl(target);
 			if (!base) return { ok: false, error: "connection has no url" };
 			return probeUrl(`${base}${messagesPath}`, ctx, "HEAD", headers(target, ctx));
 		},
 		async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-			const base = targetBaseUrl(target);
+			const base = connectionBaseUrl(target);
 			if (!base) return [];
 			return probeOpenAIModels(base, ctx, modelsPath, headers(target, ctx));
 		},

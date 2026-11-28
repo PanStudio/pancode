@@ -44,7 +44,7 @@ function limitedChatLoop(sessionToolLimits: SessionToolLimits) {
 				createdAt: "2026-10-16T00:00:00.000Z",
 				endedAt: null,
 				model: null,
-				target: null,
+				connection: null,
 			} as SessionMeta;
 			return current;
 		},

@@ -7,7 +7,7 @@ export { AcpConnectionProbe as ConnectionProbe } from "./wire.js";
 
 export const SessionConnections = Type.Object(
 	{
-		targets: Type.Array(Type.Pick(AcpConnection, ["id", "runtime", "models", "thinkingLevels", "isOrchestrator"]), {
+		connections: Type.Array(Type.Pick(AcpConnection, ["id", "runtime", "models", "thinkingLevels", "isOrchestrator"]), {
 			maxItems: 64,
 		}),
 		truncated: Type.Boolean(),
