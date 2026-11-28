@@ -387,7 +387,7 @@ function captureLoginEnv(): Promise<NodeJS.ProcessEnv | null> {
 		const pipe = child.stdout as Socket | null;
 		const killOnExit = (): void => {
 			try {
-				if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+				if (child.pid !== undefined) signalProcessGroup(child.pid, "SIGKILL");
 			} catch {
 				child.kill("SIGKILL");
 			}
@@ -605,6 +605,41 @@ function commandCpuSample(rootPid: number, groupId: number, known: Map<number, s
 }
 
 /**
+ * Signal a detached process group. On macOS, sending SIGKILL directly to a group
+ * races with members mid-fork (a newly forked child can escape as an orphan);
+ * stopping the group first freezes forkers before the terminal signal. For
+ * SIGTERM, SIGCONT immediately resumes members so graceful handlers run rather
+ * than sitting stopped until the SIGKILL grace timer fires.
+ */
+export function signalProcessGroup(
+	pgid: number,
+	signalName: NodeJS.Signals,
+	platform: NodeJS.Platform = process.platform,
+	killFn: (pid: number, signal?: NodeJS.Signals | number) => boolean = process.kill,
+): void {
+	if (platform === "darwin" && (signalName === "SIGKILL" || signalName === "SIGTERM")) {
+		try {
+			killFn(-pgid, "SIGSTOP");
+		} catch {
+			// Group may already be gone or unstopppable; still attempt the target signal below.
+		}
+		try {
+			killFn(-pgid, signalName);
+		} finally {
+			if (signalName === "SIGTERM") {
+				try {
+					killFn(-pgid, "SIGCONT");
+				} catch {
+					// Already exited.
+				}
+			}
+		}
+		return;
+	}
+	killFn(-pgid, signalName);
+}
+
+/**
  * SIGKILL every command group this process started. A dispatched worker calls it when cancelled: each command runs in
  * its own group, so the parent's kill of the worker's group misses it, and the 5 s escalation timer below dies with
  * the worker.
@@ -612,7 +647,7 @@ function commandCpuSample(rootPid: number, groupId: number, known: Map<number, s
 export function killLiveCommandGroups(): void {
 	for (const pgid of liveCommandGroups) {
 		try {
-			process.kill(-pgid, "SIGKILL");
+			signalProcessGroup(pgid, "SIGKILL");
 		} catch {
 			// Already gone.
 		}
@@ -792,7 +827,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				const payloadSignalled = sandbox.kind === "sandboxed" && signalSandboxPayload(pid, signalName);
 				if (payloadSignalled && signalName !== "SIGKILL") return;
 				try {
-					process.kill(-pid, signalName);
+					signalProcessGroup(pid, signalName);
 					return;
 				} catch {
 					// Fall through to killing the shell process directly.
