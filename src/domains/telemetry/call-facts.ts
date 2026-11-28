@@ -87,7 +87,7 @@ function transportFacts(raw: Record<string, unknown>, sent: boolean): CallSettle
 	const threads = record(raw.anthropicResponse).threadRequests;
 	const thread = Array.isArray(threads) && threads.length > 0 ? threads[threads.length - 1] : undefined;
 	// The copilot-sdk stream names the session its request went to and whether it sent only what that session had not
-	// seen (`src/engine/copilot/stream.ts`). The SDK runs its own runtime as PanCode's child process; what that runtime
+	// seen (`src/engine/copilot/stream/step.ts`). The SDK runs its own runtime as PanCode's child process; what that runtime
 	// does on the wire to GitHub (connection reuse, SSE or WebSocket) it does not report.
 	const copilotSession = COPILOT_SESSION_ORIGINS.find((value) => value === raw.copilotSession);
 	const copilotRequest = raw.copilotContinuation === "delta" || raw.copilotContinuation === "full";
@@ -423,7 +423,7 @@ export function callSettlementFromMessage(
 	};
 }
 
-/** The seat units a copilot-sdk step reported (`CopilotStepBilling`, src/engine/copilot/stream.ts). */
+/** The seat units a copilot-sdk step reported (`CopilotStepBilling`, src/engine/copilot/stream/step.ts). */
 function copilotBilling(raw: unknown, freeRoute: boolean): Pick<CallSettled, "billing"> {
 	const billing = record(raw);
 	if (Object.keys(billing).length === 0) return {};
