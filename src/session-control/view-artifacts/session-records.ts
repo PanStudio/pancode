@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-
 import { basename, isAbsolute, join } from "node:path";
 import { clockLocal, formatCount } from "../../core/format-time.js";
 import type { SessionMeta } from "../../domains/session/contract.js";
