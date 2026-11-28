@@ -23,6 +23,7 @@ import { coldParityDtos, parityUsageFrame, seedParitySession } from "./harness/t
 test("a telemetry_update names the reads to refresh and folds nothing (#434)", () => {
 	assert.deepEqual(telemetryInvalidations({ topics: ["session", "cost"] }), ["telemetry", "session-usage"]);
 	assert.deepEqual(telemetryInvalidations({ topics: ["cache", "timeline", "runs"] }), ["telemetry"]);
+	assert.deepEqual(telemetryInvalidations({ topics: ["collectives"] }), ["session-collectives"]);
 	assert.deepEqual(telemetryInvalidations({ topics: ["quota", "health"] }), []);
 	assert.deepEqual(telemetryInvalidations({ topics: [] }), []);
 });
@@ -56,10 +57,11 @@ test("named telemetry updates refresh their session and operator windows, not ot
 	queries.setQueryData(["session-overview"], { sessions: [] });
 	queries.setQueryData(["operator-metrics", ""], {});
 	queries.setQueryData(["operator-metrics", "workspace-1"], {});
-	for (const key of ["telemetry", "session-usage"]) {
+	for (const key of ["telemetry", "session-usage", "session-collectives"]) {
 		queries.setQueryData([key, "session-1"], {});
 		queries.setQueryData([key, "session-2"], {});
 	}
+	queries.setQueryData(["fleet-collectives"], { items: [] });
 	let url = "";
 	const client = createClient({ ticket: "ticket" }, credentialFetch());
 	t.after(() => client.credentials.dispose());
@@ -98,6 +100,19 @@ test("named telemetry updates refresh their session and operator windows, not ot
 	}
 	for (const workspace of ["", "workspace-1"])
 		assert.equal(queries.getQueryState(["operator-metrics", workspace])?.isInvalidated, true);
+	assert.equal(queries.getQueryState(["session-collectives", "session-1"])?.isInvalidated, false);
+	const collectivesEvent: Event = {
+		v: 1,
+		epoch: "epoch-1",
+		seq: 2,
+		at: new Date().toISOString(),
+		type: "collectives.updated",
+		payload: { resource: "session-1", ledger: "session-1", seq: 4 },
+	};
+	source.dispatchEvent(new MessageEvent(collectivesEvent.type, { data: JSON.stringify(collectivesEvent) }));
+	assert.equal(queries.getQueryState(["session-collectives", "session-1"])?.isInvalidated, true);
+	assert.equal(queries.getQueryState(["session-collectives", "session-2"])?.isInvalidated, false);
+	assert.equal(queries.getQueryState(["fleet-collectives"])?.isInvalidated, true);
 	const previous = source;
 	previous.onerror?.();
 	for (let turn = 0; turn < 150 && source === previous; turn += 1) await setTimeout(10);

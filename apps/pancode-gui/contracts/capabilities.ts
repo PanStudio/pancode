@@ -32,6 +32,7 @@ import { ArtifactsCapability } from "./artifacts.js";
 import { AsideCapability } from "./aside.js";
 import { BoardCapability } from "./board.js";
 import { BranchesCapability } from "./branches.js";
+import { CollectivesCapability } from "./collectives.js";
 import { ContextCapability } from "./context-ledger.js";
 import { ElicitationCapability } from "./elicitation.js";
 import { ExtensionsCapability, HubCapability } from "./extensions.js";
@@ -91,6 +92,8 @@ export const AgentCapabilities = Type.Object(
 		handoff: Type.Optional(HandoffCapability),
 		/** Preview a playbook and start only the approved plan. */
 		fleet: Type.Optional(FleetCapability),
+		/** Read-only audience-scoped collectives views and wake notice (spec 8, 13 V3). */
+		collectives: Type.Optional(CollectivesCapability),
 		/** The session's recurring jobs: a list to seed from, then `job.changed` events. */
 		jobs: Type.Optional(JobsCapability),
 		/** The context window accounting, read for the Context view. */

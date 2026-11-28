@@ -60,6 +60,7 @@ export function routeValidationProjection(
 		ownerSessionCwdHash,
 		resolvedVerification,
 		resultContractOverride,
+		expect,
 		resultSummary,
 		taskWorktree,
 		candidateWorktree,
@@ -108,6 +109,7 @@ export function routeValidationProjection(
 				? { resolvedVerification: resolvedVerification.map((check) => ({ ...check, argv: [...check.argv] })) }
 				: {}),
 			...(resultContractOverride !== undefined ? { resultContractOverride } : {}),
+			...(expect !== undefined ? { expect } : {}),
 			...(resultSummary !== undefined ? { resultSummary: { ...resultSummary } } : {}),
 			...(taskWorktree !== undefined ? { taskWorktree } : {}),
 			...(candidateWorktree !== undefined ? { candidateWorktree: { ...candidateWorktree } } : {}),

@@ -9,6 +9,7 @@ import { createAcpLiveTelemetry } from "./live-telemetry.js";
 import { registerAcpServerBoard } from "./server-board.js";
 import { registerAcpServerBranches } from "./server-branches.js";
 import { registerAcpServerCatalog, settleAcpWork } from "./server-catalog.js";
+import { registerAcpServerCollectives } from "./server-collectives.js";
 import { createAcpServerCommands } from "./server-commands.js";
 import { createAcpServerConfig } from "./server-config.js";
 import { registerAcpServerContext } from "./server-context.js";
@@ -75,6 +76,7 @@ function acpHandshakeFor(options: PancodeAcpServerOptions): AcpHandshake {
 			branches: branchesWired(options),
 			handoff: handoffWired(options),
 			fleet: options.fleet !== undefined,
+			collectives: options.collectives !== undefined,
 			contextLedger: options.contextLedger !== undefined,
 			artifacts: options.artifacts !== undefined,
 			jobs: options.commands?.jobs !== undefined,
@@ -263,6 +265,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	const open = createAcpServerOpen(scope);
 	registerAcpServerCatalog(scope);
 	registerAcpServerBoard(scope);
+	const collectives = registerAcpServerCollectives(scope);
 	registerAcpServerBranches(scope);
 	registerAcpServerHandoff(scope);
 	registerAcpServerContext(scope);
@@ -297,6 +300,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	return await new Promise<number>((resolve) => {
 		options.transport.onClose(() => {
 			scope.telemetry.dispose();
+			collectives.dispose();
 			unsubscribeTelemetryUpdates?.();
 			detachInterviews?.();
 			detachElicitation?.();

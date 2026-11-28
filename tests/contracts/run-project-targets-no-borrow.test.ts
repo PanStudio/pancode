@@ -68,7 +68,11 @@ test("headless run plans and preflights a trusted project's chat route, not the 
 
 	const preview = await runCli([...cli, "--dry-run", "x"], { env, cwd: repo });
 	assert.equal(preview.code, 0, preview.stderr);
-	assert.deepEqual(JSON.parse(preview.stdout).route, { target: "project-route", model: "mock-model", thinking: "high" });
+	assert.deepEqual(JSON.parse(preview.stdout).route, {
+		connection: "project-route",
+		model: "mock-model",
+		thinking: "high",
+	});
 
 	// Only the project names a chat route: the v2 not-configured preflight must see it too.
 	writeFileSync(settingsPath(), `version: 2\n${targets}\n`);
@@ -77,5 +81,5 @@ test("headless run plans and preflights a trusted project's chat route, not the 
 		cwd: repo,
 	});
 	assert.equal(run.code, 0, run.stderr);
-	assert.equal(JSON.parse(run.stdout).route?.target, "project-route");
+	assert.equal(JSON.parse(run.stdout).route?.connection, "project-route");
 });

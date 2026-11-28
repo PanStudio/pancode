@@ -20,7 +20,6 @@ import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
 import type { isUserOriginAudienceRefusal } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
-import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { forcedAcpAgentId } from "../domains/interop/peer-modes.js";
@@ -865,6 +864,7 @@ async function runDispatch(
 	const { createContextDomainModule } = await import("../domains/context/module.js");
 	const { agentRoleFactsResolver, withRunRole } = await import("../domains/dispatch/execution-role.js");
 	const { createDispatchDomainModule } = await import("../domains/dispatch/module.js");
+	const { renderFleetInventory } = await import("../domains/dispatch/fleet-inventory.js");
 	const { configureRunEventJournal } = await import("../domains/dispatch/run-event-journal.js");
 	const { WORKER_PROCESS_CLEANUP_BOUND_MS } = await import("../domains/dispatch/worker-spawn.js");
 	const { createExtensionsDomainModule } = await import("../domains/extensions/module.js");
@@ -1278,7 +1278,7 @@ async function runDispatch(
 			]);
 			const usage = settledRunUsage([receipt.runId], pancodeStateDir()).get(receipt.runId);
 			noteMainRunV2({
-				route: { target: receipt.targetId, model: receipt.wireModelId },
+				route: { connection: receipt.targetId, model: receipt.wireModelId },
 				...(usage !== undefined ? { usage: { main: usage } } : {}),
 			});
 		}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, strictEqual, throws } from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
@@ -21,6 +21,10 @@ import { runPlaybookValidate } from "../../src/cli/playbook-validate.js";
 import { updateSettings } from "../../src/core/config.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import { parsePlaybook } from "../../src/domains/agents/playbook.js";
+import { expectRedFailure } from "../../src/domains/dispatch/fleet-gate.js";
+import { grade } from "../../src/domains/dispatch/grading.js";
+import { BUILDER_GRADE, cleanGradeFacts } from "../harness/grade-facts.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const CLI_ENTRY = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
@@ -350,5 +354,122 @@ describe("playbook CLI variables", () => {
 		);
 		strictEqual(readFileSync(join(end.worktree?.path ?? "", "built.txt"), "utf8"), "built");
 		strictEqual(repo("show", `${branch}:built.txt`), "built");
+	});
+
+	it("validates expect: red playbook rules and test-first red grading", () => {
+		const valid = parsePlaybook(
+			[
+				"---",
+				"version: 3",
+				"name: tdd-valid",
+				'description: "Valid test-first playbook."',
+				"steps:",
+				"  - {id: red, agent: coder, scope: worktree, expect: red, dependencies: []}",
+				"  - {id: green, agent: coder, scope: worktree, dependencies: [red]}",
+				"maxWorkers: 1",
+				"onFailure: stop",
+				"---",
+				"Goal.",
+			].join("\n"),
+			"tdd-valid.md",
+		);
+		const firstStep = valid.steps[0];
+		strictEqual(firstStep?.kind, "agent");
+		strictEqual(firstStep.expect, "red");
+		throws(
+			() =>
+				parsePlaybook(
+					[
+						"---",
+						"version: 3",
+						"name: bad-readonly",
+						'description: "Readonly cannot expect red."',
+						"steps:",
+						"  - {id: red, agent: coder, scope: readonly, expect: red, dependencies: []}",
+						"  - {id: green, agent: coder, scope: worktree, dependencies: [red]}",
+						"maxWorkers: 1",
+						"onFailure: stop",
+						"---",
+						"Goal.",
+					].join("\n"),
+					"bad-readonly.md",
+				),
+			/scope readonly cannot/u,
+		);
+		throws(
+			() =>
+				parsePlaybook(
+					[
+						"---",
+						"version: 3",
+						"name: bad-leaf",
+						'description: "Leaf step cannot expect red."',
+						"steps:",
+						"  - {id: red, agent: coder, scope: worktree, expect: red, dependencies: []}",
+						"maxWorkers: 1",
+						"onFailure: stop",
+						"---",
+						"Goal.",
+					].join("\n"),
+					"bad-leaf.md",
+				),
+			/a later step must depend on it/u,
+		);
+		throws(
+			() =>
+				parsePlaybook(
+					[
+						"---",
+						"version: 3",
+						"name: bad-code",
+						'description: "Code step cannot expect red."',
+						"steps:",
+						"  - {kind: code, id: red, command: test, scope: worktree, expect: red, dependencies: []}",
+						"  - {id: green, agent: coder, scope: worktree, dependencies: [red]}",
+						"maxWorkers: 1",
+						"onFailure: stop",
+						"---",
+						"Goal.",
+					].join("\n"),
+					"bad-code.md",
+				),
+			/must not have additional properties/u,
+		);
+		throws(
+			() =>
+				parsePlaybook(
+					[
+						"---",
+						"version: 2",
+						"name: bad-v2",
+						'description: "v2 cannot use expect."',
+						"steps:",
+						"  - {id: red, agent: coder, scope: worktree, expect: red, dependencies: []}",
+						"  - {id: green, agent: coder, scope: worktree, dependencies: [red]}",
+						"maxWorkers: 1",
+						"onFailure: stop",
+						"---",
+						"Goal.",
+					].join("\n"),
+					"bad-v2.md",
+				),
+			/expect: red requires playbook version: 3|must not have additional properties|version: 3/u,
+		);
+
+		const passed = grade(
+			BUILDER_GRADE,
+			cleanGradeFacts({ assurance: { value: "compromised", expectedRed: true, cause: "node --test failed" } }),
+		);
+		strictEqual(passed.outcome, "succeeded");
+		const failed = grade(
+			BUILDER_GRADE,
+			cleanGradeFacts({ assurance: { value: "compromised", cause: "node --test failed" } }),
+		);
+		strictEqual(failed.outcome, "failed");
+		strictEqual(failed.outcomeCode, "assurance_compromised");
+
+		strictEqual(expectRedFailure("compromised"), null);
+		strictEqual(expectRedFailure("verified"), "expected_red_not_observed");
+		strictEqual(expectRedFailure(undefined), "expected_red_not_observed");
 	});
 });

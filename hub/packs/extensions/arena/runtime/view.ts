@@ -40,7 +40,7 @@ export interface ArenaEntryView {
 
 export interface ArenaRevealView {
 	index: number;
-	target: string;
+	connection: string;
 	model: string;
 	durationMs: number | null;
 	sessionId: string | null;
@@ -82,8 +82,8 @@ function blindRedactor(match: ArenaMatch): (text: string) => string {
 	const names = new Set<string>();
 	const sessions = new Set<string>();
 	for (const contender of match.contenders) {
-		names.add(`${contender.target}/${contender.model}`);
-		names.add(contender.target);
+		names.add(`${contender.connection}/${contender.model}`);
+		names.add(contender.connection);
 		names.add(contender.model);
 		if (contender.facts?.sessionId) sessions.add(contender.facts.sessionId);
 	}
@@ -156,7 +156,7 @@ export function arenaMatchView(
 				revealed && contender !== undefined
 					? {
 							index,
-							target: contender.target,
+							connection: contender.connection,
 							model: contender.model,
 							durationMs: facts?.durationMs ?? null,
 							sessionId: facts?.sessionId ?? null,

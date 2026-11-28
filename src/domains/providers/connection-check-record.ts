@@ -19,7 +19,7 @@ const CONNECTION_CHECK_TTL_MS = 24 * 60 * 60 * 1_000;
 
 export interface ConnectionCheckRecord {
 	version: 1;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	url: string | null;
 	model: string;
@@ -30,7 +30,7 @@ export interface ConnectionCheckRecord {
 type Identity = Pick<ConnectionDescriptor, "id" | "runtime" | "url">;
 
 function checkPath(targetId: string, cacheDir: string): string {
-	return join(cacheDir, "provider-target-checks", `${sha256Hex(targetId).slice(0, 24)}.json`);
+	return join(cacheDir, "provider-connection-checks", `${sha256Hex(targetId).slice(0, 24)}.json`);
 }
 
 /** Best effort: a failed write leaves the target unchecked, which is what it was. */
@@ -42,7 +42,7 @@ export function recordConnectionCheck(
 ): boolean {
 	const record: ConnectionCheckRecord = {
 		version: 1,
-		targetId: target.id,
+		connectionId: target.id,
 		runtimeId: target.runtime,
 		url: target.url ?? null,
 		model,
@@ -72,7 +72,7 @@ export function readConnectionCheck(
 	if (!existsSync(path)) return null;
 	try {
 		const value = JSON.parse(readFileSync(path, "utf8")) as Partial<ConnectionCheckRecord>;
-		if (value.version !== 1 || value.targetId !== target.id || value.runtimeId !== target.runtime) return null;
+		if (value.version !== 1 || value.connectionId !== target.id || value.runtimeId !== target.runtime) return null;
 		if ((value.url ?? null) !== (target.url ?? null)) return null;
 		if (typeof value.model !== "string" || typeof value.answeredAt !== "string") return null;
 		const at = Date.parse(value.answeredAt);
@@ -80,7 +80,7 @@ export function readConnectionCheck(
 		if (!Number.isFinite(at) || at > now || now - at >= CONNECTION_CHECK_TTL_MS) return null;
 		return {
 			version: 1,
-			targetId: value.targetId,
+			connectionId: value.connectionId,
 			runtimeId: value.runtimeId,
 			url: value.url ?? null,
 			model: value.model,

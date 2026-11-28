@@ -11,6 +11,7 @@ import {
 	ArenaVote,
 	ArenaVoteRequest,
 } from "./arena.js";
+import { FleetCollectivesResponse } from "./collectives.js";
 import { Id } from "./common.js";
 import { EvidenceDetail, EvidencePage } from "./evidence.js";
 import {
@@ -173,5 +174,11 @@ export const fleetRoutes = {
 		response: FleetGates,
 		summary: "Canonical verified gate decision topology",
 		...runtimeRoutes.fleetGates,
+	}),
+	fleetCollectives: defineRoute({
+		...get,
+		response: FleetCollectivesResponse,
+		summary: "Read-only operator snapshots of durable collectives across recorded ledgers",
+		...runtimeRoutes.fleetCollectives,
 	}),
 };

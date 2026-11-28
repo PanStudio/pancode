@@ -4,10 +4,10 @@ import type { RosterEntry } from "./types.ts";
  * A campaign roster: the models one fixture is run across. The file is
  *
  *   roster:
- *     - target: openai-codex
+ *     - connection: openai-codex
  *       model: gpt-6-luna
  *       thinking: high          # optional, one run's --thinking
- *       label: luna-high        # optional, defaults to <target>/<model>[@<thinking>]
+ *       label: luna-high        # optional, defaults to <connection>/<model>[@<thinking>]
  *
  * Labels name each entry's rows and directory, so they must be unique.
  */
@@ -17,7 +17,7 @@ export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhig
 
 /** The host parses YAML text up to this size. */
 const ROSTER_MAX_BYTES = 64 * 1024;
-const ENTRY_KEYS = new Set(["target", "model", "thinking", "label"]);
+const ENTRY_KEYS = new Set(["connection", "model", "thinking", "label"]);
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@/:+-]{0,79}$/u;
 
 export class RosterError extends Error {}
@@ -36,8 +36,9 @@ function parseEntry(raw: unknown, index: number): RosterEntry {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) fail(where, "expected a mapping");
 	const entry = raw as Record<string, unknown>;
 	for (const key of Object.keys(entry))
-		if (!ENTRY_KEYS.has(key)) fail(`${where}.${key}`, "unknown key; an entry takes target, model, thinking and label");
-	const target = text(entry.target, `${where}.target`);
+		if (!ENTRY_KEYS.has(key))
+			fail(`${where}.${key}`, "unknown key; an entry takes connection, model, thinking and label");
+	const connection = text(entry.connection, `${where}.connection`);
 	const model = text(entry.model, `${where}.model`);
 	let thinking: string | null = null;
 	if (entry.thinking !== undefined) {
@@ -47,11 +48,11 @@ function parseEntry(raw: unknown, index: number): RosterEntry {
 	}
 	const label =
 		entry.label === undefined
-			? `${target}/${model}${thinking === null ? "" : `@${thinking}`}`
+			? `${connection}/${model}${thinking === null ? "" : `@${thinking}`}`
 			: text(entry.label, `${where}.label`);
 	if (!LABEL_PATTERN.test(label))
 		fail(`${where}.label`, "use at most 80 letters, digits and . _ @ / : + -, starting with a letter or digit");
-	return { target, model, thinking, label };
+	return { connection, model, thinking, label };
 }
 
 /** Check a parsed roster document; a bad one throws a RosterError naming the offending entry. */

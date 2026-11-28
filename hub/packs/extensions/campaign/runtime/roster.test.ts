@@ -5,17 +5,17 @@ import { parseRoster, RosterError, readRoster } from "./roster.ts";
 const yaml = async (text: string): Promise<unknown> => JSON.parse(text);
 
 describe("campaign roster", () => {
-	it("defaults a label from target, model and thinking", () => {
+	it("defaults a label from connection, model and thinking", () => {
 		assert.deepEqual(
 			parseRoster({
 				roster: [
-					{ target: "t", model: "m", thinking: "high" },
-					{ target: "t", model: "n" },
+					{ connection: "t", model: "m", thinking: "high" },
+					{ connection: "t", model: "n" },
 				],
 			}),
 			[
-				{ target: "t", model: "m", thinking: "high", label: "t/m@high" },
-				{ target: "t", model: "n", thinking: null, label: "t/n" },
+				{ connection: "t", model: "m", thinking: "high", label: "t/m@high" },
+				{ connection: "t", model: "n", thinking: null, label: "t/n" },
 			],
 		);
 	});
@@ -25,18 +25,18 @@ describe("campaign roster", () => {
 			[null, /^roster: expected a mapping with one key, roster$/],
 			[{ roster: [], extra: 1 }, /^extra: unknown key/],
 			[{ roster: [] }, /^roster: expected a non-empty list/],
-			[{ roster: [{ target: "t" }] }, /^roster\[0\]\.model: expected a non-empty string$/],
+			[{ roster: [{ connection: "t" }] }, /^roster\[0\]\.model: expected a non-empty string$/],
 			[
-				{ roster: [{ target: "t", model: "m", thinking: "huge" }] },
+				{ roster: [{ connection: "t", model: "m", thinking: "huge" }] },
 				/^roster\[0\]\.thinking: expected one of off, minimal/,
 			],
-			[{ roster: [{ target: "t", model: "m", cost: 1 }] }, /^roster\[0\]\.cost: unknown key/],
-			[{ roster: [{ target: "t", model: "m", label: "-x" }] }, /^roster\[0\]\.label: use at most 80/],
+			[{ roster: [{ connection: "t", model: "m", cost: 1 }] }, /^roster\[0\]\.cost: unknown key/],
+			[{ roster: [{ connection: "t", model: "m", label: "-x" }] }, /^roster\[0\]\.label: use at most 80/],
 			[
 				{
 					roster: [
-						{ target: "t", model: "m" },
-						{ target: "t", model: "m" },
+						{ connection: "t", model: "m" },
+						{ connection: "t", model: "m" },
 					],
 				},
 				/^roster\[1\]\.label: "t\/m" names an earlier entry too/,
