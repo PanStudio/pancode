@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { formatCountdown } from "../../core/format-time.js";
-import { tierPolicy } from "../../core/presentation-tier.js";
 import { escapeTerminalControls } from "../../core/terminal-controls.js";
-import {
-	classifyDecisionPresentation,
-	type DecisionPresentation,
-	decisionFactsForAnswer,
-} from "../../domains/safety/decision-presentation.js";
+import type { DecisionPresentation } from "../../domains/safety/decision-presentation.js";
 import {
 	type Component,
 	getKeybindings,
@@ -22,12 +16,7 @@ import {
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
 import type { AskUserAnswer, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
-import {
-	cancelledAskUserResult,
-	recommendedOptionEscapes,
-	recommendedOptionIndex,
-	unavailableAskUserResult,
-} from "../../tools/ask-user.js";
+import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/ask-user.js";
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
 import { dockGrowthRows } from "../dock.js";
@@ -57,6 +46,13 @@ import {
 } from "../theme/index.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
 import { nextContentScrollOffset, type ViewScrollAction } from "../view/view-overlay.js";
+import {
+	DEFAULT_ASK_USER_PRESENTATION,
+	recommendedIndex,
+	renderCountdown,
+	renderDecisionContext,
+	requestFactsShown,
+} from "./ask-user/presentation.js";
 import { AnswerEditor, InputTextControl, type TextControl } from "./ask-user/text-controls.js";
 import type { BodyFit, Mode, QuestionState } from "./ask-user-model.js";
 import {
@@ -82,13 +78,6 @@ import {
 	wrapLabeledValue,
 } from "./ask-user-model.js";
 
-/**
- * The default title and border token for a local conversational answer.
- * Outward and other consequence tiers replace both values with their typed
- * presentation. All ask_user surfaces carry the same classified signal.
- */
-const DEFAULT_ASK_USER_PRESENTATION = classifyDecisionPresentation(decisionFactsForAnswer("local"));
-
 /** An interview owns the viewport for every round, including one-question rounds. */
 const ASK_USER_FRAME_AND_MARGIN_ROWS = 4;
 const MIN_INNER_ROWS = 6;
@@ -101,11 +90,6 @@ const OPTION_MOVE_KEY = `${GLYPH.up}${GLYPH.down}`;
 const MIN_QUESTION_ROWS = 3;
 /** At or under this many body rows a card that cannot list every option gives up its legend too, so the window is larger. */
 const COMPACT_BODY_ROWS = 12;
-/**
- * Under this width the timer sentence takes its narrow form (`unattendedOutcomeShort`). Full function is promised
- * from 44 columns (spec 2.3), so the source's full sentence holds at 44 and wider and only wraps.
- */
-const NARROW_TIMER_WIDTH = 44;
 const MAX_LABEL_COLUMN = 30;
 const MIN_LABEL_COLUMN = 12;
 
@@ -171,7 +155,7 @@ class AskUserOverlayView implements Component {
 	private phase: InterviewPhase = "waiting";
 	private index = 0;
 	private status = "";
-	private questions: ReadonlyArray<AskUserQuestion> = [];
+	questions: ReadonlyArray<AskUserQuestion> = [];
 	private states: QuestionState[] = [];
 	private history: AskUserAnswer[] = [];
 	/** Rounds answered so far; the strip and header count these, not answers. */
@@ -192,13 +176,13 @@ class AskUserOverlayView implements Component {
 	private ledgerExpanded = false;
 	/** Whether `?` flipped the request facts away from where this tier shows them. */
 	private detailsToggled = false;
-	private presentation: DecisionPresentation = DEFAULT_ASK_USER_PRESENTATION;
+	presentation: DecisionPresentation = DEFAULT_ASK_USER_PRESENTATION;
 	/** performance.now() before which input other than Esc is dropped. */
 	private inputGuardUntil = 0;
 	private harnessInterview: ToolInvokeOptions["harnessInterview"];
 	private confirmation = false;
 	/** The round's unattended countdown, while one runs or until the operator holds it. */
-	private countdown: UnattendedCountdown | null = null;
+	countdown: UnattendedCountdown | null = null;
 
 	constructor(private readonly deps: AskUserOverlayViewDeps) {}
 
@@ -253,97 +237,6 @@ class AskUserOverlayView implements Component {
 	/** What the timer does if it runs out, in the words the option list uses. */
 	setRailRoom(cells: number): void {
 		this.railRoom = Math.max(0, Math.floor(cells));
-	}
-
-	/** The operator's own choice: a timeout closes it unanswered and nothing is picked. */
-	private operatorOnly(): boolean {
-		return this.questions.some((question) => question.operator_only === true);
-	}
-
-	/** A question whose recommended option leaves the workspace: the timeout declines it instead (bt-21). */
-	private escapes(): boolean {
-		return this.questions.some(recommendedOptionEscapes);
-	}
-
-	private unattendedOutcome(): string {
-		if (this.operatorOnly()) return "closes this choice unanswered";
-		if (this.presentation.tier === "outward") return "declines this outward step";
-		if (this.escapes()) {
-			return this.questions.length === 1
-				? "declines the step outside the workspace"
-				: "declines the step outside the workspace and picks the other recommended options";
-		}
-		const withOptions = this.questions.filter(questionHasOptions).length;
-		if (withOptions === 0) return "leaves this to PanCode's judgment";
-		if (withOptions === this.questions.length) {
-			return withOptions > 1 ? "picks the recommended option for each question" : "picks the recommended option";
-		}
-		return "picks each recommended option, or leaves it to PanCode's judgment";
-	}
-
-	/** The same outcome for one narrow row, with its subject: the choice itself when there is only one. */
-	private unattendedOutcomeShort(): string {
-		if (this.operatorOnly()) return "it closes unanswered";
-		if (this.presentation.tier === "outward" || (this.escapes() && this.questions.length === 1))
-			return "PanCode declines";
-		if (this.escapes()) return "PanCode declines the step outside the workspace";
-		const only = this.questions.length === 1 ? this.questions[0] : undefined;
-		if (only === undefined) return "PanCode picks each recommended option";
-		const label = only.options?.[recommendedOptionIndex(only)]?.label;
-		return label === undefined ? "PanCode decides" : `PanCode picks ${label}`;
-	}
-
-	/** The option this question's timeout would take, while a timer is part of the round. */
-	private recommendedIndex(question: AskUserQuestion): number {
-		if (this.countdown === null || this.presentation.tier === "outward" || question.operator_only === true) return -1;
-		if (recommendedOptionEscapes(question)) return -1;
-		const index = recommendedOptionIndex(question);
-		const label = question.options?.[index]?.label ?? "";
-		// A label that already says it needs no second word.
-		return /\brecommended\b/iu.test(label) ? -1 : index;
-	}
-
-	/**
-	 * The timer row: time left and the automatic outcome while it runs, then a
-	 * held line that stays for the rest of the round, so the operator can tell a
-	 * paused timer from one that was never there. Nothing about it implies work.
-	 * It is the source's sentence for the case at hand, on one row where it fits
-	 * and wrapped under its mark where it does not; never cut, at any fit.
-	 */
-	private renderCountdown(width: number, headers: boolean): string[] {
-		const countdown = this.countdown;
-		if (countdown === null) return [];
-		if (countdown.state() === "held") {
-			// The keys are the rail's; this row only says the clock stopped, which nothing else on screen says.
-			return this.hangingRows(
-				"annotation",
-				GLYPH.phaseBlocked,
-				headers ? `no time limit now${SEP}nothing is chosen until you answer` : "no time limit now",
-				width,
-			);
-		}
-		const left = countdown.remainingMs();
-		if (left === null) return [];
-		const remaining = formatCountdown(left);
-		if (width < NARROW_TIMER_WIDTH) {
-			return this.hangingRows(
-				"warning",
-				GLYPH.warn,
-				`${remaining} left, then ${this.unattendedOutcomeShort()}. Any key holds.`,
-				width,
-			);
-		}
-		const sentence = this.operatorOnly()
-			? `No answer in ${remaining} ${this.unattendedOutcome()}: nothing is chosen and the turn ends. Any key holds.`
-			: `No answer in ${remaining} ${this.unattendedOutcome()} and PanCode continues. Any key holds.`;
-		return this.hangingRows("warning", GLYPH.warn, sentence, width);
-	}
-
-	/** A marked sentence wrapped under its text, so a second row reads as the same statement. */
-	private hangingRows(role: PancodeToken, mark: string, text: string, width: number): string[] {
-		const theme = pancodeTheme();
-		const lead = `${mark} `;
-		return wrapLabeledValue(lead, text, width).map((line) => theme.fg(role, line));
 	}
 
 	cancel(): void {
@@ -561,7 +454,7 @@ class AskUserOverlayView implements Component {
 	): { rows: string[]; fits: boolean } {
 		const theme = pancodeTheme();
 		const gap = fit.spacing ? [""] : [];
-		const countdown = this.renderCountdown(width, fit.headers);
+		const countdown = renderCountdown(this, width, fit.headers);
 		const legend = fit.legend ? this.renderKeyLegend(width, fit.headers ? 2 : 1) : [];
 		// A key neither the rail nor the legend could keep is named where it acts.
 		const named = this.keysOnScreen(legend);
@@ -595,7 +488,7 @@ class AskUserOverlayView implements Component {
 					...countdown,
 				];
 		const header = fit.headers ? this.renderQuestionHeader(question, width, !hasMenu && this.questions.length > 1) : [];
-		const details = this.renderDecisionContext(width);
+		const details = renderDecisionContext(this.presentation, this.detailsToggled, width);
 		const status = this.status.length > 0 ? wrapTextWithAnsi(statusChip(theme, "warning", this.status), width) : [];
 		const body = [
 			...(this.harnessInterview?.intro?.(width) ?? []),
@@ -832,7 +725,7 @@ class AskUserOverlayView implements Component {
 				},
 			!text &&
 				this.detailsToggled &&
-				this.requestFactsShown() && {
+				requestFactsShown(this.detailsToggled) && {
 					verb: "hide details",
 					short: "hide",
 					back: () => {
@@ -930,52 +823,6 @@ class AskUserOverlayView implements Component {
 		const fitted = fitHintEntries(this.railKept(this.railEntries(), cells), cells);
 		const withDrag = `${fitted}${SEP}drag to select/copy`;
 		return visibleWidth(withDrag) <= cells ? withDrag : fitted;
-	}
-
-	/**
-	 * Detailed shows every overlay's full detail inline (`pickerDetail`), so the
-	 * request facts sit on the card there without a key; compact and standard
-	 * keep them behind `?`.
-	 */
-	private requestFactsInline(): boolean {
-		return tierPolicy().pickerDetail === "pane";
-	}
-
-	/** `?` flips the request facts at every tier; the tier only sets where they start. */
-	private requestFactsShown(): boolean {
-		return this.requestFactsInline() !== this.detailsToggled;
-	}
-
-	/**
-	 * The classified context: who asks, the effect and whether it can be undone.
-	 *
-	 * Tier, requester, effect, and reversibility used to take four rows above
-	 * every question, and for a local conversational answer they say nothing the
-	 * title does not. They render on `?`, and inline at detailed; a decision tier
-	 * that is not the default one keeps its one-line identity on screen because
-	 * that is the row that says the answer reaches outside the workspace.
-	 */
-	private renderDecisionContext(width: number): string[] {
-		const theme = pancodeTheme();
-		const lines: string[] = [];
-		const defaultTier = this.presentation.tier === DEFAULT_ASK_USER_PRESENTATION.tier;
-		const shown = this.requestFactsShown();
-		if (!defaultTier || shown) {
-			const tier = theme.style(this.presentation.semanticToken, this.presentation.tierLabel, { bold: true });
-			const requested = theme.fg("annotation", `requested by ${this.presentation.requestedByCopy}`);
-			lines.push(...wrapTextWithAnsi(`${tier}${dotSep(theme)}${requested}`, width));
-		}
-		if (shown) {
-			lines.push(
-				...wrapTextWithAnsi(
-					`${theme.fg("annotation", "Effect:")} ${theme.fg("decisionExplanation", this.presentation.authorizationCopy)}`,
-					width,
-				),
-				...wrapTextWithAnsi(theme.fg("decisionConsequence", this.presentation.reversibilityCopy), width),
-				"",
-			);
-		}
-		return lines;
 	}
 
 	private finish(result: AskUserResult): void {
@@ -1256,7 +1103,7 @@ class AskUserOverlayView implements Component {
 			0,
 			items.findIndex((item) => item.value === selectedItem.value),
 		);
-		const layout = layoutOptionRows(items, focusedIndex, width, this.recommendedIndex(question), otherPointer);
+		const layout = layoutOptionRows(items, focusedIndex, width, recommendedIndex(this, question), otherPointer);
 		const totalRows = layout.rows.reduce((sum, rows) => sum + rows.length, 0);
 		this.controlWindowed = totalRows > rowBudget;
 		if (totalRows + items.length <= Math.min(rowBudget, spacingRoom)) {
