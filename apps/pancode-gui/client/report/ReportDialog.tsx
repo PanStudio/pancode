@@ -3,6 +3,7 @@
 // The desktop report dialog (R-24): Review, Attach and Send, over the host's plan. Every decision is in
 // `report-model.ts`; the text shown is the host's `plan.rendered`, exactly what sending posts.
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { ProblemReportEdits, ProblemReportView } from "../../contracts/problem-reports.js";
 import { routes } from "../../contracts/runtime-routes.js";
@@ -41,6 +42,7 @@ export function ReportDialog({
 	onClose: () => void;
 }) {
 	const [state, dispatch] = useReducer(reportReducer, INITIAL_REPORT_STATE);
+	const queries = useQueryClient();
 	const titleRef = useRef<HTMLInputElement>(null);
 	const [attempt, setAttempt] = useState(0);
 	const failed = useCallback(
@@ -64,12 +66,16 @@ export function ReportDialog({
 				},
 				crypto.randomUUID(),
 			)
-			.then((view) => live && dispatch({ type: "planned", view }))
+			.then((view) => {
+				if (!live) return;
+				dispatch({ type: "planned", view });
+				void queries.invalidateQueries({ queryKey: ["problem-reports", workspaceId] });
+			})
 			.catch((error) => live && failed(error));
 		return () => {
 			live = false;
 		};
-	}, [client, workspaceId, request.sessionId, request.summary, failed, attempt]);
+	}, [client, workspaceId, request.sessionId, request.summary, failed, attempt, queries]);
 
 	const view = state.view;
 	const update = (edits: ProblemReportEdits) => {
@@ -113,7 +119,10 @@ export function ReportDialog({
 				},
 				crypto.randomUUID(),
 			)
-			.then((outcome) => dispatch({ type: "sent", outcome }))
+			.then((outcome) => {
+				dispatch({ type: "sent", outcome });
+				void queries.invalidateQueries({ queryKey: ["problem-reports", workspaceId] });
+			})
 			.catch(failed);
 	};
 	const controls = reportControls(state);
