@@ -9,13 +9,13 @@ export { ACP_ARTIFACTS_LIST_METHOD, ACP_ARTIFACTS_META_KEY, ACP_ARTIFACTS_READ_M
  * `/view` artifacts for an ACP client (ACP ask 03).
  *
  * Both read the providers the terminal overlay reads, from
- * src/session-control/view-artifacts.ts, so a client lists the same rows with
+ * src/session-control/view-artifacts/, so a client lists the same rows with
  * the same titles and reads the same lines. Titles and subtitles pass through
  * the overlay's own sanitizer; bodies travel as loaded, as the overlay shows
  * them. A protected artifact's load renders its protection record, never the
  * file, and its read carries the refusal reason.
  *
- * The provider module loads on first use, so the server chunk does not carry
+ * The provider modules load on first use, so the server chunk does not carry
  * the evidence, receipt and audit readers until a client asks.
  */
 
@@ -62,8 +62,16 @@ export interface AcpArtifactsSource {
 	deps(sessionId: string): ArtifactProviderDeps | null;
 }
 
-const loadProviders = async (): Promise<typeof import("../session-control/view-artifacts.js")> =>
-	await import("../session-control/view-artifacts.js");
+const loadProviders = async (): Promise<
+	typeof import("../session-control/view-artifacts.js") &
+		typeof import("../session-control/view-artifacts/default-providers.js")
+> => {
+	const [contract, providers] = await Promise.all([
+		import("../session-control/view-artifacts.js"),
+		import("../session-control/view-artifacts/default-providers.js"),
+	]);
+	return { ...contract, ...providers };
+};
 
 function utf8Slice(value: string, maxBytes: number): string {
 	const buffer = Buffer.from(value, "utf8");

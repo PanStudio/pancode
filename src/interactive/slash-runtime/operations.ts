@@ -17,7 +17,7 @@ import { runOperatorRecall } from "../../domains/context/working-set/operator-re
 import { stripTerminalSequences } from "../../engine/tui.js";
 import { withContinuityReplay } from "../../session-control/model-session-replay.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
-import { verifyRunRecordReport } from "../../session-control/view-artifacts.js";
+import { verifyRunRecordReport } from "../../session-control/view-artifacts/run-verification.js";
 import { createChatPanel } from "../chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "../chat-renderer.js";
 import { renderSessionHtmlAsync } from "../export-html/index.js";
