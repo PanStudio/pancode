@@ -565,11 +565,9 @@ describe("ACP collectives read-only view contract (V3)", () => {
 				liveSource: (id) => (id === ledgerId ? openLedger?.source : undefined),
 			});
 			const received: Array<{ ledger: string; seq: number }> = [];
-			const unsub = service.subscribe(
-				{ ledger: ledgerId, reader: { role: "coord" } },
-				(signal) => received.push(signal),
-				{ coalesceMs: 0 },
-			);
+			const unsub = service.subscribe({ ledger: ledgerId, reader: { role: "coord" } }, (signal) => received.push(signal), {
+				coalesceMs: 0,
+			});
 			try {
 				openLedger = await hostLedger(ledgerId, root);
 				openLedger.record({
