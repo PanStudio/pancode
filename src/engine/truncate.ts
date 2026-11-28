@@ -150,6 +150,28 @@ export function truncateHead(content: string, options: TruncationOptions = {}): 
 	};
 }
 
+function isBlankLine(line: string): boolean {
+	return line.trim().length === 0;
+}
+
+function isHighSurrogate(code: number): boolean {
+	return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+	return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function sliceHead(text: string, maxUnits: number): string {
+	if (maxUnits <= 0) return "";
+	if (text.length <= maxUnits) return text;
+	let end = maxUnits;
+	if (end > 0 && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
+		end--;
+	}
+	return text.slice(0, end);
+}
+
 /**
  * Truncate content from the tail (keep last N lines/bytes).
  * Suitable for bash output where you want to see the end (errors, final results).
@@ -193,12 +215,17 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
 
 		if (outputBytesCount + lineBytes > maxBytes) {
 			truncatedBy = "bytes";
-			// Edge case: if we haven't added ANY lines yet and this line exceeds maxBytes,
-			// take the end of the line (partial)
-			if (outputLinesArr.length === 0) {
-				const truncatedLine = truncateStringToBytesFromEnd(line, maxBytes);
+			// Take a partial tail of the overflowing line if nothing has been kept yet,
+			// or if only trailing blank lines were kept so far (Pi #12355).
+			const remainingBytes = maxBytes - outputBytesCount - (outputLinesArr.length > 0 ? 1 : 0);
+			if (
+				outputLinesArr.length === 0 ||
+				(!isBlankLine(line) && outputLinesArr.every(isBlankLine) && remainingBytes > 0)
+			) {
+				const truncatedLine = truncateStringToBytesFromEnd(line, remainingBytes);
 				outputLinesArr.unshift(truncatedLine);
-				outputBytesCount = Buffer.byteLength(truncatedLine, "utf-8");
+				outputBytesCount +=
+					lineBytes - Buffer.byteLength(line, "utf-8") + Buffer.byteLength(truncatedLine, "utf-8");
 				lastLinePartial = true;
 			}
 			break;
@@ -263,5 +290,5 @@ export function truncateLine(
 	if (line.length <= maxChars) {
 		return { text: line, wasTruncated: false };
 	}
-	return { text: `${line.slice(0, maxChars)}... [truncated]`, wasTruncated: true };
+	return { text: `${sliceHead(line, maxChars)}... [truncated]`, wasTruncated: true };
 }

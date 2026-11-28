@@ -345,7 +345,7 @@ function shapeTailOverflow(
 	const offloadPath = writeToolOffload(text, context, offloadMaxBytes);
 	const startLine = truncation.totalLines - truncation.outputLines + 1;
 	const scope = truncation.lastLinePartial
-		? `last ${formatSize(truncation.outputBytes)} of line ${truncation.totalLines} (line is large)`
+		? `last ${formatSize(truncation.outputBytes)} of line ${startLine} (line is large)`
 		: `lines ${startLine}-${truncation.totalLines} of ${truncation.totalLines}`;
 	const location =
 		offloadPath === null
