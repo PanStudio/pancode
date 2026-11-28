@@ -40,6 +40,7 @@ export interface WorkerChannelScope {
 	attestationGraceTimer: ReturnType<typeof setTimeout> | null;
 	channelFailure: WorkerChannelFailure | null;
 	isAlive(): boolean;
+	appendStderr(chunk: Buffer | string): void;
 	stampHeartbeat(): void;
 	markEvidenceIncomplete(reason: string): void;
 	forceOwnedKill(): void;

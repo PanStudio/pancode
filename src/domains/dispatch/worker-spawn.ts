@@ -67,7 +67,6 @@ import {
 	parseBulkFrame,
 	parseControlFrame,
 	parseWorkerHookRequest,
-	WORKER_ANNOUNCE_DEADLINE_MS,
 	WORKER_BULK_FRAME_MAX_BYTES,
 	WORKER_HOOK_REQUEST_EVENT,
 	WORKER_STDOUT_FAILURE_MARKER,
@@ -80,13 +79,13 @@ import {
 } from "../../lib/worker-wire/protocol.js";
 import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { HeartbeatStamp } from "./heartbeat.js";
+import { createAttestationGate } from "./worker-channel/attestation.js";
 import { createBulkLane } from "./worker-channel/bulk-lane.js";
 import { createLineReader } from "./worker-channel/line-reader.js";
 import type { WorkerChannelScope } from "./worker-channel/scope.js";
 import { createStdinLane } from "./worker-channel/stdin-lane.js";
 import {
 	approvedIdentityForSpec,
-	createBoundedEventQueue,
 	verifyWorkerAttestation,
 	WORKER_QUARANTINE_MAX_BYTES,
 	WORKER_QUARANTINE_MAX_FRAMES,
@@ -285,12 +284,6 @@ const DEFAULT_SHUTDOWN_GRACE_MS = 500;
 /** Existing escalation and pipe bounds, conservatively allowed in sequence. */
 export const WORKER_PROCESS_CLEANUP_BOUND_MS =
 	DEFAULT_SHUTDOWN_GRACE_MS + SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS + SAFE_EXEC_PIPE_DRAIN_BOUND_MS;
-/**
- * How long bulk output may precede the announce. The two lanes are separate
- * pipes with no ordering guarantee, so a frame arriving first proves nothing;
- * this bounds how long that benefit of the doubt lasts.
- */
-const DEFAULT_ATTESTATION_GRACE_MS = 2000;
 const STDERR_TAIL_BYTES = 4096;
 /** Evidence-incomplete reason wording that failure classification reads (#425). */
 export const ORCHESTRATOR_STDOUT_UNREAD_REASON = "orchestrator did not read worker stdout within";
@@ -365,8 +358,6 @@ function attachWorkerChannel(
 	sandboxed = false,
 ): SpawnedWorker {
 	const shutdownGraceMs = opts?.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
-	const attestationGraceMs = opts?.attestationGraceMs ?? DEFAULT_ATTESTATION_GRACE_MS;
-	const announceDeadlineMs = opts?.announceDeadlineMs ?? WORKER_ANNOUNCE_DEADLINE_MS;
 	const now = opts?.now ?? Date.now;
 	const monotonicNow = opts?.monotonicNow ?? (() => performance.now());
 	const approved = approvedIdentityForSpec(spec);
@@ -405,6 +396,7 @@ function attachWorkerChannel(
 		attestationGraceTimer: null,
 		channelFailure: null,
 		isAlive,
+		appendStderr,
 		stampHeartbeat,
 		markEvidenceIncomplete,
 		forceOwnedKill,
@@ -417,6 +409,14 @@ function attachWorkerChannel(
 	};
 	const { send, failChannel, reportStdoutFailure } = createStdinLane(scope);
 	const { queue, events, push, end, overflowBulkLane } = createBulkLane(scope);
+	const {
+		preAnnounce,
+		clearAnnounceDeadline,
+		startAnnounceDeadline,
+		failAttestation,
+		releaseHeldFrames,
+		startAttestationGrace,
+	} = createAttestationGate(scope, push);
 
 	let malformedStdoutLines = 0;
 	let stderrTail = Buffer.alloc(0);
@@ -450,44 +450,6 @@ function attachWorkerChannel(
 	}
 
 	let sawSpawnError = false;
-	let announceDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
-
-	function clearAnnounceDeadline(): void {
-		if (announceDeadlineTimer === null) return;
-		clearTimeout(announceDeadlineTimer);
-		announceDeadlineTimer = null;
-	}
-
-	/**
-	 * A protocol 2 worker produces no bulk output until it is admitted, so the
-	 * bulk-triggered grace below never starts for one that heartbeats but never
-	 * announces. This bound starts with the spec write, which for a held worker
-	 * is adoption rather than spawn.
-	 */
-	function startAnnounceDeadline(): void {
-		if (announceDeadlineTimer !== null || scope.announceAccepted || scope.announceFailed) return;
-		announceDeadlineTimer = setTimeout(() => {
-			announceDeadlineTimer = null;
-			if (scope.announceAccepted || scope.announceFailed) return;
-			failAttestation(
-				`Missing worker attestation: the peer did not announce its route identity within ${announceDeadlineMs} ms of receiving its spec`,
-			);
-		}, announceDeadlineMs);
-		announceDeadlineTimer.unref?.();
-	}
-
-	function failAttestation(message: string): void {
-		if (scope.announceFailed) return;
-		scope.announceFailed = true;
-		clearAnnounceDeadline();
-		// Held unattested frames are never released, so nothing keeps them.
-		preAnnounce.clear();
-		appendStderr(`[worker] ${message}\n`);
-		// A peer that did not prove the approved route identity must not execute.
-		// Terminate the whole group authoritatively rather than offering a
-		// catchable grace signal.
-		forceOwnedKill();
-	}
 
 	child.once("error", (err) => {
 		sawSpawnError = true;
@@ -511,45 +473,6 @@ function attachWorkerChannel(
 			if (error) failChannel("spec", error.message, "write-failed", error);
 		});
 		startAnnounceDeadline();
-	}
-
-	/**
-	 * Bulk frames that arrived before the announce verdict. stdout and stderr are
-	 * separate pipes with no ordering guarantee between them, so an early bulk
-	 * frame is not evidence of a missing attestation. Frames are held in a
-	 * quarantine that drops nothing and released only once the attestation
-	 * verifies; a peer that floods past its bound, fails or never attests is
-	 * stopped and its held frames discarded, so no unattested output ever
-	 * reaches a consumer.
-	 */
-	const preAnnounce = createBoundedEventQueue(WORKER_QUARANTINE_MAX_FRAMES, {
-		softFrames: Number.POSITIVE_INFINITY,
-		softBytes: Number.POSITIVE_INFINITY,
-		hardFrames: WORKER_QUARANTINE_MAX_FRAMES,
-		hardBytes: WORKER_QUARANTINE_MAX_BYTES,
-	});
-
-	function releaseHeldFrames(): void {
-		if (scope.attestationGraceTimer !== null) {
-			clearTimeout(scope.attestationGraceTimer);
-			scope.attestationGraceTimer = null;
-		}
-		for (let held = preAnnounce.take(); held !== undefined; held = preAnnounce.take()) push(held.value, held.bytes);
-	}
-
-	/**
-	 * Bulk output means the peer is alive and past its announce point, so the
-	 * announce is already in flight on the other pipe. This bounds how long the
-	 * orchestrator waits for it before treating the peer as unattested.
-	 */
-	function startAttestationGrace(): void {
-		if (scope.attestationGraceTimer !== null || scope.announceAccepted || scope.announceFailed) return;
-		scope.attestationGraceTimer = setTimeout(() => {
-			scope.attestationGraceTimer = null;
-			if (scope.announceAccepted || scope.announceFailed) return;
-			failAttestation("Missing worker attestation: the peer produced output without announcing its route identity");
-		}, attestationGraceMs);
-		scope.attestationGraceTimer.unref?.();
 	}
 
 	function handleBulkLine(line: string, bytes: number): void {
