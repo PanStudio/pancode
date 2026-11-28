@@ -125,7 +125,7 @@ import {
 	AcpSafeSettings as SafeSettings,
 } from "../../contracts/wire.js";
 import { ACP_CONTEXT_STATUS_METHOD } from "../pancode/http-shims.js";
-import { childRunning, startAcpChild } from "../process-policy.js";
+import { startAcpChild } from "../process-policy.js";
 import { withLedgerDisplay } from "../services/context-display.js";
 import type { EventHub } from "../services/event-hub.js";
 import { AppProblem, projected } from "../services/problem.js";
@@ -148,6 +148,7 @@ import { EventFault, fleetEvent } from "./fleet-events.js";
 import { Interviews } from "./interviews.js";
 import { Permissions, type PermissionTimers } from "./permissions.js";
 import { projectSessionOverview, SessionWorkers } from "./session-overview.js";
+import { control, unboundControl } from "./supervisor/control-children.js";
 import { jobChanged, liveJobs, seedJobs } from "./supervisor/job-projection.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
 import { update } from "./supervisor/session-update.js";
@@ -191,7 +192,7 @@ export class Supervisor {
 	readonly snapshots = new Map<string, SessionSnapshot>();
 	readonly entries = new Map<string, Entry>();
 	private readonly reapers = new Set<Promise<void>>();
-	private starting = 0;
+	starting = 0;
 	/** Entries whose turn waits for a slot, oldest first. */
 	readonly waiting: Entry[] = [];
 	/** Resumes in flight, so two windows showing one parked task start one child. */
@@ -203,11 +204,11 @@ export class Supervisor {
 	/** The highest revision any session here has published. A reloaded session starts above it. */
 	private floor = 0;
 	private readonly opening = new Set<Promise<SessionSnapshot>>();
-	private readonly controls = new Set<Promise<void>>();
-	private readonly workspaceControls = new Set<AbortController>();
-	private readonly loading = new Set<string>();
+	readonly controls = new Set<Promise<void>>();
+	readonly workspaceControls = new Set<AbortController>();
+	readonly loading = new Set<string>();
 	readonly configuring = new Set<string>();
-	private stopping = false;
+	stopping = false;
 	private readonly monitor: ReturnType<typeof setInterval>;
 	private capacity: number;
 	get turnCapacity() {
@@ -222,7 +223,7 @@ export class Supervisor {
 		private readonly workspaces: WorkspaceService,
 		files: AppFiles,
 		private readonly hub: EventHub,
-		private readonly env: NodeJS.ProcessEnv = process.env,
+		readonly env: NodeJS.ProcessEnv = process.env,
 		/** Turns that may run at once across every session. Open sessions are not limited. */
 		turnCapacity = DEFAULT_TURN_CAPACITY,
 		private readonly permissionTimers?: PermissionTimers,
@@ -1492,7 +1493,8 @@ export class Supervisor {
 		read: (client: AcpClient, cwd: string) => Promise<T>,
 		signal?: AbortSignal,
 	): Promise<T> {
-		return this.unboundControl(
+		return unboundControl(
+			this,
 			async () => ({ id: workspaceId, path: (await this.workspaces.get(workspaceId)).path }),
 			read,
 			signal,
@@ -1500,68 +1502,12 @@ export class Supervisor {
 	}
 	/** The same unbound read for user-level state, run where no project layer applies. */
 	installationControl<T>(read: (client: AcpClient, cwd: string) => Promise<T>, signal?: AbortSignal): Promise<T> {
-		return this.unboundControl(
+		return unboundControl(
+			this,
 			async () => ({ id: INSTALLATION_CONTROL, path: await this.workspaces.installationPath() }),
 			read,
 			signal,
 		);
-	}
-	private async unboundControl<T>(
-		place: () => Promise<{ id: string; path: string }>,
-		read: (client: AcpClient, cwd: string) => Promise<T>,
-		signal?: AbortSignal,
-	): Promise<T> {
-		const controller = new AbortController();
-		const abort = () => controller.abort(signal?.reason);
-		signal?.addEventListener("abort", abort, { once: true });
-		if (signal?.aborted) abort();
-		this.workspaceControls.add(controller);
-		const job = this.readControl(place, read, controller.signal);
-		const settled = job.then(
-			() => undefined,
-			() => undefined,
-		);
-		this.controls.add(settled);
-		try {
-			return await job;
-		} finally {
-			signal?.removeEventListener("abort", abort);
-			this.workspaceControls.delete(controller);
-			this.controls.delete(settled);
-		}
-	}
-	private async readControl<T>(
-		place: () => Promise<{ id: string; path: string }>,
-		read: (client: AcpClient, cwd: string) => Promise<T>,
-		signal?: AbortSignal,
-	): Promise<T> {
-		if (this.stopping) throw new AppProblem("unavailable", "The server is shutting down.");
-		signal?.throwIfAborted();
-		let client: AcpClient | undefined, row: ChildRow | undefined;
-		const abort = () => client?.transport.close();
-		try {
-			const workspace = await place();
-			if (this.stopping) throw new AppProblem("unavailable", "The server is shutting down.");
-			signal?.throwIfAborted();
-			client = new AcpClient(await startAcpChild(workspace.path, this.env));
-			signal?.addEventListener("abort", abort, { once: true });
-			signal?.throwIfAborted();
-			if (!client.transport.pid) throw new AppProblem("upstream_acp", "ACP inventory child did not start.");
-			row = await this.children.record(client.transport.pid, randomUUID(), workspace.id, true);
-			await client.initialize();
-			signal?.throwIfAborted();
-			return await read(client, workspace.path);
-		} finally {
-			signal?.removeEventListener("abort", abort);
-			try {
-				if (client) {
-					client.transport.close();
-					if (!(await client.transport.waitForExit(500))) await client.transport.forceTerminate();
-				}
-			} finally {
-				if (row && !(await childRunning(row.pid))) await this.children.remove(row);
-			}
-		}
 	}
 	async ledgerCommand(workspaceId: string, id: string, action: "label" | "delete", label?: string) {
 		if (label !== undefined && Buffer.byteLength(label) > 256)
@@ -1573,7 +1519,7 @@ export class Supervisor {
 			if (action === "delete" || entry.closing) throw new AppProblem("conflict", "Close the session before deleting it.");
 			await entry.client.request(method, params);
 		} else {
-			const job = this.control(workspaceId, id, method, params);
+			const job = control(this, workspaceId, id, method, params);
 			this.controls.add(job);
 			try {
 				await job;
@@ -1588,21 +1534,6 @@ export class Supervisor {
 				payload: { resource: id, revision: this.revision(id), label: label || null },
 			});
 		return {};
-	}
-	/** A closed ledger needs an initialized, unbound ACP peer; loading it would make deletion inadmissible. */
-	private async control(workspaceId: string, id: string, method: string, params: unknown) {
-		if (this.stopping) throw new AppProblem("unavailable", "The server is shutting down.");
-		if (this.loading.has(id)) throw new AppProblem("conflict", "A session command is already in progress.");
-		this.starting++;
-		this.loading.add(id);
-		try {
-			await this.workspaceControl(workspaceId, async (client) => {
-				await client.request(method, params);
-			});
-		} finally {
-			this.starting--;
-			this.loading.delete(id);
-		}
 	}
 	async close(id: string) {
 		const entry = this.entries.get(id);
