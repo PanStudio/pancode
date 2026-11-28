@@ -15,12 +15,12 @@ import {
 	serializePancodeMd,
 	tryReadPancodeMd,
 } from "../../src/domains/context/pancode-md.js";
+import { selectProjectPreload } from "../../src/domains/context/preload.js";
 import { renderPromptContext } from "../../src/domains/context/prompt-context.js";
 import { runContextRefresh } from "../../src/domains/context/refresh.js";
 import { readPancodeState, writePancodeState } from "../../src/domains/context/state.js";
 import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
-import { selectProjectPreload } from "../../src/domains/prompts/preload.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const staleNavigation = "OLD_INDEX_ENTRY";

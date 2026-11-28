@@ -12,6 +12,7 @@ import { PANE_PEER_IDS } from "../../core/pane-peers.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
 import { isAutonomyLevel } from "../../lib/autonomy/autonomy.js";
+import { type FragmentTable, loadFragments } from "../../lib/fragments/fragment-loader.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import { headForRedaction } from "../../lib/secrets/redact.js";
 import type { AgentsContract } from "../agents/contract.js";
@@ -23,10 +24,12 @@ import {
 	type LoadedOperatorProfile,
 	loadOperatorProfile,
 	loadProjectRules,
+	type ProjectPreloadClass,
 	type ProjectPromptContext,
 	type ProjectRulesLoad,
 	renderOperatorProfile,
 	selectActiveRules,
+	selectProjectPreload,
 } from "../context/index.js";
 import { interopAgentKind, peerModeCapabilities } from "../interop/index.js";
 import type { InteropAgentRecord } from "../interop/types.js";
@@ -48,8 +51,6 @@ import {
 	sessionHasContext,
 } from "./compiler.js";
 import type { CompileSessionPromptInput, CompileWorkerPromptInput, PromptsContract } from "./contract.js";
-import { type FragmentTable, loadFragments } from "./fragment-loader.js";
-import { type ProjectPreloadClass, selectProjectPreload } from "./preload.js";
 
 /**
  * Renders the worker fleet observations the prompt carries when fleet nodes are configured. The dispatch domain owns

@@ -7,7 +7,6 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { applyControlValue, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { compile } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import { settingsRuntimeFacts } from "../../src/domains/providers/settings-facts.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import {
@@ -15,6 +14,7 @@ import {
 	selectContextualMoment,
 	selectWhisperCue,
 } from "../../src/interactive/footer/teaching.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { footerState } from "../harness/footer-fixture.js";
 
 test("demo ships enabled, supports validated settings and last-wins session flags", () => {

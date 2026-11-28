@@ -4,13 +4,13 @@
 import type { ContextActivityPayload } from "../../core/telemetry/live-events.js";
 import type { RunUsageFacts } from "../../core/telemetry/schemas.js";
 import type { TomlFileReader } from "../../core/toml.js";
-import type { ProjectPreloadClass } from "../prompts/preload.js";
 import type { ProjectType } from "../session/workspace/project-type.js";
 import type { AdoptionScanResult } from "./adoption.js";
 import type { BootstrapDepth, BootstrapEvidence } from "./bootstrap-evidence.js";
 import type { Codewiki } from "./codewiki/schema.js";
 import type { EnforcementInventory } from "./enforcement-inventory.js";
 import type { PancodeMdSection, ParsedPancodeMd } from "./pancode-md.js";
+import type { ProjectPreloadClass } from "./preload.js";
 import type { SiblingContextFile } from "./sibling-files.js";
 import type { BootstrapGenerationMode, BootstrapParserOutcome } from "./state.js";
 

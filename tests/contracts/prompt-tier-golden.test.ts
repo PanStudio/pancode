@@ -19,7 +19,7 @@ import {
 	type WorkerPromptInputs,
 	workerSafetyOneLiner,
 } from "../../src/domains/prompts/compiler.js";
-import { type FragmentTable, loadFragments } from "../../src/domains/prompts/fragment-loader.js";
+import { type FragmentTable, loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 
 /**
  * The prompt tiers (attended and headless at default and yolo, the coder and

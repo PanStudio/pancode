@@ -10,7 +10,7 @@ import {
 	FULL_PROJECT_CONTEXT_MAX_CHARS,
 	FULL_PROJECT_CONTEXT_MAX_LINES,
 	selectProjectPreload,
-} from "../../src/domains/prompts/preload.js";
+} from "../../src/domains/context/preload.js";
 import { isProjectPreloadClass } from "../../src/domains/session/prompt-manifest.js";
 
 function context(sources: string[], supportFragments = ["<project-type>unknown</project-type>"]): ProjectPromptContext {

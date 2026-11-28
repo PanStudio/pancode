@@ -8,8 +8,8 @@ import { createLocalClockReminderRegistration } from "../../src/domains/middlewa
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import { type CompiledSessionPrompt, compile, type SessionPromptInputs } from "../../src/domains/prompts/compiler.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { createTurnContext } from "../../src/session-control/turn-context.js";
 import type { TurnMiddleware } from "../../src/session-control/turn-middleware.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
