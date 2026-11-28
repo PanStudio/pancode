@@ -24,6 +24,9 @@ import {
 	listInstalledExtensions,
 	removeExtension,
 } from "../../src/domains/extensions/state.js";
+import { readHubInventory } from "../../src/domains/hub/hub-inventory.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { applyInteropAdoption, planInteropAdoption } from "../../src/domains/interop/adopt.js";
 import { detectForeignPlugin, projectForeignPlugin } from "../../src/domains/interop/foreign.js";
 import {
@@ -45,9 +48,6 @@ import {
 	readPluginInstallRecord,
 	removePlugin,
 } from "../../src/domains/plugins/index.js";
-import { readHubInventory } from "../../src/domains/resources/hub-inventory.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { reloadPluginResourcesAndNotify } from "../../src/entry/plugin-reload.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainManifest } from "../../core/domain-loader.js";
 
-export const ResourcesManifest: DomainManifest<"resources"> = {
-	name: "resources",
+export const HubManifest: DomainManifest<"hub"> = {
+	name: "hub",
 	dependsOn: ["config", "agents"],
 };

@@ -12,13 +12,13 @@ import type { ConfigContract } from "../domains/config/contract.js";
 import type { ContextContract } from "../domains/context/contract.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../domains/extensions/contract.js";
+import type { HubContract } from "../domains/hub/contract.js";
 import type { InteropContract } from "../domains/interop/contract.js";
 import type { MemoryContract } from "../domains/memory/contract.js";
 import type { MiddlewareContract } from "../domains/middleware/contract.js";
 import type { MuxContract } from "../domains/mux/contract.js";
 import type { PromptsContract } from "../domains/prompts/contract.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
-import type { ResourcesContract } from "../domains/resources/contract.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { SessionContract } from "../domains/session/contract.js";
@@ -30,6 +30,7 @@ export interface DomainContractMap {
 	context: ContextContract;
 	dispatch: DispatchContract;
 	extensions: ExtensionsContract;
+	hub: HubContract;
 	interop: InteropContract;
 	/** Declared inline by the composition root around its `MemoryRuntime`. */
 	memory: MemoryContract;
@@ -39,7 +40,6 @@ export interface DomainContractMap {
 	plugins: Record<never, never>;
 	prompts: PromptsContract;
 	providers: ProvidersContract;
-	resources: ResourcesContract;
 	safety: SafetyContract;
 	scheduling: SchedulingContract;
 	session: SessionContract;

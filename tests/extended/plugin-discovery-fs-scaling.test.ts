@@ -20,7 +20,7 @@ await installFsCounters();
 const { PLUGIN_SCHEMA, clearPluginSnapshots, installPlugin } = await import("../../src/domains/plugins/index.js");
 const { trustProjectPackages } = await import("../harness/project-trust.js");
 const { discoverAgentRecipes } = await import("../../src/domains/agents/registry.js");
-const { loadSkills } = await import("../../src/domains/resources/skills/loader.js");
+const { loadSkills } = await import("../../src/domains/hub/skills/loader.js");
 
 const REFERENCES_PER_PLUGIN = 8;
 // plugin.json, one SKILL.md, and the reference files.

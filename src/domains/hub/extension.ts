@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import type { ConfigContract } from "../config/contract.js";
-import type { ResourcesContract } from "./contract.js";
+import type { HubContract } from "./contract.js";
 import { createResourcesLoader, type ResourceLoaderOptions } from "./loader.js";
 
-export function createResourcesBundle(
+export function createHubBundle(
 	context: DomainContext,
 	options: ResourceLoaderOptions = {},
-): DomainBundle<ResourcesContract> {
+): DomainBundle<HubContract> {
 	const config = (): ConfigContract | undefined => context.getContract("config");
 	const loader = createResourcesLoader({
 		...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
@@ -24,7 +24,7 @@ export function createResourcesBundle(
 			return undefined;
 		},
 	};
-	const contract: ResourcesContract = {
+	const contract: HubContract = {
 		skills(cwd) {
 			return loader.skills(cwd);
 		},

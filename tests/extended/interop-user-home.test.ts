@@ -7,8 +7,8 @@ import { it } from "node:test";
 import { INTEROP_AGENT_KINDS } from "../../src/core/interop-agents.js";
 import { interopUserHome } from "../../src/core/xdg.js";
 import { scanAgentConfigs } from "../../src/domains/context/adoption.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { discoverInteropInventory } from "../../src/domains/interop/inventory.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 function writeSkill(root: string, name: string): void {

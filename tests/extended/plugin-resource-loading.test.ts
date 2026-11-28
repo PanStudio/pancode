@@ -14,16 +14,16 @@ import { createAgentsBundle } from "../../src/domains/agents/extension.js";
 import { resolvePackReferences } from "../../src/domains/agents/pack-references.js";
 import { listPlaybooks, loadPlaybook } from "../../src/domains/agents/playbook.js";
 import { discoverAgentRecipes } from "../../src/domains/agents/registry.js";
+import type { HubContract } from "../../src/domains/hub/contract.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
+import { expandSubmitText } from "../../src/domains/hub/submit-expansion.js";
 import {
 	disablePlugin,
 	installPlugin,
 	listInstalledPlugins,
 	reloadPluginResources,
 } from "../../src/domains/plugins/index.js";
-import type { ResourcesContract } from "../../src/domains/resources/contract.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
-import { expandSubmitText } from "../../src/domains/resources/submit-expansion.js";
 import { reloadPluginResourcesAndNotify } from "../../src/entry/plugin-reload.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -154,7 +154,7 @@ it("plugin resources retain their owner", async () => {
 		const resources = {
 			parsePendingSkillRequests: (text: string) => ({ text, pendingSkillRequests: [] }),
 			expandPromptTemplate: (text: string) => expandPromptTemplateInput(text, prompts),
-		} as unknown as ResourcesContract;
+		} as unknown as HubContract;
 		const expanded = await expandSubmitText("/demo-pack:help", resources, cwd);
 		// The turn names the plugin's declared resources by path, so the model need not search for them.
 		const resourceLine = expanded.text.split("\n").find((line) => line.startsWith("- reference: "));

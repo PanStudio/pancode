@@ -14,6 +14,13 @@ import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { autonomyCeilingRefusal, launchAutonomyRefusal, yoloRootRefusal } from "../../core/yolo-host.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
+import type { HubContract } from "../../domains/hub/contract.js";
+import {
+	discoverMarketplaceSkills,
+	installedSkillNames,
+	installSkill,
+	suggestableSkills,
+} from "../../domains/hub/index.js";
 import {
 	type CapabilityGate,
 	type CapabilityMatch,
@@ -28,13 +35,6 @@ import {
 import type { PromptsContract } from "../../domains/prompts/contract.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { OneShotPort } from "../../domains/providers/one-shot.js";
-import type { ResourcesContract } from "../../domains/resources/contract.js";
-import {
-	discoverMarketplaceSkills,
-	installedSkillNames,
-	installSkill,
-	suggestableSkills,
-} from "../../domains/resources/index.js";
 import {
 	type AutonomyHalt,
 	autonomousCaps,
@@ -98,7 +98,7 @@ export interface BootAutonomyInput {
 	options: BootOptions;
 	prompts: PromptsContract | undefined;
 	providers: ProvidersContract;
-	resources: ResourcesContract | undefined;
+	resources: HubContract | undefined;
 	safety: SafetyContract;
 	session: SessionContract | undefined;
 	cells: BootAutonomyCells;

@@ -4,6 +4,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pancodeConfigDir } from "../../core/xdg.js";
+import { validateHubPack } from "../hub/hub-validation.js";
+import { loadPromptTemplates } from "../hub/prompts/loader.js";
+import { bareSkillIdentity, bareSkillManifest } from "../hub/skills/bare-skill.js";
+import { normalizedSkillHash } from "../hub/skills/content-hash.js";
+import { loadSkills } from "../hub/skills/loader.js";
 import { mcpOriginOf } from "../mcp/index.js";
 import {
 	installHubPack,
@@ -15,11 +20,6 @@ import {
 	readPluginManifest,
 } from "../plugins/index.js";
 import type { ForeignPackFormat, PluginOrigin } from "../plugins/types.js";
-import { validateHubPack } from "../resources/hub-validation.js";
-import { loadPromptTemplates } from "../resources/prompts/loader.js";
-import { bareSkillIdentity, bareSkillManifest } from "../resources/skills/bare-skill.js";
-import { normalizedSkillHash } from "../resources/skills/content-hash.js";
-import { loadSkills } from "../resources/skills/loader.js";
 import { detectForeignPlugin, type ForeignResourceOutcome, projectForeignPlugin } from "./foreign.js";
 import {
 	applyHookAdoption,

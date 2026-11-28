@@ -1356,7 +1356,7 @@ function isWorkerDeniedModule(relative: string): boolean {
 		relative.startsWith("src/domains/memory/intervention/") ||
 		relative.startsWith("src/domains/context/wiki/") ||
 		relative.startsWith("src/domains/mcp/") ||
-		relative.startsWith("src/domains/resources/") ||
+		relative.startsWith("src/domains/hub/") ||
 		relative.startsWith("src/domains/plugins/") ||
 		relative === "src/core/settings-controls.ts"
 	);

@@ -21,7 +21,7 @@ const SLICES: ReadonlyArray<() => Promise<unknown>> = [
 			import("../domains/dispatch/index.js"),
 			import("../domains/memory/index.js"),
 			import("../domains/context/index.js"),
-			import("../domains/resources/index.js"),
+			import("../domains/hub/index.js"),
 			import("../domains/safety/index.js"),
 			import("../tools/bootstrap.js"),
 		]),

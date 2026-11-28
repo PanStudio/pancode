@@ -19,7 +19,7 @@ import {
 } from "../../src/domains/context/bootstrap-prompt.js";
 import { fitGeneratedHandbook, normalizeHandbookRule } from "../../src/domains/context/handbook-budget.js";
 import { parsePancodeMd, serializePancodeMd } from "../../src/domains/context/pancode-md.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { resolveDeliveryTools } from "../../src/engine/loop-guard.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { createContextActivityStore, formatContextActivityRailLines } from "../../src/interactive/context-activity.js";

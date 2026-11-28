@@ -30,10 +30,10 @@ import { sha256Hex } from "../../src/core/hash.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { listPlaybooks } from "../../src/domains/agents/playbook.js";
 import { type AgentRecipeDiagnostic, loadRecipesFromDir } from "../../src/domains/agents/registry.js";
+import { loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { pluginContentDigest } from "../../src/domains/plugins/index.js";
 import { clearPluginSnapshots } from "../../src/domains/plugins/resources.js";
-import { loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
-import { loadSkills } from "../../src/domains/resources/skills/loader.js";
 import { PINNED_PROGRAMS } from "../../src/lib/programs/registry.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
 
