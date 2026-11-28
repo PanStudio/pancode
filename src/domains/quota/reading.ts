@@ -112,7 +112,7 @@ export function quotaReadingFromSnapshot(
 			: { kind: "unknown", reason: "not-observed" };
 	return {
 		provider: snapshot.providerId,
-		targetId: snapshot.providerId,
+		connectionId: snapshot.providerId,
 		source: "poll",
 		observedAt,
 		windows: readingWindows(snapshot.windows, snapshot.allowances),
@@ -188,7 +188,7 @@ export function quotaReadingFromMessage(message: unknown, runtimeId: string, tar
 		reading = {
 			...quotaReadingFromSnapshot(codexStreamSnapshot(observation), observation.observedAt, STREAM_QUOTA_TTL_MS),
 			provider: "codex",
-			targetId,
+			connectionId: targetId,
 			source: "stream-event",
 			...(limited === undefined ? {} : { limitReached: limited }),
 			...readingAccount(observation.accountScope),
@@ -200,7 +200,7 @@ export function quotaReadingFromMessage(message: unknown, runtimeId: string, tar
 			const snapshot = withAnthropicEvidence(parsed, raw.anthropicResponse.accountScope);
 			reading = {
 				...quotaReadingFromSnapshot(snapshot, raw.anthropicResponse.observedAt, STREAM_QUOTA_TTL_MS),
-				targetId,
+				connectionId: targetId,
 				source: "response-headers",
 				...(status === undefined ? {} : { limitReached: status === "rejected" }),
 				...readingAccount(raw.anthropicResponse.accountScope),
@@ -266,7 +266,7 @@ const journaledAccounts = new Map<string, { fingerprint: string; validUntil: str
  * belongs to the account, not to the session whose call happened to see it, and other devices draw from it too (#434).
  */
 export function journalAccountQuota(reading: QuotaReading): boolean {
-	const account = JSON.stringify([reading.provider, reading.targetId, reading.account ?? null]);
+	const account = JSON.stringify([reading.provider, reading.connectionId, reading.account ?? null]);
 	const fingerprint = quotaReadingFingerprint(reading);
 	const prior = journaledAccounts.get(account);
 	// An unchanged reading is journaled again once the journaled one's freshness lapsed, so the journal renews it.

@@ -31,19 +31,19 @@ import {
 import { autonomyFromUserInput } from "../lib/autonomy/autonomy.js";
 import { ask, askYesNo } from "./ask.js";
 import { emptyArgs } from "./configure-args.js";
+import { describeConnectionFunding } from "./configure-connection.js";
+import {
+	pickRuntimeViaCategory,
+	runConnectionRemove,
+	runConnectionRename,
+	runConnectionSetupInteractive,
+} from "./configure-connection-setup.js";
 import { editSettingControl, orderedAreaControls } from "./configure-controls.js";
 import { editSettings } from "./configure-editor.js";
 import { runInteropReview } from "./configure-interop.js";
 import { canRunOnboarding, runOnboardingWizard } from "./configure-onboarding.js";
 import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
-import { assignTarget } from "./configure-routing.js";
-import { describeTargetFunding } from "./configure-target.js";
-import {
-	pickRuntimeViaCategory,
-	runTargetRemove,
-	runTargetRename,
-	runTargetSetupInteractive,
-} from "./configure-target-setup.js";
+import { assignConnection } from "./configure-routing.js";
 import { shortenPath } from "./install-presenter.js";
 
 /**
@@ -140,7 +140,7 @@ async function askChoice(
 	io.ok(`${label} set to ${value}`);
 }
 
-async function runTargetWizard(io: SectionIo, options: Parameters<typeof runOnboardingWizard>[1]): Promise<void> {
+async function runConnectionWizard(io: SectionIo, options: Parameters<typeof runOnboardingWizard>[1]): Promise<void> {
 	const before = readSettings().connections;
 	io.rl.clearScreen();
 	const code = await runOnboardingWizard(io.streams, options);
@@ -208,7 +208,7 @@ async function declareFundingPool(rl: ConfigurePrompts): Promise<FundingPool> {
 	return pool;
 }
 
-async function configureTargetFunding(io: SectionIo): Promise<void> {
+async function configureConnectionFunding(io: SectionIo): Promise<void> {
 	const settings = readSettings();
 	const targets = settings.connections.map((target) => target.id);
 	if (targets.length === 0) {
@@ -296,7 +296,7 @@ const CONTENT_PARTS = {
 					target.id,
 					`${target.runtime} · ${target.url ?? "provider default"} · ${target.defaultModel ?? "no default model"}`,
 				]);
-				rows.push([`Funding for ${target.id}`, describeTargetFunding(target, settings.funding)]);
+				rows.push([`Funding for ${target.id}`, describeConnectionFunding(target, settings.funding)]);
 			}
 			return rows.length ? rows : [["Connections", "No connections yet. Choose Add a connection to connect a provider."]];
 		},
@@ -307,14 +307,14 @@ const CONTENT_PARTS = {
 				hint: "register a provider endpoint",
 				run: async (io) => {
 					if (canRunOnboarding(io.streams)) {
-						await runTargetWizard(io, {
+						await runConnectionWizard(io, {
 							mode: readSettings().connections.length === 0 ? "first" : "add",
 							verify: io.verify,
 						});
 						return;
 					}
 					const runtime = await pickRuntimeViaCategory(io.rl);
-					if (runtime) await runTargetSetupInteractive(io.rl, runtime, emptyArgs());
+					if (runtime) await runConnectionSetupInteractive(io.rl, runtime, emptyArgs());
 				},
 			},
 			{
@@ -332,10 +332,10 @@ const CONTENT_PARTS = {
 					const target = targets.find((entry) => entry.id === id);
 					if (!target) return;
 					if (canRunOnboarding(io.streams)) {
-						await runTargetWizard(io, { mode: "edit", target });
+						await runConnectionWizard(io, { mode: "edit", target });
 					} else {
 						const runtime = getRuntimeRegistry().get(target.runtime);
-						if (runtime) await runTargetSetupInteractive(io.rl, runtime, { ...emptyArgs(), id });
+						if (runtime) await runConnectionSetupInteractive(io.rl, runtime, { ...emptyArgs(), id });
 					}
 				},
 			},
@@ -352,7 +352,7 @@ const CONTENT_PARTS = {
 						io.warn(`Connection id already exists: ${name}`);
 						return;
 					}
-					if (runTargetRename(id, name) === 0) io.ok(`Renamed ${id} to ${name}`);
+					if (runConnectionRename(id, name) === 0) io.ok(`Renamed ${id} to ${name}`);
 					else io.warn(`Could not rename connection ${id}`);
 				},
 			},
@@ -370,7 +370,7 @@ const CONTENT_PARTS = {
 					const chosen = await io.rl.choose("Connection to remove", ids, ids[0] ?? "");
 					if (chosen === null || !ids.includes(chosen)) return;
 					if (await askYesNo(io.rl, `Remove connection '${chosen}'?`, false)) {
-						if (runTargetRemove(chosen) === 0) io.ok(`Removed connection ${chosen}`);
+						if (runConnectionRemove(chosen) === 0) io.ok(`Removed connection ${chosen}`);
 						else io.warn(`Could not remove connection ${chosen}`);
 					}
 				},
@@ -379,7 +379,7 @@ const CONTENT_PARTS = {
 				label: "Funding for a connection",
 				place: "connections[].funding",
 				hint: "optional fee, grant or electricity facts; does not send requests",
-				run: configureTargetFunding,
+				run: configureConnectionFunding,
 			},
 		],
 	},
@@ -401,7 +401,7 @@ const CONTENT_PARTS = {
 				label: "Choose the chat model",
 				controlPath: "chat.connection",
 				hint: "select a connection, then a model PanCode can list for it",
-				run: async (io) => assignTarget(io, "chat"),
+				run: async (io) => assignConnection(io, "chat"),
 			},
 		],
 	},
@@ -429,7 +429,7 @@ const CONTENT_PARTS = {
 				label: "Choose the default fleet model",
 				controlPath: "fleet.default.connection",
 				hint: "select a connection, then a model PanCode can list for it",
-				run: async (io) => assignTarget(io, "fleet"),
+				run: async (io) => assignConnection(io, "fleet"),
 			},
 		],
 	},
@@ -456,7 +456,7 @@ const CONTENT_PARTS = {
 				label: "Choose the proactive-memory model",
 				controlPath: "context.memory.connection",
 				hint: "optional; with no memory model set, memory uses the chat route",
-				run: async (io) => assignTarget(io, "memory"),
+				run: async (io) => assignConnection(io, "memory"),
 			},
 		],
 	},

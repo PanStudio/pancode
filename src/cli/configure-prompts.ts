@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createInterface, type Interface } from "node:readline/promises";
-import { railPrefix } from "./configure-target.js";
+import { railPrefix } from "./configure-connection.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
 

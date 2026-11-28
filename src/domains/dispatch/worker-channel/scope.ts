@@ -37,7 +37,6 @@ export interface WorkerChannelScope {
 	announceAccepted: boolean;
 	announceFailed: boolean;
 	attestation: WorkerAttestation | null;
-	attestationGraceTimer: ReturnType<typeof setTimeout> | null;
 	channelFailure: WorkerChannelFailure | null;
 	isAlive(): boolean;
 	appendStderr(chunk: Buffer | string): void;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { ConfigureWizardHost, HostedTargetOptions } from "../cli/configure-host.js";
+import type { ConfigureWizardHost, HostedConnectionOptions } from "../cli/configure-host.js";
 import type { SelectOptions, SelectResult, TextPromptOptions, TextResult } from "../cli/select.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import {
@@ -113,7 +113,7 @@ function questionFirst(
 }
 
 /** What the docked surface runs: the shared target wizard, or Quick Connect from an endpoint URL. */
-export type TargetWizardOptions = HostedTargetOptions | { mode: "url" };
+export type TargetWizardOptions = HostedConnectionOptions | { mode: "url" };
 
 interface PendingChoice {
 	kind: "select";
@@ -259,8 +259,8 @@ export class TargetWizardSurface implements Component, RowBudgetedBody, Configur
 				const { runHostedQuickConnect } = await import("./quick-connect-host.js");
 				code = await runHostedQuickConnect(this);
 			} else {
-				const { runHostedTargetWizard } = await import("../cli/configure-host.js");
-				code = await runHostedTargetWizard(this, options);
+				const { runHostedConnectionWizard } = await import("../cli/configure-host.js");
+				code = await runHostedConnectionWizard(this, options);
 			}
 			this.complete = true;
 			this.requestRender();

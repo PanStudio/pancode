@@ -12,7 +12,12 @@ import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.j
 import { readLayeredSettings, readStrictLayeredSettings } from "../core/settings-layers.js";
 import type { BootOptions } from "../entry/boot-options.js";
 import { applyRouteOverlay } from "../entry/route-overlay.js";
-import { classifyDefaultTarget, describeKeptChatRoute, describeVerdict, homeIsReturning } from "./default-target.js";
+import {
+	classifyDefaultConnection,
+	describeKeptChatRoute,
+	describeVerdict,
+	homeIsReturning,
+} from "./default-connection.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
 /** A startup notice wrapped to the terminal, so a 60-column first run does not break it mid-word at the edge. */
@@ -184,7 +189,7 @@ export async function runPancodeCommand(
 		projectWarning = formatSettingsLayerWarning(layered);
 		if (projectWarning !== null) writeDiagnostic(projectWarning);
 		startupSettings = layered.settings;
-		const verdict = classifyDefaultTarget(
+		const verdict = classifyDefaultConnection(
 			options.route === undefined ? startupSettings : applyRouteOverlay(startupSettings, options.route),
 		);
 		let detected = false;
@@ -235,7 +240,7 @@ export async function runPancodeCommand(
 			if (configuredWarning !== null && configuredWarning !== projectWarning) writeDiagnostic(configuredWarning);
 			projectWarning = configuredWarning;
 			startupSettings = configuredLayers.settings;
-			const configuredVerdict = classifyDefaultTarget(startupSettings);
+			const configuredVerdict = classifyDefaultConnection(startupSettings);
 			if (configuredVerdict.kind !== "usable" && configuredVerdict.kind !== "missing-credential") {
 				process.stderr.write(`${describeVerdict(configuredVerdict)} Configuration did not complete; startup canceled.\n`);
 				return 2;

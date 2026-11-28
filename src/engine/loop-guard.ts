@@ -172,10 +172,10 @@ export interface CreateLoopGuardRegistrationOptions {
 	 * rest of the turn instead of cancelling it outright. Every further call is
 	 * denied with a synthesize-now directive so the model produces a final
 	 * answer from what it already gathered; only a bounded backstop of extra
-	 * denials ({@link LOOP_SYNTHESIS_BACKSTOP_DENIALS}) falls back to the hard
+	 * denials (`LOOP_SYNTHESIS_BACKSTOP_DENIALS`) falls back to the hard
 	 * stop. The orchestrator's stop rides the bus (LoopBlocked "stop" drives
 	 * chat.cancel); workers have no bus and instead watch blocked tool-finish
-	 * events for {@link isLoopGuardSynthesisBackstopReason} and abort the run,
+	 * events for `isLoopGuardSynthesisBackstopReason` and abort the run,
 	 * so a looping worker returns a synthesized report after a bounded number
 	 * of denials rather than burning the lifetime {@link toolCallCeiling}.
 	 */

@@ -381,7 +381,7 @@ export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}
 					runCallsReport(runId, source)
 						.calls.filter((call) => call.disposition !== "never_sent" && call.disposition !== "incomplete")
 						.map((call) =>
-							call.target.reportedModel.fact.kind === "measured" ? String(call.target.reportedModel.fact.value) : null,
+							call.connection.reportedModel.fact.kind === "measured" ? String(call.connection.reportedModel.fact.value) : null,
 						),
 				)
 			: null;

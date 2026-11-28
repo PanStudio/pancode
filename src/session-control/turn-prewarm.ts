@@ -346,7 +346,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				});
 				telemetryHub().emit("prewarm.settled", {
 					round: "model-wake",
-					targetId: target.id,
+					connectionId: target.id,
 					model: selectedModel,
 					ttftMs: wake.timing.ttftMs,
 					apiMs: wake.timing.apiMs,
@@ -454,7 +454,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		}
 		telemetryHub().emit("prewarm.settled", {
 			round: "prompt",
-			targetId: runtime.targetId,
+			connectionId: runtime.targetId,
 			model: runtime.wireModelId,
 			trigger,
 			ttftMs: result.timing.ttftMs,
@@ -533,7 +533,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 					telemetryHub().emit("prewarm.decided", {
 						round: "prompt",
 						trigger,
-						...(target ? { targetId: target } : {}),
+						...(target ? { connectionId: target } : {}),
 						...(model ? { model } : {}),
 						durationMs: Math.round(performance.now() - diagnosticStart),
 						ran: outcome.ran,

@@ -314,7 +314,7 @@ async function resolveInitialBootRoute(params: {
 	// `run --connection/--model` and the interactive `pancode --connection/--model` seed the session route the same way.
 	const routeRequest = options.headless ?? options.route;
 	const initialRoutingSettings = applyRouteOverlay(config?.get() ?? readSettings(), routeRequest);
-	if (routeRequest?.model !== undefined && providers) {
+	if (routeRequest?.model !== undefined) {
 		// An explicit typed model resolves once, before the concrete session route is seeded (#416).
 		try {
 			await providers.probeAllLive();
@@ -972,8 +972,8 @@ async function runBootRuntime(
 	});
 	cells.chat = chatBoot.chat;
 
-	// The surface tails in src/entry/boot/ read the wired session through `surface`. `cells` reaches the lets
-	// closures here still assign, and `seams` carries what only orchestrator.ts may import (rule6).
+	// The surface tails in src/entry/boot/ read the wired session through `surface`
+	// and mutable phase state through `surfaceCells`.
 	const surfaceCells: BootSurfaceCells = {
 		get activeAcpSessionAutonomy() {
 			return autonomy.autonomyState.activeAcpSessionAutonomy;
