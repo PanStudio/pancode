@@ -53,7 +53,7 @@ function clampPaths(paths: readonly string[] | undefined): string[] {
 }
 
 /** Map a session or group identifier to a safe agent ledger id (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`). */
-export function normalizeLedgerId(raw: string): string {
+function normalizeLedgerId(raw: string): string {
 	const cleaned = raw.replace(INVALID_LEDGER_CHARS, "-").replace(/^-+/, "");
 	const prefixed = /^[A-Za-z0-9]/.test(cleaned) ? cleaned : `g-${cleaned}`;
 	return prefixed.slice(0, 128) || "g-default";
@@ -94,7 +94,7 @@ export function contestIsolationOf(
  * Coordinator-only summary of a contest, council, or review collective. Never sent to candidates, judges, or reviewers.
  * Surfaces `isolation: unenforced` explicitly whenever isolation is unenforced and never calls a collective "sealed".
  */
-export function renderCollectiveBoard(view: CollectiveView, isolationOverride?: ContestIsolation): string {
+function renderCollectiveBoard(view: CollectiveView, isolationOverride?: ContestIsolation): string {
 	const isolation = isolationOverride ?? view.policy.isolation;
 	const lines: string[] = [
 		`collective ${view.id} (${view.policy.form}, audience=${view.policy.audience}, status=${view.status}, isolation=${isolation})`,
