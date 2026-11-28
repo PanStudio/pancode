@@ -64,7 +64,7 @@ test("settings renders its filter editor as the shared input row while it owns i
 test("the tree label editor is the shared input row in the body, not a fake caret in the footer", () => {
 	const snapshot: TreeSnapshot = {
 		sessionId: "session",
-		meta: { id: "session", cwd: "/w", createdAt: "2026-09-01T00:00:00Z", endedAt: null, model: null, target: null },
+		meta: { id: "session", cwd: "/w", createdAt: "2026-09-01T00:00:00Z", endedAt: null, model: null, connection: null },
 		leafId: "only",
 		rootIds: ["only"],
 		nodesById: {

@@ -84,8 +84,8 @@ function newestTurnOnBranch(entries: ReadonlyArray<SessionEntry>, defaults: Sess
 	let turn: BranchTurn | null = null;
 	for (const entry of entries) {
 		if (entry.kind === "modelChange") {
-			const change = entry as { target?: unknown; provider?: unknown; modelId?: unknown };
-			if (typeof change.target === "string" && change.target.length > 0) target = change.target;
+			const change = entry as { connection?: unknown; provider?: unknown; modelId?: unknown };
+			if (typeof change.connection === "string" && change.connection.length > 0) target = change.connection;
 			else if (typeof change.provider === "string" && change.provider.length > 0) target = change.provider;
 			if (typeof change.modelId === "string" && change.modelId.length > 0) model = change.modelId;
 			continue;

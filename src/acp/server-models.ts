@@ -153,7 +153,7 @@ export function modelNotDeclared(
 			code: "invalid_params",
 			modelSelection: {
 				code: "model_not_declared",
-				targetId: target === null ? null : modelSelectionErrorText(target, ACP_MAX_TARGET_ID_BYTES),
+				connectionId: target === null ? null : modelSelectionErrorText(target, ACP_MAX_TARGET_ID_BYTES),
 				requestedModel: model === undefined ? null : modelSelectionErrorText(model, ACP_MAX_MODEL_ID_BYTES),
 				availableModels: models
 					.slice(0, ACP_CONNECTION_MODEL_LIMIT)

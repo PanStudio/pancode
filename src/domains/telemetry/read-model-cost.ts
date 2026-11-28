@@ -29,9 +29,9 @@ import {
 	quantity,
 	type Run,
 	reportsAggregateOnly,
+	runConnectionKey,
 	runGap,
 	runModelKey,
-	runTargetKey,
 	select,
 	selectRepo,
 	type View,
@@ -62,7 +62,7 @@ function groupKeys(runs: readonly Run[], attempts: readonly Attempt[], by: Group
 					: by === "model"
 						? runModelKey(run)
 						: by === "connection"
-							? runTargetKey(run)
+							? runConnectionKey(run)
 							: (run.turnId ?? "-"),
 			);
 		}
@@ -184,7 +184,7 @@ const runContribution = (run: Run, economics: EconomyContribution["economics"]):
 	at: run.settled?.data.endedAt ?? run.lastAt,
 	settled: run.settled !== undefined,
 	economics,
-	cut: { role: "worker", model: runModelKey(run), target: runTargetKey(run) },
+	cut: { role: "worker", model: runModelKey(run), target: runConnectionKey(run) },
 });
 
 function attemptContribution(attempt: Attempt): EconomyContribution {

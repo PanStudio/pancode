@@ -45,7 +45,7 @@ const Step = Type.Object(
 		route: Type.Optional(
 			Type.Object(
 				{
-					targetId: text,
+					connectionId: text,
 					model: text,
 					nodeId: text,
 					endpoint: Type.Optional(Type.Object({ label: text, limit: Type.Integer({ minimum: 0 }) }, closed)),

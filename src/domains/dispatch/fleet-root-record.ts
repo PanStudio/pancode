@@ -171,6 +171,12 @@ export function ownerGoneFleetDocument(record: FleetRootRecord): Record<string, 
 	);
 }
 
+/** The root's owner record while its owner may still be driving it: not sealed and not provably gone. */
+export function liveFleetRoot(rootId: string): FleetRootRecord | null {
+	const record = readFleetRootRecord(rootId);
+	return record !== null && fleetRootState(record, readFleetResult(rootId) !== null) === "running" ? record : null;
+}
+
 /** A root with a persisted result is sealed; a running record whose owner is provably gone is orphaned. */
 export function fleetRootState(record: FleetRootRecord, hasResult: boolean): FleetRootState {
 	if (hasResult || record.state === "sealed") return "sealed";

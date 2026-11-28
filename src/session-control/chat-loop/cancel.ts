@@ -102,7 +102,7 @@ export function createChatLoopCancel(
 				const sessionId = loop.api.getSessionId();
 				const settled = loop.api.whenSettled();
 				// #425: publish after stream closure so the notice cannot split the aborted assistant entry.
-				void import("../../domains/dispatch/batch-store.js")
+				void import("../../domains/dispatch/detached-batches.js")
 					.then(async ({ listDetachedBatches }) => {
 						await settled;
 						if (loop.disposed || loop.api.getSessionId() !== sessionId) return;

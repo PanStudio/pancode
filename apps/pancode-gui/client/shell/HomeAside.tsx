@@ -98,12 +98,12 @@ export function HomeAside({ client, workspace }: { client: Client; workspace: Wo
 							{status ? (
 								status.state === "ready" ? (
 									<p className="pane-changes-line">
-										<StatusMark tone="success" label={status.targetId ?? "Connected"} />{" "}
+										<StatusMark tone="success" label={status.connectionId ?? "Connected"} />{" "}
 										{status.model ? <span className="pane-mono">{status.model}</span> : null}
 									</p>
 								) : (
 									<p className="pane-changes-line">
-										<StatusMark tone="warn" label={status.targetId ?? "Not connected"} /> {status.message}
+										<StatusMark tone="warn" label={status.connectionId ?? "Not connected"} /> {status.message}
 									</p>
 								)
 							) : (

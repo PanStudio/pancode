@@ -123,7 +123,7 @@ export function projectSessionOverview(
 			.replace(/\s+/gu, " ")
 			.slice(0, 512),
 		model: snapshot.config?.options.find((option) => option.id === "model")?.currentValue ?? null,
-		target: snapshot.config?.target ?? null,
+		connection: snapshot.config?.connection ?? null,
 		updatedAt: times[0] ?? null,
 		turnCount: snapshot.turns.length,
 		currentTurnId: held && last?.status === "running" ? last.id : null,

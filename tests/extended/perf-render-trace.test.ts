@@ -233,7 +233,7 @@ test("a settled call a worker card attaches to re-renders inside a live turn's s
 			runId: "run-1",
 			origin: "agent",
 			agentId: "reviewer",
-			runtime: { kind: "pancode", targetId: "mini", wireModelId: "coder" },
+			runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
 			text: "looks fine",
 			droppedLines: 0,
 			tools: [],

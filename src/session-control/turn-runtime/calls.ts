@@ -396,7 +396,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		else if (harnessCause === undefined || harnessCause === "route_moved")
 			Object.assign(message, {
 				failureRoute: {
-					targetId: scope.localRuntime.targetId,
+					connectionId: scope.localRuntime.targetId,
 					...(scope.localRuntime.runtimeResolution.target.url !== undefined
 						? { url: scope.localRuntime.runtimeResolution.target.url }
 						: {}),

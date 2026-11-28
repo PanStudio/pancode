@@ -36,10 +36,14 @@ export function stoppedOnWait(status: RetryStatusPayload): string | null {
 function movedRow(status: RetryStatusPayload, modelName: (modelId: string) => string): string {
 	const named = status.movedTo && status.movedFrom && status.movedTo.modelId === status.movedFrom.modelId;
 	// The same model behind another target differs only by the target, which is then the name that says anything.
-	const to = status.movedTo ? (named ? status.movedTo.targetId : modelName(status.movedTo.modelId)) : "the new route";
+	const to = status.movedTo
+		? named
+			? status.movedTo.connectionId
+			: modelName(status.movedTo.modelId)
+		: "the new route";
 	const from = status.movedFrom
 		? named
-			? status.movedFrom.targetId
+			? status.movedFrom.connectionId
 			: modelName(status.movedFrom.modelId)
 		: "the old route";
 	return status.movedAborted === false

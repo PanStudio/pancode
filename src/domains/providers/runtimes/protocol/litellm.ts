@@ -380,7 +380,7 @@ const litellmRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "openai-completions",
 			provider: LITELLM_PROVIDER,
-			baseUrlForTarget: withV1,
+			baseUrlForConnection: withV1,
 		});
 	},
 };

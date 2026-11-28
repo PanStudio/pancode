@@ -6,7 +6,7 @@ import type { ProvidersContract } from "./contract.js";
 import { resolveModelReference } from "./resolver.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
-export function resolveTarget(
+export function resolveConnection(
 	providers: ProvidersContract,
 	targetId: string | null | undefined,
 ): ConnectionDescriptor | null {
@@ -54,7 +54,7 @@ export function unpricedRunRoutes(
 	}
 	const unpriced = new Set<string>();
 	for (const route of routes) {
-		const target = resolveTarget(providers, route.connection);
+		const target = resolveConnection(providers, route.connection);
 		const runtime = target ? providers.getRuntime(target.runtime) : null;
 		const model = route.model ?? target?.defaultModel;
 		if (!target || !runtime || !model) continue;

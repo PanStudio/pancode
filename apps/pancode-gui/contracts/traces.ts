@@ -26,7 +26,7 @@ export const TraceIdentity = Type.Object(
 	{
 		agentId: text,
 		task: text,
-		targetId: text,
+		connectionId: text,
 		model: text,
 		runtimeId: text,
 		node: optionalText,

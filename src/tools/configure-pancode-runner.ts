@@ -218,7 +218,7 @@ function applyChange(settings: PancodeSettings, change: ConfigurePancodeChange):
 }
 
 /** The target a `connections.<id>` path names: a saved id as written, or a new id without dots. */
-function targetIdOf(saved: PancodeSettings, path: string): { id: string } | { error: string } | null {
+function connectionIdOf(saved: PancodeSettings, path: string): { id: string } | { error: string } | null {
 	if (!path.startsWith("connections.")) return null;
 	const id = path.slice("connections.".length);
 	if (saved.connections.some((target) => target.id === id)) return { id };
@@ -233,10 +233,10 @@ function buildChange(
 	path: string,
 	value: string,
 ): { change: ConfigurePancodeChange; candidate: PancodeSettings } | { error: string } {
-	const targetId = targetIdOf(saved, path);
+	const targetId = connectionIdOf(saved, path);
 	if (targetId !== null && "error" in targetId) return targetId;
 	if (targetId !== null) {
-		const merged = mergeTarget(
+		const merged = mergeConnection(
 			saved.connections.find((target) => target.id === targetId.id),
 			targetId.id,
 			value,
@@ -264,7 +264,7 @@ function buildChange(
  * saved target, so fields it may not touch (pricing, cache, lifecycle,
  * concurrency, trust, runtime sub-config) survive unchanged.
  */
-function mergeTarget(
+function mergeConnection(
 	existing: ConnectionDescriptor | undefined,
 	id: string,
 	value: string,

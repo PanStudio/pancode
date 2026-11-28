@@ -8,7 +8,7 @@ import type { ConnectionDescriptor } from "../../types/connection-descriptor.js"
 import type { RerankResult } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { synthLocalModel, targetRootUrl, withV1 } from "../common/local-synth.js";
+import { connectionRootUrl, synthLocalModel, withV1 } from "../common/local-synth.js";
 import { probeLlamaCppProps, probeOpenAIModels } from "../common/probe-helpers.js";
 
 const defaultCapabilities: CapabilityFlags = {
@@ -24,8 +24,8 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: 0,
 };
 
-function targetUrl(target: ConnectionDescriptor): string | null {
-	return targetRootUrl(target);
+function connectionUrl(target: ConnectionDescriptor): string | null {
+	return connectionRootUrl(target);
 }
 
 interface JinaRerankResponse {
@@ -47,7 +47,7 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 	defaultCapabilities,
 	hidden: true,
 	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
@@ -65,7 +65,7 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 		return result;
 	},
 	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) return [];
 		return probeOpenAIModels(base, ctx);
 	},
@@ -77,7 +77,7 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "openai-completions",
 			provider: "llamacpp",
-			baseUrlForTarget: withV1,
+			baseUrlForConnection: withV1,
 		});
 	},
 	async rerank(
@@ -86,7 +86,7 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 		documents: string[],
 		ctx: ProbeContext,
 	): Promise<RerankResult> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) throw new Error("connection has no url");
 		const modelId = target.defaultModel ?? "default";
 		const req = {

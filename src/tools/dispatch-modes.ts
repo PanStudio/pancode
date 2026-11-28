@@ -120,13 +120,15 @@ export async function runSequential(
 				completion.catch(() => {});
 				backgrounded = true;
 				if (collective !== null) closeWhenSettled(collective, completion, collective.tasks.slice(index + 1));
+				const collectiveRef = collective !== null ? { ledger: collective.ledger, collective: collective.collective } : null;
 				throw new DispatchBackgroundedError(
-					newGateGroupId("batch"),
+					collectiveRef !== null ? `${collectiveRef.ledger}/${collectiveRef.collective}` : newGateGroupId("batch"),
 					[{ runId: handle.runId, assignmentId: handle.runId, agentId: request.agentId }],
 					[...runs],
 					requests.slice(index + 1).map((later) => later.agentId),
 					null,
 					settled.kind === "yield" ? settled.views : [],
+					collectiveRef,
 				);
 			}
 			activeRunId = null;
@@ -292,7 +294,7 @@ export async function runBatch(
 			backgrounded = true;
 			closeWhenSettled(collective, completion);
 			throw new DispatchBackgroundedError(
-				handle.batchId,
+				`${board.ledger}/${board.collective}`,
 				handle.assignmentIds.map((runId, index) => ({
 					runId,
 					assignmentId: runId,
@@ -302,6 +304,7 @@ export async function runBatch(
 				[],
 				board,
 				settled.kind === "yield" ? settled.views : [],
+				board,
 			);
 		}
 		const { summaries, receipts } = settled.value;

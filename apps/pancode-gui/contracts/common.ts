@@ -33,7 +33,7 @@ export type ProblemCode = Static<typeof ProblemCode>;
 export const ModelSelectionRefusal = Type.Object(
 	{
 		code: Type.Literal("model_not_declared"),
-		targetId: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
+		connectionId: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
 		requestedModel: Type.Union([Type.String({ maxLength: 256 }), Type.Null()]),
 		availableModels: Type.Array(Type.String({ maxLength: 256 }), { maxItems: 64 }),
 		remedy: Type.String({ maxLength: 1024 }),

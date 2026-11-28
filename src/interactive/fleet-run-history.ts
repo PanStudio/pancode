@@ -73,7 +73,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus): DispatchBoar
 		...(run.requestOrigin !== undefined ? { requestOrigin: run.rootRequestOrigin ?? run.requestOrigin } : {}),
 		runtimeKind: run.runtimeKind,
 		runtimeId: run.runtimeId,
-		targetId: run.targetId,
+		targetId: run.connectionId,
 		wireModelId: run.wireModelId,
 		taskSummary: fleetNodeTaskBrief(run.task),
 		status,
