@@ -27,16 +27,11 @@ import {
 	type CollectivesDeltasRequest,
 	CollectivesFollowResult,
 	CollectivesSnapshot,
-	CollectivesUpdateNotification,
 } from "../../contracts/collectives.js";
 import { ConnectionProbe, SessionConnections } from "../../contracts/connections.js";
 import { WireContextLedger } from "../../contracts/context-ledger.js";
 import { ContextOperationStatus } from "../../contracts/context-work.js";
-import {
-	ELICITATION_CANCEL_METHOD,
-	ELICITATION_REQUEST_METHOD,
-	type ElicitationSubmission,
-} from "../../contracts/elicitation.js";
+import type { ElicitationSubmission } from "../../contracts/elicitation.js";
 import { ExtensionReload, HubReload, SessionExtensions } from "../../contracts/extensions.js";
 import {
 	FleetPreview,
@@ -45,12 +40,8 @@ import {
 	FleetRunResult,
 } from "../../contracts/fleet-run.js";
 import { HandoffCanceled, HandoffCommitted, HandoffDraft } from "../../contracts/handoff.js";
-import {
-	INTERVIEW_CANCEL_METHOD,
-	INTERVIEW_REQUEST_METHOD,
-	type InterviewSubmission,
-} from "../../contracts/interviews.js";
-import { PERMISSION_WITHDRAW_METHOD, type PermissionDecision } from "../../contracts/permissions.js";
+import type { InterviewSubmission } from "../../contracts/interviews.js";
+import type { PermissionDecision } from "../../contracts/permissions.js";
 import { SnapshotList, SnapshotOutcome, SnapshotPlan } from "../../contracts/rewind.js";
 import type { SetConfigOption } from "../../contracts/session-config.js";
 import { applySessionDelta, boundedText, emptySession } from "../../contracts/session-projection.js";
@@ -62,7 +53,6 @@ import {
 	type DispatchSteerRequest,
 	DispatchSteerResult,
 	InterruptResult,
-	QueueChanged,
 	QueueCleared,
 	type QueueEditRequest,
 	QueueEditResult,
@@ -72,7 +62,7 @@ import {
 	type SteerRequest,
 	SteerResult,
 } from "../../contracts/steering.js";
-import { TelemetryQuota, TelemetryUpdate } from "../../contracts/telemetry.js";
+import { TelemetryQuota } from "../../contracts/telemetry.js";
 import { SessionUsage } from "../../contracts/usage.js";
 import type { AcpSafeSettingsPatch as SafeSettingsPatch } from "../../contracts/wire.js";
 import {
@@ -85,7 +75,6 @@ import {
 	ACP_COLLECTIVES_DELTAS_METHOD,
 	ACP_COLLECTIVES_FOLLOW_METHOD,
 	ACP_COLLECTIVES_SNAPSHOT_METHOD,
-	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 	ACP_COMMANDS_INVOKE_METHOD,
 	ACP_COMMANDS_LIST_METHOD,
 	ACP_CONNECTIONS_LIST_METHOD,
@@ -93,7 +82,6 @@ import {
 	ACP_CONTEXT_LEDGER_METHOD,
 	ACP_DECISION_SUPERSEDE_METHOD,
 	ACP_DISPATCH_STEER_METHOD,
-	ACP_EVENT_NOTIFICATION,
 	ACP_EXTENSIONS_LIST_METHOD,
 	ACP_EXTENSIONS_RELOAD_METHOD,
 	ACP_FLEET_PREVIEW_METHOD,
@@ -103,8 +91,6 @@ import {
 	ACP_HANDOFF_PREPARE_METHOD,
 	ACP_HUB_RELOAD_METHOD,
 	ACP_MEMORY_PROPOSE_METHOD,
-	ACP_QUEUE_CHANGED_NOTIFICATION,
-	ACP_READOUTS_NOTIFICATION,
 	ACP_SESSION_CANCEL_METHOD,
 	ACP_SESSION_FORK_METHOD,
 	ACP_SESSION_INTERRUPT_METHOD,
@@ -117,52 +103,29 @@ import {
 	ACP_SESSION_TREE_METHOD,
 	ACP_SETTINGS_GET_SAFE_METHOD,
 	ACP_SETTINGS_PATCH_SAFE_METHOD,
-	ACP_TELEMETRY_UPDATE_NOTIFICATION,
 	ACP_TRUNCATED_META_KEY,
 	AcpConnectionList,
-	AcpReadoutsNotification,
 	type AcpAutonomyLevelSchema as AutonomyLevel,
 	AcpSafeSettings as SafeSettings,
 } from "../../contracts/wire.js";
 import { ACP_CONTEXT_STATUS_METHOD } from "../pancode/http-shims.js";
-import { startAcpChild } from "../process-policy.js";
 import { withLedgerDisplay } from "../services/context-display.js";
 import type { EventHub } from "../services/event-hub.js";
 import { AppProblem, projected } from "../services/problem.js";
 import type { WorkspaceService } from "../services/workspaces.js";
 import type { AppFiles } from "../state/files.js";
 import type { Entry } from "./child-entry.js";
-import {
-	CANCEL_TIMEOUT_MS,
-	crashNotice,
-	DROPPED_FRAMES_PER_TURN,
-	FrameFault,
-	STDERR_TAIL_BYTES,
-	STOP_FORCED,
-	STOP_UNCONFIRMED,
-} from "./child-lifecycle.js";
+import { CANCEL_TIMEOUT_MS, crashNotice, STOP_FORCED, STOP_UNCONFIRMED } from "./child-lifecycle.js";
 import { type ChildRow, ChildrenFile } from "./children-file.js";
-import { AcpClient, acpProblem, record } from "./client.js";
-import { Elicitations } from "./elicitations.js";
-import { EventFault, fleetEvent } from "./fleet-events.js";
-import { Interviews } from "./interviews.js";
-import { Permissions, type PermissionTimers } from "./permissions.js";
-import { projectSessionOverview, SessionWorkers } from "./session-overview.js";
+import { type AcpClient, record } from "./client.js";
+import type { PermissionTimers } from "./permissions.js";
+import { projectSessionOverview } from "./session-overview.js";
 import { control, unboundControl } from "./supervisor/control-children.js";
-import { jobChanged, liveJobs, seedJobs } from "./supervisor/job-projection.js";
+import { liveJobs } from "./supervisor/job-projection.js";
+import { openSession } from "./supervisor/open-session.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
-import { update } from "./supervisor/session-update.js";
 import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
-import {
-	admit,
-	begin,
-	failTurn,
-	finish,
-	finishReplay,
-	hasQueue,
-	runningTurns,
-	turnFailure,
-} from "./supervisor/turn-slots.js";
+import { admit, begin, failTurn, finish, finishReplay, runningTurns, turnFailure } from "./supervisor/turn-slots.js";
 import { sessionResultTelemetry } from "./telemetry.js";
 
 /** A branch change reads and replays a whole session, which a long one makes slow. */
@@ -202,7 +165,7 @@ export class Supervisor {
 	/** The autonomy each parked task was at, so "Run without approvals" comes back with the task. */
 	readonly parkedAutonomy = new Map<string, "default" | "yolo">();
 	/** The highest revision any session here has published. A reloaded session starts above it. */
-	private floor = 0;
+	floor = 0;
 	private readonly opening = new Set<Promise<SessionSnapshot>>();
 	readonly controls = new Set<Promise<void>>();
 	readonly workspaceControls = new Set<AbortController>();
@@ -220,13 +183,13 @@ export class Supervisor {
 		admit(this);
 	}
 	constructor(
-		private readonly workspaces: WorkspaceService,
+		readonly workspaces: WorkspaceService,
 		files: AppFiles,
-		private readonly hub: EventHub,
+		readonly hub: EventHub,
 		readonly env: NodeJS.ProcessEnv = process.env,
 		/** Turns that may run at once across every session. Open sessions are not limited. */
 		turnCapacity = DEFAULT_TURN_CAPACITY,
-		private readonly permissionTimers?: PermissionTimers,
+		readonly permissionTimers?: PermissionTimers,
 		private readonly recover?: (
 			cwd: string,
 			sessionId: string,
@@ -407,7 +370,7 @@ export class Supervisor {
 			await this.wake(existingId);
 			return this.get(existingId);
 		}
-		return this.track(this.openSession(workspaceId, existingId, false, label));
+		return this.track(openSession(this, workspaceId, existingId, false, label));
 	}
 	private async track(pending: Promise<SessionSnapshot>) {
 		this.opening.add(pending);
@@ -417,31 +380,11 @@ export class Supervisor {
 			this.opening.delete(pending);
 		}
 	}
-	/**
-	 * Autonomy is a GUI-held override; routing controls come from the restored ACP session.
-	 * Reapplying a cached route would overwrite newer ledger choices made through another client (AUD-3).
-	 */
-	private async restoreChoices(entry: Entry, id: string) {
-		const level = this.parkedAutonomy.get(id);
-		this.parkedAutonomy.delete(id);
-		const refused = (error: unknown) => {
-			console.error(
-				`[pancode:gui] session ${id} could not restore a choice: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		};
-		if (level !== undefined) {
-			try {
-				await entry.client.autonomy(id, level);
-			} catch (error) {
-				refused(error);
-			}
-		}
-	}
 	/** Start a parked session's child again. Its transcript is the kept snapshot, so clients see only the state change. */
 	private wake(id: string) {
 		let job = this.waking.get(id);
 		if (!job) {
-			job = this.track(this.openSession(this.snapshot(id).workspaceId, id, true))
+			job = this.track(openSession(this, this.snapshot(id).workspaceId, id, true))
 				.then(() => undefined)
 				.finally(() => this.waking.delete(id));
 			this.waking.set(id, job);
@@ -470,262 +413,6 @@ export class Supervisor {
 		}
 		if (this.snapshot(id).state === "parked") await this.wake(id);
 		return {};
-	}
-	private async openSession(workspaceId: string, existingId?: string, resume = false, label?: string) {
-		if (this.stopping) throw new AppProblem("unavailable", "The server is shutting down.");
-		if (existingId && (this.entries.has(existingId) || this.loading.has(existingId)))
-			throw new AppProblem("conflict", "Session is already open in this server.");
-		this.starting++;
-		if (existingId) this.loading.add(existingId);
-		let entry: Entry | undefined;
-		try {
-			const workspace = await this.workspaces.get(workspaceId),
-				transport = await startAcpChild(workspace.path, this.env),
-				id = existingId ?? randomUUID();
-			if (!transport.pid) {
-				await transport.forceTerminate();
-				throw new AppProblem("upstream_acp", "ACP child did not start.");
-			}
-			let row: ChildRow;
-			try {
-				row = await this.children.record(transport.pid, id, workspaceId);
-			} catch (error) {
-				await transport.forceTerminate();
-				throw error;
-			}
-			entry = {
-				id,
-				cwd: workspace.path,
-				client: new AcpClient(transport),
-				row,
-				turnId: null,
-				replay: null,
-				closing: false,
-				bound: false,
-				eventSequence: 0,
-				activeAt: performance.now(),
-				queueEmpty: null,
-				queueVersion: 0,
-				...(resume ? { resuming: true } : {}),
-			};
-			// A session loaded again starts above every revision this server has published, so a window
-			// still holding its earlier snapshot takes the new one instead of ignoring it as older.
-			if (!resume)
-				this.snapshots.set(
-					id,
-					existingId
-						? { ...emptySession(id, workspaceId), revision: this.floor + 1, label: label || null }
-						: emptySession(id, workspaceId),
-				);
-			this.entries.set(id, entry);
-			this.starting--;
-			const owned = entry;
-			owned.permissions = new Permissions(
-				(type, permission) =>
-					this.publish({ type, payload: { resource: owned.id, revision: this.revision(owned.id), permission } }),
-				() => this.cancelEntry(owned),
-				this.permissionTimers,
-				(reason) =>
-					this.notice(owned, `PanCode asked for an approval this window could not show, so it was declined. (${reason})`),
-			);
-			// Stderr can carry paths and model text: it stays in memory and in this task's own crash notice.
-			transport.onStderr((chunk) => {
-				owned.stderrTail = `${owned.stderrTail ?? ""}${chunk}`.slice(-STDERR_TAIL_BYTES);
-			});
-			owned.interviews = new Interviews((round) =>
-				this.hub.publish({ type: "interview.changed", payload: { resource: owned.id, round } }),
-			);
-			transport.onRequest(INTERVIEW_REQUEST_METHOD, (params) => {
-				if (!owned.client.capabilities.interviews)
-					throw new AppProblem("conflict", "This peer has not announced interview support.");
-				return owned.interviews?.request(owned.id, owned.turnId, params);
-			});
-			transport.onNotification(INTERVIEW_CANCEL_METHOD, (params) => {
-				if (owned.client.capabilities.interviews?.cancel === INTERVIEW_CANCEL_METHOD)
-					owned.interviews?.withdraw(owned.id, params);
-			});
-			owned.elicitations = new Elicitations((prompt) =>
-				this.hub.publish({ type: "elicitation.changed", payload: { resource: owned.id, prompt } }),
-			);
-			transport.onRequest(ELICITATION_REQUEST_METHOD, (params) => {
-				if (!owned.client.capabilities.elicitation)
-					throw new AppProblem("conflict", "This peer has not announced MCP elicitation support.");
-				return owned.elicitations?.request(owned.id, owned.turnId, params);
-			});
-			transport.onNotification(ELICITATION_CANCEL_METHOD, (params) => {
-				if (owned.client.capabilities.elicitation?.cancel === ELICITATION_CANCEL_METHOD)
-					owned.elicitations?.withdraw(owned.id, params);
-			});
-			transport.onNotification(PERMISSION_WITHDRAW_METHOD, (params) => {
-				const withdrawn = record(params);
-				if (withdrawn.sessionId === owned.id) owned.permissions?.withdraw(withdrawn.requestId);
-			});
-			transport.onNotification(ACP_QUEUE_CHANGED_NOTIFICATION, (params) => {
-				if (record(params).sessionId !== owned.id) return;
-				owned.queueEmpty = null;
-				owned.queueVersion++;
-				const changed = Value.Clean(QueueChanged, structuredClone(params));
-				if (Value.Check(QueueChanged, changed) && changed.sessionId === owned.id) {
-					owned.queueEmpty = changed.entries.length === 0;
-					this.hub.publish({ type: "queue.changed", payload: { resource: owned.id, entries: changed.entries } });
-				}
-			});
-			// The agent coalesces telemetry_update to at most 10 Hz; the host forwards it as an invalidation for the
-			// session it names and reads nothing itself (#434). A health or quota notice has no session and stays here.
-			transport.onNotification(ACP_TELEMETRY_UPDATE_NOTIFICATION, (params) => {
-				const update = Value.Clean(TelemetryUpdate, structuredClone(params));
-				if (Value.Check(TelemetryUpdate, update) && update.sessionId === owned.id)
-					this.hub.publish({ type: "telemetry.updated", payload: { resource: owned.id, update } });
-			});
-			// Coalesced wake notice from `_pancode/collectives/updated` (spec 8, 13 V3): invalidation only;
-			// the client pulls deltas or resyncs on its own schedule.
-			transport.onNotification(ACP_COLLECTIVES_UPDATE_NOTIFICATION, (params) => {
-				const notice = Value.Clean(CollectivesUpdateNotification, structuredClone(params));
-				if (Value.Check(CollectivesUpdateNotification, notice) && notice.sessionId === owned.id)
-					this.hub.publish({
-						type: "collectives.updated",
-						payload: { resource: owned.id, ledger: notice.ledger, seq: notice.seq },
-					});
-			});
-			// Each frame replaces the session's readouts whole. It is checked as sent, not cleaned first: cleaning would
-			// strip an unknown property and pass a frame this build does not understand. A bad frame is dropped and the
-			// turn goes on; one older than the newest applied is dropped too.
-			transport.onNotification(ACP_READOUTS_NOTIFICATION, (params) => {
-				if (!owned.client.capabilities.readouts || (owned.bound && record(params).sessionId !== owned.id)) return;
-				const frame = structuredClone(params);
-				if (!Value.Check(AcpReadoutsNotification, frame)) return;
-				if (frame.sequence <= (owned.readoutsSequence ?? -1)) return;
-				owned.readoutsSequence = frame.sequence;
-				// The open frame follows the session/new result, which can land before the server binds the id it names.
-				if (!owned.bound) owned.readoutsEarly = frame;
-				else
-					this.publish({
-						type: "session.telemetry",
-						payload: { resource: owned.id, revision: this.revision(owned.id), telemetry: { readouts: frame.readouts } },
-					});
-			});
-			transport.onNotification("session/update", (params) => {
-				try {
-					update(this, owned, params);
-				} catch (error) {
-					const kind = record(record(params).update).sessionUpdate;
-					this.dropFrame(
-						owned,
-						error instanceof FrameFault ? error.faultClass : "unreadable frame",
-						typeof kind === "string" && /^[a-z_]{1,64}$/u.test(kind) ? kind : "session/update",
-					);
-				}
-			});
-			transport.onRequest("session/request_permission", (params) => {
-				try {
-					return owned.permissions?.request(owned.id, owned.turnId, params, this.snapshot(owned.id).timeline);
-				} catch {
-					// Every non-operator answer is `cancelled`; the session keeps running.
-					console.error(`[pancode:gui] declined an unreadable approval request on session ${owned.id}`);
-					this.notice(
-						owned,
-						"PanCode asked for an approval this window could not show, so it was declined. (unreadable request)",
-					);
-					return { outcome: { outcome: "cancelled" } };
-				}
-			});
-			transport.onNotification(ACP_EVENT_NOTIFICATION, (params) => {
-				// A resume repeats facts the kept snapshot already holds. A new session can report a fact, such
-				// as a target that is down, before its response binds the server's id; that frame names an id
-				// this entry does not have yet, and failing on it used to end the child before the task opened.
-				if (owned.resuming || (!owned.bound && record(params).sessionId !== owned.id)) return;
-				try {
-					const projected = fleetEvent(params, owned.id, owned.eventSequence);
-					// The sequence advances even for a dropped kind, so a later frame
-					// is still checked against the newest number this session saw
-					// rather than against the last one that happened to project.
-					owned.eventSequence = projected.sequence;
-					if (projected.type === "context.activity") {
-						if (projected.activity.operation?.cwd !== owned.cwd)
-							throw new AppProblem("upstream_acp", "ACP context activity identifies another workspace.");
-						this.publish({
-							type: "context.activity",
-							payload: { resource: owned.id, revision: this.revision(owned.id), activity: projected.activity },
-						});
-						return;
-					}
-					if (projected.type === "job.changed") {
-						jobChanged(this, owned, projected.job);
-						return;
-					}
-					if (projected.type === null) {
-						console.error(`[pancode:gui] dropped an unrecognized _pancode/event kind on session ${owned.id}`);
-						return;
-					}
-					owned.workers ??= new SessionWorkers();
-					owned.workers.observe(projected.item.fact);
-					// The type and the schema the item was checked against both come
-					// from the same `ACP_TO_WEB_EVENT` row, so the pairing cannot
-					// disagree; TypeScript just cannot see that across the call.
-					this.publish({
-						type: projected.type,
-						payload: { resource: owned.id, revision: this.revision(owned.id), item: projected.item },
-					} as SessionDelta);
-				} catch (error) {
-					const fault = error instanceof EventFault ? error.faultClass : "unreadable frame";
-					// A sequence that went backwards is taken as the engine's new count, so later frames are read again.
-					const sequence = record(params).sequence;
-					if (fault === "event sequence" && Number.isSafeInteger(sequence)) owned.eventSequence = sequence as number;
-					this.dropFrame(owned, fault, "_pancode/event");
-				}
-			});
-			await entry.client.initialize();
-			const boundId = await entry.client.open(workspace.path, existingId, !resume);
-			delete entry.resuming;
-			if (entry.replay !== null && entry.turnId) finishReplay(this, entry);
-			if (resume) await this.restoreChoices(entry, boundId);
-			if (boundId !== id) {
-				if (this.entries.has(boundId))
-					throw new AppProblem("upstream_acp", "ACP returned an already-bound session identity.");
-				this.entries.delete(id);
-				this.snapshots.delete(id);
-				entry.id = boundId;
-				this.entries.set(boundId, entry);
-				this.snapshots.set(boundId, { ...emptySession(boundId, workspaceId), label: label || null });
-			}
-			await this.children.bind(row, boundId);
-			entry.bound = true;
-			const early = entry.readoutsEarly;
-			delete entry.readoutsEarly;
-			this.publish({
-				type: "session.telemetry",
-				payload: {
-					resource: boundId,
-					revision: this.revision(boundId),
-					telemetry:
-						early?.sessionId === boundId ? { ...entry.client.telemetry, readouts: early.readouts } : entry.client.telemetry,
-				},
-			});
-			const config = entry.client.config ?? (resume && this.snapshot(boundId).config ? { options: [] } : undefined);
-			if (config)
-				this.publish({
-					type: "session.configured",
-					payload: { resource: boundId, revision: this.revision(boundId), config },
-				});
-			if (this.stopping) {
-				await retire(this, entry);
-				throw new AppProblem("unavailable", "Server shut down while opening the session.");
-			}
-			entry.activeAt = performance.now();
-			this.state(boundId, "open");
-			if (hasQueue(entry)) await this.queue(boundId).catch(() => {});
-			else entry.queueEmpty = true;
-			if (entry.client.capabilities.context?.status === ACP_CONTEXT_STATUS_METHOD) await this.contextStatus(boundId);
-			await seedJobs(this, boundId);
-			if (entry.client.capabilities.collectives) void this.followCollectives(boundId).catch(() => {});
-			return this.get(boundId);
-		} catch (error) {
-			if (entry) await retire(this, entry);
-			throw acpProblem(error);
-		} finally {
-			if (!entry) this.starting--;
-			if (existingId) this.loading.delete(existingId);
-		}
 	}
 	startTurn(id: string, text: string, images: ReadonlyArray<TurnImage> = [], files: ReadonlyArray<TurnFile> = []) {
 		const entry = this.entries.get(id);
@@ -768,23 +455,6 @@ export class Supervisor {
 			});
 		else entry.prompt = run();
 		return { turnId };
-	}
-	/**
-	 * A frame this app cannot read is skipped and the session, its turn and its child go on. The task
-	 * hears once per fault class; a turn that keeps sending them is failed, never the child.
-	 */
-	private dropFrame(entry: Entry, faultClass: string, kind: string) {
-		console.error(`[pancode:gui] dropped an unreadable ${kind} frame on session ${entry.id} (${faultClass})`);
-		const faults = entry.frameFaults ?? new Set<string>();
-		entry.frameFaults = faults;
-		if (!faults.has(faultClass)) {
-			faults.add(faultClass);
-			this.notice(entry, `PanCode sent an update this window could not read; it was skipped. (${faultClass})`);
-		}
-		if (entry.turnId === null) return;
-		entry.droppedFrames = (entry.droppedFrames ?? 0) + 1;
-		if (entry.droppedFrames > DROPPED_FRAMES_PER_TURN)
-			failTurn(this, entry, new AppProblem("upstream_acp", "Too many unreadable updates from PanCode in one turn."));
 	}
 	/** Keeps the task's newest 32 distinct notice texts. */
 	notice(entry: Entry, value: string) {
@@ -862,7 +532,7 @@ export class Supervisor {
 		return {};
 	}
 	/** A stop the agent has not confirmed keeps the session: a busy agent answering late is normal. */
-	private async cancelEntry(entry: Entry) {
+	async cancelEntry(entry: Entry) {
 		try {
 			await entry.client.request(ACP_SESSION_CANCEL_METHOD, { sessionId: entry.id }, this.cancelTimeoutMs);
 			entry.permissions?.cancel();
