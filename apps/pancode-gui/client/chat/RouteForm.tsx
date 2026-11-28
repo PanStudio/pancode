@@ -9,6 +9,7 @@ import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionConfig } from "../../contracts/session-config.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
 import { ApiProblem, type Client } from "../api/client.js";
+import { sessionSettingsQuery } from "../api/route-queries.js";
 import { sessionQuery } from "../api/session-query.js";
 import { announce } from "../interaction/announcer.js";
 import { modelAfterConnectionChange, modelRefusalChoices, modelSelectionRefusal } from "../pages/model-picker-model.js";
@@ -61,8 +62,7 @@ export function RouteForm({
 		enabled: list,
 	});
 	const sessionSettings = useQuery({
-		queryKey: ["session-settings", sessionId],
-		queryFn: () => client.call(routes.sessionSettings, input),
+		...sessionSettingsQuery(client, sessionId),
 		enabled: canReadSettings,
 	});
 	const [edited, setEdited] = useState<RouteDraft | null>(null);
@@ -136,11 +136,9 @@ export function RouteForm({
 			if (!savedReported) throw new Error("Read your saved defaults before updating them.");
 			const patch = savedRoutePatch(requested, savedReported);
 			if (Object.keys(patch).length === 0) return;
-			await client.call(routes.patchSessionSettings, { ...input, body: patch }, crypto.randomUUID());
-			await Promise.all([
-				queries.invalidateQueries({ queryKey: ["session-settings", sessionId] }),
-				queries.invalidateQueries({ queryKey: ["settings-report"] }),
-			]);
+			const saved = await client.call(routes.patchSessionSettings, { ...input, body: patch }, crypto.randomUUID());
+			queries.setQueryData(sessionSettingsQuery(client, sessionId).queryKey, saved);
+			await queries.invalidateQueries({ queryKey: ["settings-report"] });
 		},
 		onSuccess: () => {
 			announce("Saved connection, model and thinking as your default for new sessions.");

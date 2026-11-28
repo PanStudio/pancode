@@ -35,6 +35,7 @@ import type { SessionSnapshot } from "../../contracts/sessions.js";
 import type { CommandRequest, QueueEditRequest, QueueSnapshot } from "../../contracts/steering.js";
 import type { Client } from "../api/client.js";
 import { queueSnapshot } from "../api/events.js";
+import { workspaceFilesQuery } from "../api/route-queries.js";
 import { Icon } from "../design/icons.js";
 import { StatusMark } from "../design/status.js";
 import { Keycaps } from "../interaction/Keycaps.js";
@@ -305,14 +306,8 @@ export const Composer = memo(function Composer({
 	const mention =
 		sessionState === "open" && !paletteOpen && draft.text.includes("@") ? mentionQuery(draft.text, caret) : null;
 	const files = useQuery({
-		queryKey: ["workspace-files", workspaceId, mention?.path ?? ""],
-		queryFn: () =>
-			client.call(routes.workspaceFiles, { params: { id: workspaceId }, query: { input: mention?.path ?? "" }, body: {} }),
+		...workspaceFilesQuery(client, workspaceId, mention?.path ?? ""),
 		enabled: mention !== null && workspaceId !== "",
-		staleTime: 4_000,
-		retry: false,
-		// The previous list stays up while the next keystroke's answer is on its way.
-		placeholderData: (previous) => previous,
 	});
 	const fileMatches = mention === null ? [] : (files.data?.matches ?? []);
 	// Read from the cache when the list is built, never subscribed to: the composer must not render

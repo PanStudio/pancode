@@ -721,7 +721,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	const live = await showBackgroundPage(directory, Number(new URL(url).port)).catch(() => "unknown");
 	await openApp(url, process.env, directory, live === "shown").catch((error: unknown) => {
 		console.log(`[pancode:gui] ${url}`);
-		console.error("[pancode:gui] Could not open the browser. Open the printed URL manually.");
+		console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
 		throw new Error(`Desktop launch failed: ${error instanceof Error ? error.message : String(error)}`);
 	});
 }

@@ -7,6 +7,7 @@ import type { ToolInvokeOptions } from "../../registry/contract.js";
 import { resolveToolPromptHint, type ToolResult, type ToolSpec } from "../../tool-spec.js";
 import { gatewayExamples } from "../guidance.js";
 import {
+	type AdmittedSurface,
 	admissionNotes,
 	allowedSet,
 	autonomyNote,
@@ -70,7 +71,7 @@ export function describedGatewaySpec(
 	ctx: GatewayToolContext,
 	spec: ToolSpec,
 	direct: boolean,
-	allowed: ReadonlySet<string> | null,
+	allowed: AdmittedSurface | null,
 ) {
 	const name = spec.name;
 	const kind = gatewayCapabilityKind(spec.name);

@@ -11,6 +11,7 @@ import { StatusMark } from "../design/status.js";
 import { Keycaps } from "../interaction/Keycaps.js";
 import { formatKeybinding, KEYBINDINGS } from "../interaction/keybindings.js";
 import { requestReport } from "../report/report-events.js";
+import { problemReportRowView } from "../report/report-row-model.js";
 import { useShell } from "../shell/shell-context.js";
 import { settingsDestination } from "../shell/shell-model.js";
 import { setThemeChoice, type ThemeChoice, useTheme } from "../shell/theme.js";
@@ -161,7 +162,7 @@ export function GeneralPage({ client }: { client: Client }) {
 					) : (
 						<>
 							<div className="general__actions">
-								<button type="button" onClick={() => requestReport({})}>
+								<button type="button" onClick={() => requestReport({ workspaceId })}>
 									Report a problem
 								</button>
 								<button type="button" disabled={reports.isFetching} onClick={() => void reports.refetch()}>
@@ -179,23 +180,23 @@ export function GeneralPage({ client }: { client: Client }) {
 							) : null}
 							{reports.data && reports.data.rows.length > 0 ? (
 								<ul className="general__reports" aria-label="Problem reports">
-									{reports.data.rows.map((row) => (
-										<li key={row.id}>
-											<StatusMark
-												tone={row.state === "sent" ? "success" : "neutral"}
-												label={row.state === "sent" ? "Sent" : "Draft"}
-											/>
-											<span className="general__report-title">
-												{row.title || `${row.kind} report`}
-												<small> · {row.kind}</small>
-											</span>
-											{row.url && /^https?:\/\//.test(row.url) ? (
-												<a className="general__link" href={row.url} target="_blank" rel="noreferrer">
-													Open report
-												</a>
-											) : null}
-										</li>
-									))}
+									{reports.data.rows.map((row) => {
+										const view = problemReportRowView(row);
+										return (
+											<li key={row.id}>
+												<StatusMark tone={view.tone} label={view.stateLabel} />
+												<span className="general__report-title">
+													{view.title}
+													<small> · {row.kind}</small>
+												</span>
+												{view.href ? (
+													<a className="general__link" href={view.href} target="_blank" rel="noreferrer">
+														Open report
+													</a>
+												) : null}
+											</li>
+										);
+									})}
 								</ul>
 							) : null}
 						</>

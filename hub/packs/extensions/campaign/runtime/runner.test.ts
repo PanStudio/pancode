@@ -139,6 +139,7 @@ function input(overrides: Partial<CampaignInput> = {}): CampaignInput {
 		autonomy: "default",
 		probe: null,
 		grader: null,
+		arm: null,
 		...overrides,
 	};
 }
@@ -149,7 +150,7 @@ describe("campaign run", () => {
 			end({ end: RUN_END }),
 			end({ exitCode: 1, outcome: "failed", stderrTail: "x\nerror: broke\n" }),
 		]);
-		const campaign = input({ probe: { extension: "desk", command: "status" } });
+		const campaign = input({ probe: { extension: "desk", command: "status" }, arm: "fold-on" });
 		const progress: string[] = [];
 		const result = await runCampaign(fake.runs, new AbortController().signal, campaign, (line) => progress.push(line));
 		const dir = join(campaign.out, "01-one");
@@ -175,6 +176,8 @@ describe("campaign run", () => {
 		});
 		const [first, second] = result.entries;
 		assert.equal(first?.status, "completed");
+		assert.equal(first?.arm, "fold-on");
+		assert.equal(result.arm, "fold-on");
 		assert.equal(first?.metrics.sessionId, "s0");
 		assert.equal(first?.completion?.assessed, "partly_done");
 		assert.equal(first?.desk?.text, "desk ok");

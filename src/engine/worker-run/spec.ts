@@ -14,7 +14,7 @@ import { agentSkillToolPolicy } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { parseWorkerResultContract } from "../../domains/agents/result-contract.js";
 import { internalHelperResultSchema } from "../../domains/agents/result-contract-schema.js";
-import { applyModelCapabilityPatch } from "../../domains/providers/index.js";
+import { applyModelCapabilityPatch, pinConnectionCatalogRow } from "../../domains/providers/index.js";
 import { createProfileKnowledgeBase } from "../../domains/providers/profile-knowledge.js";
 import type { KnowledgeBase } from "../../domains/providers/types/knowledge-base.js";
 import { setValidationWrappers } from "../../domains/safety/check-prefix.js";
@@ -101,6 +101,8 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 
 	const kb = getKnowledgeBase();
 	const kbHit = kb.lookup(input.wireModelId, input.runtime.id);
+	// Before the model is built and before any call is priced: both read this row, as main did.
+	pinConnectionCatalogRow(input.connection, input.wireModelId, input.catalogRow);
 	const synthesized = input.runtime.synthesizeModel(input.connection, input.wireModelId, kbHit);
 	const model = applyModelCapabilityPatch(fauxModel ?? synthesized, input.modelCapabilities);
 

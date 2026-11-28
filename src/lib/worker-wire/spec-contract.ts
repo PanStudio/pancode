@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isAbsolute } from "node:path";
+import { type CatalogRow, parseCatalogRow } from "../../core/catalog-row.js";
 import { THINKING_LEVELS } from "../../core/defaults.js";
 import { MODEL_TIERS } from "../../core/model-tier.js";
 import type { ProtectedModelRef, ResidencyRole } from "../../core/residency-protection.js";
@@ -180,6 +181,11 @@ interface WorkerSpecFields {
 	runtimeId: string;
 	wireModelId: string;
 	modelCapabilities?: Partial<CapabilityFlags>;
+	/**
+	 * The connection's own price and limits for `wireModelId` (OpenRouter `/models/user`), which main priced
+	 * this route at. The worker prices its calls and builds its model from this row, not its own model cache.
+	 */
+	catalogRow?: CatalogRow;
 	sessionId?: string;
 	apiKey?: string;
 	/** Only local PanCode workers may re-resolve this credential profile. */
@@ -1440,6 +1446,8 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 		throw new Error("WorkerSpec.cacheLane must be a non-negative integer");
 	if (spec.modelCapabilities !== undefined)
 		validateCapabilityPatch(spec.modelCapabilities, "WorkerSpec.modelCapabilities");
+	if (spec.catalogRow !== undefined && parseCatalogRow(spec.catalogRow) === null)
+		throw new Error("WorkerSpec.catalogRow must carry non-negative rates and positive integer limits");
 	if (spec.responseSchema !== undefined) {
 		assertValidResponseSchema(spec.responseSchema, "WorkerSpec.responseSchema");
 		if (!runtimeSpeaksResponseSchemaDialect({ id: runtimeId, kind: runtimeKind, apiFamily: runtimeApiFamily })) {

@@ -8,7 +8,8 @@ import type { SessionSummary } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { emptyInput, problemCode } from "../api/client.js";
 import type { ConnectionState } from "../api/events.js";
-import { SWITCH_FRESHNESS, sessionCapabilitiesQuery } from "../api/queries.js";
+import { sessionCapabilitiesQuery } from "../api/queries.js";
+import { sessionSettingsQuery, workspaceQuery } from "../api/route-queries.js";
 import { useSharedSecond } from "../api/second-clock.js";
 import { sessionQuery } from "../api/session-query.js";
 import { advanceSessionReadScope, SESSION_CACHES, sessionBuffer } from "../api/sessions.js";
@@ -182,7 +183,6 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	const queries = useQueryClient();
 	const { controls, requestClose } = useSessionCommands();
 	const controlling = controls.records.some((row) => row.sessionId === id && row.stage !== "complete");
-	const input = { params: { id }, query: {}, body: {} };
 	const session = useQuery(sessionQuery(client, id));
 	// Ctrl+. takes the Stop button's path, naming the turn running when the key is pressed.
 	const stopRunningTurn = () => {
@@ -203,10 +203,8 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	});
 	const workspaceId = session.data?.workspaceId ?? "";
 	const workspace = useQuery({
-		queryKey: ["workspace", workspaceId],
-		queryFn: () => client.call(routes.workspace, { params: { id: workspaceId }, query: {}, body: {} }),
+		...workspaceQuery(client, workspaceId),
 		enabled: workspaceId !== "",
-		...SWITCH_FRESHNESS,
 	});
 
 	const capabilities = useQuery({
@@ -215,10 +213,8 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 		staleTime: Number.POSITIVE_INFINITY,
 	});
 	const sessionSettings = useQuery({
-		queryKey: ["session-settings", id],
-		queryFn: () => client.call(routes.sessionSettings, input),
+		...sessionSettingsQuery(client, id),
 		enabled: session.data?.state === "open" && capabilities.data?.settings?.get_safe === true,
-		...SWITCH_FRESHNESS,
 	});
 	const resume = useMutation({
 		mutationFn: (workspaceId: string) =>

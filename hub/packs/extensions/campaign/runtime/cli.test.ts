@@ -65,11 +65,13 @@ function result(input: CampaignInput, statuses: Array<CampaignResult["entries"][
 		repeat: 1,
 		autonomy: input.autonomy,
 		grader: input.grader,
+		arm: input.arm,
 		startedAt: "2026-01-01T00:00:00.000Z",
 		completedAt: "2026-01-01T00:01:00.000Z",
 		canceled: false,
 		entries: statuses.map((status, index) => ({
 			schemaVersion: 2,
+			arm: input.arm,
 			index,
 			repetition: 0,
 			label: `e${index}`,
@@ -256,6 +258,17 @@ describe("campaign command line", () => {
 		const answer = await runCampaignCli(empty, host({ path: pathOf(empty) }));
 		assert.equal(answer.exitCode, 0, answer.stderr);
 		assert.equal(runs[0]?.grader, join(root, "grader"));
+	});
+
+	it("records --arm on the input and the summary, and refuses a label it cannot be", async () => {
+		const { args, host, runs } = setup();
+		const answer = await runCampaignCli([...args, "--arm", "fold-off"], host());
+		assert.equal(runs[0]?.arm, "fold-off");
+		assert.ok(answer.stdout.includes("\narm fold-off\nentries and logs under "));
+		assert.equal(
+			(await runCampaignCli([...args, "--arm", "-x y"], host())).stderr,
+			usage("--arm takes at most 80 letters, digits and . _ @ / : + -, starting with a letter or digit"),
+		);
 	});
 
 	it("runs with the answers text and the longest timeout by default", async () => {

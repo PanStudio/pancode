@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { autonomyMenu, currentAutonomy } from "../client/chat/autonomy-model.js";
+import { autonomyConfirmState, autonomyFace, autonomyMenu, currentAutonomy } from "../client/chat/autonomy-model.js";
 
 const DEFAULT =
 	"Edits and commands inside this workspace go ahead. Commands run in a sandbox that limits what they can change. Riskier calls go to an automatic safety check, which runs them, refuses them or asks you. Decisions only you can make ask you directly.";
@@ -56,4 +56,34 @@ test("the session's mode is offered as the saved default only when it differs an
 	const confirmation = autonomyMenu(yolo, "default").defaultConfirmation;
 	assert.ok(confirmation.startsWith("Start every new session in YOLO? "));
 	assert.ok(confirmation.includes(YOLO));
+});
+
+test("autonomy face and confirmation state clear a stale YOLO prompt once the session switches or goes unknown", () => {
+	const def = { level: "default" as const, source: "settings", modes };
+	const yolo = { level: "yolo" as const, source: "session", modes };
+	const unknown = { level: "default" as const, source: "session", modes, unrecognized: "plan" };
+
+	assert.deepEqual(autonomyFace("default", autonomyMenu(def)), {
+		title: `Default. ${DEFAULT}`,
+		short: "Default",
+		icon: "shield",
+	});
+	assert.equal(autonomyFace("yolo", autonomyMenu(yolo)).icon, "bolt");
+	assert.equal(autonomyFace("default", autonomyMenu(unknown)).short, "Mode: plan");
+
+	assert.deepEqual(autonomyConfirmState("default", autonomyMenu(def, "yolo"), true, false), {
+		switchYolo: true,
+		saveDefaultOffer: undefined,
+		confirmDefaultYolo: false,
+	});
+	assert.deepEqual(autonomyConfirmState("yolo", autonomyMenu(yolo, "default"), true, false), {
+		switchYolo: false,
+		saveDefaultOffer: "yolo",
+		confirmDefaultYolo: false,
+	});
+	assert.deepEqual(autonomyConfirmState("default", autonomyMenu(unknown, "yolo"), true, true), {
+		switchYolo: false,
+		saveDefaultOffer: undefined,
+		confirmDefaultYolo: false,
+	});
 });
