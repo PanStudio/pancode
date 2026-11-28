@@ -22,7 +22,7 @@ import type { WriteRootContinuation } from "./write-root-requests.js";
 
 export function createRetryRunner(rt: DispatchRuntime) {
 	const { context } = rt;
-	const { agents, assignments, getEffectiveSettings, providers, targetCooldownReason } = rt.core;
+	const { agents, assignments, getEffectiveSettings, providers, connectionCooldownReason } = rt.core;
 
 	function assertRouteWithinApprovedEnvelope(req: DispatchRequest, effective: DispatchFailoverCandidate): void {
 		if (rt.retry.failoverModeFor(req) !== "approved") return;
@@ -192,7 +192,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					if (otherModelFallThrough) {
 						nextRoute = (refused) => {
 							const next = eligibleAlternateRoute(
-								{ agents, getEffectiveSettings, providers, targetCooldownReason },
+								{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 								run,
 								retryReq,
 								undefined,
@@ -210,7 +210,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				}
 				if (decision.excludedRouteParts.includes("connection")) {
 					const alternate = eligibleAlternateRoute(
-						{ agents, getEffectiveSettings, providers, targetCooldownReason },
+						{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 						run,
 						retryReq,
 					);
@@ -219,7 +219,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 						retryReq.model = alternate.model;
 						nextRoute = (refused) => {
 							const next = eligibleAlternateRoute(
-								{ agents, getEffectiveSettings, providers, targetCooldownReason },
+								{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 								run,
 								retryReq,
 								undefined,

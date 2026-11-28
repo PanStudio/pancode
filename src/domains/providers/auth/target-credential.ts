@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { TargetDescriptor } from "../types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import { envKeyCopyRef, type RuntimeAuthMetadata, targetCredentialKey, targetRequiresAuth } from "./storage.js";
 
 /** What removing a target does to the credential it read. */
@@ -8,15 +8,15 @@ export type TargetCredentialPlan =
 	| { action: "remove"; key: string }
 	| { action: "keep"; key: string; owner: { runtime: string } | { targets: ReadonlyArray<string> } };
 
-function credentialKeyOf(target: TargetDescriptor, runtimes: ReadonlyArray<RuntimeAuthMetadata>): string | null {
+function credentialKeyOf(target: ConnectionDescriptor, runtimes: ReadonlyArray<RuntimeAuthMetadata>): string | null {
 	const runtime = runtimes.find((entry) => entry.id === target.runtime);
 	if (runtime) return targetRequiresAuth(target, runtime) ? targetCredentialKey(target, runtime) : null;
 	return target.auth?.oauthProfile?.trim() || target.auth?.apiKeyRef?.trim() || null;
 }
 
 function ownKeyPlan(
-	removed: TargetDescriptor,
-	remaining: ReadonlyArray<TargetDescriptor>,
+	removed: ConnectionDescriptor,
+	remaining: ReadonlyArray<ConnectionDescriptor>,
 	runtimes: ReadonlyArray<RuntimeAuthMetadata>,
 ): TargetCredentialPlan | null {
 	const key = credentialKeyOf(removed, runtimes);
@@ -30,14 +30,14 @@ function ownKeyPlan(
 	return { action: "remove", key };
 }
 
-function keyVariableOf(target: TargetDescriptor): string | null {
+function keyVariableOf(target: ConnectionDescriptor): string | null {
 	return target.auth?.apiKeyEnvVar?.trim() || null;
 }
 
 /** The desktop app's stored copy of the key variable the target names (`env:<VAR>`), while no other target names it. */
 function envCopyPlan(
-	removed: TargetDescriptor,
-	remaining: ReadonlyArray<TargetDescriptor>,
+	removed: ConnectionDescriptor,
+	remaining: ReadonlyArray<ConnectionDescriptor>,
 ): TargetCredentialPlan | null {
 	const variable = keyVariableOf(removed);
 	if (variable === null) return null;
@@ -56,8 +56,8 @@ function envCopyPlan(
  * one target never signs out the runtime or a sibling.
  */
 export function planTargetCredentialRemoval(
-	removed: TargetDescriptor,
-	remaining: ReadonlyArray<TargetDescriptor>,
+	removed: ConnectionDescriptor,
+	remaining: ReadonlyArray<ConnectionDescriptor>,
 	runtimes: ReadonlyArray<RuntimeAuthMetadata>,
 ): TargetCredentialPlan[] {
 	return [ownKeyPlan(removed, remaining, runtimes), envCopyPlan(removed, remaining)].filter(

@@ -3,7 +3,7 @@
 
 import { codexAccountScope } from "../../core/codex-account.js";
 import { resolveAuthTarget, resolveRuntimeAuthTarget } from "../providers/auth/index.js";
-import type { RuntimeDescriptor, TargetDescriptor } from "../providers/index.js";
+import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
 import { createQuotaCache, DEFAULT_QUOTA_CACHE_TTL_MS, type QuotaCache } from "../quota/cache.js";
 import { observedAnthropicQuota, observedCodexQuota, STREAM_QUOTA_TTL_MS } from "../quota/observed.js";
 import { buildQuotaProviders, quotaProviderIdForRuntime } from "../quota/registry.js";
@@ -19,7 +19,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	const { getEffectiveSettings, now, providers } = rt.core;
 
 	/** The quota adapter that reads the credential a route spends now, or why none does. */
-	function routeQuotaProvider(target: TargetDescriptor, runtime: RuntimeDescriptor): QuotaProvider | string {
+	function routeQuotaProvider(target: ConnectionDescriptor, runtime: RuntimeDescriptor): QuotaProvider | string {
 		const providerId = quotaProviderIdForRuntime(runtime.id);
 		if (providerId === null) return `runtime ${runtime.id} reports no quota`;
 		if (resolveAuthTarget(target, runtime).providerId !== resolveRuntimeAuthTarget(runtime).providerId)
@@ -60,7 +60,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	 * now: a Codex stream event for the request's ChatGPT account, Anthropic headers for the OAuth profile (#423).
 	 */
 	function streamedRouteQuota(
-		target: TargetDescriptor,
+		target: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
 		nowMs: number,
 	): { snapshot: UsageSnapshot; source: BudgetPoolView["source"] } | null {
@@ -136,7 +136,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	}
 
 	/** The chat route by the effective settings, or null when there is none. */
-	function chatQuotaRoute(): { target: TargetDescriptor; runtime: RuntimeDescriptor } | null {
+	function chatQuotaRoute(): { target: ConnectionDescriptor; runtime: RuntimeDescriptor } | null {
 		const target = providers.getTarget(getEffectiveSettings()?.chat?.connection ?? "");
 		const runtime = target === null ? null : providers.getRuntime(target.runtime);
 		return target === null || runtime === null ? null : { target, runtime };
@@ -164,7 +164,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	 * own as-of time, never from this read.
 	 */
 	async function routeQuotaPool(
-		target: TargetDescriptor,
+		target: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
 	): Promise<BudgetPoolView | { status: "none"; reason: string }> {
 		const provider = routeQuotaProvider(target, runtime);

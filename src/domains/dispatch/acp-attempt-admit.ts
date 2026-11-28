@@ -42,7 +42,7 @@ export async function admitAcpDelegation(
 	hostRun?: DispatchPreparationOptions["hostRun"],
 	signal?: AbortSignal,
 ) {
-	const { assertTargetNotCoolingDown, getEffectiveSettings, maybeAgents, projectContext, safety, withLiveAutonomy } =
+	const { assertConnectionNotCoolingDown, getEffectiveSettings, maybeAgents, projectContext, safety, withLiveAutonomy } =
 		rt.core;
 	const { context, options } = rt;
 
@@ -77,7 +77,7 @@ export async function admitAcpDelegation(
 	const targetId = `delegation:${lifecycle.agentConfig.id}`;
 	const runtimeId = "acp";
 	const wireModelId = req.model ?? lifecycle.agentConfig.id;
-	assertTargetNotCoolingDown(req, targetId, runtimeId, wireModelId, probeClaims);
+	assertConnectionNotCoolingDown(req, targetId, runtimeId, wireModelId, probeClaims);
 
 	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
 	// ACP delegation has no pricing, so `run --require-priced` refuses it here and the model hears why.

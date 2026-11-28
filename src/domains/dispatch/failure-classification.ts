@@ -377,7 +377,7 @@ export function decideRetry(failureClass: FailureClass, attempt: number, maxRetr
 	}
 }
 
-export function affectsTargetBreaker(failureClass: FailureClass): boolean {
+export function affectsConnectionBreaker(failureClass: FailureClass): boolean {
 	return (
 		failureClass === "connection-auth" ||
 		failureClass === "connection-rate-limit" ||
@@ -392,7 +392,7 @@ function affectsNodeBreaker(failureClass: FailureClass): boolean {
 
 export function isInfrastructureFailure(failureClass: FailureClass): boolean {
 	return (
-		affectsTargetBreaker(failureClass) ||
+		affectsConnectionBreaker(failureClass) ||
 		affectsNodeBreaker(failureClass) ||
 		failureClass === "node-version" ||
 		failureClass === "internal"

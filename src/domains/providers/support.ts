@@ -4,8 +4,8 @@ import type { PancodeSettings } from "../../core/config.js";
 import { type AuthTarget, resolveAuthTarget, resolveRuntimeAuthTarget } from "./auth/index.js";
 import { catalogProviderForRuntime, listCatalogModelsForRuntime } from "./catalog.js";
 import { getRuntimeRegistry } from "./registry.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 export type ProviderSupportGroup = "featured" | "external-worker" | "cloud-api" | "subscription" | "local-http";
 
@@ -37,7 +37,7 @@ export interface ProviderSupportEntry {
 
 export interface ResolvedProviderReference {
 	input: string;
-	target: TargetDescriptor | null;
+	target: ConnectionDescriptor | null;
 	runtime: RuntimeDescriptor;
 	authTarget: AuthTarget;
 }
@@ -223,7 +223,7 @@ export function listProviderSupportEntries(
 export function configuredTargetsForRuntime(
 	settings: Readonly<PancodeSettings>,
 	runtimeId: string,
-): ReadonlyArray<TargetDescriptor> {
+): ReadonlyArray<ConnectionDescriptor> {
 	const canonical = getRuntimeIfRegistered(runtimeId)?.id ?? runtimeId;
 	return settings.connections.filter(
 		(target) => (getRuntimeIfRegistered(target.runtime)?.id ?? target.runtime) === canonical,

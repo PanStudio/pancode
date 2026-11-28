@@ -104,7 +104,7 @@ export const MAIN_MUTATING_CLASSES: ReadonlySet<string> = new Set([
 ]);
 
 /** A blocked call or a failed dispatch remains, and nothing changed the workspace. */
-export function unmetWithoutChange(stats: HeadlessMainAgentRunStats): boolean {
+function unmetWithoutChange(stats: HeadlessMainAgentRunStats): boolean {
 	return (stats.unresolvedBlocks.size > 0 || stats.failedDispatch !== null) && !changedWorkspace(stats);
 }
 
@@ -154,7 +154,7 @@ export function toolTotals(stats: Map<string, ToolCallStat>): { calls: number; s
 }
 
 /** Names an answer turn's blocked calls, which the run's exit code no longer reports. */
-export function blockedCallsNotice(stats: HeadlessMainAgentRunStats): string | null {
+function blockedCallsNotice(stats: HeadlessMainAgentRunStats): string | null {
 	// A refused ask is a blocked call the operator would have decided, so it is named here too.
 	const listed = [...stats.blockedAttempts, ...stats.permissionRequestedAttempts];
 	const total = listed.length + stats.blockedAttemptsTruncated;
@@ -170,7 +170,7 @@ export function blockedCallsNotice(stats: HeadlessMainAgentRunStats): string | n
 	return `pancode run: answered with ${total} blocked call${total === 1 ? "" : "s"}: ${named}${rest}`;
 }
 
-export function noopFailureMessage(stats: HeadlessMainAgentRunStats, failOnNoop: boolean): string {
+function noopFailureMessage(stats: HeadlessMainAgentRunStats, failOnNoop: boolean): string {
 	const totals = toolTotals(stats.toolStats);
 	const cause =
 		stats.unresolvedBlocks.size > 0 && !changedWorkspace(stats)

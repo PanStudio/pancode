@@ -3,8 +3,8 @@
 import type { SideCallAuth } from "../../core/oauth-retry.js";
 import { targetRequiresAuth } from "./auth/storage.js";
 import type { ProvidersContract } from "./contract.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 /**
  * pi-ai's openai-completions provider refuses to stream without an apiKey even
@@ -18,7 +18,7 @@ export const LOCAL_API_KEY_FALLBACK = "pancode-local-target";
 /** Bind side-call refresh to the credential actually sent, never an API key (#427). */
 export async function resolveSideCallAuth(
 	auth: ProvidersContract["auth"],
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	fallback: string,
 	signal?: AbortSignal,

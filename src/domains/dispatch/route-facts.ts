@@ -19,7 +19,7 @@
 export type FactState = "true" | "false" | "unknown";
 
 /** Facts one node observed about one target endpoint. */
-export interface NodeTargetFact {
+export interface NodeConnectionFact {
 	nodeId: string;
 	targetId: string;
 	/** The endpoint answered from this node. */
@@ -91,7 +91,7 @@ export interface RouteFactEvaluationOptions {
  * exactly what evidence activation still needs.
  */
 export function evaluateRouteFacts(
-	facts: ReadonlyArray<NodeTargetFact>,
+	facts: ReadonlyArray<NodeConnectionFact>,
 	resources: ReadonlyArray<NodeResourceFact>,
 	requirement: RouteFactRequirement,
 	options?: RouteFactEvaluationOptions,

@@ -10,6 +10,7 @@ import type { ConfigContract } from "../config/contract.js";
 import { type EffectivePricing, resolveEffectivePricing } from "../providers/catalog.js";
 import {
 	type CapabilityFlags,
+	type ConnectionDescriptor,
 	canonicalizeWireModelId,
 	firstRuntimeResolutionError,
 	isTargetEligibleRuntime,
@@ -21,7 +22,6 @@ import {
 	resolveModelCapabilities,
 	resolveRuntimeTarget,
 	runtimeResolutionWarnings,
-	type TargetDescriptor,
 	type TargetStatus,
 	type ThinkingLevel,
 } from "../providers/index.js";
@@ -29,8 +29,8 @@ import { runtimeNotRegistered } from "../providers/runtime-not-registered.js";
 import type { DispatchRequest } from "./contract.js";
 import { compactDiagnosticText } from "./run-outcome-detail.js";
 
-export interface ResolvedTarget {
-	target: TargetDescriptor;
+export interface ResolvedConnection {
+	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	thinkingLevel: ThinkingLevel;
@@ -43,7 +43,7 @@ export interface ResolvedTarget {
 	 * named it. The merged `modelCapabilities` cannot express this,
 	 * because a runtime default of `tools: false` is indistinguishable there
 	 * from a measurement, and a knowledge-base miss on a local model id is
-	 * routine rather than an answer. See {@link targetToolCapability}.
+	 * routine rather than an answer. See {@link connectionToolCapability}.
 	 */
 	toolsCapabilityExplicit: boolean | null;
 	runtimeResolution: ResolvedRuntimeTarget;
@@ -64,51 +64,51 @@ export interface ResolvedTarget {
 	resolutionWarnings?: string[];
 }
 
-interface WorkerTargetConfig {
+interface WorkerConnectionConfig {
 	target: string | null;
 	model: string | null;
 	thinkingLevel: ThinkingLevel;
 }
 
-type WorkerProfileMap = Record<string, WorkerTargetConfig>;
+type WorkerProfileMap = Record<string, WorkerConnectionConfig>;
 
 type WorkerAgentBindingMap = Record<string, string>;
 
-interface WorkerTargets {
-	workerDefault: WorkerTargetConfig | null;
+interface WorkerConnections {
+	workerDefault: WorkerConnectionConfig | null;
 	workerProfiles: WorkerProfileMap;
 	agentBindings: WorkerAgentBindingMap;
 	targetOrder: string[];
 }
 
-interface TargetResolutionSuccess {
+interface ConnectionResolutionSuccess {
 	ok: true;
-	target: ResolvedTarget;
+	target: ResolvedConnection;
 }
 
-interface TargetResolutionFailure {
+interface ConnectionResolutionFailure {
 	ok: false;
 	reason: string;
 	message: string;
 }
 
-type TargetResolutionAttempt = TargetResolutionSuccess | TargetResolutionFailure;
+type ConnectionResolutionAttempt = ConnectionResolutionSuccess | ConnectionResolutionFailure;
 
 interface RouteSelection {
 	label: string;
 	targetId: string | null;
-	selectedWorkerTarget: WorkerTargetConfig | null;
+	selectedWorkerTarget: WorkerConnectionConfig | null;
 	problem: string | null;
 }
 
 interface BestAvailableWorker {
-	workerTarget: WorkerTargetConfig;
+	workerTarget: WorkerConnectionConfig;
 	status: TargetStatus;
 	order: number;
 	healthRank: number;
 }
 
-function capabilityInfoForTarget(providers: ProvidersContract, targetId: string): CapabilityFlags | null {
+function capabilityInfoForConnection(providers: ProvidersContract, targetId: string): CapabilityFlags | null {
 	return providers.list().find((entry) => entry.target.id === targetId)?.capabilities ?? null;
 }
 
@@ -132,7 +132,7 @@ export function capabilityInfoForModel(
 	return capabilityInfoForStatusModel(providers, status, wireModelId);
 }
 
-function runtimeIdForTarget(providers: ProvidersContract, targetId: string): string | null {
+function runtimeIdForConnection(providers: ProvidersContract, targetId: string): string | null {
 	return providers.getTarget(targetId)?.runtime ?? null;
 }
 
@@ -189,8 +189,8 @@ const TOOL_CARRYING_API_FAMILIES: ReadonlySet<RuntimeApiFamily> = new Set([
  * An unanswered question lets a tool-carrying protocol try and surface a real
  * provider error if the server genuinely cannot.
  */
-export function targetToolCapability(
-	target: Pick<ResolvedTarget, "toolsCapabilityExplicit" | "modelCapabilities"> & {
+export function connectionToolCapability(
+	target: Pick<ResolvedConnection, "toolsCapabilityExplicit" | "modelCapabilities"> & {
 		runtime: Pick<RuntimeDescriptor, "defaultCapabilities" | "apiFamily">;
 	},
 ): boolean {
@@ -208,7 +208,7 @@ export function targetToolCapability(
  */
 export function explicitToolCapability(
 	providers: Pick<ProvidersContract, "knowledgeBase">,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	wireModelId: string,
 	status: TargetStatus | undefined,
 ): boolean | null {
@@ -221,7 +221,7 @@ export function explicitToolCapability(
 	return typeof fromKnowledgeBase === "boolean" ? fromKnowledgeBase : null;
 }
 
-export function readWorkerTargets(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerTargets {
+export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerConnections {
 	const workerDefault = settings?.fleet?.default
 		? {
 				target: settings.fleet.default.connection ?? null,
@@ -250,21 +250,21 @@ export function readWorkerTargets(settings: ReturnType<ConfigContract["get"]> | 
 function pickCapabilityMatchedWorker(
 	required: ReadonlyArray<string> | undefined,
 	runtimeId: string | undefined,
-	workerDefault: WorkerTargetConfig | null,
+	workerDefault: WorkerConnectionConfig | null,
 	workerProfiles: WorkerProfileMap,
 	providers: ProvidersContract,
-): WorkerTargetConfig | null {
+): WorkerConnectionConfig | null {
 	if ((!required || required.length === 0) && !runtimeId) return null;
 	if (
 		workerDefault?.target &&
-		(!runtimeId || runtimeIdForTarget(providers, workerDefault.target) === runtimeId) &&
+		(!runtimeId || runtimeIdForConnection(providers, workerDefault.target) === runtimeId) &&
 		supportsRequiredCapabilities(capabilityInfoForModel(providers, workerDefault.target, workerDefault.model), required)
 	) {
 		return workerDefault;
 	}
 	for (const profile of Object.values(workerProfiles)) {
 		if (!profile.target) continue;
-		if (runtimeId && runtimeIdForTarget(providers, profile.target) !== runtimeId) continue;
+		if (runtimeId && runtimeIdForConnection(providers, profile.target) !== runtimeId) continue;
 		if (supportsRequiredCapabilities(capabilityInfoForModel(providers, profile.target, profile.model), required)) {
 			return profile;
 		}
@@ -272,7 +272,7 @@ function pickCapabilityMatchedWorker(
 	return null;
 }
 
-export function targetUsabilityProblem(status: TargetStatus | null | undefined): string | null {
+export function connectionUsabilityProblem(status: TargetStatus | null | undefined): string | null {
 	if (!status) return null;
 	if (!status.runtime) return runtimeNotRegistered(status.target.runtime);
 	if (!isTargetEligibleRuntime(status.runtime))
@@ -319,7 +319,7 @@ function pickBestAvailableWorker(
 	const statuses = providers.list();
 	const candidates: BestAvailableWorker[] = [];
 	for (const [index, status] of statuses.entries()) {
-		if (targetUsabilityProblem(status) !== null) continue;
+		if (connectionUsabilityProblem(status) !== null) continue;
 		if (!status.runtime) continue;
 		if (runtimeId && status.runtime.id !== runtimeId && status.target.runtime !== runtimeId) continue;
 		const requestedModel = selectedModel ?? status.target.defaultModel ?? null;
@@ -348,15 +348,15 @@ function compactRouteReason(reason: string | null | undefined): string {
 	return compact.length > 0 ? compact : "no usable connection";
 }
 
-function resolveSelectedDispatchTarget(
+function resolveSelectedDispatchConnection(
 	req: DispatchRequest,
 	_recipe: AgentRecipe,
-	workerDefault: WorkerTargetConfig | null,
-	selectedWorkerTarget: WorkerTargetConfig | null,
+	workerDefault: WorkerConnectionConfig | null,
+	selectedWorkerTarget: WorkerConnectionConfig | null,
 	providers: ProvidersContract,
 	targetId: string,
 	routeWarning?: string,
-): TargetResolutionAttempt {
+): ConnectionResolutionAttempt {
 	const target = providers.getTarget(targetId);
 	if (!target) {
 		return {
@@ -381,7 +381,7 @@ function resolveSelectedDispatchTarget(
 		};
 	}
 	const status = providers.list().find((entry) => entry.target.id === target.id);
-	const statusProblem = targetUsabilityProblem(status);
+	const statusProblem = connectionUsabilityProblem(status);
 	if (statusProblem !== null) {
 		return {
 			ok: false,
@@ -426,12 +426,12 @@ function resolveSelectedDispatchTarget(
 			message: `dispatch: admission denied: ${capabilityFailure}`,
 		};
 	}
-	const resolvedTarget: ResolvedTarget = {
+	const resolvedTarget: ResolvedConnection = {
 		target,
 		runtime,
 		wireModelId,
 		thinkingLevel: resolved.target.effectiveThinkingLevel,
-		capabilities: capabilityInfoForTarget(providers, target.id),
+		capabilities: capabilityInfoForConnection(providers, target.id),
 		modelCapabilities,
 		toolsCapabilityExplicit: explicitToolCapability(providers, target, wireModelId, status),
 		runtimeResolution: resolved.target,
@@ -469,15 +469,15 @@ function profileRouteSelection(agentId: string, profileName: string, workerProfi
 	};
 }
 
-export function resolveDispatchTarget(
+export function resolveDispatchConnection(
 	req: DispatchRequest,
 	recipe: AgentRecipe,
-	workerDefault: WorkerTargetConfig | null,
+	workerDefault: WorkerConnectionConfig | null,
 	workerProfiles: WorkerProfileMap,
 	agentBindings: WorkerAgentBindingMap,
 	targetOrder: ReadonlyArray<string>,
 	providers: ProvidersContract,
-): ResolvedTarget {
+): ResolvedConnection {
 	const explicitTarget = req.target ?? null;
 	if (explicitTarget) {
 		// A call naming the route of the profile it would use anyway (an active route decision previews each candidate by
@@ -490,7 +490,14 @@ export function resolveDispatchTarget(
 			(req.model === undefined || profile.model === null || profile.model === req.model)
 				? profile
 				: null;
-		const attempt = resolveSelectedDispatchTarget(req, recipe, workerDefault, routeProfile, providers, explicitTarget);
+		const attempt = resolveSelectedDispatchConnection(
+			req,
+			recipe,
+			workerDefault,
+			routeProfile,
+			providers,
+			explicitTarget,
+		);
 		if (attempt.ok) return { ...attempt.target, routeSource: "connection named in the call" };
 		throw new Error(attempt.message);
 	}
@@ -545,7 +552,7 @@ export function resolveDispatchTarget(
 	}
 
 	if (selection.label === "fleet default" && req.workerRuntime && selection.targetId) {
-		const defaultRuntime = runtimeIdForTarget(providers, selection.targetId);
+		const defaultRuntime = runtimeIdForConnection(providers, selection.targetId);
 		if (defaultRuntime !== null && defaultRuntime !== req.workerRuntime) {
 			selection = {
 				...selection,
@@ -556,7 +563,7 @@ export function resolveDispatchTarget(
 	}
 
 	if (selection.targetId) {
-		const attempt = resolveSelectedDispatchTarget(
+		const attempt = resolveSelectedDispatchConnection(
 			req,
 			recipe,
 			workerDefault,
@@ -581,7 +588,7 @@ export function resolveDispatchTarget(
 	if (fallback) {
 		const reason = compactRouteReason(selection.problem);
 		const warning = `dispatch: ${selection.label} unavailable (${reason}); using best-available connection ${fallback.status.target.id}`;
-		const attempt = resolveSelectedDispatchTarget(
+		const attempt = resolveSelectedDispatchConnection(
 			req,
 			recipe,
 			workerDefault,

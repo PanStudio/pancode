@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import { isFleetRoutingPath, PANCODE_SETTINGS_RULE_ID, ROUTING_PIN_HINT } from "../domains/safety/routing-settings.js";
 import { StringEnum } from "../engine/ai.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -17,7 +17,7 @@ export interface ConfigurePancodeDeps {
 
 export type ConfigurePancodeChange =
 	| { kind: "control"; path: string; value: string }
-	| { kind: "target"; id: string; target: TargetDescriptor };
+	| { kind: "target"; id: string; target: ConnectionDescriptor };
 
 export interface ConfigurePancodeProposal {
 	id: string;

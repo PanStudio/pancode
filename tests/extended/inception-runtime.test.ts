@@ -4,8 +4,8 @@ import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/st
 import { afterEach, describe, it } from "node:test";
 
 import inception from "../../src/domains/providers/runtimes/cloud/inception.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { ProbeContext } from "../../src/domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
 
 const ctx: ProbeContext = { credentialsPresent: new Set(), httpTimeoutMs: 5000, authToken: "test-key" };
 
@@ -36,7 +36,7 @@ function json(value: unknown): Response {
 	return new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
 }
 
-const inceptionTarget: TargetDescriptor = { id: "mercury", runtime: "inception", defaultModel: "mercury-edit-2" };
+const inceptionTarget: ConnectionDescriptor = { id: "mercury", runtime: "inception", defaultModel: "mercury-edit-2" };
 
 describe("inception", () => {
 	it("streams FIM completions into chunks", async () => {

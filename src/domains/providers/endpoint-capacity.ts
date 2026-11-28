@@ -8,8 +8,8 @@ import {
 	recordDiscoveredEndpointSlots,
 } from "./endpoint-slots-store.js";
 import { isModelRoutedRuntime } from "./model-routed-provider.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
 
 /**
  * Where an endpoint's slot bound came from, weakest first.
@@ -55,7 +55,7 @@ const UNBOUNDED_LOCAL_NATIVE_RUNTIMES = new Set(["vllm", "sglang"]);
  * Scheme, normalized host and port, and normalized base path participate. DNS
  * aliases do not collapse because PanCode cannot prove they reach the same server.
  */
-export function canonicalEndpointKey(value: TargetDescriptor | string): string | null {
+export function canonicalEndpointKey(value: ConnectionDescriptor | string): string | null {
 	// A copilot-sdk target has no URL; the seat behind the target is its scheduler.
 	if (typeof value !== "string" && value.runtime === COPILOT_SDK_RUNTIME && value.url === undefined)
 		return `${COPILOT_SDK_KEY_PREFIX}${encodeURIComponent(value.id)}`;
@@ -70,7 +70,7 @@ const MODEL_KEY_SEPARATOR = "#model=";
  * once the router carries a bound, every model behind it counts.
  */
 export function backgroundSlotKey(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	wireModelId: string,
 	bounded: (routerKey: string) => boolean,
 ): string | null {
@@ -87,7 +87,7 @@ export function backgroundSlotKey(
  * reader keyed by the router URL, dispatch admission included, sees the same
  * totals it always did.
  */
-export function modelEndpointKey(target: TargetDescriptor, wireModelId: string | null | undefined): string | null {
+export function modelEndpointKey(target: ConnectionDescriptor, wireModelId: string | null | undefined): string | null {
 	const key = canonicalEndpointKey(target);
 	if (key === null || !wireModelId || !isModelRoutedRuntime(target.runtime)) return key;
 	return `${key}${MODEL_KEY_SEPARATOR}${encodeURIComponent(wireModelId)}`;
@@ -148,7 +148,7 @@ function positiveInteger(value: unknown): number | undefined {
 export type EndpointRuntimeIdentity = Pick<RuntimeDescriptor, "id" | "tier">;
 
 export interface EndpointCapacityInput {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	/** Null when no runtime descriptor has resolved yet for `target.runtime`. */
 	runtime: EndpointRuntimeIdentity | null;
 	/** Slot count a probe in this process discovered, if one has landed. */
@@ -260,7 +260,7 @@ export function endpointCapacitiesForStatuses(
  */
 export function resolveEndpointCapacities(input: {
 	statuses: ReadonlyArray<TargetStatus>;
-	targets?: ReadonlyArray<TargetDescriptor>;
+	targets?: ReadonlyArray<ConnectionDescriptor>;
 	runtimeFor?: (runtimeId: string) => EndpointRuntimeIdentity | null | undefined;
 }): Readonly<Record<string, EndpointCapacity>> {
 	const priors = readDiscoveredEndpointSlots();

@@ -8,14 +8,14 @@ import {
 	registerBackgroundStream,
 	registerForegroundStream,
 } from "../endpoint-capacity.js";
-import type { TargetDescriptor } from "../types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import { embeddingProfileIdentity } from "./profile.js";
 import { embedOpenAIInputs } from "./transport.js";
 import type { EmbeddingInput, EmbeddingRequest, EmbeddingService } from "./types.js";
 import { EMBEDDING_AUDIO_MIME_TYPES, EMBEDDING_IMAGE_MIME_TYPES, EmbeddingError } from "./types.js";
 
 export interface EmbeddingRoute {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	model: string;
 	/** Explicit qualified modalities; text is required. Video is intentionally unsupported. */
 	modalities: readonly SemanticModality[];

@@ -4,7 +4,7 @@ import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { InMemoryAuthStorageBackend } from "../../src/domains/providers/auth/backend-memory.js";
 import { AuthStorage, type RuntimeAuthMetadata, resolveAuthTarget } from "../../src/domains/providers/auth/storage.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 
 // A target's own key variable outranks a stored login, so on an OAuth target it would hand an API key to a
 // runtime that refuses anything but OAuth and leave the target unusable. The OAuth login must take effect.
@@ -14,7 +14,7 @@ test("an OAuth target that also names apiKeyEnvVar resolves through its OAuth lo
 		id: "codex",
 		runtime: "openai-codex",
 		auth: { apiKeyEnvVar: "CODEX_KEY" },
-	} as unknown as TargetDescriptor;
+	} as unknown as ConnectionDescriptor;
 	const authTarget = resolveAuthTarget(target, runtime);
 	strictEqual(authTarget.targetEnvVar, undefined);
 	strictEqual(authTarget.explicitEnvVar, undefined);
@@ -23,7 +23,7 @@ test("an OAuth target that also names apiKeyEnvVar resolves through its OAuth lo
 
 test("an api-key target keeps its apiKeyEnvVar", () => {
 	const runtime: RuntimeAuthMetadata = { id: "openai", tier: "cloud", auth: "api-key" };
-	const target = { id: "o", runtime: "openai", auth: { apiKeyEnvVar: "MY_KEY" } } as unknown as TargetDescriptor;
+	const target = { id: "o", runtime: "openai", auth: { apiKeyEnvVar: "MY_KEY" } } as unknown as ConnectionDescriptor;
 	const authTarget = resolveAuthTarget(target, runtime);
 	strictEqual(authTarget.targetEnvVar, "MY_KEY");
 	strictEqual(authTarget.explicitEnvVar, "MY_KEY");
@@ -40,7 +40,7 @@ test("a key stored for the desktop app is its variable's own, for two targets on
 				runtime: "openai-compat",
 				url: `https://${id}.example`,
 				...(envVar ? { auth: { apiKeyEnvVar: envVar } } : {}),
-			} as unknown as TargetDescriptor,
+			} as unknown as ConnectionDescriptor,
 			runtime,
 		);
 	const saved = { A_KEY: process.env.A_KEY, B_KEY: process.env.B_KEY };

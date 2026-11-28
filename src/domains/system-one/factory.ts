@@ -22,8 +22,8 @@ import {
 	modelStreamUsage,
 } from "../providers/endpoint-capacity.js";
 import type { LlmRequestAdmission, OneShotPort } from "../providers/one-shot.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../providers/types/target-descriptor.js";
 import { ENGINE_KINDS } from "./engine-kinds.js";
 import type { EngineHost } from "./engines/shared.js";
 import type { DecisionFlowCheck, RunnerRoute } from "./runner.js";
@@ -56,7 +56,7 @@ export type SystemOneInstance = SystemOne;
 interface Usable {
 	readonly name: string;
 	readonly cfg: PancodeSettings["systemOne"]["engines"][string];
-	readonly target: TargetDescriptor;
+	readonly target: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 }
 
