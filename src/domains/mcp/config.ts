@@ -83,6 +83,7 @@ const SERVER_FIELDS = new Set([
 	"network",
 	"allow",
 	"fileTargets",
+	"enabled",
 ]);
 /** The Agent Plugins `mcp.json` file at a plugin root. */
 const MCP_PLUGIN_CONFIG_FILENAME = "mcp.json";
@@ -222,6 +223,8 @@ interface McpServerDeclarationBase {
 	plugin?: McpServerPlugin;
 	/** Set for a project-scope declaration whose command or any file argument is a file in, or linked from, the project; never empty. */
 	entryScripts?: McpServerEntryScript[];
+	/** Declared `enabled: false`: it still holds its id, and nothing starts it. Outside the digest. */
+	disabled?: true;
 }
 
 /** A server PanCode starts as a local process and speaks to over its stdio. */
@@ -283,6 +286,8 @@ export interface McpConfigDiagnostic {
 export interface McpConfigLoadResult {
 	servers: McpServerDeclaration[];
 	diagnostics: McpConfigDiagnostic[];
+	/** A project file's `{id, enabled}` entries, which switch a user server for this project. */
+	enabledOverrides?: Array<{ id: string; enabled: boolean }>;
 }
 
 export interface McpConfigLoadOptions {
@@ -998,6 +1003,9 @@ function validateServer(
 	if (value.network !== undefined && typeof value.network !== "boolean") {
 		return new Error(`${location}.network must be true or false`);
 	}
+	if (value.enabled !== undefined && typeof value.enabled !== "boolean") {
+		return new Error(`${location}.enabled must be true or false`);
+	}
 	const fileTargets = validateFileTargets(value.fileTargets, `${location}.fileTargets`);
 	if (fileTargets instanceof Error) return fileTargets;
 	const allow = validateAllow(value.allow, `${location}.allow`);
@@ -1061,9 +1069,27 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 	}
 	const servers: McpServerDeclaration[] = [];
 	const notes: McpConfigDiagnostic[] = [];
+	const enabledOverrides: Array<{ id: string; enabled: boolean }> = [];
 	const ids = new Map<string, number>();
 	for (const [index, value] of parsed.servers.entries()) {
 		const location = `servers[${index}]`;
+		if (
+			input.scope === "project" &&
+			isRecord(value) &&
+			"enabled" in value &&
+			Object.keys(value).every((key) => key === "id" || key === "enabled")
+		) {
+			const id = validateId(value.id, `${location}.id`);
+			if (id instanceof Error) return diagnostic(id.message);
+			if (typeof value.enabled !== "boolean") return diagnostic(`${location}.enabled must be true or false`);
+			const duplicateIndex = ids.get(id);
+			if (duplicateIndex !== undefined) {
+				return diagnostic(`${location}.id duplicates '${id}' from servers[${duplicateIndex}].id`);
+			}
+			ids.set(id, index);
+			enabledOverrides.push({ id, enabled: value.enabled });
+			continue;
+		}
 		const validated = validateServer(value, location, input.scope);
 		if (validated instanceof Error) return diagnostic(validated.message);
 		const { fields, declaredCwd } = validated;
@@ -1112,6 +1138,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 			...(validated.network ? { network: true as const } : {}),
 			...(validated.allow.length > 0 ? { allow: validated.allow } : {}),
 			...(validated.fileTargets.length > 0 ? { fileTargets: validated.fileTargets } : {}),
+			...(value.enabled === false ? { disabled: true as const } : {}),
 		};
 		if ("url" in fields) {
 			servers.push({
@@ -1135,7 +1162,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 			...(entryScripts.length > 0 ? { entryScripts } : {}),
 		});
 	}
-	return { servers, diagnostics: notes };
+	return { servers, diagnostics: notes, ...(enabledOverrides.length > 0 ? { enabledOverrides } : {}) };
 }
 
 type BoundedFileRead =
@@ -1444,15 +1471,32 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
  * Load every scope. A user declaration wins an id collision, then a project
  * declaration, then the first plugin by id; the loser is dropped with a
  * diagnostic so nobody wonders why its command never runs. A malformed file
- * contributes nothing (fail closed).
+ * contributes nothing (fail closed). A server declared `enabled: false`, or a
+ * user server a project `{id, enabled: false}` entry switches off, keeps its id
+ * and is left out with a warning.
  */
 export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoadResult {
 	const paths = mcpConfigPaths(options);
 	const configDir = options.configDir ?? pancodeConfigDir();
 	const user = loadFile(paths.user, "user", configDir);
 	const project = loadFile(paths.project, "project", mcpProjectRoot(options.cwd));
-	const servers = [...user.servers];
 	const diagnostics = [...user.diagnostics, ...project.diagnostics];
+	const switchedOff = new Set<string>();
+	// A project switch only narrows: it turns a user server off here, never back on.
+	for (const { id, enabled } of project.enabledOverrides ?? []) {
+		const target = user.servers.find((server) => server.id === id);
+		const message =
+			target === undefined
+				? `server '${id}' names no command or url and no user server '${id}' exists to switch`
+				: enabled && target.disabled === true
+					? `server '${id}' cannot be enabled from the project: ${paths.user} disables it, so enable it there`
+					: undefined;
+		if (message !== undefined) diagnostics.push({ scope: "project", path: paths.project, message, severity: "warning" });
+		else if (!enabled) switchedOff.add(id);
+	}
+	const servers = user.servers.map((server) =>
+		switchedOff.has(server.id) ? { ...server, disabled: true as const } : server,
+	);
 	const userIds = new Set(user.servers.map((server) => server.id));
 	for (const server of project.servers) {
 		if (userIds.has(server.id)) {
@@ -1481,5 +1525,15 @@ export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoa
 		taken.set(server.id, server.path);
 		servers.push(server);
 	}
-	return { servers, diagnostics };
+	for (const server of servers) {
+		if (server.disabled !== true) continue;
+		const by = switchedOff.has(server.id) ? paths.project : server.path;
+		diagnostics.push({
+			scope: server.scope,
+			path: by,
+			message: `server '${server.id}' is disabled (enabled: false in ${by}); nothing starts it`,
+			severity: "warning",
+		});
+	}
+	return { servers: servers.filter((server) => server.disabled !== true), diagnostics };
 }
