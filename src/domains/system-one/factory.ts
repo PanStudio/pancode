@@ -41,7 +41,7 @@ import type {
 
 export interface SystemOneDeps {
 	settings: () => Readonly<PancodeSettings>;
-	providers: Pick<ProvidersContract, "getTarget" | "getRuntime"> & Partial<Pick<ProvidersContract, "auth">>;
+	providers: Pick<ProvidersContract, "getConnection" | "getRuntime"> & Partial<Pick<ProvidersContract, "auth">>;
 	credentialsPresent: () => ReadonlySet<string>;
 	oneShot?: OneShotPort;
 	admitLlmRequest?: LlmRequestAdmission;
@@ -64,7 +64,7 @@ const CREDENTIAL_CHECK_MS = 5_000;
 
 /** Whether an optional ask would wait behind work already on this endpoint. It counts as background memory counts. */
 function slotsFullOn(providers: SystemOneDeps["providers"], destination: EngineDestination): boolean {
-	const target = providers.getTarget(destination.targetId);
+	const target = providers.getConnection(destination.targetId);
 	if (target === null) return false;
 	const endpointKey = modelEndpointKey(target, destination.wireModelId);
 	if (endpointKey === null) return false;
@@ -116,7 +116,7 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 		const cfg = resolved.engine;
 		const effective = effectiveSystemOne(settings, [name]);
 		const target =
-			deps.providers.getTarget(cfg.connection) ?? effective.connections.find((entry) => entry.id === cfg.connection);
+			deps.providers.getConnection(cfg.connection) ?? effective.connections.find((entry) => entry.id === cfg.connection);
 		if (!target) return { problem: `connection '${cfg.connection}' is not configured`, cfg };
 		const runtime = deps.providers.getRuntime(target.runtime);
 		if (!runtime) return { problem: `runtime '${target.runtime}' is not registered`, cfg };

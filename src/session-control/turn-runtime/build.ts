@@ -8,7 +8,7 @@
 
 import { performance } from "node:perf_hooks";
 import { modelRouteGuarded } from "../../core/response-model-id.js";
-import { applyModelCapabilityPatch, refineRuntimeTargetWithModelHints } from "../../domains/providers/index.js";
+import { applyModelCapabilityPatch, refineRuntimeConnectionWithModelHints } from "../../domains/providers/index.js";
 import { setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { createRequestStructures } from "../../engine/request-structure.js";
 import type { AgentMessage, EngineModel } from "../../engine/types.js";
@@ -60,7 +60,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		// or Shift+Tab); reconcile the clamped level so the next prompt
 		// dispatches under the current intent without forcing a rebuild.
 		rt.ensureReasoningProbe(target);
-		const runtimeResolution = refineRuntimeTargetWithModelHints(
+		const runtimeResolution = refineRuntimeConnectionWithModelHints(
 			target.runtimeResolution,
 			state.runtime.agent.state.model,
 			deps.providers.knowledgeBase,

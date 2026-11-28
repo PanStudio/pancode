@@ -152,7 +152,7 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 							...(ctx.getAgentRoleFacts ? { getAgentRoleFacts: ctx.getAgentRoleFacts } : {}),
 							io: ctx.io,
 							notice: ctx.notice,
-							runtimeForTarget: (id) => ctx.providers.getTarget(id)?.runtime ?? null,
+							runtimeForTarget: (id) => ctx.providers.getConnection(id)?.runtime ?? null,
 							bus: ctx.bus,
 							...(ctx.submitOperatorNote ? { submitOperatorNote: ctx.submitOperatorNote } : {}),
 							...standingLimits(ctx),

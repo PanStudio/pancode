@@ -36,11 +36,6 @@ export function externalCliConnector(runtimeId: string): ExternalCliConnector | 
 	return BY_RUNTIME.get(runtimeId) ?? null;
 }
 
-/** Honest agentives capability row for a managed subprocess CLI connector. */
-export function externalCliCapabilities(runtimeId: string): WorkerAdapterCapabilities {
-	return { ...(BY_RUNTIME.get(runtimeId)?.capabilities ?? SUBPROCESS_WORKER_CAPABILITIES) };
-}
-
 export function startExternalCliWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): WorkerRunHandle {
 	const connector = externalCliConnector(input.runtime.id);
 	if (!connector) throw new Error(`no managed CLI connector for runtime '${input.runtime.id}'`);

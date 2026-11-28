@@ -23,7 +23,7 @@ import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js"
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
-import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection, runtimeConnectionSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { buildExtensionRuntimeHooks, evaluateWorkerHookRequest } from "../../src/entry/extension-runtime-hooks.js";
@@ -80,13 +80,13 @@ describe("model tier", () => {
 			modelTierOverride: (id) => real.modelTierOverride?.(id) ?? null,
 		};
 
-		const heuristic = resolveRuntimeTarget(providers, { targetId: "tier-heuristic" });
+		const heuristic = resolveRuntimeConnection(providers, { targetId: "tier-heuristic" });
 		ok(heuristic.ok);
 		strictEqual(heuristic.target.modelTier, "small");
-		const override = resolveRuntimeTarget(providers, { targetId: "tier-override" });
+		const override = resolveRuntimeConnection(providers, { targetId: "tier-override" });
 		ok(override.ok);
 		strictEqual(override.target.modelTier, "frontier");
-		const snapshot = runtimeTargetSnapshot(override.target);
+		const snapshot = runtimeConnectionSnapshot(override.target);
 		strictEqual(snapshot.modelTier, "frontier");
 		deepStrictEqual(snapshotModelInfo(snapshot), runtimeModelInfo(override.target));
 		strictEqual(runtimeModelInfo(override.target).id, "llama-3.1-8b");

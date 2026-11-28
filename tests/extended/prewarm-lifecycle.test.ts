@@ -66,10 +66,10 @@ function fixture(
 		state: createTurnState("off"),
 		getSettings: () => settings,
 		providers: {
-			getTarget: () => target,
+			getConnection: () => target,
 			getRuntime: () => llamacpp,
 			auth: {
-				resolveForTarget: async () => {
+				resolveForConnection: async () => {
 					options.authGate?.entered();
 					await options.authGate?.open;
 					return { apiKey: "fixture" };

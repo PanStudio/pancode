@@ -2551,13 +2551,13 @@ test("Connect asks for a replacement key when the target refused the stored one,
 		tui: {} as never,
 		providers: {
 			getRuntime: () => runtime,
-			probeTarget: async () => {
+			probeConnection: async () => {
 				probes += 1;
 				return statusOf(!accepted);
 			},
 			list: () => [statusOf(listedRefused)],
 			auth: {
-				statusForTarget: () => ({
+				statusForConnection: () => ({
 					providerId: "target:keyed",
 					available: true,
 					credentialType: "api_key",

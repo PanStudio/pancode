@@ -382,7 +382,7 @@ test("a live probe exercises the session's chat model, not the one another sessi
 			session = structuredClone(loaded.getContract("config")?.get());
 			assert.ok(session);
 			session.chat.model = "this-session-model";
-			await providers.probeTarget("probe", { reasoning: true });
+			await providers.probeConnection("probe", { reasoning: true });
 			assert.deepEqual(probed, ["this-session-model"]);
 		} finally {
 			await loaded.stop();

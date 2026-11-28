@@ -10,9 +10,13 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { ProvidersContract, TargetStatus, ToolCallVerification } from "../../src/domains/providers/contract.js";
+import type {
+	ConnectionStatus,
+	ProvidersContract,
+	ToolCallVerification,
+} from "../../src/domains/providers/contract.js";
 import { probeToolCall, TOOL_PROBE_TOOL_NAME } from "../../src/domains/providers/probe/tool-call.js";
-import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection, runtimeConnectionSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import ollamaRuntime from "../../src/domains/providers/runtimes/local-native/ollama.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
@@ -350,7 +354,7 @@ describe("runtime resolution with a tool probe result", () => {
 		const stub = dispatchStubContext({ settings, runtime: openAICompatRuntime });
 		const providers = stub.getContract("providers");
 		if (!providers) throw new Error("stub has no providers contract");
-		const status = providers.list()[0] as TargetStatus;
+		const status = providers.list()[0] as ConnectionStatus;
 		status.toolProbe = toolProbe;
 		return providers;
 	}
@@ -365,20 +369,20 @@ describe("runtime resolution with a tool probe result", () => {
 			error: "response was not streamed (1 frame before done)",
 		});
 
-		const resolved = resolveRuntimeTarget(providers, { targetId: "local", wireModelId: MODEL });
+		const resolved = resolveRuntimeConnection(providers, { targetId: "local", wireModelId: MODEL });
 
 		ok(resolved.ok);
 		strictEqual(resolved.target.toolsVerification?.status, "failed");
 		strictEqual(resolved.target.toolsVerification?.source, "probe");
 		const warning = resolved.diagnostics.find((entry) => entry.code === "tools-probe-failed");
 		match(warning?.message ?? "", /not streamed/);
-		strictEqual(runtimeTargetSnapshot(resolved.target).toolsVerification?.status, "failed");
+		strictEqual(runtimeConnectionSnapshot(resolved.target).toolsVerification?.status, "failed");
 	});
 
 	it("ignores a probe of another model", () => {
 		const providers = providersWithProbe({ ...base, status: "verified", modelId: "other-model" });
 
-		const resolved = resolveRuntimeTarget(providers, { targetId: "local", wireModelId: MODEL });
+		const resolved = resolveRuntimeConnection(providers, { targetId: "local", wireModelId: MODEL });
 
 		ok(resolved.ok);
 		strictEqual(resolved.target.toolsVerification, undefined);

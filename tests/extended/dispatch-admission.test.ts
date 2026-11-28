@@ -2031,9 +2031,9 @@ describe("dispatch admission boundary", () => {
 		const probed: Array<[string, unknown]> = [];
 		const wrapped: ProvidersContract = {
 			...providers,
-			probeTarget: async (id, options) => {
+			probeConnection: async (id, options) => {
 				probed.push([id, options]);
-				return providers.probeTarget(id, options);
+				return providers.probeConnection(id, options);
 			},
 		};
 		const bundle = makeDispatchBundle({

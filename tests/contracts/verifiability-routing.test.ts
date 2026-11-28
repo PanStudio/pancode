@@ -53,7 +53,7 @@ function oracle(autonomy: AutonomyLevel) {
 	const host: AcpCommandHost = {
 		dispatch,
 		bus: createTelemetryHub(),
-		providers: { list: () => [], getTarget: () => null } as unknown as AcpCommandHost["providers"],
+		providers: { list: () => [], getConnection: () => null } as unknown as AcpCommandHost["providers"],
 		submitOperatorNote: (text) => notes.push(text),
 		isTurnInFlight: () => false,
 		oracleBriefing: () => ({ decisions: [], tasks: [], compactionSummary: null }),

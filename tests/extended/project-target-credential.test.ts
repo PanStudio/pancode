@@ -208,7 +208,7 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	strictEqual(targetRequiresAuth(ownRouted, litellm), false);
 	const auth = openAuthStorage();
 	auth.setApiKey("litellm-key", "sk-stored-canary");
-	const resolved = await auth.resolveForTarget(resolveAuthTarget(target, litellm));
+	const resolved = await auth.resolveForConnection(resolveAuthTarget(target, litellm));
 	strictEqual(resolved.apiKey, undefined);
 	strictEqual(resolved.refused, true);
 });
@@ -291,15 +291,15 @@ test("a trusted project target that names its key variable is sent that variable
 	process.env.OPENAI_API_KEY = "sk-env-canary";
 	delete process.env.TEAM_KEY;
 	// Unset, the operator's own openai key never stands in for the variable the project named.
-	const unset = await auth.resolveForTarget(authTarget);
+	const unset = await auth.resolveForConnection(authTarget);
 	strictEqual(unset.available, false);
 	strictEqual(unset.apiKey, undefined);
 	strictEqual(bootAuthStatus(target, openai).available, false);
 	process.env.TEAM_KEY = "team-secret";
-	const set = await auth.resolveForTarget(authTarget);
+	const set = await auth.resolveForConnection(authTarget);
 	strictEqual(set.apiKey, "team-secret");
 	strictEqual(set.detail, "TEAM_KEY");
-	strictEqual(auth.statusForTarget(authTarget).available, true);
+	strictEqual(auth.statusForConnection(authTarget).available, true);
 	strictEqual(bootAuthStatus(target, openai).available, true);
 });
 

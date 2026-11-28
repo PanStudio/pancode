@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { listedModelOffers, modelRouteGuarded } from "../../core/response-model-id.js";
-import type { TargetStatus } from "./contract.js";
+import type { ConnectionStatus } from "./contract.js";
 import { listKnownModelsForRuntime } from "./support.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -34,7 +34,7 @@ function uniqueModels(ids: ReadonlyArray<string | undefined>): string[] {
 /** Whether the model is serving, waiting to serve, or not on the server at all. */
 export type ModelResidency = "resident" | "loading" | "absent" | "unknown";
 
-type DiscoveryStatus = Pick<TargetStatus, "discoveredModelStates">;
+type DiscoveryStatus = Pick<ConnectionStatus, "discoveredModelStates">;
 
 /**
  * The window discovery says this model is loaded at, or null when discovery has
@@ -78,7 +78,7 @@ export function modelResidencyForStatus(status: DiscoveryStatus | null | undefin
 	}
 }
 
-export function hasLiveModelCatalog(status: TargetStatus): boolean {
+export function hasLiveModelCatalog(status: ConnectionStatus): boolean {
 	return status.discoveredModelsSource === "probe";
 }
 
@@ -117,7 +117,7 @@ export function unverifiedModelListNote(
 }
 
 /** The note for the list `modelCandidatesForStatus` returns, or null when that list is the live answer. */
-export function modelListNoteForStatus(status: TargetStatus): string | null {
+export function modelListNoteForStatus(status: ConnectionStatus): string | null {
 	const candidates = modelCandidatesForStatus(status);
 	if (candidates.length === 0 || candidates.some((candidate) => candidate.source === "live")) return null;
 	const origin: UnverifiedModelListOrigin = candidates.some((candidate) => candidate.source === "cache")
@@ -138,7 +138,7 @@ export function modelListNoteForStatus(status: TargetStatus): string | null {
  * returns a live catalog, it supplies the current selectable candidates. Cached
  * catalogs remain useful hints alongside configured/default ids, never live proof.
  */
-export function modelCandidatesForStatus(status: TargetStatus): ProviderModelCandidate[] {
+export function modelCandidatesForStatus(status: ConnectionStatus): ProviderModelCandidate[] {
 	const configured = uniqueModels(status.target.wireModels ?? []);
 	const discovered = uniqueModels(status.discoveredModels);
 	const defaultModel = status.target.defaultModel?.trim() ?? "";
@@ -212,7 +212,7 @@ export function offeredAsChatModel(id: string, caps?: Partial<CapabilityFlags> |
  * embedding and rerank models, keeping the target's configured default even
  * when it is one, because the operator chose it.
  */
-export function chatModelCandidatesForStatus(status: TargetStatus): ProviderModelCandidate[] {
+export function chatModelCandidatesForStatus(status: ConnectionStatus): ProviderModelCandidate[] {
 	const kept = status.target.defaultModel?.trim();
 	return modelCandidatesForStatus(status).filter(
 		(candidate) =>
@@ -220,7 +220,7 @@ export function chatModelCandidatesForStatus(status: TargetStatus): ProviderMode
 	);
 }
 
-export function modelIdsForStatus(status: TargetStatus): string[] {
+export function modelIdsForStatus(status: ConnectionStatus): string[] {
 	return modelCandidatesForStatus(status).map((candidate) => candidate.id);
 }
 
@@ -233,7 +233,7 @@ export type ModelOffer = { kind: "offered" } | { kind: "not-offered"; available:
  * `unknown`, which never refuses. A listed id offers the requested one when it names the same model per
  * `listedModelOffers`: a floating alias is offered by any snapshot of its model, a pinned snapshot only by itself.
  */
-export function modelOfferForStatus(status: TargetStatus | null | undefined, modelId: string): ModelOffer {
+export function modelOfferForStatus(status: ConnectionStatus | null | undefined, modelId: string): ModelOffer {
 	if (!status?.runtime) return { kind: "unknown" };
 	return modelOfferForListing(status.runtime, hasLiveModelCatalog(status) ? status.discoveredModels : [], modelId);
 }
@@ -278,7 +278,7 @@ export async function probedModelOffer(
 	}
 }
 
-export function canonicalizeWireModelId(status: TargetStatus, requested: string): string {
+export function canonicalizeWireModelId(status: ConnectionStatus, requested: string): string {
 	const trimmedRequested = requested.trim();
 	if (trimmedRequested.length === 0) return requested;
 	// Prefer live wire ids; otherwise retain configured ids and cached hints.

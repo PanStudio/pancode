@@ -447,7 +447,7 @@ export async function runAcpSurface(
 							session.appendEntry({
 								kind: "modelChange",
 								parentTurnId: session.leafId(meta.id),
-								provider: providers.getTarget(target)?.runtime ?? target,
+								provider: providers.getConnection(target)?.runtime ?? target,
 								target,
 								modelId: model,
 							});

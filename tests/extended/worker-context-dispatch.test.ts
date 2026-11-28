@@ -48,7 +48,7 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 		const providers = createProvidersBundle(context);
 		const target = settings.connections[0];
 		ok(target);
-		providers.contract.auth.setRuntimeOverrideForTarget(target, litellm, "fixture");
+		providers.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
 		const specs: WorkerSpec[] = [];
 		const bundle = makeDispatchBundle(
 			{

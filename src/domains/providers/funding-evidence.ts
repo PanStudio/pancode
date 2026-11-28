@@ -12,7 +12,7 @@ export const FUNDING_SIGNAL_LABELS: Record<FundingSignal, string> = {
 };
 
 /** Read only the selected target's local route and credential state. Never refresh a login or query a provider. */
-export function targetFundingEvidence(
+export function connectionFundingEvidence(
 	target: ConnectionDescriptor,
 	runtime = getRuntimeRegistry().get(target.runtime),
 ): { hint: string; observation?: FundingObservation } {
@@ -28,7 +28,7 @@ export function targetFundingEvidence(
 	}
 	const auth = openAuthStorage();
 	const authTarget = resolveAuthTarget(target, runtime);
-	const status = auth.statusForTarget(authTarget, { includeFallback: false });
+	const status = auth.statusForConnection(authTarget, { includeFallback: false });
 	if (status.available && status.source === "stored-oauth") {
 		const ref = status.storedRef ?? authTarget.providerId;
 		const stored = auth.get(ref);

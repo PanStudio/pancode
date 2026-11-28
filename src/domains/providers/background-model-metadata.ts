@@ -14,7 +14,7 @@ export async function prepareBackgroundModelMetadata(
 	signal?.throwIfAborted();
 	const status = providers.list().find((entry) => entry.target.id === targetId);
 	if (status?.target.runtime === "litellm" && status.health.lastCheckAt === null) {
-		await providers.probeTarget(targetId, { reasoning: false, ...(signal ? { signal } : {}) });
+		await providers.probeConnection(targetId, { reasoning: false, ...(signal ? { signal } : {}) });
 	}
 	signal?.throwIfAborted();
 }
@@ -45,7 +45,7 @@ export async function prepareListedModelCapabilities(
 	);
 	try {
 		await Promise.race([
-			providers.probeTarget(targetId, { reasoning: false, signal: controller.signal }).catch(() => null),
+			providers.probeConnection(targetId, { reasoning: false, signal: controller.signal }).catch(() => null),
 			stopped,
 		]);
 	} finally {

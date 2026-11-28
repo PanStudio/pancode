@@ -20,7 +20,7 @@ import { credentialFileProtection } from "./shared.js";
 
 /** The credential source the screen opens on, which is the one that is usually right. */
 function defaultCredentialSource(runtime: RuntimeDescriptor, targetId: string): CredentialSource {
-	const status = openAuthStorage().statusForTarget(resolveRuntimeAuthTarget(runtime), { includeFallback: false });
+	const status = openAuthStorage().statusForConnection(resolveRuntimeAuthTarget(runtime), { includeFallback: false });
 	if (status.source === "stored-api-key") return "keep";
 	if (status.source === "environment") return "env";
 	if (runtime.id === "litellm") return "stored";

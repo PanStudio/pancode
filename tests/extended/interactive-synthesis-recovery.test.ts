@@ -40,7 +40,7 @@ for (const outcome of ["recovered", "exhausted", "usable-prose", "cancelled"] as
 		settings.chat.prewarm = false;
 		const target = { id: "fixture", runtime: "litellm", url: wire.url, capabilities: { reasoning: false } };
 		const providers = {
-			getTarget: () => target,
+			getConnection: () => target,
 			getRuntime: () => ({ ...litellm, auth: "none" }),
 			getDetectedReasoning: () => false,
 			list: () => [
