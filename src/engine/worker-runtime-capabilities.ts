@@ -68,7 +68,7 @@ export function workerRuntimeCapabilities(
 			hostFacts: true,
 			readBoard: ledger,
 			propose: ledger,
-			peerData: options.peerDataEnabled ?? true,
+			peerData: options.peerDataEnabled ?? ledger,
 			directive: options.steeringEnabled ?? true,
 			abort: true,
 		};

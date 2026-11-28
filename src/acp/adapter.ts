@@ -1172,7 +1172,7 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 		abort,
 		kill,
 		...(agy !== null ? { steer } : {}),
-		capabilities: () => acpCapabilitiesForSteering(agy?.steersByPrompt() === true),
+		capabilities: () => acpCapabilitiesForSteering(agy !== null),
 		heartbeatAt,
 		toolCallLog: () => mediator.snapshot().toolCallLog,
 	};

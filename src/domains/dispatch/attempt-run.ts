@@ -12,6 +12,7 @@ import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { budgetExemptRoute, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
+import { connectionToolCapability } from "./connection-resolution.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { startDispatchEventPump } from "./event-pump.js";
 import { withAttemptRole } from "./execution-role.js";
@@ -113,8 +114,13 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		const seat = attempt.ledgerSeat;
 		if (seat !== null) {
 			const http = lifecycle.runtimeKind === "http";
+			const ledgerAdmitted =
+				seat.board &&
+				connectionToolCapability(lifecycle.target) &&
+				lifecycle.envelope.tools.direct.includes(ToolNames.Ledger);
 			const capabilities = workerRuntimeCapabilities(lifecycle.target.runtime, {
-				ledgerAdmitted: lifecycle.envelope.tools.direct.includes(ToolNames.Ledger),
+				ledgerAdmitted,
+				steeringEnabled: rt.options?.workerSteering !== false,
 			});
 			joinAttemptSeat(seat, {
 				agent: req.agentId,
