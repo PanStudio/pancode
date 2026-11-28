@@ -6,7 +6,7 @@ import {
 	ACP_TARGET_MODEL_LIMIT,
 	catalogMayBeCut,
 	MODEL_TARGET_PATHS,
-	modelAfterTargetChange,
+	modelAfterConnectionChange,
 	modelOptions,
 	OTHER_MODEL,
 } from "../client/pages/model-picker-model.js";
@@ -31,10 +31,10 @@ test("a catalog as long as the wire allows may be cut, and says so", () => {
 });
 
 test("a target change keeps the model only when the new target lists it", () => {
-	assert.equal(modelAfterTargetChange("mercury-2", ["mercury-2.5", "mercury-2"]), "mercury-2");
-	assert.equal(modelAfterTargetChange("gpt-6-astra", ["mercury-2.5"]), "");
-	assert.equal(modelAfterTargetChange("gpt-6-astra", null), "", "an unread catalog cannot vouch for the model");
-	assert.equal(modelAfterTargetChange("", ["mercury-2.5"]), "");
+	assert.equal(modelAfterConnectionChange("mercury-2", ["mercury-2.5", "mercury-2"]), "mercury-2");
+	assert.equal(modelAfterConnectionChange("gpt-6-astra", ["mercury-2.5"]), "");
+	assert.equal(modelAfterConnectionChange("gpt-6-astra", null), "", "an unread catalog cannot vouch for the model");
+	assert.equal(modelAfterConnectionChange("", ["mercury-2.5"]), "");
 });
 
 test("every model setting names the target whose catalog it picks from", () => {

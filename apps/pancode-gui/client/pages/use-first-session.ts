@@ -12,6 +12,7 @@ import { focusComposerSoon } from "../interaction/focus-return.js";
 import { ownDrafts, rememberOwnDraft } from "../shell/own-drafts.js";
 import { rememberWorkspace } from "../shell/sessions.js";
 import { reusableDraft } from "../shell/shell-model.js";
+import { setupStatusInput } from "./connection-onboarding.js";
 import {
 	acquireFirstRequest,
 	confirmFirstRequest,
@@ -20,7 +21,6 @@ import {
 	updateHomeDraft,
 } from "./home-draft.js";
 import { rememberStarted, settleStarted } from "./started-request.js";
-import { setupStatusInput } from "./target-onboarding.js";
 
 /** Every retry is explicit and uses the original body, workspace, session and command keys. */
 export function useFirstSession(client: Client) {

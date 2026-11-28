@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Hono } from "hono";
 import { routes } from "../../contracts/routes.js";
+import type { ConnectionsService } from "../services/connections-cli.js";
 import type { EventHub } from "../services/event-hub.js";
 import type { SetupService } from "../services/setup.js";
-import type { TargetsService } from "../services/targets-cli.js";
 import { idempotencyKey, register } from "./validate.js";
 
-export function targetsRoutes(app: Hono, hub: EventHub, targets: TargetsService, setup: SetupService) {
+export function connectionsRoutes(app: Hono, hub: EventHub, targets: ConnectionsService, setup: SetupService) {
 	register(app, hub, routes.setupStatus, ({ query }) => setup.status(query.workspace));
 	register(app, hub, routes.setupStart, ({ body }, context) => setup.start(body, idempotencyKey(context)));
 	register(app, hub, routes.setupState, ({ params }) => setup.snapshot(params.id));
