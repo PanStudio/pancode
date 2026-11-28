@@ -236,7 +236,7 @@ export async function conversationSteps(run: SmokeRun) {
 							element.querySelector(".wb-bar__readings")?.before(chip);
 						}
 						const edge = element.getBoundingClientRect();
-						const [review, details] = ['[title="Review changes"]', '[title^="Task details"]'].map((selector) => {
+						const [review, details] = ['[title="Review changes"]', '[title^="Session details"]'].map((selector) => {
 							const box = element.querySelector(selector)?.getBoundingClientRect();
 							return !!box && box.left >= edge.left && box.right <= edge.right + 0.5;
 						});
@@ -332,7 +332,7 @@ export async function conversationSteps(run: SmokeRun) {
 			await check(`pane-${name.toLowerCase()}`);
 			if (width === 1600 || width === 390)
 				await page.screenshot({ path: join(output, `pane-${name.toLowerCase()}-${width}.png`), fullPage: true });
-			// The drill moves focus to its title. Docked, Escape steps back to the task details without
+			// The drill moves focus to its title. Docked, Escape steps back to the session details without
 			// closing the pane. The slide-over below 1440px closes on Escape from any view, so there the
 			// header's Back is the way back.
 			assert.equal(
@@ -342,11 +342,11 @@ export async function conversationSteps(run: SmokeRun) {
 			);
 			if ((zoom === 2 ? 800 : width) >= 1440) {
 				await page.keyboard.press("Escape");
-				await pane.locator(".pane__title", { hasText: "Task details" }).waitFor();
+				await pane.locator(".pane__title", { hasText: "Session details" }).waitFor();
 				assert.equal(await pane.count(), 1, "Escape in a drill-in closed the pane");
 			} else {
-				await pane.getByRole("button", { name: "Back to task details", exact: true }).click();
-				await pane.locator(".pane__title", { hasText: "Task details" }).waitFor();
+				await pane.getByRole("button", { name: "Back to session details", exact: true }).click();
+				await pane.locator(".pane__title", { hasText: "Session details" }).waitFor();
 			}
 		}
 		// Changes has no drill-in before a file changes; the top bar's Review control opens the view itself.
@@ -429,5 +429,52 @@ export async function conversationSteps(run: SmokeRun) {
 		await page.keyboard.press("Escape");
 		assert.equal(await taskMenu.evaluate((element) => (element as HTMLDetailsElement).open), false);
 		assert.equal(await taskMenu.locator("summary").evaluate((element) => document.activeElement === element), true);
+	});
+	await step("autonomy default", async () => {
+		// A saved YOLO default reaches every new session, so saving it takes the same second press as switching
+		// this session to YOLO; saving Default back takes one.
+		const pill = page.locator(".composer details.autonomy");
+		const saveAsDefault = pill.getByRole("button", { name: "Save as default", exact: true });
+		const option = (label: string) =>
+			pill.locator(".autonomy__option").filter({ has: page.locator("strong").getByText(label, { exact: true }) });
+		const settingsWrites = () => apiWrites.filter((write) => /^PATCH \/api\/sessions\/[^/]+\/settings$/.test(write));
+		const summaryFocused = () => pill.locator("summary").evaluate((element) => document.activeElement === element);
+		const closed = () =>
+			page.waitForFunction(() => !(document.querySelector(".composer details.autonomy") as HTMLDetailsElement).open);
+		const writesBefore = settingsWrites().length;
+		await pill.locator("summary").click();
+		await option("YOLO").click();
+		await pill.getByRole("button", { name: "Switch to YOLO", exact: true }).click();
+		await page.locator('.composer details.autonomy[data-level="yolo"]').waitFor();
+		await closed();
+		assert.equal(await summaryFocused(), true, "switching to YOLO lost keyboard focus");
+		await pill.locator("summary").click();
+		await saveAsDefault.click();
+		const confirm = pill.getByRole("alert").filter({ hasText: "Start every new session in YOLO?" });
+		const keep = confirm.getByRole("button", { name: "Keep Default", exact: true });
+		await confirm.waitFor();
+		await check("autonomy-default-confirm");
+		assert.equal(await keep.evaluate((element) => document.activeElement === element), true);
+		await keep.click();
+		await saveAsDefault.waitFor();
+		assert.equal(await summaryFocused(), true, "keeping the default lost keyboard focus");
+		assert.equal(settingsWrites().length, writesBefore, "YOLO was saved as the default without the second press");
+		await saveAsDefault.click();
+		await confirm.getByRole("button", { name: "Save YOLO as default", exact: true }).click();
+		await confirm.waitFor({ state: "detached" });
+		await closed();
+		assert.equal(settingsWrites().length, writesBefore + 1);
+		assert.equal(await summaryFocused(), true, "saving the default lost keyboard focus");
+		await pill.locator("summary").click();
+		await option("Default").click();
+		await page.locator('.composer details.autonomy[data-level="default"]').waitFor();
+		await closed();
+		await pill.locator("summary").click();
+		await saveAsDefault.click();
+		await saveAsDefault.waitFor({ state: "detached" });
+		assert.equal(await confirm.count(), 0, "saving Default asked for the YOLO confirmation");
+		await closed();
+		assert.equal(settingsWrites().length, writesBefore + 2);
+		assert.equal(await summaryFocused(), true);
 	});
 }

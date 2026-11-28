@@ -26,6 +26,7 @@ const { SettingsSidebar } = await import("../client/shell/SettingsSidebar.js");
 const { isSettingsPath, showsSettingsRail } = await import("../client/shell/shell-model.js");
 const { ShellContext } = await import("../client/shell/shell-context.js");
 const { SettingsPage } = await import("../client/pages/settings.js");
+const { GeneralPage } = await import("../client/pages/general.js");
 const { SystemPage } = await import("../client/pages/system.js");
 const { ProgramsPage } = await import("../client/pages/programs.js");
 const { Sessions, SessionHistoryActions } = await import("../client/pages/project-sessions.js");
@@ -222,6 +223,21 @@ test("read-only project inspection never describes a save and an empty project l
 	const empty = render(cache, "/usage", <ProjectPicker />);
 	assert.match(empty, /href="\/"[^>]*>Open a project/);
 	assert.doesNotMatch(empty, /href="\/sessions"/);
+});
+
+test("General reads no problem reports for a project before the project list names one", () => {
+	const cache = queries();
+	const general = { ...client, credentials: { revoke: async () => {} } } as unknown as Client;
+	const page = () => render(cache, "/settings/general", <GeneralPage client={general} />);
+	const loading = page();
+	assert.match(loading, /Reading projects…/);
+	assert.doesNotMatch(loading, /Reading problem reports…|Report a problem/);
+	cache.setQueryData(["workspaces"], [{ id: "workspace-1", name: "Scratch", path: "/scratch" }]);
+	const ready = page();
+	assert.match(ready, /Report a problem/);
+	assert.match(ready, /Reading problem reports…/);
+	cache.setQueryData(["workspaces"], []);
+	assert.match(page(), /Open a project first/);
 });
 
 test("saved project tasks can be renamed without resuming and only closed, unheld tasks offer deletion", () => {
