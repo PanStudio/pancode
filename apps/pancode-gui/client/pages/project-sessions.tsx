@@ -3,11 +3,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSummary } from "../../contracts/sessions.js";
 import { type Client, problemCode } from "../api/client.js";
 import { formatTime } from "../api/clock.js";
 import { sessionHistoryQuery } from "../api/queries.js";
+import { workspaceQuery } from "../api/route-queries.js";
 import { liveElsewhereLabel } from "../chat/live-elsewhere-model.js";
 import { FilterChips, InventoryEmpty } from "../design/filter-chips.js";
 import { Icon } from "../design/icons.js";
@@ -108,10 +108,8 @@ export function Sessions({ client }: { client: Client }) {
 	const list = useRef<HTMLUListElement>(null);
 	const set = (key: string, value: string) =>
 		setSearch((previous) => searchWith(previous, key, value), { replace: true });
-	const input = { params: { id: workspaceId }, query: {}, body: {} };
 	const workspace = useQuery({
-		queryKey: ["workspace", workspaceId],
-		queryFn: ({ signal }) => client.call(routes.workspace, input, undefined, signal),
+		...workspaceQuery(client, workspaceId),
 		meta: { errorSurface: "inline" },
 	});
 	const history = useQuery({

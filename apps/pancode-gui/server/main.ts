@@ -114,7 +114,7 @@ export async function main(args = process.argv.slice(2)) {
 		openApp(href, process.env, undefined, reuse).then(
 			(result) => result === "focused",
 			() => {
-				console.error("[pancode:gui] Could not open the browser. Open the printed URL manually.");
+				console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
 				return false;
 			},
 		);
