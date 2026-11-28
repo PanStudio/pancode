@@ -45,9 +45,10 @@ export function routeValidationProjection(
 		assignmentDeadlineAt,
 		// The run's wall clock is stamped by dispatch beside its deadline (M8), never model-authored.
 		runWallMs,
-		// Orchestrator-minted, never model-authored: the ledger reference is
-		// stripped before validation for the same reason the reservation is.
+		// Orchestrator-minted, never model-authored: the ledger reference and
+		// host-side seat are stripped before validation like the reservation.
 		ledger,
+		seat,
 		// Presentation-only parentage stamped by the calling tool, on the same
 		// terms: a model must not be able to author it.
 		parentToolCallId,
@@ -101,6 +102,7 @@ export function routeValidationProjection(
 			...(assignmentDeadlineAt !== undefined ? { assignmentDeadlineAt } : {}),
 			...(runWallMs !== undefined ? { runWallMs } : {}),
 			...(ledger !== undefined ? { ledger } : {}),
+			...(seat !== undefined ? { seat } : {}),
 			...(parentToolCallId !== undefined ? { parentToolCallId } : {}),
 			...(decisionRefs !== undefined ? { decisionRefs } : {}),
 			...(ownerSessionId !== undefined ? { ownerSessionId } : {}),

@@ -428,7 +428,8 @@ export interface RunLedgerLocator {
 /** Host display facts only: persisted with the run, excluded from receipt integrity and authority. */
 export interface RunLedgerProjection {
 	version: 1;
-	ledgerId: string | null;
+	/** The collective whose board the run shares; one session ledger holds every collective the session opened. */
+	board: { ledger: string; collective: string } | null;
 	readRoots: ReadonlyArray<string>;
 	writeRoots: ReadonlyArray<string>;
 	scopeSource: "intent" | "write-roots" | "none";

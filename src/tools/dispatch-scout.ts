@@ -8,6 +8,7 @@ import type { DispatchContract, DispatchPlanTaskResolution, DispatchRequest } fr
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { executePlan } from "../domains/dispatch/execution-scheduler.js";
 import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
+import { sessionLedgerId } from "./dispatch-call.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import { validateScoutSource } from "./dispatch-scout-admission.js";
 import { finishedRun } from "./worker-evidence.js";
@@ -106,7 +107,7 @@ function approvedRouteHolds(
 
 /** Execute one already-authenticated dependency plan through the shared scheduler. */
 export async function runDependencyPlan<T, S>(input: {
-	dispatch: Pick<DispatchContract, "abort" | "dispatch" | "preview" | "reservations">;
+	dispatch: Pick<DispatchContract, "abort" | "dispatch" | "owner" | "preview" | "reservations">;
 	plan: ExecutionPlan;
 	artifact: ResolvedDispatchPlanArtifact;
 	requests: ReadonlyArray<DispatchRequest>;
@@ -144,7 +145,8 @@ export async function runDependencyPlan<T, S>(input: {
 				}
 				return { ownerId: input.reservationOwnerId };
 			},
-			async run(step, handoffs, reservation, ledger) {
+			ledgerId: sessionLedgerId(input.dispatch, null),
+			async run(step, handoffs, reservation, place) {
 				const bound = byStep.get(step.id);
 				if (bound?.request === undefined) throw new Error(`plan step '${step.id}' has no trusted request`);
 				const request: DispatchRequest = {
@@ -152,7 +154,7 @@ export async function runDependencyPlan<T, S>(input: {
 					predecessorHandoffs: handoffs,
 					reservation,
 					...(assignmentDeadlineAt === undefined ? {} : { assignmentDeadlineAt }),
-					...(ledger !== undefined ? { ledger } : {}),
+					...place,
 				};
 				const handle = await input.dispatch.dispatch(request);
 				return {

@@ -10,22 +10,22 @@ export function openAuthStorage(path?: string): AuthStorage {
 export { authStoragePath, FileAuthStorageBackend } from "./backend-file.js";
 export { InMemoryAuthStorageBackend } from "./backend-memory.js";
 export { isBuiltinClaudeAcp, resolveClaudeLaunchCredential } from "./claude-subscription.js";
+export { applyConnectionCredentialPlan, planConnectionCredentialRemoval } from "./connection-credential.js";
 export type {
 	ApiKeyCredential,
+	AuthConnection,
 	AuthCredential,
 	AuthResolution,
 	AuthStatus,
 	AuthStorageBackend,
 	AuthStorageData,
-	AuthTarget,
 	OAuthCredential,
 } from "./storage.js";
 export {
 	AuthStorage,
 	AuthStorageDamagedError,
 	authNotRequiredStatus,
-	resolveAuthTarget,
-	resolveRuntimeAuthTarget,
-	targetRequiresAuth,
+	connectionRequiresAuth,
+	resolveAuthConnection,
+	resolveRuntimeAuthConnection,
 } from "./storage.js";
-export { applyTargetCredentialPlan, planTargetCredentialRemoval } from "./target-credential.js";

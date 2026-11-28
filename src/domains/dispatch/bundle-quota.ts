@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { codexAccountScope } from "../../core/codex-account.js";
-import { resolveAuthTarget, resolveRuntimeAuthTarget } from "../providers/auth/index.js";
+import { resolveAuthConnection, resolveRuntimeAuthConnection } from "../providers/auth/index.js";
 import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
 import { createQuotaCache, DEFAULT_QUOTA_CACHE_TTL_MS, type QuotaCache } from "../quota/cache.js";
 import { observedAnthropicQuota, observedCodexQuota, STREAM_QUOTA_TTL_MS } from "../quota/observed.js";
@@ -22,7 +22,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	function routeQuotaProvider(target: ConnectionDescriptor, runtime: RuntimeDescriptor): QuotaProvider | string {
 		const providerId = quotaProviderIdForRuntime(runtime.id);
 		if (providerId === null) return `runtime ${runtime.id} reports no quota`;
-		if (resolveAuthTarget(target, runtime).providerId !== resolveRuntimeAuthTarget(runtime).providerId)
+		if (resolveAuthConnection(target, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
 			return "the route spends a credential the quota reader does not read";
 		return (
 			(options?.quotaProviders ?? buildQuotaProviders)().find((candidate) => candidate.id === providerId) ??

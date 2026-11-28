@@ -5,7 +5,7 @@ import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { configureGitCommitAttribution } from "../../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
-import { keepTargetOrigins } from "../../core/project-target-urls.js";
+import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
 import { pinRunSettings } from "../../core/run-overrides.js";
 import type { ChangeKind } from "../../core/settings-change-kind.js";
 import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
@@ -46,7 +46,7 @@ export function createConfigBundle(
 	let reloadsHeld = options.holdReloads === true;
 	let reloadPending = false;
 	const sessionTargets = new Map<string, PancodeSettings["connections"][number]>();
-	function retainSessionTargets(settings: PancodeSettings): PancodeSettings {
+	function retainSessionConnections(settings: PancodeSettings): PancodeSettings {
 		for (const target of sessionTargets.values()) {
 			if (!settings.connections.some((saved) => saved.id === target.id)) settings.connections.push(target);
 		}
@@ -142,7 +142,7 @@ export function createConfigBundle(
 			return;
 		}
 		publishReloadFailure(null);
-		snapshot = retainSessionTargets(next);
+		snapshot = retainSessionConnections(next);
 		configureGitCommitAttribution(next.integrations.git);
 		if (!prev) return;
 		dispatchChange(prev, snapshot, "file");
@@ -152,7 +152,7 @@ export function createConfigBundle(
 		async start() {
 			if (initialSettings) {
 				const owned = structuredClone(initialSettings) as PancodeSettings;
-				keepTargetOrigins(initialSettings.connections, owned.connections);
+				keepConnectionOrigins(initialSettings.connections, owned.connections);
 				snapshot = pinRunSettings(owned);
 				projectWarning = formatSettingsLayerWarning(readLayeredSettings(process.cwd()));
 			} else {
@@ -201,7 +201,7 @@ export function createConfigBundle(
 				assertAgentNamespace(next);
 				return next;
 			});
-			snapshot = retainSessionTargets(normalized);
+			snapshot = retainSessionConnections(normalized);
 			configureGitCommitAttribution(normalized.integrations.git);
 			dispatchChange(previous, normalized, source, "user");
 		},
@@ -213,7 +213,7 @@ export function createConfigBundle(
 				assertAgentNamespace(next);
 				return next;
 			});
-			snapshot = retainSessionTargets(normalized);
+			snapshot = retainSessionConnections(normalized);
 			configureGitCommitAttribution(normalized.integrations.git);
 			dispatchChange(previous, normalized, source, "project");
 		},

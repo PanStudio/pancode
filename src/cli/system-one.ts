@@ -108,7 +108,7 @@ async function runUse(text: string, scope: "user" | "project"): Promise<number> 
 /** The deps a process with no running session builds a System One from: settings in hand, no registered runtimes. */
 async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 	const { BUILTIN_RUNTIMES } = await import("../domains/providers/runtimes/builtins.js");
-	const { openAuthStorage, resolveAuthTarget } = await import("../domains/providers/auth/index.js");
+	const { openAuthStorage, resolveAuthConnection } = await import("../domains/providers/auth/index.js");
 	const { credentialAvailable } = await import("../domains/providers/credentials.js");
 	const { resolveSideCallAuth } = await import("../domains/providers/side-call-auth.js");
 	const { oneShotTokens } = await import("../domains/providers/one-shot.js");
@@ -118,10 +118,10 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 	const getRuntime = (id: string) => BUILTIN_RUNTIMES.find((runtime) => runtime.id === id) ?? null;
 	const authPort = {
 		resolveForConnection: (
-			target: Parameters<typeof resolveAuthTarget>[0],
-			runtime: Parameters<typeof resolveAuthTarget>[1],
+			target: Parameters<typeof resolveAuthConnection>[0],
+			runtime: Parameters<typeof resolveAuthConnection>[1],
 			options?: { signal?: AbortSignal },
-		) => auth.resolveForConnection(resolveAuthTarget(target, runtime), options ?? {}),
+		) => auth.resolveForConnection(resolveAuthConnection(target, runtime), options ?? {}),
 	};
 	// A subscription target has no chat wire, so a check reaches it the way a session's engine does.
 	const oneShot: OneShotPort = async (request) => {

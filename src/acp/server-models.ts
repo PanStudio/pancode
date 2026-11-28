@@ -212,7 +212,11 @@ export function safeProbeReason(
 	providers: ProvidersContract,
 	status: ReturnType<ProvidersContract["list"]>[number],
 ): "not-configured" | "unreachable" | "unsupported" | "component-missing" | null {
-	if (status.runtime === null || typeof status.runtime.probe !== "function") return "unsupported";
+	if (
+		status.runtime === null ||
+		(typeof status.runtime.probe !== "function" && typeof status.runtime.probeServingWindows !== "function")
+	)
+		return "unsupported";
 	// A runtime whose separately installed component is missing never asked the provider, so it is no reachability verdict.
 	if (!status.available && probeMissingComponent(status) !== null) return "component-missing";
 	try {

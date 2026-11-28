@@ -33,7 +33,7 @@ import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
 
-interface WorkerTarget {
+interface WorkerConnection {
 	connection: string | null;
 	model: string | null;
 	thinkingLevel: ThinkingLevel;
@@ -41,7 +41,7 @@ interface WorkerTarget {
 	node?: string;
 }
 
-type WorkerProfiles = Record<string, WorkerTarget>;
+type WorkerProfiles = Record<string, WorkerConnection>;
 export const COUNCIL_MEMBER_LABEL_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
 export const THEME_NAMED_COLORS = [
 	"accent",
@@ -160,7 +160,7 @@ interface FleetHistorySettings {
 }
 
 interface FleetRouteSettings {
-	default: WorkerTarget;
+	default: WorkerConnection;
 	profiles: WorkerProfiles;
 	rosters: WorkerRosters;
 	agentProfiles: FleetAgentProfiles;
@@ -662,7 +662,7 @@ interface SteeringSettings {
 	triage: SteeringTriageSettings;
 }
 
-interface ChatSettings extends WorkerTarget {
+interface ChatSettings extends WorkerConnection {
 	modelPicker: ModelSelectorSettings;
 	maxOutputTokens: number;
 	prewarm: boolean;
@@ -1051,7 +1051,7 @@ export const DEFAULT_SETTINGS = {
 			connection: null as string | null,
 			model: null as string | null,
 			thinkingLevel: "off" as ThinkingLevel,
-		} as WorkerTarget,
+		} as WorkerConnection,
 		profiles: {} as WorkerProfiles,
 		rosters: {} as WorkerRosters,
 		agentProfiles: {} as FleetAgentProfiles,

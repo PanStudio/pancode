@@ -4,10 +4,10 @@
 import type { PancodeSettings } from "../../core/config.js";
 import {
 	bindAgentProfileInSettings,
+	removeConnectionFromSettings,
 	removeFleetProfileFromSettings,
-	removeTargetFromSettings,
 	setFleetProfileInSettings,
-	useTargetInSettings,
+	useConnectionInSettings,
 } from "../../core/config.js";
 import type { ActiveRoutingPosture, ActiveRoutingRole } from "../../core/defaults.js";
 import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES } from "../../core/defaults.js";
@@ -327,8 +327,8 @@ function applyEntrySettingChange(settings: PancodeSettings, id: string, value: s
 	}
 	if (id.startsWith("connections.")) {
 		const targetId = id.slice("connections.".length);
-		if (value === "use") useTargetInSettings(settings, targetId);
-		else if (value === "remove") removeTargetFromSettings(settings, targetId);
+		if (value === "use") useConnectionInSettings(settings, targetId);
+		else if (value === "remove") removeConnectionFromSettings(settings, targetId);
 		return true;
 	}
 	return false;
