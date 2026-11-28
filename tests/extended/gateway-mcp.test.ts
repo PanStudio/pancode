@@ -1529,6 +1529,39 @@ describe("gateway MCP capabilities", () => {
 		);
 		if (outside.kind !== "ok" || outside.result.kind !== "error") throw new Error(JSON.stringify(outside));
 		ok(outside.result.message.includes("not on this run's admitted tool surface"));
+		const pairs: Array<[ToolName[], string[]]> = [
+			[
+				[ToolNames.Gateway, ToolNames.Read, "mcp_fake__*" as ToolName],
+				[ToolNames.Read, ECHO],
+			],
+			[[ToolNames.Gateway, "mcp_*" as ToolName], ["mcp_fake__*"]],
+		];
+		for (const [run, turn] of pairs) {
+			const both = { allowedTools: run, turnConstraints: { allowedTools: turn } };
+			const found = payloadOf(
+				await registry.invoke({ tool: ToolNames.Gateway, args: { op: "find", server: "fake" } }, both),
+			);
+			ok(
+				(found.capabilities as Array<Record<string, unknown>>).some((entry) => entry.name === ECHO),
+				`a glob on one side and a name or narrower glob on the other admit ${ECHO}: ${JSON.stringify(found)}`,
+			);
+			const reached = await registry.invoke(
+				{ tool: ToolNames.Gateway, args: { op: "call", capability: ECHO, args: { text: "both" } } },
+				both,
+			);
+			if (reached.kind !== "ok") throw new Error(JSON.stringify(reached));
+			strictEqual(reached.result.kind, "ok", JSON.stringify(reached.result));
+		}
+		const suffix = payloadOf(
+			await registry.invoke(
+				{ tool: ToolNames.Gateway, args: { op: "find", server: "fake" } },
+				{ turnConstraints: { allowedTools: ["*echo"] } },
+			),
+		);
+		ok(
+			(suffix.capabilities as Array<Record<string, unknown>>).some((entry) => entry.name === ECHO),
+			`a suffix glob admits a listed server's matching tool: ${JSON.stringify(suffix)}`,
+		);
 	});
 
 	it("takes the capability's action class from trust: unknown asks in default and runs in yolo", async () => {

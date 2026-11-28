@@ -160,21 +160,44 @@ export function autonomyNote(actionClass: ActionClass): string {
 	}
 }
 
-/** The capabilities a run may reach: names and `*` globs, a glob matched when a capability is checked. */
+/**
+ * The capabilities a run may reach: the run's and the turn's limit lists, each
+ * of names and `*` globs. A capability is admitted only when every list present
+ * admits it, so a glob on one side and a name on the other still meet.
+ */
 export interface AdmittedSurface {
+	readonly lists: readonly (readonly string[])[];
+	/** The entries for refusal text: each list's entries the other list also covers. */
 	readonly entries: readonly string[];
 	has(name: string): boolean;
 }
 
 /** The capabilities this run may reach, or null when nothing restricts it. */
 export function allowedSet(options: ToolInvokeOptions | undefined): AdmittedSurface | null {
-	const run = options?.allowedTools;
-	const turn = options?.turnConstraints?.allowedTools;
-	if (run === undefined && turn === undefined) return null;
-	const entries = [
-		...new Set((run ?? turn ?? []).filter((name) => turn === undefined || toolLimitListMatches(turn, name))),
-	];
-	return { entries, has: (name) => toolLimitListMatches(entries, name) };
+	const lists = [options?.allowedTools, options?.turnConstraints?.allowedTools].filter(
+		(list): list is readonly string[] => list !== undefined,
+	);
+	if (lists.length === 0) return null;
+	const covered = (entry: string): boolean => lists.every((list) => toolLimitListMatches(list, entry));
+	return {
+		lists,
+		entries: [...new Set(lists.flat().filter(covered))],
+		has: (name) => lists.every((list) => toolLimitListMatches(list, name)),
+	};
+}
+
+/**
+ * Whether every list of a surface admits some capability of MCP server `id`. A
+ * glob admits the server when it covers the whole server or, once the server
+ * has been listed, matches one of its tools; before that, when it names the
+ * server's prefix.
+ */
+export function surfaceAdmitsServer(
+	surface: AdmittedSurface,
+	id: string,
+	mcp: McpCapabilitySource | undefined,
+): boolean {
+	return surface.lists.every((list) => listAdmitsServer(list, id, mcp));
 }
 
 /** Whether a limit list names a capability of MCP server `id`, by name or by a glob that can match one. */
@@ -183,11 +206,25 @@ export function listAdmitsServer(
 	id: string,
 	mcp: McpCapabilitySource | undefined,
 ): boolean {
-	return entries.some((entry) =>
-		entry.includes("*")
-			? entry.startsWith(`mcp_${id}__`) || toolLimitMatches(entry, `mcp_${id}__*`)
-			: mcp?.ownerIdOf(entry) === id,
-	);
+	const prefix = `mcp_${id}__`;
+	let servedNames: readonly string[] | null | undefined;
+	const served = (): readonly string[] | null => {
+		if (servedNames !== undefined) return servedNames;
+		const surface = mcp?.servedSurface(id);
+		servedNames =
+			surface == null
+				? null
+				: Object.keys(surface.tools)
+						.map((tool) => `${prefix}${tool}`)
+						.filter((name) => mcp?.ownerIdOf(name) === id);
+		return servedNames;
+	};
+	return entries.some((entry) => {
+		if (!entry.includes("*")) return mcp?.ownerIdOf(entry) === id;
+		if (toolLimitMatches(entry, `${prefix}*`)) return true;
+		const names = served();
+		return names === null ? entry.startsWith(prefix) : names.some((name) => toolLimitMatches(entry, name));
+	});
 }
 
 export function surfaceRefusal(
@@ -231,7 +268,7 @@ export function createGatewayToolContext(deps: GatewayToolDeps): GatewayToolCont
 	const { registry } = deps;
 
 	const admitsServer = (id: string, allowed: AdmittedSurface | null): boolean =>
-		allowed === null || listAdmitsServer(allowed.entries, id, deps.mcp);
+		allowed === null || surfaceAdmitsServer(allowed, id, deps.mcp);
 
 	const admittedListing = (entry: McpServerListing, allowed: AdmittedSurface | null): McpServerListing => {
 		if (allowed === null) return entry;
