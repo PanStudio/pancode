@@ -419,7 +419,7 @@ test("the wide detailed welcome aligns its orientation fact values without dupli
 		projectContext: "ok" as const,
 		submitKeyLabel: "Enter",
 		autonomy: "default",
-		targets: "3 configured",
+		connections: "3 configured",
 		fleet: "12 agent recipes",
 		quota: "Claude 5h 7% used/wk 100% used · Codex wk 26% used · Local $0.00",
 	};
@@ -503,7 +503,7 @@ test("welcome renders orientation guidance without configuration inventory or du
 		submitKeyLabel: "Enter",
 		autonomy: "yolo",
 		shellSandbox: { outcome: "available" as const, main: "contained" as const, yolo: "contained-sandbox" as const },
-		targets: "9 configured",
+		connections: "9 configured",
 		fleet: "28 recipes",
 		quota: null,
 	};

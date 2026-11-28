@@ -574,7 +574,7 @@ export function openConnectionWizard(tui: TUI, options: ConnectionWizardOptions,
 						: "Add connection";
 			return step === null ? name : `${name} ${GLYPH.sep} step ${step}`;
 		},
-		markerId: "target-wizard",
+		markerId: "connection-wizard",
 		footerHint: (innerWidth) => body.railHint(innerWidth),
 	});
 	void body.start(options);

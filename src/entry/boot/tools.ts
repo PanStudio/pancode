@@ -474,7 +474,7 @@ export function registerBootTools(input: BootToolsInput) {
 	// restore it now, letting an explicit --connection/--model/--thinking win.
 	if (resumedSessionAtBoot) {
 		const notice = restoreResumedRoute({
-			route: options.headless?.target !== undefined || options.headless?.model !== undefined,
+			route: options.headless?.connection !== undefined || options.headless?.model !== undefined,
 			thinking: options.headless?.thinking !== undefined,
 		});
 		if (notice !== null) bootStderr(`PanCode: ${notice}\n`);

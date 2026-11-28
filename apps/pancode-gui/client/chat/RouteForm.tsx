@@ -71,11 +71,11 @@ export function RouteForm({
 	const thinkingLevels = modelThinkingLevels(
 		config,
 		requested?.model ?? "",
-		connections.data?.connections.find((row) => row.id === requested?.target)?.thinkingLevels,
-		requested?.target === (config?.connection ?? ""),
+		connections.data?.connections.find((row) => row.id === requested?.connection)?.thinkingLevels,
+		requested?.connection === (config?.connection ?? ""),
 	);
 	const draft = draftWithSupportedThinking(requested, thinkingLevels);
-	const chosenTarget = draft?.target ?? "";
+	const chosenTarget = draft?.connection ?? "";
 	// The chosen target is asked for its catalog at most every five minutes, so the list is what the
 	// endpoint offers rather than what the configuration last recorded.
 	const catalogCheck = useQuery({
@@ -93,7 +93,8 @@ export function RouteForm({
 		staleTime: 5 * 60_000,
 		retry: false,
 	});
-	const catalogFor = (target: string) => connections.data?.connections.find((row) => row.id === target)?.models ?? null;
+	const catalogFor = (connection: string) =>
+		connections.data?.connections.find((row) => row.id === connection)?.models ?? null;
 	const models = chosenTarget === "" ? null : catalogFor(chosenTarget);
 	const [recoveryRequired, setRecoveryRequired] = useState(false);
 	const refresh = useMutation({
@@ -156,14 +157,14 @@ export function RouteForm({
 	const changed = conversationChanges(draft, reported, thinkingLevels).length > 0;
 	const savedReported = routeDraft(sessionSettings.data, config, "every-project");
 	const defaultChanged = savedReported !== null && Object.keys(savedRoutePatch(draft, savedReported)).length > 0;
-	const modelNeedsTarget = draft.target === "" && draft.model.trim() !== "";
+	const modelNeedsTarget = draft.connection === "" && draft.model.trim() !== "";
 	const edit = (next: Partial<RouteDraft>) => {
 		setEdited({ ...draft, ...next });
 		save.reset();
 		saveDefault.reset();
 	};
 	const note = catalogNote({
-		target: chosenTarget,
+		connection: chosenTarget,
 		models,
 		asking: catalogCheck.isFetching,
 		answer: catalogCheck.data,
@@ -173,7 +174,7 @@ export function RouteForm({
 	const choices = routePickerChoices(config, draft, connections.data?.connections);
 	const thinkingNote = thinkingControlNote(config, draft, thinkingLevels);
 	const refusal = modelSelectionRefusal(save.error instanceof ApiProblem ? save.error.problem : null);
-	const recoveryModels = modelRefusalChoices(refusal, draft.target);
+	const recoveryModels = modelRefusalChoices(refusal, draft.connection);
 	const locked = running || save.isPending || saveDefault.isPending || recoveryRequired;
 	const workspaceId = queries.getQueryData<SessionSnapshot>(["session", sessionId])?.workspaceId;
 	return (
@@ -183,14 +184,17 @@ export function RouteForm({
 				<label htmlFor={connectionId}>Connection</label>
 				<select
 					id={connectionId}
-					value={draft.target}
+					value={draft.connection}
 					disabled={locked || !choices.targetEditable}
 					onChange={(event) => {
-						const target = event.target.value;
-						edit({ target, model: modelAfterConnectionChange(draft.model, target === "" ? null : catalogFor(target)) });
+						const connection = event.target.value;
+						edit({
+							connection,
+							model: modelAfterConnectionChange(draft.model, connection === "" ? null : catalogFor(connection)),
+						});
 					}}
 				>
-					{choices.targets.map((row) => (
+					{choices.connections.map((row) => (
 						<option key={row.value} value={row.value}>
 							{row.label}
 						</option>

@@ -95,7 +95,7 @@ const stats: WelcomeDashboardStats = {
 	projectContext: "ok",
 	submitKeyLabel: "Enter",
 	autonomy: "default",
-	targets: "2 configured · 2 ready · blade, mini-vision",
+	connections: "2 configured · 2 ready · blade, mini-vision",
 	fleet: "8 agent recipes · 2 profiles",
 	quota: "Claude 5h 23% used · Codex wk 21% used",
 };

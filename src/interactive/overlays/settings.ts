@@ -1494,7 +1494,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		const auth = deps.providers?.auth;
 		if (!auth || !plan.rowId.startsWith("connections.") || plan.selectedValue !== "remove") return null;
 		const connectionId = plan.rowId.slice("connections.".length);
-		const removed = plan.original.connections.find((target) => target.id === connectionId);
+		const removed = plan.original.connections.find((connection) => connection.id === connectionId);
 		const remaining = deps.getSettings().connections;
 		if (!removed || remaining.some((connection) => connection.id === connectionId)) return null;
 		return applyConnectionCredentialPlan(

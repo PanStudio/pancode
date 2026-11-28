@@ -481,7 +481,7 @@ export interface RunResultV2Request {
 
 /** What the v1 frames told the v2 writer; the run itself still speaks v1 underneath. */
 interface SeenFrames {
-	session?: { id?: string; target?: string; model?: string; runId?: string };
+	session?: { id?: string; connection?: string; model?: string; runId?: string };
 	/** The final user turn's settled assistant messages and citation checks, which give the answer (CLI-P43). */
 	answerEntries: TurnAnswerEntry[];
 	runEnd?: RunJsonRunEndFrame;
@@ -532,7 +532,7 @@ function projectV1Frame(frame: RunJsonFrame, seen: SeenFrames, format: RunResult
 			const header = frame as { id?: string | null; connection?: string | null; model?: string | null; runId?: string };
 			seen.session = {
 				...(typeof header.id === "string" ? { id: header.id } : {}),
-				...(typeof header.connection === "string" ? { target: header.connection } : {}),
+				...(typeof header.connection === "string" ? { connection: header.connection } : {}),
 				...(typeof header.model === "string" ? { model: header.model } : {}),
 				...(header.runId !== undefined ? { runId: header.runId } : {}),
 			};
@@ -802,10 +802,10 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 					: {}),
 				...(structuredNote !== undefined ? { enforcedBy: structuredNote.enforcedBy } : {}),
 			},
-			...(session?.target !== undefined || session?.model !== undefined
+			...(session?.connection !== undefined || session?.model !== undefined
 				? {
 						route: {
-							...(session.target !== undefined ? { connection: session.target } : {}),
+							...(session.connection !== undefined ? { connection: session.connection } : {}),
 							...(session.model !== undefined ? { model: session.model } : {}),
 						},
 					}

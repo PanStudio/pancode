@@ -92,7 +92,7 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 			let status = runtime
 				? auth.statusForConnection(resolveRuntimeAuthConnection(runtime), { includeFallback: false })
 				: null;
-			// configure stores a target's key under its own `apiKeyRef` (`target:<id>`),
+			// configure stores a connection's key under its own `apiKeyRef` (`connection:<id>`),
 			// which the runtime's credential never reads. A connected target connects
 			// the runtime.
 			if (runtime && status && !status.available) {

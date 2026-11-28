@@ -82,7 +82,7 @@ export function buildSettingItems(
 	const addProfileSubmenu = chainSubmenus(
 		textInputSubmenu("New profile name"),
 		() => selectListSubmenu("Select the profile's connection", profileConnectionChoices(live, options?.providers)),
-		(name, target) => `${name} -> ${target}`,
+		(name, connection) => `${name} -> ${connection}`,
 	);
 	const addBindingSubmenu = chainSubmenus(
 		textInputSubmenu("Agent id to bind", "Native agents only, such as scout, researcher, or provenance."),
@@ -627,13 +627,13 @@ function fleetProfileRows(
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([name, profile]) => {
 			const thinking = thinkingChoices(providers, profile.connection, profile.model, profile.thinkingLevel);
-			const target = profile.connection ?? "(unset)";
+			const connection = profile.connection ?? "(unset)";
 			const model = profile.model ?? "(unset)";
 			const placement = profile.node ?? "auto";
-			const summary = `${target}/${model}  ${thinking.display}  ${placement}`;
+			const summary = `${connection}/${model}  ${thinking.display}  ${placement}`;
 			const compactThinking = truncateProfileFact(thinking.display, 7);
 			const compactPlacement = truncateProfileFact(placement, 7);
-			const route = target === settings.fleet.default.connection ? model : `${target}/${model}`;
+			const route = connection === settings.fleet.default.connection ? model : `${connection}/${model}`;
 			const routeBudget = Math.max(
 				8,
 				PROFILE_SUMMARY_VALUE_BUDGET -
@@ -665,7 +665,7 @@ function profileWorkbenchSubmenu(
 ): SettingSubmenuBuilder {
 	return (_currentValue: string, done: (value?: string) => void): Component => {
 		const fields = [
-			{ value: "target", label: "Edit connection", presentationKind: "action" as const },
+			{ value: "connection", label: "Edit connection", presentationKind: "action" as const },
 			{ value: "model", label: "Edit model", presentationKind: "action" as const },
 			{ value: "thinkingLevel", label: "Edit thinking level", presentationKind: "action" as const },
 			{ value: "node", label: "Edit placement", presentationKind: "action" as const },
@@ -692,7 +692,7 @@ function profileWorkbenchSubmenu(
 			}
 			const finish = (value?: string): void =>
 				done(value === undefined ? undefined : `${field}${PROFILE_FIELD_SEPARATOR}${value}`);
-			if (field === "target") {
+			if (field === "connection") {
 				active = selectListSubmenu(
 					`Connection for profile ${name}`,
 					profileConnectionChoices(live, options?.providers),

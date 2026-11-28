@@ -43,18 +43,18 @@ async function readConnections(client: AcpClient): Promise<CliConnections> {
 	if (!Value.Check(AcpConnectionList, raw))
 		throw new AppProblem("upstream_acp", "PanCode returned an invalid connection inventory.");
 	const result = {
-		connections: raw.connections.map((target) => ({
-			id: target.id,
-			runtime: target.runtime,
-			url: target.url ?? null,
-			builtIn: target.url === undefined,
-			defaultModel: target.defaultModel ?? null,
-			available: target.available ?? false,
-			health: target.health ?? "unknown",
-			tier: target.tier ?? "unknown",
-			models: target.models,
-			modelsTruncated: target.modelsTruncated ?? target.models.length >= ACP_CONNECTION_MODEL_LIMIT,
-			contextWindow: target.contextWindow ?? null,
+		connections: raw.connections.map((connection) => ({
+			id: connection.id,
+			runtime: connection.runtime,
+			url: connection.url ?? null,
+			builtIn: connection.url === undefined,
+			defaultModel: connection.defaultModel ?? null,
+			available: connection.available ?? false,
+			health: connection.health ?? "unknown",
+			tier: connection.tier ?? "unknown",
+			models: connection.models,
+			modelsTruncated: connection.modelsTruncated ?? connection.models.length >= ACP_CONNECTION_MODEL_LIMIT,
+			contextWindow: connection.contextWindow ?? null,
 		})),
 		truncated: raw._meta?.[ACP_TRUNCATED_META_KEY] === true,
 	};

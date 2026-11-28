@@ -92,7 +92,7 @@ export interface GlobalCliFlags {
 	/** `--resume [id]`/`-r` or `--continue`/`-c` before any subcommand: the session the interactive app opens on. */
 	resume?: StartupResume;
 	/** `--connection <id>` and `--model <ref>` before any subcommand: the interactive session's chat route, as `run` reads them. */
-	route?: { target?: string; model?: string };
+	route?: { connection?: string; model?: string };
 	/**
 	 * The boot-option flags (`--api-key`, `--skill`, `--no-context-files`/`-nc`,
 	 * `--no-skills`, `--no-mcp`, `--with-panes`) as typed, in order, so a
@@ -171,7 +171,7 @@ export function extractGlobalFlags(
 	let sessionFile: string | undefined;
 	let maxContextTokens: number | undefined;
 	let resume: StartupResume | undefined;
-	let route: { target?: string; model?: string } | undefined;
+	let route: { connection?: string; model?: string } | undefined;
 	let fork = false;
 	const skillPaths: string[] = [];
 	const bootFlags: string[] = [];
@@ -281,7 +281,7 @@ export function extractGlobalFlags(
 			const value = inline ? arg.slice(name.length + 1) : argv[i + 1];
 			if (value === undefined || value.trim() === "" || value.startsWith("-") || isSubcommand(value))
 				return failed(`${name} requires a value`);
-			route = { ...route, [name === "--connection" ? "target" : "model"]: value };
+			route = { ...route, [name === "--connection" ? "connection" : "model"]: value };
 			if (!inline) i += 1;
 			continue;
 		}

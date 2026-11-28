@@ -91,7 +91,7 @@ const RUN_ESTIMATE_MS = 60 * 60 * 1000;
 
 export interface WikiModelRoute {
 	workerProfile?: string;
-	target?: string;
+	connection?: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
 }
@@ -113,7 +113,7 @@ export interface ModelWikiGenerateOptions {
 function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel" | "workerProfile"> {
 	return {
 		...(route.workerProfile !== undefined ? { workerProfile: route.workerProfile } : {}),
-		...(route.target !== undefined ? { connection: route.target } : {}),
+		...(route.connection !== undefined ? { connection: route.connection } : {}),
 		...(route.model !== undefined ? { model: route.model } : {}),
 		...(route.thinkingLevel !== undefined ? { thinkingLevel: route.thinkingLevel } : {}),
 	};
@@ -980,7 +980,11 @@ async function generateWikiWithDocumenter(
 		});
 		return;
 	}
-	const routeDetail = [route.target, route.model, route.thinkingLevel ? `thinking=${route.thinkingLevel}` : undefined]
+	const routeDetail = [
+		route.connection,
+		route.model,
+		route.thinkingLevel ? `thinking=${route.thinkingLevel}` : undefined,
+	]
 		.filter((value): value is string => value !== undefined)
 		.join("/");
 	input.progress?.({
@@ -1136,7 +1140,7 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const profileName = route.workerProfile ?? bindingProfileName;
 		const profile = profileName ? workers?.profiles?.[profileName] : undefined;
 		const connectionId =
-			route.target ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
+			route.connection ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
 		if (!connectionId) return UNRESOLVED_DOCUMENTER_MODEL;
 		const connection = providers.getConnection(connectionId);
 		const requestedModel = route.model ?? profile?.model ?? workers?.default?.model ?? connection?.defaultModel ?? null;

@@ -29,8 +29,8 @@ export interface SessionFileRecord {
 	exitCode: number | null;
 	usage: { tokens: SessionFileQuantity; cost: SessionFileQuantity } | null;
 	/** The last model the session used, or null when it used none. */
-	model: { target: string; model: string } | null;
-	models: ReadonlyArray<{ target: string; model: string }>;
+	model: { connection: string; model: string } | null;
+	models: ReadonlyArray<{ connection: string; model: string }>;
 	turns: number;
 	cwd: string;
 	endedAt: string;

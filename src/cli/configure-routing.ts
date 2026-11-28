@@ -18,17 +18,18 @@ interface RouteSelectionIo {
 
 // Effective settings resolve null to the connection default. Patch the saved
 // document directly so selecting inheritance stays null even after validation.
-function saveRoute(role: "chat" | "fleet" | "memory", target: string | null, model: string | null): void {
+function saveRoute(role: "chat" | "fleet" | "memory", connection: string | null, model: string | null): void {
 	updateSavedSettingsDocument((saved) => {
 		const document = saved as {
 			chat?: Record<string, unknown>;
 			fleet?: Record<string, unknown> & { default?: Record<string, unknown> };
 			context?: Record<string, unknown> & { memory?: Record<string, unknown> };
 		};
-		if (role === "chat") document.chat = { ...document.chat, connection: target, model };
+		if (role === "chat") document.chat = { ...document.chat, connection: connection, model };
 		else if (role === "fleet")
-			document.fleet = { ...document.fleet, default: { ...document.fleet?.default, connection: target, model } };
-		else document.context = { ...document.context, memory: { ...document.context?.memory, connection: target, model } };
+			document.fleet = { ...document.fleet, default: { ...document.fleet?.default, connection: connection, model } };
+		else
+			document.context = { ...document.context, memory: { ...document.context?.memory, connection: connection, model } };
 		const validation = validateSettings(document);
 		if (validation.issues.length) throw new SettingsValidationError(validation.issues);
 		return document;

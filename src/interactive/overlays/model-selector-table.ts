@@ -51,7 +51,7 @@ const MODEL_TABLE_GAP = 2;
 function modelLayout(
 	width: number,
 	hasState: boolean,
-	content?: { model: number; target: number; runtime: number },
+	content?: { model: number; connection: number; runtime: number },
 ): ModelLayout {
 	const fixed = columnLayout(
 		width,
@@ -66,7 +66,7 @@ function modelLayout(
 	const fitted = columnLayout(
 		width,
 		hasState,
-		Math.min(content.target, CONNECTION_COL_WIDTH_MAX),
+		Math.min(content.connection, CONNECTION_COL_WIDTH_MAX),
 		Math.min(content.runtime, RUNTIME_COL_WIDTH_MAX),
 	);
 	const idsWhole = fitted.modelWidth - MODEL_COL_GUTTER >= Math.max(MODEL_MIN_WIDTH, content.model);
@@ -162,8 +162,8 @@ export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: nu
 				rows.map((row) => modelLabelParts(row).plain),
 				"model",
 			),
-			target: longest(
-				rows.map((row) => row.target),
+			connection: longest(
+				rows.map((row) => row.connection),
 				"connection",
 			),
 			runtime: longest(
@@ -196,7 +196,7 @@ export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: nu
 			contextCell(row),
 			{ text: row.badges, tone: "muted" },
 			...(layout.showState ? [residencyCell(row)] : []),
-			...(layout.showTarget ? [theme.fg("modelIdentity", row.target)] : []),
+			...(layout.showTarget ? [theme.fg("modelIdentity", row.connection)] : []),
 			...(layout.showRuntime ? [{ text: row.runtimeShortName, tone: "muted" } satisfies TableCell] : []),
 		];
 	});
@@ -243,14 +243,14 @@ function selectedRowLines(row: ModelRow, layout: ModelLayout, width: number, dra
 	const { id, distinctName, plain } = modelLabelParts(row);
 	const idRoom = Math.max(1, layout.modelWidth - MODEL_COL_GUTTER);
 	const idFits = visibleWidth(plain) <= idRoom;
-	const targetFits = layout.showTarget && visibleWidth(row.target) <= layout.targetWidth;
+	const targetFits = layout.showTarget && visibleWidth(row.connection) <= layout.targetWidth;
 	if (idFits && targetFits) return null;
 	const gap = " ".repeat(MODEL_TABLE_GAP);
 	const lead = `${theme.style("selectedOption", GLYPH.cursor, { bg: "selectionBackground" })} ${activeMark(row)} `;
 	const model = distinctName
 		? `${theme.style("selectedOption", id, { bold: true, bg: "selectionBackground" })}${theme.style("annotation", ` (${distinctName})`, { bg: "selectionBackground" })}`
 		: theme.style("selectedOption", id, { bold: true, bg: "selectionBackground" });
-	const target = theme.fg("modelIdentity", row.target);
+	const connection = theme.fg("modelIdentity", row.connection);
 	// While the id fits its column the row keeps the column stops; past it the cells follow the id at the gap.
 	const modelCell = idFits ? padAnsi(model, drawnModelWidth) : `${model}${" ".repeat(MODEL_COL_GUTTER)}`;
 	const facts = [
@@ -266,9 +266,9 @@ function selectedRowLines(row: ModelRow, layout: ModelLayout, width: number, dra
 			.join(gap)
 			.trimEnd();
 	for (const line of [
-		join([`${lead}${modelCell}`, ...facts, state, target, runtime]),
-		join([`${lead}${modelCell}`, ...facts, state, target]),
-		join([`${lead}${modelCell}`, ...facts, target]),
+		join([`${lead}${modelCell}`, ...facts, state, connection, runtime]),
+		join([`${lead}${modelCell}`, ...facts, state, connection]),
+		join([`${lead}${modelCell}`, ...facts, connection]),
 	]) {
 		if (fit(line)) return [line];
 	}
@@ -278,5 +278,5 @@ function selectedRowLines(row: ModelRow, layout: ModelLayout, width: number, dra
 	const idLines = fit(first)
 		? [first]
 		: wrapTextWithAnsi(model, room).map((part, index) => `${index === 0 ? lead : indent}${part}`);
-	return [...idLines, ...wrapTextWithAnsi(target, room).map((part) => `${indent}${part}`)];
+	return [...idLines, ...wrapTextWithAnsi(connection, room).map((part) => `${indent}${part}`)];
 }

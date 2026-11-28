@@ -136,7 +136,7 @@ export interface WelcomeDashboardStats {
 	yoloConfinement?: string;
 	/** How the shell runs on this host; absent or null while unknown. */
 	shellSandbox?: WelcomeShellSandbox | null;
-	targets: string;
+	connections: string;
 	fleet: string;
 	/** One line of connected subscription usage; null hides the row entirely. */
 	quota: string | null;
@@ -405,14 +405,14 @@ function stepText(theme: PancodeTheme, step: NextStep, room: number): string {
 
 /** Route health verdict for `detailed` without repeating raw `target · model` or context window. */
 function healthValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: number): string {
-	const target = stats.targetLabel ? plainOneLine(stats.targetLabel) : null;
+	const connection = stats.targetLabel ? plainOneLine(stats.targetLabel) : null;
 	const reason = stats.routeReason ? [{ text: theme.fg("body", plainOneLine(stats.routeReason)), rank: 2 }] : [];
 	if (stats.route === "ready") {
 		return fitByPriority(
 			theme,
 			[
 				{ text: theme.fg("success", `${GLYPH.ok} ready`), rank: 0 },
-				...(target ? [{ text: theme.fg("body", `${target} connection healthy`), rank: 1 }] : []),
+				...(connection ? [{ text: theme.fg("body", `${connection} connection healthy`), rank: 1 }] : []),
 			],
 			room,
 		);
@@ -422,7 +422,7 @@ function healthValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: nu
 			theme,
 			[
 				{ text: theme.fg("annotation", "checking"), rank: 0 },
-				...(target ? [{ text: theme.fg("annotation", `${target} connection`), rank: 1 }] : []),
+				...(connection ? [{ text: theme.fg("annotation", `${connection} connection`), rank: 1 }] : []),
 			],
 			room,
 		);
@@ -961,7 +961,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 			yoloConfinement: effectiveYoloConfinement(settings?.safety),
 			shellSandbox: this.deps.getShellSandbox?.() ?? null,
 			quota: showOrientation ? (this.deps.getQuotaSummary?.() ?? null) : null,
-			targets: "",
+			connections: "",
 			fleet: "",
 			projectConfig: this.deps.getProjectConfigReminder?.() ?? null,
 		};
@@ -1096,7 +1096,7 @@ export function createBootWelcome(
 		quota: null,
 		autonomy: settings.safety.autonomy,
 		yoloConfinement: effectiveYoloConfinement(settings.safety),
-		targets: "",
+		connections: "",
 		fleet: "",
 	};
 	let cached: { width: number; rows: number; epoch: number; lines: string[] } | null = null;

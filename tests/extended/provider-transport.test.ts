@@ -181,13 +181,13 @@ describe("provider transport boundary", () => {
 			getSettings: () => settings,
 			onSelectModel: (ref, scope) => {
 				strictEqual(scope, "session");
-				settings.chat.connection = ref.target;
+				settings.chat.connection = ref.connection;
 				settings.chat.model = ref.model;
 			},
 			openModelOverlay: (_tui, deps) => {
 				captured.modelView = new ModelOverlayView(
 					[selectableModelRow()],
-					{ totalModels: 1, targets: 1, localModels: 1, cloudModels: 0, activeRef: "old-target/old-model" },
+					{ totalModels: 1, connections: 1, localModels: 1, cloudModels: 0, activeRef: "old-target/old-model" },
 					deps.onSelect,
 					deps.onToggleFavorite,
 					deps.onClose,
@@ -823,7 +823,7 @@ describe("provider transport boundary", () => {
 	it("puts the fallback note where the model picker names a row's source", () => {
 		const view = new ModelOverlayView(
 			[{ ...selectableModelRow(), source: "catalog", sourceNote: "provider catalog, not verified live: HTTP 503" }],
-			{ totalModels: 1, targets: 1, localModels: 0, cloudModels: 1, activeRef: "" },
+			{ totalModels: 1, connections: 1, localModels: 0, cloudModels: 1, activeRef: "" },
 			() => undefined,
 			undefined,
 			() => undefined,

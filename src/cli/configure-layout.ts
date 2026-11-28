@@ -122,7 +122,7 @@ export interface RuntimeListRow {
 	runtimeId: string;
 	label: string;
 	auth: string;
-	targets: number;
+	connections: number;
 	models: string;
 }
 
@@ -140,7 +140,7 @@ const LIST_MIN_MODELS = 16;
  */
 export function formatRuntimeList(rows: ReadonlyArray<RuntimeListRow>, width: number): string[] {
 	if (rows.length === 0) return [];
-	const targetCells = rows.map((row) => `connections=${row.targets}`);
+	const targetCells = rows.map((row) => `connections=${row.connections}`);
 	const idWidth = maxLength(rows.map((row) => row.runtimeId));
 	const labelWidth = maxLength(rows.map((row) => row.label));
 	const authWidth = maxLength(rows.map((row) => row.auth));

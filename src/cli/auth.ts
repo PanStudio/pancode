@@ -56,7 +56,7 @@ const USAGE = `usage: pancode auth list [--json]
 `;
 
 interface ParsedAuthConnectionArgs {
-	target?: string;
+	connection?: string;
 	apiKey?: string;
 	method?: OAuthMethodPreference;
 	help: boolean;
@@ -86,8 +86,8 @@ function parseAuthConnectionArgs(args: ReadonlyArray<string>, verb: string): Par
 			continue;
 		}
 		if (arg.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		if (parsed.target) throw new Error(`auth ${verb} accepts at most one connection or runtime`);
-		parsed.target = arg;
+		if (parsed.connection) throw new Error(`auth ${verb} accepts at most one connection or runtime`);
+		parsed.connection = arg;
 	}
 	return parsed;
 }
@@ -133,7 +133,7 @@ function connectableJson(rows: ReadonlyArray<ConnectableProviderRow>): Array<Rec
 		connected: row.login ? row.login.present : row.status?.available === true,
 		source: row.login ? "copilot-login" : row.status?.available ? row.status.source : null,
 		detail: row.login ? row.login.detail : row.status?.available ? (row.status.detail ?? null) : null,
-		targets: row.connectionCount,
+		connections: row.connectionCount,
 	}));
 }
 
@@ -153,8 +153,8 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 			status.available ? "present" : "absent",
 			status.detail ?? status.source,
 		];
-		// A target with its own credential reference (configure stores a
-		// gateway key as `target:<id>`) is never read by its runtime's row,
+		// A connection with its own credential reference (configure stores a
+		// gateway key as `connection:<id>`) is never read by its runtime's row,
 		// which then said absent beside a working target. Name each one.
 		const runtime = getRuntimeRegistry().get(row.entry.runtimeId);
 		if (!runtime) return [runtimeRow];
@@ -353,7 +353,7 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 		process.stdout.write(USAGE);
 		return 0;
 	}
-	if (!parsed.target) {
+	if (!parsed.connection) {
 		if (!input.isTTY || !output.isTTY) {
 			printConnectableListing(listConnectableProviderRows());
 			process.stderr.write(USAGE);
@@ -361,12 +361,12 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 		}
 		const picked = await promptForLoginConnection(listConnectableProviderRows());
 		if (!picked) return 0;
-		parsed.target = picked;
+		parsed.connection = picked;
 	}
 
-	const resolved = resolveCliProviderReference(parsed.target);
+	const resolved = resolveCliProviderReference(parsed.connection);
 	if (!resolved) {
-		printError(`unknown connection or runtime: ${parsed.target}`);
+		printError(`unknown connection or runtime: ${parsed.connection}`);
 		process.stderr.write(USAGE);
 		return 2;
 	}
@@ -576,11 +576,11 @@ async function runStatus(argv: ReadonlyArray<string>): Promise<number> {
 
 	const auth = openAuthStorage();
 	warnIfCredentialsDamaged(auth);
-	const target = args[0];
-	if (target) {
-		const resolved = resolveCliProviderReference(target);
+	const connection = args[0];
+	if (connection) {
+		const resolved = resolveCliProviderReference(connection);
 		if (!resolved) {
-			const message = `unknown connection or runtime: ${target}`;
+			const message = `unknown connection or runtime: ${connection}`;
 			if (json) writeCliFailure({ path: ["auth", "status"], slug: "not_found", message, json });
 			else printError(message);
 			return 2;
@@ -629,8 +629,8 @@ function runLogout(args: ReadonlyArray<string>): Promise<number> | number {
 		process.stderr.write(USAGE);
 		return 2;
 	}
-	const target = args[0];
-	if (!target) {
+	const connection = args[0];
+	if (!connection) {
 		const choices = listLogoutChoices();
 		if (!input.isTTY || !output.isTTY) {
 			process.stdout.write(renderLogoutChoices(choices));
@@ -645,9 +645,9 @@ function runLogout(args: ReadonlyArray<string>): Promise<number> | number {
 		return 2;
 	}
 
-	const resolved = resolveLogoutReference(target);
+	const resolved = resolveLogoutReference(connection);
 	if (!resolved) {
-		printError(`unknown connection or runtime: ${target}`);
+		printError(`unknown connection or runtime: ${connection}`);
 		process.stderr.write(USAGE);
 		return 2;
 	}

@@ -74,7 +74,7 @@ function selectionStatusRows(row: ModelRow, width: number): string[] {
 	const theme = pancodeTheme();
 	const status = healthStatus(row);
 	const glyph = statusGlyph(status);
-	const route = modelRefWords(row.target, row.model);
+	const route = modelRefWords(row.connection, row.model);
 	const availability = row.available ? row.healthText : `${row.healthText}; ${row.reason || "unavailable"}`;
 	const healthWord = row.healthText.split(/[:\s]/u)[0] ?? row.healthText;
 	const healthy = status === "ok" && row.available;
@@ -133,7 +133,7 @@ export function formatModelDetail(
 	const theme = pancodeTheme();
 	const status = selectionStatusRows(row, width);
 	const withFacts = detail !== "status";
-	const residency = modelResidencySentence(row.residency ?? null, row.model, row.target);
+	const residency = modelResidencySentence(row.residency ?? null, row.model, row.connection);
 	// Residency reads as its own line in its own tone, above the facts that give way first.
 	const residencyLines =
 		withFacts && residency && row.residency
@@ -214,7 +214,7 @@ export function formatModelDetail(
 		? wrapTextWithAnsi(
 				theme.fg(
 					"warning",
-					`next: pick a healthy route, or r to recheck this one. Using it fails every turn until it answers. Fix it with pancode configure --id ${row.target}`,
+					`next: pick a healthy route, or r to recheck this one. Using it fails every turn until it answers. Fix it with pancode configure --id ${row.connection}`,
 				),
 				width,
 			)

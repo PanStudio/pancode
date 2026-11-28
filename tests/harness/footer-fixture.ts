@@ -43,7 +43,7 @@ export function footerState(): FooterDashboardRenderState {
 			remote: "PanStudio/pancode",
 		},
 		session: {
-			target: "blade · dynamo/qwopus3.8-27b-flash@q4_k_m",
+			connection: "blade · dynamo/qwopus3.8-27b-flash@q4_k_m",
 		},
 		context: {
 			label: null,

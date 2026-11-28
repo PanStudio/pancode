@@ -649,7 +649,7 @@ it("keeps model filter Escape local and edits actual settings and View filters",
 	const f = fixture();
 	const model = new ModelOverlayView(
 		[],
-		{ totalModels: 0, targets: 0, localModels: 0, cloudModels: 0, activeRef: "" },
+		{ totalModels: 0, connections: 0, localModels: 0, cloudModels: 0, activeRef: "" },
 		noop,
 		undefined,
 		f.close,

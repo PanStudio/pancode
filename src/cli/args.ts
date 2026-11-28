@@ -48,7 +48,7 @@ export interface RunCliArgs {
 	 * v2, whose writer reframes the JSON stream underneath. `--json` and `--json-events` were removed in 0.8.5.
 	 */
 	json: boolean;
-	target?: string;
+	connection?: string;
 	model?: string;
 	thinking?: ThinkingLevel;
 	autonomy?: AutonomyLevel;
@@ -383,7 +383,7 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 		}
 		if (arg === "--connection") {
 			const value = need(arg);
-			if (value !== null) parsed.target = value;
+			if (value !== null) parsed.connection = value;
 			continue;
 		}
 		if (arg === "--model") {

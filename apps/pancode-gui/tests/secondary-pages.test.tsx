@@ -323,7 +323,7 @@ test("effective settings keep masked values and offer a control lookup with work
 	cache.setQueryData(["settings-report", "workspace-1"], {
 		layers: [],
 		issues: [],
-		rows: [{ key: "targets", source: "user", value: "Hidden", redacted: true }],
+		rows: [{ key: "connections", source: "user", value: "Hidden", redacted: true }],
 	});
 	const html = render(
 		cache,
@@ -331,7 +331,7 @@ test("effective settings keep masked values and offer a control lookup with work
 		<SettingsPage client={client} view="effective" />,
 	);
 	assert.match(html, /Sensitive content hidden/);
-	assert.match(html, /href="\/settings\?workspace=workspace-1&amp;q=targets"/);
+	assert.match(html, /href="\/settings\?workspace=workspace-1&amp;q=connections"/);
 	assert.match(html, /Setting precedence, lowest to highest/);
 });
 

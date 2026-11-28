@@ -325,9 +325,12 @@ async function resolveInitialBootRoute(params: {
 		}
 		const selected = resolveModelReference(
 			routeRequest.model,
-			routeRequest.target === undefined
+			routeRequest.connection === undefined
 				? providers
-				: { ...providers, list: () => providers.list().filter((status) => status.connection.id === routeRequest.target) },
+				: {
+						...providers,
+						list: () => providers.list().filter((status) => status.connection.id === routeRequest.connection),
+					},
 			{
 				use: "chat",
 				...(initialRoutingSettings.chat.connection ? { preferTarget: initialRoutingSettings.chat.connection } : {}),

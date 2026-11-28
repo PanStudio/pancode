@@ -2733,7 +2733,7 @@ test("Connect asks for a replacement key when the target refused the stored one,
 		id: "keyed",
 		runtime: "openai-compat",
 		url: "http://127.0.0.1:9",
-		auth: { apiKeyRef: "target:keyed" },
+		auth: { apiKeyRef: "connection:keyed" },
 	};
 	const runtime = { id: "openai-compat", auth: "api-key", tier: "protocol" };
 	let accepted = false;
@@ -2770,7 +2770,7 @@ test("Connect asks for a replacement key when the target refused the stored one,
 			list: () => [statusOf(listedRefused)],
 			auth: {
 				statusForConnection: () => ({
-					providerId: "target:keyed",
+					providerId: "connection:keyed",
 					available: true,
 					credentialType: "api_key",
 					source: "stored-api-key",

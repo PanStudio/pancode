@@ -83,7 +83,7 @@ function printRuntimeList(includeHidden: boolean): void {
 			runtimeId: entry.runtimeId,
 			label: entry.label,
 			auth: authLabel,
-			targets: configuredConnectionsForRuntime(settings, entry.runtimeId).length,
+			connections: configuredConnectionsForRuntime(settings, entry.runtimeId).length,
 			models: describeRuntimeModels(entry, 2),
 		});
 	}

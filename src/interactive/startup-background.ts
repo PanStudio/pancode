@@ -19,7 +19,7 @@ interface StartupPreparation {
 	isBusy: () => boolean;
 	/** The session journal that owns each warm's call facts, as a turn prewarm's does (#434). */
 	callJournal?: (
-		target: string,
+		connection: string,
 		runtime: string,
 		pricedBy: EffectivePricing["pricedBy"],
 	) => CallJournalOptions | undefined;

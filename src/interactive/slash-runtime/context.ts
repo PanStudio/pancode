@@ -245,10 +245,14 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			// could bring the next launch up on a dead endpoint (smoke pass 2, G3).
 			// Saving goes through the picker's `s` card.
 			if (deps.applyModelSession) {
-				deps.applyModelSession(ref);
+				deps.applyModelSession({
+					connection: ref.target,
+					model: ref.model,
+					...(ref.thinkingLevel ? { thinkingLevel: ref.thinkingLevel } : {}),
+				});
 				return "reported";
 			}
-			deps.onSelectModel?.({ target: ref.target, model: ref.model }, "session", "slash-command");
+			deps.onSelectModel?.({ connection: ref.target, model: ref.model }, "session", "slash-command");
 			if (ref.thinkingLevel) deps.onSetThinkingLevel?.(ref.thinkingLevel, "session", "slash-command");
 			deps.requestRender();
 			return "applied";

@@ -90,11 +90,11 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 		deps.requestRender();
 	};
 
-	const resolveConnectionReference = (target: string) => {
+	const resolveConnectionReference = (connection: string) => {
 		const settings = deps.getSettings?.();
 		if (!settings) return null;
 		return resolveProviderReference(
-			target,
+			connection,
 			settings,
 			(runtimeId) => deps.providers.getRuntime(runtimeId) ?? getRuntimeRegistry().get(runtimeId),
 		);

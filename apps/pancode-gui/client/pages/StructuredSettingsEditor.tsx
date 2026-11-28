@@ -195,8 +195,8 @@ export function StructuredSettingsEditor({
 			</button>
 			{suggestions ? (
 				<datalist id={`${id}-connections`}>
-					{suggestions.map((target) => (
-						<option key={target} value={target} />
+					{suggestions.map((connection) => (
+						<option key={connection} value={connection} />
 					))}
 				</datalist>
 			) : null}

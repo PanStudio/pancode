@@ -388,12 +388,12 @@ function renderModelSegment(
 	maxModelCells: number,
 ): string {
 	const model = state.session.modelId ? clean(state.session.modelId) : null;
-	const target = state.session.connectionId ? clean(state.session.connectionId) : null;
-	const rawId = model ?? clean(state.session.target ?? "not configured");
+	const connection = state.session.connectionId ? clean(state.session.connectionId) : null;
+	const rawId = model ?? clean(state.session.connection ?? "not configured");
 	const fittedModel = elideModelId(rawId, maxModelCells);
 	const paintedModel = theme.style("activeModelIdentity", fittedModel, { bold: true });
-	if (includeTarget && model !== null && target) {
-		return `${theme.fg("footerIdentity", target)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}`;
+	if (includeTarget && model !== null && connection) {
+		return `${theme.fg("footerIdentity", connection)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}`;
 	}
 	return paintedModel;
 }
@@ -488,7 +488,7 @@ function renderStatusBar(
 	const buildRight = (cfg: {
 		ctx: "bar" | "bare" | "percent" | "none";
 		think: "marks" | "word" | "none";
-		target: boolean;
+		connection: boolean;
 		modelMax: number;
 		feedbackMax?: number;
 	}): string => {
@@ -504,7 +504,7 @@ function renderStatusBar(
 			const thinkText = cfg.think === "marks" ? getThinkingMarks() : cfg.think === "word" ? getThinkingWord() : null;
 			if (thinkText) parts.push(thinkText);
 		}
-		parts.push(`${renderModelSegment(theme, state, cfg.target, cfg.modelMax)}${doorSuffix}`);
+		parts.push(`${renderModelSegment(theme, state, cfg.connection, cfg.modelMax)}${doorSuffix}`);
 		return parts.join(rightSep);
 	};
 
@@ -536,7 +536,7 @@ function renderStatusBar(
 	const includeTarget = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
 	// Try progressive shedding plans until left + gap(2) + right <= innerWidth.
 	type Plan = {
-		target: boolean;
+		connection: boolean;
 		autonomy: "full" | "short" | "none";
 		cwdIndex: number;
 		branch: boolean;
@@ -568,7 +568,7 @@ function renderStatusBar(
 	// Elide long cwd paths (`~/…/<parent>/<dir>`, then `<dir>`) BEFORE dropping `<target>` at >= 112 cols.
 	const plans: Plan[] = [
 		{
-			target: includeTarget,
+			connection: includeTarget,
 			autonomy: "full",
 			cwdIndex: firstCwd,
 			branch: true,
@@ -579,7 +579,7 @@ function renderStatusBar(
 			feedbackMax: fbFull,
 		},
 		{
-			target: includeTarget,
+			connection: includeTarget,
 			autonomy: "full",
 			cwdIndex: elidedCwd,
 			branch: true,
@@ -590,7 +590,7 @@ function renderStatusBar(
 			feedbackMax: fbFull,
 		},
 		{
-			target: includeTarget,
+			connection: includeTarget,
 			autonomy: "full",
 			cwdIndex: lastCwd,
 			branch: true,
@@ -601,7 +601,7 @@ function renderStatusBar(
 			feedbackMax: fbFull,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "full",
 			cwdIndex: elidedCwd,
 			branch: true,
@@ -612,7 +612,7 @@ function renderStatusBar(
 			feedbackMax: fbFull,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "full",
 			cwdIndex: lastCwd,
 			branch: true,
@@ -623,7 +623,7 @@ function renderStatusBar(
 			feedbackMax: fbFull,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "short",
 			cwdIndex: lastCwd,
 			branch: true,
@@ -634,7 +634,7 @@ function renderStatusBar(
 			feedbackMax: fbShort,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "short",
 			cwdIndex: lastCwd,
 			branch: true,
@@ -645,7 +645,7 @@ function renderStatusBar(
 			feedbackMax: fbShort,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "none",
 			cwdIndex: lastCwd,
 			branch: true,
@@ -656,7 +656,7 @@ function renderStatusBar(
 			feedbackMax: fbShort,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "none",
 			cwdIndex: lastCwd,
 			branch: true,
@@ -667,7 +667,7 @@ function renderStatusBar(
 			feedbackMax: fbShort,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "none",
 			cwdIndex: lastCwd,
 			branch: false,
@@ -678,7 +678,7 @@ function renderStatusBar(
 			feedbackMax: 0,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "none",
 			cwdIndex: -1,
 			branch: false,
@@ -689,7 +689,7 @@ function renderStatusBar(
 			feedbackMax: 0,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "none",
 			cwdIndex: -1,
 			branch: false,
@@ -700,7 +700,7 @@ function renderStatusBar(
 			feedbackMax: 0,
 		},
 		{
-			target: false,
+			connection: false,
 			autonomy: "none",
 			cwdIndex: -1,
 			branch: false,
@@ -718,7 +718,7 @@ function renderStatusBar(
 		const right = buildRight({
 			ctx: plan.ctx,
 			think: plan.think,
-			target: plan.target,
+			connection: plan.connection,
 			modelMax: plan.modelMax,
 			...(plan.feedbackMax !== undefined ? { feedbackMax: plan.feedbackMax } : {}),
 		});
@@ -752,7 +752,7 @@ function renderStatusBar(
 	}
 	if (!chosenLeft && !chosenRight) {
 		chosenLeft = mark;
-		chosenRight = buildRight({ ctx: "none", think: "none", target: false, modelMax: MODEL_ID_MIN_CELLS });
+		chosenRight = buildRight({ ctx: "none", think: "none", connection: false, modelMax: MODEL_ID_MIN_CELLS });
 	}
 	const gap = Math.max(1, innerWidth - visibleWidth(chosenLeft) - visibleWidth(chosenRight));
 	const inner =

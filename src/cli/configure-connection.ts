@@ -140,7 +140,7 @@ export function connectionApiKeyRef(connectionId: string, connections: ReadonlyA
 	const taken = new Set(
 		connections.filter((connection) => connection.id !== connectionId).map((connection) => connection.auth?.apiKeyRef),
 	);
-	const base = `target:${connectionId}`;
+	const base = `connection:${connectionId}`;
 	let ref = base;
 	for (let suffix = 2; taken.has(ref); suffix += 1) ref = `${base}-${suffix}`;
 	return ref;
@@ -799,12 +799,12 @@ export function isUntrustedCertificate(error: string | undefined): boolean {
 
 export function inventoryGap(
 	runtime: RuntimeDescriptor,
-	target: { url?: string | undefined },
+	connection: { url?: string | undefined },
 	probeError?: string | undefined,
 ): string {
 	if (!runtimeListsModelsLive(runtime))
 		return `${runtime.id} does not list its models; type the id the provider documents`;
-	const where = target.url ?? runtime.id;
+	const where = connection.url ?? runtime.id;
 	return probeError
 		? `No model list from ${where}: ${plainConnectionProblem(probeError)}`
 		: `${where} answered with no model list`;

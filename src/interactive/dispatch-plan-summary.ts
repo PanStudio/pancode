@@ -25,7 +25,7 @@ export interface PlanMember {
 	/** The council label or role the plan gives the worker, when it has one. */
 	label: string | null;
 	agent: string;
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	task: string | null;
 	/** The bounds the plan signs for this worker's run, in the plan's own words; null when it states none. */
@@ -90,7 +90,7 @@ export function readDispatchPlan(text: string): PlanSummary | null {
 				// `task` and `member` are a slot, not a name: the row's index already numbers it and the agent names it.
 				label: role === undefined || /^(?:task|member)(?:#|$)/u.test(role) ? null : role,
 				agent: task[2] ?? "",
-				target: task[3] ?? null,
+				connection: task[3] ?? null,
 				model: task[4] ?? null,
 				task: preview(task[5] ?? ""),
 				limits: null,
@@ -169,7 +169,7 @@ function headlineNamesTask(summary: PlanSummary): boolean {
 
 /** The route one task runs on, `target · model`, or the empty string when the plan names neither. */
 export function planRoute(member: PlanMember): string {
-	return [member.target, member.model].filter((part): part is string => part !== null).join(` ${GLYPH.sep} `);
+	return [member.connection, member.model].filter((part): part is string => part !== null).join(` ${GLYPH.sep} `);
 }
 
 /** Where one task may write, read from its `writes:` line (`writeModeLine`). */

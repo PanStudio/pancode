@@ -236,16 +236,16 @@ function renderRouteIsland(
 ): string[] {
 	const theme = onRaisedTheme(baseTheme);
 	const contentWidth = Math.max(1, islandWidth - 4);
-	const rawModel = clean(state.session.modelId ?? state.session.target ?? "not configured");
-	const target = state.session.connectionId ? clean(state.session.connectionId) : null;
-	const targetSuffixWidth = target && state.session.modelId ? visibleWidth(target) + 3 : 0;
+	const rawModel = clean(state.session.modelId ?? state.session.connection ?? "not configured");
+	const connection = state.session.connectionId ? clean(state.session.connectionId) : null;
+	const targetSuffixWidth = connection && state.session.modelId ? visibleWidth(connection) + 3 : 0;
 	const fittedModel = elideModelId(
 		rawModel,
 		targetSuffixWidth > 0 && contentWidth - targetSuffixWidth >= 12 ? contentWidth - targetSuffixWidth : contentWidth,
 	);
 	const row1Parts = [
 		theme.style("activeModelIdentity", fittedModel, { bold: true }),
-		...(target && state.session.modelId ? [theme.fg("footerIdentity", target)] : []),
+		...(connection && state.session.modelId ? [theme.fg("footerIdentity", connection)] : []),
 	];
 	const row1 = joinParts(theme, row1Parts, contentWidth);
 	const row2 = routeThinkingLine(theme, state, detailed, contentWidth);
@@ -553,7 +553,7 @@ function renderMergedRouteContextIsland(
 			: null;
 	const thinkReserve = thinkWord ? visibleWidth(thinkWord) + 3 : 0;
 	const model = elideModelId(
-		clean(state.session.modelId ?? state.session.target ?? "not configured"),
+		clean(state.session.modelId ?? state.session.connection ?? "not configured"),
 		contentWidth - thinkReserve,
 	);
 	const row1 = joinParts(
@@ -598,7 +598,7 @@ function renderStackedCompactDeck(baseTheme: PancodeTheme, state: FooterDashboar
 			: null;
 	const thinkReserve = thinkWord ? visibleWidth(thinkWord) + 3 : 0;
 	const model = elideModelId(
-		clean(state.session.modelId ?? state.session.target ?? "not configured"),
+		clean(state.session.modelId ?? state.session.connection ?? "not configured"),
 		contentWidth - thinkReserve,
 	);
 	const row1 = joinParts(

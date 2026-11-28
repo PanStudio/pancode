@@ -155,8 +155,8 @@ test("the session summary counts what PanCode answered while the operator was aw
 	ok(ready.kind === "ready");
 	// A route is `target · model` itself, so two routes are listed with a comma rather than read as four peers.
 	const routes = [
-		{ target: "copilot", model: "gpt-6-luna" },
-		{ target: "copilot", model: "claude-opus-5.5" },
+		{ connection: "copilot", model: "gpt-6-luna" },
+		{ connection: "copilot", model: "claude-opus-5.5" },
 	];
 	match(
 		stripTerminalSequences(
@@ -810,8 +810,8 @@ test("--session-file writes one atomic 0600 record from the exit snapshot, which
 					sessionName: null,
 					turns: 2,
 					models: [
-						{ target: "a", model: "m1" },
-						{ target: "b", model: "m2" },
+						{ connection: "a", model: "m1" },
+						{ connection: "b", model: "m2" },
 					],
 					spend,
 				}) as never,
@@ -829,10 +829,10 @@ test("--session-file writes one atomic 0600 record from the exit snapshot, which
 			outcome: "interrupted",
 			exitCode: 0,
 			usage: { tokens: { display: tokens.display, fact: tokens.fact }, cost: { display: usd.display, fact: usd.fact } },
-			model: { target: "b", model: "m2" },
+			model: { connection: "b", model: "m2" },
 			models: [
-				{ target: "a", model: "m1" },
-				{ target: "b", model: "m2" },
+				{ connection: "a", model: "m1" },
+				{ connection: "b", model: "m2" },
 			],
 			turns: 2,
 			cwd: "/work",
@@ -955,7 +955,7 @@ test("a stacked card with autonomy and checks still states the visit's turns, ca
 			workers: ["run-a", "run-b"].map((runId) => ({
 				runId,
 				agent: "coder",
-				target: "local",
+				connection: "local",
 				model: "m",
 				outcome: "completed",
 				record: "verified",

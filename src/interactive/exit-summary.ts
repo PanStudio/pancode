@@ -153,9 +153,9 @@ function verifiedFacts(spend: ExitSummarySnapshot["spend"], tier: OutputStyle): 
  * The route as the session header spells it, `target · model`, naming the target once: a model id that already starts
  * with its target's name (`mock` serving `mock/judge-model`) read `mock / mock/judge-model` (E3).
  */
-function routeLabel(target: string, model: string): string {
-	const named = model.startsWith(`${target}/`) ? model.slice(target.length + 1) : model;
-	return exactRouteLabel({ connectionId: target, modelId: named }) ?? formatConnectionLabel(target, model);
+function routeLabel(connection: string, model: string): string {
+	const named = model.startsWith(`${connection}/`) ? model.slice(connection.length + 1) : model;
+	return exactRouteLabel({ connectionId: connection, modelId: named }) ?? formatConnectionLabel(connection, model);
 }
 
 /**
@@ -217,14 +217,14 @@ function factRows(lead: string, facts: ReadonlyArray<string>, room: number, hang
 type ModelSpend = Extract<ExitSummarySnapshot["spend"], { kind: "ready" }>["models"][number];
 
 /** The read model's `target/model` groups, then any model this visit saw that no call record names. */
-function modelList(snapshot: ExitSummarySnapshot): Array<{ target: string; model: string; spend?: ModelSpend }> {
+function modelList(snapshot: ExitSummarySnapshot): Array<{ connection: string; model: string; spend?: ModelSpend }> {
 	const groups = snapshot.spend.kind === "ready" ? snapshot.spend.models : [];
 	const recorded = groups.map((spend) => {
 		const slash = spend.key.indexOf("/");
-		return { target: spend.key.slice(0, slash), model: spend.key.slice(slash + 1), spend };
+		return { connection: spend.key.slice(0, slash), model: spend.key.slice(slash + 1), spend };
 	});
 	const unreported = snapshot.models.filter(
-		(model) => !recorded.some((row) => row.target === model.target && row.model === model.model),
+		(model) => !recorded.some((row) => row.connection === model.connection && row.model === model.model),
 	);
 	return [...recorded, ...unreported];
 }
@@ -501,7 +501,7 @@ export function renderExitSummary(
 					whole([
 						spend.kind === "ready" ? spendTokens(spend) : `tokens ${SPEND_NOT_AVAILABLE}`,
 						spend.kind === "ready" ? (sessionCostFacts(spend, tier)[0] ?? spend.cost) : `cost ${SPEND_NOT_AVAILABLE}`,
-						...(model ? [routeLabel(model.target, model.model)] : []),
+						...(model ? [routeLabel(model.connection, model.model)] : []),
 						...(spend.kind !== "ready"
 							? []
 							: spend.verified.kind === "none"
@@ -601,10 +601,10 @@ export function renderExitSummary(
 				tierPolicy(tier).provenance
 					? {
 							label: models.length > 1 ? "models" : "model",
-							lines: models.map(({ target, model, spend: recorded }, index) =>
+							lines: models.map(({ connection, model, spend: recorded }, index) =>
 								clean(
 									(index === 0 ? whole : (facts: string[]) => facts)([
-										routeLabel(target, model),
+										routeLabel(connection, model),
 										recorded ? countLabel(recorded.calls, "call") : "no call record names it",
 									]),
 								),
@@ -619,7 +619,7 @@ export function renderExitSummary(
 									// the row's `·` two routes read as four peers (tui-verify 4).
 									whole([
 										[
-											...models.slice(0, 3).map((model) => routeLabel(model.target, model.model)),
+											...models.slice(0, 3).map((model) => routeLabel(model.connection, model.model)),
 											...(models.length > 3 ? [`+${count(models.length - 3)} more`] : []),
 										].join(", "),
 									]),

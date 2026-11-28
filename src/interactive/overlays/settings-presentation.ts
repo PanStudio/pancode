@@ -437,7 +437,7 @@ export function renderConnectionTable(
 	width: number,
 	labelWidth: number,
 ): { lines: string[]; starts: number[] } {
-	const targets = items.filter((item) => item.targetConsole !== undefined);
+	const connections = items.filter((item) => item.targetConsole !== undefined);
 	const table = tableRows(
 		theme,
 		{
@@ -450,7 +450,7 @@ export function renderConnectionTable(
 				{ label: "Type", min: 4, priority: 4 },
 				{ label: "Latency", min: 5, priority: 6, align: "right" },
 			],
-			rows: targets.map((item) => {
+			rows: connections.map((item) => {
 				const console = item.targetConsole;
 				const focused = item.id === selectedId;
 				if (!console) return [];
@@ -475,7 +475,7 @@ export function renderConnectionTable(
 		starts.push(lines.length);
 		if (item.id === "connections") {
 			// Column names over no connection would read as the action row's columns.
-			if (targets.length > 0) lines.push(...table.slice(0, 2));
+			if (connections.length > 0) lines.push(...table.slice(0, 2));
 			continue;
 		}
 		if (item.targetConsole) {

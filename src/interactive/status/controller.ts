@@ -177,13 +177,13 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 
 	const apply = (event: StatusInputEvent, force = false): void => {
 		const at = now();
-		const target = currentTarget();
+		const connection = currentTarget();
 		const prev = status;
 		const next = reduceStatus(prev, event, {
 			now: at,
 			localRuntime: isLocalRuntime(),
-			modelId: target.modelId,
-			connectionId: target.connectionId,
+			modelId: connection.modelId,
+			connectionId: connection.connectionId,
 			runId: deps.chat.getSessionId(),
 			modelRequest: deps.chat.modelRequest?.() ?? null,
 		});

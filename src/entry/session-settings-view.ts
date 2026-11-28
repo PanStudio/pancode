@@ -89,7 +89,7 @@ function advanceThinkingLevel(current: ThinkingLevel, available: ReadonlyArray<T
 function advanceScopedTarget(
 	settings: Readonly<PancodeSettings>,
 	direction: "forward" | "backward",
-): { target: string; model: string | null } | null {
+): { connection: string; model: string | null } | null {
 	const scope = settings.chat.modelPicker.cycleSet ?? [];
 	if (scope.length === 0) return null;
 	const registry = getRuntimeRegistry();
@@ -112,13 +112,13 @@ function advanceScopedTarget(
 	const [connectionId, ...modelParts] = next.split("/");
 	if (!connectionId) return null;
 	if (modelParts.length > 0) {
-		return { target: connectionId, model: modelParts.join("/") };
+		return { connection: connectionId, model: modelParts.join("/") };
 	}
 	if (activeTarget === connectionId) {
-		return { target: connectionId, model: activeModel || null };
+		return { connection: connectionId, model: activeModel || null };
 	}
 	const descriptor = settings.connections.find((entry) => entry.id === connectionId);
-	return { target: connectionId, model: descriptor?.defaultModel ?? null };
+	return { connection: connectionId, model: descriptor?.defaultModel ?? null };
 }
 
 export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
@@ -346,28 +346,32 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	};
 	/** Pick a target and model at a scope; an absent thinking level keeps the live one. */
 	const selectAtScope = (
-		choice: { target: string; model: string; thinkingLevel?: ThinkingLevel | undefined },
+		choice: { connection: string; model: string; thinkingLevel?: ThinkingLevel | undefined },
 		scope: SettingsScope,
 		source: ConfigChangeSource,
 	): void => {
 		const current = getCurrentSettings();
 		deps.selectModel(
 			providers,
-			{ target: choice.target, model: choice.model, thinkingLevel: choice.thinkingLevel ?? current.chat.thinkingLevel },
+			{
+				target: choice.connection,
+				model: choice.model,
+				thinkingLevel: choice.thinkingLevel ?? current.chat.thinkingLevel,
+			},
 			(selected) => applyRoutingAtScope({ orchestrator: selected }, scope, source),
 			current.chat.modelPicker.recentLimit,
 		);
 	};
 	/** Apply a route patch at a scope with its thinking level clamped to what the patched route supports. */
 	const clampAtScope = (
-		patch: { target?: string; model?: string; thinkingLevel?: ThinkingLevel },
+		patch: { connection?: string; model?: string; thinkingLevel?: ThinkingLevel },
 		scope: SettingsScope,
 		source: ConfigChangeSource,
 	): void => {
 		const current = getCurrentSettings();
 		const thinkingLevel = deps.clampThinkingLevel(
 			providers,
-			patch.target ?? current.chat.connection,
+			patch.connection ?? current.chat.connection,
 			patch.model ?? current.chat.model,
 			patch.thinkingLevel ?? current.chat.thinkingLevel,
 		);
@@ -508,7 +512,10 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			const effectiveAvailable = thinking?.supportedLevels ?? (["off"] as ThinkingLevel[]);
 			return advanceThinkingLevel(thinking?.effectiveLevel ?? current.chat.thinkingLevel ?? "off", effectiveAvailable);
 		},
-		nextScopedConnection: (direction) => advanceScopedTarget(getCurrentSettings(), direction),
+		nextScopedConnection: (direction) => {
+			const next = advanceScopedTarget(getCurrentSettings(), direction);
+			return next ? { target: next.connection, model: next.model } : null;
+		},
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),
 	});
 	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null =>

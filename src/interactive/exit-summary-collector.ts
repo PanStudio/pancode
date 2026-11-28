@@ -51,7 +51,7 @@ export interface ExitSummarySnapshot {
 	sessionName: string | null;
 	wallMs: number;
 	turns: number;
-	models: ReadonlyArray<{ target: string; model: string }>;
+	models: ReadonlyArray<{ connection: string; model: string }>;
 	/** Whole-session spend across every branch, read from the telemetry read model at exit (#434 §11.3). */
 	spend: ExitSpend;
 	/** `lastFailed` is the tool's latest settled call, so a check that failed and then passed is not left failing. */
@@ -66,7 +66,7 @@ export interface ExitSummarySnapshot {
 	workers: ReadonlyArray<{
 		runId: string;
 		agent: string;
-		target: string;
+		connection: string;
 		model: string;
 		outcome: string;
 		/**
@@ -152,7 +152,7 @@ interface CollectorDeps {
 	session?: Pick<SessionContract, "current">;
 	getTurns: () => number | null;
 	getToolCounts: () => ReadonlyMap<string, number>;
-	getModel: () => { target: string; model: string } | null;
+	getModel: () => { connection: string; model: string } | null;
 	/** The session's whole ledger, every branch, for the verified outcomes its spend is divided over. */
 	readSessionEntries?: () => ReadonlyArray<unknown>;
 	/** The git hook drift guard's account of hook files changed this visit (src/domains/safety/hook-drift.ts). */
@@ -407,7 +407,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 	 * so a fork never shows the parent's `Compactions: 11` (bt-47 D3), as its Tools row never shows the parent's calls.
 	 */
 	const compactions = new Map<string, number>();
-	const models = new Map<string, { target: string; model: string }>();
+	const models = new Map<string, { connection: string; model: string }>();
 	const files = new Map<string, number>();
 	/**
 	 * Each worker's changed files as absolute paths, with the workspace its record says they are in. A task worktree's
@@ -453,8 +453,8 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 	 */
 	const runSessions = new Map<string, string>();
 	const workerCapabilities = new Map<string, string>();
-	const noteModel = (target: string, model: string): void => {
-		if (target && model) models.set(`${target}\0${model}`, { target, model });
+	const noteModel = (connection: string, model: string): void => {
+		if (connection && model) models.set(`${connection}\0${model}`, { connection, model });
 	};
 	const absolutePath = (path: string, cwd: string): string =>
 		resolve(cwd, path.startsWith("~/") ? resolve(homedir(), path.slice(2)) : path);
@@ -625,7 +625,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			workers.set(run.runId, {
 				runId: run.runId,
 				agent: run.agentId,
-				target: run.connectionId,
+				connection: run.connectionId,
 				model: run.wireModelId,
 				outcome: "running",
 				record: "not available",
@@ -705,8 +705,8 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			if (event.type === "agent_start") {
 				const model = deps.getModel();
 				if (model) {
-					if (!models.has(`${model.target}\0${model.model}`)) highlight(`Model ${model.target} / ${model.model}`);
-					noteModel(model.target, model.model);
+					if (!models.has(`${model.connection}\0${model.model}`)) highlight(`Model ${model.connection} / ${model.model}`);
+					noteModel(model.connection, model.model);
 				}
 			}
 			if (event.type === "message_end" && event.message.role === "assistant") hasModelTurn = true;

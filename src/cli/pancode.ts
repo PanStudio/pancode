@@ -170,7 +170,7 @@ export async function runPancodeCommand(
 	// A home with no chat route chosen sets up a model first: a new user's first `pancode` is usually typed in
 	// their home folder, and the folder question would otherwise end the launch before setup.
 	const deferWorkspaceCheck =
-		terminalLeaseEligible(options) && options.route?.target === undefined && !chatRouteChosen();
+		terminalLeaseEligible(options) && options.route?.connection === undefined && !chatRouteChosen();
 	if (!options.headless && !options.acp && !deferWorkspaceCheck) {
 		const { confirmStartupWorkspace } = await import("./workspace-check.js");
 		if (!(await confirmStartupWorkspace())) return 1;

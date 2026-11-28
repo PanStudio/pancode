@@ -89,7 +89,7 @@ interface ListArgs {
 	reasoning: boolean;
 	tools: boolean;
 	toolsTimeoutMs?: number;
-	target?: string;
+	connection?: string;
 	help: boolean;
 }
 
@@ -166,7 +166,7 @@ function parseListArgs(args: ReadonlyArray<string>): ListArgs {
 		if (arg === "--connection") {
 			const value = args[i + 1];
 			if (!value) throw new Error("--connection requires a value");
-			parsed.target = value;
+			parsed.connection = value;
 			i += 1;
 			continue;
 		}
@@ -222,21 +222,21 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 				tools: parsed.tools,
 				...(parsed.toolsTimeoutMs !== undefined ? { toolsTimeoutMs: parsed.toolsTimeoutMs } : {}),
 			};
-			if (parsed.target !== undefined) await providers.probeConnection(parsed.target, probeOptions);
+			if (parsed.connection !== undefined) await providers.probeConnection(parsed.connection, probeOptions);
 			else await providers.probeAllLive(probeOptions);
 		} catch (err) {
 			process.stderr.write(`connections: live probe failed: ${err instanceof Error ? err.message : String(err)}\n`);
 		}
 	}
 	const entries = providers.list();
-	if (parsed.target !== undefined && !entries.some((e) => e.connection.id === parsed.target)) {
+	if (parsed.connection !== undefined && !entries.some((e) => e.connection.id === parsed.connection)) {
 		printError(
-			`no connection with id ${parsed.target}. ${entries.length} connection${entries.length === 1 ? "" : "s"} configured.`,
+			`no connection with id ${parsed.connection}. ${entries.length} connection${entries.length === 1 ? "" : "s"} configured.`,
 		);
 		await loaded.stop();
 		return 2;
 	}
-	const filtered = parsed.target ? entries.filter((e) => e.connection.id === parsed.target) : entries;
+	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 
 	if (parsed.json) {
 		const settings = readSettings();

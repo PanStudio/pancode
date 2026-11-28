@@ -42,7 +42,7 @@ function resolveOverlayWidth(terminalColumns: number): number {
 }
 
 export interface ModelSelection {
-	target: string;
+	connection: string;
 	model: string;
 }
 
@@ -92,7 +92,7 @@ function summaryLine(
 			paint: muted,
 			shorter: [{ text: `${matches} of ${summary.totalModels}`, rank: 4.5 }],
 		},
-		{ text: plural(summary.targets, "connection", "connections"), drop: 2, paint: muted },
+		{ text: plural(summary.connections, "connection", "connections"), drop: 2, paint: muted },
 		...(split
 			? [
 					{ text: `${summary.localModels} local`, drop: 1, paint: muted },
@@ -162,7 +162,7 @@ function renderModelOverlayLines(input: {
 	// full pane), and the table windows into what that leaves, so a deeper tier shows fewer rows rather than a cut pane.
 	const cost =
 		selected?.selectable && input.switchCost
-			? input.switchCost({ target: selected.target, model: selected.model })
+			? input.switchCost({ connection: selected.connection, model: selected.model })
 			: null;
 	const naturalDetail = selected
 		? formatModelDetail(selected, width, Number.POSITIVE_INFINITY, cost, detailDepth).length
@@ -353,7 +353,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			row.recent === true ||
 			row.scoped === true ||
 			row.defaultModel === true;
-		this.onToggleFavorite({ target: row.target, model: row.model }, row.favorite === true);
+		this.onToggleFavorite({ connection: row.connection, model: row.model }, row.favorite === true);
 	}
 
 	refresh(scope: ModelRefreshScope): void {
@@ -366,14 +366,16 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		const selected = this.selectedRow();
 		const preferredValue = selected?.value ?? null;
 		if (scope === "all" && !this.refreshActions.all) return;
-		if (scope === "selected" && (!this.refreshActions.selected || !selected?.target)) return;
+		if (scope === "selected" && (!this.refreshActions.selected || !selected?.connection)) return;
 		this.refreshing = scope;
 		this.refreshError = null;
 		this.selectionError = null;
 		this.refreshActions.requestRender?.();
 		try {
 			const next =
-				scope === "all" ? await this.refreshActions.all?.() : await this.refreshActions.selected?.(selected?.target ?? "");
+				scope === "all"
+					? await this.refreshActions.all?.()
+					: await this.refreshActions.selected?.(selected?.connection ?? "");
 			if (signal.aborted) return;
 			if (next) this.replaceItems(next, preferredValue);
 		} catch (err) {
@@ -466,13 +468,13 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 				// Close the picker before handing the selection to its owner, which
 				// may open another overlay that closing afterwards would dismiss.
 				this.onClose();
-				this.onSelect({ target: row.target, model: row.model });
+				this.onSelect({ connection: row.connection, model: row.model });
 				return;
 			}
 			this.selectionError = row
 				? row.model && row.capabilityDecisions && !supportsAgentRoleTools(row.capabilityDecisions)
 					? `${row.model} ${AGENT_ROLE_TOOLS_REQUIRED_REASON}`
-					: `connection ${row.target} has no selectable model id`
+					: `connection ${row.connection} has no selectable model id`
 				: "no model is selected";
 			this.refreshActions.requestRender?.();
 			return;
@@ -510,7 +512,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			const row = this.selectedRow();
 			if (row?.selectable) {
 				this.onClose();
-				this.extras.onSave({ target: row.target, model: row.model });
+				this.extras.onSave({ connection: row.connection, model: row.model });
 			}
 			return;
 		}

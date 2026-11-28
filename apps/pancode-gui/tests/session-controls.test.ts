@@ -644,9 +644,9 @@ test("safe settings reject extra keys before ACP, project four keys, and expose 
 	);
 	assert.equal(changed.settings.chat.model, "next-model");
 	assert.equal(changed.settings.chat.thinkingLevel, "high");
-	const targets = await json(await h.request(`${base}/connections`), routes.sessionConnections.response);
-	assert.equal(targets.truncated, true);
-	assert.doesNotMatch(JSON.stringify(targets), /apiKey|must-be-stripped/);
+	const connections = await json(await h.request(`${base}/connections`), routes.sessionConnections.response);
+	assert.equal(connections.truncated, true);
+	assert.doesNotMatch(JSON.stringify(connections), /apiKey|must-be-stripped/);
 	const probe = await json(await h.post(`${base}/connections/fixture/probe`), routes.probeSessionConnection.response);
 	assert.equal(probe.healthy, true);
 	assert.equal(probe.latencyMs, 5);

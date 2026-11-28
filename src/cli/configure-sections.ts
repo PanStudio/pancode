@@ -210,12 +210,12 @@ async function declareFundingPool(rl: ConfigurePrompts): Promise<FundingPool> {
 
 async function configureConnectionFunding(io: SectionIo): Promise<void> {
 	const settings = readSettings();
-	const targets = settings.connections.map((connection) => connection.id);
-	if (targets.length === 0) {
+	const connections = settings.connections.map((connection) => connection.id);
+	if (connections.length === 0) {
 		io.warn("Add a connection before binding a funding pool.");
 		return;
 	}
-	const id = await io.rl.choose("Connection for funding", targets, targets[0] ?? "");
+	const id = await io.rl.choose("Connection for funding", connections, connections[0] ?? "");
 	const connection = settings.connections.find((entry) => entry.id === id);
 	if (connection === undefined) throw new Error("choose a configured connection");
 	const evidence = connectionFundingEvidence(connection);
