@@ -808,7 +808,6 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/domains/telemetry/call-journal.ts#openCallJournal.<withStateFileLock callback>", 513],
 	["src/domains/telemetry/telemetry-live.ts#createLiveTelemetryModel", 607],
 	["src/domains/workspace-snapshots/store.ts#createWorkspaceSnapshots", 628],
-	["src/acp/adapter.ts#startAcpDelegationRun", 721],
 	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
 	["src/entry/orchestrator.ts#bootOrchestrator", 953],
 	["src/interactive/editor-submit.ts#createEditorSubmitController", 668],

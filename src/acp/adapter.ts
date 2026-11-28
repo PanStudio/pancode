@@ -307,29 +307,13 @@ function errorEvents(messageText: string): AgentEvent[] {
 	return [{ type: "message_end", message } as AgentEvent, { type: "agent_end", messages: [message] } as AgentEvent];
 }
 
-export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegationRunHandle {
-	// Connection faults stay bounded. Elapsed turn time is not a progress signal;
-	// only an explicit positive timeout stops a healthy turn. Dispatch owns its
-	// event-inactivity watchdog and cancellation/process cleanup.
-	const connectTimeoutMs = input.agent.connectTimeoutMs ?? DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS;
-	const turnTimeoutMs = input.agent.turnTimeoutMs ?? DEFAULT_DELEGATION_TURN_TIMEOUT_MS;
-	const now = input.now ?? Date.now;
-	const monotonicNow = input.monotonicNow ?? (() => performance.now());
-	const heartbeatWallAnchor = now();
-	const heartbeatMonotonicAnchor = monotonicNow();
-	const heartbeatAt: HeartbeatStamp = {
-		current: heartbeatWallAnchor,
-		monotonic: heartbeatMonotonicAnchor,
-	};
-	const queue = new AsyncEventQueue<AcpRunEvent>();
-	// Tool frames map to PanCode calls as approvals do, through agy's shim when the peer is agy (C-15).
-	const mapper = new AcpEventMapper({
-		cwd: input.cwd,
-		normalizeToolCall: (toolCall) => {
-			const request = agy?.toolRequest({ toolCall });
-			return isRecord(request) && isRecord(request.toolCall) ? (request.toolCall as AcpToolCallUpdate) : toolCall;
-		},
-	});
+interface LaunchedAcpTransport {
+	transport: ReturnType<typeof createStdioTransport>;
+	antigravity: ReturnType<typeof prepareAntigravityLaunch> | null;
+	agy: AntigravityShims | null;
+}
+
+function launchAcpTransport(input: AcpDelegationRunInput): LaunchedAcpTransport {
 	const transportOptions: StdioTransportOptions = { cwd: input.agent.cwd ?? input.cwd };
 	if (input.environment) transportOptions.env = input.environment;
 	if (input.agent.env !== undefined) {
@@ -381,6 +365,316 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 		}
 	})();
 	antigravity?.recordChild(transport.pid);
+	return { transport, antigravity, agy };
+}
+
+/** The earlier session reopened the way the peer allows, its answer held to the pinned upstream v1 schema. */
+async function reopenAcpSession(
+	transport: ReturnType<typeof createStdioTransport>,
+	agy: AntigravityShims | null,
+	initialized: AcpInitializeResponse | null,
+	earlier: string,
+	cwd: string,
+	connectTimeoutMs: number,
+	callbacks: {
+		onMethodChosen: (opened: "resume" | "load", sessionId: string) => void;
+		setReplaying: (replaying: boolean) => void;
+	},
+): Promise<unknown> {
+	const method = reopenMethod(initialized);
+	if (method === null)
+		throw new AcpError(
+			"acp_session_unavailable",
+			`ACP peer cannot reopen session '${earlier}': it advertises neither session/resume nor session/load`,
+		);
+	// Named before the answer, so an abort while the peer reopens it cancels that session.
+	callbacks.onMethodChosen(method === "session/resume" ? "resume" : "load", earlier);
+	callbacks.setReplaying(method === "session/load");
+	let answer: unknown;
+	try {
+		answer = await transport.request<unknown>(method, { sessionId: earlier, cwd, mcpServers: [] }, connectTimeoutMs);
+	} catch (error) {
+		throw agy?.authFailure(error) ?? error;
+	} finally {
+		callbacks.setReplaying(false);
+	}
+	const schema = method === "session/resume" ? AcpV1ResumeSessionResponseSchema : AcpV1LoadSessionResponseSchema;
+	const invalid = Value.Errors(schema, answer)[0];
+	if (invalid !== undefined)
+		throw new AcpError(
+			"acp_session_unavailable",
+			`ACP peer answered ${method} outside ACP v1 (${ACP_UPSTREAM_V1.tag}): ${invalid.instancePath || "/"} ${invalid.message}`,
+		);
+	return answer;
+}
+
+async function configurePeerModelAndThinking(
+	transport: ReturnType<typeof createStdioTransport>,
+	sessionId: string,
+	session: unknown,
+	input: AcpDelegationRunInput,
+	connectTimeoutMs: number,
+	requireActive: () => void,
+): Promise<string | null> {
+	let selectedModelId: string | null = null;
+	const configOptions = isRecord(session) ? session.configOptions : undefined;
+	const modelOption = peerSelectOption(configOptions, "model", "model");
+	let thoughtOption = peerSelectOption(configOptions, "thought_level");
+	// agy also names a model with its effort as one legacy `<model>-<level>` id.
+	const { model: requestedModel, thinkingLevel } = isAntigravityAcp(input.agent)
+		? legacyModelRequest(input, modelOption, thoughtOption)
+		: input;
+	let effortInModelId = false;
+	if (requestedModel !== undefined) {
+		const ids = modelOption?.values ?? [];
+		const current = modelOption?.currentValue ?? null;
+		const matches = (id: string): boolean => id === requestedModel || id.startsWith(`${requestedModel}[`);
+		const matching = ids.filter(matches);
+		// An offered model id takes the level through its own options after the switch, never as an id suffix.
+		const effortInModel = thinkingLevel !== undefined && thoughtOption === null && !ids.includes(requestedModel);
+		effortInModelId = effortInModel;
+		const requested =
+			effortInModel && !requestedModel.endsWith("]") ? `${requestedModel}[${thinkingLevel}]` : requestedModel;
+		const selected = ids.includes(requested)
+			? requested
+			: effortInModel || requestedModel.endsWith("]")
+				? undefined
+				: current !== null && matching.includes(current)
+					? current
+					: matching.length === 1
+						? matching[0]
+						: undefined;
+		if (selected === undefined || modelOption === null) {
+			throw new AcpError(
+				"acp_model_unavailable",
+				matching.length > 1 && thinkingLevel === undefined
+					? `ACP peer offers multiple efforts for requested model '${requestedModel}'; specify thinkingLevel${offeredChoices(matching)}`
+					: `ACP peer does not offer requested model '${requested}'${offeredChoices(ids)}`,
+			);
+		}
+		if (selected !== current) {
+			const updated = await transport.request<unknown>(
+				"session/set_config_option",
+				{ sessionId, configId: modelOption.id, value: selected },
+				connectTimeoutMs,
+			);
+			requireActive();
+			// The response carries the complete option state; a peer that
+			// kept another model must not be recorded as running this one.
+			const updatedOptions = isRecord(updated) ? updated.configOptions : undefined;
+			const applied = peerSelectOption(updatedOptions, "model", "model")?.currentValue;
+			if (typeof applied === "string" && applied !== selected) {
+				throw new AcpError(
+					"acp_model_unavailable",
+					`ACP peer kept model '${applied}' after PanCode selected '${selected}'`,
+				);
+			}
+			// Thinking levels differ per model (agy offers some models none), so the new state replaces the old.
+			if (Array.isArray(updatedOptions)) thoughtOption = peerSelectOption(updatedOptions, "thought_level");
+		}
+		selectedModelId = selected;
+	} else if (modelOption?.currentValue) {
+		selectedModelId = modelOption.currentValue;
+	}
+	if (thinkingLevel !== undefined && !effortInModelId) {
+		const level = thoughtOption?.values.find((value) => value.toLowerCase() === thinkingLevel.toLowerCase());
+		if (thoughtOption === null || level === undefined) {
+			throw new AcpError(
+				"acp_thinking_unavailable",
+				`ACP peer does not offer requested thinking level '${thinkingLevel}'${offeredChoices(thoughtOption?.values)}`,
+			);
+		}
+		if (thoughtOption.currentValue !== level) {
+			const updated = await transport.request<unknown>(
+				"session/set_config_option",
+				{ sessionId, configId: thoughtOption.id, value: level },
+				connectTimeoutMs,
+			);
+			requireActive();
+			const applied = peerSelectOption(
+				isRecord(updated) ? updated.configOptions : undefined,
+				"thought_level",
+			)?.currentValue;
+			if (typeof applied === "string" && applied !== level) {
+				throw new AcpError(
+					"acp_thinking_unavailable",
+					`ACP peer kept thinking level '${applied}' after PanCode selected '${level}'`,
+				);
+			}
+		}
+	}
+	return selectedModelId;
+}
+
+/**
+ * Holds the session open after the prompt answered exactly while the peer reports work in progress, and closes it
+ * once the peer reports idle (a v2 idle state with nothing in the background, or no call left open), at the
+ * safety cap, or when the run is aborted or the transport closes.
+ */
+async function holdAcpPostSettle(params: {
+	capMs: number;
+	monotonicNow: () => number;
+	getSessionUpdates: () => number;
+	isAbortedOrClosed: () => boolean;
+	isIdleOrNoBackground: () => boolean;
+	clearPeerIdle: () => void;
+	setWakeOnUpdate: (fn: () => void) => void;
+	abortWake: Promise<"aborted">;
+}): Promise<AcpPostSettle> {
+	const startedAt = params.monotonicNow();
+	const updatesBefore = params.getSessionUpdates();
+	params.clearPeerIdle();
+	const close = (ended: AcpPostSettle["ended"]): AcpPostSettle => ({
+		waitedMs: Math.round(params.monotonicNow() - startedAt),
+		updates: params.getSessionUpdates() - updatesBefore,
+		ended,
+	});
+	try {
+		for (;;) {
+			if (params.isAbortedOrClosed()) return close("aborted");
+			if (params.isIdleOrNoBackground()) return close("idle");
+			const left = params.capMs - (params.monotonicNow() - startedAt);
+			if (left <= 0) return close("cap");
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([
+				new Promise<void>((resolve) => {
+					params.setWakeOnUpdate(resolve);
+					timer = setTimeout(resolve, Math.min(POST_SETTLE_POLL_MS, left));
+				}),
+				params.abortWake,
+			]);
+			clearTimeout(timer);
+		}
+	} finally {
+		params.setWakeOnUpdate(() => {});
+	}
+}
+
+async function closeAcpTransport(params: {
+	transport: ReturnType<typeof createStdioTransport>;
+	initialized: AcpInitializeResponse | null;
+	sessionId: string | null;
+	aborted: boolean;
+	forceTermination: Promise<AcpForceTerminationResult> | null;
+	beginForceTermination: () => Promise<AcpForceTerminationResult>;
+	cancelGraceMs: number | undefined;
+}): Promise<void> {
+	let gracefulCloseFailed = false;
+	if (
+		params.forceTermination === null &&
+		!params.aborted &&
+		params.sessionId &&
+		supportsSessionClose(params.initialized)
+	) {
+		try {
+			await params.transport.request("session/close", { sessionId: params.sessionId }, 1000);
+		} catch {
+			gracefulCloseFailed = true;
+		}
+	}
+	if (gracefulCloseFailed || params.aborted) {
+		await params.beginForceTermination();
+	} else if (params.forceTermination !== null) {
+		await params.forceTermination;
+	} else {
+		params.transport.close();
+		// A successful prompt still owns the external process. Give a peer
+		// that does not advertise session/close a bounded EOF grace, then use
+		// the same hard lifetime bound as abort/stall rather than returning a
+		// successful run while the child remains alive.
+		if (!(await params.transport.waitForExit(cancelGraceMs(params.cancelGraceMs)))) {
+			await params.beginForceTermination();
+		}
+	}
+}
+
+async function answerAcpPeerQuestion(params: {
+	shims: AntigravityShims;
+	question: AntigravityQuestion;
+	askPeerQuestion: AcpDelegationRunInput["askPeerQuestion"];
+	isActive: () => boolean;
+	parkedQuestions: Set<AbortController>;
+	emit: (event: AcpRunEvent) => void;
+}): Promise<AcpRequestPermissionResponse> {
+	let optionId: string | null = null;
+	const { askPeerQuestion: ask, question, shims } = params;
+	if (ask !== undefined && question.options.length > 0 && params.isActive()) {
+		const parked = new AbortController();
+		params.parkedQuestions.add(parked);
+		try {
+			const { choices: _choices, ...asked } = question;
+			optionId = await ask(asked, parked.signal);
+		} catch {
+			optionId = null;
+		} finally {
+			params.parkedQuestions.delete(parked);
+		}
+		if (parked.signal.aborted) optionId = null;
+	}
+	const response = shims.questionResponse(question, optionId);
+	const picked = response.outcome.outcome === "selected" ? response.outcome.optionId : null;
+	const selected = question.options.find((option) => option.optionId === picked)?.label;
+	params.emit({
+		type: "pancode_peer_question",
+		payload: {
+			questionId: question.questionId,
+			question: question.question,
+			choices: question.choices,
+			...(question.securityWarning !== undefined ? { securityWarning: question.securityWarning } : {}),
+			...(selected !== undefined ? { answer: "selected" as const, selected } : { answer: "cancelled" as const }),
+		},
+	});
+	return response;
+}
+
+async function awaitAcpSteerPrompts(
+	steerPrompts: ReadonlyArray<Promise<AcpPromptResponse>>,
+	isAborted: () => boolean,
+	abortWake: Promise<"aborted">,
+	emit: (event: AcpRunEvent) => void,
+): Promise<void> {
+	// A steer continues the same turn: wait for every steer prompt, stop waiting on abort, and keep a steer
+	// that failed after the turn answered as a record rather than the run's failure.
+	for (let index = 0; index < steerPrompts.length && !isAborted(); index++) {
+		const steered = steerPrompts[index];
+		if (steered === undefined) continue;
+		const outcome = await Promise.race([
+			steered.then(
+				() => "settled" as const,
+				(error: unknown) => ({ error }),
+			),
+			abortWake,
+		]);
+		if (outcome === "aborted") break;
+		if (outcome !== "settled")
+			emit({ type: "pancode_peer_steer_failed", payload: { reason: acpErrorMessage(outcome.error) } });
+	}
+}
+
+export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegationRunHandle {
+	// Connection faults stay bounded. Elapsed turn time is not a progress signal;
+	// only an explicit positive timeout stops a healthy turn. Dispatch owns its
+	// event-inactivity watchdog and cancellation/process cleanup.
+	const connectTimeoutMs = input.agent.connectTimeoutMs ?? DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS;
+	const turnTimeoutMs = input.agent.turnTimeoutMs ?? DEFAULT_DELEGATION_TURN_TIMEOUT_MS;
+	const now = input.now ?? Date.now;
+	const monotonicNow = input.monotonicNow ?? (() => performance.now());
+	const heartbeatWallAnchor = now();
+	const heartbeatMonotonicAnchor = monotonicNow();
+	const heartbeatAt: HeartbeatStamp = {
+		current: heartbeatWallAnchor,
+		monotonic: heartbeatMonotonicAnchor,
+	};
+	const queue = new AsyncEventQueue<AcpRunEvent>();
+	const { transport, antigravity, agy } = launchAcpTransport(input);
+	// Tool frames map to PanCode calls as approvals do, through agy's shim when the peer is agy (C-15).
+	const mapper = new AcpEventMapper({
+		cwd: input.cwd,
+		normalizeToolCall: (toolCall) => {
+			const request = agy?.toolRequest({ toolCall });
+			return isRecord(request) && isRecord(request.toolCall) ? (request.toolCall as AcpToolCallUpdate) : toolCall;
+		},
+	});
 	let sessionId: string | null = null;
 	let opened: "new" | "resume" | "load" = "new";
 	let replaying = false;
@@ -469,40 +763,18 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 	const releaseParkedQuestions = (): void => {
 		for (const parked of parkedQuestions) parked.abort();
 	};
-	const answerPeerQuestion = async (
+	const answerPeerQuestion = (
 		shims: AntigravityShims,
 		question: AntigravityQuestion,
-	): Promise<AcpRequestPermissionResponse> => {
-		let optionId: string | null = null;
-		const ask = input.askPeerQuestion;
-		if (ask !== undefined && question.options.length > 0 && !finished && !aborted) {
-			const parked = new AbortController();
-			parkedQuestions.add(parked);
-			try {
-				const { choices: _choices, ...asked } = question;
-				optionId = await ask(asked, parked.signal);
-			} catch {
-				optionId = null;
-			} finally {
-				parkedQuestions.delete(parked);
-			}
-			if (parked.signal.aborted) optionId = null;
-		}
-		const response = shims.questionResponse(question, optionId);
-		const picked = response.outcome.outcome === "selected" ? response.outcome.optionId : null;
-		const selected = question.options.find((option) => option.optionId === picked)?.label;
-		emit({
-			type: "pancode_peer_question",
-			payload: {
-				questionId: question.questionId,
-				question: question.question,
-				choices: question.choices,
-				...(question.securityWarning !== undefined ? { securityWarning: question.securityWarning } : {}),
-				...(selected !== undefined ? { answer: "selected" as const, selected } : { answer: "cancelled" as const }),
-			},
+	): Promise<AcpRequestPermissionResponse> =>
+		answerAcpPeerQuestion({
+			shims,
+			question,
+			askPeerQuestion: input.askPeerQuestion,
+			isActive: () => !finished && !aborted,
+			parkedQuestions,
+			emit,
 		});
-		return response;
-	};
 
 	const unregisters = [
 		transport.onNotification("session/update", (params) => {
@@ -635,74 +907,6 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 		};
 		/** Work in progress: a tool call still pending or in progress, or a v2 peer reporting running or background work. */
 		const backgroundLive = (): boolean => mapper.openToolCalls() > 0 || peerState.busy;
-		/**
-		 * Holds the session open after the prompt answered exactly while the peer reports work in progress, and closes it
-		 * once the peer reports idle (a v2 idle state with nothing in the background, or no call left open), at the
-		 * safety cap, or when the run is aborted or the transport closes.
-		 */
-		const holdForBackground = async (): Promise<AcpPostSettle> => {
-			const capMs = input.postSettleCapMs ?? POST_SETTLE_CAP_MS;
-			const startedAt = monotonicNow();
-			const updatesBefore = sessionUpdates;
-			peerState = { ...peerState, idle: false };
-			const close = (ended: AcpPostSettle["ended"]): AcpPostSettle => ({
-				waitedMs: Math.round(monotonicNow() - startedAt),
-				updates: sessionUpdates - updatesBefore,
-				ended,
-			});
-			try {
-				for (;;) {
-					if (aborted || transport.closed) return close("aborted");
-					if (peerState.idle || !backgroundLive()) return close("idle");
-					const left = capMs - (monotonicNow() - startedAt);
-					if (left <= 0) return close("cap");
-					let timer: ReturnType<typeof setTimeout> | undefined;
-					await Promise.race([
-						new Promise<void>((resolve) => {
-							wakeOnUpdate = resolve;
-							timer = setTimeout(resolve, Math.min(POST_SETTLE_POLL_MS, left));
-						}),
-						abortWake,
-					]);
-					clearTimeout(timer);
-				}
-			} finally {
-				wakeOnUpdate = () => {};
-			}
-		};
-		/** The earlier session reopened the way the peer allows, its answer held to the pinned upstream v1 schema. */
-		const reopenSession = async (earlier: string): Promise<unknown> => {
-			const method = reopenMethod(initialized);
-			if (method === null)
-				throw new AcpError(
-					"acp_session_unavailable",
-					`ACP peer cannot reopen session '${earlier}': it advertises neither session/resume nor session/load`,
-				);
-			opened = method === "session/resume" ? "resume" : "load";
-			// Named before the answer, so an abort while the peer reopens it cancels that session.
-			sessionId = earlier;
-			replaying = method === "session/load";
-			let answer: unknown;
-			try {
-				answer = await transport.request<unknown>(
-					method,
-					{ sessionId: earlier, cwd: input.cwd, mcpServers: [] },
-					connectTimeoutMs,
-				);
-			} catch (error) {
-				throw agy?.authFailure(error) ?? error;
-			} finally {
-				replaying = false;
-			}
-			const schema = method === "session/resume" ? AcpV1ResumeSessionResponseSchema : AcpV1LoadSessionResponseSchema;
-			const invalid = Value.Errors(schema, answer)[0];
-			if (invalid !== undefined)
-				throw new AcpError(
-					"acp_session_unavailable",
-					`ACP peer answered ${method} outside ACP v1 (${ACP_UPSTREAM_V1.tag}): ${invalid.instancePath || "/"} ${invalid.message}`,
-				);
-			return answer;
-		};
 		try {
 			emit({ type: "agent_start" } as AgentEvent);
 			requireActive();
@@ -737,7 +941,15 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 					? await transport.request<unknown>("session/new", sessionNew.params, connectTimeoutMs).catch((error: unknown) => {
 							throw agy?.authFailure(error) ?? error;
 						})
-					: await reopenSession(input.reopen.sessionId);
+					: await reopenAcpSession(transport, agy, initialized, input.reopen.sessionId, input.cwd, connectTimeoutMs, {
+							onMethodChosen: (nextOpened, nextSessionId) => {
+								opened = nextOpened;
+								sessionId = nextSessionId;
+							},
+							setReplaying: (value) => {
+								replaying = value;
+							},
+						});
 			sessionId = input.reopen?.sessionId ?? sessionIdFrom(session);
 			requireActive();
 			if (!sessionId) throw new Error("ACP session/new response did not include sessionId");
@@ -747,92 +959,14 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 				requireActive();
 				if (modeReset.method === "session/set_config_option") agy?.confirmMode(reset);
 			}
-			const configOptions = isRecord(session) ? session.configOptions : undefined;
-			const modelOption = peerSelectOption(configOptions, "model", "model");
-			let thoughtOption = peerSelectOption(configOptions, "thought_level");
-			// agy also names a model with its effort as one legacy `<model>-<level>` id.
-			const { model: requestedModel, thinkingLevel } = isAntigravityAcp(input.agent)
-				? legacyModelRequest(input, modelOption, thoughtOption)
-				: input;
-			let effortInModelId = false;
-			if (requestedModel !== undefined) {
-				const ids = modelOption?.values ?? [];
-				const current = modelOption?.currentValue ?? null;
-				const matches = (id: string): boolean => id === requestedModel || id.startsWith(`${requestedModel}[`);
-				const matching = ids.filter(matches);
-				// An offered model id takes the level through its own options after the switch, never as an id suffix.
-				const effortInModel = thinkingLevel !== undefined && thoughtOption === null && !ids.includes(requestedModel);
-				effortInModelId = effortInModel;
-				const requested =
-					effortInModel && !requestedModel.endsWith("]") ? `${requestedModel}[${thinkingLevel}]` : requestedModel;
-				const selected = ids.includes(requested)
-					? requested
-					: effortInModel || requestedModel.endsWith("]")
-						? undefined
-						: current !== null && matching.includes(current)
-							? current
-							: matching.length === 1
-								? matching[0]
-								: undefined;
-				if (selected === undefined || modelOption === null) {
-					throw new AcpError(
-						"acp_model_unavailable",
-						matching.length > 1 && thinkingLevel === undefined
-							? `ACP peer offers multiple efforts for requested model '${requestedModel}'; specify thinkingLevel${offeredChoices(matching)}`
-							: `ACP peer does not offer requested model '${requested}'${offeredChoices(ids)}`,
-					);
-				}
-				if (selected !== current) {
-					const updated = await transport.request<unknown>(
-						"session/set_config_option",
-						{ sessionId, configId: modelOption.id, value: selected },
-						connectTimeoutMs,
-					);
-					requireActive();
-					// The response carries the complete option state; a peer that
-					// kept another model must not be recorded as running this one.
-					const updatedOptions = isRecord(updated) ? updated.configOptions : undefined;
-					const applied = peerSelectOption(updatedOptions, "model", "model")?.currentValue;
-					if (typeof applied === "string" && applied !== selected) {
-						throw new AcpError(
-							"acp_model_unavailable",
-							`ACP peer kept model '${applied}' after PanCode selected '${selected}'`,
-						);
-					}
-					// Thinking levels differ per model (agy offers some models none), so the new state replaces the old.
-					if (Array.isArray(updatedOptions)) thoughtOption = peerSelectOption(updatedOptions, "thought_level");
-				}
-				selectedModelId = selected;
-			} else if (modelOption?.currentValue) {
-				selectedModelId = modelOption.currentValue;
-			}
-			if (thinkingLevel !== undefined && !effortInModelId) {
-				const level = thoughtOption?.values.find((value) => value.toLowerCase() === thinkingLevel.toLowerCase());
-				if (thoughtOption === null || level === undefined) {
-					throw new AcpError(
-						"acp_thinking_unavailable",
-						`ACP peer does not offer requested thinking level '${thinkingLevel}'${offeredChoices(thoughtOption?.values)}`,
-					);
-				}
-				if (thoughtOption.currentValue !== level) {
-					const updated = await transport.request<unknown>(
-						"session/set_config_option",
-						{ sessionId, configId: thoughtOption.id, value: level },
-						connectTimeoutMs,
-					);
-					requireActive();
-					const applied = peerSelectOption(
-						isRecord(updated) ? updated.configOptions : undefined,
-						"thought_level",
-					)?.currentValue;
-					if (typeof applied === "string" && applied !== level) {
-						throw new AcpError(
-							"acp_thinking_unavailable",
-							`ACP peer kept thinking level '${applied}' after PanCode selected '${level}'`,
-						);
-					}
-				}
-			}
+			selectedModelId = await configurePeerModelAndThinking(
+				transport,
+				sessionId,
+				session,
+				input,
+				connectTimeoutMs,
+				requireActive,
+			);
 			requireActive();
 			agy?.sidebandBaseline(sessionId);
 			promptInFlight = true;
@@ -861,27 +995,27 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 				},
 			);
 			let promptResponse = await turnPrompt;
-			// A steer continues the same turn: wait for every steer prompt, stop waiting on abort, and keep a steer
-			// that failed after the turn answered as a record rather than the run's failure.
-			for (let index = 0; index < steerPrompts.length && !aborted; index++) {
-				const steered = steerPrompts[index];
-				if (steered === undefined) continue;
-				const outcome = await Promise.race([
-					steered.then(
-						() => "settled" as const,
-						(error: unknown) => ({ error }),
-					),
-					abortWake,
-				]);
-				if (outcome === "aborted") break;
-				if (outcome !== "settled")
-					emit({ type: "pancode_peer_steer_failed", payload: { reason: acpErrorMessage(outcome.error) } });
-			}
+			await awaitAcpSteerPrompts(steerPrompts, () => aborted, abortWake, emit);
 			if (agy !== null && steerPrompts.length > 0) promptResponse = agy.settleTurn(settledTurn);
 			// Background work can outlive the prompt (Phase 3.3): while the peer still reports work in progress, its updates
 			// belong to this run, so the session stays open until the peer reports idle, under the safety cap.
 			const postSettle =
-				!aborted && promptResponse?.stopReason === "end_turn" && backgroundLive() ? await holdForBackground() : undefined;
+				!aborted && promptResponse?.stopReason === "end_turn" && backgroundLive()
+					? await holdAcpPostSettle({
+							capMs: input.postSettleCapMs ?? POST_SETTLE_CAP_MS,
+							monotonicNow,
+							getSessionUpdates: () => sessionUpdates,
+							isAbortedOrClosed: () => aborted || transport.closed,
+							isIdleOrNoBackground: () => peerState.idle || !backgroundLive(),
+							clearPeerIdle: () => {
+								peerState = { ...peerState, idle: false };
+							},
+							setWakeOnUpdate: (fn) => {
+								wakeOnUpdate = fn;
+							},
+							abortWake,
+						})
+					: undefined;
 			// agy ends some failed turns as if they succeeded and records why only in its own store.
 			const sideband = aborted ? {} : (agy?.sideband(sessionId) ?? {});
 			// ACP v1 has no usage field on PromptResponse. PanCode servers report it in
@@ -977,28 +1111,15 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 			unregisterAbortSignal();
 			for (const unregister of unregisters) unregister();
 			clearCancelTimer();
-			let gracefulCloseFailed = false;
-			if (forceTermination === null && !aborted && sessionId && supportsSessionClose(initialized)) {
-				try {
-					await transport.request("session/close", { sessionId }, 1000);
-				} catch {
-					gracefulCloseFailed = true;
-				}
-			}
-			if (gracefulCloseFailed || aborted) {
-				await beginForceTermination();
-			} else if (forceTermination !== null) {
-				await forceTermination;
-			} else {
-				transport.close();
-				// A successful prompt still owns the external process. Give a peer
-				// that does not advertise session/close a bounded EOF grace, then use
-				// the same hard lifetime bound as abort/stall rather than returning a
-				// successful run while the child remains alive.
-				if (!(await transport.waitForExit(cancelGraceMs(input.cancelGraceMs)))) {
-					await beginForceTermination();
-				}
-			}
+			await closeAcpTransport({
+				transport,
+				initialized,
+				sessionId,
+				aborted,
+				forceTermination,
+				beginForceTermination,
+				cancelGraceMs: input.cancelGraceMs,
+			});
 			// The child is gone (or past the kill bound), so its unpacked runtime can go.
 			await antigravity?.cleanup();
 			if (!usageRecorded) recordUsage(undefined, "run", "unknown", selectedModelId);
