@@ -27,7 +27,7 @@ import {
 	programsRoot,
 	resolvePinnedEntryBinary,
 } from "../../../lib/programs/index.js";
-import { listInstalledExtensions } from "../state.js";
+import { listExtensionEntries } from "../listing.js";
 
 /** A call's arguments, environment and output stay small: this is a control channel, not a shell. */
 export const BINARY_RUN_LIMITS = Object.freeze({
@@ -114,7 +114,7 @@ export async function syncPackBinaries(
 	cwd: string,
 	options: PackBinaryInstallOptions = {},
 ): Promise<string[]> {
-	const copies = listInstalledExtensions(cwd, { all: true }).filter(
+	const copies = listExtensionEntries(cwd, { all: true }).filter(
 		(entry) =>
 			entry.id === extensionId &&
 			entry.valid &&

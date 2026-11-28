@@ -12,6 +12,7 @@ import { renderPinnedContext } from "../../src/domains/extensions/pinned-context
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, SessionMeta } from "../../src/domains/session/contract.js";
 import { buildExtensionRuntimeHooks } from "../../src/entry/extension-runtime-hooks.js";
@@ -69,7 +70,7 @@ async function deskHooks(dir: string) {
 	const answers: { effects: ExtensionEffect[] } = { effects: [] };
 	const bridge = createExtensionRuntimeHookBridge();
 	bridge.bind({ hook: async () => ({ kind: "ok", effects: answers.effects }), notify: () => {} });
-	const packages = listInstalledExtensions(workspace, { all: true });
+	const packages = listInstalledExtensions(readServedPlugins, workspace, { all: true });
 	const hooks = buildExtensionRuntimeHooks(packages, bridge, { generation: 1, recordReceipt: () => {} });
 	return { answers, bridge, hooks };
 }

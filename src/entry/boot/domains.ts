@@ -14,7 +14,7 @@ import { createContextDomainModule } from "../../domains/context/module.js";
 import type { WorktreeBootRecovery } from "../../domains/dispatch/boot-recovery.js";
 import { renderFleetInventory } from "../../domains/dispatch/fleet-inventory.js";
 import { createDispatchDomainModule } from "../../domains/dispatch/module.js";
-import { ExtensionsDomainModule } from "../../domains/extensions/module.js";
+import { createExtensionsDomainModule } from "../../domains/extensions/module.js";
 import { createHubDomainModule } from "../../domains/hub/module.js";
 import { loadSkills } from "../../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
@@ -22,6 +22,7 @@ import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
 import { MemoryManifest, MemoryRuntime, memoryRecordCount } from "../../domains/memory/index.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
 import { createMiddlewareDomain } from "../../domains/middleware/module.js";
+import { readServedPlugins } from "../../domains/plugins/index.js";
 import { PluginsDomainModule } from "../../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../../domains/prompts/module.js";
 import { createProvidersDomainModule } from "../../domains/providers/module.js";
@@ -144,7 +145,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			options.startupSettings
 				? createConfigDomainModule(options.startupSettings, { holdReloads: bootPhaseBoundary !== undefined })
 				: ConfigDomainModule,
-			ExtensionsDomainModule,
+			createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 			PluginsDomainModule,
 			InteropDomainModule,
 			createHubDomainModule({

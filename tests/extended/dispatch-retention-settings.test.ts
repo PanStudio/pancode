@@ -19,12 +19,13 @@ import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory
 import { createDispatchDomainModule } from "../../src/domains/dispatch/module.js";
 import type { RunRegistry } from "../../src/domains/dispatch/state.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
-import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
+import { createExtensionsDomainModule } from "../../src/domains/extensions/module.js";
 import { HubDomainModule } from "../../src/domains/hub/module.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { InteropDomainModule } from "../../src/domains/interop/module.js";
 import { createMiddlewareDomain } from "../../src/domains/middleware/module.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { PluginsDomainModule } from "../../src/domains/plugins/module.js";
 import { createPromptsDomainModule } from "../../src/domains/prompts/module.js";
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
@@ -83,7 +84,7 @@ test("an open dispatch ledger follows config updates and effective session overr
 	let override: ReturnType<ConfigContract["get"]> | undefined;
 	const loaded = await loadDomains([
 		ConfigDomainModule,
-		ExtensionsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,
