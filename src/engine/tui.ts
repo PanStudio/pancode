@@ -82,6 +82,7 @@ export {
 	fuzzyFilter,
 	getCapabilities,
 	getKeybindings,
+	getSelectPageIndex,
 	Image,
 	Input,
 	isKeyRelease,
