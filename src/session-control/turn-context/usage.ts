@@ -47,7 +47,30 @@ function splitWithin(categories: ContextSnapshot["categories"], total: number): 
 	return scaled;
 }
 
-export function createTurnContextUsage(shared: TurnContextScope) {
+export function createTurnContextUsage(
+	shared: Pick<
+		TurnContextScope,
+		| "budgetProducer"
+		| "currentContextSnapshot"
+		| "deps"
+		| "lastCompactionEvent"
+		| "lastPrewarm"
+		| "lastPromptCache"
+		| "liveStreamingOutputTokens"
+		| "pendingUserInputTokens"
+		| "previewCompactionRoute"
+		| "refreshLiveBudget"
+		| "resumedBudget"
+		| "routeCompaction"
+		| "routeSuperseded"
+		| "routeTokenRatio"
+		| "sessionPrompt"
+		| "sessionPromptHash"
+		| "state"
+		| "summaryOnChatRoute"
+		| "windowWithoutRuntime"
+	>,
+) {
 	const methods: Required<
 		Pick<
 			TurnContext,

@@ -11,8 +11,16 @@ import type { PancodeSettings } from "../../src/core/config.js";
 import { telemetryContext } from "../../src/core/telemetry/context.js";
 import { sumPricing } from "../../src/core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import {
+	foldLedger,
+	normalizeLedgerId,
+	openCollective,
+	readLedgerSource,
+	releaseHostLedger,
+} from "../../src/domains/agentives/index.js";
 import { parsePlaybook } from "../../src/domains/agents/playbook.js";
 import { getStoredAssignment, registerAssignment } from "../../src/domains/dispatch/assignment-store.js";
+import { joinAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
 import {
 	clearRootCancelRequest,
 	readRootCancelRequest,
@@ -35,6 +43,7 @@ import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { createFleetRunLauncher } from "../../src/domains/dispatch/fleet-run-launcher.js";
 import type { FleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
 import type { FleetRunOutcome } from "../../src/domains/dispatch/fleet-run-types.js";
+import { sealOrphanedFleetRoots } from "../../src/domains/dispatch/ledger-recovery.js";
 import { openRunRegistry, readFleetRun, writeFleetRun } from "../../src/domains/dispatch/state.js";
 import type { RunLineage } from "../../src/domains/dispatch/types.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
@@ -204,6 +213,77 @@ describe("fleet cancel requests", () => {
 		const malformed = await cancel(["bad id!", "--json"]);
 		const failure = JSON.parse(malformed.out);
 		deepStrictEqual([malformed.code, failure.ok, failure.error.code], [2, false, "usage"]);
+	});
+
+	it("seals a root whose owner died: its collective closes failed and its in-flight code seat ends with its run", async () => {
+		ensurePancodeState();
+		writeFleetRootRecord({ rootId: "fleet-dd0001", playbook: "demo", cwd: scratch.dir });
+		const ownerFile = join(pancodeStateDir(), "fleet-runs", "owners", "fleet-dd0001.json");
+		const owned = JSON.parse(readFileSync(ownerFile, "utf8"));
+		owned.owner.bootId = "another-boot";
+		owned.owner.birthToken = "another-birth";
+		writeFileSync(ownerFile, JSON.stringify(owned));
+		const ledgerId = normalizeLedgerId("fleet-dd0001");
+		const opened = await openCollective({
+			ledger: ledgerId,
+			origin: "plan test",
+			root: "fleet-dd0001",
+			tasks: [{ title: "wait: slow", brief: "slow" }],
+			policy: {
+				form: "serialized",
+				audience: "all",
+				carry: "output",
+				failure: "stop",
+				settle: { kind: "all" },
+				workers: 1,
+			},
+		});
+		const seat = await seatAttempt(
+			{ id: ledgerId, collective: opened.collective, task: opened.tasks[0] as string },
+			false,
+		);
+		ok(seat);
+		joinAttemptSeat(seat, {
+			agent: "code slow",
+			role: "code",
+			run: "code-dd0001",
+			node: "local",
+			route: { target: "code", model: "slow" },
+			capabilities: {
+				hostFacts: false,
+				readBoard: false,
+				propose: false,
+				peerData: false,
+				directive: false,
+				abort: false,
+			},
+		});
+		// The owner died here: nothing ends the attempt or closes the collective, and the writer is gone with it.
+		await releaseHostLedger(ledgerId);
+
+		strictEqual(await sealOrphanedFleetRoots(openRunRegistry(), pancodeStateDir()), 1);
+
+		const collective = foldLedger(readLedgerSource(ledgerId).entries).collectives.at(-1);
+		deepStrictEqual(
+			[collective?.close?.outcome, collective?.attempts[0]?.end?.outcome, collective?.attempts[0]?.end?.run],
+			["failed", "abandoned", "code-dd0001"],
+		);
+		ok(collective?.close?.reason?.includes("fleet-dd0001"));
+		deepStrictEqual(
+			[readFleetRootRecord("fleet-dd0001")?.state, readFleetResult("fleet-dd0001")?.causes],
+			[
+				"sealed",
+				[
+					{
+						code: "owner_gone",
+						pid: owned.pid,
+						host: owned.host,
+						message: "the owning process exited before the root sealed",
+					},
+				],
+			],
+		);
+		strictEqual(await sealOrphanedFleetRoots(openRunRegistry(), pancodeStateDir()), 0);
 	});
 
 	it("answers fleet wait on an orphaned root with the plan hash its run record bound (c-l7b-r)", async () => {

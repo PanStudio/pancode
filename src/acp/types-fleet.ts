@@ -27,9 +27,13 @@ export interface AcpUsageLimit {
 	retryAfterMs?: number;
 }
 
-/** Failures the adapter types: the peer needs sign-in, refused the requested model or thinking level, or its channel broke. */
+/**
+ * Failures the adapter types: the peer needs sign-in, its provider wants the account verified, it refused the
+ * requested model or thinking level, or its channel broke.
+ */
 export type AcpDelegationFailureCode =
 	| "acp_auth_required"
+	| "acp_account_verification_required"
 	| "acp_model_unavailable"
 	| "acp_thinking_unavailable"
 	| "acp_transport_error";

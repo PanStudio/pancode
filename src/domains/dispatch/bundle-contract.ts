@@ -7,17 +7,17 @@ import { DEFAULT_TERMINATION_GRACE_MS, DEFAULT_TERMINATION_WAIT_MS } from "../..
 import { asAssignmentId } from "./assignment.js";
 import { cancelStoredAssignment, getStoredAssignment, subscribeStoredAssignments } from "./assignment-store.js";
 import { suppressRetrySeat } from "./attempt-ledger.js";
+import type { DispatchRuntime } from "./bundle-runtime.js";
+import { DISPATCH_DRAIN_GRACE_MS } from "./bundle-support.js";
+import type { DispatchContract } from "./contract.js";
+import { sealCouncilSynthesis } from "./council-synthesis.js";
 import {
 	getDetachedBatch,
 	listDetachedBatches,
 	markDetachedBatchCollected,
 	markDetachedBatchOwnerTold,
 	registerDetachedBatch,
-} from "./batch-store.js";
-import type { DispatchRuntime } from "./bundle-runtime.js";
-import { DISPATCH_DRAIN_GRACE_MS } from "./bundle-support.js";
-import type { DispatchContract } from "./contract.js";
-import { sealCouncilSynthesis } from "./council-synthesis.js";
+} from "./detached-batches.js";
 import { dispatchBatch } from "./dispatch-batch.js";
 import { decideGrantAsMain } from "./grant-decision.js";
 import {

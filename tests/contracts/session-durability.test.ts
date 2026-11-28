@@ -344,10 +344,15 @@ describe("session durability boundary", () => {
 		const directory = join(telemetryRunsDirectory(pancodeStateDir()), run.id);
 		const context = { sessionId: null, runId: run.id, agent: { role: "worker" as const, id: run.id } };
 		const journal = await openRunTelemetry(context, directory);
-		const frame = (kind: "call.started" | "call.settled", data: object, ids: object, mono: number) => ({
+		const frame = <K extends "call.started" | "call.settled">(
+			kind: K,
+			data: Parameters<typeof makeTelemetryRecord<K>>[1],
+			ids: { callId: string; attemptId: string },
+			mono: number,
+		) => ({
 			type: "pancode_telemetry",
 			record: {
-				...makeTelemetryRecord(kind, data as never, { ...context, ...ids }, { t: new Date().toISOString(), mono }),
+				...makeTelemetryRecord(kind, data, { ...context, ...ids }, { t: new Date().toISOString(), mono }),
 				origin: { host: "local-worker", pid: 42, birthToken: "fixture", monoEpochWallMs: 0 },
 			},
 		});

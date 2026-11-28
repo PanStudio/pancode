@@ -42,6 +42,8 @@ export interface AttemptView {
 	rev?: number;
 	slot?: number;
 	run?: string;
+	/** The id the attempt was queued under before its run existed. */
+	alias?: string;
 	joined: boolean;
 	end?: Omit<BodyOf<"attempt.end">, "kind" | "member" | "attempt"> & { entry: string };
 }
@@ -106,12 +108,20 @@ export interface StopView {
 	target: string;
 	reason: string;
 }
+export interface DetachedCollectiveView {
+	at: string;
+	batchId?: string;
+	session?: string;
+	cwd?: string;
+	runs?: Array<{ runId: string; assignmentId: string; agentId: string }>;
+}
 
 export interface CollectiveView {
 	id: string;
 	status: CollectiveStatus;
 	policy: Omit<CollectiveOpenBody, "kind">;
 	opened: string;
+	openedAt?: string;
 	tasks: TaskView[];
 	members: MemberView[];
 	attempts: AttemptView[];
@@ -129,9 +139,12 @@ export interface CollectiveView {
 	directives: DirectiveView[];
 	grants: GrantView[];
 	stops: StopView[];
+	detached?: DetachedCollectiveView;
 	close?: Omit<BodyOf<"collective.close">, "kind">;
 	collectedBy?: string;
+	collectedAt?: string;
 	told: boolean;
+	toldAt?: string;
 }
 
 export interface AgentivesState {
@@ -199,11 +212,19 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 	"collective.close": (acc, { body: { kind: _, ...close } }) => {
 		acc.view.close ??= close;
 	},
-	"collective.collect": (acc, entry) => {
-		acc.view.collectedBy ??= entry.body.session;
+	"collective.detach": (acc, entry) => {
+		const { kind: _, ...fields } = entry.body;
+		acc.view.detached ??= { at: entry.at, ...fields };
 	},
-	"collective.told": (acc) => {
+	"collective.collect": (acc, entry) => {
+		if (acc.view.collectedBy === undefined) {
+			acc.view.collectedBy = entry.body.session;
+			acc.view.collectedAt = entry.at;
+		}
+	},
+	"collective.told": (acc, entry) => {
 		acc.view.told = true;
+		acc.view.toldAt ??= entry.at;
 	},
 	claim: (acc, entry) => {
 		const claim: ClaimView = { ...posted(entry), scope: entry.body.scope, intent: entry.body.intent, active: true };
@@ -308,6 +329,7 @@ function joinMember(acc: CollectiveAcc, { body }: { body: BodyOf<"member.join"> 
 	const attempt = attemptOf(acc, attemptId, member);
 	attempt.joined = true;
 	attempt.run = join.run;
+	if (join.alias !== undefined) attempt.alias = join.alias;
 	seat(acc, member).join = join;
 }
 
@@ -354,6 +376,7 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 			status: "open",
 			policy,
 			opened: entry.id,
+			openedAt: entry.at,
 			tasks: [],
 			members: [],
 			attempts: [],

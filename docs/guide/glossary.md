@@ -59,8 +59,8 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `RunLineage.attempt` in [types.ts](../../src/domains/dispatch/types.ts).
 
 ### 4. Batch
-- **Definition**: A durable collection of detached assignments created and tracked together under a single batch ID (`batches.json`).
-- **Owning Type**: `DetachedBatchRecord` in [batch-store.ts](../../src/domains/dispatch/batch-store.ts).
+- **Definition**: A durable collection of detached assignments created and tracked together under a single batch ID, projected from detached collectives in the agent ledger (`<state>/agentives/`).
+- **Owning Type**: `DetachedBatchRecord` in [detached-batches.ts](../../src/domains/dispatch/detached-batches.ts).
 
 ### 5. Plan
 - **Definition**: A multi-step directed acyclic graph (DAG) defining steps, dependencies, code validations, and budget ceilings approved by the operator before dispatch.
