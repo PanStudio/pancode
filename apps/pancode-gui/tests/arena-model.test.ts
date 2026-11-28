@@ -32,7 +32,15 @@ const entry = (label: "A" | "B", reveal: boolean): ArenaMatch["entries"][number]
 	diffTruncated: false,
 	error: null,
 	reveal: reveal
-		? { index: 1, target: "mini", model: "qwen", durationMs: 1500, sessionId: null, tokens: "1.2k", cost: "not measured" }
+		? {
+				index: 1,
+				connection: "mini",
+				model: "qwen",
+				durationMs: 1500,
+				sessionId: null,
+				tokens: "1.2k",
+				cost: "not measured",
+			}
 		: null,
 });
 
@@ -65,9 +73,9 @@ test("arena: the form sends a request only when every field is valid", () => {
 	const draft = {
 		prompt: "  fix the bug  ",
 		contenders: [
-			{ target: "mini", model: "qwen3.8-27b-iq4r-v4" },
-			{ target: "copilot", model: "claude-haiku-5.5" },
-			{ target: "", model: "" },
+			{ connection: "mini", model: "qwen3.8-27b-iq4r-v4" },
+			{ connection: "copilot", model: "claude-haiku-5.5" },
+			{ connection: "", model: "" },
 		],
 		timeoutSeconds: "300",
 		suite: "",
@@ -77,8 +85,8 @@ test("arena: the form sends a request only when every field is valid", () => {
 		request: {
 			prompt: "fix the bug",
 			contenders: [
-				{ target: "mini", model: "qwen3.8-27b-iq4r-v4" },
-				{ target: "copilot", model: "claude-haiku-5.5" },
+				{ connection: "mini", model: "qwen3.8-27b-iq4r-v4" },
+				{ connection: "copilot", model: "claude-haiku-5.5" },
 			],
 			timeoutSeconds: 300,
 		},
@@ -92,8 +100,8 @@ test("arena: the form sends a request only when every field is valid", () => {
 			arenaRequest({
 				...draft,
 				contenders: [
-					{ target: "mini", model: "-x" },
-					{ target: "copilot", model: "claude-haiku-5.5" },
+					{ connection: "mini", model: "-x" },
+					{ connection: "copilot", model: "claude-haiku-5.5" },
 				],
 			}),
 	);
@@ -107,8 +115,8 @@ test("arena: columns size from their grips and standings name the votes a score 
 		votedMatches: 3,
 		minVotesForScore: 5,
 		standings: [
-			{ identity: "a/x", target: "a", model: "x", votes: 4, wins: 2, losses: 1, ties: 1, bad: 0, score: null },
-			{ identity: "b/y", target: "b", model: "y", votes: 5, wins: 3, losses: 2, ties: 0, bad: 0, score: 1042 },
+			{ identity: "a/x", connection: "a", model: "x", votes: 4, wins: 2, losses: 1, ties: 1, bad: 0, score: null },
+			{ identity: "b/y", connection: "b", model: "y", votes: 5, wins: 3, losses: 2, ties: 0, bad: 0, score: 1042 },
 		],
 	});
 	assert.deepEqual(
@@ -146,8 +154,8 @@ test("arena: CLI commands are fixed argv, the prompt follows --, and nothing els
 		request: {
 			prompt: "--help me",
 			contenders: [
-				{ target: "mini", model: "qwen3.8-27b-iq4r-v4" },
-				{ target: "copilot", model: "claude-haiku-5.5" },
+				{ connection: "mini", model: "qwen3.8-27b-iq4r-v4" },
+				{ connection: "copilot", model: "claude-haiku-5.5" },
 			],
 			timeoutSeconds: 120,
 			check: "unit",
@@ -174,7 +182,7 @@ test("arena: CLI commands are fixed argv, the prompt follows --, and nothing els
 		{ kind: "arena.vote", matchId, choice: "A", replace: false, note: "a\nb" },
 		{ kind: "arena.list", extra: "--cwd" },
 		{ ...run, request: { ...run.request, contenders: run.request.contenders.slice(0, 1) } },
-		{ ...run, request: { ...run.request, contenders: [{ target: "--cwd", model: "x" }, run.request.contenders[1]] } },
+		{ ...run, request: { ...run.request, contenders: [{ connection: "--cwd", model: "x" }, run.request.contenders[1]] } },
 		{ ...run, request: { ...run.request, timeoutSeconds: 5 } },
 		{ ...run, request: { ...run.request, readOnly: true } },
 	])

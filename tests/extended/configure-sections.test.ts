@@ -628,7 +628,7 @@ describe("contracts/configure-onboarding", () => {
 
 	it("ends on the test request: a refused key saves nothing, a good key or Save anyway saves", async () => {
 		const checks = (root: string) =>
-			(readdirSync(root, { recursive: true }) as string[]).filter((file) => file.includes("provider-target-checks/"));
+			(readdirSync(root, { recursive: true }) as string[]).filter((file) => file.includes("provider-connection-checks/"));
 		const fixed = unconfiguredEnv();
 		const sent: string[] = [];
 		const refuseBad: SendChatTest = async ({ apiKey }) => {
