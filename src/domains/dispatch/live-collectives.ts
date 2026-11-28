@@ -93,7 +93,7 @@ export interface LiveCollectiveHandle {
 export interface LiveCollectiveRegistry {
 	register(handle: LiveCollectiveHandle): void;
 	unregister(collectiveId: string, ledgerId?: string): void;
-	/** Look up an open collective by collective id (`c1`), `ledger:collective`, or unique ledger id. */
+	/** Look up an open collective by collective id (`c1`), `ledger:collective`, `ledger/collective`, or unique ledger id. */
 	get(id: string): LiveCollectiveHandle | null;
 	findByRunId(runId: string): LiveCollectiveHandle | null;
 	bindRun(collectiveKey: string, runId: string): void;
@@ -133,7 +133,10 @@ export function createLiveCollectiveRegistry(): LiveCollectiveRegistry {
 			if (exact !== undefined) return exact;
 			const matches = [...handles.values()].filter(
 				(handle) =>
-					handle.collectiveId === id || handle.ledgerId === id || keyOf(handle.ledgerId, handle.collectiveId) === id,
+					handle.collectiveId === id ||
+					handle.ledgerId === id ||
+					keyOf(handle.ledgerId, handle.collectiveId) === id ||
+					`${handle.ledgerId}/${handle.collectiveId}` === id,
 			);
 			return matches.length === 1 ? (matches[0] ?? null) : null;
 		},
