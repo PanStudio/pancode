@@ -364,7 +364,9 @@ test("auth dialog strips terminal escape sequences and control characters from s
 			"Enter code: ABCD\x1b[2J-1234\x07\x9b31m",
 			"\x1b]0;pwned\x07Complete sign-in\r\nfake",
 		]);
-		const raw = (dockTop(stubTui)?.frame.render(96) ?? []).join("\n");
+		const frame = dockTop(stubTui)?.frame;
+		ok(frame);
+		const raw = frame.renderDockBody(96, 20).join("\n");
 		doesNotMatch(raw, /\]52;|\]0;|\[2J/u);
 		ok(!raw.includes("\x07") && !raw.includes("\x9b") && !raw.includes("\r"));
 		const plain = stripTerminalSequences(raw);
@@ -379,18 +381,24 @@ test("auth dialog strips terminal escape sequences and control characters from s
 test("device-code auth dialog confirms browser open and code copy on Enter per provider flags, once, and stays idle with none set (C339)", async () => {
 	const { dockTop } = await import("../../src/interactive/dock.js");
 	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
+	let overlayInput: ((data: string) => void) | undefined;
 	const stubTui = {
 		terminal: { columns: 100, rows: 30, write() {} },
 		requestRender() {},
-		showOverlay: () => ({ hide() {}, setHidden() {}, isHidden: () => false }),
+		showOverlay: (component: { handleInput?: (data: string) => void }) => {
+			overlayInput = (data) => component.handleInput?.(data);
+			return { hide() {}, setHidden() {}, isHidden: () => false };
+		},
 	} as never;
 	const dialog = openAuthDialog(stubTui, "Connect codex", () => {});
 	try {
 		const frame = dockTop(stubTui)?.frame;
 		ok(frame);
+		ok(overlayInput);
 		const opened: string[] = [];
 		const copied: string[] = [];
-		const renderPlain = () => stripTerminalSequences(frame.render(96).join("\n"));
+		const renderPlain = () =>
+			stripTerminalSequences([...frame.renderDockBody(96, 20), frame.dockHint(96) ?? ""].join("\n"));
 
 		// Both flags set: hint names both, Enter triggers each once.
 		dialog.controller.setLines(["Open: https://auth.example.com/device", "Enter code: ABCD-1234"]);
@@ -406,8 +414,8 @@ test("device-code auth dialog confirms browser open and code copy on Enter per p
 			},
 		});
 		match(renderPlain(), /\[Enter\] open browser & copy code/u);
-		frame.handleInput("\r");
-		frame.handleInput("\r");
+		overlayInput("\r");
+		overlayInput("\r");
 		await Promise.resolve();
 		strictEqual(opened.length, 1);
 		strictEqual(opened[0], "https://auth.example.com/device");
@@ -429,7 +437,7 @@ test("device-code auth dialog confirms browser open and code copy on Enter per p
 		});
 		match(renderPlain(), /\[Enter\] open browser\b/u);
 		doesNotMatch(renderPlain(), /copy code/u);
-		frame.handleInput("\r");
+		overlayInput("\r");
 		strictEqual(opened.length, 2);
 		strictEqual(copied.length, 1);
 
@@ -447,7 +455,7 @@ test("device-code auth dialog confirms browser open and code copy on Enter per p
 		});
 		match(renderPlain(), /\[Enter\] copy code\b/u);
 		doesNotMatch(renderPlain(), /open browser/u);
-		frame.handleInput("\r");
+		overlayInput("\r");
 		await Promise.resolve();
 		strictEqual(opened.length, 2);
 		strictEqual(copied.length, 2);
@@ -464,7 +472,7 @@ test("device-code auth dialog confirms browser open and code copy on Enter per p
 			},
 		});
 		doesNotMatch(renderPlain(), /\[Enter\]/u);
-		frame.handleInput("\r");
+		overlayInput("\r");
 		strictEqual(opened.length, 2);
 		strictEqual(copied.length, 2);
 
@@ -482,7 +490,7 @@ test("device-code auth dialog confirms browser open and code copy on Enter per p
 		});
 		const pending = dialog.controller.prompt("Verification code");
 		match(renderPlain(), /\[Enter\] submit/u);
-		frame.handleInput("\r");
+		overlayInput("\r");
 		strictEqual(await pending, "");
 		strictEqual(opened.length, 2);
 		strictEqual(copied.length, 2);
@@ -494,22 +502,28 @@ test("device-code auth dialog confirms browser open and code copy on Enter per p
 test("auth dialog copies the displayed sign-in or verification URL on Ctrl+X and shows the hint only while a URL is shown (C728)", async () => {
 	const { dockTop } = await import("../../src/interactive/dock.js");
 	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
+	let overlayInput: ((data: string) => void) | undefined;
 	const stubTui = {
 		terminal: { columns: 100, rows: 30, write() {} },
 		requestRender() {},
-		showOverlay: () => ({ hide() {}, setHidden() {}, isHidden: () => false }),
+		showOverlay: (component: { handleInput?: (data: string) => void }) => {
+			overlayInput = (data) => component.handleInput?.(data);
+			return { hide() {}, setHidden() {}, isHidden: () => false };
+		},
 	} as never;
 	const dialog = openAuthDialog(stubTui, "Connect anthropic", () => {});
 	try {
 		const frame = dockTop(stubTui)?.frame;
 		ok(frame);
+		ok(overlayInput);
 		const copied: string[] = [];
-		const renderPlain = () => stripTerminalSequences(frame.render(96).join("\n"));
+		const renderPlain = () =>
+			stripTerminalSequences([...frame.renderDockBody(96, 20), frame.dockHint(96) ?? ""].join("\n"));
 
 		// No URL shown yet: no Ctrl+X hint and Ctrl+X does nothing.
 		dialog.controller.setLines(["Connection: anthropic", "Starting authorization flow..."]);
 		doesNotMatch(renderPlain(), /Ctrl\+X/u);
-		frame.handleInput("\x18");
+		overlayInput("\x18");
 		strictEqual(copied.length, 0);
 
 		// Sign-in URL shown: footer shows Ctrl+X copy URL and Ctrl+X copies it.
@@ -521,7 +535,7 @@ test("auth dialog copies the displayed sign-in or verification URL on Ctrl+X and
 			},
 		});
 		match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
-		frame.handleInput("\x18");
+		overlayInput("\x18");
 		await Promise.resolve();
 		strictEqual(copied.length, 1);
 		strictEqual(copied[0], "https://auth.example.com/authorize?state=1");
@@ -530,16 +544,16 @@ test("auth dialog copies the displayed sign-in or verification URL on Ctrl+X and
 		// Still works when manual code prompt is open.
 		const pending = dialog.controller.prompt("Verification code");
 		match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
-		frame.handleInput("\x18");
+		overlayInput("\x18");
 		await Promise.resolve();
 		strictEqual(copied.length, 2);
-		frame.handleInput("\r");
+		overlayInput("\r");
 		strictEqual(await pending, "");
 
 		// Clearing the URL removes the hint and makes Ctrl+X a no-op.
 		dialog.controller.setAuthUrl?.(null);
 		doesNotMatch(renderPlain(), /Ctrl\+X/u);
-		frame.handleInput("\x18");
+		overlayInput("\x18");
 		await Promise.resolve();
 		strictEqual(copied.length, 2);
 	} finally {

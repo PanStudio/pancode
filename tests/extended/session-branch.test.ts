@@ -247,7 +247,15 @@ describe("/fork session isolation", () => {
 			openSessionOverlay: (_tui, deps) => {
 				deps.onResume(original.id);
 				deps.onClose();
-				return { hide() {}, setHidden() {}, isHidden: () => false, focus() {}, unfocus() {}, isFocused: () => true };
+				return {
+					hide() {},
+					setHidden() {},
+					isHidden: () => false,
+					focus() {},
+					unfocus() {},
+					isFocused: () => true,
+					getBounds: () => ({ row: 0, col: 0, width: 80, height: 24 }),
+				};
 			},
 			openCwdFallbackOverlay: (tui, deps) => {
 				capturedDeps = deps;
@@ -262,7 +270,7 @@ describe("/fork session isolation", () => {
 		ok(capturedDeps !== null, "cwd-fallback deps should be captured");
 		const docked = dockTop(stubTui);
 		ok(docked !== null, "cwd-fallback overlay should mount in the dock");
-		const rendered = stripTerminalSequences(docked.frame.render(88).join("\n"));
+		const rendered = stripTerminalSequences(docked.frame.renderDockBody(88, 20).join("\n"));
 		match(rendered, /Continue here/u);
 		match(rendered, /Fork here/u);
 		match(rendered, /Cancel/u);
