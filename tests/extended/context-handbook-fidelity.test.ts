@@ -117,7 +117,10 @@ describe("authored handbook fidelity", { concurrency: false }, () => {
 	] as const) {
 		it(`loads ${name} verbatim through context state and the session compiler`, async () => {
 			writeFileSync(path, source);
-			const context = createContextBundle({ bus: createTelemetryHub(), getContract: () => undefined });
+			const context = createContextBundle(
+				{ bus: createTelemetryHub(), getContract: () => undefined },
+				{ memoryCount: () => 0 },
+			);
 			strictEqual(context.contract.contextState(cwd).pancodeMd, "ok");
 			const prompt = renderPromptContext(cwd);
 			deepStrictEqual(prompt.handbookFiles, [path]);
@@ -181,7 +184,10 @@ describe("authored handbook fidelity", { concurrency: false }, () => {
 			"A later guidance paragraph.\n\n".repeat(450) +
 			"OMITTED_TAIL_SENTINEL\n";
 		writeFileSync(path, source);
-		const context = createContextBundle({ bus: createTelemetryHub(), getContract: () => undefined });
+		const context = createContextBundle(
+			{ bus: createTelemetryHub(), getContract: () => undefined },
+			{ memoryCount: () => 0 },
+		);
 		const bundle = createPromptsBundle(
 			{
 				bus: createTelemetryHub(),

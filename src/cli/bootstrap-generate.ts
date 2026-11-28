@@ -33,6 +33,7 @@ import { newRunId } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { ExtensionsDomainModule } from "../domains/extensions/module.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
+import { memoryRecordCount } from "../domains/memory/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import type { ThinkingLevel } from "../domains/providers/index.js";
@@ -588,7 +589,7 @@ async function loadBootstrapDispatch(): Promise<{
 		InteropDomainModule,
 		ResourcesDomainModule,
 		// The worker hooks' middleware reads sister-repository compiles that context owns and stops.
-		createContextDomainModule({ noContextFiles: true }),
+		createContextDomainModule({ memoryCount: memoryRecordCount, noContextFiles: true }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
 		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),

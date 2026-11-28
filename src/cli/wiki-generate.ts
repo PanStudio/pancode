@@ -27,7 +27,7 @@ import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
-import { ContextDomainModule } from "../domains/context/module.js";
+import { createContextDomainModule } from "../domains/context/module.js";
 import { pageSourceIndex } from "../domains/context/wiki/assemble.js";
 import { inspectWikiPageEvidence } from "../domains/context/wiki/evidence.js";
 import type { WikiGenerate, WikiGenerateInput } from "../domains/context/wiki/generate.js";
@@ -54,6 +54,7 @@ import { callLevelUpstreamResponses, type RunResult } from "../domains/dispatch/
 import type { JobSpec } from "../domains/dispatch/validation.js";
 import { ExtensionsDomainModule } from "../domains/extensions/module.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
+import { memoryRecordCount } from "../domains/memory/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { canonicalizeWireModelId } from "../domains/providers/index.js";
@@ -1068,7 +1069,7 @@ async function loadWikiDispatch(): Promise<{
 		PluginsDomainModule,
 		InteropDomainModule,
 		ResourcesDomainModule,
-		ContextDomainModule,
+		createContextDomainModule({ memoryCount: memoryRecordCount }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
 		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),

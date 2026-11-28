@@ -871,7 +871,7 @@ async function runDispatch(
 	const { InteropDomainModule } = await import("../domains/interop/module.js");
 	const { PluginsDomainModule } = await import("../domains/plugins/module.js");
 	const { ensurePancodeState } = await import("../domains/install/index.js");
-	const { buildDispatchMemorySection } = await import("../domains/memory/index.js");
+	const { buildDispatchMemorySection, memoryRecordCount } = await import("../domains/memory/index.js");
 	const { createPromptsDomainModule } = await import("../domains/prompts/module.js");
 	const { resolveEffectivePricing } = await import("../domains/providers/catalog.js");
 	const { ProvidersDomainModule } = await import("../domains/providers/module.js");
@@ -898,6 +898,7 @@ async function runDispatch(
 		InteropDomainModule,
 		ResourcesDomainModule,
 		createContextDomainModule({
+			memoryCount: memoryRecordCount,
 			noContextFiles: options.noContextFiles === true,
 			startupHintHost: {
 				initCommand: "pancode context init",

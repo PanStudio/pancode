@@ -6,6 +6,7 @@ export type { MemoryPromptSelection, ObservationSourceUnit } from "./contract.js
 export { buildDispatchMemorySection } from "./dispatch-section.js";
 export { completedLessonSource } from "./history-review.js";
 export { lessonSubject } from "./lesson-evidence.js";
+export { MemoryManifest } from "./manifest.js";
 export { createTaskMemoryTelemetrySink, type TaskMemoryTelemetryDecision } from "./memory-events.js";
 export {
 	approveMemoryRecord,
@@ -57,6 +58,7 @@ export {
 	loadMemoryRecordsSync,
 	loadMemoryStore,
 	type MemoryStoreRepair,
+	memoryRecordCount,
 	memoryStatus,
 	memoryStorePath,
 	pruneStaleMemoryRecords,

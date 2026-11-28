@@ -87,7 +87,7 @@ test("an open dispatch ledger follows config updates and effective session overr
 		PluginsDomainModule,
 		InteropDomainModule,
 		ResourcesDomainModule,
-		createContextDomainModule({ noContextFiles: true }),
+		createContextDomainModule({ memoryCount: () => 0, noContextFiles: true }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
 		createAgentsDomainModule({ loadSkills }),

@@ -17,7 +17,7 @@ import { createDispatchDomainModule } from "../../domains/dispatch/module.js";
 import { ExtensionsDomainModule } from "../../domains/extensions/module.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
-import { MemoryRuntime } from "../../domains/memory/index.js";
+import { MemoryManifest, MemoryRuntime, memoryRecordCount } from "../../domains/memory/index.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
 import { createMiddlewareDomain } from "../../domains/middleware/module.js";
 import { PluginsDomainModule } from "../../domains/plugins/module.js";
@@ -159,6 +159,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				}),
 			}),
 			createContextDomainModule({
+				memoryCount: memoryRecordCount,
 				noContextFiles: options.noContextFiles === true,
 				startupHintHost: {
 					// ACP advertises `context`, so clients can send the same slash form as the TUI.
@@ -181,7 +182,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			createAgentsDomainModule({ loadSkills }),
 			middlewareDomain.module,
 			{
-				manifest: { name: "memory", dependsOn: [] },
+				manifest: MemoryManifest,
 				createExtension: () => ({
 					contract: memoryOwner.contract,
 					extension: { start: () => {}, stop: () => memoryOwner.dispose() },

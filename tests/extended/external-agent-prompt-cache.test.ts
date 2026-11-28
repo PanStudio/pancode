@@ -58,7 +58,7 @@ describe("external-agent settings reach the session prompt cache", { concurrency
 			ProvidersDomainModule,
 			TelemetryDomainModule,
 			SessionDomainModule,
-			createContextDomainModule({ noContextFiles: true }),
+			createContextDomainModule({ memoryCount: () => 0, noContextFiles: true }),
 			createMiddlewareDomain().module,
 			InteropDomainModule,
 			createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),

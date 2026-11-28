@@ -44,7 +44,7 @@ import {
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { bindPlaybookTask, playbookTaskRefusal } from "../domains/agents/playbook-task.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
-import { ContextDomainModule } from "../domains/context/module.js";
+import { createContextDomainModule } from "../domains/context/module.js";
 import { clearRootCancelRequest, readRootCancelRequest } from "../domains/dispatch/cancel-requests.js";
 import { capacityDrain, fleetAdmissionRefusal, setCapacityDraining } from "../domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
@@ -90,6 +90,7 @@ import { preflightWriteBoundaries } from "../domains/dispatch/write-boundary-enf
 import { ExtensionsDomainModule } from "../domains/extensions/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
+import { memoryRecordCount } from "../domains/memory/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { foregroundStreamUsage } from "../domains/providers/index.js";
@@ -437,7 +438,7 @@ async function runFleetTracked(
 		PluginsDomainModule,
 		InteropDomainModule,
 		ResourcesDomainModule,
-		ContextDomainModule,
+		createContextDomainModule({ memoryCount: memoryRecordCount }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
 		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),

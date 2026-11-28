@@ -161,7 +161,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				return undefined;
 			},
 		};
-		const context = createContextBundle(domainContext);
+		const context = createContextBundle(domainContext, { memoryCount: () => 0 });
 		const prompts = createPromptsBundle(domainContext, { fleetInventory: renderFleetInventory });
 		await context.extension.start();
 		await prompts.extension.start();
