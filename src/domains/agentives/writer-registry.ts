@@ -8,6 +8,7 @@
 import { rmSync } from "node:fs";
 import type { LedgerDelivery } from "../../lib/worker-wire/peer-data.js";
 import { createPeerDelivery, type PeerDelivery } from "./delivery.js";
+import { type CollectiveView, foldLedger } from "./fold.js";
 import { AgentLedger } from "./ledger.js";
 import { agentivesRoot, ledgerDir, listLedgerIds } from "./segment.js";
 import type { LedgerSource } from "./store.js";
@@ -118,6 +119,15 @@ export function followMainPeerData(
 /** What a reader in any process sees: the live writer's log when this process holds it, otherwise the files. */
 export function readLedgerSource(id: string, root?: string): LedgerSource {
 	return live.get(registryKey(id, root))?.source ?? readAgentLedgerFiles(id, root);
+}
+
+/**
+ * One collective as this process sees it: folded from the held writer's source when there is no root, from the files
+ * under `root` when there is one.
+ */
+export function readCollective(id: string, collective: string, root?: string): CollectiveView | undefined {
+	const source = root === undefined ? readLedgerSource(id) : readAgentLedgerFiles(id, root);
+	return foldLedger(source.entries).collectives.find((entry) => entry.id === collective);
 }
 
 /** Every ledger id visible to this process: on disk under `root`, plus any writer held in memory. */

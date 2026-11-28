@@ -11,12 +11,11 @@ import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
 import type { CollectiveView, GrantView } from "./fold.js";
-import { foldLedger, grantOpen } from "./fold.js";
+import { grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
-import { readAgentLedgerFiles } from "./store.js";
 import type { WorkerLedgerPage } from "./view.js";
 import { workerPage } from "./view.js";
-import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js";
+import { heldLedger, hostLedger, readCollective, releaseHostLedger } from "./writer-registry.js";
 
 const GRAPH_EDIT_MAX_TASKS = 64;
 
@@ -214,10 +213,7 @@ export function recordGrant(seat: LedgerSeat, fact: GrantFact): boolean {
 
 /** One collective's grants as its ledger records them, from this process's writer or the files. */
 export function collectiveGrants(ledgerId: string, collective: string): GrantView[] {
-	const view =
-		heldLedger(ledgerId)?.collective(collective) ??
-		foldLedger(readAgentLedgerFiles(ledgerId).entries).collectives.find((candidate) => candidate.id === collective);
-	return view?.grants ?? [];
+	return readCollective(ledgerId, collective)?.grants ?? [];
 }
 
 /** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */

@@ -6,11 +6,10 @@
  */
 import type { BodyOf } from "../../lib/worker-wire/agentives.js";
 import type { CollectiveView } from "./fold.js";
-import { foldLedger } from "./fold.js";
 import { oneLine } from "./host.js";
 import type { AgentLedger } from "./ledger.js";
-import { AgentLedgerError, readAgentLedgerFiles } from "./store.js";
-import { heldLedger, hostLedger, readLedgerSource, releaseHostLedger } from "./writer-registry.js";
+import { AgentLedgerError } from "./store.js";
+import { heldLedger, hostLedger, readCollective, releaseHostLedger } from "./writer-registry.js";
 
 /** Marker written in `collective.collect.session` when a sessionless process (e.g. `pancode fleet`) collects. */
 export const SESSIONLESS_COLLECTOR = "(sessionless)";
@@ -75,8 +74,7 @@ export async function detachCollective(
 		},
 		root,
 	);
-	const source = root === undefined ? readLedgerSource(ledgerId) : readAgentLedgerFiles(ledgerId, root);
-	return foldLedger(source.entries).collectives.find((entry) => entry.id === collective);
+	return readCollective(ledgerId, collective, root);
 }
 
 /**
@@ -118,8 +116,7 @@ export async function collectCollective(
 		},
 		root,
 	);
-	const source = root === undefined ? readLedgerSource(ledgerId) : readAgentLedgerFiles(ledgerId, root);
-	return foldLedger(source.entries).collectives.find((entry) => entry.id === collective);
+	return readCollective(ledgerId, collective, root);
 }
 
 /** Record `collective.told` once the owning session has learned that another session collected the collective. */
