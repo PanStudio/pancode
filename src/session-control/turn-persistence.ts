@@ -143,7 +143,7 @@ export interface TurnPersistence {
 	appendRetryStatus(status: RetryStatusPayload): void;
 	appendModelChangeEntry(target: ChatLoopConnection): void;
 	/** `effectiveLevel` is the level the route clamps `thinkingLevel` to; a session's first row records it (bt-37). */
-	appendThinkingLevelChangeEntry(thinkingLevel: string, effectiveEffort?: string, effectiveLevel?: string): void;
+	appendThinkingLevelChangeEntry(thinkingLevel: string, effectiveLevel?: string): void;
 }
 
 export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistence {
@@ -371,8 +371,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			}
 			this.appendThinkingLevelChangeEntry(
 				deps.getSettings().chat.thinkingLevel ?? "off",
-				state.runtime?.runtimeResolution.modelRuntime.thinking.effort ??
-					state.runtime?.runtimeResolution.effectiveThinkingLevel,
 				state.runtime?.runtimeResolution.effectiveThinkingLevel,
 			);
 			// `queued` names the queue that carried the message into the running run, so a replay keeps it inside the
@@ -515,8 +513,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			}
 			this.appendThinkingLevelChangeEntry(
 				agentRuntime.runtimeResolution.requestedThinkingLevel,
-				agentRuntime.runtimeResolution.modelRuntime.thinking.effort ??
-					agentRuntime.runtimeResolution.effectiveThinkingLevel,
 				agentRuntime.runtimeResolution.effectiveThinkingLevel,
 			);
 			const payload: Record<string, unknown> = images ? { content: [{ type: "text", text }, ...images] } : { text };
@@ -607,15 +603,10 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 		 * domains/session/resumed-route.ts). Same best-effort contract as
 		 * appendModelChangeEntry.
 		 */
-		appendThinkingLevelChangeEntry(thinkingLevel, effectiveEffort, effectiveLevel): void {
-			const model = state.runtime?.agent.state.model;
-			if (effectiveEffort !== undefined && model?.api === "openai-codex-responses") {
-				const map = model.thinkingLevelMap as Record<string, string | null> | undefined;
-				effectiveEffort = map?.[effectiveEffort] ?? (effectiveEffort === "off" ? "none" : effectiveEffort);
-			}
+		appendThinkingLevelChangeEntry(thinkingLevel, effectiveLevel): void {
 			if (!deps.session?.current()) return;
 			try {
-				appendSessionThinkingLevel(deps.session, thinkingLevel, effectiveEffort, state.lastTurnId, effectiveLevel);
+				appendSessionThinkingLevel(deps.session, thinkingLevel, state.lastTurnId, effectiveLevel);
 			} catch {
 				// Same as appendModelChangeEntry: a lost marker only means resume
 				// falls back to its recorded level or configured default.

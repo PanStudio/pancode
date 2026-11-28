@@ -213,14 +213,9 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 						requireTools: false,
 					})
 				: null;
-		const effort = resolved?.ok
-			? (resolved.target.modelRuntime.thinking.effort ??
-				(resolved.target.effectiveThinkingLevel === "off" ? "none" : resolved.target.effectiveThinkingLevel))
-			: undefined;
 		appendSessionThinkingLevel(
 			session,
 			level,
-			effort,
 			session.leafId(meta.id),
 			resolved?.ok ? resolved.target.effectiveThinkingLevel : undefined,
 		);

@@ -128,6 +128,7 @@ export interface ProjectToolResultContextInput {
 	capturedBytes: number;
 	displayedBytes: number;
 	offloadPath: string | null;
+	offloadError?: string;
 	followUpHint: string;
 }
 
@@ -473,10 +474,16 @@ export function deterministicDiagnosticSummary(
 	return { text: capUtf8(boundedSections.join("\n"), maxBytes), redactions: tally.count, complete: false };
 }
 
-function retrievalLine(offloadPath: string | null, followUpHint: string): string {
-	return offloadPath === null
-		? `retrieve=${JSON.stringify(followUpHint)}`
-		: `retrieve=${JSON.stringify(`read ${offloadPath} with offset and limit`)}`;
+export function formatUnstoredToolResultRetrieval(followUpHint: string, offloadError?: string): string {
+	return offloadError === undefined ? followUpHint : `${followUpHint} Could not save full output: ${offloadError}.`;
+}
+
+function retrievalLine(offloadPath: string | null, followUpHint: string, offloadError?: string): string {
+	const instruction =
+		offloadPath === null
+			? formatUnstoredToolResultRetrieval(followUpHint, offloadError)
+			: `read ${offloadPath} with offset and limit`;
+	return `retrieve=${JSON.stringify(instruction)}`;
 }
 
 function contextHeader(
@@ -489,7 +496,10 @@ function contextHeader(
 		`[tool-result ${appliedMode}]`,
 		`kind=${input.kind} capturedBytes=${input.capturedBytes} displayedBytes=${input.displayedBytes} truncated=${String(truncated)}`,
 		...(truncated
-			? [retrievalLine(input.offloadPath, input.followUpHint), `followUp=${JSON.stringify(input.followUpHint)}`]
+			? [
+					retrievalLine(input.offloadPath, input.followUpHint, input.offloadError),
+					`followUp=${JSON.stringify(input.followUpHint)}`,
+				]
 			: []),
 	];
 	if (provenance !== undefined) {
