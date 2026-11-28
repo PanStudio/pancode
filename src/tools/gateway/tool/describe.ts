@@ -112,6 +112,7 @@ export function describedGatewaySpec(
 			"parameters is the full schema; the attached schema is a compact subset of it. Every field listed is a top-level argument of the direct call, and canonical validation checks every call.",
 		);
 	}
+	const usage = resolveToolPromptHint(spec.metadata?.promptHint, "session");
 	return {
 		name: spec.name,
 		kind,
@@ -131,11 +132,7 @@ export function describedGatewaySpec(
 						"Substitute task values in these gateway arguments; examples do not establish that their sample paths exist.",
 				}
 			: {}),
-		...(resolveToolPromptHint(spec.metadata?.promptHint, "session")
-			? {
-					usage: resolveToolPromptHint(spec.metadata?.promptHint, "session"),
-				}
-			: {}),
+		...(usage ? { usage } : {}),
 		...(name === ToolNames.Gateway
 			? {
 					chain: {
