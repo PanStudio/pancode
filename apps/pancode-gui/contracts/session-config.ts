@@ -22,7 +22,7 @@ export const ConfigOption = Type.Object(
 );
 export const SessionConfig = Type.Object(
 	{
-		target: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()])),
+		connection: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()])),
 		options: Type.Array(ConfigOption, { maxItems: 3 }),
 	},
 	closed,

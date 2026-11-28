@@ -68,7 +68,7 @@ function fixture(
 		createdAt: timestamp,
 		endedAt: timestamp,
 		model: "model-a",
-		target: "target-a",
+		connection: "target-a",
 		pancodeVersion: "0.5.6",
 		piMonoVersion: "fixture",
 		platform: "fixture",
@@ -1369,7 +1369,7 @@ test("a reloaded session replays a finished run's token facts as the live frame 
 			runId,
 			origin: "agent",
 			agentId: "coder",
-			runtime: { kind: "pancode", targetId: "target-a", wireModelId: "model-a" },
+			runtime: { kind: "pancode", connectionId: "target-a", wireModelId: "model-a" },
 		}) as SessionEntry;
 	const loaded = fixture([
 		{ kind: "message", role: "user", turnId: "ask", parentTurnId: null, timestamp, payload: "Ship it" },
@@ -1491,7 +1491,7 @@ test("ACP reports each tool call's engine span and the target and model that ser
 			message: {
 				role: "assistant",
 				model: "model-b",
-				callAccounting: { usageObserved: true, pricedBy: "none", targetId: "target-b" },
+				callAccounting: { usageObserved: true, pricedBy: "none", connectionId: "target-b" },
 				content: [{ type: "text", text: "Read it" }],
 				stopReason: "stop",
 			},
@@ -1548,7 +1548,7 @@ test("ACP replay carries each turn's recorded model and route and each call's re
 			timestamp: "2026-09-25T12:00:01.000Z",
 			provider: "runtime-b",
 			modelId: "model-b",
-			target: "target-b",
+			connection: "target-b",
 		},
 		message("user", "ask-2", "answer-1", "Again"),
 		message("assistant", "answer-2", "ask-2", {

@@ -1657,7 +1657,15 @@ describe("continuity fold: applicability and successive handoffs", () => {
 		const result = fold([
 			message("u1"),
 			ordinarySummary("s-1"),
-			{ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: "t", provider: "p", modelId: "m", target: "t" },
+			{
+				kind: "modelChange",
+				turnId: "m1",
+				parentTurnId: null,
+				timestamp: "t",
+				provider: "p",
+				modelId: "m",
+				connection: "t",
+			},
 			null,
 			"garbage",
 		]);

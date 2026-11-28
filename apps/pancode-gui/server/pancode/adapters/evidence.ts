@@ -34,7 +34,7 @@ function runRow(run: RunEvidence) {
 		startedAt: settled?.startedAt ?? null,
 		endedAt: settled?.endedAt ?? null,
 		agentId: settled?.agentId ?? null,
-		targetId: settled?.targetId ?? null,
+		connectionId: settled?.connectionId ?? null,
 		wireModelId: settled?.wireModelId ?? null,
 		outcome: settled?.outcome ?? null,
 		firstPassSuccess: run.firstPassSuccess,

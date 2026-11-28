@@ -244,7 +244,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		compactCommand: () => compactCommandHint(deps.headless === true, deps.session?.current()?.id),
 	});
 	const movedRoute = (route: { targetId: string; wireModelId: string }): MovedRoute => ({
-		targetId: route.targetId,
+		connectionId: route.targetId,
 		modelId: route.wireModelId,
 	});
 	/**

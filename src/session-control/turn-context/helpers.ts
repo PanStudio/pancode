@@ -51,7 +51,7 @@ export const anchorModelKey = (agentRuntime: AgentRuntime): string => {
 };
 
 export const sameRoute = (agentRuntime: AgentRuntime, route: EvictionAnchor["route"]): boolean =>
-	route.targetId === agentRuntime.targetId &&
+	route.connectionId === agentRuntime.targetId &&
 	route.runtimeId === agentRuntime.runtimeId &&
 	route.wireModelId === agentRuntime.wireModelId &&
 	route.modelKey === anchorModelKey(agentRuntime);

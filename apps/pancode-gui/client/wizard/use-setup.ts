@@ -106,8 +106,8 @@ export function useSetupSession(client: Client): SetupSession {
 		busy,
 		error: error ?? (state.error ? state.error.message : null),
 		start: useCallback(
-			(targetId?: string) =>
-				void request(() => client.call(routes.setupStart, { ...emptyInput, body: targetId ? { targetId } : {} })),
+			(connectionId?: string) =>
+				void request(() => client.call(routes.setupStart, { ...emptyInput, body: connectionId ? { connectionId } : {} })),
 			[client, request],
 		),
 		answer: useCallback(

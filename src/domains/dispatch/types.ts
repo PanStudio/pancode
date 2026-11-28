@@ -465,7 +465,7 @@ export interface RunEnvelope {
 	workerContext?: WorkerContextProvenance;
 	/** Sent steering provenance in stable per-run sequence order; prose is never persisted. */
 	steering?: ReadonlyArray<RunSteeringProvenance>;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	runtimeKind: RunKind;

@@ -91,8 +91,8 @@ test("real built CLI streams through HTTP; E3 records one, two, three ACP child 
 	const updated = await server.request(`/api/sessions/${id}/settings`, "PATCH", { "chat.thinkingLevel": "off" });
 	assert.equal(updated.status, 200, await updated.clone().text());
 	const targets = await json(await server.request(`/api/sessions/${id}/connections`), routes.sessionTargets.response);
-	assert.ok(targets.targets.length > 0);
-	const target = targets.targets[0];
+	assert.ok(targets.connections.length > 0);
+	const target = targets.connections[0];
 	assert.ok(target);
 	const probe = await json(
 		await server.post(`/api/sessions/${id}/connections/${target.id}/probe`),

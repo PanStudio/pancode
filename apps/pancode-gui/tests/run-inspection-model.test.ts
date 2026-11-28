@@ -41,7 +41,7 @@ const run: TraceRun = {
 	identity: {
 		agentId: "coder",
 		task: "Inspect",
-		targetId: "local",
+		connectionId: "local",
 		model: "m",
 		runtimeId: "worker",
 		node: null,

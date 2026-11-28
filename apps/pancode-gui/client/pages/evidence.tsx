@@ -463,7 +463,7 @@ export function EvidenceDetail({ client }: { client: Client }) {
 						<Facts
 							value={{
 								agent: data.run.agentId,
-								target: data.run.targetId,
+								connection: data.run.connectionId,
 								model: data.run.wireModelId,
 								outcome: data.run.outcome,
 								session: data.run.sessionId,

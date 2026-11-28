@@ -665,14 +665,17 @@ test("compaction, tool budget and provider health reduce to readable rows", () =
 			sourceSequence: 3,
 			fact: {
 				type: "health.provider",
-				payload: { targetId: "zeta", status: "degraded", available: true, latencyMs: 2100 },
+				payload: { connectionId: "zeta", status: "degraded", available: true, latencyMs: 2100 },
 			},
 		},
 		{
 			id: "p2",
 			at: "2026-09-20T00:00:04.000Z",
 			sourceSequence: 4,
-			fact: { type: "health.provider", payload: { targetId: "alpha", status: "down", available: false, latencyMs: null } },
+			fact: {
+				type: "health.provider",
+				payload: { connectionId: "alpha", status: "down", available: false, latencyMs: null },
+			},
 		},
 		{
 			id: "p3",
@@ -680,7 +683,7 @@ test("compaction, tool budget and provider health reduce to readable rows", () =
 			sourceSequence: 5,
 			fact: {
 				type: "health.provider",
-				payload: { targetId: "alpha", status: "healthy", available: true, latencyMs: 120 },
+				payload: { connectionId: "alpha", status: "healthy", available: true, latencyMs: 120 },
 			},
 		},
 	];
@@ -718,7 +721,7 @@ test("an uninterrupted budget breach and a partially reported provider still rea
 			sessionId: "session",
 			sequence: 1,
 			kind: "provider.health_changed",
-			payload: { targetId: "beta", status: "unknown", available: false, latencyMs: null },
+			payload: { connectionId: "beta", status: "unknown", available: false, latencyMs: null },
 		},
 		"session",
 		0,
@@ -820,7 +823,7 @@ test("a malformed payload never throws and never invents a value", () => {
 	const summary = summarizeHealth([
 		health("health.compacted", null),
 		health("health.toolBudget", "not an object"),
-		health("health.provider", { targetId: 17, status: 4, available: "yes", latencyMs: "fast" }),
+		health("health.provider", { connectionId: 17, status: 4, available: "yes", latencyMs: "fast" }),
 		health("health.contextWarning", { warning: 5 }),
 	]);
 	assert.match(summary.compaction?.detail ?? "", /an unreported condition/);
@@ -873,7 +876,7 @@ test("a group says what it did in words, counting files once and leaving reasoni
 
 test("routeFacts names the reported route and never guesses one it was not told", () => {
 	const healthy = summarizeHealth([
-		health("health.provider", { targetId: "alpha", status: "healthy", available: true, latencyMs: 120 }),
+		health("health.provider", { connectionId: "alpha", status: "healthy", available: true, latencyMs: 120 }),
 	]);
 	const reported = routeFacts({ target: "alpha", model: "m-1", thinking: "low" }, healthy);
 	assert.equal(reported.text, "alpha · m-1");
@@ -898,8 +901,8 @@ test("routeFacts names the reported route and never guesses one it was not told"
 	const multipleProviders = routeFacts(
 		undefined,
 		summarizeHealth([
-			health("health.provider", { targetId: "alpha", status: "healthy", available: true }),
-			health("health.provider", { targetId: "beta", status: "unhealthy", available: false }),
+			health("health.provider", { connectionId: "alpha", status: "healthy", available: true }),
+			health("health.provider", { connectionId: "beta", status: "unhealthy", available: false }),
 		]),
 	);
 	assert.equal(multipleProviders.text, "Model not reported");
@@ -914,7 +917,7 @@ test("routeFacts names the reported route and never guesses one it was not told"
 
 test("conversation routing takes reported current values and keeps target changes out of its writes", () => {
 	const config = {
-		target: "alpha",
+		connection: "alpha",
 		options: [
 			{
 				id: "model" as const,
@@ -958,7 +961,7 @@ test("conversation routing takes reported current values and keeps target change
 
 test("a session config without a model option says the model is not reported, never the saved one", () => {
 	const route = routeFacts({ target: "saved-target", model: "saved-model", thinking: "off" }, summarizeHealth([]), {
-		target: "alpha",
+		connection: "alpha",
 		options: [{ id: "thinkingLevel" as const, currentValue: "high", options: [{ value: "high", name: "High" }] }],
 	});
 	assert.equal(route.text, "alpha · model not reported");
@@ -966,7 +969,7 @@ test("a session config without a model option says the model is not reported, ne
 	assert.match(route.title, /Model: not reported\./);
 	assert.doesNotMatch(`${route.text} ${route.model} ${route.title}`, /saved-model/);
 	const bare = routeFacts({ target: "saved-target", model: "saved-model", thinking: "off" }, summarizeHealth([]), {
-		target: "alpha",
+		connection: "alpha",
 		options: [],
 	});
 	assert.equal(bare.thinking, undefined, "a thinking level the session did not report is not the saved one");

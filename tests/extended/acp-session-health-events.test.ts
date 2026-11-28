@@ -129,7 +129,7 @@ describe("contracts/acp forwards the four session-health kinds", () => {
 		const events = eventsOf(peer);
 		strictEqual(events.length, 1);
 		deepStrictEqual(events[0]?.payload, {
-			targetId: "local-lmstudio",
+			connectionId: "local-lmstudio",
 			status: "degraded",
 			available: true,
 			latencyMs: 812,
@@ -144,7 +144,7 @@ describe("contracts/acp forwards the four session-health kinds", () => {
 			},
 		} as never);
 		deepStrictEqual(eventsOf(peer).at(-1)?.payload, {
-			targetId: "local-lmstudio",
+			connectionId: "local-lmstudio",
 			status: "unknown",
 			available: false,
 			latencyMs: null,

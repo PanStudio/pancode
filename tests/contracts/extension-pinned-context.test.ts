@@ -116,7 +116,7 @@ test("the pinned block rides the message tail once, is replaced, and returns ver
 				createdAt: "2026-11-16T00:00:00.000Z",
 				endedAt: null,
 				model: null,
-				target: null,
+				connection: null,
 			} as SessionMeta;
 			return current;
 		},

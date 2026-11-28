@@ -251,7 +251,7 @@ test("workspace titles expose basenames and preserve scoped path and turn proven
 			createdAt: "2026-09-16T00:00:00Z",
 			endedAt: null,
 			model: null,
-			target: null,
+			connection: null,
 			pancodeVersion: "0.4.9",
 			piMonoVersion: "fixture",
 			platform: "linux",

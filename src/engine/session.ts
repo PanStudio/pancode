@@ -62,7 +62,7 @@ export interface PancodeSessionMeta {
 	createdAt: string;
 	endedAt: string | null;
 	model: string | null;
-	target: string | null;
+	connection: string | null;
 	pancodeVersion: string;
 	/**
 	 * The build that created the session: commit, dirty flag, build id and build time, each when the bundle recorded it.
@@ -606,7 +606,12 @@ function withBuild(build: BuildStamp | undefined): { build?: BuildStamp } {
 	return build ? { build } : {};
 }
 
-function buildMeta(input: { cwd: string; model?: string | null; target?: string | null }): PancodeSessionMeta {
+function buildMeta(input: {
+	cwd: string;
+	model?: string | null;
+	connection?: string | null;
+	target?: string | null;
+}): PancodeSessionMeta {
 	const resolvedCwd = resolve(input.cwd);
 	return {
 		id: newTurnId(),
@@ -615,7 +620,7 @@ function buildMeta(input: { cwd: string; model?: string | null; target?: string 
 		createdAt: new Date().toISOString(),
 		endedAt: null,
 		model: input.model ?? null,
-		target: input.target ?? null,
+		connection: input.connection ?? input.target ?? null,
 		pancodeVersion: readPancodeVersion(),
 		...withBuild(readBuildStamp()),
 		piMonoVersion: readPiMonoVersion(),
@@ -1094,6 +1099,7 @@ function createWriter(
 export function createSession(input: {
 	cwd: string;
 	model?: string | null;
+	connection?: string | null;
 	target?: string | null;
 	initialEntries?: ReadonlyArray<unknown>;
 	initialTree?: ReadonlyArray<SessionTreeNode>;
