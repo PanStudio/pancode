@@ -13,18 +13,17 @@ import { RunResultObjectSchema } from "../../core/telemetry/run-schemas.js";
 import type { ObjectRef } from "../../core/telemetry/schemas.js";
 import { countsAsToolCall } from "../../core/telemetry/tool-schemas.js";
 import { readStoredRunResult } from "./objects.js";
+import { analyze, analyzeRun } from "./read-model/analysis.js";
 import {
-	analyze,
-	analyzeRun,
 	header,
 	localClock,
 	localCount,
 	POLICY_GAPS,
-	quantity,
 	type Run,
 	unobserved,
 	type View,
-} from "./read-model.js";
+} from "./read-model/primitives.js";
+import { quantity } from "./read-model.js";
 import { callCounts, journalCoverage, runRow, tokenQuantities } from "./read-model-reports.js";
 import type { JournalSource, ReadOptions, SessionSource } from "./read-model-sources.js";
 import { runSettledDigest } from "./run-digest.js";

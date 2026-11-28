@@ -1353,6 +1353,7 @@ function isWorkerDeniedModule(relative: string): boolean {
 	return (
 		/^src\/domains\/[^/]+\/extension\.ts$/u.test(relative) ||
 		relative === "src/domains/telemetry/read-model.ts" ||
+		relative.startsWith("src/domains/telemetry/read-model/") ||
 		relative === "src/domains/memory/intervention.ts" ||
 		relative.startsWith("src/domains/memory/intervention/") ||
 		relative.startsWith("src/domains/context/wiki/") ||

@@ -8,7 +8,7 @@ import { withoutLandCardClause } from "../../domains/dispatch/merge-gate.js";
 import { type RunCallUsage, runUsageFromCallRecords } from "../../domains/dispatch/run-call-usage.js";
 import { isTerminalRunEnvelope, type RunEnvelope, type RunOutcome } from "../../domains/dispatch/types.js";
 import { readCallJournalSync } from "../../domains/telemetry/call-journal.js";
-import { READ_MODEL_FOLD } from "../../domains/telemetry/read-model.js";
+import { READ_MODEL_FOLD } from "../../domains/telemetry/read-model/primitives.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import {
 	type CollectivesViewScope,
