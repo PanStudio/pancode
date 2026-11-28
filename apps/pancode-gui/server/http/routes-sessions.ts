@@ -173,7 +173,7 @@ export function sessionRoutes(
 	register(app, hub, routes.patchSessionSettings, ({ params, body }, context) =>
 		commands.run(`settings:${params.id}`, idempotencyKey(context), body, () => supervisor.settings(params.id, body)),
 	);
-	register(app, hub, routes.sessionConnections, ({ params }) => supervisor.targets(params.id));
+	register(app, hub, routes.sessionConnections, ({ params }) => supervisor.connections(params.id));
 	register(app, hub, routes.probeSessionConnection, ({ params }, context) =>
 		commands.run(`probe:${params.id}:${params.connectionId}`, idempotencyKey(context), {}, () =>
 			supervisor.probe(params.id, params.connectionId),
