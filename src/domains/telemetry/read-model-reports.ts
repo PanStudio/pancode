@@ -29,6 +29,7 @@ import {
 	unobserved,
 	type View,
 } from "./read-model/primitives.js";
+import type { Part } from "./read-model/selections.js";
 import {
 	type Analysis,
 	analyze,
@@ -36,7 +37,6 @@ import {
 	analyzeRun,
 	latestContext,
 	latestLifecycleRecord,
-	type Part,
 	quantity,
 	select,
 	unreadableAncestors,

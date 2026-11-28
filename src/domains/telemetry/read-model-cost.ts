@@ -30,7 +30,8 @@ import {
 	runModelKey,
 	type View,
 } from "./read-model/primitives.js";
-import { analyze, analyzeRun, type Part, quantity, select, selectRepo } from "./read-model.js";
+import type { Part } from "./read-model/selections.js";
+import { analyze, analyzeRun, quantity, select, selectRepo } from "./read-model.js";
 import { matches, pricedByCounts, runAttemptsMatching, tokenQuantities } from "./read-model-reports.js";
 import type { JournalSource, ReadOptions, RepoSource, SessionSource } from "./read-model-sources.js";
 
