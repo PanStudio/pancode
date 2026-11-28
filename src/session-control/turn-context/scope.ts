@@ -6,7 +6,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { LiveBudgetInput, LiveBudgetProducer, LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ClassifyCall } from "../../domains/context/working-set/superseded.js";
-import type { CompactResult } from "../../domains/memory/compaction/compact.js";
+import type { CompactResult } from "../../domains/memory/compaction/types.js";
 import type { CompiledSessionPrompt, SessionPromptInputs } from "../../domains/prompts/compiler.js";
 import type { ContextWindowDetails, ContextWindowSource } from "../../domains/providers/index.js";
 import type { AutoCompactionTrigger, ContextCompactionVerdict } from "../../domains/session/compaction/auto.js";

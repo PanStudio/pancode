@@ -5,7 +5,7 @@ import { getEventListeners } from "node:events";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { CompactResult } from "../../src/domains/memory/compaction/compact.js";
+import type { CompactResult } from "../../src/domains/memory/compaction/types.js";
 import type { CompiledSessionPrompt } from "../../src/domains/prompts/compiler.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
