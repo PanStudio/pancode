@@ -76,6 +76,26 @@ test("the app's setup makes a fresh home before any step can write settings, as 
 		assert.equal(existsSync(path), true, path);
 });
 
+test("browser configure start body honors connectionId for missing and existing connections", async (t) => {
+	const home = await isolatePancodeEnv("pancode-gui-setup-edit-");
+	t.after(() => home.restore());
+	registerBuiltinRuntimes(getRuntimeRegistry());
+	initializePancodeHome();
+	const missingIn = new PassThrough();
+	const missingOut = capture();
+	const missingDone = runBrowserConfigure(missingIn, missingOut.out);
+	missingIn.write(`${JSON.stringify({ kind: "start", connectionId: "no-such-conn" })}\n`);
+	await missingDone;
+	missingIn.end();
+	const missingEvents = missingOut
+		.text()
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line) as { kind: string; text?: string });
+	assert.equal(missingEvents[0]?.kind, "failed");
+	assert.match(missingEvents[0]?.text ?? "", /no longer exists/u);
+});
+
 test("importing adds the target and both defaults, re-importing is a no-op, and a different id is refused", async (t) => {
 	const home = await isolatePancodeEnv("pancode-import-");
 	t.after(() => home.restore());

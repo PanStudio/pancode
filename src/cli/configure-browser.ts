@@ -162,10 +162,10 @@ export async function runBrowserConfigure(
 				initializePancodeHome();
 				const settings = readSettings();
 				const target =
-					typeof answer.targetId === "string"
-						? settings.connections.find((entry) => entry.id === answer.targetId)
+					typeof answer.connectionId === "string"
+						? settings.connections.find((entry) => entry.id === answer.connectionId)
 						: undefined;
-				if (answer.targetId && !target) {
+				if (answer.connectionId && !target) {
 					send({ kind: "failed", text: "This connection no longer exists. Refresh and try again." });
 					resolve();
 					return;
