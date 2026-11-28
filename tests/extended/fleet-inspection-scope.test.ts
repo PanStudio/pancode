@@ -63,8 +63,8 @@ test("fleet inspection defaults to this project and --all deliberately shows eve
 			});
 		const own = create(projectA, "own-agent");
 		const foreign = create(projectB, "foreign-agent");
-		ledger.update(own.id, { status: "running", pid: 101, heartbeatAt: own.startedAt });
-		ledger.update(foreign.id, { status: "running", pid: 102, heartbeatAt: foreign.startedAt });
+		ledger.update(own.id, { status: "running", pid: process.pid, heartbeatAt: own.startedAt });
+		ledger.update(foreign.id, { status: "running", pid: process.pid, heartbeatAt: foreign.startedAt });
 		await ledger.persist();
 		await writeFleetRun({
 			version: 1,
