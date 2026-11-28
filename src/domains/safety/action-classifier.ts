@@ -207,6 +207,8 @@ function baseClassify(tool: string): ActionClass | null {
 		// local mirror. Neither touches the workspace, so it is never gated
 		// behind a confirmation.
 		case ToolNames.Ledger:
+		// detail reads a stored compact tool result from this session's store.
+		case ToolNames.Detail:
 		// Non-handoff panes actions operate on PanCode-owned terminal surfaces and
 		// expose only fixed utility presets. The peer handoff action is classified
 		// as dispatch above because its coding CLI may edit the workspace.

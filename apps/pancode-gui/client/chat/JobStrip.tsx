@@ -5,11 +5,11 @@
 // fold and the wording live in ./job-model.ts.
 
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { AcpJob } from "../../contracts/wire.js";
 import type { Client } from "../api/client.js";
-import { clock } from "../api/clock.js";
+import { useSharedSecond } from "../api/second-clock.js";
 import { StatusMark } from "../design/status.js";
 import { capabilityRefusal } from "./composer-model.js";
 import {
@@ -115,18 +115,6 @@ function JobControls({
 	);
 }
 
-/** One re-render a second while a due time or a deadline is counting down, and none otherwise. */
-function useNow(counting: boolean): number {
-	const [now, setNow] = useState(() => clock.now());
-	useEffect(() => {
-		if (!counting) return;
-		setNow(clock.now());
-		const timer = setInterval(() => setNow(clock.now()), 1000);
-		return () => clearInterval(timer);
-	}, [counting]);
-	return now;
-}
-
 /**
  * The session's recurring jobs: every live one, then the newest few that finished. `jobs` keeps its identity
  * across narrative deltas, so streamed text never re-renders this.
@@ -150,7 +138,7 @@ export const LiveJobs = memo(function LiveJobs({
 	});
 	const shown = useMemo(() => visibleJobs(jobs ?? []), [jobs]);
 	const counting = shown.some((job) => job.state !== "terminal" && (job.nextDueAt !== null || job.deadlineAt !== null));
-	const now = useNow(counting);
+	const now = useSharedSecond(counting);
 	if (shown.length === 0) return null;
 	const controllable = sessionOpen && capabilities.data?.commands !== undefined;
 	return (

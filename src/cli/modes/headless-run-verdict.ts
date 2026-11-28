@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { headlessRouteFailureText } from "../../core/gateway-routing.js";
+import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
 import type { RunResultOutput, ToolCallStat } from "../../domains/dispatch/types.js";
@@ -10,7 +11,6 @@ import {
 	autonomyHaltReason,
 	headlessHaltNotice,
 } from "../../domains/safety/autonomy-window.js";
-import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../domains/scheduling/budget.js";
 import { redactFinalUrlCredentials, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import {
 	type StructuredVerdict,

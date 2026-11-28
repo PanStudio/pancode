@@ -16,7 +16,7 @@ import {
 	withStateFileLock,
 	xdgBaseDir,
 } from "../pancode/http-shims.js";
-import { controlService, openApp } from "../process-policy.js";
+import { controlService, isSshSession, openApp } from "../process-policy.js";
 import type { WindowAnswer } from "../relaunch-model.js";
 import {
 	type BackgroundConfig,
@@ -709,6 +709,10 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	const url = command === "open" ? await ticketUrl(directory, origin) : origin;
 	if (command === "start") {
 		console.log(`PanCode background app is ready at ${new URL(url).origin}.`);
+		return;
+	}
+	if (isSshSession(process.env)) {
+		console.log(`[pancode:gui] ${url}`);
 		return;
 	}
 	// Print a manual fallback, and fail so the Windows host can display the captured error.
