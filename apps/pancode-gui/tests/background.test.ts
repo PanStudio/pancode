@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../../../tests/harness/scratch-env.js";
 import { backgroundCapability } from "../contracts/launch-capability.js";
 import {
 	background,
@@ -46,6 +45,7 @@ import {
 import { findLocalServer } from "../server/local-server.js";
 import { serverOptions } from "../server/options.js";
 import { autoOpenBrowser, type controlService, serviceCommand } from "../server/process-policy.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "./harness/scratch-home.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
 
