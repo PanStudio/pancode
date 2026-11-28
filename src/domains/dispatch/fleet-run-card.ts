@@ -40,6 +40,7 @@ export interface FleetRunCardStep {
 	profile?: string;
 	gate?: { path: string; commandId?: string };
 	plan?: { roster: ReadonlyArray<string>; maxTasks: number; proposals: boolean };
+	expect?: "red";
 	replayed?: true;
 	/** An agent step's compiled task as one line, cut at {@link CARD_TASK_CHARS}; empty for code and replayed steps. */
 	task: string;
@@ -135,6 +136,7 @@ function cardStep(
 		...(step.plan !== undefined
 			? { plan: { roster: step.plan.roster.map(cardField), maxTasks: step.plan.maxTasks, proposals: step.plan.proposals } }
 			: {}),
+		...(step.expect !== undefined ? { expect: step.expect } : {}),
 		...(step.replayed === true ? { replayed: true as const } : {}),
 		task,
 	};
@@ -255,6 +257,7 @@ function stepDetail(step: FleetRunCardStep): string[] {
 					`roster ${step.plan.roster.join(", ")}${SEP}maxTasks ${step.plan.maxTasks}${step.plan.proposals ? `${SEP}proposals` : ""}`,
 				]
 			: []),
+		...(step.expect !== undefined ? [`expect ${step.expect}`] : []),
 	];
 	return [...(facts.length > 0 ? [`    ${facts.join(SEP)}`] : []), scope];
 }

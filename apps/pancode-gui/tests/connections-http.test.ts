@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { CliConnections, Routing } from "../contracts/connections-cli.js";
 import { Accepted, Operation } from "../contracts/operations.js";
 import { Workspace } from "../contracts/sessions.js";
 import { ConfigGraph, SettingsReport } from "../contracts/settings.js";
 import { Interop } from "../contracts/system.js";
-import { CliTargets, Routing } from "../contracts/targets-cli.js";
 import { harness, json } from "./harness/app.js";
 import { seedSettings } from "./harness/hub-fixture.js";
 
@@ -40,7 +40,7 @@ test("targets HTTP: real CLI use/remove, typed follow-up reads, redaction and of
 		await mkdir(cwd);
 		const workspace = await json(await h.post("/api/workspaces", { path: cwd }), Workspace);
 		const path = `/api/workspaces/${workspace.id}`;
-		const listed = await json(await h.request(`${path}/connections`), CliTargets);
+		const listed = await json(await h.request(`${path}/connections`), CliConnections);
 		assert.deepEqual(
 			listed.targets.map((target) => target.id),
 			["fixture", "fixture-target", "field-station"],
@@ -111,7 +111,7 @@ test("targets HTTP: connections, routing, the interop inventory and the config g
 	const h = await harness({}, { scenario: "markdown", env: { PANCODE_WEB_FIXTURE_ROUTE: "1" } });
 	try {
 		await seedSettings(h.home.path, h.home.env);
-		const listed = await json(await h.request("/api/connections"), CliTargets);
+		const listed = await json(await h.request("/api/connections"), CliConnections);
 		assert.deepEqual(
 			listed.targets.map((target) => target.id),
 			["fixture", "fixture-target", "field-station"],

@@ -26,7 +26,7 @@ export {
 	type InstallRecordReport,
 	reportInvalidInstallRecordsAsRows,
 } from "./install-store.js";
-export { extensionBaseDir } from "./listing.js";
+export { extensionBaseDir, listExtensionEntries } from "./listing.js";
 export {
 	createExtensionRuntimeHookBridge,
 	type ExtensionRuntimeHookBridge,

@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { StoreRefusal } from "./backend/types.js";
+import { makeDirectory } from "./make-directory.js";
 
 /** Publish a read-only copy without following links in the store's cache or discarding unrelated copies. */
 export async function writeCacheCopy(
@@ -16,7 +17,7 @@ export async function writeCacheCopy(
 	if (parts.some((part) => !part || part === "." || part === ".." || path.basename(part) !== part))
 		throw new StoreRefusal("invalid-name", "Invalid store cache path.");
 	let dir = cacheDir;
-	await mkdir(dir, { recursive: true, mode: 0o700 });
+	await makeDirectory(dir, 0o700);
 	for (const [index, part] of parts.slice(0, -1).entries()) {
 		dir = path.join(dir, part);
 		try {

@@ -159,9 +159,9 @@ export const ACP_SESSION_LIST_METHOD = "session/list";
 export const ACP_SETTINGS_META_KEY = "pancode/settings";
 export const ACP_SETTINGS_GET_SAFE_METHOD = "_pancode/settings/get_safe";
 export const ACP_SETTINGS_PATCH_SAFE_METHOD = "_pancode/settings/patch_safe";
-export const ACP_TARGETS_META_KEY = "pancode/connections";
-export const ACP_TARGETS_LIST_METHOD = "_pancode/connections/list";
-export const ACP_TARGETS_PROBE_METHOD = "_pancode/connections/probe";
+export const ACP_CONNECTIONS_META_KEY = "pancode/connections";
+export const ACP_CONNECTIONS_LIST_METHOD = "_pancode/connections/list";
+export const ACP_CONNECTIONS_PROBE_METHOD = "_pancode/connections/probe";
 export const ACP_STEERING_META_KEY = "pancode/steering";
 export const ACP_SESSION_STEER_METHOD = "_pancode/session/steer";
 export const ACP_SESSION_QUEUE_METHOD = "_pancode/session/queue";
@@ -243,7 +243,7 @@ export const ACP_TELEMETRY_UPDATE_NOTIFICATION = "_pancode/telemetry/update";
 
 /** Wire bounds on `_pancode/targets/list`: targets per response and model ids per target. */
 export const ACP_MAX_TARGETS = 64;
-export const ACP_TARGET_MODEL_LIMIT = 64;
+export const ACP_CONNECTION_MODEL_LIMIT = 64;
 export const ACP_MAX_TARGET_ID_BYTES = 128;
 export const ACP_MAX_MODEL_ID_BYTES = 256;
 
