@@ -31,8 +31,8 @@ import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthTarget } from "../domains/providers/auth/index.js";
 import { isOrchestratorEligibleRuntime, recordTargetCheck } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import type { SendChatTest } from "./chat-test.js";
 import { sendChatTest } from "./chat-test.js";
 import type { ConfigureWizardHost } from "./configure-host.js";
@@ -126,7 +126,7 @@ const STEPS: ReadonlyArray<Step> = [
 function applyAnswers(
 	settings: PancodeSettings,
 	answers: Answers,
-	descriptor: TargetDescriptor,
+	descriptor: ConnectionDescriptor,
 	chatEligible: boolean,
 ): void {
 	const current = settings.connections.find((target) => target.id === descriptor.id);
@@ -159,7 +159,7 @@ export async function runOnboardingWizard(
 				/** Send one short test request before Save; a function replaces the real request in tests. */
 				verify?: boolean | SendChatTest;
 		  }
-		| { mode: "edit"; target: TargetDescriptor } = {
+		| { mode: "edit"; target: ConnectionDescriptor } = {
 		mode: "first",
 	},
 	host?: ConfigureWizardHost,

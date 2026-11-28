@@ -63,6 +63,7 @@ import {
 import type { ExtensionServiceBinding, ExtensionServiceHost } from "../../src/domains/extensions/types.js";
 import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/panes/contract.js";
 import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { modelEndpointKey } from "../../src/domains/providers/index.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
@@ -504,6 +505,7 @@ async function inWorkspace(t: { after(fn: () => unknown): void }, declared: Reco
 
 function attended(serviceHost: ExtensionServiceHost): OperatorExtensions {
 	return new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		services: serviceHost,
 		context: () => ({ workspace: process.cwd(), sessionId: "attended", mode: "interactive" }),
 		isIdle: () => true,
@@ -526,6 +528,7 @@ test("a refused call the handler never awaited is reported once and the runtime 
 	const { cleanup } = await inWorkspace(t, undefined);
 	const diagnostics: string[] = [];
 	const operator = new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		services: createExtensionHostServices({}),
 		context: () => ({ workspace: process.cwd(), sessionId: "attended", mode: "interactive" }),
 		isIdle: () => true,
@@ -612,7 +615,7 @@ test("the noninteractive host completes and puts the same as the attended one", 
 	const notices: string[] = [];
 	const host = startExtensionHost({
 		mode: "headless",
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		runtimeHooks: createExtensionRuntimeHookBridge(),
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
@@ -1257,6 +1260,7 @@ describe("extension keys and aliases", () => {
 		ok(installExtension(source, { cwd, scope: "user" }).extension?.loadable);
 		process.chdir(cwd);
 		const operator = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: cwd, sessionId: "s1", mode: "interactive" }),
 			isIdle: () => true,
 		});

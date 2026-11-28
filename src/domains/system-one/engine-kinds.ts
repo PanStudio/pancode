@@ -13,8 +13,8 @@
 
 import type { SystemOneEngineSettings } from "../../core/defaults.js";
 import type { OneShotPort } from "../providers/one-shot.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../providers/types/target-descriptor.js";
 import { createLlmEngine, llmEngineProblem } from "./engines/llm.js";
 import type { EngineHost } from "./engines/shared.js";
 import { createSystemOneEngine } from "./engines/systemone.js";
@@ -23,7 +23,7 @@ import type { DecisionEngine, EngineKind } from "./types.js";
 export interface EngineKindInput {
 	readonly name: string;
 	readonly cfg: SystemOneEngineSettings;
-	readonly target: TargetDescriptor;
+	readonly target: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly host: EngineHost;
 	readonly oneShot?: OneShotPort | undefined;

@@ -8,7 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { readAgentLedger } from "../../src/domains/dispatch/agent-ledger-store.js";
+import { foldLedger, readLedgerSource } from "../../src/domains/agentives/index.js";
 import { capacityLeaseUsage } from "../../src/domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
@@ -20,6 +20,9 @@ import { makeDispatchBundle, observedCheckEvents, observedReadEvents } from "../
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+/** The close entry of the ledger's latest collective, read from its files or this process's writer. */
+const ledgerClose = (id: string) => foldLedger(readLedgerSource(id).entries).collectives.at(-1)?.close;
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -833,7 +836,7 @@ describe("dispatch member controls", () => {
 						strictEqual(f.contract.snapshot().running.length, 0);
 						strictEqual(f.contract.snapshot().retrying.length, 0);
 						ok(ledgerId);
-						strictEqual(readAgentLedger(ledgerId)?.closedAt, null);
+						strictEqual(ledgerClose(ledgerId), undefined);
 						released = true;
 						return reservations.release(id);
 					},
@@ -907,7 +910,7 @@ describe("dispatch member controls", () => {
 				ok(ownerId);
 				ok(ledgerId);
 				strictEqual(getDispatchReservation(ownerId)?.status, "active");
-				strictEqual(readAgentLedger(ledgerId)?.closedAt, null);
+				strictEqual(ledgerClose(ledgerId), undefined);
 				strictEqual(returned, false);
 				strictEqual(released, false);
 				workerOf("second")?.finish({ exitCode: null, signal: "SIGTERM" });
@@ -923,7 +926,7 @@ describe("dispatch member controls", () => {
 				strictEqual(outcome.cleanRun, false);
 				strictEqual(released, true);
 				strictEqual(getDispatchReservation(ownerId)?.status, "released");
-				ok(readAgentLedger(ledgerId)?.closedAt);
+				ok(ledgerClose(ledgerId));
 				deepStrictEqual(cancellations.sort(), phase === "queued" ? ["peer"] : ["peer", "retry"]);
 				const first = await handleOf.first.promise;
 				ok(first);

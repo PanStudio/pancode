@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
 const TARGET_CHECK_TTL_MS = 24 * 60 * 60 * 1_000;
 
@@ -27,7 +27,7 @@ export interface TargetCheckRecord {
 	latencyMs: number;
 }
 
-type Identity = Pick<TargetDescriptor, "id" | "runtime" | "url">;
+type Identity = Pick<ConnectionDescriptor, "id" | "runtime" | "url">;
 
 function checkPath(targetId: string, cacheDir: string): string {
 	return join(cacheDir, "provider-connection-checks", `${sha256Hex(targetId).slice(0, 24)}.json`);

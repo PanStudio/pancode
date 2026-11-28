@@ -113,7 +113,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		}
 	}
 
-	function endpointCapacityForTarget(targetId: string): EndpointCapacity | null {
+	function endpointCapacityForConnection(targetId: string): EndpointCapacity | null {
 		const status = providers.list().find((entry) => entry.target.id === targetId);
 		const target = status?.target ?? providers.getTarget(targetId);
 		if (target === null || target === undefined) return null;
@@ -349,7 +349,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		acquireDispatchLaunch,
 		capacityAdmission,
 		configuredGlobalCapacity,
-		endpointCapacityForTarget,
+		endpointCapacityForConnection,
 		pendingCapacity,
 		prepareReservation,
 		probeEndpointsAtDefaultBound,

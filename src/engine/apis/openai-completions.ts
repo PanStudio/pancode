@@ -41,8 +41,11 @@ import {
 	lmStudioReasoningEffort,
 } from "../../domains/providers/runtimes/common/lmstudio-http.js";
 import type { ThinkingLevel } from "../../domains/providers/types/capability-flags.js";
+import type {
+	LiteLLMConnectionSettings,
+	LmStudioConnectionSettings,
+} from "../../domains/providers/types/connection-descriptor.js";
 import type { LocalModelQuirks } from "../../domains/providers/types/local-model-quirks.js";
-import type { LiteLLMTargetSettings, LmStudioTargetSettings } from "../../domains/providers/types/target-descriptor.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { isProviderContentFilter, providerContentFilterMessage } from "../ai.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
@@ -103,8 +106,8 @@ interface PancodeRuntimeMetadata {
 		modelRouter?: boolean;
 		quirks?: LocalModelQuirks;
 		chatTemplateKwargsUnsupported?: boolean;
-		lmstudio?: LmStudioTargetSettings;
-		litellm?: LiteLLMTargetSettings;
+		lmstudio?: LmStudioConnectionSettings;
+		litellm?: LiteLLMConnectionSettings;
 		lmstudioReasoningOptions?: ReadonlyArray<string>;
 		lmstudioDefaultModel?: string;
 	};

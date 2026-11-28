@@ -13,7 +13,7 @@ export {
 } from "./edges.js";
 export type { CheckRun, HypothesisState } from "./hypotheses.js";
 export { hypothesesFromSlate, hypothesisStatuses } from "./hypotheses.js";
-export type { AcceptedWorkerSlates } from "./record.js";
+export type { AcceptedWorkerSlates, AgentLedgerPostView } from "./record.js";
 export {
 	bindHostVerificationHypotheses,
 	createClaimCaptureRegistration,

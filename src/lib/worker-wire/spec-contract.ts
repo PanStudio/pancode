@@ -36,12 +36,12 @@ import type { RunLimits } from "../../domains/dispatch/run-limits.js";
 import type { MiddlewareEffectKind, MiddlewareSnapshot } from "../../domains/middleware/index.js";
 import type {
 	CapabilityFlags,
+	ConnectionDescriptor,
 	RuntimeApiFamily,
 	RuntimeAuth,
 	RuntimeDescriptor,
 	RuntimeKind,
 	RuntimeTargetSnapshot,
-	TargetDescriptor,
 	ThinkingLevel,
 } from "../../domains/providers/index.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../../domains/safety/information-flow.js";
@@ -174,7 +174,7 @@ interface WorkerSpecFields {
 	dynamicHash?: string;
 	agentId: string;
 	task: string;
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	runtime: SerializedWorkerRuntimeDescriptor;
 	/** Runtime id kept as a direct lookup key for older dispatch tests and receipts. */
 	runtimeId: string;
@@ -223,10 +223,11 @@ interface WorkerSpecFields {
 	role?: RunRole;
 	/**
 	 * The agent ledger this run coordinates on, present only when the dispatch
-	 * unit has more than one concurrent peer, and the view the orchestrator
-	 * pages to it. Every page names this view; the worker drops one that does not.
+	 * unit has more than one concurrent peer: the collective and task the host
+	 * assigned this attempt, its seat, and the view the orchestrator pages to it.
+	 * Every page names this view; the worker drops one that does not.
 	 */
-	ledger?: { id: string; view: WorkerLedgerView };
+	ledger?: { id: string; collective: string; member: string; task: string; view: WorkerLedgerView };
 	/** Orchestrator-resolved effective runtime/capability decision for receipts and debugging. */
 	runtimeResolution?: RuntimeTargetSnapshot;
 	/**
@@ -1549,6 +1550,16 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	if (spec.ledger !== undefined) {
 		const ledger = readRecord(spec.ledger, "WorkerSpec.ledger");
 		readString(ledger.id, "WorkerSpec.ledger.id");
+		for (const [key, prefix] of [
+			["collective", "c"],
+			["member", "m"],
+			["task", "t"],
+		] as const) {
+			const value = readString(ledger[key], `WorkerSpec.ledger.${key}`);
+			if (!new RegExp(`^${prefix}[1-9][0-9]*$`).test(value)) {
+				throw new Error(`WorkerSpec.ledger.${key} must look like ${prefix}1`);
+			}
+		}
 		if (ledger.view !== "all") throw new Error('WorkerSpec.ledger.view must be "all"');
 	}
 	if (spec.storeGrant !== undefined) {

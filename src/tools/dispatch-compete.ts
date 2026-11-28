@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TelemetryContext } from "../core/telemetry/context.js";
+import {
+	type ContestBoard,
+	type ContestIsolation,
+	contestIsolationOf,
+	ledgerOutcomeOf,
+	openContestBoard,
+} from "../domains/agentives/contests.js";
 import type { AbortReason, DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
 import { packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
@@ -99,7 +106,38 @@ interface CompeteOutcome {
 	decisions: Array<{ artifact: GateDecisionArtifact; path: string }>;
 	group: string;
 	winner: { index: number; branch: string; applied: boolean } | null;
+	isolation: ContestIsolation;
+	board?: string | null;
 	needsDecision?: string;
+}
+
+function recordCandidateBoardSettlement(
+	board: ContestBoard | null,
+	worktrees: ReadonlyArray<CandidateWorktree>,
+	candidateRuns: ReadonlyArray<CompletedRun>,
+	attempts: ReadonlyMap<number, string>,
+): void {
+	if (board === null) return;
+	for (let index = 0; index < worktrees.length; index += 1) {
+		const worktree = worktrees[index];
+		const run = candidateRuns[index];
+		if (worktree === undefined || run === undefined) continue;
+		const attempt = attempts.get(worktree.index) ?? board.assignCandidate(worktree.index);
+		if (attempt === null) continue;
+		board.joinCandidate(worktree.index, attempt, {
+			run: run.receipt.runId,
+			agent: run.receipt.agentId,
+			role: "candidate",
+			node: run.receipt.node?.id ?? "local",
+			target: run.receipt.targetId ?? "default",
+			model: run.receipt.wireModelId ?? "default",
+		});
+		board.endCandidate(worktree.index, attempt, {
+			run: run.receipt.runId,
+			outcome: ledgerOutcomeOf(run.receipt.outcome),
+			...(run.receipt.outcomeDetail ? { evidence: run.receipt.outcomeDetail } : {}),
+		});
+	}
 }
 
 interface OwnedCompeteRun {
@@ -217,6 +255,71 @@ async function releaseCompeteWorktrees(
 	}
 }
 
+function buildCompeteJudgeRequest(input: {
+	base: DispatchRequest;
+	compete: CompeteSettings;
+	group: string;
+	root: string;
+	worktrees: ReadonlyArray<CandidateWorktree>;
+	stats: ReadonlyArray<string>;
+	candidateEvidence: Parameters<typeof buildCompeteJudgePacket>[1];
+	candidateRuns: ReadonlyArray<CompletedRun>;
+	judgePacket: ReturnType<typeof buildCompeteJudgePacket>;
+}): DispatchRequest {
+	const { base, compete, group, root, worktrees, stats, candidateEvidence, candidateRuns, judgePacket } = input;
+	// D7: the judge receives no agent-ledger binding and sees only the blinded evidence packet.
+	return {
+		agentId: gateDeciderAgentId(compete.judge?.agent),
+		...(base.budget === undefined ? {} : { budget: base.budget }),
+		...(base.record === undefined ? {} : { record: base.record }),
+		executionRole: "judge",
+		task: renderCompeteJudgeTask(
+			base.task,
+			worktrees,
+			stats,
+			candidateEvidence,
+			competePresentationOrder(group, worktrees.length),
+		),
+		// Candidate prose and receipt locators are evidence, not inferred authority.
+		// Read-only execution is enforced by the role/autonomy, not empty write roots.
+		// These roots are the subjects' scope, what the judge may read; its obligation is cited evidence, not reads (M1).
+		// The judge runs no check: the candidates' host check results are in its task.
+		intent: judgeIntent(
+			narrowDispatchIntentToReadOnly(
+				base.intent ?? {
+					version: 2,
+					readRoots: [],
+					writeRoots: [],
+					relevantPaths: [],
+					pathProvenance: [],
+					expectedOutputs: [],
+					verification: [],
+				},
+			),
+		),
+		systemPrompt: JUDGE_GATE_PROMPT,
+		readOnly: true,
+		cwd: root,
+		gate: {
+			role: "judge",
+			group,
+			cycle: 1,
+			subjects: candidateRuns.map((run) => subjectRef(run.receipt)),
+			packet: packetProvenance(judgePacket),
+		},
+		...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
+		...(compete.judge?.target !== undefined ? { target: compete.judge.target } : {}),
+		...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
+		...(base.plan !== undefined ? { plan: base.plan } : {}),
+		...(base.parentToolCallId !== undefined ? { parentToolCallId: base.parentToolCallId } : {}),
+		...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),
+		...(base.decisionRefs !== undefined ? { decisionRefs: base.decisionRefs } : {}),
+		...(base.reservation !== undefined
+			? { reservation: { ownerId: base.reservation.ownerId, memberId: base.reservation.memberId } }
+			: {}),
+	};
+}
+
 /**
  * Best-of-N compete: N candidate builders run the same task in isolated
  * scratch git worktrees, each candidate's work is committed on its branch, a
@@ -233,6 +336,7 @@ export async function runCompete(
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
 	gateTelemetry: TelemetryContext | undefined,
+	sessionId?: string | null,
 ): Promise<CompeteOutcome> {
 	const requestedRoot = base.cwd !== undefined && base.cwd.length > 0 ? base.cwd : process.cwd();
 	if (!isGitRepository(requestedRoot)) {
@@ -244,10 +348,25 @@ export async function runCompete(
 	// preserved, and malformed crash leftovers remain untouched.
 	await recoverCleanupReadyCompeteGroups(requestedRoot);
 	const group = newGateGroupId("compete");
-	// Compete opens no agent ledger. A shared board let candidates read each
-	// other's live posts, which correlates attempts that are meant to be
-	// independent, and its runId-grouped entries told the judge which candidate
-	// wrote what. The judge sees only sealed receipt evidence.
+	// G1: open a slot-audience `competitors` collective so candidate entries are
+	// isolated per seat and attempt previews are stripped. The judge receives no
+	// ledger binding and sees only the blinded evidence packet (D7). Isolation is
+	// recorded honestly as `unenforced` whenever the OS sandbox is off (D15).
+	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
+	let effectiveIsolation: ContestIsolation = configuredIsolation;
+	const board = await openContestBoard({
+		ledgerId: sessionId ?? base.ownerSessionId ?? group,
+		origin: `compete:${group}`,
+		confirm: autonomy === "yolo" ? "policy" : "operator",
+		isolation: configuredIsolation,
+		candidateCount: compete.candidates,
+		writes: base.intent?.writeRoots,
+		title: base.task,
+		brief: base.task,
+		plan: base.plan?.hash,
+	});
+	const candidateAttempts = new Map<number, string>();
+	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
 	let ownership: CompeteGroupOwnership | null = null;
 	const worktrees: CandidateWorktree[] = [];
 	const runs: CompletedRun[] = [];
@@ -293,8 +412,19 @@ export async function runCompete(
 	// A stopped phase still has terminal receipts worth reporting. Keep the
 	// ordinary error result and no winner, without discarding those identities
 	// through the generic exception path after the settlement barrier.
-	const stoppedOutcome = (): CompeteOutcome | null =>
-		stop === null ? null : { runs, decisions, group, winner: null, needsDecision: stop.message };
+	const stoppedOutcome = (): CompeteOutcome | null => {
+		if (stop === null) return null;
+		boardCloseOutcome = "canceled";
+		return {
+			runs,
+			decisions,
+			group,
+			winner: null,
+			isolation: effectiveIsolation,
+			board: board?.renderBoard(effectiveIsolation) ?? null,
+			needsDecision: stop.message,
+		};
+	};
 	const admitOwnedRun = async (request: DispatchRequest, label: string): Promise<OwnedCompeteRun> => {
 		try {
 			const handle = await deps.dispatch.dispatch(request, {
@@ -393,6 +523,10 @@ export async function runCompete(
 				const checks = pinned.resolvedVerification ?? [];
 				return checks.length > 0 ? { ...pinned, ...candidateVerification(root, worktree, checks) } : pinned;
 			});
+			for (const worktree of worktrees) {
+				const attempt = board?.assignCandidate(worktree.index);
+				if (attempt) candidateAttempts.set(worktree.index, attempt);
+			}
 			const admissionResults = await Promise.allSettled(
 				worktrees.map((worktree, position) =>
 					admitOwnedRun(candidateRequests[position] as DispatchRequest, `candidate ${worktree.index}`),
@@ -415,6 +549,13 @@ export async function runCompete(
 			});
 			const candidateRuns = await settledCompletedRuns(candidateOwned, "candidate settlement");
 			runs.push(...candidateRuns);
+			recordCandidateBoardSettlement(board, worktrees, candidateRuns, candidateAttempts);
+			const observedIsolation = contestIsolationOf(candidateRuns.map((run) => ({ sandbox: run.receipt.safety?.sandbox })));
+			effectiveIsolation = deps.getSandboxIsolation
+				? configuredIsolation === "enforced" && observedIsolation === "enforced"
+					? "enforced"
+					: "unenforced"
+				: observedIsolation;
 			const stoppedCandidates = stoppedOutcome();
 			if (stoppedCandidates !== null) return stoppedCandidates;
 			const stats = worktrees.map((worktree, index) => {
@@ -446,8 +587,21 @@ export async function runCompete(
 					diff: worktree === undefined ? null : candidateDiff(root, worktree.branch),
 				};
 			});
+			const judgePacket = buildCompeteJudgePacket(worktrees, candidateEvidence);
+			const finishOutcome = (nextWinner: CompeteOutcome["winner"], needsDecision?: string): CompeteOutcome => {
+				boardCloseOutcome = nextWinner !== null ? "succeeded" : "failed";
+				return {
+					runs,
+					decisions,
+					group,
+					winner: nextWinner,
+					isolation: effectiveIsolation,
+					board: board?.renderBoard(effectiveIsolation) ?? null,
+					...(needsDecision !== undefined ? { needsDecision } : {}),
+				};
+			};
 			if (candidateRuns.every((run) => isPipelineStepFailure(run.receipt))) {
-				await recordDecision({
+				const allFailed = await recordDecision({
 					group,
 					topology: "compete",
 					cycle: 1,
@@ -455,58 +609,24 @@ export async function runCompete(
 					subjects: candidateRuns.map((run) => subjectRef(run.receipt)),
 					detail: "every candidate builder failed; nothing to judge",
 				});
-				return { runs, decisions, group, winner: null, needsDecision: "every candidate builder failed; nothing to judge" };
+				board?.recordVerdict({
+					outcome: "no-winner",
+					decision: allFailed.artifact.id,
+					packet: judgePacket.digest,
+				});
+				return finishOutcome(null, "every candidate builder failed; nothing to judge");
 			}
-			const judgeRequest: DispatchRequest = {
-				agentId: gateDeciderAgentId(compete.judge?.agent),
-				...(base.budget === undefined ? {} : { budget: base.budget }),
-				...(base.record === undefined ? {} : { record: base.record }),
-				executionRole: "judge",
-				task: renderCompeteJudgeTask(
-					base.task,
-					worktrees,
-					stats,
-					candidateEvidence,
-					competePresentationOrder(group, worktrees.length),
-				),
-				// Candidate prose and receipt locators are evidence, not inferred authority.
-				// Read-only execution is enforced by the role/autonomy, not empty write roots.
-				// These roots are the subjects' scope, what the judge may read; its obligation is cited evidence, not reads (M1).
-				// The judge runs no check: the candidates' host check results are in its task.
-				intent: judgeIntent(
-					narrowDispatchIntentToReadOnly(
-						base.intent ?? {
-							version: 2,
-							readRoots: [],
-							writeRoots: [],
-							relevantPaths: [],
-							pathProvenance: [],
-							expectedOutputs: [],
-							verification: [],
-						},
-					),
-				),
-				systemPrompt: JUDGE_GATE_PROMPT,
-				readOnly: true,
-				cwd: root,
-				gate: {
-					role: "judge",
-					group,
-					cycle: 1,
-					subjects: candidateRuns.map((run) => subjectRef(run.receipt)),
-					packet: packetProvenance(buildCompeteJudgePacket(worktrees, candidateEvidence)),
-				},
-				...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
-				...(compete.judge?.target !== undefined ? { target: compete.judge.target } : {}),
-				...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
-				...(base.plan !== undefined ? { plan: base.plan } : {}),
-				...(base.parentToolCallId !== undefined ? { parentToolCallId: base.parentToolCallId } : {}),
-				...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),
-				...(base.decisionRefs !== undefined ? { decisionRefs: base.decisionRefs } : {}),
-				...(base.reservation !== undefined
-					? { reservation: { ownerId: base.reservation.ownerId, memberId: base.reservation.memberId } }
-					: {}),
-			};
+			const judgeRequest = buildCompeteJudgeRequest({
+				base,
+				compete,
+				group,
+				root,
+				worktrees,
+				stats,
+				candidateEvidence,
+				candidateRuns,
+				judgePacket,
+			});
 			throwIfStopped();
 			const judgeOwned = await admitOwnedRun(
 				withResolvedPlanTaskPin(
@@ -539,61 +659,54 @@ export async function runCompete(
 				// A verdict citing none of its evidence packet is not a verdict: the gate is exhausted (M10).
 				if (reviewerInspectionOf(judgeReceipt).obligationUnmet) {
 					const reason = judgeReceipt.outcomeDetail ?? "obligation cited-evidence unmet";
-					await recordDecision(noWinner(reason, "exhausted"), judgeRun.pendingGate);
-					return {
-						runs,
-						decisions,
-						group,
-						winner: null,
-						needsDecision: `compete gate exhausted: judge run ${judgeReceipt.runId} ${reason}; candidate worktrees were cleaned, their run records remain; the operator decides`,
-					};
+					const recorded = await recordDecision(noWinner(reason, "exhausted"), judgeRun.pendingGate);
+					board?.recordVerdict({ outcome: "exhausted", decision: recorded.artifact.id, packet: judgePacket.digest });
+					return finishOutcome(
+						null,
+						`compete gate exhausted: judge run ${judgeReceipt.runId} ${reason}; candidate worktrees were cleaned, their run records remain; the operator decides`,
+					);
 				}
-				await recordDecision(noWinner(`judge ended ${pipelineFailureReason(judgeReceipt)}`), judgeRun.pendingGate);
-				return {
-					runs,
-					decisions,
-					group,
-					winner: null,
-					needsDecision: `judge run ${judgeReceipt.runId} ended ${pipelineFailureReason(judgeReceipt)}; candidate worktrees were cleaned, their run records remain; re-run compete or build directly`,
-				};
+				const recorded = await recordDecision(
+					noWinner(`judge ended ${pipelineFailureReason(judgeReceipt)}`),
+					judgeRun.pendingGate,
+				);
+				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
+				return finishOutcome(
+					null,
+					`judge run ${judgeReceipt.runId} ended ${pipelineFailureReason(judgeReceipt)}; candidate worktrees were cleaned, their run records remain; re-run compete or build directly`,
+				);
 			}
 			const judged = parseCompeteGateResult(normalizedAssistantText(judgeSummary), compete.candidates);
 			if (!judged.ok) {
-				await recordDecision(noWinner(judged.reason), judgeRun.pendingGate);
-				return {
-					runs,
-					decisions,
-					group,
-					winner: null,
-					needsDecision: `${judged.reason}; candidate worktrees were cleaned, their run records remain; re-run compete or build directly`,
-				};
+				const recorded = await recordDecision(noWinner(judged.reason), judgeRun.pendingGate);
+				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
+				return finishOutcome(
+					null,
+					`${judged.reason}; candidate worktrees were cleaned, their run records remain; re-run compete or build directly`,
+				);
 			}
 			const pick = judged.result.winner;
 			const pickedWorktree = worktrees.find((worktree) => worktree.index === pick);
 			const pickedRun = candidateRuns[pick - 1];
 			if (!pickedWorktree || pickedRun === undefined || isPipelineStepFailure(pickedRun.receipt)) {
-				await recordDecision(noWinner(`judge picked failed or missing candidate ${pick}`), judgeRun.pendingGate);
-				return {
-					runs,
-					decisions,
-					group,
-					winner: null,
-					needsDecision: `judge picked candidate ${pick}, whose builder failed; the operator decides`,
-				};
+				const recorded = await recordDecision(
+					noWinner(`judge picked failed or missing candidate ${pick}`),
+					judgeRun.pendingGate,
+				);
+				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
+				return finishOutcome(null, `judge picked candidate ${pick}, whose builder failed; the operator decides`);
 			}
 			const protectedChanges = protectedPathsChangedByCompeteBranch(root, pickedWorktree.branch, protectedPaths);
 			if (protectedChanges.length > 0) {
-				await recordDecision(
+				const recorded = await recordDecision(
 					noWinner(`judge-selected candidate ${pick} changes protected artifact(s): ${protectedChanges.join(", ")}`),
 					judgeRun.pendingGate,
 				);
-				return {
-					runs,
-					decisions,
-					group,
-					winner: null,
-					needsDecision: `candidate ${pick} changes protected artifact(s) and cannot be applied: ${protectedChanges.join(", ")}`,
-				};
+				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
+				return finishOutcome(
+					null,
+					`candidate ${pick} changes protected artifact(s) and cannot be applied: ${protectedChanges.join(", ")}`,
+				);
 			}
 			const winnerRef = {
 				index: pick,
@@ -614,17 +727,20 @@ export async function runCompete(
 				},
 				judgeRun.pendingGate,
 			);
+			const verdictEntryId = board?.recordVerdict({
+				outcome: "winner",
+				winnerSlot: pick,
+				decision: winnerDecision.artifact.id,
+				packet: judgePacket.digest,
+			});
 			if (autonomy === "yolo") {
 				const merge = (deps.competeWorktrees?.mergeWinner ?? mergeWinnerBranch)(root, pickedWorktree.branch);
 				if (!merge.ok) {
 					winner = { index: pick, branch: pickedWorktree.branch, applied: false };
-					return {
-						runs,
-						decisions,
-						group,
+					return finishOutcome(
 						winner,
-						needsDecision: `winner candidate ${pick} merge was refused (${merge.reason}); its branch ${pickedWorktree.branch} is preserved`,
-					};
+						`winner candidate ${pick} merge was refused (${merge.reason}); its branch ${pickedWorktree.branch} is preserved`,
+					);
 				}
 				try {
 					await recordDecision({
@@ -640,6 +756,7 @@ export async function runCompete(
 						},
 						detail: `yolo applied ${pickedWorktree.branch} under dispatch plan ${base.plan?.hash ?? "unavailable"}`,
 					});
+					if (verdictEntryId) board?.recordDecision(verdictEntryId, "apply");
 				} catch (error) {
 					winner = { index: pick, branch: pickedWorktree.branch, applied: false };
 					throw new Error(
@@ -647,10 +764,10 @@ export async function runCompete(
 					);
 				}
 				winner = { index: pick, branch: pickedWorktree.branch, applied: true };
-				return { runs, decisions, group, winner };
+				return finishOutcome(winner);
 			}
 			winner = { index: pick, branch: pickedWorktree.branch, applied: false };
-			return { runs, decisions, group, winner };
+			return finishOutcome(winner);
 		})();
 	} catch (err) {
 		primaryError = err;
@@ -676,6 +793,7 @@ export async function runCompete(
 	const winnerAtFinalization = currentWinner();
 	if (ownership !== null)
 		await releaseCompeteWorktrees(ownership, winnerAtFinalization, worktrees, deps, finalizationErrors);
+	await board?.close(boardCloseOutcome, group);
 
 	if (finalizationErrors.length > 0) {
 		const unique = [...new Set(finalizationErrors)];
@@ -875,6 +993,8 @@ export function competeResult(
 		compete: {
 			group: outcome.group,
 			winner: outcome.winner,
+			isolation: outcome.isolation,
+			...(outcome.board ? { board: outcome.board } : {}),
 			decisions: outcome.decisions.map(({ artifact, path }) => ({
 				id: artifact.id,
 				outcome: artifact.outcome,
@@ -884,10 +1004,12 @@ export function competeResult(
 			...(outcome.needsDecision !== undefined ? { needsDecision: outcome.needsDecision } : {}),
 		},
 	};
+	const isolationNotice =
+		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
 	if (outcome.winner?.applied === true) {
 		return {
 			kind: "ok",
-			output: `compete winner candidate ${outcome.winner.index} applied (branch ${outcome.winner.branch} merged); candidate states remain under refs/pancode/compete/ (list with git for-each-ref)\n\n${body}`,
+			output: `compete winner candidate ${outcome.winner.index} applied (branch ${outcome.winner.branch} merged); candidate states remain under refs/pancode/compete/ (list with git for-each-ref)${isolationNotice}\n\n${body}`,
 			details,
 		};
 	}
@@ -895,12 +1017,13 @@ export function competeResult(
 		const lines = [
 			`compete winner: candidate ${outcome.winner.index} (branch ${outcome.winner.branch}), preserved for confirmation at autonomy ${autonomy}`,
 			`Apply it with dispatch apply_winner={branch: "${outcome.winner.branch}"}; the approval prompt is the winner confirmation. Losing candidate states remain under refs/pancode/compete/; list them with git for-each-ref.`,
+			...(outcome.isolation === "unenforced" ? ["isolation: unenforced (sandbox off or unavailable)"] : []),
 		];
 		return { kind: "ok", output: `${lines.join("\n")}\n\n${body}`, details };
 	}
 	return {
 		kind: "error",
-		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}\n\n${body}`,
+		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}${isolationNotice}\n\n${body}`,
 		details,
 	};
 }

@@ -19,8 +19,8 @@ import {
 import type { LlmRequestUsage, OneShotPort } from "../../providers/one-shot.js";
 import { LlmAdmissionRefused } from "../../providers/one-shot.js";
 import { probeJson } from "../../providers/probe/http.js";
+import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../providers/types/target-descriptor.js";
 import type { Prompt } from "./llm-batch.js";
 import type { EngineHost } from "./shared.js";
 import { errorText, resolveToken } from "./shared.js";
@@ -88,7 +88,7 @@ function stripSlash(url: string): string {
 }
 
 /** The chat base (the URL `/chat/completions` hangs off), or null when the target names no server. */
-export function chatBaseUrl(runtimeId: string, target: TargetDescriptor): string | null {
+export function chatBaseUrl(runtimeId: string, target: ConnectionDescriptor): string | null {
 	const style = CHAT_WIRES[runtimeId];
 	if (style === undefined) return null;
 	if (style !== "v1") return stripSlash(target.url ?? style.fallback);
@@ -203,7 +203,7 @@ const thinkingRejections = new Set<string>();
 export interface HttpChannelInput {
 	/** The engine this channel answers for. */
 	readonly engine: string;
-	readonly target: TargetDescriptor;
+	readonly target: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string;
 	readonly baseUrl: string;

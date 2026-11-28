@@ -17,9 +17,9 @@ import { type CapabilityFlags, type RuntimeDescriptor, runtimeEnforcement } from
 import { type FlowRestrictionSet, flowHandoffRefusal } from "../safety/information-flow.js";
 import type { ProtectedArtifactState } from "../safety/protected-artifacts.js";
 import { mainGrantsUnavailable, type WorkerPermit } from "../safety/worker-permit.js";
+import type { ResolvedConnection } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import { envelopeToolNames, type WorkerEnvelope, waivedRequirements } from "./envelope.js";
-import type { ResolvedTarget } from "./target-resolution.js";
 import type { RunKind, RunNodeIdentity } from "./types.js";
 import type { WorkerPermissionMode } from "./worker-dynamic-prompt.js";
 
@@ -142,7 +142,7 @@ export function assertPostRuntimeToolCompatibility(
 	agentId: string,
 	spec: ReturnType<typeof normalizeAgentSpec>,
 	envelope: WorkerEnvelope,
-	target: ResolvedTarget,
+	target: ResolvedConnection,
 ): void {
 	// A recipe declaring `peer-tool-loop` (the shipped coder) may use a named
 	// subprocess peer. Its native PanCode tool requirements cannot be matched to the

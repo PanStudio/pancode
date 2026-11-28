@@ -23,6 +23,7 @@ import type { AgentMessage, ImageContent, ToolRoundRecord } from "../../engine/t
 import type { HeadlessRunDeadline } from "../../entry/boot-options.js";
 import type { ReloadReport, ReloadTarget } from "../../session-control/reload-report.js";
 import type { ScriptedAnswers } from "../run-answers.js";
+import type { HeadlessCollectiveWaitOptions } from "./headless-dispatched-runs.js";
 
 import type { RunJsonMainSessionFrame, RunJsonSegmentUsage } from "./run-json-schema.js";
 import type { HeadlessVerifyOptions } from "./run-verify.js";
@@ -106,6 +107,11 @@ export interface HeadlessMainAgentOptions {
 	 * dispatched before sealing and fails when one did not deliver (D3, D6b).
 	 */
 	dispatch?: Pick<DispatchContract, "listRuns">;
+	/**
+	 * Event-driven collectives settlement wiring (spec §13 V1, R34): resolves the active session's collectives view
+	 * scope and hub subscriptions after the turn completes, replacing the 500 ms `listRuns` poll.
+	 */
+	collectives?: () => HeadlessCollectiveWaitOptions | null;
 	/**
 	 * Subscribes to dispatch scope notices on the bus. Text mode writes each to
 	 * stderr and `--json` carries it as a `dispatch_scope_notice` event, so a

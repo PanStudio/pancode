@@ -15,7 +15,7 @@ import { probeToolCall, TOOL_PROBE_TOOL_NAME } from "../../src/domains/providers
 import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import ollamaRuntime from "../../src/domains/providers/runtimes/local-native/ollama.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { ensurePiAiRegistered } from "../../src/engine/ai.js";
 import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
 import type { EngineModel } from "../../src/engine/types.js";
@@ -36,12 +36,12 @@ ensurePiAiRegistered();
 registerPancodeApiProviders();
 
 function openAICompatModel(url: string): EngineModel {
-	const target: TargetDescriptor = { id: "compat", runtime: "openai-compat", url, defaultModel: MODEL };
+	const target: ConnectionDescriptor = { id: "compat", runtime: "openai-compat", url, defaultModel: MODEL };
 	return openAICompatRuntime.synthesizeModel(target, MODEL, null) as EngineModel;
 }
 
 function ollamaModel(url: string): EngineModel {
-	const target: TargetDescriptor = { id: "ollama", runtime: "ollama", url, defaultModel: MODEL };
+	const target: ConnectionDescriptor = { id: "ollama", runtime: "ollama", url, defaultModel: MODEL };
 	return ollamaRuntime.synthesizeModel(target, MODEL, null) as EngineModel;
 }
 

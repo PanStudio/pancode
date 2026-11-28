@@ -560,7 +560,16 @@ export async function runDispatchTool(
 				};
 			}
 			try {
-				const outcome = await runCompete(deps, requests[0], compete, autonomy, timeoutMs, options?.signal, gateTelemetry);
+				const outcome = await runCompete(
+					deps,
+					requests[0],
+					compete,
+					autonomy,
+					timeoutMs,
+					options?.signal,
+					gateTelemetry,
+					sessionId,
+				);
 				return competeResult(deps, outcome, autonomy, maxOutputBytes, resultForm);
 			} catch (err) {
 				return { kind: "error", message: dispatchErrorMessage(err) };
@@ -578,7 +587,10 @@ export async function runDispatchTool(
 					{ ...options, ...(sessionId == null ? {} : { sessionId }) },
 					telemetryContext,
 				);
-				return councilResult(deps, await runCouncil(deps, requests[0], council, timeoutMs, options?.signal, clipTelemetry));
+				return councilResult(
+					deps,
+					await runCouncil(deps, requests[0], council, timeoutMs, options?.signal, clipTelemetry, sessionId),
+				);
 			} catch (err) {
 				return { kind: "error", message: dispatchErrorMessage(err) };
 			}
@@ -592,7 +604,15 @@ export async function runDispatchTool(
 				return { kind: "error", message: `dispatch: review does not combine with mode=${mode}` };
 			}
 			try {
-				const outcome = await runReviewGated(deps, requests[0], review, timeoutMs, options?.signal, gateTelemetry);
+				const outcome = await runReviewGated(
+					deps,
+					requests[0],
+					review,
+					timeoutMs,
+					options?.signal,
+					gateTelemetry,
+					sessionId,
+				);
 				return await reviewGateResult(deps, outcome, maxOutputBytes, resultForm);
 			} catch (err) {
 				return { kind: "error", message: dispatchErrorMessage(err) };

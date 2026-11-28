@@ -13,7 +13,7 @@ import {
 import type { OneShotPort } from "../../src/domains/providers/one-shot.js";
 import { oneShotRoundOptions } from "../../src/domains/providers/one-shot.js";
 import anthropicMaxRuntime from "../../src/domains/providers/runtimes/cloud/anthropic-max.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { SAFETY_JUDGE_SCHEMA } from "../../src/domains/safety/safety-judge.js";
 import { createLlmEngine } from "../../src/domains/system-one/engines/llm.js";
 import { BATCH_PROMPT_VERSION, formBatch } from "../../src/domains/system-one/engines/llm-batch.js";
@@ -122,7 +122,7 @@ describe("a batch over typed questions", () => {
 });
 
 describe("the LLM engine", () => {
-	const target: TargetDescriptor = { id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" };
+	const target: ConnectionDescriptor = { id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" };
 
 	it("asks a held-reply route for a list and names the build under the current prompt", async () => {
 		const seen: Array<{ schema?: object; user: string }> = [];
@@ -159,7 +159,7 @@ describe("the LLM engine", () => {
 
 describe("a typed triage ask on anthropic-max", () => {
 	it("is a System One round that holds its reply, and its labels mark without interrupting", async () => {
-		const target: TargetDescriptor = { id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" };
+		const target: ConnectionDescriptor = { id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" };
 		const asked: Array<Parameters<OneShotPort>[0]> = [];
 		const engine = createLlmEngine({
 			name: "main",
@@ -283,7 +283,7 @@ describe("an out-of-turn round on the subscription", () => {
 
 	function input() {
 		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-		const target: TargetDescriptor = { id: "max", runtime: "anthropic-max", url, defaultModel: "claude-haiku-5-5" };
+		const target: ConnectionDescriptor = { id: "max", runtime: "anthropic-max", url, defaultModel: "claude-haiku-5-5" };
 		return {
 			model: anthropicMaxRuntime.synthesizeModel(target, "claude-haiku-5-5", null),
 			messages: [],

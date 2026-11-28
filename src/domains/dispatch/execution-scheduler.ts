@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeAgentLedger, openAgentLedger } from "./agent-ledger-store.js";
+import { closeCollective, type LedgerSeatRef, openPeerCollective, type PeerCollective } from "../agentives/index.js";
 import type { DelegationPlan } from "./delegation-plan.js";
 import type { ExecutionHandoff } from "./execution-handoff.js";
 import {
@@ -126,7 +126,7 @@ export interface ExecutionSchedulerAdapter {
 		 * plan has two or more agent steps. The adapter threads it onto the
 		 * request it builds; the scheduler owns the ledger's lifetime.
 		 */
-		ledger?: { id: string },
+		ledger?: LedgerSeatRef,
 		/** Aborted when the plan stops, including while nested work is launching. */
 		signal?: AbortSignal,
 	): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }>;
@@ -254,11 +254,26 @@ function schedulableAgentSteps(
 async function openPlanLedger(
 	plan: ExecutionPlan,
 	agentSteps: ReadonlyArray<ExecutionPlanAgentStep>,
-): Promise<{ id: string } | undefined> {
+): Promise<PlanLedger | undefined> {
 	if (!hasConcurrentAgentSteps(plan, agentSteps)) return undefined;
-	const id = `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`;
-	await openAgentLedger(id);
-	return { id };
+	const opened = await openPeerCollective({
+		ledger: `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`,
+		origin: `plan ${plan.hash.slice(0, 12)}`,
+		tasks: agentSteps.map((step) => ({ title: `${step.id}: ${step.agentId}`, brief: step.task })),
+	});
+	return { ...opened, taskByStep: new Map(agentSteps.map((step, index) => [step.id, opened.tasks[index] as string])) };
+}
+
+interface PlanLedger extends PeerCollective {
+	taskByStep: ReadonlyMap<string, string>;
+}
+
+/** The seat ref a step's request carries; a step added after the ledger opened has no task on it and gets none. */
+function planSeat(ledger: PlanLedger | undefined, stepId: string): LedgerSeatRef | undefined {
+	const task = ledger?.taskByStep.get(stepId);
+	return ledger === undefined || task === undefined
+		? undefined
+		: { id: ledger.ledger, collective: ledger.collective, task };
 }
 
 export async function executePlan(
@@ -395,7 +410,7 @@ export async function executePlan(
 		return halt;
 	};
 
-	let ledger: { id: string } | undefined;
+	let ledger: PlanLedger | undefined;
 	let outcome: ExecutionPlanResult | undefined;
 	let primaryError: unknown;
 	let failed = false;
@@ -468,7 +483,7 @@ export async function executePlan(
 								step,
 								handoffs,
 								{ ownerId: reservationByStep.get(step.id) ?? reservation.ownerId, memberId: step.id },
-								ledger,
+								planSeat(ledger, step.id),
 								codeAbort.signal,
 							);
 							owned.assignmentId = handle.assignmentId;
@@ -654,7 +669,7 @@ export async function executePlan(
 		}
 		if (ledger !== undefined) {
 			try {
-				await closeAgentLedger(ledger.id);
+				await closeCollective(ledger.ledger, ledger.collective, signal?.aborted === true);
 			} catch (error) {
 				cleanupErrors.push(error);
 			}

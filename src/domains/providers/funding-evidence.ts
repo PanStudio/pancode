@@ -4,7 +4,7 @@ import type { FundingObservation, FundingSignal } from "../../core/funding-confi
 import { makeFundingObservation } from "../../core/funding-config.js";
 import { openAuthStorage, resolveAuthTarget } from "./auth/index.js";
 import { getRuntimeRegistry } from "./registry.js";
-import type { TargetDescriptor } from "./types/target-descriptor.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
 export const FUNDING_SIGNAL_LABELS: Record<FundingSignal, string> = {
 	"local-native": "local-native runtime",
@@ -13,7 +13,7 @@ export const FUNDING_SIGNAL_LABELS: Record<FundingSignal, string> = {
 
 /** Read only the selected target's local route and credential state. Never refresh a login or query a provider. */
 export function targetFundingEvidence(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime = getRuntimeRegistry().get(target.runtime),
 ): { hint: string; observation?: FundingObservation } {
 	if (!runtime) return { hint: "unknown runtime" };

@@ -3,8 +3,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { publishAgentLedgerEntry } from "../../src/domains/dispatch/agent-ledger-hub.js";
-import { appendAgentLedgerEntry, openAgentLedger } from "../../src/domains/dispatch/agent-ledger-store.js";
+import { hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { DispatchPrefixGroup } from "../../src/domains/dispatch/contract.js";
 import {
 	claimCacheLane,
@@ -261,24 +260,29 @@ test("a held follower receives the board posts made during its hold once its wor
 	await bundle.extension.start();
 	try {
 		const ledgerId = "ledger-board-batch";
-		await openAgentLedger(ledgerId);
-		const request = {
+		const peers = await openPeerCollective({
+			ledger: ledgerId,
+			origin: "test",
+			tasks: [
+				{ title: "first", brief: "Inspect the fixture." },
+				{ title: "second", brief: "Inspect the fixture." },
+			],
+		});
+		const request = (task: string) => ({
 			agentId: "scout",
 			executionRole: "explorer" as const,
 			task: "Inspect the fixture.",
 			requestOrigin: "internal" as const,
-			ledger: { id: ledgerId },
-		};
-		const batch = await bundle.contract.dispatchBatch([request, request]);
+			ledger: { id: ledgerId, collective: peers.collective, task },
+		});
+		const batch = await bundle.contract.dispatchBatch(peers.tasks.map(request));
 		// The board rides after the prompt the members share, so the second member holds behind the first.
 		strictEqual(spawned.length, 1, "the follower is held behind its leader");
-		const posted = await appendAgentLedgerEntry(
-			ledgerId,
-			{ runId: "other-run", agentId: "coder", nodeId: "local" },
-			{ kind: "message", to: "all", text: "posted during the hold" },
+		const posted = (await hostLedger(ledgerId)).propose(
+			{ principal: "main" },
+			{ collective: peers.collective, body: { kind: "message", text: "posted during the hold" } },
 		);
 		ok(posted.ok);
-		publishAgentLedgerEntry(ledgerId, posted.entry);
 		spawned[0]?.finish();
 		await followerLive;
 		const delivered = JSON.stringify(spawned[1]?.sent ?? []);

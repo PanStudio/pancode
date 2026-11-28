@@ -21,8 +21,8 @@ import {
 	refreshEngineOAuthCredentials,
 } from "../../../engine/oauth.js";
 import type { AuthOperationOptions } from "../../../engine/types.js";
+import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { RuntimeAuth, RuntimeDescriptor } from "../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../types/target-descriptor.js";
 
 import { normalizeStoredApiKeyRef, resolveEnvironmentApiKey, resolveStoredApiKey } from "./api-key.js";
 
@@ -327,11 +327,11 @@ function remembered(resolution: AuthResolution): AuthResolution {
 }
 
 /** The credentials-store entry a target reads: its own profile or key ref, else its runtime's. */
-export function targetCredentialKey(target: TargetDescriptor, runtime: RuntimeAuthMetadata): string {
+export function targetCredentialKey(target: ConnectionDescriptor, runtime: RuntimeAuthMetadata): string {
 	return target.auth?.oauthProfile?.trim() || target.auth?.apiKeyRef?.trim() || runtime.oauthProviderId || runtime.id;
 }
 
-export function resolveAuthTarget(target: TargetDescriptor, runtime: RuntimeAuthMetadata): AuthTarget {
+export function resolveAuthTarget(target: ConnectionDescriptor, runtime: RuntimeAuthMetadata): AuthTarget {
 	const providerId = targetCredentialKey(target, runtime);
 	const authTarget: AuthTarget = {
 		providerId,
@@ -370,7 +370,7 @@ export function resolveRuntimeAuthTarget(runtime: RuntimeDescriptor): AuthTarget
 	return target;
 }
 
-export function targetRequiresAuth(target: TargetDescriptor, runtime: RuntimeAuthMetadata): boolean {
+export function targetRequiresAuth(target: ConnectionDescriptor, runtime: RuntimeAuthMetadata): boolean {
 	if (runtime.auth === "oauth") return true;
 	if (runtime.auth !== "api-key") return false;
 	if (target.auth?.apiKeyEnvVar || target.auth?.apiKeyRef || target.auth?.oauthProfile) return true;

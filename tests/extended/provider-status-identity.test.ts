@@ -17,7 +17,7 @@ import {
 	TARGET_MODEL_CACHE_TTL_MS,
 	targetModelSnapshotPath,
 } from "../../src/domains/providers/target-model-cache.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { startGatewayThinkingFixture } from "../harness/gateway-thinking-fixture.js";
 import { closeServer, startOpenAICompatFixture } from "../harness/openai-compat-fixture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -35,7 +35,7 @@ test("changing a target's probe identity drops the previous endpoint's health an
 		mkdirSync(cwd);
 		process.chdir(cwd);
 		ensurePancodeState();
-		const target: TargetDescriptor = {
+		const target: ConnectionDescriptor = {
 			id: "fixture",
 			runtime: "openai-compat",
 			url: fixture.url,
@@ -122,7 +122,7 @@ for (const ending of ["retargeted", "removed", "stopped", "overridden"] as const
 			mkdirSync(cwd);
 			process.chdir(cwd);
 			ensurePancodeState();
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "fixture",
 				runtime: "litellm",
 				url: fixture.url,

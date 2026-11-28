@@ -49,7 +49,7 @@ import {
 import { describeMissing } from "../domains/install/setup-status.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
-import { copilotContextTierLabel } from "../domains/providers/types/target-descriptor.js";
+import { copilotContextTierLabel } from "../domains/providers/types/connection-descriptor.js";
 import { SCHEDULER_CLIS } from "../domains/safety/containment.js";
 import {
 	describeHostCapacity,

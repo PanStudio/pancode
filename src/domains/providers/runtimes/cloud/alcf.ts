@@ -4,9 +4,9 @@ import type { Api, Model } from "../../../../engine/types.js";
 
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { withAsIs } from "../common/local-synth.js";
 import { synthesizeOpenAICompatModel } from "../protocol/openai-compat.js";
 
@@ -87,7 +87,7 @@ function authHeaders(ctx: ProbeContext): Record<string, string> {
 	return { Authorization: `Bearer ${ctx.authToken}`, Accept: "application/json" };
 }
 
-async function discover(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+async function discover(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 	if (!target.url) return { ok: false, error: "ALCF connection has no url" };
 	const cluster = clusterFromUrl(target.url);
 	if (!cluster) {
@@ -153,14 +153,14 @@ const alcfRuntime: RuntimeDescriptor = {
 	},
 	knownModels: KNOWN_MODELS,
 	defaultCapabilities,
-	probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		return discover(target, ctx);
 	},
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const result = await discover(target, ctx);
 		return result.models ?? [];
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const model = synthesizeOpenAICompatModel({
 			target,
 			wireModelId,

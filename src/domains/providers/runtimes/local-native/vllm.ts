@@ -5,8 +5,8 @@ import { VLLM_GPT_OSS_SERVE_FLAGS } from "../../harmony-server.js";
 import { isHarmonyModelId } from "../../model-family.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { targetRootUrl } from "../common/local-synth.js";
 import { makeOpenAICompatRuntime } from "../protocol/openai-compat.js";
 
@@ -34,7 +34,7 @@ const base = makeOpenAICompatRuntime({
 	healthPath: "/health",
 });
 
-async function probeVersion(target: TargetDescriptor, ctx: ProbeContext): Promise<string | undefined> {
+async function probeVersion(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string | undefined> {
 	const root = targetRootUrl(target);
 	if (!root) return undefined;
 	const headers = {
@@ -56,7 +56,7 @@ if (baseProbe === undefined) throw new Error("vllm: the OpenAI-compatible runtim
 
 const vllm: RuntimeDescriptor = {
 	...base,
-	async probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 		const result = await baseProbe(target, ctx);
 		if (!result.ok) return result;
 		const version = await probeVersion(target, ctx);

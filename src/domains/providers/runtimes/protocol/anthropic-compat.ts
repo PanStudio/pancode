@@ -3,6 +3,7 @@
 import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../../../core/context-floor.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type {
 	ProbeContext,
@@ -11,7 +12,6 @@ import type {
 	RuntimeDescriptor,
 	RuntimeTier,
 } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { synthLocalModel, targetBaseUrl, withAsIs } from "../common/local-synth.js";
 import { probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
 
@@ -28,7 +28,7 @@ export interface AnthropicCompatSpec {
 }
 
 export interface AnthropicCompatSynthesisInput {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -51,7 +51,7 @@ function synthesizeAnthropicCompatModel(input: AnthropicCompatSynthesisInput): M
 export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDescriptor {
 	const messagesPath = spec.messagesPath ?? "/v1/messages";
 	const modelsPath = spec.modelsPath ?? "/v1/models";
-	const headers = (target: TargetDescriptor, ctx: ProbeContext): Record<string, string> => ({
+	const headers = (target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({
 		"anthropic-version": "2023-06-01",
 		...(ctx.authToken ? { "x-api-key": ctx.authToken } : {}),
 		...target.auth?.headers,
@@ -65,17 +65,17 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 		auth: spec.auth,
 		defaultCapabilities: spec.defaultCapabilities,
 		...(spec.hidden === true ? { hidden: true } : {}),
-		async probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 			const base = targetBaseUrl(target);
 			if (!base) return { ok: false, error: "connection has no url" };
 			return probeUrl(`${base}${messagesPath}`, ctx, "HEAD", headers(target, ctx));
 		},
-		async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+		async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 			const base = targetBaseUrl(target);
 			if (!base) return [];
 			return probeOpenAIModels(base, ctx, modelsPath, headers(target, ctx));
 		},
-		synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 			return synthesizeAnthropicCompatModel({
 				target,
 				wireModelId,

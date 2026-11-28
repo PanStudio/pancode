@@ -26,10 +26,10 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { TurnOrigin } from "../core/turn-origin.js";
 import type {
 	AuthResolution,
+	ConnectionDescriptor,
 	ResolvedRuntimeTarget,
 	RuntimeDescriptor,
 	RuntimeTargetSnapshot,
-	TargetDescriptor,
 	ThinkingLevel,
 } from "../domains/providers/index.js";
 import type { createEngineAgent } from "../engine/agent.js";
@@ -42,7 +42,7 @@ import { RunEvidenceLog } from "./run-evidence.js";
 import type { ModelRequestFacts } from "./status-types.js";
 
 export interface ChatLoopTarget {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	runtimeResolution: ResolvedRuntimeTarget;

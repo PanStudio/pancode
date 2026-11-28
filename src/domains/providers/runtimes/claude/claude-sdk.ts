@@ -6,9 +6,9 @@ import type { Api, Model } from "../../../../engine/types.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "../../catalog.js";
 import { readTargetModelSnapshot, recordTargetModelSnapshot } from "../../target-model-cache.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import {
 	CLAUDE_CODE_AUTH_NOTICE,
 	CLAUDE_CODE_MODELS,
@@ -17,7 +17,7 @@ import {
 } from "./common.js";
 
 async function probeClaudeSdkModels(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	ctx: ProbeContext,
 	listModels = listClaudeSdkModels,
 ): Promise<ProbeResult> {
@@ -91,7 +91,7 @@ const claudeSdkRuntime = {
 		grantPauseResume: false,
 		cancellation: true,
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeClaudeDelegatedModel({
 			target,
 			wireModelId,

@@ -8,7 +8,6 @@ import { parse as parseYaml } from "yaml";
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { InstalledExtensionRecord } from "./listing.js";
-import { listInstalledExtensionRecords } from "./state.js";
 import {
 	type ExtensionHookSource,
 	type ExtensionSnapshot,
@@ -24,7 +23,7 @@ export interface BuildExtensionSnapshotInput {
 	cwd: string;
 	generation: number;
 	now?: () => Date;
-	listRecords?: (cwd?: string, options?: { all?: boolean }) => InstalledExtensionRecord[];
+	listRecords: (cwd: string, options: { all: boolean }) => InstalledExtensionRecord[];
 }
 
 function deepFreeze<T>(value: T, seen = new Set<object>()): T {
@@ -61,7 +60,7 @@ function boundedDiagnostics(records: ReadonlyArray<InstalledExtensionRecord>): E
 
 export function buildExtensionSnapshot(input: BuildExtensionSnapshotInput): ExtensionSnapshot {
 	const cwd = realpathSync(path.resolve(input.cwd));
-	const records = (input.listRecords ?? listInstalledExtensionRecords)(cwd, { all: true });
+	const records = input.listRecords(cwd, { all: true });
 	const hookSources: ExtensionHookSource[] = [];
 	const digestPackages: unknown[] = [];
 

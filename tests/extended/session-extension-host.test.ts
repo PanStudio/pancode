@@ -13,6 +13,7 @@ import {
 	type ExtensionRuntimeHookExecutor,
 } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import type { ExtensionHost } from "../../src/entry/extension-host.js";
 import { startExtensionHost } from "../../src/entry/extension-host.js";
@@ -88,7 +89,7 @@ test("admission decides an api 2 tool by its declared class, not the extension n
 		`export default (api) => { api.tool("note", () => ({ text: "noted" })); };\n`,
 	);
 	const [note] = buildExtensionRuntimeToolSpecs(
-		listInstalledExtensions(cwd, { all: true }),
+		listInstalledExtensions(readServedPlugins, cwd, { all: true }),
 		createExtensionRuntimeHookBridge(),
 	);
 	ok(note);
@@ -115,7 +116,7 @@ test("an interview that completes a step's last step puts pipelineDone in the st
 		},
 		"export default () => {};\n",
 	);
-	const [entry] = listInstalledExtensions(cwd, { all: true });
+	const [entry] = listInstalledExtensions(readServedPlugins, cwd, { all: true });
 	const declaration = entry?.runtimeV2;
 	ok(entry && declaration);
 	throws(() => parseInterviewNext({ done: true, text: "x", pipelineDone: "yes" }, declaration), /pipelineDone/u);
@@ -170,7 +171,7 @@ test("a headless session hosts api 2 runtimes: hooks gate, observations arrive, 
 	const notices: string[] = [];
 	host = startExtensionHost({
 		mode: "headless",
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		runtimeHooks: bridge,
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
@@ -183,7 +184,7 @@ test("a headless session hosts api 2 runtimes: hooks gate, observations arrive, 
 	ok(executor, "the host binds the hook bridge");
 	const gated = await executor.hook("gate_probe", { point: "before_tool", tool: "write", turnId: null }, 1000);
 	deepStrictEqual(gated, { kind: "ok", effects: [{ kind: "block_tool", reason: "gate closed" }] });
-	const [ask] = buildExtensionRuntimeToolSpecs(listInstalledExtensions(cwd, { all: true }), bridge);
+	const [ask] = buildExtensionRuntimeToolSpecs(listInstalledExtensions(readServedPlugins, cwd, { all: true }), bridge);
 	ok(ask);
 	const result = await ask.run({}, {});
 	equal(result.kind, "error");
@@ -220,7 +221,7 @@ test("a turn that starts right after a session change still runs the gate on the
 	let streaming = false;
 	host = startExtensionHost({
 		mode: "acp",
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		runtimeHooks: bridge,
 		bus,
 		chat: { isStreaming: () => streaming, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
@@ -263,7 +264,7 @@ test("a headless run's last turn_end reaches its runtime before the host dispose
 	const notices: string[] = [];
 	host = startExtensionHost({
 		mode: "headless",
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		runtimeHooks: createExtensionRuntimeHookBridge(),
 		bus: createTelemetryHub(),
 		chat: {
@@ -307,7 +308,7 @@ test("a headless run that ends while its startup reload stages reports no reload
 	const notices: string[] = [];
 	host = startExtensionHost({
 		mode: "headless",
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		runtimeHooks: createExtensionRuntimeHookBridge(),
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
@@ -507,7 +508,7 @@ export default (api) => {
 	const notices: string[] = [];
 	host = startExtensionHost({
 		mode: "headless",
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		runtimeHooks: bridge,
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
@@ -553,7 +554,7 @@ export default (api) => {
 	let sessionId = "old-session";
 	host = startExtensionHost({
 		mode: "acp",
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		runtimeHooks: bridge,
 		bus,
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
@@ -595,7 +596,7 @@ test("a hook that arrives after a second session change, while the first change'
 	const notices: string[] = [];
 	host = startExtensionHost({
 		mode: "acp",
-		list: (root) => listInstalledExtensions(root, { all: true }),
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		runtimeHooks: bridge,
 		bus,
 		chat: { isStreaming: () => true, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },

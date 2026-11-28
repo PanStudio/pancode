@@ -93,8 +93,9 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		{ loadDomains },
 		{ ensurePancodeState },
 		{ ConfigDomainModule },
-		{ ExtensionsDomainModule },
+		{ createExtensionsDomainModule },
 		{ PluginsDomainModule },
+		{ readServedPlugins },
 		{ InteropDomainModule },
 		{ HubDomainModule },
 		{ createContextDomainModule },
@@ -117,6 +118,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		import("../domains/config/module.js"),
 		import("../domains/extensions/module.js"),
 		import("../domains/plugins/module.js"),
+		import("../domains/plugins/index.js"),
 		import("../domains/interop/module.js"),
 		import("../domains/hub/module.js"),
 		import("../domains/context/module.js"),
@@ -139,7 +141,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 	const workerHooks = createCliWorkerHooks("playbook graph");
 	const loaded = await loadDomains([
 		ConfigDomainModule,
-		ExtensionsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,
