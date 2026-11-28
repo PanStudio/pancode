@@ -11,6 +11,7 @@ import type { DispatchContract, DispatchRequest } from "../../src/domains/dispat
 import type { RunEnvelope, RunResult } from "../../src/domains/dispatch/types.js";
 import { activeDecisionRefs } from "../../src/domains/session/decision-board.js";
 import type { DecisionLedgerEntry } from "../../src/domains/session/entries.js";
+import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import {
 	createInteractiveSlashRuntime,
 	type InteractiveSlashRuntimeDeps,
@@ -129,6 +130,10 @@ describe("active decisions on actual operator dispatch paths", () => {
 						const openerDeps: Partial<OverlayGeneralOpenersDeps> = {
 							dispatch,
 							agents,
+							dispatchBoard: createDispatchBoardView(
+								() => [],
+								() => undefined,
+							),
 							getDecisionBoard,
 							transitions,
 							getSessionMeta: () => ({ cwd: project }) as ReturnType<OverlayGeneralOpenersDeps["getSessionMeta"]>,

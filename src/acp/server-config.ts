@@ -12,7 +12,7 @@ import { clampThinkingLevel, selectModel } from "../session-control/index.js";
 import { AcpRequestError } from "./errors.js";
 import { requireBoundedClientString, safeStoredIdentifier, utf8Bytes } from "./server-bounds.js";
 import { assertParamKeys } from "./server-guards.js";
-import type { AcpSafeTargetProjection } from "./server-models.js";
+import type { AcpSafeConnectionProjection } from "./server-models.js";
 import {
 	ACP_EMPTY_TRUNCATED_TARGET_LIST_BYTES,
 	ACP_MAX_TARGET_LIST_RESULT_BYTES,
@@ -22,9 +22,9 @@ import {
 	modelNotDeclared,
 	modelSelectionErrorText,
 	probeMissingComponent,
+	safeConnectionProjection,
 	safeProbeReason,
 	safeSettingsProjection,
-	safeTargetProjection,
 	sessionThinking,
 	targetModelCandidates,
 } from "./server-models.js";
@@ -33,6 +33,8 @@ import type { AcpServerScope } from "./server-scope.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import { trustResultMeta } from "./trust-notice.js";
 import {
+	ACP_CONNECTIONS_LIST_METHOD,
+	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_MAX_MODEL_ID_BYTES,
 	ACP_MAX_TARGET_ID_BYTES,
 	ACP_MAX_TARGETS,
@@ -41,11 +43,9 @@ import {
 	ACP_SESSION_TRUST_METHOD,
 	ACP_SETTINGS_GET_SAFE_METHOD,
 	ACP_SETTINGS_PATCH_SAFE_METHOD,
-	ACP_TARGETS_LIST_METHOD,
-	ACP_TARGETS_PROBE_METHOD,
 	ACP_TRUNCATED_META_KEY,
 } from "./types.js";
-import type { AcpSafeSettingsPatch, AcpTargetList, AcpTargetProbe } from "./types-settings.js";
+import type { AcpConnectionList, AcpConnectionProbe, AcpSafeSettingsPatch } from "./types-settings.js";
 import { ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
 
 function refuseYolo(options: PancodeAcpServerOptions, level: AutonomyLevel): void {
@@ -360,22 +360,22 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		}
 	});
 
-	options.transport.onRequest(ACP_TARGETS_LIST_METHOD, (params): AcpTargetList => {
+	options.transport.onRequest(ACP_CONNECTIONS_LIST_METHOD, (params): AcpConnectionList => {
 		scope.guards.requireInitialized();
 		assertParamKeys(params, new Set());
 		if (options.providers === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		}
-		const targets: AcpSafeTargetProjection[] = [];
+		const targets: AcpSafeConnectionProjection[] = [];
 		let budgetExhausted = false;
 		// Budget incrementally from the exact JSON representation. Re-serializing
 		// the growing full result for every one of up to 4,096 model ids turns a
 		// bounded config list into avoidable quadratic work.
 		let budgetBytes = ACP_EMPTY_TRUNCATED_TARGET_LIST_BYTES;
 		for (const status of options.providers.list()) {
-			const projected = safeTargetProjection(status);
+			const projected = safeConnectionProjection(status);
 			if (projected === null) continue;
-			const bounded: AcpSafeTargetProjection = { ...projected, models: [] };
+			const bounded: AcpSafeConnectionProjection = { ...projected, models: [] };
 			let boundedBytes = utf8Bytes(JSON.stringify(bounded));
 			const targetSeparatorBytes = targets.length > 0 ? 1 : 0;
 			if (budgetBytes + targetSeparatorBytes + boundedBytes > ACP_MAX_TARGET_LIST_RESULT_BYTES) {
@@ -417,7 +417,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		};
 	});
 
-	options.transport.onRequest(ACP_TARGETS_PROBE_METHOD, async (params): Promise<AcpTargetProbe> => {
+	options.transport.onRequest(ACP_CONNECTIONS_PROBE_METHOD, async (params): Promise<AcpConnectionProbe> => {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["connectionId"]));
 		const connectionId = requireBoundedClientString(request.connectionId, "connectionId", ACP_MAX_TARGET_ID_BYTES);

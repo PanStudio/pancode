@@ -16,6 +16,7 @@ import { BranchRequest, BranchSwitched, Forked, SessionTree } from "./branches.j
 import { AgentCapabilities } from "./capabilities.js";
 import { CollectivesDeltas, CollectivesDeltasRequest, CollectivesSnapshot } from "./collectives.js";
 import { Empty, Id } from "./common.js";
+import { ConnectionProbe, SessionConnections } from "./connections.js";
 import { ContextLedger } from "./context-ledger.js";
 import { ContextOperationStatus } from "./context-work.js";
 import { SessionControl } from "./control.js";
@@ -61,7 +62,6 @@ import {
 	SteerRequest,
 	SteerResult,
 } from "./steering.js";
-import { SessionTargets, TargetProbe } from "./targets.js";
 import { SessionUsage } from "./usage.js";
 import {
 	AcpAutonomyLevelSchema as AutonomyLevel,
@@ -433,7 +433,7 @@ export const sessionWorkRoutes = {
 	sessionTargets: defineRoute({
 		...get,
 		params: operationParams,
-		response: SessionTargets,
+		response: SessionConnections,
 		summary: "Connections available to this ACP session",
 		...runtimeRoutes.sessionTargets,
 	}),
@@ -441,7 +441,7 @@ export const sessionWorkRoutes = {
 		...post,
 		status: 200,
 		params: Type.Object({ id: Id, connectionId: Id }, { additionalProperties: false }),
-		response: TargetProbe,
+		response: ConnectionProbe,
 		summary: "Probe a configured connection through ACP",
 		...runtimeRoutes.probeSessionTarget,
 	}),

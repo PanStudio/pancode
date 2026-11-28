@@ -12,9 +12,10 @@
  * between hosts; the id says two paths are the same root.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { link, mkdir, open, readFile, rm } from "node:fs/promises";
+import { link, open, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { StoreRefusal } from "./backend/types.js";
+import { makeDirectory } from "./make-directory.js";
 
 export const STORE_ROOT_FILE = "root.json";
 
@@ -68,7 +69,7 @@ export async function readStoreRootId(rootPath: string): Promise<string | null> 
 export async function ensureStoreRootId(rootPath: string): Promise<string> {
 	const existing = await readStoreRootId(rootPath);
 	if (existing !== null) return existing;
-	await mkdir(rootPath, { recursive: true, mode: 0o700 });
+	await makeDirectory(rootPath, 0o700);
 	const file = path.join(rootPath, STORE_ROOT_FILE);
 	const temp = path.join(rootPath, `.${STORE_ROOT_FILE}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
 	const body: RootFile = { v: 1, id: randomUUID(), createdAt: new Date().toISOString() };

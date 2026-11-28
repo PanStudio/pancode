@@ -7,7 +7,9 @@ import type { JobRecord } from "../../core/job-types.js";
 import { jobIsComplete } from "../../domains/scheduling/job-model.js";
 import type { PresentationScope } from "./scope.js";
 
-export function createPresentationLoops(scope: PresentationScope) {
+export function createPresentationLoops(
+	scope: Pick<PresentationScope, "deps" | "requestRender" | "sessionId" | "loopSnapshot" | "bumpFacts">,
+) {
 	const { deps, requestRender, sessionId } = scope;
 	let loopSessionId = sessionId();
 	const loopJobs = new Map<string, JobRecord>();

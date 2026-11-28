@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router";
 import type { ResearchCampaign, ResearchCampaignSummary, ResearchStartRequest } from "../../contracts/research.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { ApiProblem, type Client } from "../api/client.js";
-import { targetsQuery, useOperation } from "../api/queries.js";
+import { connectionsQuery, useOperation } from "../api/queries.js";
 import { Boundary, PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState } from "../design/panel-model.js";
 import { InspectionError } from "../design/run-inspection.js";
@@ -442,7 +442,7 @@ function NewCampaign({
 	});
 	const targets = useQuery({
 		meta: { errorSurface: "inline" },
-		...targetsQuery(client, workspaceId),
+		...connectionsQuery(client, workspaceId),
 	});
 	const start = useMutation(researchStartMutation(client, onStarted));
 	const running = start.isPending || operationUnsettled(operationId, operation.data?.status);

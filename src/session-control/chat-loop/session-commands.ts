@@ -14,7 +14,10 @@ import type { ChatLoopScope } from "./scope.js";
  * the worker context, and the tool ceiling with the job constraints it yields.
  */
 export function createChatLoopSessionCommands(
-	loop: ChatLoopScope,
+	loop: Pick<
+		ChatLoopScope,
+		"api" | "armSkillSurface" | "deps" | "disposed" | "operatorToolLimits" | "promptToolLimits" | "sessionToolLimits"
+	>,
 	state: ChatLoopSessionCommandsState,
 ): Pick<
 	ChatLoop,

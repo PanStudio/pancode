@@ -28,15 +28,15 @@ import {
 import type { AcpSafeSettingsSnapshot, PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import {
+	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_MAX_MODEL_ID_BYTES,
 	ACP_MAX_TARGET_ID_BYTES,
 	ACP_MODELS_META_KEY,
 	ACP_NOTICE_META_KEY,
-	ACP_TARGET_MODEL_LIMIT,
 	ACP_THINKING_LEVELS_META_KEY,
 	ACP_TRUNCATED_META_KEY,
 } from "./types.js";
-import type { AcpSafeSettings, AcpTarget } from "./types-settings.js";
+import type { AcpConnection, AcpSafeSettings } from "./types-settings.js";
 import { ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
 
 export const ACP_THINKING_LEVEL_SET = new Set<ThinkingLevel>(THINKING_LEVELS);
@@ -114,8 +114,8 @@ export function safeSettingsProjection(snapshot: AcpSafeSettingsSnapshot): AcpSa
 	};
 }
 
-function safeTargetModels(status: ReturnType<ProvidersContract["list"]>[number]): string[] {
-	return targetModelCandidates(status).slice(0, ACP_TARGET_MODEL_LIMIT);
+function safeConnectionModels(status: ReturnType<ProvidersContract["list"]>[number]): string[] {
+	return targetModelCandidates(status).slice(0, ACP_CONNECTION_MODEL_LIMIT);
 }
 
 export function targetModelCandidates(status: ReturnType<ProvidersContract["list"]>[number]): string[] {
@@ -156,7 +156,7 @@ export function modelNotDeclared(
 				targetId: target === null ? null : modelSelectionErrorText(target, ACP_MAX_TARGET_ID_BYTES),
 				requestedModel: model === undefined ? null : modelSelectionErrorText(model, ACP_MAX_MODEL_ID_BYTES),
 				availableModels: models
-					.slice(0, ACP_TARGET_MODEL_LIMIT)
+					.slice(0, ACP_CONNECTION_MODEL_LIMIT)
 					.map((choice) => modelSelectionErrorText(choice, ACP_MAX_MODEL_ID_BYTES)),
 				remedy:
 					"Add the requested model to connections[].wireModels for this connection in settings.yaml, then restart the ACP session.",
@@ -165,11 +165,11 @@ export function modelNotDeclared(
 	);
 }
 
-export type AcpSafeTargetProjection = AcpTarget;
+export type AcpSafeConnectionProjection = AcpConnection;
 
-export function safeTargetProjection(
+export function safeConnectionProjection(
 	status: ReturnType<ProvidersContract["list"]>[number],
-): AcpSafeTargetProjection | null {
+): AcpSafeConnectionProjection | null {
 	const id = safeStoredIdentifier(status.target.id, ACP_MAX_TARGET_ID_BYTES);
 	const runtime = safeStoredIdentifier(status.target.runtime, 64);
 	if (id === null || runtime === null) return null;
@@ -189,7 +189,7 @@ export function safeTargetProjection(
 		}
 	}
 	const allModels = targetModelCandidates(status);
-	const models = allModels.slice(0, ACP_TARGET_MODEL_LIMIT);
+	const models = allModels.slice(0, ACP_CONNECTION_MODEL_LIMIT);
 	const window = status.capabilities?.contextWindow;
 	return {
 		id,
@@ -273,9 +273,9 @@ const sessionModelChoices = (
 	current: string,
 ): string[] => {
 	const status = options.providers?.list().find((item) => item.target.id === session.target);
-	const models = status === undefined ? [] : safeTargetModels(status);
+	const models = status === undefined ? [] : safeConnectionModels(status);
 	if (!models.includes(current)) models.unshift(current);
-	return models.slice(0, ACP_TARGET_MODEL_LIMIT);
+	return models.slice(0, ACP_CONNECTION_MODEL_LIMIT);
 };
 
 export const configOptions = (

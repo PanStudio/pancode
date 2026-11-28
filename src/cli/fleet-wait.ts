@@ -12,13 +12,13 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseDuration } from "../core/duration.js";
 import {
-	type FleetRootRecord,
 	fleetRootState,
 	matchFleetRootIds,
+	ownerGoneFleetDocument,
 	readFleetResult,
 	readFleetRootRecord,
+	unsettledFleetDocument,
 } from "../domains/dispatch/fleet-root-record.js";
-import { readFleetRun } from "../domains/dispatch/state.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
 import { writeCliFailure } from "./lib/json-out.js";
@@ -61,34 +61,6 @@ function parseArgs(args: ReadonlyArray<string>): WaitArgs | string {
 		timeoutMs = parsed.ms;
 	}
 	return { token, json, timeoutMs };
-}
-
-/**
- * A fleet result for a root that has none persisted: its owner is gone, or the wait gave up while it runs. The plan
- * hash is the one the root's run record bound, which fleet_started and fleet list carry; null only when the owner
- * stopped before it wrote that record.
- */
-function unsettledDocument(
-	record: FleetRootRecord,
-	exitCode: number,
-	completion: { state: "stopped" | "accepted"; stopReason: string | null },
-	cause: Record<string, unknown>,
-): Record<string, unknown> {
-	return {
-		type: "fleet_end",
-		schemaVersion: 1,
-		rootId: record.rootId,
-		playbook: record.playbook,
-		planHash: readFleetRun(record.rootId)?.planHash ?? null,
-		exitCode,
-		completion,
-		// Nothing sealed, so there is no verdict to report.
-		verdict: null,
-		usage: null,
-		cost: null,
-		causes: [cause],
-		limits: null,
-	};
 }
 
 function writeDocument(document: Record<string, unknown>, json: boolean): void {
@@ -169,17 +141,7 @@ export async function runFleetWait(args: ReadonlyArray<string>): Promise<number>
 			return 1;
 		}
 		if (state === "orphaned") {
-			const document = unsettledDocument(
-				record,
-				1,
-				{ state: "stopped", stopReason: "owner_gone" },
-				{
-					code: "owner_gone",
-					pid: record.pid,
-					host: record.host,
-					message: "the owning process exited before the root sealed",
-				},
-			);
+			const document = ownerGoneFleetDocument(record);
 			process.stderr.write(
 				`pancode fleet wait: fleet root ${rootId}'s owner (pid ${record.pid} on ${record.host}) is gone and the root never sealed\n`,
 			);
@@ -187,7 +149,7 @@ export async function runFleetWait(args: ReadonlyArray<string>): Promise<number>
 			return 1;
 		}
 		if (deadline !== null && Date.now() >= deadline) {
-			const document = unsettledDocument(
+			const document = unsettledFleetDocument(
 				record,
 				EXIT_CODES.notReady,
 				{ state: "accepted", stopReason: null },

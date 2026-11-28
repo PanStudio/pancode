@@ -263,7 +263,10 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		if (!descriptor) return { ran: false, reason: "unresolved" };
 		const auth = await deps.providers.auth.resolveForConnection(target, descriptor, { signal: controller.signal });
 		if (auth.refused) return { ran: false, reason: "unresolved", detail: "credential-refused" };
-		const observeOptions = { signal: controller.signal, ...(auth.apiKey ? { gatewayApiKey: auth.apiKey } : {}) };
+		const observeOptions: Parameters<typeof observeCacheDeployment>[2] = {
+			signal: controller.signal,
+			...(auth.apiKey ? { routerApiKey: auth.apiKey } : {}),
+		};
 		const selectedModel = deps.getSettings().chat.model ?? target.defaultModel ?? "";
 		const stillSelected = () =>
 			JSON.stringify(deps.providers.getConnection(target.id)) === targetSettings &&
