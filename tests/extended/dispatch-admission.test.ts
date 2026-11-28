@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainName } from "../../src/core/domain-loader.js";
 import { enterAutonomousCommitScope, setAutonomousCommitProcess } from "../../src/core/git-commit-attribution.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
+import { validateSettings } from "../../src/core/settings-validate.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
 import { routeValidationProjection } from "../../src/domains/dispatch/active-route-planner.js";
@@ -2259,7 +2260,7 @@ describe("dispatch admission boundary", () => {
 			try {
 				const run = await bundle.contract.dispatch(req);
 				const result = await run.finalPromise;
-				return result.error ?? result.status;
+				return result.outcomeDetail ?? result.outcome;
 			} catch (error) {
 				return error instanceof Error ? error.message : String(error);
 			}
@@ -2267,6 +2268,7 @@ describe("dispatch admission boundary", () => {
 		const request = (agentId: string, extra: Partial<DispatchRequest> = {}): DispatchRequest => ({
 			agentId,
 			task: "Summarize README.md",
+			executionRole: "builder",
 			requestOrigin: "user",
 			...extra,
 		});
@@ -2295,6 +2297,136 @@ describe("dispatch admission boundary", () => {
 		} finally {
 			await bundle.extension.stop?.();
 		}
+	});
+
+	it("validates external agent roles: one peer per role, never a peer id, model and thinking level only", () => {
+		const parsed = validateSettings({
+			version: 2,
+			integrations: {
+				externalAgents: {
+					entries: [
+						{
+							id: "antigravity",
+							command: "agy",
+							args: ["acp"],
+							roles: { reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" }, coder: null, other: {} },
+						},
+						{ id: "other", command: "mock-acp", roles: { reviewer: {}, tester: { thinkingLevel: "loud", tone: 1 } } },
+					],
+				},
+			},
+		});
+		deepStrictEqual(
+			parsed.settings.integrations.externalAgents.entries.map((entry) => [entry.id, entry.roles]),
+			[
+				["antigravity", { reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" }, coder: {} }],
+				["other", { tester: {} }],
+			],
+		);
+		const problems = parsed.issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n");
+		match(problems, /'antigravity' roles\.other: 'other' is an external agent id, not a role; dropped/u);
+		match(problems, /'other' roles\.reviewer: role 'reviewer' is already routed to external agent 'antigravity'/u);
+		match(problems, /roles\.tester\.thinkingLevel/u);
+		match(problems, /roles\.tester.*tone/u);
+	});
+
+	it("routes a role an external agent entry lists to that peer, with the role's model, thinking and persona", async () => {
+		const peerSettings = (): typeof DEFAULT_SETTINGS => {
+			const settings = structuredClone(DEFAULT_SETTINGS);
+			settings.safety.autonomy = "yolo";
+			settings.fleet.retry.maxRetries = 0;
+			settings.integrations.externalAgents.entries = [
+				{
+					id: "second-opinion",
+					command: "mock-acp",
+					args: [],
+					toolGovernance: "pancode-policy",
+					roles: { reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" }, oracle: {} },
+				},
+			];
+			return settings;
+		};
+		const started: Array<Record<string, unknown>> = [];
+		const withBundle = async (
+			settings: typeof DEFAULT_SETTINGS,
+			body: (bundle: ReturnType<typeof makeDispatchBundle>) => Promise<void>,
+		): Promise<void> => {
+			const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+				spawnWorker: () => {
+					started.push({ native: true });
+					throw new Error("captured native start");
+				},
+				startAcpDelegationRun: (input) => {
+					started.push({
+						agent: input.agent.id,
+						model: input.model,
+						thinkingLevel: input.thinkingLevel,
+						reviewerPersona: input.systemPrompt?.includes("# Reviewer") === true,
+					});
+					throw new Error("captured ACP start");
+				},
+			});
+			await bundle.extension.start();
+			try {
+				await body(bundle);
+			} finally {
+				await bundle.extension.stop?.();
+			}
+		};
+		const outcome = async (bundle: ReturnType<typeof makeDispatchBundle>, req: DispatchRequest): Promise<string> => {
+			try {
+				const run = await bundle.contract.dispatch(req);
+				const result = await run.finalPromise;
+				return result.outcomeDetail ?? result.outcome;
+			} catch (error) {
+				return error instanceof Error ? error.message : String(error);
+			}
+		};
+		const review = (extra: Partial<DispatchRequest> = {}): DispatchRequest => ({
+			agentId: "reviewer",
+			task: "Review the last commit",
+			executionRole: "builder",
+			requestOrigin: "user",
+			...extra,
+		});
+		const onPeer = { agent: "second-opinion", thinkingLevel: "medium", reviewerPersona: true };
+
+		await withBundle(peerSettings(), async (bundle) => {
+			match(await outcome(bundle, review()), /captured ACP start/u);
+			match(await outcome(bundle, review({ model: "gemini-4-hydrogen-low", thinkingLevel: "low" })), /captured/u);
+			// A native connection named in the call keeps the role native.
+			match(await outcome(bundle, review({ target: "default" })), /captured native start/u);
+			match(
+				await outcome(bundle, { ...review(), agentId: "oracle", requestOrigin: "agent" }),
+				/shadow or internal agent 'oracle' cannot run on external ACP agent 'second-opinion'/u,
+			);
+			// The dispatch plan pins the preview's delegation target and model; the run lands on the same peer.
+			const tool = createDispatchTool({ getAgentSpecs: () => [], dispatch: bundle.contract, getAutonomy: () => "yolo" });
+			ok(tool.prepareAdmissionArguments);
+			const prepared = tool.prepareAdmissionArguments({
+				agent: "reviewer",
+				task: "Review the last commit",
+				intent: { read_roots: ["README.md"], expected_outputs: [] },
+			});
+			strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined);
+			await tool.run(prepared, {});
+			tool.disposeAdmissionArguments?.(prepared);
+		});
+		// A fleet profile bound to the role is the operator's native choice and wins.
+		const bound = peerSettings();
+		bound.fleet.profiles.local = { connection: "default", model: "gpt-4o", thinkingLevel: "medium" };
+		bound.fleet.agentProfiles.reviewer = "local";
+		bound.connections = [{ id: "default", runtime: "openai", defaultModel: "gpt-4o" }];
+		await withBundle(bound, async (bundle) => {
+			match(await outcome(bundle, review()), /captured native start/u);
+		});
+		deepStrictEqual(started, [
+			{ ...onPeer, model: "gemini-3.8-flash-medium" },
+			{ ...onPeer, model: "gemini-4-hydrogen-low", thinkingLevel: "low" },
+			{ native: true },
+			{ ...onPeer, model: "gemini-3.8-flash-medium" },
+			{ native: true },
+		]);
 	});
 
 	it("starts a dispatch-tool ACP delegation with only the caller's model, never the delegation's agent id", async () => {

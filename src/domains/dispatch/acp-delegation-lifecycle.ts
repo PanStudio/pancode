@@ -102,6 +102,33 @@ function assertAttendedAntigravity(req: DispatchRequest, configured: DelegationA
 	);
 }
 
+/**
+ * The ACP peer a request runs on, settled before admission branches, or null for a native route. A request naming a
+ * peer as its agent runs on that peer. A role an external agent entry lists under `roles` runs on that entry, taking
+ * the role's model and thinking level where the request names none, unless the request names a native route (a
+ * connection, fleet profile or runtime) or a fleet profile is bound to the role: the operator's native choice wins.
+ * The dispatch plan pins the preview's `delegation:<id>` target, which keeps a planned role on the same peer.
+ */
+export function acpDelegationRoute(
+	req: DispatchRequest,
+	settings: EffectiveSettings,
+): Pick<DispatchRequest, "delegationAgentId" | "model" | "thinkingLevel"> | null {
+	if (req.delegationAgentId) return null;
+	const entries = settings?.integrations.externalAgents?.entries ?? [];
+	if (entries.some((entry) => entry.id === req.agentId)) return { delegationAgentId: req.agentId };
+	if (req.workerProfile !== undefined || req.workerRuntime !== undefined) return null;
+	if (settings?.fleet.agentProfiles[req.agentId] !== undefined) return null;
+	const entry = entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
+	const role = entry?.roles?.[req.agentId];
+	if (entry === undefined || role === undefined) return null;
+	if (req.target !== undefined && req.target !== `delegation:${entry.id}`) return null;
+	return {
+		delegationAgentId: entry.id,
+		...(req.model === undefined && role.model !== undefined ? { model: role.model } : {}),
+		...(req.thinkingLevel === undefined && role.thinkingLevel !== undefined ? { thinkingLevel: role.thinkingLevel } : {}),
+	};
+}
+
 export function resolveAcpDelegationLifecycle(
 	{ ledgerAssignmentsFor, maybeAgents, projectContext, safety }: AcpDelegationLifecycleScope,
 	req: DispatchRequest,
@@ -161,7 +188,9 @@ export function resolveAcpDelegationLifecycle(
 	const autonomy = "default";
 	const cwd = req.cwd ?? process.cwd();
 	const pathScope = resolveDispatchPathScope(req);
-	const personaBody = workerPersonaBody(req, null, false);
+	// A role routed to a peer carries its own persona; a peer dispatched as itself has no recipe to send.
+	const roleRecipe = req.agentId !== agentId ? (maybeAgents?.get(req.agentId) ?? null) : null;
+	const personaBody = workerPersonaBody(req, roleRecipe, false);
 	// ACP owns an unknown external tool inventory, so it receives the raw
 	// bounded persona rather than a native PanCode schema-harness claim.
 	const systemPrompt = personaBody;
