@@ -6,6 +6,7 @@ import { join, relative, resolve } from "node:path";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { ToolNames } from "../core/tool-names.js";
 import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { acceptsImageInput } from "../domains/providers/image-input.js";
@@ -676,10 +677,14 @@ export function shapeToolResult(
 			: maxBytes;
 	const images: NonNullable<typeof result.images> = [];
 	let imageBytes = 0;
+	// Keep bounded read images in session history even on non-vision models so
+	// engine/agent.ts omitImageBlocks projects them per request and switching to
+	// a vision model later sees the original image (Pi #11750 / C138).
+	const retainImages = spec.name === ToolNames.Read || acceptsImageInput({ vision: context?.supportsImages });
 	for (const image of result.images) {
 		const bytes = byteLength(image.data);
 		if (
-			acceptsImageInput({ vision: context?.supportsImages }) &&
+			retainImages &&
 			disposition?.context.mode !== "metadata-only" &&
 			bytes + imageBytes < imageMaxBytes - 512
 		) {

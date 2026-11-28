@@ -13,7 +13,6 @@ import { relativePathEscapes } from "../core/path-containment.js";
 import { packedSourceDirectory, readPackedSource } from "../core/source-pack.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
-import { acceptsImageInput } from "../domains/providers/image-input.js";
 import { ceilChars } from "../domains/session/context-accounting.js";
 import type { DocsHeadingState } from "./docs-headings.js";
 import { docsHeading } from "./docs-headings.js";
@@ -764,14 +763,6 @@ async function readImage(
 		return {
 			kind: "error",
 			message: `read: image too large (${file.bytes}B > 20MB); images are decoded whole. Downscale it first, for example with run_script and an image library.`,
-			details: { file },
-		};
-	}
-	if (!acceptsImageInput({ vision: options?.supportsImages })) {
-		return {
-			kind: "error",
-			message:
-				"IMAGE_INPUT_UNSUPPORTED: the routed model does not support image input. Choose a vision-capable model to inspect this file.",
 			details: { file },
 		};
 	}
