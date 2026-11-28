@@ -68,7 +68,7 @@ const STATE_VIEW: Record<WhyStoppedDto["state"], { label: string; tone: StatusTo
 
 const STOP_REASON_WORDS: Record<NonNullable<WhyStoppedDto["lastTurn"]>["stopReason"], string> = {
 	stop: "answer complete",
-	toolUse: "waiting on a tool call",
+	toolUse: "tool call requested",
 	length: "output limit reached",
 	error: "error",
 	aborted: "canceled",
@@ -173,7 +173,7 @@ export function projectCalls(report: CallsReportDto): readonly TelemetryCallView
 		if (call.stop?.failure) {
 			details.push({ label: "Failure", value: humanize(call.stop.failure), factRef: null });
 		} else if (call.stop?.reason) {
-			details.push({ label: "Stop", value: humanize(call.stop.reason), factRef: null });
+			details.push({ label: "Stop", value: STOP_REASON_WORDS[call.stop.reason], factRef: null });
 		}
 		const model = call.connection.reportedModel.display || call.connection.requestedModel;
 		return {

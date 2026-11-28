@@ -117,7 +117,7 @@ describe("session-journal-model", () => {
 			),
 			[
 				"Last turn stopped: answer complete",
-				"Last turn stopped: waiting on a tool call",
+				"Last turn stopped: tool call requested",
 				"Last turn stopped: output limit reached",
 				"Last turn stopped: error",
 				"Last turn stopped: canceled",
@@ -146,7 +146,7 @@ describe("session-journal-model", () => {
 				roundKind: "user",
 				toolChoice: "auto",
 				disposition,
-				stop: disposition === "incomplete" ? { reason: "error", failure: "rate_limited" } : { reason: "end_turn" },
+				stop: disposition === "incomplete" ? { reason: "error", failure: "rate_limited" } : { reason: "toolUse" },
 				usage: null,
 				usd: q(0.01, "$0.01", "own:s1#usd"),
 				pricedBy: "provider",
@@ -210,6 +210,7 @@ describe("session-journal-model", () => {
 		assert.equal(rows[0]?.tone, "fail");
 		assert.equal(rows[1]?.tone, "success");
 		assert.equal(rows[0]?.title, "main · anthropic / claude-sonnet-4");
+		assert.equal(rows[1]?.details.find((d) => d.label === "Stop")?.value, "tool call requested");
 	});
 
 	it("projects cost breakdown rows with explainable calls, tokens, and USD", () => {
