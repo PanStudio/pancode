@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { protectedArtifactStateFromSessionEntries } from "../../domains/safety/protected-artifact-history.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
-import { protectedArtifactStateFromSessionEntries } from "../../domains/session/protected-artifacts.js";
 import { replaceEngineMessages } from "../../engine/agent.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { ensureDetailLedgerForSession } from "../../tools/extension-runtime-tools.js";
