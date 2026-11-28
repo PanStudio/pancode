@@ -98,11 +98,11 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 			if (runtime && status && !status.available) {
 				for (const connection of connections) {
 					if (!connectionRequiresAuth(connection, runtime)) continue;
-					const targetStatus = auth.statusForConnection(resolveAuthConnection(connection, runtime), {
+					const connectionStatus = auth.statusForConnection(resolveAuthConnection(connection, runtime), {
 						includeFallback: false,
 					});
-					if (targetStatus.available) {
-						status = targetStatus;
+					if (connectionStatus.available) {
+						status = connectionStatus;
 						break;
 					}
 				}
@@ -175,10 +175,10 @@ export function listLogoutChoices(): LogoutChoice[] {
 		);
 		for (const connection of settings.connections) {
 			if (connection.runtime !== entry.runtimeId || !connectionRequiresAuth(connection, runtime)) continue;
-			const targetAuth = resolveAuthConnection(connection, runtime);
+			const connectionAuth = resolveAuthConnection(connection, runtime);
 			add(
-				{ id: connection.id, label: `${entry.label} connection`, group: entry.group, authConnection: targetAuth },
-				auth.statusForConnection(targetAuth, { includeFallback: false }),
+				{ id: connection.id, label: `${entry.label} connection`, group: entry.group, authConnection: connectionAuth },
+				auth.statusForConnection(connectionAuth, { includeFallback: false }),
 			);
 		}
 	}

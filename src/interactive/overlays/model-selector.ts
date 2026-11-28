@@ -541,7 +541,7 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 	};
 	const initial = build();
 	const overlayWidth = resolveOverlayWidth(tui.terminal?.columns ?? 0);
-	const activeTarget = currentSettings().chat?.connection?.trim();
+	const activeConnection = currentSettings().chat?.connection?.trim();
 	const activeModel = currentSettings().chat?.model?.trim();
 	const view = new ModelOverlayView(
 		initial.rows,
@@ -567,7 +567,7 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		},
 	);
 	if (deps.initialSelection) view.setSelectedValue(deps.initialSelection);
-	else if (activeTarget && activeModel) view.setSelectedValue(`${activeTarget}/${activeModel}`);
+	else if (activeConnection && activeModel) view.setSelectedValue(`${activeConnection}/${activeModel}`);
 	const unsubscribeHealth = deps.bus?.subscribe("provider.health_changed", () => {
 		if (view.isDisposed()) return;
 		view.replaceItems(build());

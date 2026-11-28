@@ -88,7 +88,7 @@ const stats: WelcomeDashboardStats = {
 	outputStyle: "detailed",
 	cwd: "/work/pancode",
 	workspace: null,
-	targetLabel: "blade",
+	connectionLabel: "blade",
 	modelLabel: "dynamo/qwopus3.8-27b-flash@q5_k_m",
 	route: "ready",
 	routeReason: null,

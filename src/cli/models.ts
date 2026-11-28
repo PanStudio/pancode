@@ -226,19 +226,19 @@ function compactTokenCount(value: number): string {
 
 function emptyModelsMessage(
 	args: Pick<ModelArgs, "search" | "connection">,
-	configuredTargets: number,
-	matchedTargets: number,
+	configuredConnections: number,
+	matchedConnections: number,
 ): string {
-	if (configuredTargets === 0) {
+	if (configuredConnections === 0) {
 		return "no connections configured; run `pancode configure` to add one.";
 	}
-	if (args.connection !== undefined && matchedTargets === 0) {
-		return `no connection with id ${args.connection}. ${connectionCount(configuredTargets)} configured.`;
+	if (args.connection !== undefined && matchedConnections === 0) {
+		return `no connection with id ${args.connection}. ${connectionCount(configuredConnections)} configured.`;
 	}
 	if (args.search !== undefined) {
-		return `no models matched "${args.search}" across ${connectionCount(matchedTargets)}.`;
+		return `no models matched "${args.search}" across ${connectionCount(matchedConnections)}.`;
 	}
-	return `no models found across ${connectionCount(matchedTargets)}.`;
+	return `no models found across ${connectionCount(matchedConnections)}.`;
 }
 
 function connectionCount(n: number): string {

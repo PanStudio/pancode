@@ -63,7 +63,7 @@ export function connectionRows(
 			settings.context.memory.connection === connection.id ? "memory" : null,
 		].filter((role) => role !== null);
 		const health = status?.health.status ?? "unknown";
-		const operation = options?.getTargetOperation?.(connection.id) ?? null;
+		const operation = options?.getConnectionOperation?.(connection.id) ?? null;
 		const roleText = roles.length > 0 ? roles.join("+") : GLYPH.none;
 		const healthSegment = connectionHealthSegment(health);
 		const activitySegment: SettingsValueSegment | null = operation
@@ -97,11 +97,13 @@ export function connectionRows(
 			// A target with no failure says nothing about one; `Failure reason: none` read as a failure at a glance.
 			help: `Last probe: ${lastProbe}${failureReason === null ? "" : ` ${GLYPH.sep} Failure reason: ${failureReason}`}${breakerText}`,
 			submenu: connectionActionsSubmenu(connection.id, options),
-			affordance: options?.connectTarget ? "Enter: use, connect, probe, edit, remove" : "Enter: use, probe, edit, remove",
+			affordance: options?.connectConnection
+				? "Enter: use, connect, probe, edit, remove"
+				: "Enter: use, probe, edit, remove",
 			presentationKind: "status",
 			valueSegments,
 		});
-		item.targetConsole = {
+		item.connectionConsole = {
 			health: liveHealth,
 			id: connection.id,
 			roles: roleText,
@@ -176,17 +178,17 @@ export function fleetEndpointRows(providers: ProvidersContract | undefined): Set
 		// A damaged capacity file belongs to admission. Settings still shows the configured limits.
 	}
 	const capacities = endpointCapacitiesForStatuses(providers.list());
-	const targetsByEndpoint = new Map<string, string[]>();
+	const connectionsByEndpoint = new Map<string, string[]>();
 	for (const status of providers.list()) {
 		const endpoint = endpointCapacityForStatus(status);
 		if (endpoint === null) continue;
-		targetsByEndpoint.set(endpoint.key, [...(targetsByEndpoint.get(endpoint.key) ?? []), status.connection.id]);
+		connectionsByEndpoint.set(endpoint.key, [...(connectionsByEndpoint.get(endpoint.key) ?? []), status.connection.id]);
 	}
 	return Object.entries(capacities).map(([key, endpoint]) => {
 		const slots = `slots ${usage[key] ?? 0}/${endpoint.limit}`;
 		return settingItem(`fleet.endpoints.${key}`, slots, {
 			label: `endpoint ${endpoint.label}`,
-			description: `Connections: ${(targetsByEndpoint.get(key) ?? []).join(", ")} ${GLYPH.sep} Limit source: ${endpoint.source}`,
+			description: `Connections: ${(connectionsByEndpoint.get(key) ?? []).join(", ")} ${GLYPH.sep} Limit source: ${endpoint.source}`,
 			affordance: "read-only inference endpoint capacity",
 			readOnly: true,
 			presentationKind: "status",

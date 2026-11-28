@@ -510,10 +510,10 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	if (verdict.kind === "missing-credential") {
 		const missing = firstMissing(settings) ?? { kind: "credential", target: connectionId, provider: verdict.store };
 		// A key variable a project target names is fixed in the shell or in that project file, never by configure.
-		const targetsOrigin = settingsSourceFor(layered.sources, "connections");
+		const connectionsOrigin = settingsSourceFor(layered.sources, "connections");
 		const projectFile =
-			missing.kind === "env" && (targetsOrigin === "project" || targetsOrigin === "project.local")
-				? layered.layers.find((layer) => layer.origin === targetsOrigin)?.path
+			missing.kind === "env" && (connectionsOrigin === "project" || connectionsOrigin === "project.local")
+				? layered.layers.find((layer) => layer.origin === connectionsOrigin)?.path
 				: undefined;
 		return broken(
 			`${route}; ${describeMissing(missing.kind === "env" && projectFile !== undefined ? { ...missing, projectFile } : missing).sentence}`,

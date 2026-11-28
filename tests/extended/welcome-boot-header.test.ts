@@ -1196,7 +1196,7 @@ test("first boot stacks PAN over CODE beside the facts at every tier, with no se
 					firstBoot: true,
 					cwd: "/tmp/work/pancode",
 					workspace: workspace() as never,
-					targetLabel: "dynamo",
+					connectionLabel: "dynamo",
 					modelLabel: "qwen3.8-27b",
 					route: "ready",
 					routeReason: null,
@@ -1250,7 +1250,7 @@ for (const width of [60, 80, 106, 160]) {
 			{
 				cwd: "/home/operator/projects/tinyjs",
 				workspace: workspace({ cwd: "/home/operator/projects/tinyjs" }) as never,
-				targetLabel: "openai-codex",
+				connectionLabel: "openai-codex",
 				modelLabel: "gpt-6-luna",
 				route: "ready",
 				routeReason: null,

@@ -909,9 +909,9 @@ test("routeFacts names the reported route and never guesses one it was not told"
 	assert.equal(multipleProviders.tone, "unverified");
 	assert.match(multipleProviders.title, /No connection health reported/);
 	assert.doesNotMatch(multipleProviders.spoken, /alpha|beta/);
-	const otherTarget = routeFacts({ connection: "beta", model: "m-2", thinking: "off" }, healthy);
-	assert.equal(otherTarget.tone, "unverified", "health for alpha does not verify beta");
-	assert.match(otherTarget.title, /No connection health reported/);
+	const otherConnection = routeFacts({ connection: "beta", model: "m-2", thinking: "off" }, healthy);
+	assert.equal(otherConnection.tone, "unverified", "health for alpha does not verify beta");
+	assert.match(otherConnection.title, /No connection health reported/);
 	assert.equal(routeFacts(undefined, summarizeHealth([]), { options: [] }).text, "Model not reported");
 });
 

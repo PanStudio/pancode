@@ -458,7 +458,7 @@ export async function runConfigureCommand(
 			return 2;
 		}
 	}
-	const hasTargetSetupFlag =
+	const hasConnectionSetupFlag =
 		args.id !== undefined ||
 		args.url !== undefined ||
 		args.model !== undefined ||
@@ -485,7 +485,7 @@ export async function runConfigureCommand(
 		printError(tierProblem);
 		return 2;
 	}
-	const nonInteractive = runtime !== null && hasTargetSetupFlag;
+	const nonInteractive = runtime !== null && hasConnectionSetupFlag;
 
 	if (nonInteractive && runtime) return runNonInteractive(runtime, args);
 
@@ -494,7 +494,7 @@ export async function runConfigureCommand(
 	// non-interactive stdin the wizard below would read EOF, take the default
 	// answers, write the initial settings template, and exit 0 without
 	// configuring the requested target. Reject with the missing half instead.
-	if ((runtimeId !== undefined || hasTargetSetupFlag) && !(inStream as { isTTY?: boolean }).isTTY) {
+	if ((runtimeId !== undefined || hasConnectionSetupFlag) && !(inStream as { isTTY?: boolean }).isTTY) {
 		printError(
 			runtime === null
 				? "--runtime is required when configuring a connection non-interactively"

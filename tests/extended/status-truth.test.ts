@@ -2892,7 +2892,7 @@ test("a worker run's calls that reached the provider count as sent beside the se
 
 test("Reply from names only a route that replied; an admission that never sent prints no provenance", async () => {
 	const { assistantModelLabel } = await import("../../src/core/assistant-model.js");
-	const panel = createChatPanel({ getRunTarget: () => "mock-router" });
+	const panel = createChatPanel({ getRunConnection: () => "mock-router" });
 	panel.appendUser("two");
 	panel.applyEvent({ type: "agent_start" } as never);
 	const refused = {
@@ -2923,7 +2923,7 @@ test("Reply from names only a route that replied; an admission that never sent p
 
 test("Reply from stays off a first reply from the configured route and names one from elsewhere", () => {
 	let model = "gpt-6-luna";
-	const panel = createChatPanel({ getRunTarget: () => "copilot", getRunModel: () => model });
+	const panel = createChatPanel({ getRunConnection: () => "copilot", getRunModel: () => model });
 	const reply = (wire: string): void => {
 		panel.appendUser("hi");
 		panel.applyEvent({ type: "agent_start" } as never);

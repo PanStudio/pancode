@@ -106,9 +106,9 @@ test("settings controls derive from the engine registry, write only the user lay
 		// Engine validation, not a copy of it.
 		const badChoice = await patch({ path: "chat.thinkingLevel", value: "extreme" });
 		assert.equal(badChoice.status, 422);
-		const badTarget = await patch({ path: "chat.connection", value: "no-such-connection" });
-		assert.equal(badTarget.status, 422);
-		assert.match(JSON.stringify(await badTarget.json()), /existing connection/);
+		const badConnection = await patch({ path: "chat.connection", value: "no-such-connection" });
+		assert.equal(badConnection.status, 422);
+		assert.match(JSON.stringify(await badConnection.json()), /existing connection/);
 		assert.equal((await patch({ path: "chat.retry.maxRetries", value: "many" })).status, 422);
 
 		// A connection change clears the model override, and the response says so.

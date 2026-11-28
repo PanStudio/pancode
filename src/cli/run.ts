@@ -143,25 +143,25 @@ export async function borrowHeadlessRoute(
 	model: string | undefined,
 ): Promise<{ settings: PancodeSettings; notice: string } | number | null> {
 	let settings: PancodeSettings;
-	let projectTargets: boolean;
+	let projectConnections: boolean;
 	try {
 		const layered = readStrictLayeredSettings(process.cwd());
 		settings = layered.settings;
 		// `connections` replaces wholesale across layers, so a project origin means every saved target is the project's.
-		projectTargets = settingsSourceFor(layered.sources, "connections").startsWith("project");
+		projectConnections = settingsSourceFor(layered.sources, "connections").startsWith("project");
 	} catch {
 		// The boot path reports unreadable settings with its own diagnostic.
 		return null;
 	}
 	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
-	if (projectTargets) return null;
+	if (projectConnections) return null;
 	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
 	if (connectionId !== undefined && settings.connections.some((connection) => connection.id === connectionId))
 		return null;
 	const { headlessChatRoute } = await import("./detect-chat-routes.js");
 	const found = await headlessChatRoute(settings, connectionId, {
 		...(model !== undefined ? { model } : {}),
-		projectTargets,
+		projectConnections,
 	});
 	if (found.kind === "none") {
 		// The memory refusal is the whole answer; booting on would add the generic no-target line after it.
@@ -983,10 +983,10 @@ async function runDispatch(
 		const profileConnectionId = parsed.agentProfile
 			? settings.fleet?.profiles?.[parsed.agentProfile]?.connection
 			: undefined;
-		const runtimeByTarget = new Map(settings.connections.map(({ id, runtime }) => [id, runtime] as const));
+		const runtimeByConnection = new Map(settings.connections.map(({ id, runtime }) => [id, runtime] as const));
 		const runtimeConnectionId = parsed.agentRuntime
 			? [settings.fleet?.default, ...Object.values(settings.fleet?.profiles ?? {})].find(
-					(profile) => profile?.connection && runtimeByTarget.get(profile.connection) === parsed.agentRuntime,
+					(profile) => profile?.connection && runtimeByConnection.get(profile.connection) === parsed.agentRuntime,
 				)?.connection
 			: undefined;
 		const connectionId =

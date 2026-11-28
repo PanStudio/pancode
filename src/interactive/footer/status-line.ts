@@ -384,7 +384,7 @@ export function contextOccupancyFrom(state: FooterDashboardRenderState): Context
 function renderModelSegment(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
-	includeTarget: boolean,
+	includeConnection: boolean,
 	maxModelCells: number,
 ): string {
 	const model = state.session.modelId ? clean(state.session.modelId) : null;
@@ -392,7 +392,7 @@ function renderModelSegment(
 	const rawId = model ?? clean(state.session.connection ?? "not configured");
 	const fittedModel = elideModelId(rawId, maxModelCells);
 	const paintedModel = theme.style("activeModelIdentity", fittedModel, { bold: true });
-	if (includeTarget && model !== null && connection) {
+	if (includeConnection && model !== null && connection) {
 		return `${theme.fg("footerIdentity", connection)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}`;
 	}
 	return paintedModel;
@@ -533,7 +533,7 @@ function renderStatusBar(
 		return `${identity}${railSep}${phase}`;
 	};
 
-	const includeTarget = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
+	const includeConnection = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
 	// Try progressive shedding plans until left + gap(2) + right <= innerWidth.
 	type Plan = {
 		connection: boolean;
@@ -568,7 +568,7 @@ function renderStatusBar(
 	// Elide long cwd paths (`~/…/<parent>/<dir>`, then `<dir>`) BEFORE dropping `<target>` at >= 112 cols.
 	const plans: Plan[] = [
 		{
-			connection: includeTarget,
+			connection: includeConnection,
 			autonomy: "full",
 			cwdIndex: firstCwd,
 			branch: true,
@@ -579,7 +579,7 @@ function renderStatusBar(
 			feedbackMax: fbFull,
 		},
 		{
-			connection: includeTarget,
+			connection: includeConnection,
 			autonomy: "full",
 			cwdIndex: elidedCwd,
 			branch: true,
@@ -590,7 +590,7 @@ function renderStatusBar(
 			feedbackMax: fbFull,
 		},
 		{
-			connection: includeTarget,
+			connection: includeConnection,
 			autonomy: "full",
 			cwdIndex: lastCwd,
 			branch: true,

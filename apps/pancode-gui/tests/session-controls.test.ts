@@ -38,9 +38,9 @@ test("session config retains open/load options, publishes updates, and never sav
 	const events: Event[] = [];
 	t.after(h.hub.connect(undefined, (event) => events.push(event)));
 	const before = await readFile(join(h.home.path, "acp.jsonl"), "utf8");
-	const unavailableTarget = await h.post(`${base}/config`, { configId: "connection", value: "other" });
-	assert.equal(unavailableTarget.status, 409);
-	assert.equal((await json(unavailableTarget, Problem)).code, "conflict");
+	const unavailableConnection = await h.post(`${base}/config`, { configId: "connection", value: "other" });
+	assert.equal(unavailableConnection.status, 409);
+	assert.equal((await json(unavailableConnection, Problem)).code, "conflict");
 	assert.equal((await h.post(`${base}/config`, { configId: "model", value: "not-listed" })).status, 422);
 	assert.equal(await readFile(join(h.home.path, "acp.jsonl"), "utf8"), before);
 	const choice = { configId: "model", value: "fixture-small" };

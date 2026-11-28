@@ -24,7 +24,7 @@ import type { ProviderFailureRoute } from "../renderers/provider-error.js";
 import type { ChatPanelScope } from "./scope.js";
 
 export function createChatSegments(scope: ChatPanelScope) {
-	const { options, transcript, runs, now, stamp, messageTarget } = scope;
+	const { options, transcript, runs, now, stamp, messageConnection } = scope;
 	const { invalidateEntryCache, markDirty, unfreezeTail } = scope.cache;
 	const { settleQueuedRows } = scope.workers;
 	/**
@@ -116,7 +116,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 			// With no earlier reply, the route the turn was sent to is what a reply from elsewhere would differ from.
 			// A replay has no record of it, so a replayed first reply still names its route.
 			if (before === undefined && scope.replayStampMs === undefined)
-				before = assistantModelLabel({ model: options.getRunModel?.() }, messageTarget()) ?? undefined;
+				before = assistantModelLabel({ model: options.getRunModel?.() }, messageConnection()) ?? undefined;
 			assistant.sameModelAsBefore = before === model;
 		}
 		assistant.models ??= [];

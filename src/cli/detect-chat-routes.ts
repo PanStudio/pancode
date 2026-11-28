@@ -376,13 +376,13 @@ export async function adoptDetectedChatRoute(
 ): Promise<AdoptedChatRoute | null> {
 	// The target dedicated to background memory is not a chat choice anyone made;
 	// taking it without asking would put the visible turn on the memory endpoint.
-	const memoryTarget = settings.connections.find((entry) => entry.id === settings.context.memory.connection);
+	const memoryConnection = settings.connections.find((entry) => entry.id === settings.context.memory.connection);
 	const candidates = (await detectChatRoutes(settings)).filter(
 		(candidate) =>
 			candidate.model &&
-			(memoryTarget === undefined ||
-				(candidate.connection.id !== memoryTarget.id &&
-					(memoryTarget.url === undefined || candidate.connection.url !== memoryTarget.url))),
+			(memoryConnection === undefined ||
+				(candidate.connection.id !== memoryConnection.id &&
+					(memoryConnection.url === undefined || candidate.connection.url !== memoryConnection.url))),
 	);
 	const found = candidates[0];
 	if (!found?.model) return null;
@@ -425,18 +425,18 @@ export type HeadlessChatRoute =
 export async function headlessChatRoute(
 	settings: Readonly<PancodeSettings>,
 	connectionId?: string,
-	{ model, projectTargets = false }: { model?: string; projectTargets?: boolean } = {},
+	{ model, projectConnections = false }: { model?: string; projectConnections?: boolean } = {},
 ): Promise<HeadlessChatRoute> {
-	const memoryTarget = settings.context.memory.connection;
+	const memoryConnection = settings.context.memory.connection;
 	const routes: DetectedChatRoute[] = [];
 	let reservedForMemory: string | undefined;
 	for (const candidate of await detectChatRoutes(settings, readLoopbackJson, { headless: true })) {
-		if (candidate.connection.id === memoryTarget) {
-			reservedForMemory = memoryTarget;
+		if (candidate.connection.id === memoryConnection) {
+			reservedForMemory = memoryConnection;
 			continue;
 		}
 		const fromSettings = candidate.source.startsWith("settings (");
-		if (fromSettings && projectTargets) continue;
+		if (fromSettings && projectConnections) continue;
 		// An environment key or stored login for a runtime already offered stands for the same choice.
 		if (!fromSettings && routes.some((route) => route.runtime.id === candidate.runtime.id)) continue;
 		routes.push(candidate);

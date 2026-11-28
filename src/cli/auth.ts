@@ -159,32 +159,32 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 		const runtime = getRuntimeRegistry().get(row.entry.runtimeId);
 		if (!runtime) return [runtimeRow];
 		const runtimeProviderId = resolveRuntimeAuthConnection(runtime).providerId;
-		const targetRows = connections.flatMap((connection) => {
+		const connectionRows = connections.flatMap((connection) => {
 			if (connection.runtime !== runtime.id || !connectionRequiresAuth(connection, runtime)) return [];
 			const authConnection = resolveAuthConnection(connection, runtime);
 			if (authConnection.providerId === runtimeProviderId) return [];
-			const targetStatus = auth.statusForConnection(authConnection, { includeFallback: false });
+			const connectionStatus = auth.statusForConnection(authConnection, { includeFallback: false });
 			return [
 				[
 					authConnection.providerId,
 					`${row.entry.label} (connection ${connection.id})`,
-					targetStatus.credentialType ?? "-",
-					targetStatus.available ? "present" : "absent",
-					targetStatus.detail ?? targetStatus.source,
+					connectionStatus.credentialType ?? "-",
+					connectionStatus.available ? "present" : "absent",
+					connectionStatus.detail ?? connectionStatus.source,
 				],
 			];
 		});
-		return [runtimeRow, ...targetRows];
+		return [runtimeRow, ...connectionRows];
 	});
 }
 
 function defaultAuthConnection(rows: ReadonlyArray<ConnectableProviderRow>): string | undefined {
 	const settings = readSettings();
-	const activeTarget = settings.chat.connection
+	const activeConnection = settings.chat.connection
 		? settings.connections.find((entry) => entry.id === settings.chat.connection)
 		: undefined;
-	if (activeTarget && rows.some((row) => row.entry.runtimeId === activeTarget.runtime)) {
-		return activeTarget.runtime;
+	if (activeConnection && rows.some((row) => row.entry.runtimeId === activeConnection.runtime)) {
+		return activeConnection.runtime;
 	}
 	const configured = rows.find((row) => row.connectionCount > 0);
 	if (configured) return configured.entry.runtimeId;
@@ -197,7 +197,7 @@ async function promptForLoginConnection(rows: ReadonlyArray<ConnectableProviderR
 		return null;
 	}
 	const rl = createInterface({ input, output });
-	const defaultTarget = defaultAuthConnection(rows) ?? rows[0]?.entry.runtimeId ?? "";
+	const defaultConnection = defaultAuthConnection(rows) ?? rows[0]?.entry.runtimeId ?? "";
 	try {
 		process.stdout.write("Authenticate a runtime:\n");
 		let lastGroup: ConnectableProviderRow["entry"]["group"] | null = null;
@@ -224,8 +224,8 @@ async function promptForLoginConnection(rows: ReadonlyArray<ConnectableProviderR
 		}
 		process.stdout.write("\n");
 		for (;;) {
-			const answer = (await rl.question(`Selection (number or runtime id) [${defaultTarget}]: `)).trim();
-			const value = answer.length > 0 ? answer : defaultTarget;
+			const answer = (await rl.question(`Selection (number or runtime id) [${defaultConnection}]: `)).trim();
+			const value = answer.length > 0 ? answer : defaultConnection;
 			const numeric = Number(value);
 			if (Number.isInteger(numeric) && numeric >= 1 && numeric <= rows.length) {
 				return rows[numeric - 1]?.entry.runtimeId ?? null;

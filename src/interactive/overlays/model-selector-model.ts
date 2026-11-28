@@ -343,9 +343,9 @@ export function buildModelItems(deps: {
 	settings: Readonly<PancodeSettings>;
 	providers: ProvidersContract;
 }): ModelItemsResult {
-	const activeTarget = deps.settings.chat?.connection?.trim() ?? "";
+	const activeConnection = deps.settings.chat?.connection?.trim() ?? "";
 	const activeModel = deps.settings.chat?.model?.trim() ?? "";
-	const activeRef = activeTarget && activeModel ? modelRefWords(activeTarget, activeModel) : activeTarget;
+	const activeRef = activeConnection && activeModel ? modelRefWords(activeConnection, activeModel) : activeConnection;
 	const favoriteSet = new Set(deps.settings.chat.modelPicker?.favorites ?? []);
 	const recentSet = new Set(listRecentModels({ limit: deps.settings.chat.modelPicker?.recentLimit ?? 12 }));
 	const list = [...deps.providers.list()]
@@ -353,8 +353,8 @@ export function buildModelItems(deps: {
 			return status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime);
 		})
 		.sort((a, b) => {
-			const aActive = a.connection.id === activeTarget ? 0 : 1;
-			const bActive = b.connection.id === activeTarget ? 0 : 1;
+			const aActive = a.connection.id === activeConnection ? 0 : 1;
+			const bActive = b.connection.id === activeConnection ? 0 : 1;
 			return (
 				aActive - bActive ||
 				statusPriority(a) - statusPriority(b) ||
@@ -372,7 +372,7 @@ export function buildModelItems(deps: {
 		const sourceNote = modelListNoteForStatus(status);
 		const authText = authLabel({ providers: deps.providers, status });
 		const bucket = modelBucket(status);
-		const singleTarget = list.length === 1;
+		const singleConnection = list.length === 1;
 		if (candidates.length === 0) {
 			const fallbackModel = connection.defaultModel?.trim() ?? "";
 			const resolution =
@@ -418,12 +418,12 @@ export function buildModelItems(deps: {
 				badges: capabilityBadges(rowCaps),
 				context: contextDecisionLabel(decisions),
 				maxTokens: maxTokensDecisionLabel(decisions),
-				active: connection.id === activeTarget,
+				active: connection.id === activeConnection,
 				scoped: scopeSet.has(connection.id),
 				favorite: false,
 				recent: false,
 				defaultModel: false,
-				visibleByDefault: connection.id === activeTarget || scopeSet.has(connection.id),
+				visibleByDefault: connection.id === activeConnection || scopeSet.has(connection.id),
 				selectable: false,
 			};
 			rows.push(row);
@@ -442,14 +442,14 @@ export function buildModelItems(deps: {
 			const decisions = resolution.capabilityDecisions;
 			const badges = capabilityBadges(rowCaps);
 			const exactScopeHit = scopeSet.has(rowRef);
-			const targetScopeHit = scopeSet.has(connection.id);
-			const scopeHit = exactScopeHit || targetScopeHit;
-			const active = connection.id === activeTarget && wireModel === activeModel;
+			const connectionScopeHit = scopeSet.has(connection.id);
+			const scopeHit = exactScopeHit || connectionScopeHit;
+			const active = connection.id === activeConnection && wireModel === activeModel;
 			const favorite = favoriteSet.has(rowRef) || exactScopeHit;
 			const recent = recentSet.has(rowRef);
 			const defaultModel = wireModel === connection.defaultModel;
-			const targetScopedFocus = targetScopeHit && (active || defaultModel);
-			const focusPinned = singleTarget && candidate.source === "configured";
+			const connectionScopedFocus = connectionScopeHit && (active || defaultModel);
+			const focusPinned = singleConnection && candidate.source === "configured";
 			const row: ModelRow = {
 				value: rowRef,
 				connection: connection.id,
@@ -486,7 +486,7 @@ export function buildModelItems(deps: {
 				recent,
 				defaultModel,
 				focusPinned,
-				visibleByDefault: active || favorite || recent || defaultModel || targetScopedFocus || focusPinned,
+				visibleByDefault: active || favorite || recent || defaultModel || connectionScopedFocus || focusPinned,
 				// A model that cannot call tools stays listed so the operator can see it
 				// exists and why it is refused, but it cannot be chosen for the chat role.
 				selectable: supportsAgentRoleTools(decisions),
@@ -495,9 +495,14 @@ export function buildModelItems(deps: {
 		}
 	}
 	const summary = buildSummary(rows, list.length, activeRef);
-	const activeStatus = list.find((status) => status.connection.id === activeTarget);
+	const activeStatus = list.find((status) => status.connection.id === activeConnection);
 	const notice = activeStatus
-		? newerModelNotice(activeTarget, activeModel, activeStatus.discoveredModels, activeStatus.discoveredModelCreatedAt)
+		? newerModelNotice(
+				activeConnection,
+				activeModel,
+				activeStatus.discoveredModels,
+				activeStatus.discoveredModelCreatedAt,
+			)
 		: null;
 	if (notice !== null) summary.newerModelNotice = notice;
 	return { rows, summary };

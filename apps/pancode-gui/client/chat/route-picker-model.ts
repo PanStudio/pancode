@@ -86,13 +86,13 @@ export function routePickerChoices(
 ): {
 	connections: ModelOption[];
 	models: ModelOption[];
-	targetEditable: boolean;
+	connectionEditable: boolean;
 	modelEditable: boolean;
 	needsConnectionSetup: boolean;
 } {
-	const targetControl = config?.options.find((option) => option.id === "connection");
+	const connectionControl = config?.options.find((option) => option.id === "connection");
 	const modelControl = config?.options.find((option) => option.id === "model");
-	const connections: ModelOption[] = (targetControl?.options ?? []).map((row) => ({
+	const connections: ModelOption[] = (connectionControl?.options ?? []).map((row) => ({
 		value: row.value,
 		label: row.name,
 	}));
@@ -116,9 +116,9 @@ export function routePickerChoices(
 	return {
 		connections,
 		models,
-		targetEditable: (targetControl?.options.length ?? 0) > 0,
+		connectionEditable: (connectionControl?.options.length ?? 0) > 0,
 		modelEditable: models.some((row) => row.value !== draft.model),
-		needsConnectionSetup: config?.connection === null && targetControl === undefined,
+		needsConnectionSetup: config?.connection === null && connectionControl === undefined,
 	};
 }
 

@@ -86,7 +86,7 @@ function advanceThinkingLevel(current: ThinkingLevel, available: ReadonlyArray<T
  * ids or target/model refs. Absent scope is a no-op so unconfigured users
  * feel nothing.
  */
-function advanceScopedTarget(
+function advanceScopedConnection(
 	settings: Readonly<PancodeSettings>,
 	direction: "forward" | "backward",
 ): { connection: string; model: string | null } | null {
@@ -102,10 +102,11 @@ function advanceScopedTarget(
 		return runtime !== null && isOrchestratorEligibleRuntime(runtime);
 	});
 	if (filteredScope.length === 0) return null;
-	const activeTarget = settings.chat.connection ?? "";
+	const activeConnection = settings.chat.connection ?? "";
 	const activeModel = settings.chat.model ?? "";
-	const activeCombinedRef = activeTarget.length > 0 && activeModel.length > 0 ? `${activeTarget}/${activeModel}` : "";
-	const idx = filteredScope.findIndex((entry) => entry === activeCombinedRef || entry === activeTarget);
+	const activeCombinedRef =
+		activeConnection.length > 0 && activeModel.length > 0 ? `${activeConnection}/${activeModel}` : "";
+	const idx = filteredScope.findIndex((entry) => entry === activeCombinedRef || entry === activeConnection);
 	const base = idx === -1 ? 0 : idx + (direction === "forward" ? 1 : filteredScope.length - 1);
 	const next = filteredScope[base % filteredScope.length];
 	if (!next) return null;
@@ -114,7 +115,7 @@ function advanceScopedTarget(
 	if (modelParts.length > 0) {
 		return { connection: connectionId, model: modelParts.join("/") };
 	}
-	if (activeTarget === connectionId) {
+	if (activeConnection === connectionId) {
 		return { connection: connectionId, model: activeModel || null };
 	}
 	const descriptor = settings.connections.find((entry) => entry.id === connectionId);
@@ -513,7 +514,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			return advanceThinkingLevel(thinking?.effectiveLevel ?? current.chat.thinkingLevel ?? "off", effectiveAvailable);
 		},
 		nextScopedConnection: (direction) => {
-			const next = advanceScopedTarget(getCurrentSettings(), direction);
+			const next = advanceScopedConnection(getCurrentSettings(), direction);
 			return next ? { target: next.connection, model: next.model } : null;
 		},
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),

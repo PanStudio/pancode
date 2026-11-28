@@ -238,10 +238,12 @@ function renderRouteIsland(
 	const contentWidth = Math.max(1, islandWidth - 4);
 	const rawModel = clean(state.session.modelId ?? state.session.connection ?? "not configured");
 	const connection = state.session.connectionId ? clean(state.session.connectionId) : null;
-	const targetSuffixWidth = connection && state.session.modelId ? visibleWidth(connection) + 3 : 0;
+	const connectionSuffixWidth = connection && state.session.modelId ? visibleWidth(connection) + 3 : 0;
 	const fittedModel = elideModelId(
 		rawModel,
-		targetSuffixWidth > 0 && contentWidth - targetSuffixWidth >= 12 ? contentWidth - targetSuffixWidth : contentWidth,
+		connectionSuffixWidth > 0 && contentWidth - connectionSuffixWidth >= 12
+			? contentWidth - connectionSuffixWidth
+			: contentWidth,
 	);
 	const row1Parts = [
 		theme.style("activeModelIdentity", fittedModel, { bold: true }),

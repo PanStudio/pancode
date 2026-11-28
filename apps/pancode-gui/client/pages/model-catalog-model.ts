@@ -26,7 +26,7 @@ const noCatalog = (note: string): ModelCatalogView => ({ models: null, defaultMo
 export function modelCatalogView(input: {
 	/** The saved or drafted target; empty when the target setting is automatic. */
 	readonly connectionId: string;
-	readonly targetLabel: string;
+	readonly connectionLabel: string;
 	readonly inventory: {
 		readonly pending: boolean;
 		readonly connections: readonly CatalogConnection[] | null;
@@ -37,7 +37,7 @@ export function modelCatalogView(input: {
 }): ModelCatalogView {
 	const { connectionId, inventory, check } = input;
 	if (connectionId === "")
-		return noCatalog(`${input.targetLabel} is automatic, so type an exact model id or choose a connection first.`);
+		return noCatalog(`${input.connectionLabel} is automatic, so type an exact model id or choose a connection first.`);
 	if (inventory.pending) return noCatalog(`Reading ${connectionId}'s models…`);
 	if (!inventory.connections)
 		return noCatalog(`The connection list could not be read${inventory.error !== null ? `: ${inventory.error}` : "."}`);

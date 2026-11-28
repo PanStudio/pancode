@@ -59,7 +59,7 @@ export interface OverlayModelSelectorsDeps {
 	/** Settings → Targets shows this process's dispatch breaker state per route. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	/** Settings → Targets "connect" runs the auth flow over the open settings overlay. */
-	connectTarget?: (connectionId: string, options?: { replaceKey?: boolean }) => Promise<void> | void;
+	connectConnection?: (connectionId: string, options?: { replaceKey?: boolean }) => Promise<void> | void;
 	/** Settings → Advanced offers detected agents on the delegation.agents row. */
 	getInteropProposals?: () => ReadonlyArray<InteropProposal>;
 	openModelOverlay?: typeof openModelOverlay;
@@ -252,10 +252,14 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			? modelResidencySentence(modelResidencyWord(status, ref.model), ref.model, ref.connection)
 			: null;
 		const live = deps.getSettings?.()?.chat;
-		const liveTarget = live?.connection?.trim() ?? "";
+		const liveConnection = live?.connection?.trim() ?? "";
 		const liveModel = live?.model?.trim() ?? "";
 		const current =
-			liveTarget.length === 0 ? null : liveModel.length === 0 ? liveTarget : `${liveTarget} ${GLYPH.sep} ${liveModel}`;
+			liveConnection.length === 0
+				? null
+				: liveModel.length === 0
+					? liveConnection
+					: `${liveConnection} ${GLYPH.sep} ${liveModel}`;
 		deps.transitions.handle = openModelScope(deps.tui, {
 			ref,
 			...(saveOnly ? { saveOnly } : {}),
@@ -295,7 +299,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			...(rowId ? { rowId } : {}),
 			...(deps.getFleetNodes ? { getFleetNodes: deps.getFleetNodes } : {}),
 			...(deps.getRouteBreakers ? { getRouteBreakers: deps.getRouteBreakers } : {}),
-			...(deps.connectTarget ? { connectTarget: deps.connectTarget } : {}),
+			...(deps.connectConnection ? { connectConnection: deps.connectConnection } : {}),
 			...(deps.getInteropProposals ? { getInteropProposals: deps.getInteropProposals } : {}),
 			...(deps.settingOrigin ? { settingOrigin: deps.settingOrigin } : {}),
 			writeSettings: (next) => {

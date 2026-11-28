@@ -89,7 +89,7 @@ export function buildSettingItems(
 		(agentId) => selectListSubmenu(`Select the profile for ${agentId}`, profileNameChoices(live)),
 		(agentId, profile) => `${agentId} -> ${profile}`,
 	);
-	const targetSubmenu = options?.providers
+	const connectionSubmenu = options?.providers
 		? selectConnectionSubmenu(options.providers)
 		: editTextSubmenu("Connection id");
 	const orchestratorModelSubmenu = options?.providers
@@ -98,7 +98,7 @@ export function buildSettingItems(
 	const workerModelSubmenu = options?.providers
 		? selectModelSubmenu(options.providers, () => live().fleet.default.connection ?? undefined)
 		: editTextSubmenu("Type model name");
-	const backgroundTargetSubmenu = options?.providers
+	const backgroundConnectionSubmenu = options?.providers
 		? selectOptionalBackgroundConnectionSubmenu(options.providers)
 		: editTextSubmenu("Memory connection id", "Leave memory connection and model blank to use the chat route.");
 	const backgroundModelSubmenu = options?.providers
@@ -150,7 +150,7 @@ export function buildSettingItems(
 			values: orchestratorThinking.values,
 		}),
 		settingItem("chat.connection", settings.chat.connection ?? "(unset)", {
-			submenu: targetSubmenu,
+			submenu: connectionSubmenu,
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
 		settingItem("chat.model", settings.chat.model ?? "(connection default)", {
@@ -159,7 +159,7 @@ export function buildSettingItems(
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
 		settingItem("context.memory.connection", `${memoryRouteNote}${memoryRoute.target ?? "(unset)"}`, {
-			submenu: backgroundTargetSubmenu,
+			submenu: backgroundConnectionSubmenu,
 			editValue: settings.context.memory.connection ?? "",
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
@@ -191,7 +191,7 @@ export function buildSettingItems(
 			values: ["true", "false"],
 		}),
 		settingItem("fleet.default.connection", settings.fleet.default.connection ?? "(unset)", {
-			submenu: targetSubmenu,
+			submenu: connectionSubmenu,
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
 		settingItem("fleet.default.model", settings.fleet.default.model ?? "(connection default)", {
@@ -776,8 +776,8 @@ function systemOneRows(
 	live: () => Readonly<PancodeSettings>,
 ): SettingsCenterItem[] {
 	const engineNames = Object.keys(live().systemOne.engines);
-	const targetNames = settings.connections.map((connection) => connection.id);
-	const useChoices = [...new Set(["jev", "memory", "main", ...engineNames, ...targetNames])];
+	const connectionNames = settings.connections.map((connection) => connection.id);
+	const useChoices = [...new Set(["jev", "memory", "main", ...engineNames, ...connectionNames])];
 	const { use } = settings.systemOne;
 	return [
 		settingItem("systemOne.use", Array.isArray(use) ? use.join(", ") : (use ?? SITE_OFF_CHOICE), {

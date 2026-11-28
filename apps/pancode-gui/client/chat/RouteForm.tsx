@@ -75,27 +75,27 @@ export function RouteForm({
 		requested?.connection === (config?.connection ?? ""),
 	);
 	const draft = draftWithSupportedThinking(requested, thinkingLevels);
-	const chosenTarget = draft?.connection ?? "";
+	const chosenConnection = draft?.connection ?? "";
 	// The chosen target is asked for its catalog at most every five minutes, so the list is what the
 	// endpoint offers rather than what the configuration last recorded.
 	const catalogCheck = useQuery({
-		queryKey: ["session-connection-probe", sessionId, chosenTarget],
+		queryKey: ["session-connection-probe", sessionId, chosenConnection],
 		queryFn: async () => {
 			const result = await client.call(routes.probeSessionConnection, {
-				params: { id: sessionId, connectionId: chosenTarget },
+				params: { id: sessionId, connectionId: chosenConnection },
 				query: {},
 				body: {},
 			});
 			void queries.invalidateQueries({ queryKey: ["session-connections", sessionId] });
 			return result;
 		},
-		enabled: chosenTarget !== "" && probe,
+		enabled: chosenConnection !== "" && probe,
 		staleTime: 5 * 60_000,
 		retry: false,
 	});
 	const catalogFor = (connection: string) =>
 		connections.data?.connections.find((row) => row.id === connection)?.models ?? null;
-	const models = chosenTarget === "" ? null : catalogFor(chosenTarget);
+	const models = chosenConnection === "" ? null : catalogFor(chosenConnection);
 	const [recoveryRequired, setRecoveryRequired] = useState(false);
 	const refresh = useMutation({
 		meta: { errorSurface: "inline" },
@@ -157,14 +157,14 @@ export function RouteForm({
 	const changed = conversationChanges(draft, reported, thinkingLevels).length > 0;
 	const savedReported = routeDraft(sessionSettings.data, config, "every-project");
 	const defaultChanged = savedReported !== null && Object.keys(savedRoutePatch(draft, savedReported)).length > 0;
-	const modelNeedsTarget = draft.connection === "" && draft.model.trim() !== "";
+	const modelNeedsConnection = draft.connection === "" && draft.model.trim() !== "";
 	const edit = (next: Partial<RouteDraft>) => {
 		setEdited({ ...draft, ...next });
 		save.reset();
 		saveDefault.reset();
 	};
 	const note = catalogNote({
-		connection: chosenTarget,
+		connection: chosenConnection,
 		models,
 		asking: catalogCheck.isFetching,
 		answer: catalogCheck.data,
@@ -185,7 +185,7 @@ export function RouteForm({
 				<select
 					id={connectionId}
 					value={draft.connection}
-					disabled={locked || !choices.targetEditable}
+					disabled={locked || !choices.connectionEditable}
 					onChange={(event) => {
 						const connection = event.target.value;
 						edit({
@@ -244,7 +244,7 @@ export function RouteForm({
 					</Link>{" "}
 					to select one for chat, then open a new conversation.
 				</p>
-			) : modelNeedsTarget ? (
+			) : modelNeedsConnection ? (
 				<p role="alert">Choose a connection before naming a model.</p>
 			) : null}
 			<p className="route-picker__scope" id={scopeId}>
@@ -320,7 +320,7 @@ export function RouteForm({
 					type="button"
 					className="primary"
 					aria-describedby={scopeId}
-					disabled={locked || !changed || modelNeedsTarget}
+					disabled={locked || !changed || modelNeedsConnection}
 					onClick={() => save.mutate({ ...draft })}
 				>
 					{save.isPending ? "Applying…" : "Apply to this conversation"}
@@ -328,7 +328,7 @@ export function RouteForm({
 				{canSaveDefault ? (
 					<button
 						type="button"
-						disabled={locked || !defaultChanged || modelNeedsTarget}
+						disabled={locked || !defaultChanged || modelNeedsConnection}
 						onClick={() => saveDefault.mutate({ ...draft })}
 					>
 						{saveDefault.isPending ? "Saving default…" : "Save as default"}

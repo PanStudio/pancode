@@ -15,10 +15,10 @@ export function applyRouteOverlay(
 ): PancodeSettings {
 	const next = structuredClone(settings);
 	if (!overrides) return next;
-	const previousTarget = next.chat.connection;
+	const previousConnection = next.chat.connection;
 	if (overrides.connection !== undefined) {
 		next.chat.connection = overrides.connection;
-		if (overrides.model === undefined && (previousTarget !== overrides.connection || !next.chat.model)) {
+		if (overrides.model === undefined && (previousConnection !== overrides.connection || !next.chat.model)) {
 			const connection = next.connections.find((entry) => entry.id === overrides.connection);
 			if (connection) next.chat.model = connection.defaultModel ?? null;
 		}
