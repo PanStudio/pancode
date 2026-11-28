@@ -190,6 +190,8 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		if (entry.body.reason !== undefined) directive.reason = entry.body.reason;
 	},
 	grant: (acc, { id, body: { kind: _, ...grant } }) => {
+		const known = acc.grants.get(grant.request);
+		if (known !== undefined && grantStep(grant.state) <= grantStep(known.state)) return;
 		acc.grants.set(grant.request, { ...grant, entry: id });
 	},
 	stop: (acc, { id, author, body }) => {
@@ -406,6 +408,24 @@ export class LedgerFold {
 	has(id: string): boolean {
 		return this.collectives.has(id);
 	}
+}
+
+/**
+ * A request moves pending, then authorized, then to one terminal state (spec 2.3). A later entry that does not move it
+ * forward, such as an answer recorded after the request expired, changes nothing.
+ */
+function grantStep(state: GrantView["state"]): number {
+	return state === "pending" ? 0 : state === "authorized" ? 1 : 2;
+}
+
+/** Whether the broker can still decide or finish this request. */
+export function grantOpen(grant: Pick<GrantView, "state">): boolean {
+	return grantStep(grant.state) < 2;
+}
+
+/** The requests in one collective still waiting for a decision, oldest first. */
+export function pendingGrants(view: Pick<CollectiveView, "grants">): GrantView[] {
+	return view.grants.filter((grant) => grant.state === "pending");
 }
 
 export function foldLedger(entries: Iterable<LedgerEntry>): AgentivesState {

@@ -37,9 +37,11 @@ export type {
 	TaskView,
 	VerdictView,
 } from "./fold.js";
-export { foldLedger } from "./fold.js";
+export { foldLedger, grantOpen, pendingGrants } from "./fold.js";
 export type {
 	AttemptEnd,
+	GrantFact,
+	LedgerSeat,
 	LedgerSeatRef,
 	OpenCollectiveInput,
 	OpenPeerCollectiveInput,
@@ -50,6 +52,7 @@ export type {
 export {
 	assignSeat,
 	closeCollective,
+	collectiveGrants,
 	deleteLedger,
 	endSeat,
 	followMainPeerData,
@@ -60,6 +63,7 @@ export {
 	openCollective,
 	openPeerCollective,
 	readLedgerSource,
+	recordGrant,
 	releaseHostLedger,
 	skipTasks,
 } from "./host.js";
