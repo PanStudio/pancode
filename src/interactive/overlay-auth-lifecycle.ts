@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
+import { openBrowser } from "../core/open-browser.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import {
 	type ConnectionStatus,
@@ -11,7 +12,6 @@ import {
 } from "../domains/providers/index.js";
 import type { OAuthSelectPrompt } from "../engine/oauth.js";
 import type { OverlayHandle, TUI } from "../engine/tui.js";
-import { maybeOpenExternalUrl } from "./open-external-url.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import { type AuthDialogHandle, openAuthDialog, sanitizeAuthText, sanitizeAuthUrl } from "./overlays/auth-dialog.js";
 
@@ -298,7 +298,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 									"Waiting for the browser callback. A manual code prompt will appear if needed.",
 								].filter(Boolean),
 							);
-							maybeOpenExternalUrl(safeUrl);
+							openBrowser(safeUrl);
 						},
 						onDeviceCode: ({ verificationUri, userCode, openBrowserOnConfirm, copyCodeOnConfirm }) => {
 							const safeUri = sanitizeAuthUrl(verificationUri);
@@ -310,7 +310,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 								userCode: safeCode,
 								...(openBrowserOnConfirm === undefined ? {} : { openBrowserOnConfirm }),
 								...(copyCodeOnConfirm === undefined ? {} : { copyCodeOnConfirm }),
-								openBrowser: maybeOpenExternalUrl,
+								openBrowser: (url) => void openBrowser(url),
 							});
 						},
 						onPrompt: async (prompt) => (await dialog.controller.prompt(prompt.message)).trim(),

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { openBrowser } from "../../core/open-browser.js";
 import {
 	type Component,
 	getKeybindings,
@@ -13,7 +14,6 @@ import {
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
-import { maybeOpenExternalUrl } from "../open-external-url.js";
 import { buildResponsiveHint, FocusBox, fitRow, type HintEntry, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { type Fact, factRows, GLYPH, pancodeTheme, selectionRow, statusChip, titleRow } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
@@ -227,7 +227,7 @@ function createAuthDialogController(
 		}
 		if (open) {
 			try {
-				const openFn = action.openBrowser ?? maybeOpenExternalUrl;
+				const openFn = action.openBrowser ?? ((url: string) => void openBrowser(url));
 				openFn(sanitizeAuthUrl(action.verificationUri));
 			} catch {
 				// Launcher failures must not interrupt sign-in.
