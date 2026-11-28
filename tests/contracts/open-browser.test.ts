@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { it } from "node:test";
-import { openableUrl, openBrowser, windowsUrlOpener } from "../../src/core/open-browser.js";
+import { browserEnvOpener, openableUrl, openBrowser, windowsUrlOpener } from "../../src/core/open-browser.js";
 
 it("hands the opener the parsed URL with shell-active characters percent-encoded, and refuses other schemes", () => {
 	strictEqual(openableUrl("https://x.example/d?c=$(calc.exe)"), "https://x.example/d?c=%24%28calc.exe%29");
@@ -96,6 +96,43 @@ it("starts wslview from / so deep Linux directories do not break WSL interop", {
 		const record = JSON.parse(readFileSync(seen, "utf8")) as { cwd: string; args: string[] };
 		strictEqual(record.cwd, "/");
 		deepStrictEqual(record.args, ["https://example.com/login"]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+it("reads BROWSER as gh and git do: words plus the URL, or the URL in place of %s, and nothing when unset", () => {
+	const url = "https://example.com/a?b=$&c";
+	deepStrictEqual(browserEnvOpener(url, { BROWSER: "true" }), ["true", [url]]);
+	deepStrictEqual(browserEnvOpener(url, { BROWSER: " firefox  --new-window " }), ["firefox", ["--new-window", url]]);
+	deepStrictEqual(browserEnvOpener(url, { BROWSER: "chrome --app=%s --x" }), ["chrome", [`--app=${url}`, "--x"]]);
+	for (const BROWSER of [undefined, "", "   "]) strictEqual(browserEnvOpener(url, { BROWSER }), null);
+});
+
+it("runs BROWSER instead of xdg-open on a desktop, and opens nothing over SSH", {
+	skip: process.platform !== "linux",
+}, async () => {
+	const dir = mkdtempSync(path.join(tmpdir(), "pancode-browser-env-"));
+	try {
+		const seen = path.join(dir, "seen.json");
+		const xdg = path.join(dir, "xdg-called");
+		writeFileSync(
+			path.join(dir, "fake-browser"),
+			`#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify(process.argv.slice(2)))' ${JSON.stringify(seen)} "$@"\n`,
+		);
+		writeFileSync(path.join(dir, "xdg-open"), `#!/bin/sh\necho called > ${JSON.stringify(xdg)}\n`);
+		chmodSync(path.join(dir, "fake-browser"), 0o755);
+		chmodSync(path.join(dir, "xdg-open"), 0o755);
+		const env = { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, DISPLAY: ":7", BROWSER: `${dir}/fake-browser --flag` };
+		strictEqual(openBrowser("https://example.com/login?code=1", env), true);
+		const deadline = Date.now() + 10_000;
+		while (!existsSync(seen) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+		deepStrictEqual(JSON.parse(readFileSync(seen, "utf8")), ["--flag", "https://example.com/login?code=1"]);
+		rmSync(seen);
+		strictEqual(openBrowser("https://example.com/login", { ...env, SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" }), false);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		strictEqual(existsSync(seen), false);
+		strictEqual(existsSync(xdg), false);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import type { ExtensionObservationV2 } from "@pancode/sdk/extension";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { ModelTier } from "../../src/core/model-tier.js";
-import { hostCheckpoint } from "../../src/domains/memory/compaction/compact.js";
+import { hostCheckpoint } from "../../src/domains/memory/compaction/ledger-extract.js";
 import type { MiddlewareContract, MiddlewareHookInput } from "../../src/domains/middleware/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";

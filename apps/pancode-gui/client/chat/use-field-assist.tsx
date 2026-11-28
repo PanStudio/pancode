@@ -8,8 +8,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
-import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
+import { workspaceFilesQuery } from "../api/route-queries.js";
 import { type HistoryBrowse, readHistory, stepHistory } from "./composer-history.js";
 import { SuggestionPalette, suggestionOptionId } from "./MentionPalette.js";
 import { applyMention, mentionQuery } from "./mention-model.js";
@@ -51,17 +51,8 @@ export function useFieldAssist({
 	const mention = workspaceId !== null && text.includes("@") ? mentionQuery(text, caret) : null;
 	const key = mention === null ? null : `${mention.start}:${mention.path}`;
 	const files = useQuery({
-		queryKey: ["workspace-files", workspaceId, mention?.path ?? ""],
-		queryFn: () =>
-			client.call(routes.workspaceFiles, {
-				params: { id: workspaceId ?? "" },
-				query: { input: mention?.path ?? "" },
-				body: {},
-			}),
+		...workspaceFilesQuery(client, workspaceId, mention?.path ?? ""),
 		enabled: mention !== null,
-		staleTime: 4_000,
-		retry: false,
-		placeholderData: (previous) => previous,
 	});
 	const matches = mention === null ? [] : (files.data?.matches ?? []);
 	const open = matches.length > 0 && dismissed !== key;

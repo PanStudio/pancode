@@ -49,6 +49,57 @@ export function autonomyMenu(autonomy: AutonomyRead, saved?: AutonomyLevel): Aut
 	};
 }
 
+export const AUTONOMY_LEVEL_META: Readonly<
+	Record<AutonomyLevel, { label: string; short: string; icon: "shield" | "bolt" }>
+> = {
+	default: { label: "Default", short: "Default", icon: "shield" },
+	yolo: { label: "YOLO", short: "YOLO", icon: "bolt" },
+};
+
+export interface AutonomyFace {
+	readonly title: string;
+	readonly short: string;
+	readonly icon: "shield" | "bolt";
+}
+
+export function autonomyFace(level: AutonomyLevel, menu: AutonomyMenu): AutonomyFace {
+	if (menu.unrecognized !== undefined) {
+		return {
+			title: `Mode: ${menu.unrecognized}. ${UNRECOGNIZED_MODE_NOTE}`,
+			short: `Mode: ${menu.unrecognized}`,
+			icon: "shield",
+		};
+	}
+	const selected = menu.rows.find((row) => row.current);
+	return {
+		title: `${AUTONOMY_LEVEL_META[level].label}. ${selected?.description ?? ""}`,
+		short: AUTONOMY_LEVEL_META[level].short,
+		icon: AUTONOMY_LEVEL_META[level].icon,
+	};
+}
+
+export interface AutonomyConfirmState {
+	readonly switchYolo: boolean;
+	readonly saveDefaultOffer: AutonomyLevel | undefined;
+	readonly confirmDefaultYolo: boolean;
+}
+
+/**
+ * Decides which confirmation or default-save prompt is active. A live switch to `yolo` clears a stale
+ * session-switch prompt, and an unrecognized mode suppresses every prompt.
+ */
+export function autonomyConfirmState(
+	level: AutonomyLevel,
+	menu: AutonomyMenu,
+	confirming: boolean,
+	confirmingDefault: boolean,
+): AutonomyConfirmState {
+	const switchYolo = confirming && menu.unrecognized === undefined && level !== "yolo";
+	const confirmDefaultYolo = confirmingDefault && menu.saveDefault === "yolo";
+	const saveDefaultOffer = !switchYolo && !confirmDefaultYolo ? menu.saveDefault : undefined;
+	return { switchYolo, saveDefaultOffer, confirmDefaultYolo };
+}
+
 /**
  * The autonomy read and the pushed session telemetry describe the same state when their level and
  * source agree. The push is then the newer of the two for the fields the read's projection does not
