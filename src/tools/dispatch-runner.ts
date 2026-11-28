@@ -344,7 +344,7 @@ export async function runDispatchTool(
 			review = {
 				...review,
 				reviewer: reviewer.agent,
-				target: reviewer.target,
+				target: reviewer.connection,
 				model: reviewer.model,
 				node: reviewer.node,
 				resolvedTasks: resolvedPlan.tasks,
@@ -555,7 +555,7 @@ export async function runDispatchTool(
 				}
 				compete = {
 					...compete,
-					judge: { agent: judge.agent, target: judge.target, model: judge.model, node: judge.node },
+					judge: { agent: judge.agent, target: judge.connection, model: judge.model, node: judge.node },
 					resolvedTasks: resolvedPlan.tasks,
 				};
 			}

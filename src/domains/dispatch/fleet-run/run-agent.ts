@@ -115,7 +115,7 @@ export async function runFleetAgentStep(
 				}
 			: {}),
 		...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-		...(step.connection !== undefined ? { target: step.connection } : {}),
+		...(step.connection !== undefined ? { connection: step.connection } : {}),
 		...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 		...(step.expect === "red" ? { expect: "red" as const } : {}),
 		...(step.plan !== undefined

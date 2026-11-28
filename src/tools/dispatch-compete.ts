@@ -308,7 +308,7 @@ function buildCompeteJudgeRequest(input: {
 			packet: packetProvenance(judgePacket),
 		},
 		...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
-		...(compete.judge?.target !== undefined ? { target: compete.judge.target } : {}),
+		...(compete.judge?.target !== undefined ? { connection: compete.judge.target } : {}),
 		...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
 		...(base.plan !== undefined ? { plan: base.plan } : {}),
 		...(base.parentToolCallId !== undefined ? { parentToolCallId: base.parentToolCallId } : {}),

@@ -84,7 +84,7 @@ function approvedRouteHolds(
 	if (artifact.source?.kind !== "scout-transition") {
 		return (
 			resolution.agentId === task.agent &&
-			resolution.targetId === task.target &&
+			resolution.targetId === task.connection &&
 			resolution.wireModelId === task.model &&
 			node.id === task.node
 		);

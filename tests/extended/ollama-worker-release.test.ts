@@ -112,7 +112,7 @@ async function dispatchReportingWorker(url: string, load: Record<string, unknown
 			task: "Inspect the fixture input and report available evidence.",
 			executionRole: "explorer",
 			requestOrigin: "internal",
-			target: "ollama-t",
+			connection: "ollama-t",
 			model: MODEL,
 		});
 		ok(worker);

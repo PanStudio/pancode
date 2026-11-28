@@ -159,6 +159,29 @@ describe("dispatch admission boundary", () => {
 		});
 	});
 
+	it("pins the connection and the failover envelope under the connection key only", () => {
+		const request = { agentId: "scout", task: "Inspect the source" };
+		const candidate = { agentId: "scout", connection: "mini", model: "gemma", node: "local" };
+		const validated = validateJobSpec({
+			...request,
+			connection: "mini",
+			failover: "approved",
+			allowedCandidates: [candidate],
+		});
+		ok(validated.ok);
+		strictEqual(validated.spec.connection, "mini");
+		deepStrictEqual(validated.spec.allowedCandidates, [candidate]);
+		deepStrictEqual(validateJobSpec({ ...request, target: "mini" }), { ok: false, errors: ["unknown key: target"] });
+		const { connection, ...oldCandidate } = candidate;
+		deepStrictEqual(
+			validateJobSpec({ ...request, failover: "approved", allowedCandidates: [{ ...oldCandidate, target: connection }] }),
+			{
+				ok: false,
+				errors: ["allowedCandidates must be a non-empty array of exact {agentId, connection, model, node} tuples"],
+			},
+		);
+	});
+
 	it("refuses a harness-origin coder in dispatch and preview and admits shadow Scout to worker creation", async () => {
 		let starts = 0;
 		const bundle = makeDispatchBundle(dispatchStubContext(), {
@@ -364,7 +387,7 @@ describe("dispatch admission boundary", () => {
 				agentId: "scout",
 				task,
 				executionRole: "explorer",
-				target: "codex",
+				connection: "codex",
 				model: "gpt-6-luna",
 			});
 		try {
@@ -2151,7 +2174,7 @@ describe("dispatch admission boundary", () => {
 			agentId: "architect",
 			task: "Draft a design note for splitting the dispatch ledger into two files.",
 			executionRole: "builder" as const,
-			target: "claude-worker",
+			connection: "claude-worker",
 			model: "sonnet",
 			cwd,
 		};

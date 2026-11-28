@@ -214,7 +214,7 @@ describe("retry target selection", () => {
 		const fleet = await retryFleet(["default", "sick", "good"], new Set(["default", "sick"]), new Set());
 		try {
 			// A pinned run trips the breaker on sick; its exact retry stays on sick.
-			const pinned = await fleet.bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir, target: "sick" });
+			const pinned = await fleet.bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir, connection: "sick" });
 			await pinned.finalPromise;
 			await fleet.waitForSpawns(2);
 			const first = await fleet.bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir });
@@ -255,7 +255,7 @@ describe("retry target selection", () => {
 				await fleet.bundle.contract.assignments?.get(first.runId)?.terminal;
 				return fleet.bundle.contract.assignments?.get(first.runId);
 			};
-			const pinned = await settle({ target: "default" });
+			const pinned = await settle({ connection: "default" });
 			deepStrictEqual(fleet.spawned, ["default"]);
 			strictEqual(pinned?.status, "failed");
 			strictEqual(
@@ -290,13 +290,13 @@ describe("retry target selection", () => {
 		try {
 			const scope = declaredScopeIntent({ readRoots: ["src/"] });
 			ok(scope.ok);
-			const settle = async (pins: { target?: string }, free: boolean) => {
+			const settle = async (pins: { connection?: string }, free: boolean) => {
 				models.length = 0;
 				const first = await fleet.bundle.contract.dispatch({
 					...REQUEST,
 					cwd: scratch.dir,
 					intent: scope.intent,
-					target: "default",
+					connection: "default",
 					model: "gpt-4o",
 					node: "local",
 					failover: "none",
@@ -308,7 +308,7 @@ describe("retry target selection", () => {
 			};
 			const stays =
 				"obligation observed-evidence unmet, not retried because the route is explicitly pinned to default/gpt-4o";
-			const pinned = await settle({ target: "default" }, false);
+			const pinned = await settle({ connection: "default" }, false);
 			deepStrictEqual(models, ["gpt-4o"], "an explicit pin never moves");
 			strictEqual(pinned?.outcomeDetail, stays);
 			// An approved Scout continuation: balanced posture, sealed tuple, failover none, no envelope.
@@ -522,7 +522,7 @@ describe("context overflow retry", () => {
 			windows: { default: 8192, big: 32768 },
 		});
 		try {
-			const assignment = await settle(fleet, { ...REQUEST, target: "default" });
+			const assignment = await settle(fleet, { ...REQUEST, connection: "default" });
 			deepStrictEqual(fleet.spawned, ["default"]);
 			strictEqual(assignment?.status, "failed");
 			strictEqual(

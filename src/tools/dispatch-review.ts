@@ -310,7 +310,7 @@ export async function runReviewGated(
 				...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
 				...(review.node !== undefined ? { node: review.node } : {}),
 				...(review.model !== undefined ? { model: review.model } : {}),
-				...(review.target !== undefined ? { target: review.target } : {}),
+				...(review.target !== undefined ? { connection: review.target } : {}),
 				...(base.plan !== undefined ? { plan: base.plan } : {}),
 				...(base.parentToolCallId !== undefined ? { parentToolCallId: base.parentToolCallId } : {}),
 				...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),

@@ -293,7 +293,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	}
 	const effectiveRoute = {
 		agentId: req.agentId,
-		target: lifecycle.target.target.id,
+		connection: lifecycle.target.target.id,
 		model: lifecycle.target.wireModelId,
 		node: placement?.node?.id ?? "local",
 	};

@@ -96,7 +96,7 @@ async function setup(beforeMetadata?: () => Promise<void>) {
 			agentId: "oracle",
 			executionRole: "explorer" as const,
 			task: "Compute 17 times 19.",
-			target: "worker",
+			connection: "worker",
 			model: fixture.modelId,
 			thinkingLevel: "off" as const,
 			cwd: env.dir,

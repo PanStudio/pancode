@@ -571,7 +571,7 @@ async function runFleetTracked(
 					executionRole: step.executionRole,
 					task: step.task,
 					...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-					...(step.connection !== undefined ? { target: step.connection } : {}),
+					...(step.connection !== undefined ? { connection: step.connection } : {}),
 					...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 				};
 				const endpoint = dispatch.preview(request).endpoint;

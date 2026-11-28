@@ -141,12 +141,14 @@ export function cloneApprovedAssignmentRoute(value: ApprovedAssignmentRoute): Ap
 
 export function approvedRouteCandidates(value: ApprovedAssignmentRoute): DispatchFailoverCandidate[] {
 	assertApprovedAssignmentRoute(value);
-	return [value.decision.selected, ...value.decision.approvedFallbacks].map((candidate) => ({
-		agentId: candidate.agentId,
-		target: candidate.targetId,
-		model: candidate.modelId,
-		node: candidate.nodeId,
-	}));
+	return [value.decision.selected, ...value.decision.approvedFallbacks].map(
+		(candidate): DispatchFailoverCandidate => ({
+			agentId: candidate.agentId,
+			connection: candidate.targetId,
+			model: candidate.modelId,
+			node: candidate.nodeId,
+		}),
+	);
 }
 
 /** Recheck every capability dimension that must survive a recovery-role prompt change. */

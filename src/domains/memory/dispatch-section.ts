@@ -92,7 +92,7 @@ export function withDispatchMemory(
 				settings,
 				route: {
 					agentId: request.agentId,
-					...(request.target !== undefined ? { target: request.target } : {}),
+					...(request.connection !== undefined ? { target: request.connection } : {}),
 					...(request.workerProfile !== undefined ? { workerProfile: request.workerProfile } : {}),
 					...(request.workerRuntime !== undefined ? { workerRuntime: request.workerRuntime } : {}),
 				},

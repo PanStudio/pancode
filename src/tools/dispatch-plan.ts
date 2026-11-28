@@ -96,7 +96,7 @@ export interface DispatchPlanTaskView {
 	nodeKind?: "local" | "ssh";
 	nodeHost?: string;
 	/** Effective configured target id used as the execution pin. */
-	target?: string;
+	connection?: string;
 	/** Coordinator role when the topology expands one user task into several runs. */
 	role?: "task" | "builder" | "reviewer" | "candidate" | "judge" | "member" | "synthesis";
 	council?: { label: string; color?: string; round: number; rounds: number; synthesis: "none" | "judge" | "vote" };
@@ -177,7 +177,7 @@ export interface ResolvedDispatchPlanArtifact {
 	maxWorkers: number | null;
 	onFailure: "stop" | "continue" | null;
 	tasks: Array<
-		Required<Pick<DispatchPlanTaskView, "agent" | "task" | "model" | "node" | "target">> &
+		Required<Pick<DispatchPlanTaskView, "agent" | "task" | "model" | "node" | "connection">> &
 			Required<Pick<DispatchPlanTaskView, "nodeKind" | "failover">> &
 			Required<Pick<DispatchPlanTaskView, "routingIntent">> &
 			Pick<
@@ -237,7 +237,7 @@ export function withCompeteCandidateRoute(
 	if (route === undefined) return request;
 	return {
 		...request,
-		...(route.target !== undefined ? { target: route.target } : {}),
+		...(route.target !== undefined ? { connection: route.target } : {}),
 		...(route.model !== undefined ? { model: route.model } : {}),
 	};
 }
@@ -306,7 +306,7 @@ export function withResolvedPlanTaskPin(
 		...(task.resolvedVerification !== undefined
 			? { resolvedVerification: task.resolvedVerification.map((check) => ({ ...check, argv: [...check.argv] })) }
 			: {}),
-		target: task.target,
+		connection: task.connection,
 		model: task.model,
 		node: task.node,
 		plannedNode: {
@@ -443,7 +443,7 @@ function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 		const node = str(record.node) ?? sharedNode;
 		if (node !== undefined) view.node = node;
 		const target = str(record.connection) ?? sharedTarget;
-		if (target !== undefined) view.target = target;
+		if (target !== undefined) view.connection = target;
 		const failover = failoverModeOf(record.failover) ?? failoverModeOf(args.failover);
 		if (failover !== undefined) view.failover = failover;
 		const rawCandidates = "allowedCandidates" in record ? record.allowedCandidates : args.allowedCandidates;
@@ -468,11 +468,11 @@ function canonicalCandidates(value: unknown): DispatchFailoverCandidate[] | null
 	for (const item of value) {
 		if (!isRecord(item)) return null;
 		const agentId = str(item.agentId);
-		const target = str(item.target);
+		const connection = str(item.connection);
 		const model = str(item.model);
 		const node = str(item.node);
-		if (!agentId || !target || !model || !node) return null;
-		out.push({ agentId, target, model, node });
+		if (!agentId || !connection || !model || !node) return null;
+		out.push({ agentId, connection, model, node });
 	}
 	return out.length > 0 ? out : null;
 }
@@ -521,7 +521,7 @@ function renderPlanText(
 	}
 	for (const [index, task] of tasks.entries()) {
 		const model = task.model !== undefined ? ` model=${safeField(task.model)}` : "";
-		const target = task.target !== undefined ? ` connection=${safeField(task.target)}` : "";
+		const target = task.connection !== undefined ? ` connection=${safeField(task.connection)}` : "";
 		const node = ` node=${safeField(task.node ?? "local")}${
 			task.nodeKind !== undefined ? ` kind=${task.nodeKind}` : ""
 		}${task.nodeHost !== undefined ? ` host=${safeField(task.nodeHost)}` : ""}`;
@@ -555,7 +555,7 @@ function renderPlanText(
 		if (task.allowedCandidates !== undefined) {
 			for (const [candidateIndex, candidate] of task.allowedCandidates.entries()) {
 				lines.push(
-					`    candidate#${candidateIndex + 1} agent=${safeField(candidate.agentId)} connection=${safeField(candidate.target)} model=${safeField(candidate.model)} node=${safeField(candidate.node)}`,
+					`    candidate#${candidateIndex + 1} agent=${safeField(candidate.agentId)} connection=${safeField(candidate.connection)} model=${safeField(candidate.model)} node=${safeField(candidate.node)}`,
 				);
 			}
 		}
@@ -1037,7 +1037,7 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 			model: task.model.trim(),
 			node: task.node.trim(),
 			nodeKind: task.nodeKind,
-			target: task.target.trim(),
+			connection: task.connection.trim(),
 			failover: task.failover,
 			routingIntent: structuredClone(task.routingIntent),
 			routeApproval: task.routeApproval === null ? null : cloneApprovedAssignmentRoute(task.routeApproval),

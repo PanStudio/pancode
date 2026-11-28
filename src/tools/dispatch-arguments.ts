@@ -250,7 +250,7 @@ function dispatchRequestFromArgs(
 		if (briefing.length > 0) request.briefing = briefing;
 	}
 	const target = stringArg(args, "connection");
-	if (target) request.target = target;
+	if (target) request.connection = target;
 	const model = stringArg(args, "model");
 	if (model) request.model = model;
 	const continueRun = stringArg(args, "continue_run");
@@ -263,7 +263,7 @@ function dispatchRequestFromArgs(
 		return { ok: false, message: "use routing.failover; model-authored candidate envelopes are not accepted" };
 	}
 	const routing = parseRoutingIntent(args.routing, {
-		...(target ? { target } : {}),
+		...(target ? { connection: target } : {}),
 		...(model ? { model } : {}),
 		...(node ? { node } : {}),
 	});
