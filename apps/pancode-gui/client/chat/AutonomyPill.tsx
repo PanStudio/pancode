@@ -11,6 +11,7 @@ import { announce } from "../interaction/announcer.js";
 import { useDetailsDismiss } from "../interaction/use-details-dismiss.js";
 import { useMenuShortcut } from "../interaction/use-shortcut.js";
 import { type AutonomyLevel, autonomyMenu, currentAutonomy, UNRECOGNIZED_MODE_NOTE } from "./autonomy-model.js";
+import { fitAbove } from "./fit-above.js";
 import { useSessionTelemetry } from "./session-telemetry.js";
 
 const LEVELS: Readonly<Record<AutonomyLevel, { label: string; short: string; icon: "shield" | "bolt" }>> = {
@@ -125,7 +126,8 @@ export function AutonomyPill({
 			ref={panel}
 			onToggle={(event) => {
 				setOpen(event.currentTarget.open);
-				if (!event.currentTarget.open) {
+				if (event.currentTarget.open) fitAbove(event.currentTarget, ".autonomy__panel");
+				else {
 					setConfirming(false);
 					setConfirmingDefault(false);
 				}
