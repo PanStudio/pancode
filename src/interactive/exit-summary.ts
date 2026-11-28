@@ -12,7 +12,7 @@ import type { ExitSpend, ExitSummarySnapshot } from "./exit-summary-collector.js
 import {
 	brandMark,
 	exactRouteLabel,
-	formatTargetLabel,
+	formatConnectionLabel,
 	GLYPH,
 	type PancodeTheme,
 	pancodeTheme,
@@ -155,7 +155,7 @@ function verifiedFacts(spend: ExitSummarySnapshot["spend"], tier: OutputStyle): 
  */
 function routeLabel(target: string, model: string): string {
 	const named = model.startsWith(`${target}/`) ? model.slice(target.length + 1) : model;
-	return exactRouteLabel({ targetId: target, modelId: named }) ?? formatTargetLabel(target, model);
+	return exactRouteLabel({ targetId: target, modelId: named }) ?? formatConnectionLabel(target, model);
 }
 
 /**

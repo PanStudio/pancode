@@ -16,7 +16,7 @@ import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-e
 import {
 	abbreviateModelId,
 	fitIdentityLabel,
-	formatTargetLabel,
+	formatConnectionLabel,
 	MODEL_ID_LABEL_WIDTH,
 } from "../../src/interactive/theme/labels.js";
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
@@ -87,14 +87,14 @@ test("abbreviated identities retain variant suffixes and complete graphemes", ()
 test("target identities drop placement and cut only at model token boundaries", () => {
 	const model = "dynamo/qwopus3.8-27b-flash@q4_k_m";
 	for (const width of [12, 18, 24, 35, 40]) {
-		const label = formatTargetLabel("blade", model, { width });
+		const label = formatConnectionLabel("blade", model, { width });
 		assert.ok(visibleWidth(label) <= width, `${width}: ${label}`);
 		assert.ok(label.endsWith("@q4_k_m"), `${width}: ${label}`);
 		if (label.includes("…")) assert.match(label, /…[/.@_-]/u, `${width}: ${label}`);
 		assert.doesNotMatch(label, /dynamo\//u, `${width}: placement should yield first`);
 	}
-	assert.equal(formatTargetLabel("blade", model, { width: 40 }), "blade · qwopus3.8-27b-flash@q4_k_m");
-	assert.equal(formatTargetLabel("blade", model, { width: 42 }), `blade · ${model}`);
+	assert.equal(formatConnectionLabel("blade", model, { width: 40 }), "blade · qwopus3.8-27b-flash@q4_k_m");
+	assert.equal(formatConnectionLabel("blade", model, { width: 42 }), `blade · ${model}`);
 });
 
 for (const width of widths) {
@@ -306,12 +306,12 @@ for (const width of widths) {
 			const raw = `mini/qwopus${controls}3.8-27b-q6`;
 			const clean = `mini/qwopus${replacement}3.8-27b-q6`;
 			assert.equal(
-				formatTargetLabel("blade-gateway", raw, { width }),
-				formatTargetLabel("blade-gateway", clean, { width }),
+				formatConnectionLabel("blade-gateway", raw, { width }),
+				formatConnectionLabel("blade-gateway", clean, { width }),
 			);
 			assert.equal(
-				formatTargetLabel(`blade${controls}gateway`, clean, { width }),
-				formatTargetLabel(`blade${replacement}gateway`, clean, { width }),
+				formatConnectionLabel(`blade${controls}gateway`, clean, { width }),
+				formatConnectionLabel(`blade${replacement}gateway`, clean, { width }),
 			);
 			const cwd = `/tmp/${"a".repeat(80)}${controls}/leaf`;
 			const cleanCwd = `/tmp/${"a".repeat(80)}${replacement}/leaf`;

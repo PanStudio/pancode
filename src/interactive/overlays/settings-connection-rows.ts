@@ -18,7 +18,7 @@ import { GLYPH } from "../theme/index.js";
 import type { FleetNodeSettingsUi } from "./fleet-node-settings.js";
 import { fleetNodeSettingsSubmenu } from "./fleet-node-settings.js";
 import type { BuildSettingItemsOptions, SettingsCenterItem, SettingsValueSegment } from "./settings-center-model.js";
-import { targetActionsSubmenu } from "./settings-editors.js";
+import { connectionActionsSubmenu } from "./settings-editors.js";
 import { settingItem } from "./settings-item-rows.js";
 
 /** One short phrase for a route's breaker, keyed by the model it serves. */
@@ -48,7 +48,7 @@ function routeBreakerSegment(routes: ReadonlyArray<RouteBreakerView>): SettingsV
 	return null;
 }
 
-export function targetRows(
+export function connectionRows(
 	settings: Readonly<PancodeSettings>,
 	options: BuildSettingItemsOptions | undefined,
 ): SettingsCenterItem[] {
@@ -65,7 +65,7 @@ export function targetRows(
 		const health = status?.health.status ?? "unknown";
 		const operation = options?.getTargetOperation?.(target.id) ?? null;
 		const roleText = roles.length > 0 ? roles.join("+") : GLYPH.none;
-		const healthSegment = targetHealthSegment(health);
+		const healthSegment = connectionHealthSegment(health);
 		const activitySegment: SettingsValueSegment | null = operation
 			? {
 					text: `${GLYPH.running} ${operation === "connect" ? "connecting" : "probing"}`,
@@ -96,7 +96,7 @@ export function targetRows(
 			description: `URL: ${target.url ?? "(none)"} ${GLYPH.sep} Default model: ${target.defaultModel ?? "(none)"}`,
 			// A target with no failure says nothing about one; `Failure reason: none` read as a failure at a glance.
 			help: `Last probe: ${lastProbe}${failureReason === null ? "" : ` ${GLYPH.sep} Failure reason: ${failureReason}`}${breakerText}`,
-			submenu: targetActionsSubmenu(target.id, options),
+			submenu: connectionActionsSubmenu(target.id, options),
 			affordance: options?.connectTarget ? "Enter: use, connect, probe, edit, remove" : "Enter: use, probe, edit, remove",
 			presentationKind: "status",
 			valueSegments,
@@ -116,7 +116,7 @@ export function targetRows(
 	});
 }
 
-function targetHealthSegment(status: ConnectionHealth["status"]): SettingsValueSegment {
+function connectionHealthSegment(status: ConnectionHealth["status"]): SettingsValueSegment {
 	switch (status) {
 		case "healthy":
 			return { text: `${GLYPH.running} healthy`, tone: "healthy" };

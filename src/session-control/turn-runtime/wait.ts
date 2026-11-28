@@ -11,7 +11,7 @@ import {
 	type ProvidersContract,
 } from "../../domains/providers/index.js";
 import type { ModelRequestSlots } from "../status-types.js";
-import type { ChatLoopTarget, PreInvocationStage } from "../turn-state.js";
+import type { ChatLoopConnection, PreInvocationStage } from "../turn-state.js";
 
 const PRE_INVOCATION_STAGE_LABEL: Readonly<Record<PreInvocationStage, string>> = {
 	transform: "request transform",
@@ -63,7 +63,7 @@ export const MODEL_SLOTS_SAMPLE_MS = 2_000;
  * about a queue, and says nothing about one.
  */
 export function modelRequestSlots(
-	target: Pick<ChatLoopTarget, "target" | "runtime">,
+	target: Pick<ChatLoopConnection, "target" | "runtime">,
 	providers: Pick<ProvidersContract, "list">,
 ): ModelRequestSlots | null {
 	const key = canonicalEndpointKey(target.target);
