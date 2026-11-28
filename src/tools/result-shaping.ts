@@ -13,6 +13,7 @@ import { acceptsImageInput } from "../domains/providers/image-input.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import {
 	deterministicToolResultDigest,
+	formatUnstoredToolResultRetrieval,
 	normalizeToolResultDisposition,
 	projectToolResultContext,
 	type ToolResultDigest,
@@ -612,9 +613,7 @@ function shapeTextToolResultBody(
 			? {
 					retrieval:
 						offloadPath === null
-							? offloadError === undefined
-								? followUpHint(spec)
-								: `${followUpHint(spec)} Could not save full output: ${offloadError}.`
+							? formatUnstoredToolResultRetrieval(followUpHint(spec), offloadError)
 							: `read ${offloadPath} with offset and limit to retrieve omitted content`,
 				}
 			: {}),

@@ -159,7 +159,7 @@ export function createTranscriptStream(
 				};
 				const requestOptions = {
 					...request.options,
-					// Pi's Google adapters call onResponse only on retried errors, not 2xx responses, so observe status here too (R12).
+					// Pi's Google adapters call onResponse only on retried errors, not 2xx responses, so observe status here too.
 					fetch: async (...args: Parameters<typeof tracking.fetch>) => {
 						const response = await tracking.fetch(...args);
 						observeResponse(response.status);

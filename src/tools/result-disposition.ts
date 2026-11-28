@@ -474,11 +474,16 @@ export function deterministicDiagnosticSummary(
 	return { text: capUtf8(boundedSections.join("\n"), maxBytes), redactions: tally.count, complete: false };
 }
 
+export function formatUnstoredToolResultRetrieval(followUpHint: string, offloadError?: string): string {
+	return offloadError === undefined ? followUpHint : `${followUpHint} Could not save full output: ${offloadError}.`;
+}
+
 function retrievalLine(offloadPath: string | null, followUpHint: string, offloadError?: string): string {
-	if (offloadPath !== null) return `retrieve=${JSON.stringify(`read ${offloadPath} with offset and limit`)}`;
-	return offloadError === undefined
-		? `retrieve=${JSON.stringify(followUpHint)}`
-		: `retrieve=${JSON.stringify(`${followUpHint} Could not save full output: ${offloadError}.`)}`;
+	const instruction =
+		offloadPath === null
+			? formatUnstoredToolResultRetrieval(followUpHint, offloadError)
+			: `read ${offloadPath} with offset and limit`;
+	return `retrieve=${JSON.stringify(instruction)}`;
 }
 
 function contextHeader(

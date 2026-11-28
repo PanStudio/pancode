@@ -342,7 +342,7 @@ async function captureResponseModelId(
 }
 
 function observeEventStream(response: Response, capture: ResponseModelIdCapture): Response {
-	// Each HTTP response owns its own decoder so a retry inside one capture starts clean (R20).
+	// Each HTTP response owns its own decoder so a retry inside one capture starts clean.
 	const sse = new SseDecoder();
 	const body = (response.body as ReadableStream<Uint8Array>).pipeThrough(
 		new TransformStream<Uint8Array, Uint8Array>({
