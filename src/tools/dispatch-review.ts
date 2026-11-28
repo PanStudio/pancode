@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TelemetryContext } from "../core/telemetry/context.js";
+import { ledgerOutcomeOf, openReviewBoard } from "../domains/agentives/contests.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { buildEvidencePacket, type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { reviewerGateSeat, withRunRole } from "../domains/dispatch/execution-role.js";
@@ -88,8 +89,19 @@ export async function runReviewGated(
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
 	gateTelemetry: TelemetryContext | undefined,
+	sessionId?: string | null,
 ): Promise<GateRunOutcome> {
 	const group = newGateGroupId("review");
+	const board = await openReviewBoard({
+		ledgerId: sessionId ?? base.ownerSessionId ?? group,
+		origin: `review:${group}`,
+		cycles: review.maxCycles,
+		isolation: deps.getSandboxIsolation?.() ?? "unenforced",
+		title: base.task,
+		brief: base.task,
+		writes: base.intent?.writeRoots,
+	});
+	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
 	const runs: CompletedRun[] = [];
 	const decisions: Array<{ artifact: GateDecisionArtifact; path: string }> = [];
 	const recordDecision = async (
@@ -182,20 +194,42 @@ export async function runReviewGated(
 				},
 				dispatchRoleFacts(deps),
 			);
+			const cycleAttempt = board?.assignCycle(cycle) ?? null;
 			const builder = await runOne(
 				withResolvedPlanTaskPin(
 					builderRequest,
 					review.resolvedTasks?.find((task) => task.role === "builder" && task.position === cycle),
 				),
 			);
+			if (board !== null && cycleAttempt !== null) {
+				board.joinBuilder(cycleAttempt, {
+					run: builder.receipt.runId,
+					agent: builder.receipt.agentId,
+					role: "builder",
+					node: builder.receipt.node?.id ?? "local",
+					target: builder.receipt.targetId ?? "default",
+					model: builder.receipt.wireModelId ?? "default",
+				});
+				board.endBuilder(cycleAttempt, {
+					run: builder.receipt.runId,
+					outcome: ledgerOutcomeOf(builder.receipt.outcome),
+					...(builder.receipt.outcomeDetail ? { evidence: builder.receipt.outcomeDetail } : {}),
+				});
+			}
 			if (isPipelineStepFailure(builder.receipt)) {
-				await recordDecision({
+				const recorded = await recordDecision({
 					group,
 					topology: "review",
 					cycle,
 					outcome: "exhausted",
 					subjects: [subjectRef(builder.receipt)],
 					detail: `builder ended ${pipelineFailureReason(builder.receipt)}`,
+				});
+				board?.recordVerdict({
+					outcome: "exhausted",
+					cycle,
+					decision: recorded.artifact.id,
+					packet: builderEvidencePacket(deps, builder).digest,
 				});
 				return {
 					runs,
@@ -267,7 +301,7 @@ export async function runReviewGated(
 				const uncited = reviewerInspectionOf(reviewer.receipt).obligationUnmet
 					? (reviewer.receipt.outcomeDetail ?? "obligation cited-evidence unmet")
 					: null;
-				await recordDecision(
+				const recorded = await recordDecision(
 					{
 						group,
 						topology: "review",
@@ -280,6 +314,12 @@ export async function runReviewGated(
 					},
 					reviewer.pendingGate,
 				);
+				board?.recordVerdict({
+					outcome: "exhausted",
+					cycle,
+					decision: recorded.artifact.id,
+					packet: packet.digest,
+				});
 				return {
 					runs,
 					decisions,
@@ -301,8 +341,17 @@ export async function runReviewGated(
 				output: normalizedAssistantText(reviewer.summary),
 				reviewer: reviewerInspectionOf(reviewer.receipt),
 			});
-			await recordDecision(decided.draft, reviewer.pendingGate);
+			const recorded = await recordDecision(decided.draft, reviewer.pendingGate);
+			const ledgerVerdictOutcome =
+				decided.verdict === "pass" ? "passed" : decided.draft.outcome === "exhausted" ? "exhausted" : "failed";
+			board?.recordVerdict({
+				outcome: ledgerVerdictOutcome,
+				cycle,
+				decision: recorded.artifact.id,
+				packet: packet.digest,
+			});
 			if (decided.findings === null) {
+				boardCloseOutcome = decided.verdict === "pass" ? "succeeded" : "failed";
 				return {
 					runs,
 					decisions,
@@ -317,6 +366,7 @@ export async function runReviewGated(
 	} finally {
 		if (timer) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
+		await board?.close(boardCloseOutcome, group);
 	}
 }
 
