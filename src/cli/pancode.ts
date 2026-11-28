@@ -95,16 +95,18 @@ export async function runPancodeCommand(
 	// `--resume <id|prefix>` resolves with `/resume`'s own resolver before any prompt or the shell takes the terminal,
 	// so a miss or an ambiguous prefix ends the launch with exit 2; the orchestrator then receives the full id.
 	if (options.resume?.kind === "id" && !options.headless && !options.acp) {
-		const [{ resolveSessionTarget }, { listSessionsForCwd }] = await Promise.all([
+		const [{ resolveSessionTarget }, { listSessionsForCwd, sessionWithMissingCwd }] = await Promise.all([
 			import("../domains/session/names.js"),
 			import("../domains/session/history.js"),
 		]);
 		const match = resolveSessionTarget(listSessionsForCwd(process.cwd()), options.resume.id);
-		if ("miss" in match) {
-			process.stderr.write(`pancode: ${match.miss}\n`);
+		// A session whose directory is gone is listed in no workspace; its exact id still resumes it (C199).
+		const id = "id" in match ? match.id : sessionWithMissingCwd(options.resume.id)?.id;
+		if (id === undefined) {
+			if ("miss" in match) process.stderr.write(`pancode: ${match.miss}\n`);
 			return 2;
 		}
-		options = { ...options, resume: { ...options.resume, id: match.id } };
+		options = { ...options, resume: { ...options.resume, id } };
 	}
 	// Bare `pancode` (no subcommand) boots interactive mode implicitly, but only
 	// when stdin is a real TTY. Piped or /dev/null stdin (used by verify.ts,

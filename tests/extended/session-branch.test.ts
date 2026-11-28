@@ -288,4 +288,81 @@ describe("/fork session isolation", () => {
 		// Original session on disk must keep its original cwd untouched.
 		strictEqual(readSessionMeta(original.id)?.cwd, goneDir);
 	});
+
+	it("/resume <id> and a boot resume reach a session whose directory is gone, which no picker lists (C199)", async () => {
+		const goneDir = join(scratch.dir, "removed-project");
+		const liveDir = join(scratch.dir, "other-project");
+		mkdirSync(goneDir, { recursive: true });
+		mkdirSync(liveDir, { recursive: true });
+		const elsewhere = session.create({ cwd: liveDir });
+		append("e1", null, "user");
+		const original = session.create({ cwd: goneDir });
+		append("t1", null, "user");
+		append("t2", "t1", "assistant");
+		rmSync(goneDir, { recursive: true, force: true });
+		const here = session.create({ cwd: process.cwd() });
+		strictEqual(
+			session.history().some((meta) => meta.id === original.id),
+			false,
+		);
+
+		const opened: string[] = [];
+		const reasons: string[] = [];
+		const handle = {
+			hide() {},
+			setHidden() {},
+			isHidden: () => false,
+			focus() {},
+			unfocus() {},
+			isFocused: () => true,
+			getBounds: () => ({ row: 0, col: 0, width: 80, height: 24 }),
+		};
+		const transitions: OverlaySessionLifecycleDeps["transitions"] = {
+			state: "closed",
+			handle: null,
+			showPermission: () => false,
+			close() {
+				this.state = "closed";
+				this.handle = null;
+			},
+		};
+		const h = harness({
+			transitions,
+			openSessionOverlay: (_tui, deps) => {
+				opened.push(deps.initialQuery ?? "");
+				return handle;
+			},
+			openCwdFallbackOverlay: (_tui, deps) => {
+				reasons.push(`${deps.reason}:${deps.sessionCwd}:${deps.onFork ? "fork" : "no-fork"}`);
+				return handle;
+			},
+		});
+
+		// Only an exact id reaches outside this directory's sessions.
+		h.lifecycle.openResume(original.id.slice(0, 6));
+		deepStrictEqual(opened, [original.id.slice(0, 6)]);
+		strictEqual(session.current()?.id, here.id);
+		transitions.close();
+
+		h.lifecycle.openResume(original.id);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		strictEqual(session.current()?.id, original.id);
+		deepStrictEqual(reasons, [`missing:${goneDir}:fork`]);
+		strictEqual(opened.length, 1, "the exact id resumes without the picker");
+		transitions.close();
+
+		// A session whose directory still exists resumes from that directory, not from here.
+		h.lifecycle.openResume(elsewhere.id);
+		deepStrictEqual(opened, [original.id.slice(0, 6), elsewhere.id]);
+		strictEqual(session.current()?.id, original.id);
+		transitions.close();
+
+		// `pancode -r <id>` resumes at boot; the first paint then offers the same choice.
+		session.resume(here.id);
+		h.lifecycle.probeBootResumeCwd();
+		strictEqual(reasons.length, 1, "a session whose directory exists offers nothing");
+		session.resume(original.id);
+		h.lifecycle.probeBootResumeCwd();
+		deepStrictEqual(reasons, [`missing:${goneDir}:fork`, `missing:${goneDir}:fork`]);
+	});
 });

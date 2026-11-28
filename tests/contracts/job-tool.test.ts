@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
-import { unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Type } from "typebox";
@@ -9,6 +9,7 @@ import type { JobCreateInput, JobOwner, JobRecord } from "../../src/core/job-typ
 import { notConfinedLabel } from "../../src/core/sandbox/host-launch.js";
 import { collectHostLaunches } from "../../src/core/sandbox/host-launch-record.js";
 import type { SandboxLaunchRecord } from "../../src/core/sandbox/launch-record.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { toolLimitConstraints } from "../../src/core/tool-limit-flags.js";
 import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import type { ToolDecisionInput } from "../../src/domains/safety/decision-events.js";
@@ -16,6 +17,7 @@ import { createJobController } from "../../src/domains/scheduling/job-controller
 import { jobIsComplete } from "../../src/domains/scheduling/job-model.js";
 import type { JobController, JobRunnerPorts, JobStore } from "../../src/domains/scheduling/job-types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { createJobHost } from "../../src/entry/job-host.js";
 import { createJobRuntime } from "../../src/entry/job-runtime.js";
 import type { ChatLoop } from "../../src/session-control/chat-loop.js";
 import { registerCoreTools } from "../../src/tools/core-bootstrap.js";
@@ -99,6 +101,47 @@ describe("job ownership, scheduling and execution settlement", () => {
 		});
 		return controller;
 	}
+	it("a resumed conversation whose directory is gone owns no jobs, and attaching the chat does not throw (C199)", async () => {
+		const gone = join(scratch.dir, "removed-project");
+		mkdirSync(gone);
+		const meta = { id: "gone-session", cwd: gone };
+		const notices: string[] = [];
+		const host = createJobHost({
+			registry: createRegistry({ safety: createWorkerSafety({ cwd: scratch.dir }), autonomy: () => "default" }),
+			bus: createTelemetryHub(),
+			session: {
+				current: () =>
+					meta as unknown as ReturnType<NonNullable<Parameters<typeof createJobHost>[0]["session"]>["current"]>,
+				create: () => {
+					throw new Error("unused");
+				},
+				readEntries: () => [],
+			},
+			cwd: scratch.dir,
+			attended: true,
+			safety: createWorkerSafety({ cwd: scratch.dir }),
+			autonomy: () => "default",
+			createSession() {},
+			notice: (text) => notices.push(text),
+			store: memoryStore(),
+		});
+		try {
+			rmSync(gone, { recursive: true });
+			host.attachChat({} as ChatLoop);
+			deepStrictEqual(host.operations.list(), []);
+			const created = await host.operations.invoke({
+				action: "create",
+				every_ms: 60_000,
+				runner: { kind: "command", argv: ["true"] },
+			});
+			strictEqual(created.kind, "error");
+			match(created.kind === "error" ? created.message : "", /directory no longer exists; fork it here/u);
+			deepStrictEqual(notices, []);
+		} finally {
+			await host.close();
+		}
+	});
+
 	it("defaults to five finite main occurrences, first at creation", async () => {
 		const starts: number[] = [];
 		const host = make({

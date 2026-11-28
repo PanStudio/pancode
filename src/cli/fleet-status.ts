@@ -11,6 +11,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { processAlive } from "../core/process-identity.js";
 import type { RunToolBudgetEnvelope } from "../core/run-budget-envelope.js";
@@ -210,6 +211,21 @@ function rowHeartbeat(row: RunEnvelope): RunningRow["heartbeat"] {
 }
 
 /**
+ * An open row whose worker this host recorded and can see is gone: its owner died before the run finalized. Status is
+ * read-only, so the row stays open until the next start's recovery seals it; until then it reads `orphaned`, as
+ * `fleet list` reads its root, and is not counted as running. Another host's row is left to that host, as recovery does.
+ */
+function workerGone(row: RunEnvelope): boolean {
+	return (
+		row.endedAt === null &&
+		(row.status === "running" || row.status === "stale") &&
+		(row.identity === undefined || row.identity.host === hostname()) &&
+		row.pid !== null &&
+		!processAlive(row.pid)
+	);
+}
+
+/**
  * The snapshot over ledger rows: the project scope (which reads the settings), the ledger, each visible run's
  * journal folded by the read model, then the admission gate. Only the light reader opens a run journal; the session
  * domain's loader would load the telemetry domain module and the dispatch extension behind it.
@@ -234,13 +250,19 @@ async function ledgerSnapshot(all: boolean, nowMs: number): Promise<StatusSnapsh
 	const records = openRunRegistry()
 		.list()
 		.filter(scope.seesRun)
-		.map((row) => ({ row, telemetry: runTelemetry(row.id, readRunCallsJournalSource(stateDir, row.id), { now }) }));
+		.map((row) => ({
+			row,
+			orphaned: workerGone(row),
+			telemetry: runTelemetry(row.id, readRunCallsJournalSource(stateDir, row.id), { now }),
+		}));
 	const { capacityDrain } = await import("../domains/dispatch/capacity-lease.js");
 	return {
 		generatedAt: now.toISOString(),
 		admission: admissionStatus(capacityDrain(nowMs)),
 		running: records
-			.filter(({ row }) => row.endedAt === null && (row.status === "running" || row.status === "stale"))
+			.filter(
+				({ row, orphaned }) => row.endedAt === null && (row.status === "running" || row.status === "stale") && !orphaned,
+			)
 			.map(({ row, telemetry }) => ({
 				runId: row.id,
 				agentId: row.agentId,
@@ -257,10 +279,10 @@ async function ledgerSnapshot(all: boolean, nowMs: number): Promise<StatusSnapsh
 			})),
 		roots: await runningRoots(all),
 		retrying: [],
-		runs: records.map(({ row, telemetry }) => ({
+		runs: records.map(({ row, orphaned, telemetry }) => ({
 			runId: row.id,
 			agentId: row.agentId,
-			state: (row.endedAt !== null ? row.outcome : null) ?? row.status,
+			state: (row.endedAt !== null ? row.outcome : null) ?? (orphaned ? "orphaned" : row.status),
 			startedAt: row.startedAt,
 			endedAt: row.endedAt,
 			elapsed: telemetry.activity.elapsed,
