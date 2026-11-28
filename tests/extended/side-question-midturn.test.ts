@@ -85,7 +85,7 @@ test("/btw answers while a turn is streaming and leaves the turn's history alone
 		assert.deepEqual(await loop.askSideQuestion("which file?"), {
 			status: "answered",
 			text: "beside the turn",
-			route: { targetId: "default", wireModelId: "gpt-4o" },
+			route: { connectionId: "default", wireModelId: "gpt-4o" },
 		});
 		assert.ok(sent);
 		assert.notEqual(sent, live, "the round reads a snapshot, not the live list");
@@ -165,7 +165,7 @@ test("side rounds journal schema retries once and preserve never-sent admission 
 		origin: { id: "side-session", cwdHash: "repo" },
 		acquire: journals.acquire,
 		role: "btw" as const,
-		targetId: "fixture",
+		connectionId: "fixture",
 		runtimeId: "llamacpp",
 		pricedBy: "none" as const,
 	};

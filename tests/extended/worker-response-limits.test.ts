@@ -515,7 +515,7 @@ test("response deadline starts after local residency finishes", async (t) => {
 	const localModel = {
 		...model,
 		provider: "llamacpp",
-		pancode: { runtimeId: "llamacpp", targetId: "deadline-fixture" },
+		pancode: { runtimeId: "llamacpp", connectionId: "deadline-fixture" },
 	};
 	const codes: string[] = [];
 	let ready!: () => void;

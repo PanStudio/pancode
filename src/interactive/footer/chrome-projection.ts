@@ -117,7 +117,7 @@ export function projectFooterRenderState(
 	const { route, autonomy, activity, context, work, telemetry, workspace, notices } = snapshot;
 	const frame = animationStep(ui.now);
 	const tierLabel = copilotContextTierLabel(route.targetStatus?.target);
-	const routeLabel = formatConnectionLabel(route.targetId ?? undefined, route.modelId ?? undefined, {
+	const routeLabel = formatConnectionLabel(route.connectionId ?? undefined, route.modelId ?? undefined, {
 		abbreviate: false,
 	});
 	const target = tierLabel ? `${routeLabel} ${GLYPH.sep} ${tierLabel}` : routeLabel;
@@ -127,7 +127,7 @@ export function projectFooterRenderState(
 				activity.status,
 				ui.now,
 				snapshot.retrySettings,
-				() => routeFirstOutput(telemetry.view, route.targetId, route.modelId),
+				() => routeFirstOutput(telemetry.view, route.connectionId, route.modelId),
 				route.runtimeTier,
 			)
 		: null;
@@ -155,7 +155,7 @@ export function projectFooterRenderState(
 			autonomy: autonomy.mode,
 			yoloConfinement: autonomy.yoloConfinement,
 			...(autonomy.window ? { autonomyWindow: autonomy.window } : {}),
-			targetId: route.targetId,
+			connectionId: route.connectionId,
 			modelId: route.modelId,
 			leaderArmed: notices.leaderArmed,
 			shutdownArmed: notices.shutdownArmed,

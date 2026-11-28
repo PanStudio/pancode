@@ -47,7 +47,7 @@ function model(server: OpenAICompatFixture, id: string, family?: string): Model<
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: 8192,
 		maxTokens: 1024,
-		pancode: { targetId: "fixture", runtimeId: "openai-compat", ...(family ? { family } : {}) },
+		pancode: { connectionId: "fixture", runtimeId: "openai-compat", ...(family ? { family } : {}) },
 	} as unknown as Model<"openai-completions">;
 }
 

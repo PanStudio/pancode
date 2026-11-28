@@ -119,7 +119,7 @@ function planStepLines(theme: PancodeTheme, plan: FleetPlanRunView, width: numbe
 			...(caveat !== null ? [caveat] : []),
 			...(detail !== undefined && detail !== caveat ? [detail] : []),
 			step.label,
-			...(step.route !== undefined ? [formatConnectionLabel(step.route.targetId, step.route.model)] : []),
+			...(step.route !== undefined ? [formatConnectionLabel(step.route.connectionId, step.route.model)] : []),
 		];
 		const lead = `${theme.fg(mark.token, mark.glyph)} ${theme.fg("body", step.stepId.padEnd(nameWidth))}  `;
 		return truncateToWidth(

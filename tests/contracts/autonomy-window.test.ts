@@ -558,7 +558,7 @@ test("a project may tighten any safety or fleet limit and switch review on, neve
 function footerAt(status: AutonomyStatus, width: number, tier: "compact" | "standard" = "standard"): string {
 	const state = footerState();
 	state.outputStyle = tier;
-	state.session.targetId = "copilot";
+	state.session.connectionId = "copilot";
 	state.session.modelId = "gpt-6-luna";
 	state.session.autonomy = "yolo";
 	state.session.yoloConfinement = "contained";

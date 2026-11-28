@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Api, AssistantMessage, Context, Model, ModelThinkingLevel, StreamOptions } from "@earendil-works/pi-ai";
-import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
+import type {
+	Api,
+	AssistantMessage,
+	Context,
+	Model,
+	ModelThinkingLevel,
+	StreamOptions,
+	ThinkingBudgets,
+} from "@earendil-works/pi-ai";
+import { clampMaxTokensToContext, DEFAULT_THINKING_BUDGETS } from "@earendil-works/pi-ai/api/simple-options";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/models";
 import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../core/context-floor.js";
@@ -80,14 +88,17 @@ export function budgetsResponsesOutput(api: string): boolean {
  * Reasoning room a thinking level adds to a cap that must still hold an answer. Pi's `DEFAULT_THINKING_BUDGETS` up to
  * high; xhigh and max get twice high. The one table: steering triage reads it too.
  */
-const REASONING_ROOM_TOKENS: Readonly<Record<Exclude<ModelThinkingLevel, "off">, number>> = {
-	minimal: 1024,
-	low: 2048,
-	medium: 8192,
-	high: 16384,
-	xhigh: 32768,
-	max: 32768,
-};
+const REASONING_ROOM_TOKENS: Readonly<Record<Exclude<ModelThinkingLevel, "off">, number>> = (() => {
+	const pi = (level: keyof ThinkingBudgets): number => DEFAULT_THINKING_BUDGETS[level] ?? 0;
+	return {
+		minimal: pi("minimal"),
+		low: pi("low"),
+		medium: pi("medium"),
+		high: pi("high"),
+		xhigh: 2 * pi("high"),
+		max: 2 * pi("high"),
+	};
+})();
 
 export function reasoningRoomTokens(level: ModelThinkingLevel): number {
 	return level === "off" ? 0 : REASONING_ROOM_TOKENS[level];

@@ -64,7 +64,7 @@ export function openAttemptAdmission(
 	const timing: RunPhaseMarks = { requestedAt };
 	const settings = getEffectiveSettings();
 	const peerRoute = acpDelegationRoute(req, settings);
-	if (peerRoute !== null) Object.assign(req, peerRoute);
+	if (peerRoute !== null) req = { ...req, ...peerRoute };
 
 	const validation = routeValidationProjection(req);
 	const validated = validateJobSpec(validation.jobSpec);
@@ -335,7 +335,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 					task: req.task,
 					agentAudience: lifecycle.agentAudience,
 					requestOrigin: lifecycle.requestOrigin,
-					targetId: lifecycle.target.target.id,
+					connectionId: lifecycle.target.target.id,
 					wireModelId: lifecycle.target.wireModelId,
 					runtimeId: lifecycle.target.runtime.id,
 					runtimeKind: lifecycle.runtimeKind,

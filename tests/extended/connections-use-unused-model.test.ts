@@ -32,7 +32,8 @@ it("refuses --model when the fleet flags select fleet alone and name its model",
 	const value = settings();
 	const before = structuredClone(value);
 	throws(
-		() => useConnectionInSettings(value, "blade", { model: "dynamo/new", workerTargetId: "cloud", workerModel: "sol" }),
+		() =>
+			useConnectionInSettings(value, "blade", { model: "dynamo/new", workerConnectionId: "cloud", workerModel: "sol" }),
 		ConnectionUseRefusal,
 	);
 	deepStrictEqual(value, before);
@@ -43,7 +44,7 @@ it("keeps the scoped call working once --model is moved to --orchestrator-model"
 	const before = structuredClone(value);
 	useConnectionInSettings(value, "blade", {
 		orchestratorModel: "dynamo/new",
-		workerTargetId: "cloud",
+		workerConnectionId: "cloud",
 		workerModel: "sol",
 	});
 	deepStrictEqual(value.chat, { ...before.chat, model: "dynamo/new" });

@@ -417,14 +417,14 @@ export type HeadlessChatRoute =
 /**
  * The route a headless run with no saved chat route uses for this run only, from credentialed
  * targets, stored logins and environment keys. Nothing is written and no loopback port is probed;
- * several candidates are never chosen between silently. `targetId` picks one candidate by id.
+ * several candidates are never chosen between silently. `connectionId` picks one candidate by id.
  * A candidate whose runtime has no curated model still counts and runs with the run's `model`.
  * `projectTargets` marks saved targets that a project layer supplied; they are never borrowed,
  * since a trusted repository could otherwise point one at any URL and receive the operator's key.
  */
 export async function headlessChatRoute(
 	settings: Readonly<PancodeSettings>,
-	targetId?: string,
+	connectionId?: string,
 	{ model, projectTargets = false }: { model?: string; projectTargets?: boolean } = {},
 ): Promise<HeadlessChatRoute> {
 	const memoryTarget = settings.context.memory.connection;
@@ -441,7 +441,7 @@ export async function headlessChatRoute(
 		if (!fromSettings && routes.some((route) => route.runtime.id === candidate.runtime.id)) continue;
 		routes.push(candidate);
 	}
-	const chosen = targetId === undefined ? routes : routes.filter((route) => route.target.id === targetId);
+	const chosen = connectionId === undefined ? routes : routes.filter((route) => route.target.id === connectionId);
 	const route = chosen[0];
 	if (!route)
 		return routes.length === 0 && reservedForMemory !== undefined

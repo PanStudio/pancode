@@ -33,8 +33,8 @@ import { animationStep, formatConnectionLabel, GLYPH } from "./theme/index.js";
 import { completedRunMark } from "./worker-activity.js";
 
 /** The route as the run's detail card words it, so the dock and the board never name one route two ways. */
-export function formatRowRoute(row: Pick<DispatchBoardRow, "targetId" | "wireModelId">): string {
-	return sanitizeCallTargetText(formatConnectionLabel(row.targetId, row.wireModelId, { abbreviate: false }));
+export function formatRowRoute(row: Pick<DispatchBoardRow, "connectionId" | "wireModelId">): string {
+	return sanitizeCallTargetText(formatConnectionLabel(row.connectionId, row.wireModelId, { abbreviate: false }));
 }
 
 /** A settled member's typed answer in the words its own card shows; a live one streams its raw tail. */

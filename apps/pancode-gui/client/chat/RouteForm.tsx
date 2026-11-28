@@ -49,7 +49,7 @@ export function RouteForm({
 }) {
 	const queries = useQueryClient();
 	const input = { params: { id: sessionId }, query: {}, body: {} };
-	const targetId = useId();
+	const connectionId = useId();
 	const modelId = useId();
 	const thinkingId = useId();
 	const thinkingNoteId = useId();
@@ -180,9 +180,9 @@ export function RouteForm({
 		<div className="route-picker__panel">
 			<p className="route-picker__title">Model for the next request</p>
 			<div className="route-picker__fields">
-				<label htmlFor={targetId}>Connection</label>
+				<label htmlFor={connectionId}>Connection</label>
 				<select
-					id={targetId}
+					id={connectionId}
 					value={draft.target}
 					disabled={locked || !choices.targetEditable}
 					onChange={(event) => {

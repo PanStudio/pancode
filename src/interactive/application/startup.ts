@@ -144,14 +144,14 @@ export function createAppStartup(scope: ApplicationScope) {
 						providers: deps.providers,
 						signal: startupAbort.signal,
 						isBusy,
-						callJournal: (targetId, runtimeId, pricedBy) => {
+						callJournal: (connectionId, runtimeId, pricedBy) => {
 							const acquire = deps.telemetry.acquireTelemetrySession;
 							if (!acquire) return undefined;
 							return {
 								origin: startupSession ?? null,
 								acquire,
 								role: "prewarm",
-								targetId,
+								connectionId,
 								runtimeId,
 								pricedBy,
 							};

@@ -36,7 +36,7 @@ import type { ToolRegistry } from "../../src/tools/registry/contract.js";
 
 function identityInput(): MainPromptCacheIdentityInput {
 	return {
-		targetId: "local",
+		connectionId: "local",
 		runtimeId: "llama.cpp",
 		wireModelId: "stable-model",
 		autonomy: "default",
@@ -100,7 +100,7 @@ describe("main compiled-prompt cache identity", () => {
 				{ ...identityInput(), sessionInputs: { ...identityInput().sessionInputs, readySkillCount: 0 } },
 			],
 			["prompt input epoch", { ...identityInput(), promptInputEpoch: "2:1" }],
-			["target", { ...identityInput(), targetId: "remote" }],
+			["target", { ...identityInput(), connectionId: "remote" }],
 			["runtime", { ...identityInput(), runtimeId: "ollama" }],
 			["wire model", { ...identityInput(), wireModelId: "changed-model" }],
 			["autonomy", { ...identityInput(), autonomy: "yolo" }],
@@ -272,7 +272,7 @@ describe("main compiled-prompt cache identity", () => {
 		};
 		const state = createTurnState("off");
 		const runtime = {
-			targetId: "local",
+			connectionId: "local",
 			runtimeId: "llama.cpp",
 			wireModelId: "stable-model",
 			runtimeResolution: {
@@ -374,7 +374,7 @@ describe("main compiled-prompt cache identity", () => {
 		};
 		const state = createTurnState("off");
 		const runtime = {
-			targetId: "local",
+			connectionId: "local",
 			runtimeId: "llama.cpp",
 			wireModelId: "stable-model",
 			runtimeResolution: {
@@ -544,7 +544,7 @@ describe("session replay prefix stability", () => {
 
 it("a changed tool choice is a cold reason for the request that sends it, a #426 retry compares past the rejection, and a server's cache_n is its read (#434)", () => {
 	const state = createTurnState("off");
-	const runtime = { targetId: "cloud", runtimeId: "fixture", wireModelId: "chat" } as unknown as AgentRuntime;
+	const runtime = { connectionId: "cloud", runtimeId: "fixture", wireModelId: "chat" } as unknown as AgentRuntime;
 	state.runtime = runtime;
 	state.streaming = true;
 	const notices: string[][] = [];
@@ -593,7 +593,7 @@ it("a changed tool choice is a cold reason for the request that sends it, a #426
 
 it("a step checkpoint is a cold reason only once its entry was appended", () => {
 	const state = createTurnState("off");
-	state.runtime = { targetId: "cloud", runtimeId: "fixture", wireModelId: "chat" } as unknown as AgentRuntime;
+	state.runtime = { connectionId: "cloud", runtimeId: "fixture", wireModelId: "chat" } as unknown as AgentRuntime;
 	state.streaming = true;
 	const bus = createTelemetryHub();
 	const context = createTurnContext({

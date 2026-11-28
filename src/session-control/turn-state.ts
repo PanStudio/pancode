@@ -52,7 +52,7 @@ export interface AgentRuntime {
 	lastAuthResolution?: AuthResolution;
 	lastProviderStatus?: number;
 	agent: ReturnType<typeof createEngineAgent>["agent"];
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
 	runtimeResolution: ResolvedRuntimeConnection;
@@ -61,7 +61,7 @@ export interface AgentRuntime {
 export interface ChatLoopRunSnapshot {
 	/** Deterministic request refusal, retained for the main-agent receipt. */
 	outcomeCode?: "information_flow_blocked";
-	targetId: string;
+	connectionId: string;
 	targetUrl: string | null;
 	runtimeId: string;
 	runtimeKind: RuntimeDescriptor["kind"];

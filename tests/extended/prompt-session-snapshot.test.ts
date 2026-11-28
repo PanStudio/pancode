@@ -65,7 +65,7 @@ function writePromptSources(root: string, version: "ONE" | "TWO" | "THREE", panc
 
 function runtime(): AgentRuntime {
 	return {
-		targetId: "local",
+		connectionId: "local",
 		runtimeId: "llama.cpp",
 		wireModelId: "model-one",
 		runtimeResolution: {

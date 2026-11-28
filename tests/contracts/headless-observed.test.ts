@@ -361,7 +361,7 @@ test("observed checks follow the receipt's rules on the task board and the headl
 				["b2", "bash", "execute", "error", { command: "npx tsc --noEmit" }],
 			],
 			{
-				targetId: "fixture",
+				connectionId: "fixture",
 				runtimeId: "openai-compat",
 				runtimeKind: "http",
 				wireModelId: "fixture-model",
@@ -395,7 +395,7 @@ test("a headless receipt counts a bash check that ran after the last write as a 
 				["b1", "bash", "execute", "ok", { command: "npm test" }],
 			],
 			{
-				targetId: "fixture",
+				connectionId: "fixture",
 				runtimeId: "openai-compat",
 				runtimeKind: "http",
 				wireModelId: "fixture-model",
@@ -442,7 +442,7 @@ test("a headless run whose check is a green verify after the dispatch that wrote
 				["b1", "bash", "execute", "ok", { command: "python3 -B - <<'PY'\nprint(1)\nPY" }],
 			],
 			{
-				targetId: "fixture",
+				connectionId: "fixture",
 				runtimeId: "openai-compat",
 				runtimeKind: "http",
 				wireModelId: "fixture-model",
@@ -483,7 +483,7 @@ test("a main run with no check of its own credits a standing passing dispatch ru
 	const failedRun = structuredClone(dispatched);
 	(failedRun[1] as { payload: { result: { details: { exitCode: number } } } }).payload.result.details.exitCode = 1;
 	const snapshot = (dir: string) => ({
-		targetId: "fixture",
+		connectionId: "fixture",
 		runtimeId: "openai-compat",
 		runtimeKind: "http",
 		wireModelId: "fixture-model",

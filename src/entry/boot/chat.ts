@@ -89,7 +89,7 @@ export interface BootChatCells {
 export interface BootChatInput {
 	acpInterviews: boolean;
 	acpMode: boolean;
-	admitModelFlow: (destination: { targetId: string; runtimeId: string; wireModelId: string }) => string | null;
+	admitModelFlow: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	askUserBridge: AskUserHandler;
 	autonomyWindow: AutonomyWindow;
 	beforeTurnRecorded: (target: SessionContract) => void;
@@ -355,8 +355,8 @@ export function startBootChat(input: BootChatInput) {
 			const meta = session?.current();
 			if (!meta) throw new Error("task memory handoff requires an active session");
 			const settings = getCurrentSettings();
-			const targetId = meta.connection ?? settings.chat?.connection;
-			const runtimeId = targetId ? providers.getConnection(targetId)?.runtime : undefined;
+			const connectionId = meta.connection ?? settings.chat?.connection;
+			const runtimeId = connectionId ? providers.getConnection(connectionId)?.runtime : undefined;
 			return renderTaskMemoryHandoffSource(taskMemoryBank.snapshot(), {
 				sessionId: meta.id,
 				evidenceRefs: [`session-${meta.id}`],
@@ -598,7 +598,7 @@ export function startBootChat(input: BootChatInput) {
 			bus,
 			chat,
 			sessionId: () => session?.current()?.id ?? null,
-			targetId: () => options.headless?.target ?? getCurrentSettings().chat.connection ?? "",
+			connectionId: () => options.headless?.target ?? getCurrentSettings().chat.connection ?? "",
 			frozenTools: toolRegistry.listAll().flatMap((tool) => tool.sourceInfo?.extension || []),
 			services: { providers, telemetry, session },
 			sandboxUnixSockets: () => getCurrentSettings().safety.sandboxUnixSockets,

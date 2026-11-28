@@ -31,7 +31,7 @@ const generation = {
 	mode: "model" as const,
 	parserOutcome: "parsed" as const,
 	runId: "run-7",
-	targetId: "local",
+	connectionId: "local",
 	wireModelId: "model-7",
 	tokenCount: 42,
 };

@@ -9,7 +9,7 @@ import { analyzeVision, createVisionSidecar, visionObservationText } from "../..
 
 const image = { type: "image" as const, mimeType: "image/png", data: "aGVsbG8=" };
 const binding = {
-	targetId: "vision",
+	connectionId: "vision",
 	model: "MiniCPM-V-4.6-Q4_K_M",
 	url: "http://127.0.0.1:8081",
 	apiKey: "fixture-key",

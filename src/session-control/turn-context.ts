@@ -414,7 +414,7 @@ export interface TurnContext {
 export { OVERSIZED_RESULT_STOP } from "./turn-context/helpers.js";
 
 /** What a compaction trigger reads of a route: a built runtime, or the route in settings before one is built. */
-export type CompactionRouteView = Pick<AgentRuntime, "targetId" | "wireModelId" | "runtimeResolution"> & {
+export type CompactionRouteView = Pick<AgentRuntime, "connectionId" | "wireModelId" | "runtimeResolution"> & {
 	agent: { state: { model: AgentRuntime["agent"]["state"]["model"] } };
 };
 

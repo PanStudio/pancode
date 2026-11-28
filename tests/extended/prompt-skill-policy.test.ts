@@ -143,7 +143,7 @@ for (const level of AUTONOMY_LEVELS) {
 it("autonomy transitions change the existing prompt cache identity and compiled activation guidance", () => {
 	const keys = AUTONOMY_LEVELS.map((autonomy) =>
 		mainPromptCacheIdentity({
-			targetId: "fixture",
+			connectionId: "fixture",
 			runtimeId: "fixture",
 			wireModelId: "fixture",
 			autonomy,

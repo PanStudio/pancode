@@ -413,7 +413,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	if (input.target.runtime.kind !== "http") {
 		const policy = input.flowPolicy === undefined ? null : compileWorkerFlowPolicy(input.flowPolicy);
 		const destination = resolveModelDestination({
-			targetId: input.target.target.id,
+			connectionId: input.target.target.id,
 			runtimeId: input.target.runtime.id,
 			url: input.target.target.url,
 			model: input.target.wireModelId,

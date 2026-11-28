@@ -61,7 +61,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 			return { block: true, reason: "Request ownership changed before invocation." };
 		}
 		const unavailable = await scope.rt.modelOfferRefusal(
-			scope.localRuntime.targetId,
+			scope.localRuntime.connectionId,
 			scope.localRuntime.wireModelId,
 			streamOptions?.signal,
 		);
@@ -69,7 +69,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 			return { block: true, reason: modelRouteRefusalMessage(unavailable), modelRouteRefusal: unavailable };
 		const flowViolation =
 			deps.admitFlow?.({
-				targetId: scope.localRuntime.targetId,
+				connectionId: scope.localRuntime.connectionId,
 				runtimeId: scope.localRuntime.runtimeId,
 				wireModelId: scope.localRuntime.wireModelId,
 			}) ?? null;
@@ -96,10 +96,10 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 				request,
 				streamOptions,
 				attemptToolRounds(state.synthesisToolLock, middlewareChoice),
-				scope.localRuntime.targetId,
+				scope.localRuntime.connectionId,
 			);
 			const actual = finalizeAttempt(
-				firstToolRoundAttempt(model, controlled, scope.localRuntime.targetId),
+				firstToolRoundAttempt(model, controlled, scope.localRuntime.connectionId),
 				state.synthesisToolLock,
 				middlewareChoice,
 			);
@@ -217,7 +217,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 		if (observationTracing())
 			traceObservation("actor-input", {
 				sessionId: deps.sessionId?.() ?? null,
-				target: scope.localRuntime.targetId,
+				target: scope.localRuntime.connectionId,
 				model: scope.localRuntime.wireModelId,
 				window: view.effectiveWindow,
 				inputTokens: input,
@@ -277,7 +277,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 			// A refusal is not "no credential": Pi's "No API key" error would hide why, and the engine's env fallback must not run.
 			if (resolved.refused)
 				throw new Error(
-					resolved.detail ?? `PanCode refuses to send a credential to connection '${scope.localRuntime.targetId}'.`,
+					resolved.detail ?? `PanCode refuses to send a credential to connection '${scope.localRuntime.connectionId}'.`,
 				);
 			// A failed OAuth refresh carries its remedy in detail; Pi's own "No API key" error would drop it.
 			if (

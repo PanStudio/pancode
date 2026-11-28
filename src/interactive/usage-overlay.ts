@@ -417,7 +417,7 @@ function sessionReceipt(economy: SessionEconomy, quota: QuotaProviders, now: num
 	const binding = bindingQuotaWindow(
 		linkedQuotaAccounts(quota, {
 			runtimeIds: economy.runtimeIds,
-			targetIds: economy.projection.groups.connection.map((group) => group.key),
+			connectionIds: economy.projection.groups.connection.map((group) => group.key),
 		}),
 	);
 	return economyReceipt(economy.projection.total, binding === null ? null : bindingWindowPart(binding, now));

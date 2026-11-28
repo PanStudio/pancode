@@ -33,14 +33,14 @@ export type ModelRoutingObservation = LiteLLMRoutingObservation;
  */
 export function liteLLMRouteFailureMessage(
 	errorMessage: string | null | undefined,
-	targetId: string,
+	connectionId: string,
 	modelId: string,
 	hasPartialResponse = false,
 ): string {
 	const providerMessage = errorMessage?.trim() || "LiteLLM request failed.";
 	if (!hasPartialResponse && isLiteLLMConnectionFailure(providerMessage)) return providerMessage;
 	const advice =
-		`LiteLLM route '${modelId}' on connection '${targetId}' failed. ` +
+		`LiteLLM route '${modelId}' on connection '${connectionId}' failed. ` +
 		"PanCode did not substitute another model; select a different route with /model, then resend.";
 	return providerMessage.includes(advice) ? providerMessage : `${providerMessage}\n\n${advice}`;
 }

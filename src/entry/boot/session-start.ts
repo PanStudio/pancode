@@ -84,12 +84,16 @@ export async function startBootSession(input: BootSessionInput) {
 	 * descriptor is read at every request, so a URL changed behind the id is
 	 * judged on what it is now.
 	 */
-	const admitModelFlow = (destination: { targetId: string; runtimeId: string; wireModelId: string }): string | null =>
+	const admitModelFlow = (destination: {
+		connectionId: string;
+		runtimeId: string;
+		wireModelId: string;
+	}): string | null =>
 		flowLedger.admitDestination(
 			resolveModelDestination({
-				targetId: destination.targetId,
+				connectionId: destination.connectionId,
 				runtimeId: destination.runtimeId,
-				url: providers?.getConnection(destination.targetId)?.url ?? null,
+				url: providers?.getConnection(destination.connectionId)?.url ?? null,
 				model: destination.wireModelId,
 			}),
 		);

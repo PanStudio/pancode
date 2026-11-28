@@ -79,7 +79,7 @@ describe("live measured context anchor", () => {
 		settings.context.compaction.threshold = 0.85;
 		settings.chat.maxOutputTokens = 8192;
 		const runtime = {
-			targetId: "dynamo",
+			connectionId: "dynamo",
 			runtimeId: "openai-compat",
 			wireModelId: "qwen",
 			runtimeResolution: {
@@ -308,7 +308,7 @@ describe("live measured context anchor", () => {
 			if (change === "shorter") f.runtime.agent.state.messages = [];
 			if (change === "replaced") f.runtime.agent.state.messages = [assistant(usage(100, 5))];
 			if (change === "runtime") f.state.runtime = { ...f.runtime };
-			if (change === "target") f.runtime.targetId = "mini";
+			if (change === "target") f.runtime.connectionId = "mini";
 			const model = f.runtime.agent.state.model;
 			ok(model);
 			if (change === "model") f.runtime.agent.state.model = { ...model, id: "other" };
@@ -531,7 +531,7 @@ describe("live measured context anchor", () => {
 
 	it("declines the record's anchor after reopen on another route under the same model id", async () => {
 		const s = await foldScenario({ evict: ["r1", "r2"] });
-		s.f.runtime.targetId = "mini";
+		s.f.runtime.connectionId = "mini";
 		s.navigate(s.record.turnId);
 		const live = s.f.context.liveContextEstimate(s.f.runtime);
 		strictEqual(live.reconciledTokens, null);
@@ -565,7 +565,7 @@ describe("live measured context anchor", () => {
 			// No rearm band, so a trigger past the record's own figure asks the planner rather than holding.
 			s.f.settings.context.workingSet.rearmFraction = 0;
 			ok(structural < anchored - 2000, "the band is wide enough to tell the two bases apart");
-			if (reopen === "other route") s.f.runtime.targetId = "mini";
+			if (reopen === "other route") s.f.runtime.connectionId = "mini";
 			if (reopen !== false) s.navigate(s.record.turnId);
 			const plans = s.plans();
 			await s.f.context.runAutoCompact(s.f.runtime, false);

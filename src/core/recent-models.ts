@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Recently selected target/model refs ("targetId/wireModelId").
+ * Recently selected connection/model refs ("connectionId/wireModelId").
  *
  * Recents are runtime state, not user configuration, so they live in the state
  * dir (recent-models.json) and never in settings.yaml. Keeping them out

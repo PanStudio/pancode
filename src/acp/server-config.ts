@@ -70,13 +70,13 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	 * capabilities, as `run` does, so the model choices and their thinking levels are the account's. The wait is the
 	 * provider probe's own timeout; a late listing still updates the session's options when it lands.
 	 */
-	const listTargetModels = async (targetId: string | null): Promise<void> => {
+	const listTargetModels = async (connectionId: string | null): Promise<void> => {
 		const providers = options.providers;
-		if (providers === undefined || targetId === null) return;
-		const status = providers.list().find((item) => item.target.id === targetId);
+		if (providers === undefined || connectionId === null) return;
+		const status = providers.list().find((item) => item.target.id === connectionId);
 		if (!status?.runtime?.listsModelCapabilities || typeof status.runtime.probe !== "function") return;
 		if (status.discoveredModelsSource === "probe" || listedLive(status)) return;
-		const probe = providers.probeConnection(targetId, { reasoning: false }).then(
+		const probe = providers.probeConnection(connectionId, { reasoning: false }).then(
 			(probed) =>
 				listedLive(probed) ? null : `the live model listing failed: ${probed?.reason ?? "it returned no models"}`,
 			(error: unknown) => `the live model listing failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -89,19 +89,19 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		const outcome = await Promise.race([probe, timedOut]);
 		clearTimeout(timer);
 		if (outcome === null) {
-			scope.listingFallbacks.delete(targetId);
+			scope.listingFallbacks.delete(connectionId);
 			return;
 		}
 		const reason =
 			outcome === "timeout"
 				? `the live model listing took longer than ${PROVIDER_PROBE_TIMEOUT_MS / 1_000} s`
 				: modelSelectionErrorText(outcome, 512);
-		scope.listingFallbacks.set(targetId, reason);
+		scope.listingFallbacks.set(connectionId, reason);
 		if (outcome !== "timeout") return;
 		void probe.then((late) => {
 			if (late !== null) return;
-			scope.listingFallbacks.delete(targetId);
-			for (const session of scope.sessions.values()) if (session.target === targetId) notifyConfigOptions(session);
+			scope.listingFallbacks.delete(connectionId);
+			for (const session of scope.sessions.values()) if (session.target === connectionId) notifyConfigOptions(session);
 		});
 	};
 	/**
@@ -110,14 +110,14 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	 */
 	const refreshThinkingOption = (session: AcpServerSession): void => {
 		const providers = options.providers;
-		const targetId = session.target;
-		const runtime = providers?.list().find((item) => item.target.id === targetId)?.runtime;
-		if (!providers || targetId === null || !runtime || typeof providers.probeConnection !== "function") return;
+		const connectionId = session.target;
+		const runtime = providers?.list().find((item) => item.target.id === connectionId)?.runtime;
+		if (!providers || connectionId === null || !runtime || typeof providers.probeConnection !== "function") return;
 		if (runtime.tier === "cloud" && typeof runtime.probeServingWindows !== "function") return;
 		const before = JSON.stringify(sessionThinking(options, session));
-		void providers.probeConnection(targetId).then(
+		void providers.probeConnection(connectionId).then(
 			() => {
-				if (scope.sessions.get(session.id) !== session || session.target !== targetId) return;
+				if (scope.sessions.get(session.id) !== session || session.target !== connectionId) return;
 				if (JSON.stringify(sessionThinking(options, session)) !== before) notifyConfigOptions(session);
 			},
 			() => {},
@@ -387,7 +387,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			for (const model of projected.models) {
 				const candidateModels = [...bounded.models, model];
 				const resolved = resolveRuntimeConnection(options.providers, {
-					targetId: projected.id,
+					connectionId: projected.id,
 					wireModelId: model,
 					requestedThinkingLevel: "off",
 					use: "orchestrator",

@@ -85,7 +85,7 @@ interface BackgroundMemoryRoute {
 	client: TaskMemoryModelClient;
 	selection: "dedicated" | "chat-default" | "chat-fallback";
 	fallbackReason?: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	endpointKey: string | null;
 	modelMaxTokens(configuredMaxTokens: number): number;
@@ -231,7 +231,7 @@ function backgroundRouteFacts(
 }
 
 export type AdmitBackgroundModelFlow = (destination: {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
 }) => string | null;
@@ -323,11 +323,11 @@ export function createBackgroundMemoryModelClient(
 
 export function prepareBackgroundMemoryModel(
 	providers: ProvidersContract,
-	targetId: string,
+	connectionId: string,
 	wireModelId: string,
 	thinkingLevel: ThinkingLevel = "off",
 ) {
-	const status = providers.list().find((entry) => entry.target.id === targetId);
+	const status = providers.list().find((entry) => entry.target.id === connectionId);
 	if (status) {
 		if (!status.available) throw new Error(status.reason || "configured connection unavailable");
 		if (status.health.status === "down") throw new Error(status.health.lastError || "endpoint unreachable");
@@ -338,7 +338,7 @@ export function prepareBackgroundMemoryModel(
 		if (residency === "absent" || residency === "loading") throw new Error(`model ${wireModelId} is ${residency}`);
 	}
 	const resolved = resolveRuntimeConnection(providers, {
-		targetId,
+		connectionId,
 		wireModelId,
 		// Memory reads a trajectory and writes a fixed envelope. Reasoning adds
 		// latency and, on a small local model, routinely consumes the entire
@@ -448,7 +448,7 @@ function backgroundMemoryEndpointBusy(
 
 function prepareBackgroundMemoryRoute(
 	providers: ProvidersContract,
-	targetId: string,
+	connectionId: string,
 	wireModelId: string,
 	timeoutMs: number,
 	bus: Pick<TelemetryHub, "emit"> | null,
@@ -458,14 +458,14 @@ function prepareBackgroundMemoryRoute(
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",
 ): BackgroundMemoryRoute {
-	const initial = prepareBackgroundMemoryModel(providers, targetId, wireModelId, thinkingLevel);
+	const initial = prepareBackgroundMemoryModel(providers, connectionId, wireModelId, thinkingLevel);
 	const { refined } = initial;
 	const routerKey = canonicalEndpointKey(refined.target);
 	const endpointKey = backgroundMemoryEndpointKey(providers, refined.target, refined.wireModelId, targets);
 	const routeFacts = backgroundRouteFacts(refined);
 	return {
 		selection,
-		targetId,
+		connectionId,
 		wireModelId: refined.wireModelId,
 		endpointKey,
 		modelMaxTokens: (configuredMaxTokens) =>
@@ -477,7 +477,7 @@ function prepareBackgroundMemoryRoute(
 		client: {
 			// The route this client is bound to. The middleware reads it for the
 			// telemetry row, so a fallback client names the target that served the step.
-			route: { targetId, modelId: refined.wireModelId },
+			route: { connectionId, modelId: refined.wireModelId },
 			// The level its requests ask for, clamped as `complete` sends it, so every attempt of a call records one level.
 			thinkingLevel: thinkingLevel === "off" ? leastThinkingLevel(refined) : refined.effectiveThinkingLevel,
 			// Wrapped at the layer that knows a request left the process: the step
@@ -501,14 +501,14 @@ function prepareBackgroundMemoryRoute(
 							status.source === "stored-oauth" && stored?.type === "oauth" ? codexAccountScope(stored.access) : null;
 						// #434: the `codex` poll reads PanCode's default openai-codex login and stands in for no other profile.
 						if (status.source !== "stored-oauth" || status.providerId !== "openai-codex") routeQuota = null;
-						const streamed = observedCodexQuota(targetId, scope, nowMs);
+						const streamed = observedCodexQuota(connectionId, scope, nowMs);
 						if (streamed !== null && !streamed.stale) routeQuota = streamed;
 					} else if (initial.refined.runtimeId === "anthropic-max") {
 						const status = providers.auth.statusForConnection(initial.refined.target, initial.refined.runtime);
 						const profile = status.source === "stored-oauth" ? status.providerId : null;
 						// #423: the provider-wide poll belongs only to PanCode's default OAuth profile.
 						if (profile !== "anthropic-max") routeQuota = null;
-						const streamed = observedAnthropicQuota(targetId, nowMs, profile);
+						const streamed = observedAnthropicQuota(connectionId, nowMs, profile);
 						if (streamed !== null && !streamed.stale) routeQuota = streamed;
 					}
 					const decision = decideBackgroundStep({
@@ -543,8 +543,8 @@ function prepareBackgroundMemoryRoute(
 					}
 					// In the step that admitted it, so a concurrent decision on another routing instance already counts it.
 					releaseHold = budget?.sideShare?.hold(request.purpose, request.maxTokens, request.sideShareAttempt);
-					await prepareBackgroundModelMetadata(providers, targetId, request.signal);
-					const { model, refined } = prepareBackgroundMemoryModel(providers, targetId, wireModelId, thinkingLevel);
+					await prepareBackgroundModelMetadata(providers, connectionId, request.signal);
+					const { model, refined } = prepareBackgroundMemoryModel(providers, connectionId, wireModelId, thinkingLevel);
 					if (refined.runtimeId !== initial.refined.runtimeId || canonicalEndpointKey(refined.target) !== routerKey) {
 						throw new Error("background memory connection changed during preparation");
 					}
@@ -565,7 +565,7 @@ function prepareBackgroundMemoryRoute(
 					);
 					request.signal.throwIfAborted();
 					const refusal =
-						admitModelFlow?.({ targetId, runtimeId: refined.runtimeId, wireModelId: refined.wireModelId }) ?? null;
+						admitModelFlow?.({ connectionId, runtimeId: refined.runtimeId, wireModelId: refined.wireModelId }) ?? null;
 					if (refusal !== null) throw new TaskMemoryInformationFlowBlockedError(refusal);
 					// Preparation yielded after the middleware's first check. The wrapper
 					// rechecks occupancy and registers the preemptible hold in one
@@ -576,7 +576,7 @@ function prepareBackgroundMemoryRoute(
 						{
 							bus,
 							endpointKey,
-							targetId,
+							connectionId,
 							admissionLimit,
 							admit: () => endpointKey === null || modelStreamUsage(endpointCapacityUsage(), endpointKey) < admissionLimit,
 						},
@@ -613,7 +613,7 @@ function prepareBackgroundMemoryRoute(
 								totalTokens: facts.totalTokens,
 								pricing: facts.pricing,
 								...(completion.failure === undefined ? {} : { failure: completion.failure }),
-								targetId,
+								connectionId,
 								attributedModelId: refined.wireModelId,
 								durationMs: performance.now() - startedAt,
 								backend: completion.backend,
@@ -669,7 +669,7 @@ function prepareBackgroundMemoryRoute(
 						!(error instanceof TaskMemoryInformationFlowBlockedError)
 					)
 						request.onUsage?.({
-							targetId,
+							connectionId,
 							attributedModelId: initial.refined.wireModelId,
 							...noCallRunUsageFacts().usage,
 							totalTokens: noCallRunUsageFacts().totalTokens,
@@ -721,8 +721,8 @@ export function createMemoryFlowAdmission(
 				{
 					kind: "memory-flow-blocked",
 					level: "info",
-					message: `Memory skipped connection ${destination.targetId}: ${refusal}`,
-					targetId: destination.targetId,
+					message: `Memory skipped connection ${destination.connectionId}: ${refusal}`,
+					connectionId: destination.connectionId,
 					runtimeId: destination.runtimeId,
 					model: destination.wireModelId,
 				},
@@ -746,10 +746,10 @@ export function createBackgroundCallJournal(
 	currentOrigin: () => CallJournalOptions["origin"] | undefined,
 	sideShareTelemetry?: () => SideShareTelemetry | undefined,
 ): BackgroundCallJournal {
-	const journal = (targetId: string, modelId: string, purpose: MemorySurfaceId): CallJournalOptions | undefined => {
+	const journal = (connectionId: string, modelId: string, purpose: MemorySurfaceId): CallJournalOptions | undefined => {
 		const origin = currentOrigin();
 		const acquire = acquireTelemetrySession();
-		const target = providers.getConnection(targetId);
+		const target = providers.getConnection(connectionId);
 		const runtime = target ? providers.getRuntime(target.runtime) : null;
 		if (!acquire || !target || !runtime) return undefined;
 		const pricing = resolveEffectivePricing(target, runtime, modelId);
@@ -758,7 +758,7 @@ export function createBackgroundCallJournal(
 			acquire,
 			role: "memory",
 			purpose,
-			targetId,
+			connectionId,
 			runtimeId: runtime.id,
 			...pricingBasisFields(pricing),
 			rates: pricing.rates,
@@ -771,7 +771,7 @@ export function createBackgroundCallJournal(
 
 /** Opens a memory call's journal options; the governor, when present, is shared by every routing instance using it. */
 export type BackgroundCallJournal = ((
-	targetId: string,
+	connectionId: string,
 	modelId: string,
 	purpose: MemorySurfaceId,
 ) => CallJournalOptions | undefined) & { readonly sideShare?: SideShareGovernor };
@@ -808,7 +808,9 @@ export function createBackgroundMemoryRouting(
 			...client,
 			async complete(request) {
 				const destination = client.route;
-				const options = destination ? callJournal?.(destination.targetId, destination.modelId, request.purpose) : undefined;
+				const options = destination
+					? callJournal?.(destination.connectionId, destination.modelId, request.purpose)
+					: undefined;
 				const scope = await openCallScope(options, {
 					api: options ? (providers.getRuntime(options.runtimeId)?.apiFamily ?? "unknown") : "unknown",
 					id: destination?.modelId ?? "unknown",
@@ -863,7 +865,7 @@ export function createBackgroundMemoryRouting(
 			lastNotice = null;
 			return;
 		}
-		const message = `Memory: ${route.fallbackReason}; selected chat fallback ${route.targetId}/${route.wireModelId} for this step, subject to available endpoint capacity.`;
+		const message = `Memory: ${route.fallbackReason}; selected chat fallback ${route.connectionId}/${route.wireModelId} for this step, subject to available endpoint capacity.`;
 		if (message === lastNotice) return;
 		lastNotice = message;
 		if (!bus || !announceFallback) return;
@@ -872,8 +874,8 @@ export function createBackgroundMemoryRouting(
 				kind: "route-fallback",
 				level: "info",
 				message,
-				targetId: route.targetId,
-				runtimeId: providers.getConnection(route.targetId)?.runtime ?? "unknown",
+				connectionId: route.connectionId,
+				runtimeId: providers.getConnection(route.connectionId)?.runtime ?? "unknown",
 				model: route.wireModelId,
 			},
 			bus,

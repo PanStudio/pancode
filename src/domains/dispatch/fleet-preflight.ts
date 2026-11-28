@@ -565,7 +565,7 @@ async function probeConnections(
 		const observation = observations.find((item) => item.id === target.id);
 		return {
 			nodeId: node.id,
-			targetId: target.id,
+			connectionId: target.id,
 			reachable: observation?.reachable ?? "unknown",
 			modelAvailable: observation?.modelAvailable ?? "unknown",
 			runtimeCompatible: observation?.runtimeCompatible ?? "unknown",

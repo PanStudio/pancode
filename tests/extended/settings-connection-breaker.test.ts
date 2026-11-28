@@ -18,7 +18,7 @@ function settingsWithTargets() {
 
 function route(overrides: Partial<RouteBreakerView>): RouteBreakerView {
 	return {
-		targetId: "mini",
+		connectionId: "mini",
 		runtimeId: "openai-compat",
 		wireModelId: "qwen",
 		state: "open",
@@ -34,7 +34,7 @@ describe("settings targets rows show the in-session breaker", () => {
 		const routes = [
 			route({}),
 			route({ wireModelId: "coder", state: "closed", remainingMs: 0, reason: "target-overloaded" }),
-			route({ targetId: "dragon", wireModelId: "llama", state: "probing", remainingMs: 0 }),
+			route({ connectionId: "dragon", wireModelId: "llama", state: "probing", remainingMs: 0 }),
 		];
 		const [mini, dragon] = connectionRows(settingsWithTargets(), { getRouteBreakers: () => routes });
 		strictEqual(mini?.targetConsole?.health.text, "○ paused 42s");

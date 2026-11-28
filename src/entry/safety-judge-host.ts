@@ -211,20 +211,20 @@ function operatorAnswersOfToolResult(payload: unknown, asked: AskedQuestions): S
 export function createSafetyJudgeCompletion(deps: {
 	providers: Pick<ProvidersContract, "getConnection">;
 	oneShot: () => OneShotPort;
-	flowRefusal: (destination: { targetId: string; runtimeId: string; wireModelId: string }) => string | null;
+	flowRefusal: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 }): SafetyJudgeCompletion {
 	return async (request) => {
-		const target = deps.providers.getConnection(request.targetId);
-		if (target === null) throw new Error(`connection '${request.targetId}' is not configured`);
+		const target = deps.providers.getConnection(request.connectionId);
+		if (target === null) throw new Error(`connection '${request.connectionId}' is not configured`);
 		const wireModelId = request.model ?? target.defaultModel ?? null;
-		if (wireModelId === null) throw new Error(`connection '${request.targetId}' names no model to ask`);
-		const refusal = deps.flowRefusal({ targetId: target.id, runtimeId: target.runtime, wireModelId });
+		if (wireModelId === null) throw new Error(`connection '${request.connectionId}' names no model to ask`);
+		const refusal = deps.flowRefusal({ connectionId: target.id, runtimeId: target.runtime, wireModelId });
 		if (refusal !== null) throw new Error(refusal);
 		const endpointKey = modelEndpointKey(target, wireModelId);
 		const release = endpointKey === null ? () => {} : registerForegroundStream(endpointKey);
 		try {
 			const answer = await deps.oneShot()({
-				targetId: request.targetId,
+				connectionId: request.connectionId,
 				model: wireModelId,
 				system: request.system,
 				user: request.user,
@@ -246,12 +246,12 @@ export function createSafetyJudgeCompletion(deps: {
  */
 export function onJudgeDestination(
 	providers: Pick<ProvidersContract, "getConnection">,
-	judge: { targetId: string; model: string | null },
+	judge: { connectionId: string; model: string | null },
 	destination: EngineDestination,
 ): boolean {
-	if (destination.targetId === judge.targetId) return true;
-	const judgeTarget = providers.getConnection(judge.targetId);
-	const engineTarget = providers.getConnection(destination.targetId);
+	if (destination.connectionId === judge.connectionId) return true;
+	const judgeTarget = providers.getConnection(judge.connectionId);
+	const engineTarget = providers.getConnection(destination.connectionId);
 	if (judgeTarget === null || engineTarget === null) return false;
 	const key = modelEndpointKey(judgeTarget, judge.model ?? judgeTarget.defaultModel ?? null);
 	return key !== null && key === modelEndpointKey(engineTarget, destination.wireModelId);
@@ -300,7 +300,7 @@ export function createJudgeScreen(deps: {
 		const unread = results.filter((result) => known(result) === undefined);
 		if (unread.length === 0) return null;
 		const flow = deps.flow.current();
-		const judge = { targetId: request.targetId, model: request.model };
+		const judge = { connectionId: request.connectionId, model: request.model };
 		const read = async (): Promise<{ source: string } | null> => {
 			for (const result of unread) {
 				if (request.signal.aborted) return null;

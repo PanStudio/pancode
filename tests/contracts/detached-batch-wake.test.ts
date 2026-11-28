@@ -119,6 +119,7 @@ test("a worker in a running detached batch waiting on the main agent's decision 
 					attempt: 1,
 					summary: "write src/a.ts",
 					approvalAuthority: "main",
+					state: "pending",
 					deadlineAt: new Date(Date.now() + 60_000).toISOString(),
 				})),
 		},
@@ -141,6 +142,7 @@ test("a worker's pending request for wider write roots wakes the idle agent once
 			summary: "widen write roots to docs/guide",
 			target: "docs/guide",
 			approvalAuthority: "main",
+			state: "pending",
 			deadlineAt: new Date(Date.now() + 60_000).toISOString(),
 		},
 	];

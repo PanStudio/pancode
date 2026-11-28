@@ -34,7 +34,7 @@ function evidence(item: FleetNodeInspection): string {
 						.slice(0, 4)
 						.map(
 							(target) =>
-								`${target.targetId}: network=${target.reachable}, listing access=${target.authentication ?? "unknown"}, model=${target.modelAvailable}, runtime=${target.runtimeCompatible}.`,
+								`${target.connectionId}: network=${target.reachable}, listing access=${target.authentication ?? "unknown"}, model=${target.modelAvailable}, runtime=${target.runtimeCompatible}.`,
 						),
 				]
 			: []),

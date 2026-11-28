@@ -375,9 +375,9 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		snapshot: rt.runs.snapshot,
 		routeBreakers: () =>
 			connectionBreaker.snapshot().map((route) => {
-				const [targetId = "", runtimeId = "", wireModelId = ""] = route.key.split("\0");
+				const [connectionId = "", runtimeId = "", wireModelId = ""] = route.key.split("\0");
 				return {
-					targetId,
+					connectionId,
 					runtimeId,
 					wireModelId,
 					state: route.state,

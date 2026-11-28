@@ -85,7 +85,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		const settingsFingerprint = computeSettingsFingerprint(settings ?? null);
 		const fixedDelegation = resolution.runtimeId === "acp";
 		const fallbackTarget = {
-			targetId: resolution.targetId,
+			connectionId: resolution.connectionId,
 			modelId: resolution.wireModelId,
 			runtimeId: resolution.runtimeId,
 			endpointIdentityHash: resolution.endpointIdentityHash,
@@ -117,18 +117,15 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			targets,
 			nodes,
 			intent: req.routingIntent ?? defaultRoutingIntent(req),
-			independenceSubject:
-				subject === null || subject === undefined
-					? null
-					: routeCorrelationFactsForRun({ ...subject, targetId: subject.connectionId }),
+			independenceSubject: subject === null || subject === undefined ? null : routeCorrelationFactsForRun(subject),
 			settingsFingerprint,
 			readiness: routeObserver.readinessWindow(),
-			cooldown: (target) => connectionCooldownReason(target.targetId, target.runtimeId, target.modelId),
+			cooldown: (target) => connectionCooldownReason(target.connectionId, target.runtimeId, target.modelId),
 			facts: (target, node) =>
 				routeFactVerdict(
 					{
 						nodeId: node.nodeId,
-						targetId: target.targetId,
+						connectionId: target.connectionId,
 						wireModelId: target.modelId,
 						endpointIdentityHash: target.endpointIdentityHash,
 						requireReachable: true,
@@ -144,13 +141,13 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			preview: (agent, target, node) => {
 				const candidateRequest = { ...req, agentId: agent.agentId, executionRole: agent.executionRole };
 				const probed = rt.preview.previewFixed(
-					{ ...candidateRequest, connection: target.targetId, model: target.modelId, node: node.nodeId },
+					{ ...candidateRequest, connection: target.connectionId, model: target.modelId, node: node.nodeId },
 					settings,
 					checkoutRoot,
 				);
 				const candidateRole: RouteRoleInput = { executionRole: agent.executionRole };
 				if (candidateRequest.systemPrompt !== undefined) candidateRole.personaPrompt = candidateRequest.systemPrompt;
-				const info = capabilityInfoForModel(providers, probed.targetId, probed.wireModelId);
+				const info = capabilityInfoForModel(providers, probed.connectionId, probed.wireModelId);
 				return {
 					candidate: toRouteCandidate(identity(probed, node.nodeId), candidateRole),
 					capabilities:
@@ -169,7 +166,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 					req,
 					{
 						agentId: candidate.agentId,
-						targetId: candidate.targetId,
+						connectionId: candidate.connectionId,
 						modelId: candidate.modelId,
 						nodeId: candidate.nodeId,
 					},
@@ -251,7 +248,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		const ceiling = rt.budget.sessionCeilingRefusal();
 		if (ceiling !== null && resolution.runtimeId !== "acp") {
 			const pinned = rt.preview.previewFixedStages(
-				{ ...routed, connection: resolution.targetId, model: resolution.wireModelId, node: resolution.node.id },
+				{ ...routed, connection: resolution.connectionId, model: resolution.wireModelId, node: resolution.node.id },
 				settings,
 				checkoutRoot,
 			);
@@ -299,7 +296,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		const ordered = [{ candidate: decision.executedRoute, rejection: executedEntry?.rejection ?? null }, ...others];
 		return {
 			candidates: ordered.slice(0, PREVIEW_FORECAST_LIMIT).map(({ candidate, rejection }) => ({
-				route: `${candidate.agentId} ${candidate.targetId}/${candidate.modelId}@${candidate.nodeId}`,
+				route: `${candidate.agentId} ${candidate.connectionId}/${candidate.modelId}@${candidate.nodeId}`,
 				executed: routeCandidateKey(candidate) === executed,
 				forecast: {
 					...readiness.forRoute(candidate, { costUpperBoundUsd: null, factsFresh: true }).forecast,
@@ -341,7 +338,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		return candidates.slice(0, ROUTE_CANDIDATE_LIMIT).map(
 			(candidate): DispatchFailoverCandidate => ({
 				agentId: candidate.agentId,
-				connection: candidate.targetId,
+				connection: candidate.connectionId,
 				model: candidate.modelId,
 				node: candidate.nodeId,
 			}),

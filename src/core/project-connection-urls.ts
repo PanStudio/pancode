@@ -56,11 +56,11 @@ export function isProjectKeyVariableName(name: string): boolean {
  * `projectFile`, the project settings file that declares the target, it also names the two fixes: the shell, or
  * that file's `auth.apiKeyEnvVar`, since `pancode configure` edits only the user's settings.
  */
-export function unsetKeyVariableSentence(targetId: string, variable: string, projectFile?: string): string {
-	const unset = `connection ${targetId} reads its key from $${variable}, which is not set in this shell`;
+export function unsetKeyVariableSentence(connectionId: string, variable: string, projectFile?: string): string {
+	const unset = `connection ${connectionId} reads its key from $${variable}, which is not set in this shell`;
 	return projectFile === undefined
 		? `${unset}.`
-		: `${unset}; set it with \`export ${variable}=<key>\`, or fix auth.apiKeyEnvVar on connection ${targetId} in ${projectFile}.`;
+		: `${unset}; set it with \`export ${variable}=<key>\`, or fix auth.apiKeyEnvVar on connection ${connectionId} in ${projectFile}.`;
 }
 
 export function isLoopbackUrl(url: string): boolean {
@@ -87,11 +87,11 @@ export const REDECLARED_CONNECTION_FIX_LEAD = "Remove connections from that file
  * null when the entry reached auth without its origin. An OAuth runtime ignores a key variable and a project cannot
  * name a stored sign-in, so its only fix is the file's targets list.
  */
-export function redeclaredConnectionSentence(targetId: string, projectFile: string | null, signIn = false): string {
+export function redeclaredConnectionSentence(connectionId: string, projectFile: string | null, signIn = false): string {
 	const where = projectFile ?? "a project settings file";
 	return signIn
-		? `Connection ${targetId} is redeclared in ${where}; the stored credential your user settings name for it attaches only to the connection there. ${REDECLARED_CONNECTION_FIX_LEAD}; a project cannot name a stored sign-in.`
-		: `Connection ${targetId} is redeclared in ${where}; stored credentials attach only to connections in your user settings. ${REDECLARED_CONNECTION_FIX_LEAD}, or give the connection auth.apiKeyEnvVar there.`;
+		? `Connection ${connectionId} is redeclared in ${where}; the stored credential your user settings name for it attaches only to the connection there. ${REDECLARED_CONNECTION_FIX_LEAD}; a project cannot name a stored sign-in.`
+		: `Connection ${connectionId} is redeclared in ${where}; stored credentials attach only to connections in your user settings. ${REDECLARED_CONNECTION_FIX_LEAD}, or give the connection auth.apiKeyEnvVar there.`;
 }
 
 /** Record the targets list a project layer supplied, for the URL rules below. */

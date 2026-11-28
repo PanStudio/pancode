@@ -136,9 +136,9 @@ export function deriveConnectionId(runtimeId: string, existing: ReadonlyArray<Co
 }
 
 /** A renamed target can still own the credential under its previous name. */
-export function connectionApiKeyRef(targetId: string, targets: ReadonlyArray<ConnectionDescriptor>): string {
-	const taken = new Set(targets.filter((target) => target.id !== targetId).map((target) => target.auth?.apiKeyRef));
-	const base = `target:${targetId}`;
+export function connectionApiKeyRef(connectionId: string, targets: ReadonlyArray<ConnectionDescriptor>): string {
+	const taken = new Set(targets.filter((target) => target.id !== connectionId).map((target) => target.auth?.apiKeyRef));
+	const base = `target:${connectionId}`;
 	let ref = base;
 	for (let suffix = 2; taken.has(ref); suffix += 1) ref = `${base}-${suffix}`;
 	return ref;
@@ -677,7 +677,7 @@ function liveInventoryFor(
 	inventory: WireModelInventory,
 ): LiveModelInventory {
 	return {
-		targetId: target.id,
+		connectionId: target.id,
 		url: target.url,
 		models: advertisedModelIds(inventory),
 		resident: residentModelIds(inventory.modelStates),

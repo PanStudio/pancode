@@ -79,7 +79,7 @@ export function applyModelCapabilityPatch<T extends ModelCapabilityPatchTarget>(
 export interface ResolveModelCapabilitiesOptions {
 	/**
 	 * Per-(target, model) reasoning detection result, typically supplied by
-	 * `providers.getDetectedReasoning(targetId, modelId)`. When true or
+	 * `providers.getDetectedReasoning(connectionId, modelId)`. When true or
 	 * false, the returned caps preserve that exact live result. Null leaves
 	 * the merged value untouched.
 	 */

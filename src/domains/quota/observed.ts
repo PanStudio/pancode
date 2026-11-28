@@ -76,10 +76,10 @@ const codexConnections = new Map<string, string>();
 export const STREAM_QUOTA_TTL_MS = 5 * 60_000;
 
 const anthropicConnections = new Map<string, { key: string; authProfile: string | null }>();
-const anthropicListeners = new Set<(targetId: string, snapshot: UsageSnapshot) => void>();
+const anthropicListeners = new Set<(connectionId: string, snapshot: UsageSnapshot) => void>();
 
 /** #423: consumers share observations without coupling quota storage to an operator surface. */
-export function onAnthropicQuotaChange(listener: (targetId: string, snapshot: UsageSnapshot) => void): () => void {
+export function onAnthropicQuotaChange(listener: (connectionId: string, snapshot: UsageSnapshot) => void): () => void {
 	anthropicListeners.add(listener);
 	return () => {
 		anthropicListeners.delete(listener);
@@ -88,7 +88,7 @@ export function onAnthropicQuotaChange(listener: (targetId: string, snapshot: Us
 
 /** #423: scope inference quota to the target and sanitized account, independently of sibling CLI logins. */
 export function noteAnthropicStreamQuota(
-	targetId: string,
+	connectionId: string,
 	observation: AnthropicResponseObservation,
 	authProfile: string | null,
 ): void {
@@ -96,9 +96,9 @@ export function noteAnthropicStreamQuota(
 	const storedAtMs = Date.parse(observation.observedAt);
 	if (parsed === null || !Number.isFinite(storedAtMs)) return;
 	const snapshot = withAnthropicEvidence(parsed, observation.accountScope);
-	const key = JSON.stringify(["anthropic-stream", targetId, authProfile, observation.accountScope]);
+	const key = JSON.stringify(["anthropic-stream", connectionId, authProfile, observation.accountScope]);
 	const previous = observed.get(key);
-	const previousTarget = observed.get(anthropicConnections.get(targetId)?.key ?? "");
+	const previousTarget = observed.get(anthropicConnections.get(connectionId)?.key ?? "");
 	if (previous !== undefined && previous.storedAtMs > storedAtMs) return;
 	observed.set(key, {
 		snapshot,
@@ -110,11 +110,11 @@ export function noteAnthropicStreamQuota(
 				: null,
 	});
 	if (previousTarget !== undefined && previousTarget.storedAtMs > storedAtMs) return;
-	anthropicConnections.set(targetId, { key, authProfile });
+	anthropicConnections.set(connectionId, { key, authProfile });
 	if (previousTarget?.snapshot?.rateLimit?.status === snapshot.rateLimit?.status) return;
 	for (const listener of anthropicListeners) {
 		try {
-			listener(targetId, snapshot);
+			listener(connectionId, snapshot);
 		} catch {
 			// #423: an operator notice cannot prevent persistence of provider evidence.
 		}
@@ -122,18 +122,18 @@ export function noteAnthropicStreamQuota(
 }
 
 export function observedAnthropicQuota(
-	targetId: string,
+	connectionId: string,
 	nowMs: number,
 	authProfile: string | null,
 	accountScope?: string,
 ): ObservedQuota | null {
-	const target = anthropicConnections.get(targetId);
+	const target = anthropicConnections.get(connectionId);
 	const key =
 		accountScope === undefined
 			? target?.authProfile === authProfile
 				? target.key
 				: undefined
-			: JSON.stringify(["anthropic-stream", targetId, authProfile, accountScope]);
+			: JSON.stringify(["anthropic-stream", connectionId, authProfile, accountScope]);
 	return key === undefined ? null : observedQuota(key, nowMs);
 }
 
@@ -170,8 +170,8 @@ export function anthropicQuotaNotice(snapshot: UsageSnapshot): { level: "warning
 	};
 }
 
-function codexKey(targetId: string, accountScope: string): string {
-	return JSON.stringify(["codex-stream", targetId, accountScope]);
+function codexKey(connectionId: string, accountScope: string): string {
+	return JSON.stringify(["codex-stream", connectionId, accountScope]);
 }
 
 /**
@@ -210,8 +210,8 @@ export function codexStreamSnapshot(observation: CodexQuotaObservation): UsageSn
 }
 
 /** OAI-1 / #423: keep sibling CLI reads and other target/account observations separate. */
-export function noteCodexStreamQuota(targetId: string, observation: CodexQuotaObservation): void {
-	const key = codexKey(targetId, observation.accountScope);
+export function noteCodexStreamQuota(connectionId: string, observation: CodexQuotaObservation): void {
+	const key = codexKey(connectionId, observation.accountScope);
 	const snapshot = codexStreamSnapshot(observation);
 	observed.set(key, {
 		snapshot,
@@ -219,11 +219,15 @@ export function noteCodexStreamQuota(targetId: string, observation: CodexQuotaOb
 		ttlMs: STREAM_QUOTA_TTL_MS,
 		retryUntilMs: null,
 	});
-	codexConnections.set(targetId, key);
+	codexConnections.set(connectionId, key);
 }
 
-export function observedCodexQuota(targetId: string, accountScope: string | null, nowMs: number): ObservedQuota | null {
-	return accountScope === null ? null : observedQuota(codexKey(targetId, accountScope), nowMs);
+export function observedCodexQuota(
+	connectionId: string,
+	accountScope: string | null,
+	nowMs: number,
+): ObservedQuota | null {
+	return accountScope === null ? null : observedQuota(codexKey(connectionId, accountScope), nowMs);
 }
 
 interface ObservedQuotaReading {
@@ -237,7 +241,7 @@ interface ObservedQuotaReading {
 /** Every reading this process holds and how it arrived, for the telemetry read model's quota view (#434 §11). */
 export function observedQuotaReadings(nowMs = Date.now()): ObservedQuotaReading[] {
 	const anthropicKeys = new Set([...anthropicConnections.values()].map((target) => target.key));
-	const codexKeys = new Map([...codexConnections].map(([targetId, key]) => [key, targetId]));
+	const codexKeys = new Map([...codexConnections].map(([connectionId, key]) => [key, connectionId]));
 	return [...observed.keys()].flatMap((key): ObservedQuotaReading[] => {
 		const reading = observedQuota(key, nowMs);
 		const entry = observed.get(key);
@@ -275,11 +279,16 @@ export function observedQuotaReadings(nowMs = Date.now()): ObservedQuotaReading[
 
 /** Quota views show PanCode stream accounts separately from the sibling Codex CLI login. */
 export function codexStreamSnapshots(nowMs = Date.now()): UsageSnapshot[] {
-	return [...codexConnections].flatMap(([targetId, key]) => {
+	return [...codexConnections].flatMap(([connectionId, key]) => {
 		const reading = observedQuota(key, nowMs);
 		return reading?.snapshot
 			? [
-					{ ...reading.snapshot, providerId: `codex:${targetId}`, displayName: `Codex (${targetId})`, stale: reading.stale },
+					{
+						...reading.snapshot,
+						providerId: `codex:${connectionId}`,
+						displayName: `Codex (${connectionId})`,
+						stale: reading.stale,
+					},
 				]
 			: [];
 	});

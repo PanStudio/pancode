@@ -105,8 +105,8 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 			throw new AcpRequestError(-32602, "this agent does not accept image blocks", { code: "invalid_params" });
 		// Check the same credential authority as the runtime, without resolving or
 		// echoing a secret. Desktop services do not inherit a terminal's API keys.
-		const targetId = routingSnapshot(options).target;
-		const target = targetId ? options.providers?.getConnection(targetId) : undefined;
+		const connectionId = routingSnapshot(options).target;
+		const target = connectionId ? options.providers?.getConnection(connectionId) : undefined;
 		const runtime = target ? options.providers?.getRuntime(target.runtime) : undefined;
 		if (
 			target &&

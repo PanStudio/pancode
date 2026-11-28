@@ -78,7 +78,7 @@ export type EngineKind = "systemone" | "llm";
 
 /** Where a request leaves for. Null on an engine means no byte leaves the process. */
 export interface EngineDestination {
-	readonly targetId: string;
+	readonly connectionId: string;
 	readonly runtimeId: string;
 	/** Null only for a typed server asked to answer with whatever it serves. */
 	readonly wireModelId: string | null;

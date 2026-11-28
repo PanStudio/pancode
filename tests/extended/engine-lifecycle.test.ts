@@ -26,10 +26,12 @@ import {
 	parseToolCallArguments,
 	type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
-import type { Terminal } from "@earendil-works/pi-tui";
+import type { ProgramStatus, Terminal } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { assistantOutputChars } from "../../src/core/assistant-output.js";
 import { classifyCallFailure } from "../../src/core/call-failure.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import type { StatusPhase } from "../../src/core/telemetry/live-events.js";
 import { PANCODE_APP_KEYBINDINGS, PANCODE_KEYBINDINGS } from "../../src/domains/config/keybindings.js";
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { createEngineAgent, type EngineStreamFn as StreamFn } from "../../src/engine/agent.js";
@@ -48,6 +50,7 @@ import {
 	createInteractiveShell,
 	type InteractiveShellTui,
 } from "../../src/interactive/interactive-shell.js";
+import { applyProgramStatusPolicy, createProgramStatusReport } from "../../src/interactive/program-status.js";
 
 it("leaves the main screen intact when a fullscreen shell stops", () => {
 	for (const mode of ["fullscreen", "regular"] as const) {
@@ -912,5 +915,80 @@ describe("lone ESC timeout", () => {
 		const set: NodeJS.ProcessEnv = { PI_TUI_ESC_TIMEOUT: "25" };
 		applyEscapeTimeoutDefault(set);
 		strictEqual(set.PI_TUI_ESC_TIMEOUT, "25");
+	});
+});
+
+describe("OSC 7501 program status", () => {
+	it("reports working, blocked and idle with the session name, and only where PanCode owns the tab", (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const policy = (env: NodeJS.ProcessEnv): string | undefined => {
+			applyProgramStatusPolicy(env);
+			return env.PI_PROGRAM_STATUS;
+		};
+		strictEqual(policy({ PI_PROGRAM_STATUS: "1" }), undefined, "a plain tab asks the terminal; Pi's switch is ignored");
+		strictEqual(policy({ PANCODE_PROGRAM_STATUS: "1" }), "1");
+		strictEqual(policy({ PANCODE_PROGRAM_STATUS: "0" }), "0");
+		for (const host of [
+			{ HERDR_ENV: "1" },
+			{ TMUX: "/s,1,0" },
+			{ ZELLIJ: "0" },
+			{ STY: "1.s" },
+			{ SSH_TTY: "/dev/pts/1" },
+		]) {
+			strictEqual(policy({ ...host, PANCODE_PROGRAM_STATUS: "1" }), "0", JSON.stringify(host));
+		}
+
+		const bus = createTelemetryHub();
+		const statuses: ProgramStatus[] = [];
+		const report = createProgramStatusReport({
+			bus,
+			terminal: { setProgramStatus: (status) => statuses.push(status) },
+			sessionName: () => "fix login",
+			env: {},
+		});
+		const phase = (next: StatusPhase): void => {
+			bus.emit("agent.status_changed", {
+				runId: "r1",
+				phase: next,
+				prevPhase: "idle",
+				at: 0,
+				elapsedFromStart: 0,
+				watchdogTier: 0,
+			});
+		};
+		// The idle between preparing and the turn is too short to show.
+		for (const next of [
+			"preparing",
+			"idle",
+			"thinking",
+			"tool_running",
+			"tool_blocked",
+			"writing",
+			"ended",
+			"idle",
+		] as const) {
+			phase(next);
+			if (next === "idle") t.mock.timers.tick(100);
+		}
+		t.mock.timers.tick(250);
+		report.dispose();
+		phase("thinking");
+		deepStrictEqual(statuses, [
+			{ state: "idle", app: "pancode", message: "fix login" },
+			{ state: "working", app: "pancode", message: "fix login" },
+			{ state: "blocked", app: "pancode", kind: "permission", message: "fix login" },
+			{ state: "working", app: "pancode", message: "fix login" },
+			{ state: "idle", app: "pancode", message: "fix login" },
+		]);
+
+		const muted: ProgramStatus[] = [];
+		createProgramStatusReport({
+			bus,
+			terminal: { setProgramStatus: (status) => muted.push(status) },
+			sessionName: () => undefined,
+			env: { HERDR_ENV: "1" },
+		});
+		phase("tool_blocked");
+		deepStrictEqual(muted, []);
 	});
 });

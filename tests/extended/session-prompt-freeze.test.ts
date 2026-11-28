@@ -584,7 +584,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 			emitNotice: () => {},
 		});
 		const agentRuntime = {
-			targetId: "openai-codex",
+			connectionId: "openai-codex",
 			runtimeId: "openai-codex",
 			wireModelId: "gpt-6-luna",
 			runtimeResolution: {

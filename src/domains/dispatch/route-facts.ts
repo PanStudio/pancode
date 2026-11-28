@@ -21,7 +21,7 @@ export type FactState = "true" | "false" | "unknown";
 /** Facts one node observed about one target endpoint. */
 export interface NodeConnectionFact {
 	nodeId: string;
-	targetId: string;
+	connectionId: string;
 	/** The endpoint answered from this node. */
 	reachable: FactState;
 	/** Successful listing access is distinct from a server answering HTTP. */
@@ -54,7 +54,7 @@ export interface NodeResourceFact {
 /** What a route demands of the node-target tuple it wants to run on. */
 export interface RouteFactRequirement {
 	nodeId: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string | null;
 	endpointIdentityHash: string;
 	/** Hard requirements. Each named requirement must be a proven positive. */
@@ -99,13 +99,15 @@ export function evaluateRouteFacts(
 	const now = options?.now ?? Date.now();
 	const unknowns: string[] = [];
 
-	const fact = facts.find((entry) => entry.nodeId === requirement.nodeId && entry.targetId === requirement.targetId);
+	const fact = facts.find(
+		(entry) => entry.nodeId === requirement.nodeId && entry.connectionId === requirement.connectionId,
+	);
 	if (!fact) {
 		const unknowns = ["reachable", "runtimeCompatible", "modelAvailable"];
 		if (requirement.mode === "shadow") return { ok: true, unknowns };
 		return {
 			ok: false,
-			reason: `no probe fact for connection '${requirement.targetId}' on node '${requirement.nodeId}'; run 'pancode doctor --fix'`,
+			reason: `no probe fact for connection '${requirement.connectionId}' on node '${requirement.nodeId}'; run 'pancode doctor --fix'`,
 			unknowns,
 		};
 	}
@@ -113,7 +115,7 @@ export function evaluateRouteFacts(
 	if (fact.endpointIdentityHash !== requirement.endpointIdentityHash) {
 		return {
 			ok: false,
-			reason: `node '${requirement.nodeId}' endpoint identity for connection '${requirement.targetId}' does not match settings`,
+			reason: `node '${requirement.nodeId}' endpoint identity for connection '${requirement.connectionId}' does not match settings`,
 			unknowns,
 		};
 	}
@@ -129,21 +131,21 @@ export function evaluateRouteFacts(
 		if (state === "false") {
 			return {
 				ok: false,
-				reason: `node '${requirement.nodeId}' proved ${name}=false for connection '${requirement.targetId}'`,
+				reason: `node '${requirement.nodeId}' proved ${name}=false for connection '${requirement.connectionId}'`,
 				unknowns,
 			};
 		}
 		if (state === "unknown" && requirement.mode === "active") {
 			return {
 				ok: false,
-				reason: `node '${requirement.nodeId}' has no ${name} evidence for connection '${requirement.targetId}'`,
+				reason: `node '${requirement.nodeId}' has no ${name} evidence for connection '${requirement.connectionId}'`,
 				unknowns,
 			};
 		}
 		if (!fresh && requirement.mode === "active") {
 			return {
 				ok: false,
-				reason: `node '${requirement.nodeId}' ${name} evidence for connection '${requirement.targetId}' is stale (probed ${fact.probedAt})`,
+				reason: `node '${requirement.nodeId}' ${name} evidence for connection '${requirement.connectionId}' is stale (probed ${fact.probedAt})`,
 				unknowns,
 			};
 		}

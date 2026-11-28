@@ -172,12 +172,12 @@ describe("System One paid requests: admission and accounting", () => {
 	it("journals measured zero, missing usage, duplicate callbacks and admission cancellation separately", async () => {
 		const { admit, calls } = ledger(paidTarget("llamacpp"));
 		const signal = new AbortController().signal;
-		const zero = await admit({ targetId: "paid", model: "m", signal });
+		const zero = await admit({ connectionId: "paid", model: "m", signal });
 		zero({ input: 0, output: 0, providerReported: true }, { callOutcome: "success" });
 		zero(null);
-		const missing = await admit({ targetId: "paid", model: "m", signal });
+		const missing = await admit({ connectionId: "paid", model: "m", signal });
 		missing(null, { callOutcome: "success" });
-		await rejects(admit({ targetId: "paid", model: "m", signal: AbortSignal.abort() }));
+		await rejects(admit({ connectionId: "paid", model: "m", signal: AbortSignal.abort() }));
 		const settled = await calls();
 		strictEqual(settled.length, 3);
 		const measured = settled.find((row) => row.data.disposition === "settled");
@@ -295,7 +295,7 @@ describe("System One paid requests: admission and accounting", () => {
 			runtimeId: "llamacpp",
 			responseSchema: { name: "system_one_vote", schema: { type: "object", properties: { answer: { type: "string" } } } },
 			beforeRequest: async () => {
-				charge = await admit({ targetId: target.id, model: "m", signal });
+				charge = await admit({ connectionId: target.id, model: "m", signal });
 			},
 			onUsage: (usage) => charge?.(usage),
 		});

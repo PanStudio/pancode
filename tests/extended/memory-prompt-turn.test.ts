@@ -67,7 +67,7 @@ test("the real prompt compiler callback preserves attempt/continuation bytes and
 	let sessionId: string | null = null;
 	const calls: MemoryPromptRequest[] = [];
 	const runtime = {
-		targetId: "target",
+		connectionId: "target",
 		runtimeId: "runtime",
 		wireModelId: "model",
 		runtimeResolution: {

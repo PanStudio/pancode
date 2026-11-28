@@ -41,7 +41,7 @@ export function createChatLoopSideRounds(
 			// moment it was asked in had passed.
 			const prepared = await prepareOutOfTurnRound(null, options.signal, false, false);
 			if (!prepared.ok) return { status: "refused", reason: prepared.reason };
-			const route = { targetId: prepared.runtime.targetId, wireModelId: prepared.runtime.wireModelId };
+			const route = { connectionId: prepared.runtime.connectionId, wireModelId: prepared.runtime.wireModelId };
 			options.onRoute?.(route);
 			// A snapshot, taken now: a running turn keeps appending to the live list
 			// while this round awaits admission and streams.
@@ -91,7 +91,7 @@ export function createChatLoopSideRounds(
 			// flight the same way (#415): the drafts answer the session as it stands now.
 			const prepared = await prepareOutOfTurnRound(null, options.signal, false, false);
 			if (!prepared.ok) return { status: "refused", reason: prepared.reason };
-			const route = { targetId: prepared.runtime.targetId, wireModelId: prepared.runtime.wireModelId };
+			const route = { connectionId: prepared.runtime.connectionId, wireModelId: prepared.runtime.wireModelId };
 			options.onRoute?.(route);
 			const messages = [...prepared.runtime.agent.state.messages];
 			const candidates = await Promise.all(
@@ -154,7 +154,7 @@ export function createChatLoopSideRounds(
 				false,
 			);
 			if (!prepared.ok) return { status: "refused", reason: prepared.reason };
-			options.onRoute?.({ targetId: prepared.runtime.targetId, wireModelId: prepared.runtime.wireModelId });
+			options.onRoute?.({ connectionId: prepared.runtime.connectionId, wireModelId: prepared.runtime.wireModelId });
 			let result: SideQuestionResult;
 			try {
 				result = await withEndpointSlot(prepared.runtime, (slot) =>

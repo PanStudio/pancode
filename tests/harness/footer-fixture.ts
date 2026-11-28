@@ -24,7 +24,7 @@ export function footerState(): FooterDashboardRenderState {
 		agentAudience: "shadow" as const,
 		runtimeKind: "http" as const,
 		runtimeId: "litellm",
-		targetId: "blade",
+		connectionId: "blade",
 		wireModelId: "mini/qwopus",
 		taskSummary: "Explore the dispatch architecture and explain worker handoffs",
 		status: "running" as const,

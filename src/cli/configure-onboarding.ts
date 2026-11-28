@@ -253,7 +253,7 @@ export async function runOnboardingWizard(
 				? options.runtime
 				: undefined,
 		fixedRuntime: options.mode !== "edit" && options.runtime !== undefined,
-		targetId:
+		connectionId:
 			existing?.id ??
 			(options.mode !== "edit" && options.runtime
 				? deriveConnectionId(options.runtime.id, readSettings().connections)
@@ -382,13 +382,13 @@ function cancel(
 async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 	const runtime = answers.runtime;
 	// The id was derived when the runtime was chosen; another window can have taken it since.
-	if (answers.mode !== "edit" && answers.runtime && answers.targetId !== undefined) {
+	if (answers.mode !== "edit" && answers.runtime && answers.connectionId !== undefined) {
 		const taken = readSettings().connections;
-		if (taken.some((target) => target.id === answers.targetId))
-			answers.targetId = deriveConnectionId(answers.runtime.id, taken);
+		if (taken.some((target) => target.id === answers.connectionId))
+			answers.connectionId = deriveConnectionId(answers.runtime.id, taken);
 	}
-	const targetId = answers.targetId;
-	if (!runtime || targetId === undefined)
+	const connectionId = answers.connectionId;
+	if (!runtime || connectionId === undefined)
 		return cancel(wizard.presenter, answers, { advise: wizard.host === undefined });
 	const presenter = wizard.presenter;
 
@@ -419,7 +419,10 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 			if (
 				wizard.host
 					? auth.damageReason() !== null
-					: credentialWriteFailed(auth, `credential for ${runtime.id} was not stored; connection '${targetId}' not saved`)
+					: credentialWriteFailed(
+							auth,
+							`credential for ${runtime.id} was not stored; connection '${connectionId}' not saved`,
+						)
 			) {
 				if (wizard.host) presenter.fail("Credential not stored", auth.damageReason() ?? "unknown");
 				presenter.done("Nothing written");
@@ -444,7 +447,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 					? auth.damageReason() !== null
 					: credentialWriteFailed(
 							auth,
-							`${answers.apiKeyEnv} was not stored for the desktop app; connection '${targetId}' not saved`,
+							`${answers.apiKeyEnv} was not stored for the desktop app; connection '${connectionId}' not saved`,
 						)
 			) {
 				if (wizard.host) presenter.fail("Credential not stored", auth.damageReason() ?? "unknown");
@@ -452,7 +455,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 				return 1;
 			}
 			presenter.warn(
-				`${answers.apiKeyEnv} stored unencrypted (${credentialFileProtection()}) for the desktop app. Any process running as you can read it. ${targetId} still reads the variable first.`,
+				`${answers.apiKeyEnv} stored unencrypted (${credentialFileProtection()}) for the desktop app. Any process running as you can read it. ${connectionId} still reads the variable first.`,
 			);
 		}
 
@@ -466,12 +469,12 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		return 1;
 	}
 
-	presenter.completedStep(`connection ${targetId} saved, runtime ${runtime.id}`);
+	presenter.completedStep(`connection ${connectionId} saved, runtime ${runtime.id}`);
 	if (answers.mode === "first" && chatEligible)
-		presenter.completedStep(`chat runs on ${targetId}${answers.model ? `, model ${answers.model}` : ""}`);
+		presenter.completedStep(`chat runs on ${connectionId}${answers.model ? `, model ${answers.model}` : ""}`);
 	else if (!chatEligible)
-		presenter.completedStep(`${runtime.id} cannot answer chat; ${targetId} is registered for dispatch only`);
-	if (answers.mode === "first") presenter.completedStep(`fleet default is ${targetId}`);
+		presenter.completedStep(`${runtime.id} cannot answer chat; ${connectionId} is registered for dispatch only`);
+	if (answers.mode === "first") presenter.completedStep(`fleet default is ${connectionId}`);
 	else presenter.note("Use Settings → Chat, Fleet, or Context & Memory to change model defaults.");
 	if (answers.mode === "first" && answers.thinking !== undefined)
 		presenter.completedStep(`thinking level ${answers.thinking}`);
@@ -482,13 +485,13 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 				? "Saved. Chat and workers use this model. Change it any time with /model or /config."
 				: "Saved. The model answered its test request.",
 		);
-	else if (answers.tested === "skipped") presenter.warn(`${targetId} was saved without a passed test request.`);
+	else if (answers.tested === "skipped") presenter.warn(`${connectionId} was saved without a passed test request.`);
 
 	if (contextWindowUndiscovered(descriptor, answers.probe ?? null)) {
 		presenter.warn(
 			wizard.host
-				? `${targetId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one in Settings → Connections: select ${targetId} and choose Edit.`
-				: `${targetId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one with \`pancode configure --id ${targetId} --runtime ${runtime.id} --context-window <N>\`.`,
+				? `${connectionId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one in Settings → Connections: select ${connectionId} and choose Edit.`
+				: `${connectionId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one with \`pancode configure --id ${connectionId} --runtime ${runtime.id} --context-window <N>\`.`,
 		);
 	}
 

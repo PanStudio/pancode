@@ -185,7 +185,7 @@ const response: TaskMemoryModelResponse = {
 	text:
 		'<operations>[{"op":"save_knowledge","content":"Origin fact"}]</operations><context_for_action>[tm-k-1] Use origin fact</context_for_action>',
 	usage: {
-		targetId: "fixture",
+		connectionId: "fixture",
 		attributedModelId: "fixture",
 		input: { kind: "measured", value: 7, source: "provider" },
 		output: { kind: "measured", value: 3, source: "provider" },

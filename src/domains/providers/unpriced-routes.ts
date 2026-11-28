@@ -8,10 +8,10 @@ import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
 export function resolveConnection(
 	providers: ProvidersContract,
-	targetId: string | null | undefined,
+	connectionId: string | null | undefined,
 ): ConnectionDescriptor | null {
-	if (!targetId) return null;
-	return providers.getConnection(targetId);
+	if (!connectionId) return null;
+	return providers.getConnection(connectionId);
 }
 
 /**

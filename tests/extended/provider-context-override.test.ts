@@ -101,7 +101,7 @@ it("does not promote descriptor defaults into resolved serving limits", () => {
 		list: () => [],
 		knowledgeBase: null,
 	} as unknown as ProvidersContract;
-	const result = resolveRuntimeConnection(providers, { targetId: target.id, wireModelId: target.defaultModel });
+	const result = resolveRuntimeConnection(providers, { connectionId: target.id, wireModelId: target.defaultModel });
 	strictEqual(result.ok, true);
 	if (!result.ok) return;
 	strictEqual(result.target.contextWindowDetails.servingLimit.value, null);
@@ -160,7 +160,7 @@ it("labels Pi cloud model limits as a catalog estimate beside the model maximum"
 		list: () => [],
 		knowledgeBase: null,
 	} as unknown as ProvidersContract;
-	const resolved = resolveRuntimeConnection(providers, { targetId: target.id, wireModelId: target.defaultModel });
+	const resolved = resolveRuntimeConnection(providers, { connectionId: target.id, wireModelId: target.defaultModel });
 	strictEqual(resolved.ok, true);
 	if (!resolved.ok) return;
 	const refined = refineRuntimeConnectionWithModelHints(resolved.target, { contextWindow: 262_144, maxTokens: 8192 });

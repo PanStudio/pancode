@@ -729,7 +729,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				preview: (req: { agentId: string }) => ({
 					agentId: req.agentId,
 					specFingerprint: "fp",
-					targetId: "local-conn",
+					connectionId: "local-conn",
 					wireModelId: "gpt-test",
 					runtimeId: "native",
 					thinkingLevel: null,
@@ -1085,7 +1085,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				preview: (req: DispatchRequest) => ({
 					agentId: req.agentId,
 					specFingerprint: "fp",
-					targetId: "local-conn",
+					connectionId: "local-conn",
 					wireModelId: "gpt-test",
 					runtimeId: "native",
 					thinkingLevel: null,
@@ -1309,7 +1309,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				preview: (req: DispatchRequest) => ({
 					agentId: req.agentId,
 					specFingerprint: "fp",
-					targetId: "local-conn",
+					connectionId: "local-conn",
 					wireModelId: "gpt-test",
 					runtimeId: "native",
 					thinkingLevel: null,
@@ -1530,7 +1530,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				preview: (req: DispatchRequest) => ({
 					agentId: req.agentId,
 					specFingerprint: "fp",
-					targetId: "local-conn",
+					connectionId: "local-conn",
 					wireModelId: "gpt-test",
 					runtimeId: "native",
 					thinkingLevel: null,

@@ -1091,7 +1091,7 @@ Every record has:
 - `bankOperations` accepted, `droppedOperations` refused, and `citedEntries`;
 - `inputTokens`, `outputTokens` and `latencyMs` as facts that say whether each value was measured, estimated or unknown;
 - `calls`, the call and attempt ids of the model calls the step made;
-- `route` with the `targetId` and `modelId` that served the step, absent on rules-tier records;
+- `route` with the `connectionId` and `modelId` that served the step, absent on rules-tier records;
 - `resumeAt` when a budget skip knows when room returns.
 
 The reasons are `intervened`, `model_silent`, `duplicate_reminder`, `suppressed`,

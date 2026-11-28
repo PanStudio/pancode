@@ -22,7 +22,7 @@ import type {
 	Question,
 } from "../../src/domains/system-one/types.js";
 
-const NETWORK: EngineDestination = { targetId: "t", runtimeId: "systemone", wireModelId: "m" };
+const NETWORK: EngineDestination = { connectionId: "t", runtimeId: "systemone", wireModelId: "m" };
 
 const JULIA_SHAPED: EngineCapabilities = {
 	semantics: new Set(["boolean", "exclusive", "ordinal", "independent"]),
@@ -249,13 +249,13 @@ test("a route whose timeouts opened its breaker is skipped, and a total that run
 });
 
 test("a route the flow check denies, or one with no free slot on an optional point, is skipped without a byte", async () => {
-	const denied = engine("denied", JULIA_SHAPED, { ...NETWORK, targetId: "denied" }, answerAll);
-	const full = engine("full", JULIA_SHAPED, { ...NETWORK, targetId: "full" }, answerAll);
+	const denied = engine("denied", JULIA_SHAPED, { ...NETWORK, connectionId: "denied" }, answerAll);
+	const full = engine("full", JULIA_SHAPED, { ...NETWORK, connectionId: "full" }, answerAll);
 	const good = engine("good", JULIA_SHAPED, NETWORK, answerAll);
 	const runner = createRunner({
 		flowCheck: ({ destination }) =>
-			destination.targetId === "denied" ? { allowed: false, reason: "no" } : { allowed: true },
-		slotsFull: (destination) => destination.targetId === "full",
+			destination.connectionId === "denied" ? { allowed: false, reason: "no" } : { allowed: true },
+		slotsFull: (destination) => destination.connectionId === "full",
 	});
 	const verdict = await runner.ask(
 		[route(denied), route(full), route(good)],

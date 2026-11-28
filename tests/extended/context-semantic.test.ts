@@ -190,7 +190,7 @@ test("turn hint, tool gate and advertised scope agree on semantic pins (#432)", 
 			emitNotice: () => {},
 		});
 		await context.ensureSessionPrompt({
-			targetId: "local",
+			connectionId: "local",
 			runtimeId: "llama.cpp",
 			wireModelId: "model",
 			runtimeResolution: {

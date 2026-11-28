@@ -22,7 +22,7 @@ import { canonicalEndpointKey, modelEndpointKey } from "../../domains/providers/
 import type { PrewarmStats } from "../../domains/session/context-ledger.js";
 import { engineInitialSystemPrompt } from "../../engine/agent.js";
 import { pinnedRequestEffort } from "../../engine/apis/cache-family.js";
-import { cacheLifetimeSeconds } from "../../engine/cache-keepalive.js";
+import { cacheLifetimeMs } from "../../engine/cache-keepalive.js";
 import type {
 	AnthropicResponseObservation,
 	CodexTransportObservation,
@@ -190,7 +190,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 		cacheGeneration: () => shared.cacheGeneration,
 		noteCacheRequestToolChoice(toolChoice, afterRejection = false): void {
 			shared.cacheRequestToolChoice = toolChoice;
-			const route = JSON.stringify([shared.state.runtime?.targetId, shared.state.runtime?.wireModelId]);
+			const route = JSON.stringify([shared.state.runtime?.connectionId, shared.state.runtime?.wireModelId]);
 			const previous = afterRejection ? shared.priorSentToolChoice : shared.sentToolChoice;
 			if (previous?.route === route && previous.toolChoice !== toolChoice) noteColdReason("tool_choice_change");
 			if (!afterRejection) shared.priorSentToolChoice = shared.sentToolChoice;
@@ -201,7 +201,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			if (!runtime) return;
 			const hash = sha256Hex(engineInitialSystemPrompt(runtime.agent));
 			shared.cacheRequestSystemPromptHash = hash;
-			const route = JSON.stringify([runtime.targetId, runtime.wireModelId]);
+			const route = JSON.stringify([runtime.connectionId, runtime.wireModelId]);
 			loadCacheCallBaseline();
 			const recorded = shared.cacheCallBaseline?.requestFingerprint;
 			const previous = afterRejection
@@ -262,7 +262,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 							shared.state.runtime.runtimeResolution.effectiveThinkingLevel,
 						)
 					: undefined;
-			const lifetimeSeconds = model ? cacheLifetimeSeconds(model, undefined) : undefined;
+			const lifetimeMs = model ? cacheLifetimeMs(model, undefined) : undefined;
 			// A server that omits cache reads from its usage but reports cache_n in its timings is judged by those
 			// timings, as the journal judges it, so doctor and /usage count the same breaks (#434).
 			const evaluated = usage.cacheReadField === "omitted" ? uncachedPrefillTokens(backend) : null;
@@ -275,7 +275,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 				now,
 				shared.state.runtime
 					? {
-							connectionId: shared.state.runtime.targetId,
+							connectionId: shared.state.runtime.connectionId,
 							modelId: shared.state.runtime.wireModelId,
 							thinkingLevel: wireEffort ?? shared.state.runtime.runtimeResolution.effectiveThinkingLevel,
 							toolChoice: shared.cacheRequestToolChoice,
@@ -286,7 +286,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 						}
 					: undefined,
 				{
-					ttlMs: lifetimeSeconds === undefined ? null : lifetimeSeconds * 1000,
+					ttlMs: lifetimeMs ?? null,
 					...(transport
 						? {
 								transport: {

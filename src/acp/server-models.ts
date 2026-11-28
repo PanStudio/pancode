@@ -259,7 +259,7 @@ export const sessionThinking = (
 ) => {
 	if (!options.providers || !session.target || !model) return null;
 	const resolved = resolveRuntimeConnection(options.providers, {
-		targetId: session.target,
+		connectionId: session.target,
 		wireModelId: model,
 		requestedThinkingLevel: level,
 		use: "orchestrator",
