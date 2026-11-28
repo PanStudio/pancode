@@ -121,7 +121,7 @@ export interface WelcomeDashboardStats {
 	cwd: string;
 	workspace: WorkspaceSnapshot | null;
 	/** Null when unset. `formatConnectionLabel` owns the one spelling for that. */
-	targetLabel: string | null;
+	connectionLabel: string | null;
 	modelLabel: string | null;
 	route: WelcomeRouteState;
 	/** The actionable half of a failure. Null whenever the route is fine. */
@@ -136,7 +136,7 @@ export interface WelcomeDashboardStats {
 	yoloConfinement?: string;
 	/** How the shell runs on this host; absent or null while unknown. */
 	shellSandbox?: WelcomeShellSandbox | null;
-	targets: string;
+	connections: string;
 	fleet: string;
 	/** One line of connected subscription usage; null hides the row entirely. */
 	quota: string | null;
@@ -226,13 +226,13 @@ function shortRouteReason(status: ConnectionStatus): string | null {
 
 function deriveRoute(
 	current: ConnectionStatus | null,
-	targetLabel: string | null,
+	connectionLabel: string | null,
 	modelLabel: string | null,
 ): { route: WelcomeRouteState; routeReason: string | null } {
 	// A route needs both halves. A configured target with no model and no default
 	// model cannot answer a prompt, so it is unset rather than ready: the previous
 	// header advertised `dynamo · no model · ready`, which was never true.
-	if (targetLabel === null || modelLabel === null) return { route: "unset", routeReason: null };
+	if (connectionLabel === null || modelLabel === null) return { route: "unset", routeReason: null };
 	// A target id that matches no listed target is a real misconfiguration, not an
 	// unprobed one.
 	if (current === null) return { route: "unavailable", routeReason: "no such connection in settings" };
@@ -405,14 +405,14 @@ function stepText(theme: PancodeTheme, step: NextStep, room: number): string {
 
 /** Route health verdict for `detailed` without repeating raw `target · model` or context window. */
 function healthValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: number): string {
-	const target = stats.targetLabel ? plainOneLine(stats.targetLabel) : null;
+	const connection = stats.connectionLabel ? plainOneLine(stats.connectionLabel) : null;
 	const reason = stats.routeReason ? [{ text: theme.fg("body", plainOneLine(stats.routeReason)), rank: 2 }] : [];
 	if (stats.route === "ready") {
 		return fitByPriority(
 			theme,
 			[
 				{ text: theme.fg("success", `${GLYPH.ok} ready`), rank: 0 },
-				...(target ? [{ text: theme.fg("body", `${target} connection healthy`), rank: 1 }] : []),
+				...(connection ? [{ text: theme.fg("body", `${connection} connection healthy`), rank: 1 }] : []),
 			],
 			room,
 		);
@@ -422,7 +422,7 @@ function healthValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: nu
 			theme,
 			[
 				{ text: theme.fg("annotation", "checking"), rank: 0 },
-				...(target ? [{ text: theme.fg("annotation", `${target} connection`), rank: 1 }] : []),
+				...(connection ? [{ text: theme.fg("annotation", `${connection} connection`), rank: 1 }] : []),
 			],
 			room,
 		);
@@ -755,7 +755,7 @@ function statsSignature(stats: WelcomeDashboardStats): string {
 		stats.cwd,
 		workspace &&
 			`${workspace.isGit}\x01${workspace.branch}\x01${workspace.dirty}\x01${workspace.ahead}\x01${workspace.behind}\x01${workspace.pending}\x01${workspace.gitUnknown}`,
-		stats.targetLabel,
+		stats.connectionLabel,
 		stats.modelLabel,
 		stats.route,
 		stats.routeReason,
@@ -927,11 +927,11 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const settings = this.deps.getSettings?.();
 		const statuses = this.deps.providers.list();
 		const current = findCurrentStatus(statuses, settings);
-		const targetLabel = current?.connection.id ?? settings?.chat?.connection ?? null;
+		const connectionLabel = current?.connection.id ?? settings?.chat?.connection ?? null;
 		const modelLabel = settings?.chat?.model ?? current?.connection.defaultModel ?? null;
 		const workspace = this.deps.getWorkspaceSnapshot?.() ?? null;
 		const cwd = workspace?.cwd ?? process.cwd();
-		const { route, routeReason } = deriveRoute(current, targetLabel, modelLabel);
+		const { route, routeReason } = deriveRoute(current, connectionLabel, modelLabel);
 		// The collapsed row prints neither of these, so it does not pay for them:
 		// no background context read, and no cache invalidation when either
 		// changes while the header cannot show it. `/new` returns to the launchpad
@@ -950,7 +950,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 			...(showOrientation ? { lastSession: this.lastSessionFor(cwd), now: this.now() } : {}),
 			cwd,
 			workspace,
-			targetLabel,
+			connectionLabel,
 			modelLabel,
 			route,
 			routeReason,
@@ -961,7 +961,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 			yoloConfinement: effectiveYoloConfinement(settings?.safety),
 			shellSandbox: this.deps.getShellSandbox?.() ?? null,
 			quota: showOrientation ? (this.deps.getQuotaSummary?.() ?? null) : null,
-			targets: "",
+			connections: "",
 			fleet: "",
 			projectConfig: this.deps.getProjectConfigReminder?.() ?? null,
 		};
@@ -1086,7 +1086,7 @@ export function createBootWelcome(
 		lastSession: "checking",
 		cwd: process.cwd(),
 		workspace: null,
-		targetLabel: settings.chat.connection ?? null,
+		connectionLabel: settings.chat.connection ?? null,
 		modelLabel: model,
 		route: connection && model ? "checking" : "unset",
 		routeReason: null,
@@ -1096,7 +1096,7 @@ export function createBootWelcome(
 		quota: null,
 		autonomy: settings.safety.autonomy,
 		yoloConfinement: effectiveYoloConfinement(settings.safety),
-		targets: "",
+		connections: "",
 		fleet: "",
 	};
 	let cached: { width: number; rows: number; epoch: number; lines: string[] } | null = null;

@@ -878,14 +878,14 @@ test("routeFacts names the reported route and never guesses one it was not told"
 	const healthy = summarizeHealth([
 		health("health.provider", { connectionId: "alpha", status: "healthy", available: true, latencyMs: 120 }),
 	]);
-	const reported = routeFacts({ target: "alpha", model: "m-1", thinking: "low" }, healthy);
+	const reported = routeFacts({ connection: "alpha", model: "m-1", thinking: "low" }, healthy);
 	assert.equal(reported.text, "alpha · m-1");
 	assert.equal(reported.tone, "success");
 	assert.match(reported.title, /Thinking: low\./);
 	assert.match(reported.spoken, /Connection alpha:/);
 	assert.doesNotMatch(reported.spoken, /\.\./, "a detail that ends its own sentence gets no second stop");
 
-	const automatic = routeFacts({ target: null, model: null, thinking: "off" }, summarizeHealth([]));
+	const automatic = routeFacts({ connection: null, model: null, thinking: "off" }, summarizeHealth([]));
 	assert.equal(automatic.text, "automatic routing · default model");
 	assert.equal(automatic.tone, "unverified", "no probe has run, so the glyph is not a healthy one");
 	assert.match(automatic.spoken, /No connection health reported/);
@@ -909,9 +909,9 @@ test("routeFacts names the reported route and never guesses one it was not told"
 	assert.equal(multipleProviders.tone, "unverified");
 	assert.match(multipleProviders.title, /No connection health reported/);
 	assert.doesNotMatch(multipleProviders.spoken, /alpha|beta/);
-	const otherTarget = routeFacts({ target: "beta", model: "m-2", thinking: "off" }, healthy);
-	assert.equal(otherTarget.tone, "unverified", "health for alpha does not verify beta");
-	assert.match(otherTarget.title, /No connection health reported/);
+	const otherConnection = routeFacts({ connection: "beta", model: "m-2", thinking: "off" }, healthy);
+	assert.equal(otherConnection.tone, "unverified", "health for alpha does not verify beta");
+	assert.match(otherConnection.title, /No connection health reported/);
 	assert.equal(routeFacts(undefined, summarizeHealth([]), { options: [] }).text, "Model not reported");
 });
 
@@ -935,9 +935,9 @@ test("conversation routing takes reported current values and keeps target change
 		editable: [],
 	};
 	const draft = routeDraft(settings, config, "conversation");
-	assert.deepEqual(draft, { target: "alpha", model: "session-model", thinking: "high" });
+	assert.deepEqual(draft, { connection: "alpha", model: "session-model", thinking: "high" });
 	assert.ok(draft);
-	const next = { target: "other-target", model: "next-model", thinking: "low" };
+	const next = { connection: "other-target", model: "next-model", thinking: "low" };
 	assert.deepEqual(conversationChanges(next, draft), [
 		{ configId: "connection", value: "other-target" },
 		{ configId: "model", value: "next-model" },
@@ -949,7 +949,7 @@ test("conversation routing takes reported current values and keeps target change
 		"chat.thinkingLevel": "low",
 	});
 	const route = routeFacts(
-		{ target: "saved-target", model: "saved-model", thinking: "off" },
+		{ connection: "saved-target", model: "saved-model", thinking: "off" },
 		summarizeHealth([]),
 		config,
 	);
@@ -960,7 +960,7 @@ test("conversation routing takes reported current values and keeps target change
 });
 
 test("a session config without a model option says the model is not reported, never the saved one", () => {
-	const route = routeFacts({ target: "saved-target", model: "saved-model", thinking: "off" }, summarizeHealth([]), {
+	const route = routeFacts({ connection: "saved-target", model: "saved-model", thinking: "off" }, summarizeHealth([]), {
 		connection: "alpha",
 		options: [{ id: "thinkingLevel" as const, currentValue: "high", options: [{ value: "high", name: "High" }] }],
 	});
@@ -968,7 +968,7 @@ test("a session config without a model option says the model is not reported, ne
 	assert.equal(route.model, "Model not reported");
 	assert.match(route.title, /Model: not reported\./);
 	assert.doesNotMatch(`${route.text} ${route.model} ${route.title}`, /saved-model/);
-	const bare = routeFacts({ target: "saved-target", model: "saved-model", thinking: "off" }, summarizeHealth([]), {
+	const bare = routeFacts({ connection: "saved-target", model: "saved-model", thinking: "off" }, summarizeHealth([]), {
 		connection: "alpha",
 		options: [],
 	});

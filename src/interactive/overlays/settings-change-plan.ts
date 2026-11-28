@@ -192,40 +192,40 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 				.filter(Boolean);
 			return;
 		case "chat.connection": {
-			const target = value === "(unset)" || value === "" ? null : value;
+			const connection = value === "(unset)" || value === "" ? null : value;
 			// Switching targets re-bases the model on the new target default.
-			if (target !== settings.chat.connection) {
-				settings.chat.model = target
-					? (settings.connections.find((entry) => entry.id === target)?.defaultModel ?? null)
+			if (connection !== settings.chat.connection) {
+				settings.chat.model = connection
+					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
 					: null;
 			}
-			settings.chat.connection = target;
+			settings.chat.connection = connection;
 			return;
 		}
 		case "chat.model":
 			settings.chat.model = value === "(unset)" || value === "" ? null : value;
 			return;
 		case "context.memory.connection": {
-			const target = value.startsWith("(unset") || value === "" ? null : value;
-			if (target !== settings.context.memory.connection) {
-				settings.context.memory.model = target
-					? (settings.connections.find((entry) => entry.id === target)?.defaultModel ?? null)
+			const connection = value.startsWith("(unset") || value === "" ? null : value;
+			if (connection !== settings.context.memory.connection) {
+				settings.context.memory.model = connection
+					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
 					: null;
 			}
-			settings.context.memory.connection = target;
+			settings.context.memory.connection = connection;
 			return;
 		}
 		case "context.memory.model":
 			settings.context.memory.model = value === "(unset)" || value === "" ? null : value;
 			return;
 		case "fleet.default.connection": {
-			const target = value === "(unset)" || value === "" ? null : value;
-			if (target !== settings.fleet.default.connection) {
-				settings.fleet.default.model = target
-					? (settings.connections.find((entry) => entry.id === target)?.defaultModel ?? null)
+			const connection = value === "(unset)" || value === "" ? null : value;
+			if (connection !== settings.fleet.default.connection) {
+				settings.fleet.default.model = connection
+					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
 					: null;
 			}
-			settings.fleet.default.connection = target;
+			settings.fleet.default.connection = connection;
 			return;
 		}
 		case "fleet.default.model":
@@ -303,7 +303,7 @@ function applyEntrySettingChange(settings: PancodeSettings, id: string, value: s
 		if (!profile) return true;
 		if (value === REMOVE_PROFILE_CHOICE) {
 			removeFleetProfileFromSettings(settings, name);
-		} else if (field === "target") {
+		} else if (field === "connection") {
 			if (fieldValue !== profile.connection) setFleetProfileInSettings(settings, name, fieldValue);
 		} else if (field === "model") {
 			profile.model = fieldValue === "(unset)" || fieldValue === "" ? null : fieldValue;
@@ -507,7 +507,13 @@ function humanizeChangePlanValue(plan: SettingsChangePlan): string {
 	if (plan.rowId === "fleet.profiles" || plan.rowId === "fleet.agentProfiles") return `${head} ${GLYPH.next} ${tail}`;
 	if (!plan.rowId.startsWith("fleet.profiles.")) return plan.selectedValue;
 	const label =
-		head === "thinkingLevel" ? "thinking" : head === "node" ? "placement" : head === "target" ? "connection" : "model";
+		head === "thinkingLevel"
+			? "thinking"
+			: head === "node"
+				? "placement"
+				: head === "connection"
+					? "connection"
+					: "model";
 	return `${label} ${GLYPH.next} ${tail}`;
 }
 

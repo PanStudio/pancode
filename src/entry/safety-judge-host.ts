@@ -250,11 +250,11 @@ export function onJudgeDestination(
 	destination: EngineDestination,
 ): boolean {
 	if (destination.connectionId === judge.connectionId) return true;
-	const judgeTarget = providers.getConnection(judge.connectionId);
-	const engineTarget = providers.getConnection(destination.connectionId);
-	if (judgeTarget === null || engineTarget === null) return false;
-	const key = modelEndpointKey(judgeTarget, judge.model ?? judgeTarget.defaultModel ?? null);
-	return key !== null && key === modelEndpointKey(engineTarget, destination.wireModelId);
+	const judgeConnection = providers.getConnection(judge.connectionId);
+	const engineConnection = providers.getConnection(destination.connectionId);
+	if (judgeConnection === null || engineConnection === null) return false;
+	const key = modelEndpointKey(judgeConnection, judge.model ?? judgeConnection.defaultModel ?? null);
+	return key !== null && key === modelEndpointKey(engineConnection, destination.wireModelId);
 }
 
 /**

@@ -2733,7 +2733,7 @@ test("Connect asks for a replacement key when the target refused the stored one,
 		id: "keyed",
 		runtime: "openai-compat",
 		url: "http://127.0.0.1:9",
-		auth: { apiKeyRef: "target:keyed" },
+		auth: { apiKeyRef: "connection:keyed" },
 	};
 	const runtime = { id: "openai-compat", auth: "api-key", tier: "protocol" };
 	let accepted = false;
@@ -2770,7 +2770,7 @@ test("Connect asks for a replacement key when the target refused the stored one,
 			list: () => [statusOf(listedRefused)],
 			auth: {
 				statusForConnection: () => ({
-					providerId: "target:keyed",
+					providerId: "connection:keyed",
 					available: true,
 					credentialType: "api_key",
 					source: "stored-api-key",
@@ -2892,7 +2892,7 @@ test("a worker run's calls that reached the provider count as sent beside the se
 
 test("Reply from names only a route that replied; an admission that never sent prints no provenance", async () => {
 	const { assistantModelLabel } = await import("../../src/core/assistant-model.js");
-	const panel = createChatPanel({ getRunTarget: () => "mock-router" });
+	const panel = createChatPanel({ getRunConnection: () => "mock-router" });
 	panel.appendUser("two");
 	panel.applyEvent({ type: "agent_start" } as never);
 	const refused = {
@@ -2923,7 +2923,7 @@ test("Reply from names only a route that replied; an admission that never sent p
 
 test("Reply from stays off a first reply from the configured route and names one from elsewhere", () => {
 	let model = "gpt-6-luna";
-	const panel = createChatPanel({ getRunTarget: () => "copilot", getRunModel: () => model });
+	const panel = createChatPanel({ getRunConnection: () => "copilot", getRunModel: () => model });
 	const reply = (wire: string): void => {
 		panel.appendUser("hi");
 		panel.applyEvent({ type: "agent_start" } as never);

@@ -122,9 +122,9 @@ export interface ConnectionIdentity {
 /** The effective route in the spelling the header and dashboards use, or null while either half is unknown. */
 export function exactRouteLabel(route: ConnectionIdentity | string): string | null {
 	if (typeof route === "string") return sanitizeCallTargetText(route) || null;
-	const target = sanitizeCallTargetText(route.connectionId ?? "");
-	if (!target || !route.modelId) return null;
-	return `${fitIdentityLabel(target, MODEL_ID_LABEL_WIDTH)} ${GLYPH.dot} ${abbreviateModelId(route.modelId)}`;
+	const connection = sanitizeCallTargetText(route.connectionId ?? "");
+	if (!connection || !route.modelId) return null;
+	return `${fitIdentityLabel(connection, MODEL_ID_LABEL_WIDTH)} ${GLYPH.dot} ${abbreviateModelId(route.modelId)}`;
 }
 
 /** The activity rail names the model family/version; inspection retains the wire id. */
@@ -194,26 +194,26 @@ export function formatConnectionLabel(
 	modelId: string | null | undefined,
 	options: ConnectionLabelOptions = {},
 ): string {
-	const target = sanitizeCallTargetText(connectionId ?? "");
+	const connection = sanitizeCallTargetText(connectionId ?? "");
 	const model = sanitizeCallTargetText(modelId ?? "");
 	const fit = (label: string): string => (options.width === undefined ? label : fitIdentityLabel(label, options.width));
-	if (target.length === 0 && model.length === 0) return fit("not configured");
-	if (options.width !== undefined && target.length > 0 && model.length > 0) {
+	if (connection.length === 0 && model.length === 0) return fit("not configured");
+	if (options.width !== undefined && connection.length > 0 && model.length > 0) {
 		const width = Math.max(0, Math.floor(options.width));
 		const separator = options.separator ?? ` ${GLYPH.dot} `;
-		const full = `${target}${separator}${model}`;
+		const full = `${connection}${separator}${model}`;
 		if (visibleWidth(full) <= width) return full;
 		const leaf = model.slice(model.lastIndexOf("/") + 1);
-		const withoutPlacement = `${target}${separator}${leaf}`;
+		const withoutPlacement = `${connection}${separator}${leaf}`;
 		if (visibleWidth(withoutPlacement) <= width) return withoutPlacement;
-		const leafRoom = width - visibleWidth(target) - visibleWidth(separator);
-		if (leafRoom >= 8) return `${target}${separator}${fitModelTokenSuffix(leaf, leafRoom)}`;
+		const leafRoom = width - visibleWidth(connection) - visibleWidth(separator);
+		if (leafRoom >= 8) return `${connection}${separator}${fitModelTokenSuffix(leaf, leafRoom)}`;
 		return fitModelTokenSuffix(leaf, width);
 	}
 	const shown = options.abbreviate === false ? model : abbreviateModelId(model);
-	if (target.length === 0) return fit(`no connection ${GLYPH.dot} ${shown}`);
-	if (model.length === 0) return fit(`${target} ${GLYPH.dot} no model`);
-	return `${target}${options.separator ?? ` ${GLYPH.dot} `}${shown}`;
+	if (connection.length === 0) return fit(`no connection ${GLYPH.dot} ${shown}`);
+	if (model.length === 0) return fit(`${connection} ${GLYPH.dot} no model`);
+	return `${connection}${options.separator ?? ` ${GLYPH.dot} `}${shown}`;
 }
 
 /**

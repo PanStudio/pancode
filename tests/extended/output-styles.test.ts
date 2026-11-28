@@ -630,7 +630,7 @@ test("fresh worker output clears the silence timer while waiting for dispatch", 
 });
 
 test("a shell row names the model that asked for it only when the turn had more than one", () => {
-	const panel = createChatPanel({ getRunTarget: () => "router", now: () => 1_000 });
+	const panel = createChatPanel({ getRunConnection: () => "router", now: () => 1_000 });
 	panel.appendUser("check");
 	panel.applyEvent({ type: "agent_start" } as never);
 	const reply = (model: string) =>

@@ -54,9 +54,9 @@ function settingsSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 		for (const [key, value] of Object.entries(blob)) {
 			areas.add(clean(key));
 			if (key !== "connections" || !Array.isArray(value)) continue;
-			for (const target of value) {
-				if (target === null || typeof target !== "object") continue;
-				const { id, url, auth } = target as { id?: unknown; url?: unknown; auth?: unknown };
+			for (const connection of value) {
+				if (connection === null || typeof connection !== "object") continue;
+				const { id, url, auth } = connection as { id?: unknown; url?: unknown; auth?: unknown };
 				if (typeof url !== "string") continue;
 				const name = clean(id ?? "(unnamed)");
 				const variable = (auth as { apiKeyEnvVar?: unknown } | null | undefined)?.apiKeyEnvVar;
@@ -81,10 +81,10 @@ function settingsSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 export function projectConnectionNeeds(cwd: string, settings: Readonly<PancodeSettings>): string[] {
 	const ids = new Set<string>();
 	for (const blob of parsedFiles(captureProjectSurface(cwd, "settings"))) {
-		const targets = (blob as { connections?: unknown } | null)?.connections;
-		if (!Array.isArray(targets)) continue;
-		for (const target of targets) {
-			const id = (target as { id?: unknown } | null)?.id;
+		const connections = (blob as { connections?: unknown } | null)?.connections;
+		if (!Array.isArray(connections)) continue;
+		for (const connection of connections) {
+			const id = (connection as { id?: unknown } | null)?.id;
 			if (typeof id === "string") ids.add(id);
 		}
 	}

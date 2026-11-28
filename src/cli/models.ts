@@ -46,7 +46,7 @@ Options:
 interface ModelArgs {
 	json: boolean;
 	offline: boolean;
-	target?: string;
+	connection?: string;
 	search?: string;
 	help: boolean;
 }
@@ -71,7 +71,7 @@ function parseModelArgs(args: ReadonlyArray<string>): ModelArgs {
 		if (arg === "--connection") {
 			const value = args[i + 1];
 			if (!value) throw new Error("--connection requires a value");
-			parsed.target = value;
+			parsed.connection = value;
 			i += 1;
 			continue;
 		}
@@ -112,12 +112,12 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 		}
 	}
 	const entries = providers.list();
-	if (parsed.target !== undefined && !entries.some((e) => e.connection.id === parsed.target)) {
-		printError(`no connection with id ${parsed.target}. ${connectionCount(entries.length)} configured.`);
+	if (parsed.connection !== undefined && !entries.some((e) => e.connection.id === parsed.connection)) {
+		printError(`no connection with id ${parsed.connection}. ${connectionCount(entries.length)} configured.`);
 		await loaded.stop();
 		return 2;
 	}
-	const filtered = parsed.target ? entries.filter((e) => e.connection.id === parsed.target) : entries;
+	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 	const rows = collectRows(filtered, providers).filter((row) => matchesSearch(row, parsed.search));
 
 	if (parsed.json) {
@@ -225,20 +225,20 @@ function compactTokenCount(value: number): string {
 }
 
 function emptyModelsMessage(
-	args: Pick<ModelArgs, "search" | "target">,
-	configuredTargets: number,
-	matchedTargets: number,
+	args: Pick<ModelArgs, "search" | "connection">,
+	configuredConnections: number,
+	matchedConnections: number,
 ): string {
-	if (configuredTargets === 0) {
+	if (configuredConnections === 0) {
 		return "no connections configured; run `pancode configure` to add one.";
 	}
-	if (args.target !== undefined && matchedTargets === 0) {
-		return `no connection with id ${args.target}. ${connectionCount(configuredTargets)} configured.`;
+	if (args.connection !== undefined && matchedConnections === 0) {
+		return `no connection with id ${args.connection}. ${connectionCount(configuredConnections)} configured.`;
 	}
 	if (args.search !== undefined) {
-		return `no models matched "${args.search}" across ${connectionCount(matchedTargets)}.`;
+		return `no models matched "${args.search}" across ${connectionCount(matchedConnections)}.`;
 	}
-	return `no models found across ${connectionCount(matchedTargets)}.`;
+	return `no models found across ${connectionCount(matchedConnections)}.`;
 }
 
 function connectionCount(n: number): string {

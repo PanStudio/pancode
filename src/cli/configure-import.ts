@@ -28,7 +28,7 @@ const AUTH_KEYS = ["apiKeyEnvVar", "oauthProfile"];
 const DEFAULT_KEYS = ["connection", "model"];
 
 interface RoleDefault {
-	target: string;
+	connection: string;
 	model?: string;
 }
 
@@ -57,7 +57,7 @@ function roleDefault(errors: string[], name: "chat" | "fleet", value: unknown, i
 	if (!ids.includes(value.connection))
 		errors.push(`${name}.connection '${value.connection}' is not a connection in this file`);
 	if (value.model !== undefined && typeof value.model !== "string") errors.push(`${name}.model must be a string`);
-	return { target: value.connection, ...(typeof value.model === "string" ? { model: value.model } : {}) };
+	return { connection: value.connection, ...(typeof value.model === "string" ? { model: value.model } : {}) };
 }
 
 /** Read a setup file's text into targets and role defaults, or every reason it is refused. */
@@ -73,14 +73,14 @@ export function parseSetupFile(text: string): SetupFileParse {
 	refuseUnknown(errors, "", raw, TOP_KEYS);
 	if (!Array.isArray(raw.connections) || raw.connections.length === 0)
 		return { ok: false, errors: [...errors, "connections must be a non-empty list"] };
-	for (const [index, target] of raw.connections.entries()) {
-		if (!isRecord(target)) {
+	for (const [index, connection] of raw.connections.entries()) {
+		if (!isRecord(connection)) {
 			errors.push(`connections[${index}] must be a map`);
 			continue;
 		}
-		refuseUnknown(errors, `connections[${index}].`, target, CONNECTION_KEYS);
-		if (target.auth !== undefined) {
-			if (isRecord(target.auth)) refuseUnknown(errors, `connections[${index}].auth.`, target.auth, AUTH_KEYS);
+		refuseUnknown(errors, `connections[${index}].`, connection, CONNECTION_KEYS);
+		if (connection.auth !== undefined) {
+			if (isRecord(connection.auth)) refuseUnknown(errors, `connections[${index}].auth.`, connection.auth, AUTH_KEYS);
 			else errors.push(`connections[${index}].auth must be a map`);
 		}
 	}
@@ -141,7 +141,7 @@ export interface ImportPlan {
 }
 
 function roleModel(file: SetupFile, role: RoleDefault): string | null {
-	return role.model ?? file.connections.find((connection) => connection.id === role.target)?.defaultModel ?? null;
+	return role.model ?? file.connections.find((connection) => connection.id === role.connection)?.defaultModel ?? null;
 }
 
 export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile, replace: boolean): ImportPlan {
@@ -162,10 +162,10 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 	}
 	if (file.chat)
 		plan.setsChat =
-			settings.chat.connection !== file.chat.target || (settings.chat.model ?? null) !== roleModel(file, file.chat);
+			settings.chat.connection !== file.chat.connection || (settings.chat.model ?? null) !== roleModel(file, file.chat);
 	if (file.fleet)
 		plan.setsFleet =
-			settings.fleet.default.connection !== file.fleet.target ||
+			settings.fleet.default.connection !== file.fleet.connection ||
 			(settings.fleet.default.model ?? null) !== roleModel(file, file.fleet);
 	return plan;
 }
@@ -174,8 +174,8 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 function applySetupFile(settings: PancodeSettings, file: SetupFile): void {
 	for (const connection of file.connections) applyConnection(settings, connection);
 	const byId = (id: string) => file.connections.find((connection) => connection.id === id) as ConnectionDescriptor;
-	if (file.chat) setOrchestratorPointer(settings, byId(file.chat.target), roleModel(file, file.chat));
-	if (file.fleet) setWorkerDefaultPointer(settings, byId(file.fleet.target), roleModel(file, file.fleet));
+	if (file.chat) setOrchestratorPointer(settings, byId(file.chat.connection), roleModel(file, file.chat));
+	if (file.fleet) setWorkerDefaultPointer(settings, byId(file.fleet.connection), roleModel(file, file.fleet));
 }
 
 async function fetchSetupFile(source: string): Promise<string> {
@@ -230,9 +230,9 @@ function describePlan(file: SetupFile, plan: ImportPlan): string[] {
 	}
 	for (const connection of plan.unchanged) lines.push(`  keep connection ${connection.id} (already saved, unchanged)`);
 	if (plan.setsChat && file.chat)
-		lines.push(`  chat uses ${file.chat.target} / ${roleModel(file, file.chat) ?? "its default model"}`);
+		lines.push(`  chat uses ${file.chat.connection} / ${roleModel(file, file.chat) ?? "its default model"}`);
 	if (plan.setsFleet && file.fleet)
-		lines.push(`  fleet uses ${file.fleet.target} / ${roleModel(file, file.fleet) ?? "its default model"}`);
+		lines.push(`  fleet uses ${file.fleet.connection} / ${roleModel(file, file.fleet) ?? "its default model"}`);
 	return lines;
 }
 

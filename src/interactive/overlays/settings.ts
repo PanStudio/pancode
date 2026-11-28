@@ -95,7 +95,7 @@ export interface SettingsCenterOptions {
 	prepareChange: (item: SettingsCenterItem, newValue: string) => SettingsChangePlan | null;
 	onApply: (plan: SettingsChangePlan, scope: "session" | "project" | "global") => void;
 	onCancel: () => void;
-	onAddTarget?: () => void;
+	onAddConnection?: () => void;
 	/** "Connect by URL": Quick Connect in the docked wizard surface. */
 	onConnectByUrl?: () => void;
 	/** "Edit settings file": open the chosen settings file in the operator's editor. */
@@ -705,7 +705,7 @@ export class SettingsCenter implements Component {
 		const item = this.selectedItem();
 		if (!item || item.readOnly) return;
 		if (item.id === "connections.add-cta") {
-			this.options.onAddTarget?.();
+			this.options.onAddConnection?.();
 			return;
 		}
 		if (item.id === "connections.url-cta") {
@@ -879,7 +879,7 @@ export class SettingsCenter implements Component {
 			plan.selectedValue === REMOVE_PROFILE_CHOICE
 				? `Affected agent routes: ${affectedBindings.length > 0 ? affectedBindings.join(", ") : "none"} ${GLYPH.sep} `
 				: "";
-		const targetRemovalPreflight = (() => {
+		const connectionRemovalPreflight = (() => {
 			if (!plan.rowId.startsWith("connections.") || plan.selectedValue !== "remove") return "";
 			const paths = (prefix: string): string[] =>
 				plan.leaves.filter((leaf) => leaf.path.startsWith(prefix)).map((leaf) => settingsPathLabel(leaf.path));
@@ -891,7 +891,7 @@ export class SettingsCenter implements Component {
 			return `${describe("chat route", paths("chat."))} ${GLYPH.sep} ${describe("fleet route", paths("fleet.default."))} ${GLYPH.sep} ${describe("memory route", paths("context.memory."))} ${GLYPH.sep} ${describe("profiles", profiles)} ${GLYPH.sep} `;
 		})();
 		const affected = [...new Set(plan.leaves.map((leaf) => settingsPathLabel(leaf.path)))];
-		const note = `${bindingPreflight}${targetRemovalPreflight}Affects ${affected.join(", ")} ${GLYPH.sep} ${plan.impact}`;
+		const note = `${bindingPreflight}${connectionRemovalPreflight}Affects ${affected.join(", ")} ${GLYPH.sep} ${plan.impact}`;
 		const card = new SubmenuWrapper(title, list, [{ key: "Enter", verb: "choose" }], note);
 		// Esc backs out one layer, to the value being reviewed; only the Cancel row ends the change.
 		if (back !== undefined) card.escape = back;
@@ -1258,7 +1258,7 @@ export class SettingsCenter implements Component {
 		const starts: number[] = [];
 		{
 			// Models opens with the connections table; the rest of the area renders as setting rows.
-			const tableItems = section.items.filter((item) => item.id === "connections" || item.targetConsole !== undefined);
+			const tableItems = section.items.filter((item) => item.id === "connections" || item.connectionConsole !== undefined);
 			const table =
 				tableItems.length > 0 ? renderConnectionTable(theme, tableItems, selectedId, width, labelWidth) : undefined;
 			section.items.forEach((item, index) => {
@@ -1404,7 +1404,7 @@ export interface OpenSettingsOverlayDeps {
 	rowId?: SettingsCenterRowId;
 	getFleetNodes?: BuildSettingItemsOptions["getFleetNodes"];
 	getRouteBreakers?: BuildSettingItemsOptions["getRouteBreakers"];
-	connectTarget?: BuildSettingItemsOptions["connectTarget"];
+	connectConnection?: BuildSettingItemsOptions["connectConnection"];
 	getInteropProposals?: BuildSettingItemsOptions["getInteropProposals"];
 	/**
 	 * Which layer set the effective value at a settings path: a session
@@ -1490,11 +1490,11 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 	};
 	// A target removed from user settings takes the key it owned, as `pancode connections remove` does;
 	// after it is gone no command can name that key.
-	const removedTargetCredential = (plan: SettingsChangePlan): string | null => {
+	const removedConnectionCredential = (plan: SettingsChangePlan): string | null => {
 		const auth = deps.providers?.auth;
 		if (!auth || !plan.rowId.startsWith("connections.") || plan.selectedValue !== "remove") return null;
 		const connectionId = plan.rowId.slice("connections.".length);
-		const removed = plan.original.connections.find((target) => target.id === connectionId);
+		const removed = plan.original.connections.find((connection) => connection.id === connectionId);
 		const remaining = deps.getSettings().connections;
 		if (!removed || remaining.some((connection) => connection.id === connectionId)) return null;
 		return applyConnectionCredentialPlan(
@@ -1506,7 +1506,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 			},
 		);
 	};
-	const targetOperations = new Map<string, { operation: "connect" | "probe"; token: object }>();
+	const connectionOperations = new Map<string, { operation: "connect" | "probe"; token: object }>();
 	const buildOptions: BuildSettingItemsOptions = {
 		getSettings: deps.getSettings,
 		onFleetSettingsChanged: (saved) => {
@@ -1515,23 +1515,23 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 			if (deps.commitSetting) deps.commitSetting("fleet.nodes", next, "global");
 			else deps.writeSettings(next);
 		},
-		editTarget: (connectionId) => launchWizard(connectionId),
+		editConnection: (connectionId) => launchWizard(connectionId),
 		requestRefresh: () => refreshRows(),
-		getTargetOperation: (connectionId) => {
-			const keyboardOwningOperation = targetOperations.entries().next().value as
+		getConnectionOperation: (connectionId) => {
+			const keyboardOwningOperation = connectionOperations.entries().next().value as
 				| [string, { operation: "connect" | "probe"; token: object }]
 				| undefined;
 			return keyboardOwningOperation?.[0] === connectionId ? keyboardOwningOperation[1].operation : null;
 		},
-		onTargetOperationChange: (connectionId, operation, operationToken) => {
-			if (operation) targetOperations.set(connectionId, { operation, token: operationToken });
-			else if (targetOperations.get(connectionId)?.token === operationToken) targetOperations.delete(connectionId);
+		onConnectionOperationChange: (connectionId, operation, operationToken) => {
+			if (operation) connectionOperations.set(connectionId, { operation, token: operationToken });
+			else if (connectionOperations.get(connectionId)?.token === operationToken) connectionOperations.delete(connectionId);
 		},
 	};
 	if (deps.providers) buildOptions.providers = deps.providers;
 	if (deps.getFleetNodes) buildOptions.getFleetNodes = deps.getFleetNodes;
 	if (deps.getRouteBreakers) buildOptions.getRouteBreakers = deps.getRouteBreakers;
-	if (deps.connectTarget) buildOptions.connectTarget = deps.connectTarget;
+	if (deps.connectConnection) buildOptions.connectConnection = deps.connectConnection;
 	if (deps.getInteropProposals) buildOptions.getInteropProposals = deps.getInteropProposals;
 	const items = buildSettingItems(deps.getSettings(), buildOptions);
 	const center = new SettingsCenter(items, {
@@ -1558,7 +1558,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 			// Only a committed edit counts: a canceled or refused one never reaches this line.
 			if (isShortcutRow(items.find((entry) => entry.id === plan.rowId)))
 				center.setShortcuts(rememberChangedSetting(plan.rowId));
-			const credential = scope === "global" ? removedTargetCredential(plan) : null;
+			const credential = scope === "global" ? removedConnectionCredential(plan) : null;
 			deps.notice?.(
 				"success",
 				`${formatSettingChangeNotice(plan.rowId, plan.selectedValue, scope)}${credential ? `; ${credential}` : ""}`,
@@ -1566,7 +1566,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 			);
 			refreshRows();
 		},
-		onAddTarget: () => launchWizard(),
+		onAddConnection: () => launchWizard(),
 		onConnectByUrl: () => launchWizard(undefined, true),
 		onEditSettingsFile: (file) => {
 			editSettingsFile(file, {

@@ -217,12 +217,12 @@ const turnPreparationSubmenu: SettingSubmenuBuilder = (currentValue, done) => {
 
 export function thinkingChoices(
 	providers: ProvidersContract | undefined,
-	target: string | null,
+	connection: string | null,
 	model: string | null,
 	level: PancodeSettings["chat"]["thinkingLevel"],
 ): { display: string; values: readonly string[] } {
 	const resolved = providers
-		? resolveModelRuntimeCapabilitiesForProviders(providers, target, model, level ?? "off")?.thinking
+		? resolveModelRuntimeCapabilitiesForProviders(providers, connection, model, level ?? "off")?.thinking
 		: null;
 	const display = resolved?.display ?? level ?? "off";
 	const values = resolved

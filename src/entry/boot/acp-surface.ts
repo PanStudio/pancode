@@ -450,20 +450,20 @@ export async function runAcpSurface(
 			},
 			setSessionRouting: (patch, source) => {
 				const current = getCurrentSettings();
-				const target = patch.target ?? current.chat.connection;
+				const connection = patch.target ?? current.chat.connection;
 				const model = patch.model ?? current.chat.model;
-				if (target && model && (patch.target !== undefined || patch.model !== undefined)) {
-					selectAtScope({ target, model, thinkingLevel: patch.thinkingLevel }, "session", source);
+				if (connection && model && (patch.target !== undefined || patch.model !== undefined)) {
+					selectAtScope({ connection, model, thinkingLevel: patch.thinkingLevel }, "session", source);
 					// ACP acknowledges choices before a turn; resume must see them even without inference (Y4 finding 4).
 					const meta = session?.current();
 					if (session && meta) {
 						const recorded = resumedSessionRoute(meta, session.readEntries());
-						if (recorded.target !== target || recorded.model !== model) {
+						if (recorded.target !== connection || recorded.model !== model) {
 							session.appendEntry({
 								kind: "modelChange",
 								parentTurnId: session.leafId(meta.id),
-								provider: providers.getConnection(target)?.runtime ?? target,
-								connection: target,
+								provider: providers.getConnection(connection)?.runtime ?? connection,
+								connection: connection,
 								modelId: model,
 							});
 							session.flushAppends?.();

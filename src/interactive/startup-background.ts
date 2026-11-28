@@ -19,7 +19,7 @@ interface StartupPreparation {
 	isBusy: () => boolean;
 	/** The session journal that owns each warm's call facts, as a turn prewarm's does (#434). */
 	callJournal?: (
-		target: string,
+		connection: string,
 		runtime: string,
 		pricedBy: EffectivePricing["pricedBy"],
 	) => CallJournalOptions | undefined;
@@ -111,10 +111,10 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 		...Object.values(settings.fleet.profiles),
 		...Object.values(settings.fleet.rosters).flatMap((roster) => roster.members),
 	];
-	const mainTarget = settings.chat.connection ? providers.getConnection(settings.chat.connection) : null;
+	const mainConnection = settings.chat.connection ? providers.getConnection(settings.chat.connection) : null;
 	const mainEndpoints = new Set([
-		mainTarget ? canonicalEndpointKey(mainTarget) : null,
-		canonicalEndpointUrl(mainTarget?.cache?.deployment?.controlUrl),
+		mainConnection ? canonicalEndpointKey(mainConnection) : null,
+		canonicalEndpointUrl(mainConnection?.cache?.deployment?.controlUrl),
 	]);
 	const endpoints = new Set<string>();
 	let remaining = 4;

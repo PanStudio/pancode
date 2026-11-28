@@ -136,7 +136,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getModel: () => {
 			const settings = deps.getSettings?.();
 			return settings?.chat.connection && settings.chat.model
-				? { target: settings.chat.connection, model: settings.chat.model }
+				? { connection: settings.chat.connection, model: settings.chat.model }
 				: null;
 		},
 	});

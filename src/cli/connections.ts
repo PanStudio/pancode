@@ -89,7 +89,7 @@ interface ListArgs {
 	reasoning: boolean;
 	tools: boolean;
 	toolsTimeoutMs?: number;
-	target?: string;
+	connection?: string;
 	help: boolean;
 }
 
@@ -99,7 +99,7 @@ interface UseArgs {
 	orchestratorModel?: string;
 	backgroundModel?: string;
 	workerModel?: string;
-	workerTarget?: string;
+	workerConnection?: string;
 }
 
 type WorkerThinkingLevel = ThinkingLevel;
@@ -166,7 +166,7 @@ function parseListArgs(args: ReadonlyArray<string>): ListArgs {
 		if (arg === "--connection") {
 			const value = args[i + 1];
 			if (!value) throw new Error("--connection requires a value");
-			parsed.target = value;
+			parsed.connection = value;
 			i += 1;
 			continue;
 		}
@@ -222,21 +222,21 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 				tools: parsed.tools,
 				...(parsed.toolsTimeoutMs !== undefined ? { toolsTimeoutMs: parsed.toolsTimeoutMs } : {}),
 			};
-			if (parsed.target !== undefined) await providers.probeConnection(parsed.target, probeOptions);
+			if (parsed.connection !== undefined) await providers.probeConnection(parsed.connection, probeOptions);
 			else await providers.probeAllLive(probeOptions);
 		} catch (err) {
 			process.stderr.write(`connections: live probe failed: ${err instanceof Error ? err.message : String(err)}\n`);
 		}
 	}
 	const entries = providers.list();
-	if (parsed.target !== undefined && !entries.some((e) => e.connection.id === parsed.target)) {
+	if (parsed.connection !== undefined && !entries.some((e) => e.connection.id === parsed.connection)) {
 		printError(
-			`no connection with id ${parsed.target}. ${entries.length} connection${entries.length === 1 ? "" : "s"} configured.`,
+			`no connection with id ${parsed.connection}. ${entries.length} connection${entries.length === 1 ? "" : "s"} configured.`,
 		);
 		await loaded.stop();
 		return 2;
 	}
-	const filtered = parsed.target ? entries.filter((e) => e.connection.id === parsed.target) : entries;
+	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 
 	if (parsed.json) {
 		const settings = readSettings();
@@ -288,7 +288,7 @@ function parseUseArgs(args: ReadonlyArray<string>): UseArgs | null {
 			continue;
 		}
 		if (arg === "--fleet-connection") {
-			parsed.workerTarget = need();
+			parsed.workerConnection = need();
 			continue;
 		}
 		if (arg?.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
@@ -314,7 +314,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		...(parsed.model !== undefined ? { model: parsed.model } : {}),
 		...(parsed.orchestratorModel !== undefined ? { orchestratorModel: parsed.orchestratorModel } : {}),
 		...(parsed.workerModel !== undefined ? { workerModel: parsed.workerModel } : {}),
-		...(parsed.workerTarget !== undefined ? { workerConnectionId: parsed.workerTarget } : {}),
+		...(parsed.workerConnection !== undefined ? { workerConnectionId: parsed.workerConnection } : {}),
 		...(parsed.backgroundModel !== undefined ? { backgroundModel: parsed.backgroundModel } : {}),
 	};
 	const refusal = unusedSharedModelReason(parsed.id, options);
@@ -334,7 +334,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	const candidate = structuredClone(settings);
 	const selection = useConnectionInSettings(candidate, connection.id, options);
 	if (!selection) {
-		printError(`no connection with id ${parsed.workerTarget}`);
+		printError(`no connection with id ${parsed.workerConnection}`);
 		return 1;
 	}
 	const labels: Record<ConnectionSelectionRole, string> = {
@@ -344,36 +344,36 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	};
 	const routes = { chat: candidate.chat, fleet: candidate.fleet.default, memory: candidate.context.memory };
 	const inventories = new Map<string, Awaited<ReturnType<typeof resolveSupportedWireModels>>>();
-	const checkedTargets = new Map<string, string>();
+	const checkedConnections = new Map<string, string>();
 	// The inventory is per target, so its provenance note is too; roles that share a target state it once.
-	const notedTargets = new Set<string>();
+	const notedConnections = new Set<string>();
 	for (const role of selection.roles) {
 		const route = routes[role];
-		const selectedTarget = candidate.connections.find((entry) => entry.id === route.connection);
-		if (!selectedTarget) throw new Error("selected connection disappeared");
-		const runtime = registry.get(selectedTarget.runtime);
+		const selectedConnection = candidate.connections.find((entry) => entry.id === route.connection);
+		if (!selectedConnection) throw new Error("selected connection disappeared");
+		const runtime = registry.get(selectedConnection.runtime);
 		if (!runtime) {
 			printError(
-				`cannot use connection '${selectedTarget.id}' for ${labels[role]}: ${runtimeNotRegistered(selectedTarget.runtime)}`,
+				`cannot use connection '${selectedConnection.id}' for ${labels[role]}: ${runtimeNotRegistered(selectedConnection.runtime)}`,
 			);
 			return 1;
 		}
 		if (!(role === "fleet" ? isConnectionEligibleRuntime(runtime) : isOrchestratorEligibleRuntime(runtime))) {
 			printError(
-				`cannot use connection '${selectedTarget.id}' for ${labels[role]}: runtime '${selectedTarget.runtime}' is not eligible`,
+				`cannot use connection '${selectedConnection.id}' for ${labels[role]}: runtime '${selectedConnection.runtime}' is not eligible`,
 			);
 			return 1;
 		}
-		checkedTargets.set(selectedTarget.id, JSON.stringify(selectedTarget));
+		checkedConnections.set(selectedConnection.id, JSON.stringify(selectedConnection));
 		if (route.model === null) continue;
-		let inventory = inventories.get(selectedTarget.id);
+		let inventory = inventories.get(selectedConnection.id);
 		if (!inventory) {
-			inventory = await resolveSupportedWireModels(runtime, selectedTarget, selectedTarget);
-			inventories.set(selectedTarget.id, inventory);
+			inventory = await resolveSupportedWireModels(runtime, selectedConnection, selectedConnection);
+			inventories.set(selectedConnection.id, inventory);
 		}
 		if (inventory.models.length > 0 && !inventory.models.includes(route.model)) {
 			printError(
-				`connection '${selectedTarget.id}' does not list model '${route.model}' for ${labels[role]} (${inventory.source} inventory). Use an exact listed model id: ${inventory.models.slice(0, 10).join(", ")}`,
+				`connection '${selectedConnection.id}' does not list model '${route.model}' for ${labels[role]} (${inventory.source} inventory). Use an exact listed model id: ${inventory.models.slice(0, 10).join(", ")}`,
 			);
 			return 1;
 		}
@@ -381,16 +381,16 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		if (inventory.models.length === 0) {
 			// Keep offline selection possible, but never imply that an unknown id was verified.
 			process.stderr.write(
-				`warning: could not verify model '${route.model}' for ${labels[role]}: connection '${selectedTarget.id}' returned no model list; saving the id as written\n`,
+				`warning: could not verify model '${route.model}' for ${labels[role]}: connection '${selectedConnection.id}' returned no model list; saving the id as written\n`,
 			);
 		} else if (
 			note !== null &&
-			!notedTargets.has(selectedTarget.id) &&
+			!notedConnections.has(selectedConnection.id) &&
 			(inventory.source !== "catalog" || runtimeListsModelsLive(runtime))
 		) {
 			// A catalog is the whole answer for a runtime that cannot list live; anywhere else it is a fallback.
-			notedTargets.add(selectedTarget.id);
-			process.stderr.write(`warning: model list for connection '${selectedTarget.id}' is the ${note}\n`);
+			notedConnections.add(selectedConnection.id);
+			process.stderr.write(`warning: model list for connection '${selectedConnection.id}' is the ${note}\n`);
 		}
 	}
 	// Re-read under the settings lock. A changed endpoint/default invalidates the
@@ -398,7 +398,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	let changedRoles: ConnectionSelectionRole[] = [];
 	try {
 		updateSettings((fresh) => {
-			for (const [id, descriptor] of checkedTargets) {
+			for (const [id, descriptor] of checkedConnections) {
 				if (JSON.stringify(fresh.connections.find((entry) => entry.id === id)) !== descriptor) {
 					throw new Error(`connection '${id}' changed while checking models; retry connections use`);
 				}
@@ -411,17 +411,17 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		printError(error instanceof Error ? error.message : String(error));
 		return 1;
 	}
-	const changedByTarget = new Map<string, string[]>();
+	const changedByConnection = new Map<string, string[]>();
 	for (const role of changedRoles) {
 		const id = routes[role].connection as string;
-		const names = changedByTarget.get(id) ?? [];
+		const names = changedByConnection.get(id) ?? [];
 		names.push(labels[role]);
-		changedByTarget.set(id, names);
+		changedByConnection.set(id, names);
 	}
 	printOk(
 		changedRoles.length === 0
 			? "no role settings changed"
-			: `using ${[...changedByTarget].map(([id, names]) => `connection ${id} for ${names.join(" and ")}`).join("; ")}`,
+			: `using ${[...changedByConnection].map(([id, names]) => `connection ${id} for ${names.join(" and ")}`).join("; ")}`,
 	);
 	return 0;
 }
@@ -792,11 +792,11 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 	const { settings, sources } = readLayeredSettings(process.cwd());
 	const byId = new Map(settings.connections.map((connection) => [connection.id, connection] as const));
 	const fleetDefault = settings.fleet.default;
-	const defaultTarget = fleetDefault.connection ? byId.get(fleetDefault.connection) : undefined;
+	const defaultConnection = fleetDefault.connection ? byId.get(fleetDefault.connection) : undefined;
 	const defaultRow = fleetDefault.connection
 		? {
 				connection: fleetDefault.connection,
-				runtime: defaultTarget?.runtime ?? null,
+				runtime: defaultConnection?.runtime ?? null,
 				model: fleetDefault.model,
 				thinkingLevel: fleetDefault.thinkingLevel,
 				source: settingsSourceFor(sources, "fleet.default.connection"),

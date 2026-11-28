@@ -598,7 +598,7 @@ export function startBootChat(input: BootChatInput) {
 			bus,
 			chat,
 			sessionId: () => session?.current()?.id ?? null,
-			connectionId: () => options.headless?.target ?? getCurrentSettings().chat.connection ?? "",
+			connectionId: () => options.headless?.connection ?? getCurrentSettings().chat.connection ?? "",
 			frozenTools: toolRegistry.listAll().flatMap((tool) => tool.sourceInfo?.extension || []),
 			services: { providers, telemetry, session },
 			sandboxUnixSockets: () => getCurrentSettings().safety.sandboxUnixSockets,

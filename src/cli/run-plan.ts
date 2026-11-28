@@ -55,8 +55,8 @@ export function buildRunPlan(
 	const answers = parsed.answersFile !== undefined;
 	return {
 		route: {
-			connection: parsed.target ?? settings.chat.connection ?? null,
-			model: parsed.model ?? (parsed.target === undefined ? (settings.chat.model ?? null) : null),
+			connection: parsed.connection ?? settings.chat.connection ?? null,
+			model: parsed.model ?? (parsed.connection === undefined ? (settings.chat.model ?? null) : null),
 			thinking: parsed.thinking ?? settings.chat.thinkingLevel,
 		},
 		autonomy: parsed.autonomy ?? settings.safety.autonomy,

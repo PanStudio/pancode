@@ -60,13 +60,13 @@ export function playbookPreflightDiagnostic(
 		agentSpec: (id: string) => AgentSpec | null | undefined;
 	},
 ): string | null {
-	const targets = new Set(deps.settings.connections.map((connection) => connection.id));
+	const connections = new Set(deps.settings.connections.map((connection) => connection.id));
 	const profiles = new Set(Object.keys(deps.settings.fleet?.profiles ?? {}));
 	// A step that names its own target or profile does not use its agent's fleet.agentProfiles binding.
 	const routed = new Set<string>();
 	const checkRoute = (id: string, route: { connection?: string; profile?: string }): string | null => {
 		if (route.connection !== undefined || route.profile !== undefined) routed.add(id);
-		if (route.connection !== undefined && !targets.has(route.connection)) {
+		if (route.connection !== undefined && !connections.has(route.connection)) {
 			return `unknown connection '${route.connection}' at step '${id}'`;
 		}
 		if (route.profile !== undefined && !profiles.has(route.profile)) {

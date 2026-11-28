@@ -33,8 +33,8 @@ function evidence(item: FleetNodeInspection): string {
 					...record.targets
 						.slice(0, 4)
 						.map(
-							(target) =>
-								`${target.connectionId}: network=${target.reachable}, listing access=${target.authentication ?? "unknown"}, model=${target.modelAvailable}, runtime=${target.runtimeCompatible}.`,
+							(connection) =>
+								`${connection.connectionId}: network=${connection.reachable}, listing access=${connection.authentication ?? "unknown"}, model=${connection.modelAvailable}, runtime=${connection.runtimeCompatible}.`,
 						),
 				]
 			: []),

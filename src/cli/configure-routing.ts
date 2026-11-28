@@ -18,17 +18,18 @@ interface RouteSelectionIo {
 
 // Effective settings resolve null to the connection default. Patch the saved
 // document directly so selecting inheritance stays null even after validation.
-function saveRoute(role: "chat" | "fleet" | "memory", target: string | null, model: string | null): void {
+function saveRoute(role: "chat" | "fleet" | "memory", connection: string | null, model: string | null): void {
 	updateSavedSettingsDocument((saved) => {
 		const document = saved as {
 			chat?: Record<string, unknown>;
 			fleet?: Record<string, unknown> & { default?: Record<string, unknown> };
 			context?: Record<string, unknown> & { memory?: Record<string, unknown> };
 		};
-		if (role === "chat") document.chat = { ...document.chat, connection: target, model };
+		if (role === "chat") document.chat = { ...document.chat, connection: connection, model };
 		else if (role === "fleet")
-			document.fleet = { ...document.fleet, default: { ...document.fleet?.default, connection: target, model } };
-		else document.context = { ...document.context, memory: { ...document.context?.memory, connection: target, model } };
+			document.fleet = { ...document.fleet, default: { ...document.fleet?.default, connection: connection, model } };
+		else
+			document.context = { ...document.context, memory: { ...document.context?.memory, connection: connection, model } };
 		const validation = validateSettings(document);
 		if (validation.issues.length) throw new SettingsValidationError(validation.issues);
 		return document;
@@ -45,14 +46,14 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		io.warn("No eligible connections yet. Open Connections and add one first.");
 		return;
 	}
-	const currentTarget =
+	const currentConnection =
 		role === "chat"
 			? settings.chat.connection
 			: role === "fleet"
 				? settings.fleet.default.connection
 				: settings.context.memory.connection;
 	const label = role === "chat" ? "Chat" : role === "fleet" ? "Fleet" : "Proactive memory";
-	const targetChoices = connections.map(
+	const connectionChoices = connections.map(
 		(connection) =>
 			`${connection.id} · ${getRuntimeRegistry().get(connection.runtime)?.displayName ?? connection.runtime} · ${
 				connection.defaultModel ?? "no default model"
@@ -60,12 +61,14 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 	);
 	const chatRoute = "Chat route · no memory model set";
 	const currentChoice =
-		role === "memory" && !currentTarget
+		role === "memory" && !currentConnection
 			? chatRoute
-			: (targetChoices[connections.findIndex((connection) => connection.id === currentTarget)] ?? targetChoices[0] ?? "");
+			: (connectionChoices[connections.findIndex((connection) => connection.id === currentConnection)] ??
+				connectionChoices[0] ??
+				"");
 	const choice = await io.rl.choose(
 		`${label} connection`,
-		role === "memory" ? [chatRoute, ...targetChoices] : targetChoices,
+		role === "memory" ? [chatRoute, ...connectionChoices] : connectionChoices,
 		currentChoice,
 		true,
 	);
@@ -74,7 +77,7 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		io.ok("Proactive memory uses the chat route because no memory model is set");
 		return;
 	}
-	const connection = connections[targetChoices.indexOf(choice)];
+	const connection = connections[connectionChoices.indexOf(choice)];
 	if (choice === null) return;
 	if (!connection) {
 		io.warn("Choose one of the listed connections; nothing changed.");

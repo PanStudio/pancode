@@ -396,10 +396,10 @@ test("Remove target saved globally drops the key the target owned and keeps the 
 	if (getRuntimeRegistry().list().length === 0) registerBuiltinRuntimes(getRuntimeRegistry());
 	let settings = structuredClone(DEFAULT_SETTINGS);
 	settings.connections = [
-		{ id: "work", runtime: "openai", defaultModel: "gpt-5", auth: { apiKeyRef: "target:work" } },
+		{ id: "work", runtime: "openai", defaultModel: "gpt-5", auth: { apiKeyRef: "connection:work" } },
 		{ id: "team", runtime: "openai", defaultModel: "gpt-5" },
 	];
-	const stored = new Set(["target:work", "openai"]);
+	const stored = new Set(["connection:work", "openai"]);
 	const notices: string[] = [];
 	const tui = {
 		terminal: { rows: 30 },
@@ -444,6 +444,6 @@ test("Remove target saved globally drops the key the target owned and keeps the 
 		[],
 	);
 	deepStrictEqual([...stored], ["openai"]);
-	ok(notices[0]?.includes("removed its stored key target:work"), notices.join("\n"));
+	ok(notices[0]?.includes("removed its stored key connection:work"), notices.join("\n"));
 	ok(notices[1]?.includes("kept the stored key openai: it is the openai runtime's own key"), notices.join("\n"));
 });

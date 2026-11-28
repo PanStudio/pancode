@@ -430,11 +430,17 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			return usage.breakdown && usage.breakdown.messageTokens <= 0 ? null : usage.tokens;
 		},
 		...(deps.app.chat.routeLeavesCache
-			? { routeLeavesCache: (route) => deps.app.chat.routeLeavesCache?.(route) ?? false }
+			? {
+					routeLeavesCache: (route) =>
+						deps.app.chat.routeLeavesCache?.({ target: route.connection, model: route.model }) ?? false,
+				}
 			: {}),
 		...(deps.app.chat.routeMoveWait ? { routeMoveWait: () => deps.app.chat.routeMoveWait?.() ?? "idle" } : {}),
 		...(deps.app.chat.routeMoveFit
-			? { routeMoveFit: (route) => deps.app.chat.routeMoveFit?.(route) ?? { kind: "fits" } }
+			? {
+					routeMoveFit: (route) =>
+						deps.app.chat.routeMoveFit?.({ target: route.connection, model: route.model }) ?? { kind: "fits" },
+				}
 			: {}),
 		...(deps.app.chat.moveWaitingRequest
 			? { moveWaitingRequest: () => deps.app.chat.moveWaitingRequest?.() ?? { kind: "idle" } }
@@ -442,7 +448,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.onSetThinkingLevel ? { onSetThinkingLevel: deps.app.onSetThinkingLevel } : {}),
 		...(deps.app.getFleetNodes ? { getFleetNodes: deps.app.getFleetNodes } : {}),
 		...(deps.app.getRouteBreakers ? { getRouteBreakers: deps.app.getRouteBreakers } : {}),
-		connectTarget: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
+		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),
 		...(openModelOverlayFactory ? { openModelOverlay: openModelOverlayFactory } : {}),
 		...(openModelScopeOverlayFactory ? { openModelScopeOverlay: openModelScopeOverlayFactory } : {}),

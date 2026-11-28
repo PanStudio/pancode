@@ -437,11 +437,11 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		}
 
 		const appKey = answers.storeKeyForApp && answers.apiKeyEnv ? process.env[answers.apiKeyEnv] : undefined;
-		const appTarget = resolveAuthConnection(descriptor, runtime);
-		if (appKey && appTarget.targetEnvVar) {
+		const appConnection = resolveAuthConnection(descriptor, runtime);
+		if (appKey && appConnection.targetEnvVar) {
 			const auth = openAuthStorage();
 			// The copy is the variable's own entry, never the runtime's slot that other targets and `auth login` share.
-			auth.storeEnvKeyCopy(appTarget, appKey);
+			auth.storeEnvKeyCopy(appConnection, appKey);
 			if (
 				wizard.host
 					? auth.damageReason() !== null

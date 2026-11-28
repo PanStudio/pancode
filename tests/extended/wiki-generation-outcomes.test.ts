@@ -238,7 +238,7 @@ describe("wiki generation outcomes", () => {
 						writeFileSync(path, spec.agentId === "wiki-repair" && resultKind !== "invalid" ? content("a", 2) : invalid);
 						if (spec.agentId === "wiki-repair" && resultKind === "failed receipt") return 1;
 					},
-					{ workerProfile: "writer-profile", target: "explicit-target" },
+					{ workerProfile: "writer-profile", connection: "explicit-target" },
 				),
 			);
 			assert.deepEqual(

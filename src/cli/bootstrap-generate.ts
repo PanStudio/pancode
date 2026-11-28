@@ -75,7 +75,7 @@ export interface ModelBootstrapGenerateOptions {
 }
 
 export interface BootstrapRoute {
-	target: string;
+	connection: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
 }
@@ -100,7 +100,7 @@ export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): Boot
 		if (!profile.connection)
 			throw new Error(`bootstrap profile '${profileName}' has no connection (bound to '${agentId}')`);
 		return {
-			target: profile.connection,
+			connection: profile.connection,
 			...(profile.model ? { model: profile.model } : {}),
 			...(profile.thinkingLevel ? { thinkingLevel: profile.thinkingLevel } : {}),
 		};
@@ -108,7 +108,7 @@ export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): Boot
 	for (const fallback of [settings.chat, settings.fleet.default]) {
 		if (!fallback?.connection) continue;
 		return {
-			target: fallback.connection,
+			connection: fallback.connection,
 			...(fallback.model ? { model: fallback.model } : {}),
 			...(fallback.thinkingLevel ? { thinkingLevel: fallback.thinkingLevel } : {}),
 		};
@@ -444,7 +444,7 @@ async function generateBootstrapWithModel(
 		phase: "generate",
 		status: "running",
 		message: "dispatching internal context-bootstrap agent",
-		detail: `${route?.target ?? "configured connection"}/${route?.model ?? "configured model"}; ${input.depth ?? "standard"}; ${policy.toolCalls} exploration calls; ${input.evidence?.files.length ?? 0} evidence files`,
+		detail: `${route?.connection ?? "configured connection"}/${route?.model ?? "configured model"}; ${input.depth ?? "standard"}; ${policy.toolCalls} exploration calls; ${input.evidence?.files.length ?? 0} evidence files`,
 	});
 	// Schema refusal happens before a worker starts, so parser fallback can reuse the same root identity.
 	let runIdHint = newRunId();
@@ -472,7 +472,7 @@ async function generateBootstrapWithModel(
 			budget: { toolCalls },
 			noSkills: true,
 			...(nativeSchema ? { responseSchema: BOOTSTRAP_OUTPUT_JSON_SCHEMA } : {}),
-			...(route ? { connection: route.target } : {}),
+			...(route ? { connection: route.connection } : {}),
 			...(route?.model ? { model: route.model } : {}),
 		});
 	const attempt = async (
