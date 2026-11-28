@@ -24,7 +24,7 @@ it("uses an operator context limit instead of gateway training metadata", () => 
 		{ totalContextSize: 1_048_576, slots: 4 },
 	);
 	strictEqual(details.effectiveContextWindow, 32_768);
-	strictEqual(details.contextWindowSource, "target-override");
+	strictEqual(details.contextWindowSource, "connection-override");
 	strictEqual(details.declaredContextWindow, 262_144);
 	strictEqual(details.probedContextWindow, 262_144);
 	strictEqual(details.contextWindowSlots, null);
@@ -32,7 +32,7 @@ it("uses an operator context limit instead of gateway training metadata", () => 
 
 it("caps a known loaded window without allowing configured capacity to inflate it", () => {
 	for (const [configured, loaded, effective, source] of [
-		[32_768, 131_072, 32_768, "target-override"],
+		[32_768, 131_072, 32_768, "connection-override"],
 		[131_072, 32_768, 32_768, "loaded"],
 		[32_768, 32_768, 32_768, "loaded"],
 	] as const) {
@@ -69,7 +69,7 @@ it("retains probe slot provenance without configuration and supports an explicit
 	await withRunOverrides({ maxContextTokens: 16_384 }, async () => {
 		const overridden = resolve();
 		strictEqual(overridden.effectiveContextWindow, 16_384);
-		strictEqual(overridden.contextWindowSource, "target-override");
+		strictEqual(overridden.contextWindowSource, "connection-override");
 		strictEqual(overridden.contextWindowSlots, null);
 	});
 });
@@ -141,7 +141,7 @@ it("resolves a hosted route with no window endpoint to the labeled catalog estim
 		262_144,
 	);
 	strictEqual(lowered.effectiveContextWindow, 65_536);
-	strictEqual(lowered.contextWindowSource, "target-override");
+	strictEqual(lowered.contextWindowSource, "connection-override");
 	// A hosted provider that has a window read stays unknown until it answers, and a local route never takes a maximum.
 	const windowRead = { ...cloud, probeServingWindows: async () => ({ ok: false, latencyMs: 0 }) };
 	strictEqual(

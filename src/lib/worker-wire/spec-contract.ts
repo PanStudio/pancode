@@ -381,7 +381,12 @@ const TOOL_PROFILE_NAMES = [
 ] as const satisfies ReadonlyArray<ToolProfileName>;
 const WORKER_PRODUCTS = ["orientation"] as const satisfies ReadonlyArray<AgentProduct>;
 const TARGET_LIFECYCLES = ["user-managed", "pancode-managed"] as const;
-const RESIDENCY_ROLES = ["chat", "memory", "worker", "target-default"] as const satisfies ReadonlyArray<ResidencyRole>;
+const RESIDENCY_ROLES = [
+	"chat",
+	"memory",
+	"worker",
+	"connection-default",
+] as const satisfies ReadonlyArray<ResidencyRole>;
 // notify_operator is deliberately absent: a worker has no operator surface, and
 // createMiddlewareSnapshot strips rules that declare it before a spec is built.
 const MIDDLEWARE_EFFECT_KINDS = [

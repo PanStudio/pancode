@@ -500,7 +500,7 @@ describe("memory guardian gate", () => {
 		const nowMs = Date.parse("2026-10-06T12:00:00.000Z");
 		const resetsAt = "2026-10-08T00:00:00.000Z";
 		const metered = {
-			pricedBy: "target-rates",
+			pricedBy: "connection-rates",
 			rates: { input: 3, output: 15 },
 			runtime: { auth: "api-key", tier: "cloud" },
 			quotaProviderId: null,

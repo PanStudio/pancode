@@ -24,7 +24,7 @@ export function createWorkerCallTelemetry(
 	target: CallStarted["target"],
 	// A target-rates route always hands its rates over, so settlement never prices a runtime's placeholder total (#434).
 	pricing:
-		| Exclude<EffectivePricing["pricedBy"], "target-rates">
+		| Exclude<EffectivePricing["pricedBy"], "connection-rates">
 		| Pick<EffectivePricing, "pricedBy" | "freeRule" | "rates">,
 	emit: (frame: WorkerTelemetryFrame) => void,
 ) {

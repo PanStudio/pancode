@@ -447,7 +447,7 @@ function externalRoutingDivergence(
 }
 
 interface RoutingChangeNotice {
-	kind: "external-divergence" | "active-target-removed";
+	kind: "external-divergence" | "active-connection-removed";
 	level: "info" | "warning";
 	text: string;
 }
@@ -480,7 +480,7 @@ export function routingChangeNotices(
 	if (activeTarget && targetsTouched && !saved.connections.some((entry) => entry.id === activeTarget)) {
 		const hint = options?.commandHints ? " (/model)" : "";
 		notices.push({
-			kind: "active-target-removed",
+			kind: "active-connection-removed",
 			level: "warning",
 			text: `active connection '${activeTarget}' was removed from settings.yaml; chat turns will fail until you pick a new connection${hint}.`,
 		});

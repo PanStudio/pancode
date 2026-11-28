@@ -192,7 +192,7 @@ export async function runPancodeCommand(
 		// other target is borrowed for the session. One that only lacks its
 		// credential still opens, unavailable; one that cannot drive a session at
 		// all stops here with the reason. An unset route keeps discovery below.
-		const keptRoute = existingHome && verdict.kind !== "usable" && verdict.kind !== "no-target";
+		const keptRoute = existingHome && verdict.kind !== "usable" && verdict.kind !== "no-connection";
 		if (keptRoute) {
 			if (verdict.kind !== "missing-credential") {
 				process.stderr.write(

@@ -337,12 +337,17 @@ export function callSettlementFromMessage(
 	else if (pricedBy === "free") pricing = pricedUsd("free", 0, freeRule);
 	// A step whose calls different models served is priced by none of their rates, nor its total by one tier.
 	else if (mixedModels && !providerCost) pricing = { usd: unknown, pricedBy: "none" };
-	else if (observed && pricedBy === "target-rates" && !providerCost && (usd === null || cost.totalUncomputed === true)) {
+	else if (
+		observed &&
+		pricedBy === "connection-rates" &&
+		!providerCost &&
+		(usd === null || cost.totalUncomputed === true)
+	) {
 		// A runtime that computed no cost (copilot-sdk marks its seeded zero totalUncomputed) is priced from its settled
 		// counts at the declared rates, so a settlement handed no rates leaves the amount unknown (#434). A runtime that
 		// computed its total from those rates keeps it below.
 		const ratedUsd = rates === null ? null : targetRatesUsd(counts, rates);
-		if (ratedUsd !== null) pricing = pricedUsd("target-rates", ratedUsd);
+		if (ratedUsd !== null) pricing = pricedUsd("connection-rates", ratedUsd);
 	} else if (usd !== null && observed) {
 		// Declared target rates price measured tokens as measured, ranked only below a provider's own cost. The Pi
 		// catalog rate is a guess at someone else's price list and stays estimated (#434). Pi marks a total the provider
@@ -358,7 +363,7 @@ export function callSettlementFromMessage(
 		// cap still trips; a provider that answered with an error status billed nothing, and neither did an errored call
 		// that streamed no output, such as a refused connection, DNS failure or proxy refusal.
 		const estimatedUsd = amount(interrupted?.usd);
-		if (estimatedUsd !== null && (pricedBy === "target-rates" || pricedBy === "catalog"))
+		if (estimatedUsd !== null && (pricedBy === "connection-rates" || pricedBy === "catalog"))
 			pricing = { usd: { kind: "estimated", value: estimatedUsd, method: "prompt-side-only" }, pricedBy };
 	}
 	// The estimate an interrupted call gets when the provider reported nothing; the journal keeps it beside the
