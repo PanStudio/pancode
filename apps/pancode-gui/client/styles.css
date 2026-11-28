@@ -103,7 +103,7 @@ textarea {
 button {
 	cursor: pointer;
 	min-height: 34px;
-	padding: 6px 13px;
+	padding: var(--space-2) var(--space-3);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
 	color: var(--ink);
@@ -162,7 +162,7 @@ pre,
 code {
 	display: block;
 	overflow-wrap: anywhere;
-	padding: 10px 0;
+	padding: var(--space-3) 0;
 	font-size: var(--text-exact);
 }
 
@@ -203,14 +203,14 @@ h1 em {
 	line-height: 1.8;
 	color: var(--ink-muted);
 	max-width: 600px;
-	margin-bottom: var(--space-10);
+	margin-bottom: var(--space-7);
 }
 .footnote {
 	max-width: 630px;
 	color: var(--ink-muted);
 	font-size: var(--text-exact);
 	line-height: 1.8;
-	margin: 26px 0 0;
+	margin: var(--space-5) 0 0;
 }
 .result {
 	font-size: var(--text-exact);
@@ -279,7 +279,7 @@ nav {
 	top: 50%;
 	transform: translateY(-50%);
 	z-index: var(--layer-popover);
-	padding: 5px 9px;
+	padding: var(--space-1) var(--space-2);
 	border-radius: var(--radius-sm);
 	background: var(--ink);
 	color: var(--paper);
@@ -293,7 +293,7 @@ nav a {
 	align-items: center;
 	gap: var(--space-3);
 	text-decoration: none;
-	padding: 11px 14px;
+	padding: var(--space-3) var(--space-4);
 	font-size: var(--text-meta);
 	border-radius: var(--radius-sm);
 	color: var(--ink-muted);
@@ -311,14 +311,14 @@ nav a:hover {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 10px;
+	gap: var(--space-3);
 	margin-top: var(--space-5);
 }
 .primary {
 	background: var(--primary-fill);
 	color: var(--on-primary);
 	border: 1px solid var(--primary-fill);
-	padding: 7px 14px;
+	padding: var(--space-2) var(--space-4);
 	font-size: var(--text-meta);
 	font-weight: 500;
 	text-decoration: none;
@@ -373,8 +373,8 @@ nav a:hover {
 .status-mark {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
-	padding: 2px var(--space-2);
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-2);
 	border: 1px solid var(--status-neutral-line);
 	border-radius: var(--radius-xs);
 	font-family: var(--font-mono);
@@ -424,7 +424,7 @@ nav a:hover {
 .badge {
 	display: inline-block;
 	font: 500 var(--text-instrument) / 1.55 var(--font-mono);
-	padding: 5px var(--space-2);
+	padding: var(--space-1) var(--space-2);
 	border: 1px solid var(--status-neutral-line);
 	border-radius: var(--radius-xs);
 	background: var(--status-neutral-tint);
@@ -442,7 +442,7 @@ nav a:hover {
 	border-radius: var(--radius-md);
 	background: var(--overlay);
 	color: var(--ink);
-	padding: var(--space-6);
+	padding: var(--space-5);
 	width: min(460px, calc(100vw - 32px));
 	max-height: calc(100dvh - 32px);
 	box-shadow: var(--shadow-float);
@@ -470,7 +470,7 @@ nav a:hover {
 	z-index: var(--layer-toast);
 }
 .problem-toast {
-	padding: 18px;
+	padding: var(--space-4);
 	background: var(--overlay);
 	color: var(--ink);
 	border: 1px solid var(--line-strong);
@@ -514,7 +514,7 @@ nav a:hover {
 .section-rule {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
-	padding: 14px 0;
+	padding: var(--space-4) 0;
 	border-top: 1px solid var(--line);
 	border-bottom: 1px solid var(--line);
 	font-size: var(--text-exact);
@@ -524,9 +524,9 @@ nav a:hover {
 .tool {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
-	gap: 25px;
+	gap: var(--space-5);
 	border-bottom: 1px solid var(--line);
-	padding: 30px 0;
+	padding: var(--space-6) 0;
 }
 .tool-identity {
 	display: flex;
@@ -536,7 +536,7 @@ nav a:hover {
 	font: var(--text-exact) var(--font-mono);
 	font-variant-numeric: tabular-nums;
 	color: var(--ink-muted);
-	padding-top: 7px;
+	padding-top: var(--space-2);
 }
 .tool p {
 	font-size: var(--text-exact);
@@ -552,14 +552,14 @@ nav a:hover {
 .version {
 	font: var(--text-exact) var(--font-mono);
 	color: var(--ink-muted);
-	margin-left: 15px;
+	margin-left: var(--space-4);
 }
 .operation {
 	background: var(--well);
 	border-left: 3px solid var(--accent);
 	border-radius: 0 var(--radius-md) var(--radius-md) 0;
 	padding: var(--space-4) var(--space-5);
-	margin-top: var(--space-6);
+	margin-top: var(--space-5);
 }
 .operation-heading {
 	display: flex;
@@ -582,21 +582,21 @@ nav a:hover {
 .operation time {
 	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
-	margin-right: 15px;
+	margin-right: var(--space-4);
 }
 
 /* Home */
 .home-hero {
 	display: grid;
 	grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-	gap: clamp(var(--space-8), 5vw, var(--space-16));
+	gap: clamp(var(--space-6), 5vw, var(--space-8));
 	align-items: start;
 }
 .home-hero__intro {
 	min-width: 0;
 }
 .home-resume {
-	padding: var(--space-6);
+	padding: var(--space-5);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-md);
 	background: var(--surface);
@@ -687,7 +687,7 @@ nav a:hover {
 }
 .home-project__text {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 	flex: 1 1 auto;
 	min-width: 0;
 }
@@ -724,8 +724,8 @@ nav a:hover {
 }
 .home-note {
 	border-top: 1px solid var(--line);
-	margin-top: 100px;
-	padding-top: 22px;
+	margin-top: var(--space-9);
+	padding-top: var(--space-5);
 	font-size: var(--text-meta);
 	color: var(--ink-muted);
 }
@@ -745,10 +745,10 @@ nav a:hover {
 /* Trace explorer */
 .trace-filters {
 	display: flex;
-	gap: 14px;
+	gap: var(--space-4);
 	flex-wrap: wrap;
 	align-items: end;
-	margin: 30px 0;
+	margin: var(--space-6) 0;
 }
 .trace-filters label {
 	display: grid;
@@ -765,7 +765,7 @@ nav a:hover {
 	position: relative;
 	display: flex;
 	justify-content: space-between;
-	gap: var(--space-6);
+	gap: var(--space-5);
 	margin-inline: calc(var(--space-3) * -1);
 	padding: var(--space-4) var(--space-3);
 	border-radius: var(--radius-md);
@@ -797,7 +797,7 @@ nav a:hover {
 	overflow-wrap: anywhere;
 }
 .trace-run-card p {
-	margin: 4px 0 6px;
+	margin: var(--space-1) 0 var(--space-2);
 	font-size: var(--text-meta);
 	color: var(--ink-muted);
 }
@@ -818,7 +818,7 @@ nav a:hover {
 .trace-badge {
 	display: inline-block;
 	font: 500 var(--text-instrument) / 1.55 var(--font-mono);
-	padding: 1px 9px;
+	padding: var(--space-1) var(--space-2);
 	border: 1px solid var(--status-neutral-line);
 	border-radius: var(--radius-xs);
 	background: var(--status-neutral-tint);
@@ -844,7 +844,7 @@ nav a:hover {
 .trace-panel {
 	margin-top: var(--space-5);
 	border: 1px solid var(--line);
-	padding: var(--space-5) var(--space-6);
+	padding: var(--space-5) var(--space-5);
 	border-radius: var(--radius-md);
 	background: var(--wb-faint);
 	min-width: 0;
@@ -858,7 +858,7 @@ nav a:hover {
 .wb-main details.trace-panel > summary {
 	min-height: 0;
 	margin: 0;
-	padding-block: 14px;
+	padding-block: var(--space-4);
 	font-weight: 500;
 	color: var(--ink);
 }
@@ -924,14 +924,14 @@ nav a:hover {
 	white-space: pre-wrap;
 }
 .trace-event {
-	padding: 18px 0;
+	padding: var(--space-4) 0;
 	border-top: 1px solid var(--line);
 }
 .trace-event-head {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 10px;
+	gap: var(--space-3);
 	overflow-wrap: anywhere;
 }
 .trace-event-head small {
@@ -963,7 +963,7 @@ nav a:hover {
 .trace-run-record-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0 var(--space-8);
+	gap: 0 var(--space-6);
 }
 .table-scroll {
 	overflow: auto;
@@ -977,7 +977,7 @@ nav a:hover {
 }
 .trace-table td,
 .trace-table th {
-	padding: 10px var(--space-3);
+	padding: var(--space-3) var(--space-3);
 	border-bottom: 1px solid var(--line);
 }
 .trace-waterfall {
@@ -987,7 +987,7 @@ nav a:hover {
 .trace-lane {
 	display: grid;
 	grid-template-columns: minmax(90px, 180px) minmax(0, 1fr);
-	gap: 15px;
+	gap: var(--space-4);
 	align-items: center;
 }
 .trace-lane > button {
@@ -1002,7 +1002,7 @@ nav a:hover {
 .trace-lane small {
 	display: block;
 	font-size: var(--text-exact);
-	padding-top: 5px;
+	padding-top: var(--space-1);
 	color: var(--ink-muted);
 }
 .trace-track {
@@ -1058,12 +1058,12 @@ nav a:hover {
 	padding: 0;
 	display: flex;
 	flex-wrap: wrap;
-	gap: var(--space-6);
+	gap: var(--space-5);
 }
 .trace-totals li,
 .trace-spend li {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 	font-size: var(--text-meta);
 	color: var(--ink-muted);
 }
@@ -1078,7 +1078,7 @@ nav a:hover {
 .trace-histograms {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-	gap: var(--space-6);
+	gap: var(--space-5);
 }
 .trace-histogram {
 	list-style: none;
@@ -1268,7 +1268,7 @@ nav a:hover {
 .session-settings__model,
 .session-controls label {
 	display: grid;
-	gap: 6px;
+	gap: var(--space-2);
 	align-content: start;
 	min-width: 0;
 }
@@ -1277,7 +1277,7 @@ nav a:hover {
 .session-controls input {
 	width: 100%;
 	min-width: 0;
-	padding: 10px;
+	padding: var(--space-3);
 }
 .target-card {
 	display: flex;
@@ -1299,11 +1299,11 @@ nav a:hover {
 		gap: var(--space-5);
 	}
 	.tool-identity {
-		gap: 10px;
+		gap: var(--space-3);
 	}
 	.version {
 		display: block;
-		margin: 7px 0 0;
+		margin: var(--space-2) 0 0;
 	}
 }
 @media (max-width: 750px) {
@@ -1312,7 +1312,7 @@ nav a:hover {
 		height: 44px;
 	}
 	.page-heading {
-		gap: 14px;
+		gap: var(--space-4);
 		flex-wrap: wrap;
 	}
 	.trace-panel {
@@ -1332,7 +1332,7 @@ nav a:hover {
 		align-items: center;
 	}
 	.trace-facts {
-		gap: 6px var(--space-3);
+		gap: var(--space-2) var(--space-3);
 	}
 }
 @media (max-width: 650px) {
@@ -1341,7 +1341,7 @@ nav a:hover {
 		gap: var(--space-4);
 	}
 	.tool-resolution {
-		padding-left: 25px;
+		padding-left: var(--space-5);
 	}
 	.section-rule span:last-child {
 		display: none;
@@ -1350,14 +1350,14 @@ nav a:hover {
 		display: block;
 	}
 	.tool-identity {
-		gap: 15px;
+		gap: var(--space-4);
 	}
 	.version {
 		display: inline;
-		margin-left: 15px;
+		margin-left: var(--space-4);
 	}
 	.home-note {
-		margin-top: 60px;
+		margin-top: var(--space-8);
 	}
 	.target-card {
 		flex-direction: column;
@@ -1370,8 +1370,8 @@ nav a:hover {
 	box-sizing: border-box;
 	width: 100%;
 	max-width: 42rem;
-	margin: var(--space-12) auto;
-	padding-inline: var(--space-6);
+	margin: var(--space-7) auto;
+	padding-inline: var(--space-5);
 }
 /* Nothing else is open, so the page reads as a document, not a card. */
 .wb-stage:has(> .wb-main > .reconnect) {
@@ -1415,7 +1415,7 @@ nav a:hover {
 	line-height: 1.3;
 }
 main > .panel-heading {
-	margin-bottom: var(--space-6);
+	margin-bottom: var(--space-5);
 }
 main :is(section, article, .panel-heading, .page-heading) {
 	min-width: 0;

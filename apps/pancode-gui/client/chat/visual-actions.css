@@ -39,7 +39,7 @@
 }
 .visual-actions__groups {
 	display: grid;
-	gap: var(--space-6);
+	gap: var(--space-5);
 	margin-block: var(--space-5);
 }
 .visual-actions__group h3 {

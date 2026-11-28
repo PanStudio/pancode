@@ -23,16 +23,6 @@
 	--disabled-line: var(--line-strong);
 	--disabled-fill: transparent;
 
-	--space-1: 4px;
-	--space-2: 8px;
-	--space-3: 12px;
-	--space-4: 16px;
-	--space-5: 20px;
-	--space-6: 24px;
-	--space-8: 32px;
-	--space-10: 40px;
-	--space-12: 48px;
-	--space-16: 64px;
 	/* Stacking order, lowest first. Names that share a number are separate uses at the same height. */
 	--layer-raised: 1;
 	--layer-sticky: 2;

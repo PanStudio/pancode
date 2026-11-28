@@ -3,8 +3,8 @@
 .trace-panel.trace-replay {
 	border-block-start: 2px solid var(--accent);
 	background: var(--surface);
-	padding: var(--space-6);
-	scroll-margin-block: var(--space-6);
+	padding: var(--space-5);
+	scroll-margin-block: var(--space-5);
 }
 .trace-replay:focus-visible {
 	outline: 2px solid var(--focus);
@@ -207,7 +207,7 @@
 	margin-block-start: var(--space-1);
 }
 .trace-replay__detail {
-	padding: var(--space-5) 0 var(--space-5) var(--space-6);
+	padding: var(--space-5) 0 var(--space-5) var(--space-5);
 	min-inline-size: 0;
 	overflow-wrap: anywhere;
 }
@@ -230,7 +230,7 @@
 	font-size: var(--text-instrument);
 }
 .trace-replay__empty {
-	padding-block: var(--space-8);
+	padding-block: var(--space-6);
 	border-block: 1px solid var(--line);
 	color: var(--ink-muted);
 }

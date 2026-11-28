@@ -17,7 +17,7 @@
 	position: relative;
 	display: block;
 	height: 4px;
-	margin-block: 2px;
+	margin-block: var(--space-1);
 	border-radius: 2px;
 	background: var(--line);
 	overflow: hidden;
@@ -25,7 +25,7 @@
 .timeline-panel__details {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 2px var(--space-3);
+	gap: var(--space-1) var(--space-3);
 	margin: 0;
 	font-size: var(--text-caption);
 	line-height: 1.45;
