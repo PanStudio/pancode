@@ -248,7 +248,7 @@ export interface InteractiveDeps {
 	 * delegates to session.fork(parentTurnId); the override exists so a
 	 * host can layer telemetry or settings merging on top.
 	 */
-	onForkSession?: (parentTurnId: string) => void;
+	onForkSession?: (parentTurnId: string, input?: { cwd?: string }) => void;
 	/**
 	 * Run `/context compact` for the current session. Resolves the compaction model
 	 * (settings.context.compaction.model with fallback to the chat target),
