@@ -801,7 +801,6 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/domains/scheduling/job-controller.ts#createJobController", 979],
 	["src/domains/workspace-snapshots/store.ts#createWorkspaceSnapshots", 628],
 	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
-	["src/entry/orchestrator.ts#bootOrchestrator", 953],
 	["src/interactive/panes-runtime.ts#createPanesRuntime", 582],
 	["src/tools/dispatch-admission.ts#createDispatchAdmissionController", 868],
 	["src/tools/gateway/index.ts#createGatewayTool", 857],
