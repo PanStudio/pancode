@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { stripPlanCloseOptions } from "../../core/plan-request.js";
 import type { ToolName } from "../../core/tool-names.js";
+import { followMainPeerData, normalizeLedgerId } from "../../domains/agentives/index.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { acceptsImageInput, runtimeConnectionSnapshot } from "../../domains/providers/index.js";
 import { countImageBlocks } from "../../engine/image-context.js";
@@ -126,6 +127,16 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		suppressFirings: (firingIds) => outcomeCollector.suppressFirings(firingIds),
 		queueHostMessage: (text, source, rule) => queues.queueHostMessage(text, source, rule),
 	});
+	// Messages agents address to main on this session's ledger wait for the running turn's next boundary (bind c).
+	const detachPeerData = followMainPeerData(
+		() => {
+			const sessionId = deps.session?.current()?.id;
+			return sessionId === undefined ? null : normalizeLedgerId(sessionId);
+		},
+		(deliveries) => {
+			queues.queuePeerData(deliveries);
+		},
+	);
 	// A reminder an after_tool rule emits for this session's call rides the next tool-batch boundary (X6).
 	const detachBoundaryReminders = deps.toolRegistry?.onToolBoundaryReminders?.((reminders, input) => {
 		if (input.sessionId === undefined || input.sessionId === deps.session?.current()?.id)
@@ -400,6 +411,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		currentTurnFailure,
 		detachBoundaryReminders,
 		detachOutcomeLedger,
+		detachPeerData,
 		messagePath,
 		middleware,
 		operatorMemory,

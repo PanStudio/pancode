@@ -43,6 +43,7 @@ export {
 	assignSeat,
 	closeCollective,
 	endSeat,
+	followMainPeerData,
 	heldLedger,
 	hostLedger,
 	joinSeat,
