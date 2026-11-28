@@ -238,8 +238,13 @@ export async function runPipeline(
 			if (isPipelineStepFailure(receipt) || failedQuality) {
 				const skipped = requests.length - (index + 1);
 				const reason = isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail";
-				if (collective !== null)
-					skipTasks(collective.ledger, collective.collective, collective.tasks.slice(index + 1), "upstream-failed");
+				if (collective !== null) {
+					try {
+						skipTasks(collective.ledger, collective.collective, collective.tasks.slice(index + 1), "upstream-failed");
+					} catch (error) {
+						reportDispatchDiagnostic("record the pipeline's skipped steps", error);
+					}
+				}
 				throw new PipelineHaltError(
 					`pipeline dispatch halted at step ${index + 1}/${requests.length} (run ${receipt.runId}, ${reason}); skipped ${skipped} later step(s)`,
 					[...runs],
