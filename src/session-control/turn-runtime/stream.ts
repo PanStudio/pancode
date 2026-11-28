@@ -26,7 +26,6 @@ import {
 	streamToolRound,
 	type ToolRound,
 } from "../../engine/provider-payload.js";
-import type { CodexConfiguration } from "../../engine/types.js";
 import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
 import { prefixBlocksOf } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
@@ -168,7 +167,6 @@ export function createTranscriptStream(
 				const sent = finalizeAttempt(request, state.synthesisToolLock, middlewareChoice);
 				if (attempt) {
 					const fallback = providerFallbackOf(request.options);
-					const codex = (request.options as { codexConfiguration?: CodexConfiguration } | undefined)?.codexConfiguration;
 					scope.attemptRequest = {
 						// A portable fallback wrote its record after admission; the request renders through it.
 						cursor: fallback !== undefined ? (deps.requestCursor?.() ?? scope.admittedCursor) : scope.admittedCursor,
@@ -176,7 +174,6 @@ export function createTranscriptStream(
 							toolChoice: JSON.stringify(request.options?.toolChoice ?? "auto"),
 							tail: sent === request.context ? "none" : "synthesis_directive",
 							...(fallback !== undefined ? { fallback } : {}),
-							...(codex ? { codex: { initialEffort: codex.initialEffort, updates: [...codex.updates] } } : {}),
 						},
 						model: currentModel,
 						context: sent,

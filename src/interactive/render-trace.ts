@@ -678,14 +678,14 @@ export function createRenderTrace(
 }
 
 /** Time the root component without replacing its identity or layout markers. */
-export function traceComponentRenders<TComponent extends { render(width: number): string[] }>(
+export function traceComponentRenders<TComponent extends { render(width: number): readonly string[] }>(
 	component: TComponent,
 	trace: Pick<RenderTrace, "beginComponentRender" | "endComponentRender" | "recordRootRows" | "rowsChangedEnabled">,
 ): () => void {
 	const original = component.render;
-	const wrapped = function (this: TComponent, width: number): string[] {
+	const wrapped = function (this: TComponent, width: number): readonly string[] {
 		const token = trace.beginComponentRender();
-		let rows: string[];
+		let rows: readonly string[];
 		try {
 			rows = original.call(this, width);
 		} finally {

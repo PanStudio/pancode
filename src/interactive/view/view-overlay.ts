@@ -96,7 +96,7 @@ interface LoadedContent {
 	error?: string;
 	renderWidth?: number;
 	renderEpoch?: number;
-	renderedLines?: string[];
+	renderedLines?: readonly string[];
 	renderingWidth?: number;
 	renderingEpoch?: number;
 }
@@ -680,7 +680,7 @@ export class ViewOverlayView implements Component {
 			});
 	}
 
-	private renderedContentLines(width: number): string[] {
+	private renderedContentLines(width: number): readonly string[] {
 		if (this.showProvenance) {
 			const artifact = this.selectedArtifact();
 			if (!artifact) return [];

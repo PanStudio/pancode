@@ -15,7 +15,7 @@ import {
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { readPromptCompileRecords } from "../../domains/session/prompt-manifest.js";
 import { readSessionContextSnapshots } from "../../domains/telemetry/index.js";
-import { engineInitialSystemPrompt, setEngineCodexConfiguration } from "../../engine/agent.js";
+import { engineInitialSystemPrompt } from "../../engine/agent.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { extractUserText } from "../chat-loop/messages.js";
 import type { TurnContext } from "../turn-context.js";
@@ -225,8 +225,6 @@ export function createTurnContextSession(shared: TurnContextScope) {
 			shared.cacheCallBaseline = null;
 			shared.cacheCallBaselineLoaded = false;
 			shared.cacheGeneration += 1;
-			if (shared.state.runtime) setEngineCodexConfiguration(shared.state.runtime.agent, undefined);
-			shared.thinkingUsesConfigurationUpdate = false;
 			shared.cacheRequestToolChoice = "auto";
 			shared.sentToolChoice = undefined;
 			shared.priorSentToolChoice = undefined;

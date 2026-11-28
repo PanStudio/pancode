@@ -56,7 +56,7 @@ index 129d94a2223d6957b2eb79962f65b3adbdd4e9fc..05357b515c3b23a1e3f75953eeeee09f
      }
      dispose() {
 diff --git a/dist/components/editor.d.ts b/dist/components/editor.d.ts
-index 7e6a8bc120ec687d4a647afff50d81fde6d5f23a..b98b2c14ac97c8e43ca0820bd78af2c288ec4e32 100644
+index 577a578a838815382d14447f8581826e618f1f1d..b00039690e2f5167b069377982a2933dce83051a 100644
 --- a/dist/components/editor.d.ts
 +++ b/dist/components/editor.d.ts
 @@ -100,6 +100,7 @@ export declare class Editor implements Component, Focusable {
@@ -68,10 +68,10 @@ index 7e6a8bc120ec687d4a647afff50d81fde6d5f23a..b98b2c14ac97c8e43ca0820bd78af2c2
      private layoutText;
      getText(): string;
 diff --git a/dist/components/editor.js b/dist/components/editor.js
-index c7c90ef1dcb541fede73c0061424a2c4f5e86099..6a3d35e15a3563bce2de0b186ba0c7ef288dc739 100644
+index 33970b53660e13ed50fe4f14ca47dedf1cc18805..597dfdc3b3539bda5359553ea873fcd058b9b762 100644
 --- a/dist/components/editor.js
 +++ b/dist/components/editor.js
-@@ -549,6 +549,18 @@ export class Editor {
+@@ -550,6 +550,18 @@ export class Editor {
              this.updateAutocomplete();
          return { handled: true, focus: true };
      }
@@ -134,7 +134,7 @@ index a27023e070788d2f143b77743eef1c8a5ad0de58..1c8341115ccc621b5a916bf2bb96da1a
          // Handle bracketed paste mode
          // Start of paste: \x1b[200~
 diff --git a/dist/layout.js b/dist/layout.js
-index 0a50deb61a365783f324434ac51e069043a3e933..d9023143d3946b2f1a0be7c13a54f6c78d3a262c 100644
+index 8b8ffcf18dda28a1d94814dad40b10568196b450..ddcdcf8cd24baa67e5f8100fa21ef2af8fbf8cc3 100644
 --- a/dist/layout.js
 +++ b/dist/layout.js
 @@ -4,6 +4,9 @@ import { cropKittyImageLine, getKittyImageMetadata, getMaxKittyImageRows, isImag
@@ -199,7 +199,7 @@ index 0a50deb61a365783f324434ac51e069043a3e933..d9023143d3946b2f1a0be7c13a54f6c7
                  screen[row] = compositeTuiLine(screen[row] ?? "", line, box.rect.x, box.rect.width, totalWidth);
              }
 diff --git a/dist/tui-alt-screen.d.ts b/dist/tui-alt-screen.d.ts
-index 0c95f39781c7962df89b9c7f97db6fc00fa3e123..afb8bdc52e3ca93cbd00033837c910cd0e38e9ef 100644
+index e1f117f6d6b731aa0f29ddeca084c34172484c3d..911ede5b0bbabadacfc8c5e4d786ce3667efd3df 100644
 --- a/dist/tui-alt-screen.d.ts
 +++ b/dist/tui-alt-screen.d.ts
 @@ -109,11 +109,13 @@ export declare class TuiAltScreen extends TuiBase implements ViewportTUI {
@@ -260,7 +260,7 @@ index 0c95f39781c7962df89b9c7f97db6fc00fa3e123..afb8bdc52e3ca93cbd00033837c910cd
      private copyTextToClipboard;
      private applySearchTextHighlight;
 diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
-index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c851dee1038 100644
+index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc2bce5a7a 100644
 --- a/dist/tui-alt-screen.js
 +++ b/dist/tui-alt-screen.js
 @@ -32,7 +32,8 @@ const COPY_ERROR_FLASH_DURATION_MS = 5000;
@@ -271,9 +271,9 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
 +// PanCode adds the colon, so a double-clicked URL keeps its scheme and `path/file.ts:120` selects whole.
 +const TERMINAL_WORD_SELECTION_JOINERS = new Set(["/", "-", "+", "\\", "~", "_", ".", ":"]);
  const wordSegmenter = getWordSegmenter();
- /** Alternate-screen TUI with a scrollable, application-owned viewport. */
- export class TuiAltScreen extends TuiBase {
-@@ -42,6 +43,8 @@ export class TuiAltScreen extends TuiBase {
+ // Terminals that forward the right-click to mouse-tracking apps and also paste
+ // the clipboard themselves. pi's synthetic paste would duplicate their paste.
+@@ -49,6 +50,8 @@ export class TuiAltScreen extends TuiBase {
      lastDocument = [];
      previousScreenWidth = 0;
      previousScreenHeight = 0;
@@ -282,7 +282,7 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
      layoutRoot;
      currentLayout;
      implicitDocument;
-@@ -325,6 +328,13 @@ export class TuiAltScreen extends TuiBase {
+@@ -332,6 +335,13 @@ export class TuiAltScreen extends TuiBase {
              return;
          }
      }
@@ -296,7 +296,7 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
      toggleSearch() {
          if (this.activeSearch) {
              this.closeSearch();
-@@ -1063,7 +1073,11 @@ export class TuiAltScreen extends TuiBase {
+@@ -1072,7 +1082,11 @@ export class TuiAltScreen extends TuiBase {
          const visibleTop = Math.max(0, box.rect.y, box.clip.y);
          const visibleBottom = Math.min(this.terminal.rows - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
          this.selectionDragPointer = { x: event.x, y: event.y };
@@ -309,7 +309,7 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
          if (this.selectionAutoScrollDirection === 0) {
              this.stopSelectionAutoScroll();
              return;
-@@ -1163,7 +1177,13 @@ export class TuiAltScreen extends TuiBase {
+@@ -1173,7 +1187,13 @@ export class TuiAltScreen extends TuiBase {
          }
          this.stopSelectionAutoScroll();
          this.selectionPressActive = true;
@@ -324,7 +324,7 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
              ? getScrollViewsAt(this.currentLayout, event.x, event.y)[0]
              : undefined;
          const anchor = this.getSelectionPoint(event, scrollView);
-@@ -1222,15 +1242,18 @@ export class TuiAltScreen extends TuiBase {
+@@ -1232,15 +1252,18 @@ export class TuiAltScreen extends TuiBase {
                  return undefined;
              sourceLines = box.scrollContentLines;
          }
@@ -346,7 +346,7 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
      async copySelectionToClipboard() {
          const text = this.getActiveSelectionText();
          if (!text)
-@@ -1373,6 +1396,10 @@ export class TuiAltScreen extends TuiBase {
+@@ -1383,6 +1406,10 @@ export class TuiAltScreen extends TuiBase {
              maxRow = Math.min(screen.length - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
              minColumn = Math.max(0, box.rect.x, box.clip.x);
              maxColumn = Math.min(this.terminal.columns, box.rect.x + box.rect.width, box.clip.x + box.clip.width);
@@ -357,7 +357,7 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
              screenSelection = {
                  start: {
                      ...selection.start,
-@@ -1450,6 +1477,49 @@ export class TuiAltScreen extends TuiBase {
+@@ -1460,6 +1487,49 @@ export class TuiAltScreen extends TuiBase {
          }
          return result;
      }
@@ -407,7 +407,7 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
      doRender() {
          if (this.stopped || !this.altScreenActive)
              return;
-@@ -1517,6 +1587,10 @@ export class TuiAltScreen extends TuiBase {
+@@ -1534,6 +1604,10 @@ export class TuiAltScreen extends TuiBase {
          // and text write so nothing later intersects them. Terminals that keep images on a separate layer
          // (Kitty, Ghostty) render the same result; text-only frames keep the interleaved output.
          const drawKittyImagesLast = redrawImages && this.imageProtocol === "kitty" && screen.some(isImageLine);
@@ -418,7 +418,7 @@ index 3567a4350ab0da56276289d422b58d46e4882949..f33e256e9e0528bd74951cfe94717c85
          if (drawKittyImagesLast) {
              for (let row = 0; row < height; row++) {
                  if (!fullRedraw && !imagesNeedRedraw && screen[row] === this.previousScreen[row])
-@@ -1540,7 +1614,7 @@ export class TuiAltScreen extends TuiBase {
+@@ -1557,7 +1631,7 @@ export class TuiAltScreen extends TuiBase {
          }
          else {
              for (let row = 0; row < height; row++) {
@@ -443,7 +443,7 @@ index 6ab7f63586dfa034ec6c30a40d475909d2d950e2..17f8278d77842cd7926fe9514c47319b
      protected beforeTerminalStop(options: TuiStopOptions): void;
      private collectKittyImageIds;
 diff --git a/dist/tui-main-screen.js b/dist/tui-main-screen.js
-index e00273ab6b20f916256aea3ddae374a88641e2ed..85c583b483e79556be9a6b11da04c6877d717688 100644
+index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..9844e0ec3df046ae58197fe8458e21815b61c26e 100644
 --- a/dist/tui-main-screen.js
 +++ b/dist/tui-main-screen.js
 @@ -2,8 +2,9 @@ import * as fs from "node:fs";
@@ -625,7 +625,7 @@ index e00273ab6b20f916256aea3ddae374a88641e2ed..85c583b483e79556be9a6b11da04c687
              const newLine = i < newLines.length ? newLines[i] : "";
              if (oldLine !== newLine) {
 diff --git a/dist/utils.js b/dist/utils.js
-index fe721821148379f4c5d30d918b725136e3facc35..bdd0c90fb8f766bdc094881dc1c0d72d3a0a1a9f 100644
+index 20a0ec9b9a25b2f1a252503d3b8a85473c449ed4..c89feca384746a3f2b0961c4637ca2864379cec5 100644
 --- a/dist/utils.js
 +++ b/dist/utils.js
 @@ -39,6 +39,8 @@ const markCharRegex = /^\p{Mark}$/v;
@@ -637,7 +637,7 @@ index fe721821148379f4c5d30d918b725136e3facc35..bdd0c90fb8f766bdc094881dc1c0d72d
  // Cache for non-ASCII strings
  const WIDTH_CACHE_SIZE = 512;
  const widthCache = new Map();
-@@ -161,8 +163,9 @@ function graphemeWidth(segment) {
+@@ -234,8 +236,9 @@ function clusterWidth(segment) {
      if (zeroWidthRegex.test(segment)) {
          return 0;
      }

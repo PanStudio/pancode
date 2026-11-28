@@ -226,8 +226,13 @@ export class ListOverlayView implements Component {
 	 */
 	private filterMemo: { query: string; items: ReadonlyArray<ListOverlayItem> } | null = null;
 	/** Detail pane memo: one Markdown render per (item, width), not per frame. */
-	private detailMemo: { item: ListOverlayItem; width: number; epoch: number; tier: number; lines: string[] } | null =
-		null;
+	private detailMemo: {
+		item: ListOverlayItem;
+		width: number;
+		epoch: number;
+		tier: number;
+		lines: readonly string[];
+	} | null = null;
 	/** Rendered-frame memo keyed on every render input, for frame-cache identity. */
 	private renderMemo: { key: string; lines: string[] } | null = null;
 	/** Bumped on every keystroke routed into the filter input; part of the memo key. */
@@ -1018,7 +1023,7 @@ export class ListOverlayView implements Component {
 	}
 
 	/** The pane's lines for an item at a width, memoized per item, width and skin. */
-	private detailLines(width: number, selectedItem: ListOverlayItem): string[] {
+	private detailLines(width: number, selectedItem: ListOverlayItem): readonly string[] {
 		if (
 			this.detailMemo &&
 			this.detailMemo.item === selectedItem &&
@@ -1029,7 +1034,7 @@ export class ListOverlayView implements Component {
 			return this.detailMemo.lines;
 		}
 		const detailLines = selectedItem.detail?.(width) ?? [];
-		let lines: string[];
+		let lines: readonly string[];
 		if (selectedItem.detailFormat === "rows") {
 			// Rows laid out from the primitives already fit; only prose that was
 			// handed over unwrapped folds here, at the pane's real width.
