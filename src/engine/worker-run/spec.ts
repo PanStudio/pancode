@@ -101,7 +101,7 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 
 	const kb = getKnowledgeBase();
 	const kbHit = kb.lookup(input.wireModelId, input.runtime.id);
-	const synthesized = input.runtime.synthesizeModel(input.target, input.wireModelId, kbHit);
+	const synthesized = input.runtime.synthesizeModel(input.connection, input.wireModelId, kbHit);
 	const model = applyModelCapabilityPatch(fauxModel ?? synthesized, input.modelCapabilities);
 
 	// Per-run safety contract: one loop-detector state per worker subprocess.

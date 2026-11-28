@@ -87,6 +87,9 @@ export interface MessageView extends Posted {
 }
 export interface GraphProposalView extends Posted {
 	tasks: BodyOf<"graph.propose">["tasks"];
+	status: "pending" | "accepted" | "refused";
+	resolvedBy?: string;
+	reason?: string;
 }
 
 export interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
@@ -164,6 +167,7 @@ interface CollectiveAcc {
 	members: Map<string, MemberView>;
 	attempts: Map<string, AttemptView>;
 	claims: Map<string, ClaimView>;
+	proposals: Map<string, GraphProposalView>;
 	verdicts: Map<string, VerdictView>;
 	directives: Map<string, DirectiveView>;
 	grants: Map<string, GrantView>;
@@ -203,6 +207,8 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		if (entry.body.reason !== undefined) directive.reason = entry.body.reason;
 	},
 	grant: (acc, { id, body: { kind: _, ...grant } }) => {
+		const known = acc.grants.get(grant.request);
+		if (known !== undefined && grantStep(grant.state) <= grantStep(known.state)) return;
 		acc.grants.set(grant.request, { ...grant, entry: id });
 	},
 	stop: (acc, { id, author, body }) => {
@@ -249,10 +255,21 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 	},
 	review: (acc, entry) => {
 		const { passed, evidence } = entry.body;
-		acc.view.board.reviews.push({ ...posted(entry), target: entry.refs?.[0] ?? "", passed, evidence });
+		const target = entry.refs?.[0] ?? "";
+		acc.view.board.reviews.push({ ...posted(entry), target, passed, evidence });
+		if (entry.author.principal !== "member" && !passed) {
+			const proposal = acc.proposals.get(target);
+			if (proposal !== undefined && proposal.status === "pending") {
+				proposal.status = "refused";
+				proposal.resolvedBy = entry.id;
+				proposal.reason = evidence;
+			}
+		}
 	},
 	"graph.propose": (acc, entry) => {
-		acc.view.board.proposals.push({ ...posted(entry), tasks: entry.body.tasks });
+		const proposal: GraphProposalView = { ...posted(entry), tasks: entry.body.tasks, status: "pending" };
+		acc.proposals.set(entry.id, proposal);
+		acc.view.board.proposals.push(proposal);
 	},
 };
 
@@ -260,7 +277,8 @@ function posted(entry: Pick<LedgerEntry, "id" | "author" | "at" | "task">): Post
 	return { id: entry.id, author: entry.author, at: entry.at, ...(entry.task === undefined ? {} : { task: entry.task }) };
 }
 
-function reviseGraph(acc: CollectiveAcc, { body }: { body: BodyOf<"graph.revise"> }): void {
+function reviseGraph(acc: CollectiveAcc, entry: LedgerEntry & { body: BodyOf<"graph.revise"> }): void {
+	const { body } = entry;
 	for (const { task, def } of body.add) {
 		const view: TaskView = { id: task, rev: 1, def, state: "pending", attempts: [] };
 		acc.tasks.set(task, { view, cancelled: false, settled: null });
@@ -281,6 +299,13 @@ function reviseGraph(acc: CollectiveAcc, { body }: { body: BodyOf<"graph.revise"
 	for (const task of body.cancel) {
 		const current = acc.tasks.get(task);
 		if (current !== undefined) current.cancelled = true;
+	}
+	for (const ref of entry.refs ?? []) {
+		const proposal = acc.proposals.get(ref);
+		if (proposal !== undefined && proposal.status === "pending") {
+			proposal.status = "accepted";
+			proposal.resolvedBy = entry.id;
+		}
 	}
 }
 
@@ -393,6 +418,7 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 		members: new Map(),
 		attempts: new Map(),
 		claims: new Map(),
+		proposals: new Map(),
 		verdicts: new Map(),
 		directives: new Map(),
 		grants: new Map(),
@@ -431,6 +457,24 @@ export class LedgerFold {
 	}
 }
 
+/**
+ * A request moves pending, then authorized, then to one terminal state (spec 2.3). A later entry that does not move it
+ * forward, such as an answer recorded after the request expired, changes nothing.
+ */
+function grantStep(state: GrantView["state"]): number {
+	return state === "pending" ? 0 : state === "authorized" ? 1 : 2;
+}
+
+/** Whether the broker can still decide or finish this request. */
+export function grantOpen(grant: Pick<GrantView, "state">): boolean {
+	return grantStep(grant.state) < 2;
+}
+
+/** The requests in one collective still waiting for a decision, oldest first. */
+export function pendingGrants(view: Pick<CollectiveView, "grants">): GrantView[] {
+	return view.grants.filter((grant) => grant.state === "pending");
+}
+
 export function foldLedger(entries: Iterable<LedgerEntry>): AgentivesState {
 	const fold = new LedgerFold();
 	for (const entry of entries) fold.add(entry);
@@ -454,6 +498,40 @@ function deriveCollective(acc: CollectiveAcc): CollectiveView {
 }
 
 const TERMINAL: ReadonlySet<TaskState> = new Set(["done", "failed", "cancelled", "skipped"]);
+
+/** Pending R3 decisions (unadmitted proposals, open grants) that prevent a collective from closing normally (spec 5.2). */
+export function pendingCollectiveDecisions(view: CollectiveView): string[] {
+	const blockers: string[] = [];
+	for (const proposal of view.board.proposals) {
+		if (proposal.status === "pending") blockers.push(`proposal ${proposal.id} awaiting admission or refusal`);
+	}
+	for (const grant of view.grants) {
+		if (grant.state === "pending" || grant.state === "authorized") {
+			blockers.push(`grant ${grant.request} is ${grant.state}`);
+		}
+	}
+	return blockers;
+}
+
+/** Reasons the collective has not yet settled every admitted task and pending decision (spec 5.2). */
+export function unsettledCloseBlockers(view: CollectiveView): string[] {
+	const blockers = pendingCollectiveDecisions(view);
+	for (const attempt of view.attempts) {
+		if (attempt.end === undefined) blockers.push(`attempt ${attempt.id} of ${attempt.member} is still open`);
+	}
+	const winnerSettle = view.policy.settle.kind === "winner";
+	for (const task of view.tasks) {
+		if (TERMINAL.has(task.state)) continue;
+		if (
+			winnerSettle &&
+			view.attempts.some((attempt) => attempt.task === task.id && attempt.rev === task.rev && attempt.end !== undefined)
+		) {
+			continue;
+		}
+		blockers.push(`task ${task.id} is ${task.state}`);
+	}
+	return blockers;
+}
 
 /** `memo` holds each task's state once derived, and null while deriving it, so a dependency cycle reads as pending. */
 function taskState(acc: CollectiveAcc, task: TaskAcc, memo: Map<string, TaskState | null>): TaskState {
@@ -495,10 +573,11 @@ function collectiveStatus(acc: CollectiveAcc): CollectiveStatus {
 	if (view.told) return "told";
 	if (view.collectedBy !== undefined) return "collected";
 	if (view.close !== undefined) return "closed";
-	const awaitingConfirm =
+	const awaitingWinnerDecision =
 		view.policy.settle.kind === "winner" &&
 		view.policy.settle.confirm === "operator" &&
 		view.verdicts.some((verdict) => verdict.outcome === "winner" && verdict.decisions.length === 0);
-	const settled = view.tasks.length > 0 && view.tasks.every((task) => TERMINAL.has(task.state)) && !awaitingConfirm;
+	const pendingDecisions = awaitingWinnerDecision || pendingCollectiveDecisions(view).length > 0;
+	const settled = view.tasks.length > 0 && view.tasks.every((task) => TERMINAL.has(task.state)) && !pendingDecisions;
 	return acc.stopped || settled ? "settling" : "open";
 }

@@ -126,7 +126,7 @@ function assertStaticHead(spec: WorkerSpec): void {
 	const names = workerSpecToolNames(spec);
 	const head = workerStaticHead({
 		api: spec.runtimeId,
-		provider: spec.target.id,
+		provider: spec.connection.id,
 		model: spec.wireModelId,
 		thinking: spec.thinkingLevel ?? null,
 		systemPrompt: spec.systemPrompt,
@@ -181,8 +181,8 @@ function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 			settingsFingerprint: spec.settingsFingerprint,
 			specDigest,
 			runtimeId: spec.runtimeId,
-			connectionId: spec.target.id,
-			endpointIdentityHash: endpointIdentityHash(spec.target.url),
+			connectionId: spec.connection.id,
+			endpointIdentityHash: endpointIdentityHash(spec.connection.url),
 			wireModelId: spec.wireModelId,
 			toolSignature: toolSignatureOf(toolNames),
 			toolSchemaSignature: attestedToolSchemaSignature(toolNames),
@@ -350,7 +350,7 @@ async function main(): Promise<number> {
 		dynamicPromptMessages: spec.dynamicPromptMessages ?? [],
 		agentId: spec.agentId,
 		task: spec.task,
-		target: spec.target,
+		connection: spec.connection,
 		runtime,
 		wireModelId: spec.wireModelId,
 		allowedTools: workerSpecToolNames(spec),

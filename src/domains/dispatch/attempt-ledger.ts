@@ -81,7 +81,7 @@ export function seatRequest(
 export function holdRetrySeat(seat: AttemptLedgerSeat | null): AttemptLedgerSeat | null {
 	if (seat === null) return null;
 	try {
-		return { ...seat, ...assignSeat(seat.ledger, seat.ref), ingress: null, run: null };
+		return { ...seat, ...assignSeat(seat.ledger, seat.ref), ingress: null, run: null, joinedAt: 0 };
 	} catch (error) {
 		reportDispatchDiagnostic(`hold retry seat on agent ledger ${seat.ref.id}`, error);
 		return null;

@@ -1275,7 +1275,7 @@ test("a cold Copilot worker lists before its route is chosen, so an id the listi
 		);
 		const spec = specs[0];
 		ok(spec);
-		strictEqual(spec.target.id, target.id);
+		strictEqual(spec.connection.id, target.id);
 		strictEqual(spec.wireModelId, "row357-b.5");
 		strictEqual(spec.runtimeResolution?.capabilities.contextWindow, 72000);
 	} finally {
@@ -2654,7 +2654,7 @@ test("a locked Copilot worker round keeps the session's reasoning effort and too
 				sessionId: "m20-worker",
 				systemPrompt: "Read then report.",
 				task: "op:call-in-lock: read CHAMPIONS.md, then report.",
-				target: { id: "copilot-worker", runtime: "copilot-sdk" },
+				connection: { id: "copilot-worker", runtime: "copilot-sdk" },
 				runtime: copilotSdkRuntime,
 				wireModelId: "locked-levels",
 				thinkingLevel: "high",
@@ -2710,7 +2710,7 @@ test("a Copilot worker asked for a model the seat does not list is refused befor
 			sessionId: "row384-worker",
 			systemPrompt: "Reply OK.",
 			task: "Reply OK.",
-			target: { id: "copilot-worker", runtime: "copilot-sdk" },
+			connection: { id: "copilot-worker", runtime: "copilot-sdk" },
 			runtime: copilotSdkRuntime,
 			wireModelId: "gpt-6.2-terra",
 			allowedTools: [],
@@ -2742,7 +2742,7 @@ test("a locked Copilot scout round keeps pancode_submit_result declared, so the 
 				sessionId: "m31-scout",
 				systemPrompt: "Read then report.",
 				task: "op:scout-lock: read CHAMPIONS.md, then report.",
-				target: { id: "copilot-worker", runtime: "copilot-sdk" },
+				connection: { id: "copilot-worker", runtime: "copilot-sdk" },
 				runtime: copilotSdkRuntime,
 				wireModelId: "fake-model",
 				thinkingLevel: "off",

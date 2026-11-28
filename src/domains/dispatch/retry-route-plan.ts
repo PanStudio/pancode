@@ -101,7 +101,7 @@ export function routeAroundCoolingConnection(
 		try {
 			const identity = resolveConnectionIdentity(
 				{ agents, providers },
-				{ ...req, target: candidate.target, model: candidate.model },
+				{ ...req, connection: candidate.connection, model: candidate.model },
 				settings,
 			);
 			return {
@@ -117,7 +117,7 @@ export function routeAroundCoolingConnection(
 	const rerouted: DispatchRequest = {
 		...req,
 		agentId: req.agentId,
-		target: next.target,
+		connection: next.connection,
 		model: next.model,
 		failover: mode,
 		...(mode === "approved" ? { node: next.node } : {}),
@@ -172,9 +172,9 @@ export function eligibleAlternateRoute(
 	);
 	const windows = new Map<string, number>();
 	const probes: RouteAvailability[] = routes.map((route) => {
-		const candidate = {
+		const candidate: DispatchFailoverCandidate = {
 			agentId: req.agentId,
-			target: route.connectionId,
+			connection: route.connectionId,
 			model: route.modelId,
 			node: req.node ?? "local",
 		};
@@ -184,7 +184,7 @@ export function eligibleAlternateRoute(
 		try {
 			const identity = resolveConnectionIdentity(
 				{ agents, providers },
-				{ ...req, target: route.connectionId, model: route.modelId },
+				{ ...req, connection: route.connectionId, model: route.modelId },
 				settings,
 			);
 			if (identity.connectionId !== route.connectionId) {
@@ -223,7 +223,9 @@ export function eligibleAlternateRoute(
 		}
 	});
 	const chosen = firstAvailableRouteCandidate(probes);
-	return chosen === null ? null : { ...chosen, contextWindow: windows.get(`${chosen.target}\0${chosen.model}`) ?? 0 };
+	return chosen === null
+		? null
+		: { ...chosen, contextWindow: windows.get(`${chosen.connection}\0${chosen.model}`) ?? 0 };
 }
 
 /**
@@ -290,7 +292,7 @@ export function planObligationRetry(
 		true,
 	);
 	return route !== null
-		? { routes: [{ agentId: route.agentId, target: route.target, model: route.model, node }] }
+		? { routes: [{ agentId: route.agentId, connection: route.connection, model: route.model, node }] }
 		: unmet(`there is no other eligible model (${failedRoute} left it unmet)`);
 }
 
@@ -357,7 +359,7 @@ export function planOverflowRetry(
 		};
 	}
 	return {
-		route: { agentId: route.agentId, target: route.target, model: route.model, node },
-		reason: `${CONTEXT_OVERFLOW_RETRY}: ${failedWindow} -> ${route.contextWindow} on ${route.target}/${route.model}`,
+		route: { agentId: route.agentId, connection: route.connection, model: route.model, node },
+		reason: `${CONTEXT_OVERFLOW_RETRY}: ${failedWindow} -> ${route.contextWindow} on ${route.connection}/${route.model}`,
 	};
 }

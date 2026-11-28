@@ -174,7 +174,7 @@ describe("adapter capture", () => {
 					agentId: "coder",
 					systemPrompt: "Read the files you are asked to survey.",
 					task: "Survey a.ts, b.ts and c.ts.",
-					target: { id: "capture", runtime: "litellm", url: server.url },
+					connection: { id: "capture", runtime: "litellm", url: server.url },
 					runtime: litellm,
 					wireModelId: "capture-model",
 					apiKey: "fixture",

@@ -78,7 +78,7 @@ function input(root: string, runtime: WorkerRunInput["runtime"], patch: Partial<
 		dynamicPromptMessages: [{ id: "brief", body: "Context: $HOME and `literal`", contentHash: "hash" }],
 		agentId: "builder",
 		task: "Reply PONG.\nSecond line.",
-		target: { id: "external", runtime: runtime.id },
+		connection: { id: "external", runtime: runtime.id },
 		runtime,
 		wireModelId: runtime.knownModels?.[0] ?? "default",
 		allowedTools: [],
@@ -161,7 +161,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		);
 		const captured = requested as Record<string, unknown> | null;
 		ok(captured);
-		equal(captured.target, "codex-peer");
+		equal(captured.connection, "codex-peer");
 		equal(captured.worktree, true);
 		equal(captured.apply, "preserve");
 		match(notices[0] ?? "", /worktree.*does not confine/);
@@ -210,7 +210,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		]);
 		const run = input(root, codexCliRuntime);
 		run.telemetryContext = { sessionId: null, runId: "codex-test", agent: { role: "worker", id: "codex-test" } };
-		run.target = { ...run.target, pricing: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } };
+		run.connection = { ...run.connection, pricing: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } };
 		const frames: WorkerTelemetryFrame[] = [];
 		const events: string[] = [];
 		const result = await observeExternalWorkerRun(
@@ -262,11 +262,11 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		const price = async (
 			usage: Record<string, number>,
 			servedModels: Array<string | undefined> = [],
-			pricing: WorkerRunInput["target"]["pricing"] = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+			pricing: WorkerRunInput["connection"]["pricing"] = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
 		) => {
 			const run = input(tmpdir(), codexCliRuntime);
 			run.telemetryContext = { sessionId: null, runId: "ext-1h", agent: { role: "worker", id: "ext-1h" } };
-			run.target = { ...run.target, pricing };
+			run.connection = { ...run.connection, pricing };
 			const message = bindExternalUsage(
 				{ role: "assistant", content: [], stopReason: "stop", usage } as unknown as AgentMessage,
 				{ usage, coverage: "complete" },
@@ -315,7 +315,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 	it("keeps a free route's price free beside the charge a peer reported (S4b, R1)", async () => {
 		const run = input(tmpdir(), codexCliRuntime);
 		run.telemetryContext = { sessionId: null, runId: "ext-charge", agent: { role: "worker", id: "ext-charge" } };
-		run.target = { ...run.target, pricing: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+		run.connection = { ...run.connection, pricing: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
 		const usage = {
 			input: 10,
 			output: 3,

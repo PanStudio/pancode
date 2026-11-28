@@ -141,7 +141,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			preview: (agent, target, node) => {
 				const candidateRequest = { ...req, agentId: agent.agentId, executionRole: agent.executionRole };
 				const probed = rt.preview.previewFixed(
-					{ ...candidateRequest, target: target.connectionId, model: target.modelId, node: node.nodeId },
+					{ ...candidateRequest, connection: target.connectionId, model: target.modelId, node: node.nodeId },
 					settings,
 					checkoutRoot,
 				);
@@ -248,7 +248,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		const ceiling = rt.budget.sessionCeilingRefusal();
 		if (ceiling !== null && resolution.runtimeId !== "acp") {
 			const pinned = rt.preview.previewFixedStages(
-				{ ...routed, target: resolution.connectionId, model: resolution.wireModelId, node: resolution.node.id },
+				{ ...routed, connection: resolution.connectionId, model: resolution.wireModelId, node: resolution.node.id },
 				settings,
 				checkoutRoot,
 			);
@@ -335,12 +335,14 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		const candidates = [...unique.values()].filter(
 			(candidate) => planned.routeApproval !== null || candidate.agentId === req.agentId,
 		);
-		return candidates.slice(0, ROUTE_CANDIDATE_LIMIT).map((candidate) => ({
-			agentId: candidate.agentId,
-			target: candidate.connectionId,
-			model: candidate.modelId,
-			node: candidate.nodeId,
-		}));
+		return candidates.slice(0, ROUTE_CANDIDATE_LIMIT).map(
+			(candidate): DispatchFailoverCandidate => ({
+				agentId: candidate.agentId,
+				connection: candidate.connectionId,
+				model: candidate.modelId,
+				node: candidate.nodeId,
+			}),
+		);
 	}
 
 	/** Build and record a joint shadow decision without feeding it into execution. */

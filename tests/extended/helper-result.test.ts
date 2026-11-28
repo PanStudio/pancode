@@ -296,8 +296,12 @@ test("dispatch selects helper mode from trusted audience and seals its validated
 	const env = await isolatePancodeEnv("pancode-helper-result-");
 	const bundle = makeDispatchBundle(dispatchStubContext(), {
 		spawnWorker(spec) {
-			const parsed = parseWorkerSpec(JSON.parse(JSON.stringify(spec)));
+			const wire = JSON.parse(JSON.stringify(spec)) as Record<string, unknown>;
+			const parsed = parseWorkerSpec(wire);
 			strictEqual(parsed.helperResult, true);
+			strictEqual(parsed.connection.id, spec.connection.id);
+			const { connection, ...unnamed } = wire;
+			throws(() => parseWorkerSpec({ ...unnamed, target: connection }), /WorkerSpec\.connection must be an object/);
 			strictEqual(spec.envelope.write.mode, "none");
 			const tools = workerSpecToolNames(spec);
 			ok(!tools.includes("write") && !tools.includes("edit") && !tools.includes("bash"));

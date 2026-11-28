@@ -86,6 +86,17 @@ function dispatchHookLanding(
 	if (snapshot.kind === "apply-winner")
 		return { dispatch: { kind: "apply-winner", branch: snapshot.branch, cwd: snapshot.cwd } };
 	if (snapshot.kind === "land") return { dispatch: { kind: "land", ref: snapshot.ref, cwd: snapshot.cwd } };
+	if (snapshot.kind === "collective-add") {
+		return {
+			dispatch: {
+				kind: "tasks",
+				mode: "parallel",
+				tasks: snapshot.requests.map((request) =>
+					writerLanding(request, "task", request.worktree === true, capabilityClassOf),
+				),
+			},
+		};
+	}
 	const planned = (role: string, position?: number): string | undefined =>
 		plan?.tasks.find((task) => task.role === role && (position === undefined || task.position === position))?.agent;
 	const base = snapshot.requests[0];

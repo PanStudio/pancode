@@ -349,7 +349,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		if (request.resolvedVerification?.length && resolution.runtimeId === "claude-code") {
 			throw new Error("verification_unsupported_runtime: claude-code subprocess dispatch cannot run host verification");
 		}
-		const pinned = request.node !== undefined || request.target !== undefined || request.model !== undefined;
+		const pinned = request.node !== undefined || request.connection !== undefined || request.model !== undefined;
 		const approvedCandidates =
 			pinned || request.failover !== "approved"
 				? []
@@ -371,7 +371,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 						...worktreeDestination(gitCheckoutRoot(resolve(request.cwd ?? process.cwd()))),
 					}
 				: {}),
-			target: resolution.connectionId,
+			connection: resolution.connectionId,
 			model: resolution.wireModelId,
 			node: resolution.node.id,
 			nodeKind: resolution.node.kind,
@@ -520,7 +520,9 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		prepareArguments,
 		describeDispatchPlan(args) {
 			const snapshot = state.trustedExecutionSnapshots.get(args);
-			if (snapshot?.kind === "dispatch" || snapshot?.kind === "playbook") return snapshot.planView;
+			if (snapshot?.kind === "dispatch" || snapshot?.kind === "playbook" || snapshot?.kind === "collective-add") {
+				return snapshot.planView;
+			}
 			const trusted = state.trustedResolvedPlans.get(args);
 			return trusted === undefined
 				? describeDispatchPlan(args)
@@ -532,7 +534,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			// Read from the trusted snapshot only: model-supplied plan fields were
 			// stripped during preparation and can neither add nor hide a check.
 			const snapshot = state.trustedExecutionSnapshots.get(args);
-			if (snapshot?.kind !== "dispatch") return [];
+			if (snapshot?.kind !== "dispatch" && snapshot?.kind !== "collective-add") return [];
 			const calls: HostEffectCall[] = [];
 			const seen = new Set<string>();
 			for (const request of snapshot.requests) {

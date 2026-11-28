@@ -110,10 +110,10 @@ export interface ModelWikiGenerateOptions {
  * and every page writer are pinned identically, so a wiki never silently mixes
  * models across its own pages.
  */
-function routeFields(route: WikiModelRoute): Pick<JobSpec, "target" | "model" | "thinkingLevel" | "workerProfile"> {
+function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel" | "workerProfile"> {
 	return {
 		...(route.workerProfile !== undefined ? { workerProfile: route.workerProfile } : {}),
-		...(route.target !== undefined ? { target: route.target } : {}),
+		...(route.target !== undefined ? { connection: route.target } : {}),
 		...(route.model !== undefined ? { model: route.model } : {}),
 		...(route.thinkingLevel !== undefined ? { thinkingLevel: route.thinkingLevel } : {}),
 	};

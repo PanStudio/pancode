@@ -99,11 +99,11 @@ export function gateCorrelationOf(subject: GateRunFacts, decider: GateRunFacts):
 		runtimeId: receipt.runtimeId,
 		nodeId: receipt.node?.id ?? "local",
 	});
-	const { agent, target, modelFamily, runtime, node, independent } = gateRouteCorrelation(
+	const { agent, connection, modelFamily, runtime, node, independent } = gateRouteCorrelation(
 		facts(subject),
 		facts(decider),
 	);
-	return { agent, target, modelFamily, runtime, node, independent };
+	return { agent, connection, modelFamily, runtime, node, independent };
 }
 
 /** A compete judge's intent declares no check of its own; a compete with no check keeps its intent object as is. */

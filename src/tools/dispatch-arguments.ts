@@ -250,7 +250,7 @@ function dispatchRequestFromArgs(
 		if (briefing.length > 0) request.briefing = briefing;
 	}
 	const target = stringArg(args, "connection");
-	if (target) request.target = target;
+	if (target) request.connection = target;
 	const model = stringArg(args, "model");
 	if (model) request.model = model;
 	const continueRun = stringArg(args, "continue_run");
@@ -263,7 +263,7 @@ function dispatchRequestFromArgs(
 		return { ok: false, message: "use routing.failover; model-authored candidate envelopes are not accepted" };
 	}
 	const routing = parseRoutingIntent(args.routing, {
-		...(target ? { target } : {}),
+		...(target ? { connection: target } : {}),
 		...(model ? { model } : {}),
 		...(node ? { node } : {}),
 	});
@@ -550,8 +550,11 @@ export function prepareDispatchArguments(args: Record<string, unknown>): Record<
 	if (isRecord(next.tasks)) next.tasks = [next.tasks];
 	if (typeof next.tasks === "string") next.tasks = [next.tasks];
 	if (next.tasks === undefined && typeof next.task === "string") {
-		const { task: _task, ...rest } = next;
-		return { ...rest, tasks: [{ task: next.task }] };
+		const { task: _task, id, depends_on: dependsOn, ...rest } = next;
+		const lifted: Record<string, unknown> = { task: next.task };
+		if (id !== undefined) lifted.id = id;
+		if (dependsOn !== undefined) lifted.depends_on = dependsOn;
+		return { ...rest, tasks: [lifted] };
 	}
 	return next;
 }

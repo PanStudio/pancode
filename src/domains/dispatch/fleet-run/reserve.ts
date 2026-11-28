@@ -40,7 +40,7 @@ export function reserveFleetMembers(
 						// A proposal is an explorer's prose, not a builder report.
 						resultContractOverride: { kind: "text-report" },
 						...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
-						...(step.connection !== undefined ? { target: step.connection } : {}),
+						...(step.connection !== undefined ? { connection: step.connection } : {}),
 						...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 					},
 					(id) => agents.getSpec(id),
@@ -59,7 +59,7 @@ export function reserveFleetMembers(
 				executionRole: step.executionRole,
 				task: step.task,
 				...(decisionRefs.length > 0 ? { decisionRefs } : {}),
-				...(step.connection !== undefined ? { target: step.connection } : {}),
+				...(step.connection !== undefined ? { connection: step.connection } : {}),
 				...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 			}) as DispatchPlanTaskResolution,
 		});

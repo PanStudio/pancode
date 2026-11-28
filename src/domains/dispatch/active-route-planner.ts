@@ -173,7 +173,7 @@ export function planActiveRoute(
 			...selectedRequest,
 			agentId: candidate.agentId,
 			executionRole: candidate.executionRole,
-			target: candidate.connectionId,
+			connection: candidate.connectionId,
 			model: candidate.modelId,
 			node: candidate.nodeId,
 			workerRuntime: candidate.runtimeId,

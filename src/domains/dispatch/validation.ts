@@ -69,7 +69,7 @@ export type DispatchFailoverMode = "none" | "approved" | "automatic";
 /** One exact route tuple in an operator-approved fallback envelope. */
 export interface DispatchFailoverCandidate {
 	agentId: string;
-	target: string;
+	connection: string;
 	model: string;
 	node: string;
 }
@@ -83,7 +83,7 @@ export interface JobSpec {
 	workerProfile?: string;
 	workerRuntime?: string;
 	delegationAgentId?: string;
-	target?: string;
+	connection?: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
 	/** An earlier settled ACP delegation of the same agent whose peer session this run continues. */
@@ -201,7 +201,7 @@ const KNOWN_KEYS = new Set([
 	"workerProfile",
 	"workerRuntime",
 	"delegationAgentId",
-	"target",
+	"connection",
 	"model",
 	"thinkingLevel",
 	"continueRunId",
@@ -303,8 +303,8 @@ export function validateJobSpec(spec: unknown): Validated {
 		}
 	}
 
-	if ("target" in spec && spec.target !== undefined) {
-		if (typeof spec.target !== "string" || spec.target.length === 0) {
+	if ("connection" in spec && spec.connection !== undefined) {
+		if (typeof spec.connection !== "string" || spec.connection.length === 0) {
 			errors.push("connection must be a non-empty string");
 		}
 	}
@@ -619,7 +619,7 @@ export function validateJobSpec(spec: unknown): Validated {
 	if (typeof spec.workerProfile === "string") out.workerProfile = spec.workerProfile;
 	if (typeof spec.workerRuntime === "string") out.workerRuntime = spec.workerRuntime;
 	if (typeof spec.delegationAgentId === "string") out.delegationAgentId = spec.delegationAgentId;
-	if (typeof spec.target === "string") out.target = spec.target;
+	if (typeof spec.connection === "string") out.connection = spec.connection;
 	if (typeof spec.model === "string") out.model = spec.model;
 	if (typeof spec.node === "string") out.node = spec.node.trim();
 	if (isRoutingIntent(spec.routingIntent)) out.routingIntent = structuredClone(spec.routingIntent);
@@ -741,10 +741,10 @@ function isValidReroute(value: unknown): value is RunNodeReroute {
 
 function isValidFailoverCandidate(value: unknown): value is DispatchFailoverCandidate {
 	if (!isRecord(value)) return false;
-	if (Object.keys(value).some((key) => key !== "agentId" && key !== "target" && key !== "model" && key !== "node")) {
+	if (Object.keys(value).some((key) => key !== "agentId" && key !== "connection" && key !== "model" && key !== "node")) {
 		return false;
 	}
-	return [value.agentId, value.target, value.model, value.node].every(
+	return [value.agentId, value.connection, value.model, value.node].every(
 		(part) => typeof part === "string" && part.trim().length > 0,
 	);
 }

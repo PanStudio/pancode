@@ -254,7 +254,7 @@ export async function handleRun(
 			...(decisionRefs.length > 0 ? { decisionRefs } : {}),
 			...(options.workerProfile ? { workerProfile: options.workerProfile } : {}),
 			...(options.workerRuntime ? { workerRuntime: options.workerRuntime } : {}),
-			...(options.target ? { target: options.target } : {}),
+			...(options.target ? { connection: options.target } : {}),
 			...(options.worktree ? { worktree: true as const, apply: "preserve" as const } : {}),
 			...(options.readOnly ? { readOnly: true } : {}),
 			...(options.model ? { model: options.model } : {}),
@@ -391,7 +391,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 		executionRole: requestRunRole({ agentId: ORACLE_AGENT_ID, readOnly: true }, ctx.getAgentRoleFacts),
 		requestOrigin: "internal",
 		readOnly: true,
-		...(crossLineage ? { target: crossLineage.target, model: crossLineage.model } : {}),
+		...(crossLineage ? { connection: crossLineage.target, model: crossLineage.model } : {}),
 		...(turnConstraints !== undefined ? { turnConstraints } : {}),
 	};
 	const progressBus = ctx.dispatch.ownsProgressBus?.(ctx.bus) === true ? undefined : ctx.bus;
@@ -406,7 +406,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 				"warn",
 				`/oracle could not use ${crossLineage.target}/${crossLineage.model} for an independent opinion (${err instanceof Error ? err.message : String(err)}); asking the default route`,
 			);
-			const { target: _target, model: _model, ...unpinned } = request;
+			const { connection: _target, model: _model, ...unpinned } = request;
 			handle = await ctx.dispatch.dispatch(unpinned);
 		}
 		for await (const event of handle.events) {

@@ -210,7 +210,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			try {
 				return resolveConnection().target.id;
 			} catch {
-				return req.target ?? null;
+				return req.connection ?? null;
 			}
 		};
 		await prepareWorkerModelListing(providers, listingConnectionId, metadataDeadlineAt, signal, now);

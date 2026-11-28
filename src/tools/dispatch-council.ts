@@ -169,7 +169,7 @@ function recordCouncilRoundOnBoard(
 			agent: run.receipt.agentId,
 			role: "council",
 			node: run.receipt.node?.id ?? "local",
-			target: run.receipt.connectionId ?? "default",
+			connection: run.receipt.connectionId ?? "default",
 			model: run.receipt.wireModelId ?? "default",
 		});
 		board.endSeat(round, index, attempt, {
@@ -358,7 +358,7 @@ export async function runCouncil(
 									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 								}
 							: {}),
-						target: member.target,
+						connection: member.connection,
 						...(member.model ? { model: member.model } : {}),
 						...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
 						gate: {
@@ -485,7 +485,7 @@ export async function runCouncil(
 					subjects: finalRuns.map((run) => subjectRef(run.receipt)),
 				},
 				council: { group, label: "synthesis", round: council.rounds },
-				...(council.judge?.target ? { target: council.judge.target } : {}),
+				...(council.judge?.connection ? { connection: council.judge.connection } : {}),
 				...(council.judge?.model ? { model: council.judge.model } : {}),
 				...(council.judge?.node ? { node: council.judge.node } : {}),
 				...(base.plan ? { plan: base.plan } : {}),

@@ -10,6 +10,7 @@ import {
 } from "../core/run-budget-envelope.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { collectiveGrants, pendingGrants } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
@@ -20,7 +21,12 @@ import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
-import { grantRequestLines, pendingRequestsFor, requestsAwaitingMain } from "./grant-request-text.js";
+import {
+	collectiveRequestsAwaitingMain,
+	grantRequestLines,
+	pendingRequestsFor,
+	requestsAwaitingMain,
+} from "./grant-request-text.js";
 import type { JobOperations } from "./job-types.js";
 import { collectDetachedBatch, collectRuns, durableRunEvidence } from "./monitor-collect.js";
 import { monitorFleetRoot } from "./monitor-fleet.js";
@@ -662,7 +668,14 @@ async function runCollect(
 			const pendingRunIds = Array.isArray(result.details?.pendingRunIds)
 				? result.details.pendingRunIds.filter((entry): entry is string => typeof entry === "string")
 				: [];
-			const awaiting = requestsAwaitingMain(deps.dispatch, pendingRunIds);
+			const board = batchId.length > 0 ? (deps.dispatch.detached?.get(batchId)?.board ?? null) : null;
+			const awaiting =
+				board !== null
+					? collectiveRequestsAwaitingMain(
+							deps.dispatch,
+							pendingGrants({ grants: collectiveGrants(board.ledger, board.collective) }).map((grant) => grant.request),
+						)
+					: requestsAwaitingMain(deps.dispatch, pendingRunIds);
 			if (awaiting.length > 0) {
 				return {
 					...result,

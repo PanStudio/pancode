@@ -472,7 +472,7 @@ async function generateBootstrapWithModel(
 			budget: { toolCalls },
 			noSkills: true,
 			...(nativeSchema ? { responseSchema: BOOTSTRAP_OUTPUT_JSON_SCHEMA } : {}),
-			...(route ? { target: route.target } : {}),
+			...(route ? { connection: route.target } : {}),
 			...(route?.model ? { model: route.model } : {}),
 		});
 	const attempt = async (

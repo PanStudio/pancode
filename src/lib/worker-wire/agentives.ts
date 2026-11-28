@@ -160,7 +160,7 @@ const HOST_BODIES = {
 		role: Text(64),
 		run: Text(128),
 		node: Text(128),
-		route: Type.Object({ target: Text(200), model: Text(200) }, Strict),
+		route: Type.Object({ connection: Text(200), model: Text(200) }, Strict),
 		capabilities: Type.Object(
 			{
 				hostFacts: Type.Boolean(),

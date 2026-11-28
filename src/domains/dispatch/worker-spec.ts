@@ -375,7 +375,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		// The configured target may name its runtime by a plugin alias. The attested
 		// document records the resolved runtime instead, so what the worker reads
 		// and what the orchestrator routed on are the same id.
-		target: { ...input.target.target, runtime: input.target.runtime.id },
+		connection: { ...input.target.target, runtime: input.target.runtime.id },
 		runtime: serializeWorkerRuntimeDescriptor(input.target.runtime),
 		runtimeId: input.target.runtime.id,
 		wireModelId: input.target.wireModelId,
@@ -480,9 +480,9 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	if (input.modelRoute !== undefined) {
 		// The route injects the key and the target's auth headers on the host; the worker holds neither (D14).
 		spec.modelRoute = { ...input.modelRoute };
-		if (spec.target.auth?.headers !== undefined) {
-			const { headers: _routed, ...auth } = spec.target.auth;
-			spec.target = { ...spec.target, auth };
+		if (spec.connection.auth?.headers !== undefined) {
+			const { headers: _routed, ...auth } = spec.connection.auth;
+			spec.connection = { ...spec.connection, auth };
 		}
 	} else {
 		if (input.apiKey) spec.apiKey = input.apiKey;
@@ -577,7 +577,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		input.envelope.staticHead !==
 		workerStaticHead({
 			api: spec.runtimeId,
-			provider: spec.target.id,
+			provider: spec.connection.id,
 			model: spec.wireModelId,
 			thinking: spec.thinkingLevel ?? null,
 			systemPrompt: spec.systemPrompt,

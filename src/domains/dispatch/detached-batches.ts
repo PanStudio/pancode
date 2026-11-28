@@ -86,23 +86,36 @@ function parseCollectiveBatchId(batchId: string): LedgerBoardRef | null {
 }
 
 function projectRuns(view: CollectiveView): DetachedBatchRun[] {
-	if (view.detached?.runs !== undefined) {
-		return view.detached.runs.map((run) => ({
-			runId: run.runId,
-			assignmentId: run.assignmentId,
-			agentId: run.agentId,
-		}));
-	}
 	const memberById = new Map(view.members.map((member) => [member.id, member]));
 	const taskById = new Map(view.tasks.map((task) => [task.id, task]));
-	const seenTasks = new Set<string>();
-	const runs: DetachedBatchRun[] = [];
+	const latestAttemptByTask = new Map<string, (typeof view.attempts)[number]>();
+	const supersededRuns = new Set<string>();
 	for (const attempt of view.attempts) {
-		if (attempt.run === undefined) continue;
-		if (attempt.task !== undefined) {
-			if (seenTasks.has(attempt.task)) continue;
-			seenTasks.add(attempt.task);
+		if (attempt.run === undefined || attempt.task === undefined) continue;
+		const prior = latestAttemptByTask.get(attempt.task);
+		if (prior?.run !== undefined && prior.run !== attempt.run) {
+			supersededRuns.add(prior.run);
 		}
+		latestAttemptByTask.set(attempt.task, attempt);
+	}
+	const seenRuns = new Set<string>();
+	const runs: DetachedBatchRun[] = [];
+	if (view.detached?.runs !== undefined) {
+		for (const run of view.detached.runs) {
+			if (supersededRuns.has(run.runId)) continue;
+			runs.push({
+				runId: run.runId,
+				assignmentId: run.assignmentId,
+				agentId: run.agentId,
+			});
+			seenRuns.add(run.runId);
+		}
+	}
+	for (const attempt of view.attempts) {
+		if (attempt.run === undefined || seenRuns.has(attempt.run) || supersededRuns.has(attempt.run)) {
+			continue;
+		}
+		seenRuns.add(attempt.run);
 		const agentId =
 			memberById.get(attempt.member)?.join?.agent ??
 			(attempt.task !== undefined ? taskById.get(attempt.task)?.def.title : undefined) ??

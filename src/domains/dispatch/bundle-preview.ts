@@ -27,7 +27,7 @@ import type { RuntimeDescriptor } from "../providers/index.js";
 import { compileWorkerFlowPolicy, flowUnmediatedAgentRefusal } from "../safety/information-flow.js";
 import type { ProtectedArtifactState } from "../safety/protected-artifacts.js";
 import { workerPermissionModeForPermit } from "../safety/worker-permit.js";
-import { resolveAcpDelegationLifecycle } from "./acp-delegation-lifecycle.js";
+import { acpDelegationRoute, resolveAcpDelegationLifecycle } from "./acp-delegation-lifecycle.js";
 import { routeValidationProjection } from "./active-route-planner.js";
 import { resolveDispatchAdmissionStage, withStoreGrantBoundaries } from "./admission-scope.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -261,8 +261,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		/** Null for an ACP delegation, whose budget admission prices nothing. */
 		pricing: EffectivePricing | null;
 	} {
-		const isAcpAgent = settings?.integrations.externalAgents?.entries?.some((entry) => entry.id === req.agentId) ?? false;
-		if (isAcpAgent && !req.delegationAgentId) req = { ...req, delegationAgentId: req.agentId };
+		const peerRoute = acpDelegationRoute(req, settings);
+		if (peerRoute !== null) req = { ...req, ...peerRoute };
 		const validation = routeValidationProjection(req, true);
 		const validated = validateJobSpec(validation.jobSpec);
 		if (!validated.ok) throw new Error(`dispatch: invalid spec: ${validated.errors.join("; ")}`);

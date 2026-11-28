@@ -66,12 +66,12 @@ export function materializeAgentPlanSelection(
 		...request,
 		agentId: selected.agentId,
 		executionRole: selected.executionRole,
-		target: selected.connectionId,
+		connection: selected.connectionId,
 		model: selected.modelId,
 		workerRuntime: selected.runtimeId,
 		node: selected.nodeId,
 		allowedCandidates: [
-			{ agentId: selected.agentId, target: selected.connectionId, model: selected.modelId, node: selected.nodeId },
+			{ agentId: selected.agentId, connection: selected.connectionId, model: selected.modelId, node: selected.nodeId },
 		],
 	};
 	if (selected.thinkingLevel !== undefined) {

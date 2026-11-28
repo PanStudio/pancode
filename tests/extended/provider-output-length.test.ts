@@ -205,7 +205,11 @@ for (const abortRecovery of [false, true]) {
 					agentId: "wiki-writer",
 					systemPrompt: "Write the requested artifact and finish with one factual line.",
 					task: "Write page.md.",
-					target: { id: "fixture", runtime: "litellm", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+					connection: {
+						id: "fixture",
+						runtime: "litellm",
+						url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+					},
 					runtime: litellm,
 					wireModelId: modelId,
 					apiKey: "fixture",

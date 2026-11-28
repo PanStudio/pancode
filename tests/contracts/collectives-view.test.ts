@@ -154,7 +154,7 @@ test("snapshot, paged deltas, run lifecycle join, and epoch-change resync over C
 			role: "builder",
 			run: "run-1",
 			node: "local",
-			route: { target: "default", model: "test-model" },
+			route: { connection: "default", model: "test-model" },
 			capabilities: TEST_CAPS,
 		}),
 		makeEntry(
@@ -523,7 +523,7 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 			role: "builder",
 			run: "r1",
 			node: "local",
-			route: { target: "claude-sdk", model: "claude-sonnet-4-6" },
+			route: { connection: "claude-sdk", model: "claude-sonnet-4-6" },
 			capabilities: { hostFacts: true, readBoard: true, propose: true, peerData: false, directive: true, abort: true },
 		}),
 		makeEntry(3, "c1", {
@@ -534,7 +534,7 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 			role: "builder",
 			run: "r2",
 			node: "local",
-			route: { target: "codex-cli", model: "gpt-6-luna" },
+			route: { connection: "codex-cli", model: "gpt-6-luna" },
 			capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: false, abort: true },
 		}),
 		makeEntry(4, "c1", {
@@ -545,7 +545,7 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 			role: "builder",
 			run: "r3",
 			node: "local",
-			route: { target: "antigravity", model: "gemini-3.8-pro" },
+			route: { connection: "antigravity", model: "gemini-3.8-pro" },
 			capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: true, abort: true },
 		}),
 	]);
@@ -557,4 +557,52 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 	match(capsRendered, /caps: hostFacts=yes readBoard=yes propose=yes peerData=no directive=yes abort=yes/);
 	match(capsRendered, /caps: hostFacts=yes readBoard=no propose=no peerData=no directive=no abort=yes/);
 	match(capsRendered, /caps: hostFacts=yes readBoard=no propose=no peerData=no directive=yes abort=yes/);
+});
+
+test("resolveSessionCollectivesScope normalizes non-ledger-safe session ids and follower keeps snapshot cursor in sync on invisible deltas", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pancode-v1-norm-"));
+	try {
+		await writeForkRecord(dir, "_child-2", "_parent-1", "2026-04-20T12:00:05.000Z");
+		const scope = resolveSessionCollectivesScope(dir, "_child-2", { role: "coord" });
+		strictEqual(scope.ledger, "g-_child-2");
+		strictEqual(scope.inherited?.length, 1);
+		strictEqual(scope.inherited?.[0]?.ledger, "g-_parent-1");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+
+	const entries: LedgerEntry[] = [makeEntry(1, "c1", { kind: "collective.open", ...BASE_POLICY })];
+	const service = createCollectivesViewService({
+		liveSource: () => makeSource("sess-invisible", entries),
+	});
+	let updates = 0;
+	const follower = createCollectivesViewFollower(
+		service,
+		{ ledger: "sess-invisible", reader: { role: "member", collective: "c1", member: "m1" } },
+		{
+			coalesceMs: 0,
+			onUpdate: () => {
+				updates += 1;
+			},
+		},
+	);
+	try {
+		strictEqual(follower.cursor().seq, 1);
+		strictEqual(follower.snapshot().cursor.seq, 1);
+		// Append a coord-only entry (invisible to member m1), advancing seq to 2.
+		entries.push(
+			makeEntry(
+				2,
+				"c1",
+				{ kind: "directive", target: "m2", sequence: 1, bytes: 12, hash: "4".repeat(64) },
+				{ author: { principal: "operator" }, aud: "coord" },
+			),
+		);
+		strictEqual(follower.pull(), true);
+		strictEqual(updates, 0);
+		strictEqual(follower.cursor().seq, 2);
+		strictEqual(follower.snapshot().cursor.seq, 2);
+	} finally {
+		follower.stop();
+	}
 });

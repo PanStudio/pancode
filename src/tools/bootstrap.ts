@@ -275,6 +275,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 				lazyTool(steerToolSurface, async () =>
 					(await import("./steer.js")).createSteerTool({
 						dispatch,
+						...(deps.getAgentSpecs ? { getAgentSpecs: deps.getAgentSpecs } : {}),
 						...(admissionAutonomy ? { getAutonomy: admissionAutonomy } : {}),
 						...(deps.getAutonomy ? { getOperatorAutonomy: deps.getAutonomy } : {}),
 					}),

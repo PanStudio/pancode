@@ -13,13 +13,18 @@ import { createFleetRunLauncher } from "../../src/domains/dispatch/fleet-run-lau
 import { compileFleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
 import type { FleetRunOutcome } from "../../src/domains/dispatch/fleet-run-types.js";
 import { writeFleetRunSync } from "../../src/domains/dispatch/state.js";
+import type { Component, TUI } from "../../src/engine/tui.js";
+import { stripTerminalSequences } from "../../src/engine/tui.js";
+import { openCollectivesOverlay } from "../../src/interactive/collectives-overlay.js";
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
+import { DOCK_BODY_ROWS_MAX, type DockFrame, dockTop } from "../../src/interactive/dock.js";
 import { readDurableFleetPlans } from "../../src/interactive/fleet-plan-history.js";
 import { createFleetPlanRuns } from "../../src/interactive/fleet-plan-runs.js";
 import {
 	createOverlayGeneralOpeners,
 	type OverlayGeneralOpenersDeps,
 } from "../../src/interactive/overlay-general-openers.js";
+import type { CollectivesSnapshot, ScopedCollectiveView } from "../../src/session-control/collectives-view.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -396,6 +401,81 @@ test("an earlier fleet read from its record counts steps and loops as the live r
 		deepStrictEqual(plan.loops, { resolved: 1, total: 1 });
 	} finally {
 		scratch.restore();
+	}
+});
+
+test("Collectives overlay distinguishes owned and inherited collectives sharing id c1 on a forked session", () => {
+	const makeCollective = (ledger: string, origin: string, inherited: boolean): ScopedCollectiveView => ({
+		id: "c1",
+		ledger,
+		status: "open",
+		opened: "2026-04-20T12:00:00.000Z",
+		policy: {
+			form: "peers",
+			origin,
+			audience: "all",
+			settle: { kind: "all" },
+			failure: "stop",
+			carry: "none",
+			limits: { workers: 2, writers: 1 },
+			isolation: "unenforced",
+		},
+		tasks: [],
+		members: [],
+		attempts: [],
+		round: 1,
+		barriers: [],
+		board: { claims: [], findings: [], reviews: [], messages: [], proposals: [] },
+		verdicts: [],
+		directives: [],
+		grants: [],
+		stops: [],
+		told: false,
+		rights: inherited ? { read: true, collect: true, control: false } : { read: true, collect: true, control: true },
+		...(inherited ? { inheritedFrom: { ledger, cutoffAt: "2026-04-20T12:00:05.000Z" } } : {}),
+	});
+
+	const snap: CollectivesSnapshot = {
+		ledger: "sess-child",
+		cursor: { ledger: "sess-child", epoch: 1, seq: 2 },
+		collectives: [
+			makeCollective("sess-parent", "parent-origin", true),
+			makeCollective("sess-child", "child-origin", false),
+		],
+	};
+
+	const tui = {
+		terminal: { rows: 35, setTitle: noop },
+		requestRender: noop,
+		showOverlay: () => ({ hide: noop }),
+	} as unknown as TUI;
+
+	const handle = openCollectivesOverlay(tui, {
+		stateDir: "/tmp/unused",
+		sessionId: "sess-child",
+		width: 100,
+		onClose: noop,
+		requestRender: noop,
+		setInterval: () => 1,
+		clearInterval: noop,
+		follow: () => ({
+			snapshot: () => snap,
+			cursor: () => snap.cursor,
+			pull: () => false,
+			stop: noop,
+		}),
+	});
+	try {
+		const frame = dockTop(tui)?.frame as (DockFrame & Component) | undefined;
+		ok(frame !== undefined);
+		// Move selection down from own c1 (index 0) to inherited c1 (index 1) and open detail.
+		frame.handleInput?.("\x1b[B");
+		frame.handleInput?.("\r");
+		const plain = frame.renderDockBody(100, DOCK_BODY_ROWS_MAX).map(stripTerminalSequences).join("\n");
+		ok(plain.includes("origin parent-origin"), `expected inherited c1 detail, got:\n${plain}`);
+		ok(!plain.includes("origin child-origin"), `expected child c1 detail not shown, got:\n${plain}`);
+	} finally {
+		handle.hide();
 	}
 });
 

@@ -226,7 +226,7 @@ test("a poll seat votes under the bounded voter prompt and no ballot example car
 		dispatch: {
 			preview: (request: DispatchRequest) => ({
 				agentId: request.agentId,
-				connectionId: request.target,
+				connectionId: request.connection,
 				wireModelId: "m",
 				runtimeId: "openai-compat",
 				node: { id: "local", kind: "local" },
@@ -377,10 +377,10 @@ test("a seat whose target is down sits as a failed seat while the live seats del
 	const tool = createDispatchTool({
 		dispatch: {
 			preview: (request: DispatchRequest) => {
-				if (request.target === "deadend") throw new Error(downMessage);
+				if (request.connection === "deadend") throw new Error(downMessage);
 				return {
 					agentId: request.agentId,
-					connectionId: request.target,
+					connectionId: request.connection,
 					wireModelId: "m",
 					runtimeId: "openai-compat",
 					node: { id: "local", kind: "local" },
@@ -389,7 +389,7 @@ test("a seat whose target is down sits as a failed seat while the live seats del
 			},
 			costCeilingUsd: () => 0,
 			dispatch: async (request: DispatchRequest) => {
-				if (request.target === "deadend") throw new Error(downMessage);
+				if (request.connection === "deadend") throw new Error(downMessage);
 				seated.push(request);
 				const runId = `run-${seated.length}-${request.council?.label}`;
 				const receipt = {

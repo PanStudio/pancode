@@ -71,7 +71,7 @@ function project(launchArgs: string[] = ["-e", "process.exit(9)"]) {
 		receipts,
 		launch: { file: process.execPath, args: launchArgs, env: {} },
 		sourceEnv: {},
-		envPolicy: { targets: [], passEnv: [] },
+		envPolicy: { connections: [], passEnv: [] },
 	});
 	return { repo, receipts, verify, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
@@ -334,7 +334,7 @@ describe("extension claims service", () => {
 			receipts,
 			launch: { file: process.execPath, args: ["-e", "process.exit(9)"], env: {} },
 			sourceEnv: {},
-			envPolicy: { targets: [], passEnv: [] },
+			envPolicy: { connections: [], passEnv: [] },
 		});
 		const claims = createExtensionClaimsService({ extensionId: "research", workspace: repo, sessionId: null, receipts });
 		const tree = await worktrees.create();

@@ -112,7 +112,7 @@ async function dispatchReportingWorker(url: string, load: Record<string, unknown
 			task: "Inspect the fixture input and report available evidence.",
 			executionRole: "explorer",
 			requestOrigin: "internal",
-			target: "ollama-t",
+			connection: "ollama-t",
 			model: MODEL,
 		});
 		ok(worker);
@@ -158,4 +158,5 @@ it("parses a model load report as ids only and refuses an unbounded one (#379)",
 		false,
 	);
 	strictEqual(parseControlFrame(line({ connectionId: "ollama-t", modelId: "m".repeat(257), aliasIds: [] })).ok, false);
+	strictEqual(parseControlFrame(line({ connectionId: "ollama-t", modelId: MODEL, aliasIds: [] })).ok, false);
 });

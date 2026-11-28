@@ -80,7 +80,7 @@ function workerInput(cwd: string): WorkerRunInput {
 		task: "Initial task",
 		agentId: "scout",
 		cwd,
-		target: { id: "sdk", runtime: "claude-sdk" },
+		connection: { id: "sdk", runtime: "claude-sdk" },
 		runtime: { id: "claude-sdk", kind: "sdk", auth: "claude-cli" } as WorkerRunInput["runtime"],
 		wireModelId: "sonnet",
 		allowedTools: ["read"],
@@ -205,7 +205,7 @@ test("SDK honors an explicitly selected PanCode API-key profile", async (t) => {
 	const result = await startClaudeSdkWorkerRun(
 		{
 			...workerInput(env.dir),
-			target: { id: "sdk", runtime: "claude-sdk", auth: { apiKeyRef: "selected-api" } },
+			connection: { id: "sdk", runtime: "claude-sdk", auth: { apiKeyRef: "selected-api" } },
 			authProfile: "selected-api",
 		},
 		() => {},

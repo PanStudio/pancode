@@ -31,6 +31,7 @@ import type { BreakerState } from "./connection-breaker.js";
 import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./detached-batches.js";
 import type { DispatchResultSummaryAllowance, ExecutionRole } from "./execution-role.js";
 import type { GrantState } from "./grant-broker.js";
+import type { LiveCollectiveRegistry } from "./live-collectives.js";
 import type { DispatchOwner } from "./ownership.js";
 import type { DispatchReservationRecord, ReservationTopology } from "./reservation-store.js";
 import type { ApprovedAssignmentRoute } from "./route-approval.js";
@@ -578,6 +579,8 @@ export interface DispatchContract {
 	 * operator saw.
 	 */
 	routeCandidates?(req: DispatchRequest): ReadonlyArray<DispatchFailoverCandidate>;
+	/** Live open collectives driven by `executePlan`, for R3 safe-point graph edits. */
+	readonly collectives?: LiveCollectiveRegistry;
 	/** Durable transactional reservations prepared before a plan can be approved. */
 	readonly reservations?: {
 		prepare(input: {

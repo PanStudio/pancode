@@ -239,7 +239,7 @@ export async function runReviewGated(
 					agent: builder.receipt.agentId,
 					role: "builder",
 					node: builder.receipt.node?.id ?? "local",
-					target: builder.receipt.connectionId ?? "default",
+					connection: builder.receipt.connectionId ?? "default",
 					model: builder.receipt.wireModelId ?? "default",
 				});
 				board.endBuilder(cycleAttempt, {
@@ -310,7 +310,7 @@ export async function runReviewGated(
 				...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
 				...(review.node !== undefined ? { node: review.node } : {}),
 				...(review.model !== undefined ? { model: review.model } : {}),
-				...(review.target !== undefined ? { target: review.target } : {}),
+				...(review.connection !== undefined ? { connection: review.connection } : {}),
 				...(base.plan !== undefined ? { plan: base.plan } : {}),
 				...(base.parentToolCallId !== undefined ? { parentToolCallId: base.parentToolCallId } : {}),
 				...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),
