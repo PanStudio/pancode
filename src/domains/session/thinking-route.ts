@@ -10,7 +10,6 @@ import type { SessionContract } from "./contract.js";
 export function appendSessionThinkingLevel(
 	session: SessionContract | undefined,
 	thinkingLevel: string,
-	effectiveEffort: string | undefined,
 	parentTurnId: string | null,
 	effectiveLevel?: string,
 ): void {
@@ -29,7 +28,6 @@ export function appendSessionThinkingLevel(
 		kind: "thinkingLevelChange",
 		parentTurnId,
 		thinkingLevel: clamped ? effectiveLevel : thinkingLevel,
-		...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
 		...(previous === undefined ? { configurationInitial: true } : {}),
 		...(clamped ? { requestedThinkingLevel: thinkingLevel } : {}),
 	});
