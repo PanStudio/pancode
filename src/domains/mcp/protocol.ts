@@ -108,6 +108,16 @@ export type JsonRpcMessage =
 
 export type ProtocolFrame = { kind: "message"; message: JsonRpcMessage } | { kind: "error"; error: McpError };
 
+/**
+ * PanCode numbers its own requests, and some servers echo the id back as a
+ * decimal string ("7" for 7). Map either form to the number; anything else is
+ * not one of PanCode's ids.
+ */
+export function ownRequestId(value: unknown): number | null {
+	if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
+	return typeof value === "string" && /^(0|[1-9]\d*)$/u.test(value) ? Number(value) : null;
+}
+
 function isJsonRpcId(value: unknown): value is JsonRpcId {
 	return typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 }

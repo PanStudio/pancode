@@ -23,7 +23,7 @@ import {
 } from "./worker-event-fold.js";
 
 export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDelegation) {
-	const { maybeAgents, monotonicNow, now, safety, startAcpRun } = rt.core;
+	const { agents, monotonicNow, now, safety, startAcpRun } = rt.core;
 	const { context } = rt;
 	let acp: AcpDelegationRunHandle;
 	const {
@@ -85,7 +85,7 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 		});
 	} catch (error) {
 		await closeRunJournal();
-		await launch.fail(error);
+		launch.fail();
 		throw error;
 	}
 	timing.workerSpawnedAt = new Date(now()).toISOString();
@@ -111,9 +111,7 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 	const steeringProvenance: RunSteeringProvenance[] = [];
 	delegation.steeringProvenanceClosed = false;
 	const outputCapture = createWorkerOutputCapture({
-		maxBytes: workerOutputCaptureBytes(
-			dispatchResultContract(req, req.agentId && maybeAgents ? maybeAgents.getSpec(req.agentId) : null),
-		),
+		maxBytes: workerOutputCaptureBytes(dispatchResultContract(req, req.agentId ? agents.getSpec(req.agentId) : null)),
 	});
 	const foldAcpEvent = (raw: unknown): void => {
 		if (isRecord(raw) && raw.type === "pancode_telemetry") {

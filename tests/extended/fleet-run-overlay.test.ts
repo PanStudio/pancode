@@ -203,7 +203,7 @@ for (const outside of ["bash", "ledger"]) {
 	});
 }
 
-test("a settled fleet names its loops, and a loop checkpoint reads as progress rather than an error", async () => {
+test("a settled fleet names its loops, and a loop checkpoint or kept work reads as progress rather than an error", async () => {
 	const scratch = await isolatePancodeEnv("pancode-fleet-overlay-loops-");
 	try {
 		const root = realpathSync(scratch.dir);
@@ -257,6 +257,7 @@ test("a settled fleet names its loops, and a loop checkpoint reads as progress r
 				input.onStarted?.();
 				input.onNotice?.("loop suite cycle 1 checkpoint=refs/pancode/loop/abc", "gate");
 				input.onNotice?.("write boundary w0: outside writes", "write-boundary");
+				input.onNotice?.("fleet f1 kept its work on pancode/task/f1 at abc", "progress");
 				// The loop's first check failed before a repair resolved it; the plan's card counts both steps that ran.
 				input.onStepSettled?.({ stepId: "survey", succeeded: true } as never);
 				input.onStepSettled?.({ stepId: "check", succeeded: false } as never);
@@ -275,7 +276,10 @@ test("a settled fleet names its loops, and a loop checkpoint reads as progress r
 		ok(accept);
 		accept();
 		await new Promise((settle) => setImmediate(settle));
-		deepStrictEqual(infos, ["plan survey: loop suite cycle 1 checkpoint=refs/pancode/loop/abc\n"]);
+		deepStrictEqual(infos, [
+			"plan survey: loop suite cycle 1 checkpoint=refs/pancode/loop/abc\n",
+			"plan survey: fleet f1 kept its work on pancode/task/f1 at abc\n",
+		]);
 		deepStrictEqual(errors, ["plan survey: write boundary w0: outside writes\n"]);
 		const settled = notices.find(([, key]) => key === "fleet-run:settled");
 		ok(settled);

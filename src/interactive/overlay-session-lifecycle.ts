@@ -50,7 +50,7 @@ export interface OverlaySessionLifecycleDeps {
 	readStructuredEntries(sessionId: string): SessionEntry[];
 	getSlashNotice(): SlashCommandContext["notice"];
 	onResumeSession?(sessionId: string): void;
-	onForkSession?(parentTurnId: string): void;
+	onForkSession?(parentTurnId: string, input?: { cwd?: string }): void;
 	/**
 	 * Mint a fresh session, the same hook `/new` uses. `/handoff` needs the one
 	 * session-creation path the orchestrator owns rather than a second one.
@@ -335,10 +335,17 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.requestRender();
 	}
 
-	function forkSession(session: SessionContract, preForkSessionId: string, parentTurnId: string, name?: string): void {
+	function forkSession(
+		session: SessionContract,
+		preForkSessionId: string,
+		parentTurnId: string,
+		name?: string,
+		cwd?: string,
+	): void {
 		try {
-			if (deps.onForkSession) deps.onForkSession(parentTurnId);
-			else session.fork(parentTurnId);
+			const forkInput = cwd !== undefined ? { cwd } : undefined;
+			if (deps.onForkSession) deps.onForkSession(parentTurnId, forkInput);
+			else session.fork(parentTurnId, forkInput);
 			const forkedSessionId = session.current()?.id ?? null;
 			// The host logs and swallows fork errors. A new identity is required
 			// before replay can replace the parent's transcript (#93, #444).
@@ -402,12 +409,20 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 	}): void {
 		if (deps.transitions.state !== "closed" || !deps.session) return;
 		const session = deps.session;
+		const resumedSessionId = session.current()?.id ?? null;
+		const leafTurnId = resumedSessionId !== null ? session.leafId() : null;
+		const currentCwd = process.cwd();
 		deps.transitions.state = "cwd-fallback";
 		deps.transitions.handle = openCwdFallback(deps.tui, {
 			sessionCwd: args.sessionCwd,
-			currentCwd: process.cwd(),
+			currentCwd,
 			reason: args.reason,
 			onContinue: deps.refreshFooter,
+			...(resumedSessionId !== null && leafTurnId !== null
+				? {
+						onFork: () => forkSession(session, resumedSessionId, leafTurnId, undefined, currentCwd),
+					}
+				: {}),
 			onCancel: () => {
 				restorePriorSessionOrReopen(args.preResumeSessionId, {
 					session,

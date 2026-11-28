@@ -69,6 +69,8 @@ export interface PromptsBundleOptions {
 	noContextFiles?: boolean;
 	/** Discovery policy for the session; explicitly supplied skills remain usable. */
 	noSkills?: boolean;
+	/** `--no-mcp`: the session index names no MCP server. */
+	noMcp?: boolean;
 }
 
 const PANCODE_REPO_AWARENESS_ID = "context.pancode-repo-awareness";
@@ -161,9 +163,12 @@ export function createPromptsBundle(
 			// `pancode playbook list` shows every playbook with its error; the index only names runnable ones.
 		}
 		try {
-			snapshot.mcpServers = loadMcpServerConfig({ cwd })
-				.servers.filter((server) => server.scope === "user")
-				.map((server) => server.id);
+			snapshot.mcpServers =
+				options.noMcp === true
+					? []
+					: loadMcpServerConfig({ cwd })
+							.servers.filter((server) => server.scope === "user")
+							.map((server) => server.id);
 		} catch {
 			// Project and malformed declarations stay behind gateway find, which reports them.
 		}

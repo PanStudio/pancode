@@ -340,6 +340,29 @@ describe("failed command rerun", () => {
 		);
 	});
 
+	it("reads a failed run with a reason but no outcome as a failure, not a refusal", () => {
+		const unrecorded = (id: string, parent: string) =>
+			failedRun(id, parent).map((entry) => {
+				if (entry.kind !== "message" || entry.role !== "tool_result") return entry;
+				const { outcome: _outcome, ...payload } = entry.payload as Record<string, unknown>;
+				return { ...entry, payload };
+			});
+		const entries = [message("u1", null, "user"), ...unrecorded("test1", "u1"), ...unrecorded("test2", "test1")];
+		const plan = planEviction(structuralV2Policy, {
+			entries,
+			view: EMPTY_WORKING_SET_VIEW,
+			cwd: "/repo",
+			settings: { ...DEFAULT_WORKING_SET_SETTINGS, protectLastTurns: 1, protectLastSteps: 1 },
+			pressure: { tokens: 90_000, contextWindow: 100_000, threshold: 0.8, target: 0.6 },
+			estimateTokens: (entry: SessionEntry) => Math.ceil(JSON.stringify(entry).length / 4),
+		});
+		ok(plan);
+		deepStrictEqual(
+			plan.items.map((item) => [item.ref.entry, item.reason]),
+			[["test1", "superseded_call"]],
+		);
+	});
+
 	it("keeps a cheap stale unit whose eviction would re-write a long cached span, unless the fit is forced", () => {
 		const history: SessionEntry[] = [];
 		let parent = "old2";

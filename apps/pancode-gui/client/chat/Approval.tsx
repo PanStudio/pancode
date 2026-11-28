@@ -108,7 +108,7 @@ function focusLost(element: Element | null): boolean {
 
 /**
  * An approval is the one thing the turn waits on, so its arrival offers the keyboard the decision:
- * focus moves to "Allow once" unless the operator is typing. Once it is answered, focus goes back to
+ * focus moves to "Approve once" unless the operator is typing. Once it is answered, focus goes back to
  * the composer, or to the page when the composer is disabled. An open dialog keeps focus either way.
  */
 function useApprovalFocus(id: string | null): void {

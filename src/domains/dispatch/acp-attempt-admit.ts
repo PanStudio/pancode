@@ -42,12 +42,12 @@ export async function admitAcpDelegation(
 	hostRun?: DispatchPreparationOptions["hostRun"],
 	signal?: AbortSignal,
 ) {
-	const { assertConnectionNotCoolingDown, getEffectiveSettings, maybeAgents, projectContext, safety, withLiveAutonomy } =
+	const { agents, assertConnectionNotCoolingDown, getEffectiveSettings, projectContext, safety, withLiveAutonomy } =
 		rt.core;
 	const { context, options } = rt;
 
 	const lifecycle = resolveAcpDelegationLifecycle(
-		{ ledgerAssignmentsFor: rt.runs.ledgerAssignmentsFor, maybeAgents, projectContext, safety },
+		{ agents, ledgerAssignmentsFor: rt.runs.ledgerAssignmentsFor, projectContext, safety },
 		req,
 		settings,
 	);

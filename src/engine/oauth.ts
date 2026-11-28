@@ -56,6 +56,8 @@ function interactionFromLoginCallbacks(callbacks: OAuthLoginCallbacks): Provider
 					callbacks.onDeviceCode({
 						userCode: event.userCode,
 						verificationUri: event.verificationUri,
+						...(event.openBrowserOnConfirm === undefined ? {} : { openBrowserOnConfirm: event.openBrowserOnConfirm }),
+						...(event.copyCodeOnConfirm === undefined ? {} : { copyCodeOnConfirm: event.copyCodeOnConfirm }),
 						...(event.intervalSeconds === undefined ? {} : { intervalSeconds: event.intervalSeconds }),
 						...(event.expiresInSeconds === undefined ? {} : { expiresInSeconds: event.expiresInSeconds }),
 					});

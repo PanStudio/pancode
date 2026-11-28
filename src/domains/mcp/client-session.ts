@@ -47,6 +47,7 @@ import {
 	MCP_TASKS_EXTENSION,
 	MCP_UNSUPPORTED_PROTOCOL_VERSION,
 	McpError,
+	ownRequestId,
 } from "./protocol.js";
 import { DEFAULT_RESULT_TEXT_BYTES, type McpElicitationOutcome } from "./tool-results.js";
 import type {
@@ -316,11 +317,11 @@ function routeProgress(progressRoutes: Map<string, ProgressRoute>, params: unkno
 
 function routeSubscription(
 	subscriptions: Map<number, ActiveSubscription>,
-	subscriptionId: unknown,
+	subscriptionId: number | null,
 	method: string,
 	params: unknown,
 ): void {
-	if (typeof subscriptionId !== "number") return;
+	if (subscriptionId === null) return;
 	const subscription = subscriptions.get(subscriptionId);
 	if (subscription === undefined) return;
 	if (method === "notifications/subscriptions/acknowledged") {
@@ -417,8 +418,8 @@ function dispatchFrame(session: McpSessionState, context: DispatchContext, frame
 		urlCompletions,
 	} = session;
 	if (frame.kind === "response") {
-		const responseId = frame.message.id;
-		if (typeof responseId !== "number") return;
+		const responseId = ownRequestId(frame.message.id);
+		if (responseId === null) return;
 		const entry = pending.get(responseId);
 		if (entry === undefined) return;
 		const error = frame.message.error;
@@ -473,11 +474,8 @@ function dispatchFrame(session: McpSessionState, context: DispatchContext, frame
 	// notifications/cancelled referencing the listen request's id (2026-07-28 basic/patterns/cancellation).
 	if (method === "notifications/cancelled") {
 		const targetId =
-			isRecord(params) && typeof params.requestId === "number"
-				? params.requestId
-				: meta !== null && typeof meta[MCP_META_SUBSCRIPTION_ID] === "number"
-					? meta[MCP_META_SUBSCRIPTION_ID]
-					: null;
+			(isRecord(params) ? ownRequestId(params.requestId) : null) ??
+			(meta !== null ? ownRequestId(meta[MCP_META_SUBSCRIPTION_ID]) : null);
 		if (targetId !== null && eventStreams.has(targetId)) {
 			const reason =
 				isRecord(params) && typeof params.reason === "string" && params.reason.trim().length > 0
@@ -501,8 +499,8 @@ function dispatchFrame(session: McpSessionState, context: DispatchContext, frame
 		}
 	}
 	if (meta !== null && Object.hasOwn(meta, MCP_META_SUBSCRIPTION_ID)) {
-		const tagged = meta[MCP_META_SUBSCRIPTION_ID];
-		if (typeof tagged === "number" && eventStreams.has(tagged)) {
+		const tagged = ownRequestId(meta[MCP_META_SUBSCRIPTION_ID]);
+		if (tagged !== null && eventStreams.has(tagged)) {
 			routeEventStream(eventStreams, tagged, method, params);
 			return;
 		}

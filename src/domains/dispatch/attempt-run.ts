@@ -6,7 +6,6 @@ import { detectRunIdentity } from "../../core/run-identity.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
-import { renameStoredAssignment } from "./assignment-store.js";
 import { followSeat, joinAttemptSeat } from "./attempt-ledger.js";
 import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -104,14 +103,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		if (grantAttempt !== undefined)
 			rt.grants.grantRunFallbacks.set(envelope.id, attempt.spec.escalation?.fallback ?? "deny");
 		attempt.lineage = rt.control.lineageFor(req, envelope.id);
-		const queuedAs = launch.lease.assignmentId;
-		if (req.lineage === undefined) {
-			if (launch.lease.assignmentId !== attempt.lineage.rootRunId) {
-				rt.capacity.capacityAdmission.rename(launch.lease.leaseId, attempt.lineage.rootRunId);
-				await renameStoredAssignment(launch.lease.assignmentId, attempt.lineage.rootRunId);
-			}
-			launch.adopt(attempt.lineage.rootRunId);
-		}
+		const queuedAs = rt.capacity.adoptLaunchLease(req, launch, attempt.lineage);
 		const seat = attempt.ledgerSeat;
 		if (seat !== null) {
 			const http = lifecycle.runtimeKind === "http";
@@ -289,7 +281,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			reportDispatchDiagnostic("abort orphaned worker after ledger failure", abortError);
 		}
 		await closeRunJournal();
-		await launch.fail(error);
+		launch.fail();
 		throw error;
 	}
 

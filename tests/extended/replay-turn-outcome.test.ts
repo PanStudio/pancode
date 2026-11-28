@@ -18,6 +18,7 @@ import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "../../src/interactive/chat-renderer.js";
 import { appendOperatorCommand, TURN_TIMING_ENTRY } from "../../src/interactive/command-output.js";
+import { ansiLinesToHtml } from "../../src/interactive/export-html/ansi-to-html.js";
 import { renderSessionHtml } from "../../src/interactive/export-html/index.js";
 import {
 	createInteractiveSlashRuntime,
@@ -1391,4 +1392,22 @@ test("a replayed receipt says the turn ended with workers still running when the
 	assert.match(second ?? "", /^✓ Done · /u);
 	// One that settled before the turn ended leaves it Done.
 	assert.match(receipts(1_000)[0] ?? "", /^✓ Done · /u);
+});
+
+test("ansiLinesToHtml converts http/https OSC 8 hyperlinks to escaped anchors and drops unsafe schemes (C146)", () => {
+	const html = ansiLinesToHtml([
+		'see \x1b]8;;https://example.com/a?x=1&y="2"\x1b\\\x1b[4mREADME\x1b[24m\x1b]8;;\x1b\\.',
+		"bel \x1b]8;id=1;http://example.org/docs\x07docs\x1b]8;;\x07",
+		"open \x1b]8;;https://example.com/unclosed\x07\x1b[1mbold",
+		"unsafe \x1b]8;;javascript:alert(1)\x07js\x1b]8;;\x07 \x1b]8;;\tjava\nscript:x\x07ctl\x1b]8;;\x07 \x1b]8;;mailto:a@b.c\x07mail\x1b]8;;\x07 \x1b]8;;file:///etc/passwd\x07file\x1b]8;;\x07",
+	]);
+	assert.equal(
+		html,
+		[
+			'<div class="ansi-line">see <a href="https://example.com/a?x=1&amp;y=&quot;2&quot;"><span style="text-decoration:underline">README</span></a>.</div>',
+			'<div class="ansi-line">bel <a href="http://example.org/docs">docs</a></div>',
+			'<div class="ansi-line">open <a href="https://example.com/unclosed"><span style="font-weight:bold">bold</span></a></div>',
+			'<div class="ansi-line">unsafe js ctl mail file</div>',
+		].join("\n"),
+	);
 });

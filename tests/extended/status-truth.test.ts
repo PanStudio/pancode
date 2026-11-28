@@ -349,6 +349,218 @@ test("reasoning a target's history dropped replays as streamed and not kept, wit
 	doesNotMatch(screen(redacted), /Reasoning redacted|Thinking · \/view/u);
 });
 
+test("auth dialog strips terminal escape sequences and control characters from sign-in URLs and user codes (C377)", async () => {
+	const { dockTop } = await import("../../src/interactive/dock.js");
+	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
+	const stubTui = {
+		terminal: { columns: 100, rows: 30, write() {} },
+		requestRender() {},
+		showOverlay: () => ({ hide() {}, setHidden() {}, isHidden: () => false }),
+	} as never;
+	const dialog = openAuthDialog(stubTui, "Connect codex", () => {});
+	try {
+		dialog.controller.setLines([
+			"Open: https://auth.example.com/device\x1b]52;c;AAAA\x07\x07?step=1",
+			"Enter code: ABCD\x1b[2J-1234\x07\x9b31m",
+			"\x1b]0;pwned\x07Complete sign-in\r\nfake",
+		]);
+		const frame = dockTop(stubTui)?.frame;
+		ok(frame);
+		const raw = frame.renderDockBody(96, 20).join("\n");
+		doesNotMatch(raw, /\]52;|\]0;|\[2J/u);
+		ok(!raw.includes("\x07") && !raw.includes("\x9b") && !raw.includes("\r"));
+		const plain = stripTerminalSequences(raw);
+		match(plain, /https:\/\/auth\.example\.com\/device\?step=1/u);
+		match(plain, /ABCD-1234/u);
+		doesNotMatch(plain, /pwned/u);
+	} finally {
+		dialog.handle.hide();
+	}
+});
+
+test("device-code auth dialog confirms browser open and code copy on Enter per provider flags, once, and stays idle with none set (C339)", async () => {
+	const { dockTop } = await import("../../src/interactive/dock.js");
+	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
+	let overlayInput: ((data: string) => void) | undefined;
+	const stubTui = {
+		terminal: { columns: 100, rows: 30, write() {} },
+		requestRender() {},
+		showOverlay: (component: { handleInput?: (data: string) => void }) => {
+			overlayInput = (data) => component.handleInput?.(data);
+			return { hide() {}, setHidden() {}, isHidden: () => false };
+		},
+	} as never;
+	const dialog = openAuthDialog(stubTui, "Connect codex", () => {});
+	try {
+		const frame = dockTop(stubTui)?.frame;
+		ok(frame);
+		ok(overlayInput);
+		const opened: string[] = [];
+		const copied: string[] = [];
+		const renderPlain = () =>
+			stripTerminalSequences([...frame.renderDockBody(96, 20), frame.dockHint(96) ?? ""].join("\n"));
+
+		// Both flags set: hint names both, Enter triggers each once.
+		dialog.controller.setLines(["Open: https://auth.example.com/device", "Enter code: ABCD-1234"]);
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/device",
+			userCode: "ABCD-1234",
+			openBrowserOnConfirm: true,
+			copyCodeOnConfirm: true,
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		match(renderPlain(), /\[Enter\] open browser & copy code/u);
+		overlayInput("\r");
+		overlayInput("\r");
+		await Promise.resolve();
+		strictEqual(opened.length, 1);
+		strictEqual(opened[0], "https://auth.example.com/device");
+		strictEqual(copied.length, 1);
+		strictEqual(copied[0], "ABCD-1234");
+		doesNotMatch(renderPlain(), /\[Enter\]/u);
+
+		// Browser only:
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/browser-only",
+			userCode: "ONLY-BROW",
+			openBrowserOnConfirm: true,
+			copyCodeOnConfirm: false,
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		match(renderPlain(), /\[Enter\] open browser\b/u);
+		doesNotMatch(renderPlain(), /copy code/u);
+		overlayInput("\r");
+		strictEqual(opened.length, 2);
+		strictEqual(copied.length, 1);
+
+		// Copy only:
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/copy-only",
+			userCode: "ONLY-COPY",
+			openBrowserOnConfirm: false,
+			copyCodeOnConfirm: true,
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		match(renderPlain(), /\[Enter\] copy code\b/u);
+		doesNotMatch(renderPlain(), /open browser/u);
+		overlayInput("\r");
+		await Promise.resolve();
+		strictEqual(opened.length, 2);
+		strictEqual(copied.length, 2);
+		strictEqual(copied[1], "ONLY-COPY");
+
+		// Neither flag set (omitted or false): no Enter hint, no action.
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/none",
+			userCode: "NONE-0000",
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		doesNotMatch(renderPlain(), /\[Enter\]/u);
+		overlayInput("\r");
+		strictEqual(opened.length, 2);
+		strictEqual(copied.length, 2);
+
+		// Prompt open suppresses device-code Enter action.
+		dialog.controller.setDeviceCodeAction?.({
+			verificationUri: "https://auth.example.com/prompted",
+			userCode: "PROM-0000",
+			openBrowserOnConfirm: true,
+			copyCodeOnConfirm: true,
+			openBrowser: (url) => opened.push(url),
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		const pending = dialog.controller.prompt("Verification code");
+		match(renderPlain(), /\[Enter\] submit/u);
+		overlayInput("\r");
+		strictEqual(await pending, "");
+		strictEqual(opened.length, 2);
+		strictEqual(copied.length, 2);
+	} finally {
+		dialog.handle.hide();
+	}
+});
+
+test("auth dialog copies the displayed sign-in or verification URL on Ctrl+X and shows the hint only while a URL is shown (C728)", async () => {
+	const { dockTop } = await import("../../src/interactive/dock.js");
+	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
+	let overlayInput: ((data: string) => void) | undefined;
+	const stubTui = {
+		terminal: { columns: 100, rows: 30, write() {} },
+		requestRender() {},
+		showOverlay: (component: { handleInput?: (data: string) => void }) => {
+			overlayInput = (data) => component.handleInput?.(data);
+			return { hide() {}, setHidden() {}, isHidden: () => false };
+		},
+	} as never;
+	const dialog = openAuthDialog(stubTui, "Connect anthropic", () => {});
+	try {
+		const frame = dockTop(stubTui)?.frame;
+		ok(frame);
+		ok(overlayInput);
+		const copied: string[] = [];
+		const renderPlain = () =>
+			stripTerminalSequences([...frame.renderDockBody(96, 20), frame.dockHint(96) ?? ""].join("\n"));
+
+		// No URL shown yet: no Ctrl+X hint and Ctrl+X does nothing.
+		dialog.controller.setLines(["Connection: anthropic", "Starting authorization flow..."]);
+		doesNotMatch(renderPlain(), /Ctrl\+X/u);
+		overlayInput("\x18");
+		strictEqual(copied.length, 0);
+
+		// Sign-in URL shown: footer shows Ctrl+X copy URL and Ctrl+X copies it.
+		dialog.controller.setLines(["Open: https://auth.example.com/authorize?state=1"]);
+		dialog.controller.setAuthUrl?.("https://auth.example.com/authorize?state=1", {
+			copyText: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
+		overlayInput("\x18");
+		await Promise.resolve();
+		strictEqual(copied.length, 1);
+		strictEqual(copied[0], "https://auth.example.com/authorize?state=1");
+		match(renderPlain(), /Sign-in URL copied to clipboard/u);
+
+		// Still works when manual code prompt is open.
+		const pending = dialog.controller.prompt("Verification code");
+		match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
+		overlayInput("\x18");
+		await Promise.resolve();
+		strictEqual(copied.length, 2);
+		overlayInput("\r");
+		strictEqual(await pending, "");
+
+		// Clearing the URL removes the hint and makes Ctrl+X a no-op.
+		dialog.controller.setAuthUrl?.(null);
+		doesNotMatch(renderPlain(), /Ctrl\+X/u);
+		overlayInput("\x18");
+		await Promise.resolve();
+		strictEqual(copied.length, 2);
+	} finally {
+		dialog.handle.hide();
+	}
+});
+
 test("a reply the provider sent only as a summary reads as the answer, with the summary noted on the reasoning rail", () => {
 	const panel = createChatPanel();
 	panel.appendUser("question");

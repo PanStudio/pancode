@@ -538,6 +538,8 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 						toolCallId: "suite",
 						isError: exitCode !== 0,
 						result: { kind: exitCode === 0 ? "ok" : "error", details: { outcome: "nonzero", exitCode } },
+						// As turn persistence writes it: an error carries its message as `blockReason`, not a refusal.
+						...(exitCode === 0 ? { outcome: "ok" } : { outcome: "error", blockReason: "bash: command failed (exit 1)" }),
 					},
 				};
 				const assessment = assessFinishContract({

@@ -26,9 +26,10 @@ const ESC_CHAR = String.fromCharCode(27);
 const BEL_CHAR = String.fromCharCode(7);
 // Built through the constructor so no control character appears in a regex
 // literal. OSC sequences terminate on BEL, ST (ESC backslash), or end of
-// input; CSI sequences are parameter bytes then one final byte.
+// input; ECMA-48 CSI sequences are parameter bytes (0x30-0x3F), optional
+// intermediate bytes (0x20-0x2F), and one final byte (0x40-0x7E).
 const OSC_PATTERN = new RegExp(`${ESC_CHAR}\\][\\s\\S]*?(?:${BEL_CHAR}|${ESC_CHAR}\\\\|$)`, "g");
-const CSI_PATTERN = new RegExp(`${ESC_CHAR}\\[[0-9;?]*[0-9A-Za-z]`, "g");
+const CSI_PATTERN = new RegExp(`${ESC_CHAR}\\[[0-9:;<=>?]*[\\x20-\\x2f]*[@-~]`, "g");
 
 /**
  * Format controls (bidirectional marks and overrides, zero-width characters,

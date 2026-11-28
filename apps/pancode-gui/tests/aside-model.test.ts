@@ -26,14 +26,14 @@ test("draft counts start at two, because one draft has nothing to be judged agai
 	});
 });
 
-test("an answer reads as answered, stopped, refused or failed, and says when it was cut", () => {
+test("an answer reads as answered, canceled, refused or failed, and says when it was cut", () => {
 	assert.deepEqual(answerView({ status: "answered", text: "README.md", truncated: false }), {
 		tone: "success",
 		word: "Answered",
 		text: "README.md",
 		note: "Not added to the conversation.",
 	});
-	assert.equal(answerView({ status: "aborted", text: "Part", truncated: false }).word, "Stopped");
+	assert.equal(answerView({ status: "aborted", text: "Part", truncated: false }).word, "Canceled");
 	assert.match(answerView({ status: "answered", text: "x", truncated: true }).note, /shortened/);
 	assert.deepEqual(answerView({ status: "refused", reason: "a turn is in flight" }), {
 		tone: "warn",
@@ -88,7 +88,7 @@ test("drafts show the judge's pick and shares, or why there is no judgment", () 
 		failed: "endpoint reset",
 		truncated: false,
 	});
-	assert.equal(draftsView({ status: "drafted", aborted: true, candidates: [] }).summary, "Stopped before a judgment.");
+	assert.equal(draftsView({ status: "drafted", aborted: true, candidates: [] }).summary, "Canceled before a judgment.");
 	assert.equal(
 		draftsView({ status: "refused", reason: "a turn is in flight" }).summary,
 		"Not drafted: a turn is in flight.",

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { catalogFacets, catalogKinds } from "../client/pages/hub-extension-model.js";
 import {
 	componentSentence,
 	copyOperations,
@@ -135,4 +136,18 @@ test("disk, recipe admission and the headline stay separate facts", () => {
 	assert.equal(outcomeHeadline(outcome({ error: { code: "verification", message: "m", next: "n" } })).tone, "warn");
 	assert.equal(outcomeHeadline(outcome({ status: "failed" })).text, "Could not install skill:demo in your user packs");
 	assert.equal(outcomeHeadline(outcome({ status: "unattempted" })).tone, "unverified");
+});
+
+test("catalog facets label each pack kind consistently with the TUI hub", () => {
+	const packs = [
+		pkg({ ref: "plugin:a", kind: "plugin", name: "a" }),
+		pkg({ ref: "skill:b", kind: "skill", name: "b" }),
+		pkg({ ref: "extension:c", kind: "extension", name: "c" }),
+	];
+	assert.deepEqual(catalogFacets(packs, catalogKinds(packs)), [
+		{ name: "all", label: "All kinds", count: 3 },
+		{ name: "skill", label: "Skills", count: 1 },
+		{ name: "plugin", label: "Plugins", count: 1 },
+		{ name: "extension", label: "Extensions", count: 1 },
+	]);
 });

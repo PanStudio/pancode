@@ -184,16 +184,17 @@ function userToOllama(content: string | (TextContent | ImageContent)[]): OllamaM
 	return out;
 }
 
-function assistantToOllama(content: AssistantMessage["content"]): OllamaMessage {
+function assistantToOllama(msg: AssistantMessage, targetModel: Model<"ollama-native">): OllamaMessage {
+	const sameModel = msg.provider === targetModel.provider && msg.api === targetModel.api && msg.model === targetModel.id;
 	const textParts: string[] = [];
 	const toolCalls: OllamaToolCall[] = [];
 	const thinkingParts: string[] = [];
-	for (const block of content) {
+	for (const block of msg.content) {
 		if (block.type === "text") {
 			textParts.push(block.text);
 		} else if (block.type === "toolCall") {
 			toolCalls.push({ function: { name: block.name, arguments: block.arguments } });
-		} else if (block.type === "thinking") {
+		} else if (block.type === "thinking" && sameModel) {
 			const thinkingVal = (block as ThinkingContent).thinking;
 			if (thinkingVal) {
 				thinkingParts.push(thinkingVal);
@@ -208,9 +209,9 @@ function assistantToOllama(content: AssistantMessage["content"]): OllamaMessage 
 	return out;
 }
 
-function translateMessage(msg: Message): OllamaMessage | null {
+function translateMessage(msg: Message, targetModel: Model<"ollama-native">): OllamaMessage | null {
 	if (msg.role === "user") return userToOllama(msg.content);
-	if (msg.role === "assistant") return assistantToOllama(msg.content);
+	if (msg.role === "assistant") return assistantToOllama(msg, targetModel);
 	if (msg.role === "toolResult") {
 		const text = msg.content
 			.filter((b): b is TextContent => b.type === "text")
@@ -221,13 +222,13 @@ function translateMessage(msg: Message): OllamaMessage | null {
 	return null;
 }
 
-function buildMessages(context: Context): OllamaMessage[] {
+function buildMessages(context: Context, targetModel: Model<"ollama-native">): OllamaMessage[] {
 	const messages: OllamaMessage[] = [];
 	if (context.systemPrompt && context.systemPrompt.length > 0) {
 		messages.push({ role: "system", content: context.systemPrompt });
 	}
 	for (const msg of context.messages) {
-		const translated = translateMessage(msg);
+		const translated = translateMessage(msg, targetModel);
 		if (translated) messages.push(translated);
 	}
 	return messages;
@@ -242,7 +243,7 @@ function buildRequest(
 ): ChatRequest & { stream: true } {
 	const req: ChatRequest & { stream: true } = {
 		model: model.id,
-		messages: buildMessages(context),
+		messages: buildMessages(context, model),
 		stream: true,
 		// Only pin loads we can own and release. Otherwise use the server's policy.
 		...(pin ? { keep_alive: -1 } : {}),

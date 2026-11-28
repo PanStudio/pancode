@@ -20,6 +20,10 @@ interface AutonomyMenu {
 	rows: Array<{ level: AutonomyLevel; description: string; current: boolean; disabled: boolean }>;
 	/** The paragraph shown before the second press that switches to `yolo`. */
 	confirmation: string;
+	/** The session's level, offered as the saved default for new sessions when the two differ. */
+	saveDefault?: AutonomyLevel;
+	/** The paragraph shown before the second press that saves `yolo` as the default. */
+	defaultConfirmation: string;
 }
 
 /** The engine's description of one mode, verbatim, or a plain statement that it sent none. */
@@ -27,10 +31,13 @@ function modeDescription(autonomy: Pick<AutonomyRead, "modes">, level: AutonomyL
 	return autonomy.modes?.find((mode) => mode.id === level)?.description ?? UNDESCRIBED_MODE;
 }
 
-export function autonomyMenu(autonomy: AutonomyRead): AutonomyMenu {
+/** `saved` is the default new sessions start with, when the settings can be read and saved. */
+export function autonomyMenu(autonomy: AutonomyRead, saved?: AutonomyLevel): AutonomyMenu {
 	const unrecognized = autonomy.unrecognized;
+	const offer = unrecognized === undefined && saved !== undefined && saved !== autonomy.level;
 	return {
 		...(unrecognized !== undefined ? { unrecognized } : {}),
+		...(offer ? { saveDefault: autonomy.level } : {}),
 		rows: AUTONOMY_LEVELS.map((level) => ({
 			level,
 			description: modeDescription(autonomy, level),
@@ -38,6 +45,7 @@ export function autonomyMenu(autonomy: AutonomyRead): AutonomyMenu {
 			disabled: unrecognized !== undefined,
 		})),
 		confirmation: `Switch this session to YOLO? ${modeDescription(autonomy, "yolo")} It lasts until the session closes.`,
+		defaultConfirmation: `Start every new session in YOLO? ${modeDescription(autonomy, "yolo")} It lasts until you save Default again.`,
 	};
 }
 

@@ -21,6 +21,7 @@ import {
 } from "../../src/engine/tui.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
 import { openSessionOverlay, SESSION_ESCAPE_GRACE_MS } from "../../src/interactive/overlays/session-selector.js";
+import { filterSessions } from "../../src/interactive/overlays/session-selector-search.js";
 import { PancodeEditor } from "../../src/interactive/pancode-editor.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -363,4 +364,46 @@ it("closed sessions carry no success claim, and the legend names the row marker 
 	assert.doesNotMatch(f.lines().join("\n"), /✓/u);
 	assert.ok(f.lines().some((line) => line.includes("◌ 3 turns")));
 	assert.ok(f.lines().some((line) => line.includes("● open in a running PanCode · ◌ not open")));
+});
+
+it("matches session ids and previews by substring only while keeping fuzzy search on name, cwd and labels", () => {
+	const uuidSession = session("a1b2c3d4-e5f6-7890-abcd-ef1234567890", {
+		name: "solver",
+		cwd: "/workspace/fluid-sim",
+		labels: ["checkpoint-v2"],
+		firstMessagePreview: "analyze beta gamma delta",
+	});
+	const fuzzyCwdSession = session("other-id", {
+		name: "unrelated",
+		cwd: "/workspace/s-o-l-v-e-r",
+		firstMessagePreview: "nothing here",
+	});
+
+	// Scattered digits in UUID or scattered letters in preview must not match.
+	assert.deepEqual(filterSessions([uuidSession], "12390"), []);
+	assert.deepEqual(filterSessions([uuidSession], "abgd"), []);
+
+	// Contiguous substrings in id and preview still match.
+	assert.deepEqual(
+		filterSessions([uuidSession], "a1b2c3d4").map((s) => s.id),
+		[uuidSession.id],
+	);
+	assert.deepEqual(
+		filterSessions([uuidSession], "beta gamma").map((s) => s.id),
+		[uuidSession.id],
+	);
+
+	// Fuzzy matching still works on name, cwd and labels, and exact name beats scattered cwd.
+	assert.deepEqual(
+		filterSessions([uuidSession], "slvr").map((s) => s.id),
+		[uuidSession.id],
+	);
+	assert.deepEqual(
+		filterSessions([uuidSession], "chkpnt").map((s) => s.id),
+		[uuidSession.id],
+	);
+	assert.deepEqual(
+		filterSessions([fuzzyCwdSession, uuidSession], "solver").map((s) => s.id),
+		[uuidSession.id, fuzzyCwdSession.id],
+	);
 });

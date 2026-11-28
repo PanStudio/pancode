@@ -6,7 +6,6 @@ import { sha256Hex } from "../../core/hash.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { SpawnedDelegation } from "./acp-attempt-state.js";
-import { renameStoredAssignment } from "./assignment-store.js";
 import { joinAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { DEFAULT_ACP_STALL_TIMEOUT_MS, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
@@ -73,14 +72,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			runRegistryRef.update(envelope.id, { recording: recordingJournal.start(envelope.id, LOCAL_RUN_NODE) });
 		delegation.runIdForPermissionAudit = envelope.id;
 		lineage = rt.control.lineageFor(req, envelope.id);
-		const queuedAs = launch.lease.assignmentId;
-		if (req.lineage === undefined) {
-			if (launch.lease.assignmentId !== lineage.rootRunId) {
-				rt.capacity.capacityAdmission.rename(launch.lease.leaseId, lineage.rootRunId);
-				await renameStoredAssignment(launch.lease.assignmentId, lineage.rootRunId);
-			}
-			launch.adopt(lineage.rootRunId);
-		}
+		const queuedAs = rt.capacity.adoptLaunchLease(req, launch, lineage);
 		identity = detectRunIdentity();
 		const seat = delegation.ledgerSeat;
 		const joined =
@@ -172,7 +164,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			reportDispatchDiagnostic("kill orphaned ACP agent after ledger failure", killError);
 		}
 		await closeRunJournal();
-		await launch.fail(error);
+		launch.fail();
 		throw error;
 	}
 

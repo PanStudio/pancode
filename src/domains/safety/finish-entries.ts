@@ -67,8 +67,8 @@ export function successfulToolResultId(entry: unknown): string | null {
 	// A call the safety rails refused or the registry settled as an error ran
 	// nothing. The persisted verdict says so even when `isError` is false: a
 	// denied write is not a change, and a denied test run is not validation.
-	if (payload.outcome === "blocked" || payload.outcome === "error" || typeof payload.blockReason === "string")
-		return null;
+	// `blockReason` alone decides nothing: an error carries its message there too.
+	if (payload.outcome === "blocked" || payload.outcome === "error") return null;
 	const result = asRecord(payload.result);
 	const details = asRecord(result?.details);
 	if (result?.kind === "error" || details?.kind === "error") return null;
@@ -83,7 +83,8 @@ export function ranToNonzeroExitResultId(entry: unknown): string | null {
 	const record = asRecord(entry);
 	if (record?.kind !== "message" || record.role !== "tool_result") return null;
 	const payload = asRecord(record.payload);
-	if (payload === null || payload.outcome === "blocked" || typeof payload.blockReason === "string") return null;
+	// A failed command settles as an error with its message in `blockReason`; only a blocked outcome is a refusal.
+	if (payload === null || payload.outcome === "blocked") return null;
 	const details = asRecord(asRecord(payload.result)?.details);
 	if (asRecord(details?.chainAdmission)?.outcome === "blocked") return null;
 	if (typeof details?.exitCode !== "number" || details.exitCode === 0) return null;

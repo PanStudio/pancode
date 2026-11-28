@@ -49,7 +49,7 @@ export const leaves = [
 	}),
 	defineCommandSpec({
 		path: ["hub", "import"],
-		summary: "review and import a plugin package or a bare skill from a local directory or a GitHub tree URL",
+		summary: "review and import a plugin pack or a bare skill from a local directory or a GitHub tree URL",
 		hidden: false,
 		usage: "hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]",
 	}),

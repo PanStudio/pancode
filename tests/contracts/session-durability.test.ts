@@ -493,4 +493,31 @@ describe("session durability boundary", () => {
 		strictEqual(read.lines[1]?.kind, "event");
 		strictEqual(read.lines[1]?.seq, 2);
 	});
+
+	it("replaces a 150k-entry session without throwing a spread RangeError", async () => {
+		const { meta, writer } = createSession({ cwd: scratch.dir });
+		const count = 150_000;
+		const entries: Array<{
+			kind: string;
+			turnId: string;
+			parentTurnId: string | null;
+			timestamp: string;
+			role: string;
+			payload: null;
+		}> = new Array(count);
+		for (let i = 0; i < count; i += 1) {
+			entries[i] = {
+				kind: "message",
+				turnId: `t${i}`,
+				parentTurnId: i === 0 ? null : `t${i - 1}`,
+				timestamp: "2026-06-11T00:00:00.000Z",
+				role: "user",
+				payload: null,
+			};
+		}
+		writer.replaceEntries(entries);
+		await writer.close();
+		const tree = JSON.parse(readFileSync(sessionPaths(meta).tree, "utf8")) as unknown[];
+		strictEqual(tree.length, count);
+	});
 });
