@@ -13,7 +13,7 @@ import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { holdCutOffText, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import {
 	responseModelIdWords,
-	runGatewayRoutingLabel,
+	runModelRoutingLabel,
 	runResponseModelIdObservationLabel,
 } from "../tools/dispatch-event-text.js";
 import type { RunCompletionV2 } from "./modes/run-json-schema-v2.js";
@@ -366,6 +366,6 @@ function formatResultLine(
 		served === null
 			? requested
 			: `${requested} (${served.servedAsRequested ? `${served.calls} call${served.calls === 1 ? "" : "s"}` : served.text})`;
-	const gatewayRouting = runGatewayRoutingLabel(r);
-	return `result: ${r.runId} agent=${r.agentId} exit=${r.exitCode}${verification} connection=${r.targetId} model=${model}${gatewayRouting ? ` ${gatewayRouting}` : ""} tokens=${renderFactField(r.spend.totalTokens)}${reasoning}${failure} start=${r.startedAt} end=${r.endedAt}`;
+	const modelRouting = runModelRoutingLabel(r);
+	return `result: ${r.runId} agent=${r.agentId} exit=${r.exitCode}${verification} connection=${r.targetId} model=${model}${modelRouting ? ` ${modelRouting}` : ""} tokens=${renderFactField(r.spend.totalTokens)}${reasoning}${failure} start=${r.startedAt} end=${r.endedAt}`;
 }
