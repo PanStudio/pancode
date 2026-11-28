@@ -17,7 +17,7 @@ const AFTER_SAVE = [
 	"settings-controls",
 	"settings-report",
 	"config-graph",
-	"targets",
+	"connections",
 	"routing",
 ] as const;
 

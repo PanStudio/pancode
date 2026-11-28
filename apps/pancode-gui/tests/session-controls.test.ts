@@ -616,7 +616,7 @@ test("cancel mid-stream has one terminal and an old cancel cannot cancel the nex
 	assert.equal(h.supervisor.get(session.id).turns.at(-1)?.status, "running");
 	assert.equal((await h.post(`/api/sessions/${session.id}/turns/${next.turnId}/cancel`)).status, 200);
 });
-test("safe settings reject extra keys before ACP, project four keys, and expose bounded targets/probes/autonomy", {
+test("safe settings reject extra keys before ACP, project four keys, and expose bounded connections/probes/autonomy", {
 	timeout: 15000,
 }, async (t) => {
 	const h = await harness({}, { scenario: "markdown", env: { PANCODE_WEB_FIXTURE_ROUTE: "1" } });
@@ -644,10 +644,10 @@ test("safe settings reject extra keys before ACP, project four keys, and expose 
 	);
 	assert.equal(changed.settings.chat.model, "next-model");
 	assert.equal(changed.settings.chat.thinkingLevel, "high");
-	const targets = await json(await h.request(`${base}/connections`), routes.sessionTargets.response);
+	const targets = await json(await h.request(`${base}/connections`), routes.sessionConnections.response);
 	assert.equal(targets.truncated, true);
 	assert.doesNotMatch(JSON.stringify(targets), /apiKey|must-be-stripped/);
-	const probe = await json(await h.post(`${base}/connections/fixture/probe`), routes.probeSessionTarget.response);
+	const probe = await json(await h.post(`${base}/connections/fixture/probe`), routes.probeSessionConnection.response);
 	assert.equal(probe.healthy, true);
 	assert.equal(probe.latencyMs, 5);
 	const autonomy = await json(

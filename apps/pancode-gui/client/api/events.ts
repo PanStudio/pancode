@@ -402,7 +402,7 @@ export function subscribe(
 		for (const id of configured) {
 			const held = sessionBuffer(id);
 			if (!resumed.has(id) && (held.hasGap || !held.value?.telemetry?.autonomy)) refreshAutonomy(id);
-			for (const key of ["session-settings", "session-targets", "session-context"]) {
+			for (const key of ["session-settings", "session-connections", "session-context"]) {
 				void queries.cancelQueries({ queryKey: [key, id] });
 				void queries.invalidateQueries({ queryKey: [key, id] });
 			}

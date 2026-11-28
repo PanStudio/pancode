@@ -97,7 +97,7 @@ export class ConnectionsService {
 	async mutate(workspaceId: string | null, id: string, action: "probe" | "use" | "remove" | "signout", key: string) {
 		const cwd = await this.workspaces.cwd(workspaceId);
 		return this.operations.create({
-			kind: `targets.${action}`,
+			kind: `connections.${action}`,
 			scope: workspaceId ?? "installation",
 			key,
 			fingerprint: fingerprint({ workspaceId, id, action }),
@@ -111,7 +111,7 @@ export class ConnectionsService {
 							: "PanCode is updating user connection settings.",
 				);
 				let probe: AcpConnectionProbe | undefined;
-				let probedTargets: CliConnections | undefined;
+				let probedConnections: CliConnections | undefined;
 				try {
 					if (action === "probe") {
 						const result = await this.control(
@@ -130,9 +130,9 @@ export class ConnectionsService {
 							signal,
 						);
 						probe = result.probe;
-						probedTargets = result.connections;
+						probedConnections = result.connections;
 					} else {
-						await this.runner.run({ kind: `targets.${action}`, id }, cwd, signal);
+						await this.runner.run({ kind: `connections.${action}`, id }, cwd, signal);
 					}
 				} catch (error) {
 					// The runner keeps no stderr, so the two reasons `auth logout` exits non-zero are named here.
@@ -146,7 +146,7 @@ export class ConnectionsService {
 				let targets: CliConnections;
 				let settings: Awaited<ReturnType<SettingsService["settings"]>> | undefined;
 				try {
-					targets = probedTargets ?? (await this.list(workspaceId));
+					targets = probedConnections ?? (await this.list(workspaceId));
 					if (action === "use") settings = await this.settings.settings(workspaceId ?? undefined);
 				} catch (error) {
 					if (action === "probe") throw error;

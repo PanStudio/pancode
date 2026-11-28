@@ -38,7 +38,7 @@ export interface OpenAICompatSynthesisInput {
 	defaultCapabilities: CapabilityFlags;
 	apiFamily?: RuntimeApiFamily;
 	provider: string;
-	baseUrlForConnection?: (targetUrl: string) => string;
+	baseUrlForConnection?: (connectionUrl: string) => string;
 }
 
 export function synthesizeOpenAICompatModel(input: OpenAICompatSynthesisInput): Model<Api> {
