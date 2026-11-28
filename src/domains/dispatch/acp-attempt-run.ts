@@ -4,8 +4,10 @@
 import { sha256Hex } from "../../core/hash.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
 import { isRecord } from "../../core/type-guards.js";
+import { capabilityRow } from "../agentives/index.js";
 import type { SpawnedDelegation } from "./acp-attempt-state.js";
 import { renameStoredAssignment } from "./assignment-store.js";
+import { joinAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { DEFAULT_ACP_STALL_TIMEOUT_MS, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -79,7 +81,24 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			launch.adopt(lineage.rootRunId);
 		}
 		identity = detectRunIdentity();
+		const seat = delegation.ledgerSeat;
+		const joined =
+			seat !== null &&
+			joinAttemptSeat(seat, {
+				agent: req.agentId,
+				role: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0),
+				run: envelope.id,
+				node: LOCAL_RUN_NODE.id,
+				route: { target: targetId, model: wireModelId },
+				capabilities: capabilityRow({
+					runtime: { id: runtimeId, kind: "acp-delegation" },
+					delegated: true,
+					steers: acp.steer !== undefined,
+					bridgesLedger: false,
+				}),
+			});
 		runRegistryRef.update(envelope.id, {
+			...(joined ? { ledgerLocator: { ledger: seat.ref.id, collective: seat.ref.collective, member: seat.member } } : {}),
 			budget: budgetEnvelope,
 			status: "running",
 			pid: acp.pid,

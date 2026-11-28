@@ -6,6 +6,7 @@ import { openAcpRun } from "./acp-attempt-run.js";
 import { settleAcpRun } from "./acp-attempt-settle.js";
 import { spawnAcpPeer } from "./acp-attempt-spawn.js";
 import type { AcpDelegationState } from "./acp-attempt-state.js";
+import { failAttemptSeat, seatAttempt } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
@@ -30,6 +31,39 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 	}> {
 		// Filled phase by phase; each phase reads only what an earlier one set.
 		const delegation = {} as AcpDelegationState;
+		delegation.ledgerSeat = req.ledger === undefined ? null : await seatAttempt(req.ledger);
+		let running: Awaited<ReturnType<typeof openDelegation>>;
+		try {
+			running = await openDelegation(
+				delegation,
+				req,
+				settings,
+				timing,
+				routeDecision,
+				probeClaims,
+				observer,
+				hostRun,
+				signal,
+			);
+		} catch (error) {
+			// Admission, spawn or run setup threw: no run will seal, so the seat's attempt ends here.
+			failAttemptSeat(delegation.ledgerSeat, error, signal?.aborted);
+			throw error;
+		}
+		return await settleAcpRun(rt, running);
+	}
+
+	async function openDelegation(
+		delegation: AcpDelegationState,
+		req: DispatchRequest,
+		settings: EffectiveSettings,
+		timing: RunPhaseMarks,
+		routeDecision: RouteDecisionV1,
+		probeClaims: ProbeClaim[],
+		observer?: DispatchAdmissionObserver,
+		hostRun?: DispatchPreparationOptions["hostRun"],
+		signal?: AbortSignal,
+	) {
 		const admittedDelegation = Object.assign(
 			delegation,
 			await admitAcpDelegation(
@@ -46,8 +80,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 			),
 		);
 		const spawnedDelegation = Object.assign(admittedDelegation, await spawnAcpPeer(rt, admittedDelegation));
-		const runningDelegation = Object.assign(spawnedDelegation, await openAcpRun(rt, spawnedDelegation));
-		return await settleAcpRun(rt, runningDelegation);
+		return Object.assign(spawnedDelegation, await openAcpRun(rt, spawnedDelegation));
 	}
 
 	return {

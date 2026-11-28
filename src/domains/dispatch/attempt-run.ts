@@ -3,6 +3,7 @@
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
+import { capabilityRow } from "../agentives/index.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
 import { renameStoredAssignment } from "./assignment-store.js";
 import { followSeat, joinAttemptSeat } from "./attempt-ledger.js";
@@ -17,7 +18,7 @@ import { nodeComponentRemedyEvent } from "./failure-classification.js";
 import { runLedgerProjection } from "./path-scope.js";
 import { publishedLineage } from "./run-finish.js";
 import { malformedWorkerStdoutLineCount } from "./run-outcome-detail.js";
-import type { RunEnvelope, RunResult } from "./types.js";
+import { type RunEnvelope, type RunResult, runKindSupportsLiveSteering } from "./types.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "./worker-spawn.js";
 
 export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttempt) {
@@ -102,23 +103,23 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		const seat = attempt.ledgerSeat;
 		if (seat !== null) {
 			const http = lifecycle.runtimeKind === "http";
-			// B1 capability row: an HTTP worker reads its board and proposes over
-			// the wire; a CLI peer has neither channel.
-			joinAttemptSeat(seat, {
+			const joined = joinAttemptSeat(seat, {
 				agent: req.agentId,
 				role: lifecycle.runRole,
 				run: envelope.id,
 				node: placed.id,
 				route: { target: lifecycle.target.target.id, model: lifecycle.target.wireModelId },
-				capabilities: {
-					hostFacts: false,
-					readBoard: http,
-					propose: http,
-					peerData: false,
-					directive: false,
-					abort: false,
-				},
+				capabilities: capabilityRow({
+					runtime: { id: lifecycle.target.runtime.id, kind: lifecycle.runtimeKind },
+					delegated: false,
+					steers: runKindSupportsLiveSteering(lifecycle.runtimeKind),
+					bridgesLedger: false,
+				}),
 			});
+			if (joined)
+				runRegistryRef.update(envelope.id, {
+					ledgerLocator: { ledger: seat.ref.id, collective: seat.ref.collective, member: seat.member },
+				});
 			// The pager starts at cursor 0, so this worker's first pages are a
 			// snapshot of its view whatever its spawn timing was, then deltas. A
 			// held follower has no ledger channel until its worker exists, so that

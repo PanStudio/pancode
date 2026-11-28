@@ -215,6 +215,8 @@ export class AgentLedger {
 				return refuse("invalid", `attempt ${ingress.attempt} is not admitted in ${view.id}`);
 			if (attempt.end !== undefined)
 				return refuse("closed", `attempt ${ingress.attempt} has ended; the ledger takes no more posts from it`);
+			if (view.members.find((seat) => seat.id === ingress.member)?.join?.capabilities.propose === false)
+				return refuse("invalid", `${ingress.member}'s runtime cannot post to the ledger`);
 			if ((this.postsByRun.get(ingress.run) ?? 0) >= LEDGER_POSTS_PER_ATTEMPT) {
 				return refuse("budget", `post budget spent: ${LEDGER_POSTS_PER_ATTEMPT} posts per attempt`);
 			}

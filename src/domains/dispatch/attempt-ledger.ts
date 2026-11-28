@@ -128,12 +128,29 @@ const PREVIEW_MAX_CHARS = 1000;
 const PREVIEW_MARKER = "… [preview truncated]";
 
 /**
- * Record how the attempt ended. The preview is the final report's head; a run whose output carries flow restrictions
- * ends without one, so the end itself stays visible to every reader of the collective.
+ * End a seat whose attempt failed before it could settle (route, spec, spawn or run setup threw). The worker never
+ * reached a run that seals, so this is its one end; a run that did join ends naming it.
+ */
+export function failAttemptSeat(
+	seat: AttemptLedgerSeat | null | undefined,
+	error: unknown,
+	canceled: boolean | undefined,
+): void {
+	if (seat === null || seat === undefined) return;
+	const detail = error instanceof Error ? error.message : String(error);
+	endAttemptSeat(seat, { outcome: canceled === true ? "canceled" : "failed", outcomeDetail: detail }, true);
+}
+
+const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
+
+/**
+ * Record how the attempt ended, citing the settlement: the digest of the journaled run.settled record. The preview is
+ * the final report's head; a run whose output carries flow restrictions ends without one, so the end itself stays
+ * visible to every reader of the collective.
  */
 export function endAttemptSeat(
 	seat: AttemptLedgerSeat,
-	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output">,
+	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output"> & { digest?: string },
 	restricted: boolean,
 ): void {
 	try {
@@ -142,6 +159,7 @@ export function endAttemptSeat(
 			attempt: seat.attempt,
 			...(seat.run === null ? { noRun: "cancelled-before-spawn" as const } : { run: seat.run }),
 			outcome: receipt.outcome,
+			...(receipt.digest !== undefined && SETTLEMENT_DIGEST.test(receipt.digest) ? { settlement: receipt.digest } : {}),
 			...(restricted || seat.run === null ? {} : { preview: reportPreview(seat.run, receipt) }),
 		});
 	} catch (error) {
