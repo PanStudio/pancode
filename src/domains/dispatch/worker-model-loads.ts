@@ -16,11 +16,11 @@
 import { isLoopbackUrl } from "../../core/project-target-urls.js";
 import { adoptWorkerLoadedModel } from "../../engine/apis/residency.js";
 import type { WorkerModelLoad } from "../../lib/worker-wire/protocol.js";
-import type { RuntimeDescriptor, TargetDescriptor } from "../providers/index.js";
+import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
 import type { RunNodeIdentity } from "./types.js";
 
 export interface WorkerModelLoadRoute {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	node: RunNodeIdentity;

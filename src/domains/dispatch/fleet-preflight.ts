@@ -35,8 +35,8 @@ import type { FleetProjectVerification } from "./fleet-project-verification.js";
 import {
 	evaluateRouteFacts,
 	type FactState,
+	type NodeConnectionFact,
 	type NodeResourceFact,
-	type NodeTargetFact,
 	type RouteFactEvaluationOptions,
 	type RouteFactRequirement,
 	type RouteFactVerdict,
@@ -52,7 +52,7 @@ export interface FleetPreflightChecks {
 }
 
 /** Targets to probe from the node, resolved from settings by the caller. */
-export interface FleetPreflightTarget {
+export interface FleetPreflightConnection {
 	id: string;
 	url?: string;
 	wireModelId?: string;
@@ -125,7 +125,7 @@ export interface FleetPreflightRecord {
 	 * different machine on every node, so these are the only endpoint facts that
 	 * may decide whether this node can serve that target.
 	 */
-	targets: NodeTargetFact[];
+	targets: NodeConnectionFact[];
 	/** Bounded resource facts for this node; unknown values stay null. */
 	resources: NodeResourceFact | null;
 	/** The node's OS sandbox; null when the node was not reached. */
@@ -269,7 +269,7 @@ export function routeFactVerdict(
 	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
 	options?: RouteFactEvaluationOptions,
 ): RouteFactVerdict {
-	const targets: NodeTargetFact[] = [];
+	const targets: NodeConnectionFact[] = [];
 	const resources: NodeResourceFact[] = [];
 	for (const record of records) {
 		targets.push(...record.targets);
@@ -479,7 +479,7 @@ export interface FleetPreflightRunOptions {
 	timeoutMs?: number;
 	now?: () => Date;
 	/** Targets to probe from this node; omitted means node health only. */
-	targets?: ReadonlyArray<FleetPreflightTarget>;
+	targets?: ReadonlyArray<FleetPreflightConnection>;
 }
 
 function parseUnknownableNumber(lines: ReadonlyArray<string>, prefix: string, scale = 1): number | null {
@@ -528,12 +528,12 @@ const fs = require('node:fs');
 })().catch(() => process.exitCode = 1);
 `;
 
-async function probeTargets(
+async function probeConnections(
 	node: SshNodeEndpoint,
-	targets: ReadonlyArray<FleetPreflightTarget>,
+	targets: ReadonlyArray<FleetPreflightConnection>,
 	sshBinary: string,
 	checkedAt: string,
-): Promise<NodeTargetFact[]> {
+): Promise<NodeConnectionFact[]> {
 	if (targets.length === 0) return [];
 	const result = await runCommandVector(sshBinary, buildSshArgs(node, `node -e ${shellQuote(TARGET_PROBE_SCRIPT)}`), {
 		input: JSON.stringify(targets),
@@ -623,7 +623,7 @@ export async function runFleetNodePreflight(
 	}
 	checks.reachable = true;
 	const lines = result.stdout.split("\n").map((line) => line.trim());
-	record.targets = await probeTargets(node, targets, sshBinary, checkedAt);
+	record.targets = await probeConnections(node, targets, sshBinary, checkedAt);
 	record.resources = {
 		nodeId: node.id,
 		labels: [...(node.labels ?? [])],

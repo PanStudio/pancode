@@ -36,7 +36,7 @@ import type { FleetChangeReturn } from "./fleet-change-return.js";
 import { assertFleetProjectAuthority, verifyFleetProject } from "./fleet-project-verification.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import { deriveEnvelopePhaseDurations } from "./phase-timing.js";
-import { routeAroundCoolingTarget } from "./retry-route-plan.js";
+import { routeAroundCoolingConnection } from "./retry-route-plan.js";
 import { type RouteRoleInput, toRouteCandidate } from "./route-decision.js";
 import type { RouteObservationHandle } from "./route-observer.js";
 import { reduceRouteQuality, routeQualityRun } from "./route-quality.js";
@@ -188,14 +188,14 @@ export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAtte
 export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAttempt) {
 	const {
 		agents,
-		assertTargetNotCoolingDown,
+		assertConnectionNotCoolingDown,
 		cooldownKey,
 		getEffectiveSettings,
 		previewNode,
 		providers,
 		resolveNode,
-		targetBreaker,
-		targetCooldownReason,
+		connectionBreaker,
+		connectionCooldownReason,
 		withLiveAutonomy,
 	} = rt.core;
 	const { options } = rt;
@@ -203,15 +203,15 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const { activeRouteObservation, checkoutRoot, preparation, probeClaims, requestedAt, settings, timing } = attempt;
 
 	req =
-		routeAroundCoolingTarget(
+		routeAroundCoolingConnection(
 			{
 				agents,
 				cooldownKey,
 				failoverModeFor: rt.retry.failoverModeFor,
 				providers,
 				routeCandidates: rt.route.routeCandidates,
-				targetBreaker,
-				targetCooldownReason,
+				connectionBreaker,
+				connectionCooldownReason,
 			},
 			req,
 			settings,
@@ -234,7 +234,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		req.responseSchema,
 		lifecycle.admission.allowedTools.length,
 	);
-	assertTargetNotCoolingDown(
+	assertConnectionNotCoolingDown(
 		req,
 		lifecycle.target.target.id,
 		lifecycle.target.runtime.id,
@@ -297,7 +297,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		model: lifecycle.target.wireModelId,
 		node: placement?.node?.id ?? "local",
 	};
-	const endpoint = rt.capacity.endpointCapacityForTarget(lifecycle.target.target.id);
+	const endpoint = rt.capacity.endpointCapacityForConnection(lifecycle.target.target.id);
 	rt.retryRun.assertRouteWithinApprovedEnvelope(req, effectiveRoute);
 	await rt.capacity.rebindReservationSlot(
 		req,

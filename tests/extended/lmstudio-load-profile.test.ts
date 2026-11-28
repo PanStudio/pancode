@@ -10,7 +10,7 @@ import { validateSettings } from "../../src/core/settings-validate.js";
 import { lmStudioRootUrl } from "../../src/domains/providers/runtimes/common/lmstudio-http.js";
 import lmstudio from "../../src/domains/providers/runtimes/local-native/lmstudio.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import {
 	effectiveLmStudioLoad,
 	lmStudioDeploymentFromModelInfo,
@@ -218,7 +218,7 @@ describe("LM Studio load profile", () => {
 	it("a direct LM Studio target loads with the profile, then reuses the matching instance", async () => {
 		const server = await startLmStudio({ "qwen3.8-27b": [] });
 		try {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
@@ -239,7 +239,12 @@ describe("LM Studio load profile", () => {
 	it("a direct LM Studio target reloads an instance another client loaded with GUI defaults", async () => {
 		const server = await startLmStudio({ "qwen3.8-27b": [{ id: "qwen3.8-27b", config: GUI_DEFAULTS }] });
 		try {
-			const target: TargetDescriptor = { id: "dynamo", runtime: "lmstudio", url: server.url, lmstudio: { load: PROFILE } };
+			const target: ConnectionDescriptor = {
+				id: "dynamo",
+				runtime: "lmstudio",
+				url: server.url,
+				lmstudio: { load: PROFILE },
+			};
 			const model = lmstudio.synthesizeModel(target, "qwen3.8-27b", null) as Model<"openai-completions">;
 			await turn(model);
 			deepStrictEqual(server.unloads, ["qwen3.8-27b"]);
@@ -260,7 +265,7 @@ describe("LM Studio load profile", () => {
 		const notices: ResidencyNotice[] = [];
 		setResidencyNoticeSink((notice) => notices.push(notice));
 		try {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
@@ -294,7 +299,7 @@ describe("LM Studio load profile", () => {
 			},
 		]);
 		try {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "blade",
 				runtime: "litellm",
 				url: gateway.url,
@@ -320,7 +325,7 @@ describe("LM Studio load profile", () => {
 		const notices: ResidencyNotice[] = [];
 		setResidencyNoticeSink((notice) => notices.push(notice));
 		try {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
@@ -358,7 +363,7 @@ describe("LM Studio load profile", () => {
 		const notices: ResidencyNotice[] = [];
 		setResidencyNoticeSink((notice) => notices.push(notice));
 		try {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
@@ -384,7 +389,7 @@ describe("LM Studio load profile", () => {
 	it("a context inherited from the target profile is still clamped beside a neighbour", async () => {
 		const server = await startLmStudio({ "qwen3.8-27b": [], ...NEIGHBOUR });
 		try {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
@@ -404,7 +409,7 @@ describe("LM Studio load profile", () => {
 	it("a user-managed target is never unloaded or loaded", async () => {
 		const server = await startLmStudio({ "qwen3.8-27b": [{ id: "qwen3.8-27b", config: GUI_DEFAULTS }] });
 		try {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
@@ -432,7 +437,7 @@ describe("LM Studio load profile", () => {
 			},
 		]);
 		try {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "blade",
 				runtime: "litellm",
 				url: gateway.url,
@@ -468,7 +473,7 @@ describe("LM Studio load profile", () => {
 			},
 		]);
 		try {
-			const target: TargetDescriptor = { id: "blade", runtime: "litellm", url: gateway.url };
+			const target: ConnectionDescriptor = { id: "blade", runtime: "litellm", url: gateway.url };
 			await turn(litellm.synthesizeModel(target, "dynamo/q", null) as Model<"openai-completions">);
 			deepStrictEqual(lm.controlAuth, [], "no LM Studio control call at all");
 			strictEqual(gateway.chats.length, 1);
@@ -515,7 +520,7 @@ async function killed(child: ChildProcess): Promise<void> {
 }
 
 describe("LM Studio load ownership across PanCode processes", () => {
-	const directTarget = (url: string): TargetDescriptor => ({
+	const directTarget = (url: string): ConnectionDescriptor => ({
 		id: "dynamo",
 		runtime: "lmstudio",
 		url,

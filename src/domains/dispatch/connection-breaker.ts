@@ -20,11 +20,11 @@
 /** Ceiling for the doubled probe-failure cooldown: five minutes. */
 export const MAX_TARGET_BREAKER_COOLDOWN_MS = 300_000;
 
-export type TargetBreakerBlock =
+export type ConnectionBreakerBlock =
 	| { kind: "open"; remainingMs: number; reason: string }
 	| { kind: "probing"; reason: string };
 
-export type TargetBreakerOutcome = "success" | "failure" | "neutral";
+export type ConnectionBreakerOutcome = "success" | "failure" | "neutral";
 
 /** Where a breaker stands: counting failures, cooling down, letting one probe through, or ready to probe. */
 const BREAKER_STATES = ["closed", "open", "probing", "half-open"] as const;
@@ -37,7 +37,7 @@ export type BreakerState = (typeof BREAKER_STATES)[number];
  * it carries consecutive failures below the threshold. remainingMs is read
  * from the injected monotonic clock and is only meaningful in this process.
  */
-export interface TargetBreakerRouteSnapshot {
+export interface ConnectionBreakerRouteSnapshot {
 	key: string;
 	state: BreakerState;
 	remainingMs: number;
@@ -45,7 +45,7 @@ export interface TargetBreakerRouteSnapshot {
 	consecutiveFailures: number;
 }
 
-export interface TargetBreakerOptions {
+export interface ConnectionBreakerOptions {
 	monotonicNow: () => number;
 	/** Base cooldown in ms; zero or less disables tripping. */
 	cooldownMs: () => number;
@@ -53,17 +53,17 @@ export interface TargetBreakerOptions {
 	threshold: () => number;
 }
 
-export interface TargetBreaker {
+export interface ConnectionBreaker {
 	/** Read-only view: why a dispatch could not use the route now, or null. */
-	blocked(key: string): TargetBreakerBlock | null;
+	blocked(key: string): ConnectionBreakerBlock | null;
 	/** Admission: like blocked(), but a half-open route is claimed as owner's probe. */
-	admit(key: string, owner: string): TargetBreakerBlock | null;
+	admit(key: string, owner: string): ConnectionBreakerBlock | null;
 	/** Give back a probe claim whose dispatch never started. */
 	release(key: string, owner: string): void;
 	/** Fold one run's outcome into the route. owner is the finished run's id. */
-	record(key: string, owner: string, outcome: TargetBreakerOutcome, reason: string): void;
+	record(key: string, owner: string, outcome: ConnectionBreakerOutcome, reason: string): void;
 	/** Read-only view of every route that is not closed and clean. Never claims a probe. */
-	snapshot(): TargetBreakerRouteSnapshot[];
+	snapshot(): ConnectionBreakerRouteSnapshot[];
 }
 
 interface RouteState {
@@ -74,11 +74,11 @@ interface RouteState {
 	open: { until: number; cooldownMs: number; reason: string; probeOwner: string | null } | null;
 }
 
-export function createTargetBreaker(options: TargetBreakerOptions): TargetBreaker {
+export function createConnectionBreaker(options: ConnectionBreakerOptions): ConnectionBreaker {
 	const routes = new Map<string, RouteState>();
 	const maxCooldownMs = MAX_TARGET_BREAKER_COOLDOWN_MS;
 
-	function blockOf(state: RouteState | undefined, owner: string | null): TargetBreakerBlock | null {
+	function blockOf(state: RouteState | undefined, owner: string | null): ConnectionBreakerBlock | null {
 		const open = state?.open;
 		if (!open) return null;
 		const remainingMs = open.until - options.monotonicNow();
@@ -96,7 +96,7 @@ export function createTargetBreaker(options: TargetBreakerOptions): TargetBreake
 		admit: (key, owner) => blockOf(routes.get(key), owner),
 		snapshot() {
 			const now = options.monotonicNow();
-			const rows: TargetBreakerRouteSnapshot[] = [];
+			const rows: ConnectionBreakerRouteSnapshot[] = [];
 			for (const [key, state] of routes) {
 				const open = state.open;
 				if (open === null) {

@@ -5,7 +5,7 @@ import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js"
 import { renderUsdEstimate, renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
 import { resolveAuthTarget, resolveRuntimeAuthTarget } from "../providers/auth/index.js";
 import type { EffectivePricing } from "../providers/catalog.js";
-import type { RuntimeDescriptor, TargetDescriptor } from "../providers/index.js";
+import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
 import { DEFAULT_QUOTA_CACHE_TTL_MS } from "../quota/cache.js";
 import { buildQuotaProviders, quotaProviderIdForRuntime } from "../quota/registry.js";
 import { quotaSharedStatePath, readSharedQuotaState } from "../quota/shared-state.js";
@@ -24,12 +24,12 @@ import {
 	SESSION_FORECAST_LIMIT,
 } from "./bundle-support.js";
 import type { DispatchLifecycleStage } from "./bundle-types.js";
+import type { ResolvedConnection } from "./connection-resolution.js";
 import type { BudgetEconomicsView, DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { agentRoleFactsResolver, withRunRole } from "./execution-role.js";
 import { freshQuotaDenial } from "./quota-denial.js";
 import { candidateForecastLines, type RouteCandidateForecast } from "./route-policy.js";
-import type { ResolvedTarget } from "./target-resolution.js";
 import { meterKnownUsd } from "./worker-event-fold.js";
 
 export function createBudgetGate(rt: DispatchRuntime) {
@@ -59,7 +59,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 	 * unchanged.
 	 */
 	async function assertNoFreshQuotaDenial(
-		target: TargetDescriptor,
+		target: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
 		route: string,
 	): Promise<void> {
@@ -251,7 +251,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		pricing: EffectivePricing,
 		settings: EffectiveSettings,
 		prompt: Pick<DispatchLifecycleStage, "systemPrompt" | "dynamicPromptMessages"> & {
-			target?: Pick<ResolvedTarget, "modelCapabilities">;
+			target?: Pick<ResolvedConnection, "modelCapabilities">;
 		},
 		signal?: AbortSignal,
 	): Promise<void> {

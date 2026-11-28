@@ -10,7 +10,7 @@
  * exactly as it would with System One absent.
  */
 
-import type { BreakerState } from "../dispatch/target-breaker.js";
+import type { BreakerState } from "../dispatch/connection-breaker.js";
 import type { ReadoutKind, RendererId, SemanticKind } from "./contract.js";
 import type { ProfileId } from "./profiles.js";
 

@@ -7,8 +7,8 @@
 
 import type { ProvidersContract } from "../../providers/contract.js";
 import type { LlmRequestAdmission } from "../../providers/one-shot.js";
+import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../providers/types/target-descriptor.js";
 
 export type EngineAuth = Partial<Pick<ProvidersContract, "auth">>["auth"];
 
@@ -27,7 +27,7 @@ export interface EngineHost {
  */
 export async function resolveToken(
 	host: EngineHost,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	signal: AbortSignal,
 ): Promise<string | undefined> {

@@ -7,9 +7,9 @@
  */
 
 import { probeJson } from "../../probe/http.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { DecideOptions, DecideResult, DecisionAnswer, DecisionQuestion } from "../../types/inference.js";
 import type { ProbeContext } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 
 interface SystemOneResponse {
 	model?: unknown;
@@ -27,7 +27,7 @@ function trimTrailingSlash(value: string): string {
  * a URL already ending in it is taken as the root it was meant to be rather
  * than posted to `/systemone/systemone`.
  */
-export function systemOneBaseUrl(target: TargetDescriptor, fallback: string): string {
+export function systemOneBaseUrl(target: ConnectionDescriptor, fallback: string): string {
 	const base = trimTrailingSlash(target.url ?? fallback);
 	return base.endsWith("/systemone") ? base.slice(0, -"/systemone".length) : base;
 }

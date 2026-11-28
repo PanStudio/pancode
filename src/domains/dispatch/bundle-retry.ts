@@ -24,7 +24,7 @@ import { createWriteRootPark } from "./write-root-requests.js";
 
 export function createRetryMachine(rt: DispatchRuntime) {
 	const { context } = rt;
-	const { agents, assignments, getEffectiveSettings, now, providers, targetCooldownReason } = rt.core;
+	const { agents, assignments, getEffectiveSettings, now, providers, connectionCooldownReason } = rt.core;
 	const retryQueue = new Map<string, RetryQueueEntry>();
 	const writeRootPark = createWriteRootPark<ActiveRun, RunResult>({
 		broker: rt.grants.grantBroker,
@@ -143,7 +143,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					failoverModeFor,
 					getEffectiveSettings,
 					providers,
-					targetCooldownReason,
+					connectionCooldownReason,
 				},
 				run,
 				unmetObligation,
@@ -168,7 +168,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					getEffectiveSettings,
 					memberRetryAttempt,
 					providers,
-					targetCooldownReason,
+					connectionCooldownReason,
 				},
 				run,
 				currentRetryReason,
