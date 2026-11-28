@@ -63,6 +63,17 @@ import { timeline } from "../domains/telemetry/read-model-timeline.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import { displayToolCall } from "../tools/gateway-display.js";
+import {
+	isNonEmptyString,
+	maybeSizeBytes,
+	messagePayload,
+	parseTime,
+	resultDetails,
+	safeTitle,
+	sessionEntries,
+	shortValue,
+	splitLinesCapped,
+} from "./view-artifacts/shared.js";
 
 export type ViewArtifactCategory =
 	| "changes"
@@ -210,30 +221,9 @@ export type ViewArtifactVerification =
 	| { ok: true; detail: string; compromised?: boolean }
 	| { ok: false; detail: string };
 
-function isNonEmptyString(value: unknown): value is string {
-	return typeof value === "string" && value.length > 0;
-}
-
-function parseTime(value: string | null | undefined): number {
-	if (!value) return 0;
-	const parsed = Date.parse(value);
-	return Number.isFinite(parsed) ? parsed : 0;
-}
-
 function formatLocalTime(value: string | null | undefined): string {
 	const timestamp = parseTime(value);
 	return timestamp <= 0 ? "unknown time" : clockLocal(timestamp);
-}
-
-function safeTitle(value: string, fallback: string): string {
-	const trimmed = value.replace(/\s+/g, " ").trim();
-	return trimmed.length > 0 ? trimmed : fallback;
-}
-
-function shortValue(value: string, maxLength = 12): string {
-	const trimmed = value.replace(/\s+/g, " ").trim();
-	if (trimmed.length <= maxLength) return trimmed;
-	return trimmed.slice(0, maxLength);
 }
 
 function formatOptionalString(value: string | null | undefined, fallback = "none"): string {
@@ -247,15 +237,6 @@ function formatDurationMs(value: number): string {
 function readStringField(record: Record<string, unknown>, key: string): string | null {
 	const value = record[key];
 	return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function maybeSizeBytes(path: string): number | undefined {
-	try {
-		const info = statSync(path);
-		return info.isFile() ? info.size : undefined;
-	} catch {
-		return undefined;
-	}
 }
 
 function sessionCurrentPath(stateDir: string, meta: SessionMeta | null | undefined): string | undefined {
@@ -457,12 +438,6 @@ async function readTextFileLinesCapped(
 		lines.push(`[truncated, open file directly: ${path}]`);
 	}
 	return { lines, truncated };
-}
-
-function splitLinesCapped(text: string, path?: string, maxLines = VIEW_ARTIFACT_LINE_CAP): string[] {
-	const lines = text.split(/\r?\n/);
-	if (lines.length <= maxLines) return lines;
-	return [...lines.slice(0, maxLines), `[truncated, open file directly${path ? `: ${path}` : ""}]`];
 }
 
 async function loadTextPath(path: string): Promise<ViewArtifactLoadResult> {
@@ -895,15 +870,6 @@ function resultText(result: unknown): string {
 	return "";
 }
 
-function resultDetails(result: unknown): Record<string, unknown> | null {
-	return isRecord(result) && isRecord(result.details) ? result.details : null;
-}
-
-function messagePayload(entry: SessionEntry): Record<string, unknown> | null {
-	if (entry.kind !== "message") return null;
-	return isRecord(entry.payload) ? entry.payload : null;
-}
-
 /** The capability a result came from: a gateway op=call names what it ran, as a direct call did. */
 function toolNameFor(entry: SessionEntry): string {
 	const payload = messagePayload(entry);
@@ -941,14 +907,6 @@ function dispatchResultForRun(entries: ReadonlyArray<SessionEntry>, runId: strin
 		if (text.length > 0) return text;
 	}
 	return null;
-}
-
-function sessionEntries(deps: ArtifactProviderDeps): ReadonlyArray<SessionEntry> {
-	try {
-		return deps.readSessionEntries?.() ?? [];
-	} catch {
-		return [];
-	}
 }
 
 export class DispatchArtifactProvider implements ArtifactProvider {
