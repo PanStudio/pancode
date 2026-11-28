@@ -287,7 +287,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				wireModelId: withoutDelegationStandInModel(req, lifecycle.agentConfig.id).model ?? lifecycle.agentConfig.id,
 				runtimeId: "acp",
 				node: previewNode({ ...req, node: "local" }).node,
-				thinkingLevel: null,
+				thinkingLevel: req.thinkingLevel ?? null,
 				// An external ACP agent runs its own tool loop, so PanCode cannot observe
 				// its surface. The named signature is that unknown, stated once.
 				toolSignature: ACP_TOOL_SIGNATURE,

@@ -63,6 +63,7 @@ export async function admitAcpDelegation(
 	});
 	rt.lifecycle.publishDispatchPathScope(req, lifecycle.pathScope);
 	req = withoutDelegationStandInModel(req, lifecycle.agentConfig.id);
+	const connectionId = `delegation:${lifecycle.agentConfig.id}`;
 	// continue_run (Phase 3.2): judged before the run takes a slot, so a refusal costs nothing.
 	const continuation =
 		req.continueRunId === undefined
@@ -71,10 +72,10 @@ export async function admitAcpDelegation(
 					runId: req.continueRunId,
 					row: rt.runs.requireLedger().get(req.continueRunId),
 					agentId: req.agentId,
+					connectionId,
 					ownerSessionId: req.ownerSessionId ?? null,
 				});
 	assertAcpWorkerIsolationAdmitted(settings?.safety.workerIsolation, lifecycle.agentConfig.id);
-	const connectionId = `delegation:${lifecycle.agentConfig.id}`;
 	const runtimeId = "acp";
 	const wireModelId = req.model ?? lifecycle.agentConfig.id;
 	assertConnectionNotCoolingDown(req, connectionId, runtimeId, wireModelId, probeClaims);
