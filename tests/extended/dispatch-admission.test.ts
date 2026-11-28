@@ -13,6 +13,7 @@ import type { DomainName } from "../../src/core/domain-loader.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
+import { routeValidationProjection } from "../../src/domains/dispatch/active-route-planner.js";
 import {
 	admit,
 	createCapacityAdmissionController,
@@ -1216,6 +1217,23 @@ describe("dispatch admission boundary", () => {
 		} finally {
 			await bundle.extension.stop?.();
 		}
+	});
+
+	it("strips host-only expect before validateJobSpec and restores it on projection", () => {
+		const request = {
+			agentId: "coder",
+			executionRole: "builder" as const,
+			task: "Write a failing test first",
+			cwd: tmpdir(),
+			expect: "red" as const,
+		};
+		const rejected = validateJobSpec(request);
+		strictEqual(rejected.ok, false);
+		match(rejected.errors.join("; "), /unknown key: expect/u);
+		const projection = routeValidationProjection(request, false);
+		const validated = validateJobSpec(projection.jobSpec);
+		strictEqual(validated.ok, true);
+		strictEqual(projection.restore(validated.spec).expect, "red");
 	});
 
 	it("orders capacity requests deterministically and fails closed at the queue bound", async () => {
