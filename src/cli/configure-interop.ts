@@ -17,7 +17,7 @@ import {
 } from "../domains/interop/index.js";
 import { printOk } from "./argv.js";
 import { askYesNo } from "./ask.js";
-import { railPrefix } from "./configure-target.js";
+import { railPrefix } from "./configure-connection.js";
 import { createInstallPresenter, type InstallPresenter, shortenPath } from "./install-presenter.js";
 import { canSelect, promptMultiSelect } from "./select.js";
 

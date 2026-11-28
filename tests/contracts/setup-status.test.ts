@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readSetupStatus } from "../../apps/pancode-gui/server/pancode/adapters/setup-status.js";
-import { firstMissing } from "../../src/cli/default-target.js";
+import { firstMissing } from "../../src/cli/default-connection.js";
 import { chatReadinessFinding } from "../../src/cli/doctor.js";
 import { assistantError } from "../../src/cli/modes/headless-run-events.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";

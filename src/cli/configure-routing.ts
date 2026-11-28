@@ -6,8 +6,8 @@ import { validateSettings } from "../core/settings-validate.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
+import { chatPickerModels, inventoryNote, resolveSupportedWireModels } from "./configure-connection.js";
 import type { ConfigurePrompts } from "./configure-prompts.js";
-import { chatPickerModels, inventoryNote, resolveSupportedWireModels } from "./configure-target.js";
 
 interface RouteSelectionIo {
 	rl: Pick<ConfigurePrompts, "choose">;
@@ -35,7 +35,7 @@ function saveRoute(role: "chat" | "fleet" | "memory", target: string | null, mod
 	});
 }
 
-export async function assignTarget(io: RouteSelectionIo, role: "chat" | "fleet" | "memory"): Promise<void> {
+export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fleet" | "memory"): Promise<void> {
 	const settings = readSettings();
 	const targets = settings.connections.filter((target) => {
 		const runtime = getRuntimeRegistry().get(target.runtime);

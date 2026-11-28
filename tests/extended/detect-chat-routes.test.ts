@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { buildDescriptor, DEFAULT_PORTS } from "../../src/cli/configure-target.js";
-import { classifyDefaultTarget } from "../../src/cli/default-target.js";
+import { buildDescriptor, DEFAULT_PORTS } from "../../src/cli/configure-connection.js";
+import { classifyDefaultConnection } from "../../src/cli/default-connection.js";
 import {
 	collectSetupCandidates,
 	detectChatRoutes,
@@ -120,7 +120,7 @@ test("a detected chat route saves configure's descriptor only when no chat choic
 		settingsPath(),
 		"version: 2\nconnections:\n  - { id: broken, runtime: anthropic, defaultModel: saved-model, auth: { apiKeyRef: missing } }\nchat: { connection: broken, model: saved-model }\n",
 	);
-	assert.equal(classifyDefaultTarget(readSettings()).kind, "missing-credential");
+	assert.equal(classifyDefaultConnection(readSettings()).kind, "missing-credential");
 	for (const dangling of [false, true]) {
 		if (dangling) writeFileSync(settingsPath(), "version: 2\nchat: { connection: deleted, model: saved-model }\n");
 		const before = readFileSync(settingsPath(), "utf8");

@@ -20,7 +20,7 @@ import {
 } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { columnWidths, formatColumnRow } from "./argv.js";
-import { ensureRegistryPopulated } from "./configure-target-setup.js";
+import { ensureRegistryPopulated } from "./configure-connection-setup.js";
 
 /**
  * What the connectable listing is a listing of.
@@ -42,7 +42,7 @@ export interface ConnectableProviderRow {
 	entry: ProviderSupportEntry;
 	/** The stored or environment credential; null for a runtime that signs in through its own CLI. */
 	status: ReturnType<ReturnType<typeof openAuthStorage>["statusForConnection"]> | null;
-	targetCount: number;
+	connectionCount: number;
 	/** The runtime's own login, once asked (`withOwnLogin`). */
 	login?: CopilotAuthState;
 }
@@ -88,7 +88,7 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 		.map((entry) => {
 			const runtime = getRuntimeRegistry().get(entry.runtimeId);
 			const targets = settings.connections.filter((target) => target.runtime === entry.runtimeId);
-			if (!entry.connectable) return { entry, status: null, targetCount: targets.length };
+			if (!entry.connectable) return { entry, status: null, connectionCount: targets.length };
 			let status = runtime
 				? auth.statusForConnection(resolveRuntimeAuthConnection(runtime), { includeFallback: false })
 				: null;
@@ -105,7 +105,7 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 					}
 				}
 			}
-			return { entry, status, targetCount: targets.length };
+			return { entry, status, connectionCount: targets.length };
 		});
 }
 
@@ -211,7 +211,7 @@ export async function withOwnLogin(
 	return Promise.all(
 		rows.map(async (row) =>
 			row.entry.runtimeId === OWN_LOGIN_RUNTIME
-				? { ...row, login: await copilotAuthState(operatorPresent && row.targetCount > 0) }
+				? { ...row, login: await copilotAuthState(operatorPresent && row.connectionCount > 0) }
 				: row,
 		),
 	);
@@ -232,7 +232,7 @@ export function renderConnectableProviderRows(rows: ReadonlyArray<ConnectablePro
 					: "disconnected";
 		return {
 			group: row.entry.group,
-			cells: [row.entry.runtimeId, row.entry.label, status, `connections=${row.targetCount}`],
+			cells: [row.entry.runtimeId, row.entry.label, status, `connections=${row.connectionCount}`],
 		};
 	});
 	const widths = columnWidths(renderedRows.map((row) => row.cells));

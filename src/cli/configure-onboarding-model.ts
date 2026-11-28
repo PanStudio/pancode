@@ -5,16 +5,7 @@ import type { ThinkingLevel } from "../core/defaults.js";
 import { THINKING_LEVELS } from "../core/defaults.js";
 import { recordProbedModelSnapshot, runtimeListsModelsLive } from "../domains/providers/index.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import { keyWaitsForRefusal, REFUSED_CREDENTIAL, warnRefused } from "./configure-onboarding-credential.js";
-import {
-	type Answers,
-	draftDescriptor,
-	guidedFlow,
-	type Step,
-	supportFor,
-	type Wizard,
-} from "./configure-onboarding-state.js";
-import type { WireModelInventory } from "./configure-target.js";
+import type { WireModelInventory } from "./configure-connection.js";
 import {
 	chatPickerModels,
 	inventoryGap,
@@ -24,7 +15,16 @@ import {
 	preferredModelFor,
 	resolveSupportedWireModels,
 	runtimeProbe,
-} from "./configure-target.js";
+} from "./configure-connection.js";
+import { keyWaitsForRefusal, REFUSED_CREDENTIAL, warnRefused } from "./configure-onboarding-credential.js";
+import {
+	type Answers,
+	draftDescriptor,
+	guidedFlow,
+	type Step,
+	supportFor,
+	type Wizard,
+} from "./configure-onboarding-state.js";
 
 /** Read the model list once per distinct set of connection answers. */
 async function modelInventory(
