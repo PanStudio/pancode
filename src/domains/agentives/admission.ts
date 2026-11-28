@@ -5,13 +5,11 @@
  * proposer cannot see reads exactly as one that does not exist.
  */
 import type { BodyOf, LedgerAuthor, LedgerEntry, ProposedBody } from "../../lib/worker-wire/agentives.js";
-import type { CollectiveView, TaskView } from "./fold.js";
+import { type CollectiveView, type TaskView, TERMINAL } from "./fold.js";
 
 export function missing(id: string): string {
 	return `${id} does not exist`;
 }
-
-const TERMINAL_TASK_STATES = new Set(["done", "failed", "cancelled", "skipped"]);
 
 function normalizeWritePrefix(value: string): string {
 	const stripped = value
@@ -99,7 +97,7 @@ export function checkGraphEdit(view: CollectiveView, edit: BodyOf<"graph.revise"
 		touched.add(taskId);
 		const task = tasks.get(taskId);
 		if (task === undefined) return missing(taskId);
-		if (TERMINAL_TASK_STATES.has(task.state)) {
+		if (TERMINAL.has(task.state)) {
 			return `task ${taskId} already settled (${task.state}); cannot cancel`;
 		}
 		cancelledNow.add(taskId);
@@ -138,7 +136,7 @@ function checkRevision(
 	nextWrites?: readonly string[],
 ): string | null {
 	if (task === undefined) return missing(change.task);
-	if (TERMINAL_TASK_STATES.has(task.state)) {
+	if (TERMINAL.has(task.state)) {
 		return `task ${change.task} is already ${task.state}; cannot revise settled work`;
 	}
 	if (change.base !== task.rev) {

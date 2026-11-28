@@ -22,7 +22,7 @@ export interface DirectiveRecorder {
 	rejected(sequence: number, reason: string): void;
 }
 
-export interface DirectiveRecorderOptions {
+interface DirectiveRecorderOptions {
 	ledger: { record(draft: HostEntryDraft): { id: string } };
 	collective: string;
 	member: string;

@@ -2,10 +2,20 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { type Component, stripTerminalSequences, type TUI, visibleWidth } from "../../src/engine/tui.js";
+import {
+	type Component,
+	getKeybindings,
+	KeybindingsManager,
+	setKeybindings,
+	stripTerminalSequences,
+	type TUI,
+	TUI_KEYBINDINGS,
+	visibleWidth,
+} from "../../src/engine/tui.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import { createLeaderMenu } from "../../src/interactive/leader-menu.js";
 import { centeredWindow, fitRow, fitRows } from "../../src/interactive/overlay-frame.js";
+import { listJump, scrollJump } from "../../src/interactive/overlays/confirm-once.js";
 import { GLYPH } from "../../src/interactive/theme/index.js";
 
 const WIDTHS = [60, 80, 120, 200] as const;
@@ -68,4 +78,26 @@ test("leader menu shows the leader chord for actions without a direct shortcut",
 	match(rendered, /Autonomy\s+Ctrl\+G Y/u);
 	match(rendered, /Dismiss notice\s+Ctrl\+G X/u);
 	update({ status: "idle" }, []);
+});
+
+test("listJump and scrollJump honor rebound tui.select.pageUp and tui.select.pageDown keys (T65)", () => {
+	const previous = getKeybindings();
+	setKeybindings(
+		new KeybindingsManager(TUI_KEYBINDINGS, {
+			"tui.select.pageUp": "ctrl+u",
+			"tui.select.pageDown": "ctrl+d",
+		}),
+	);
+	try {
+		// Ctrl+D = \x04, Ctrl+U = \x15
+		strictEqual(listJump("\x04", 2, 30), 12);
+		strictEqual(listJump("\x15", 15, 30), 5);
+		strictEqual(listJump("\x04", 25, 30), 29);
+		strictEqual(listJump("\x15", 3, 30), 0);
+		strictEqual(scrollJump("\x04", 4, 20), 14);
+		strictEqual(scrollJump("\x15", 14, 20), 4);
+		strictEqual(scrollJump("\x04", 15, 20), 20);
+	} finally {
+		setKeybindings(previous);
+	}
 });

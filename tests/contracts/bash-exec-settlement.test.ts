@@ -5,19 +5,32 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	type BashCommandProgress,
 	type BashProgressScheduler,
 	createBashOutputProgressController,
 	killLiveCommandGroups,
 	runBashCommand,
+	signalProcessGroup,
 } from "../../src/core/bash-exec.js";
 import { bashShellEnvironment, POSIX_BASH, resolveBashShell } from "../../src/core/bash-shell.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
 import { setRunDeadline } from "../../src/core/termination-phase.js";
 import { win32TaskkillSpec } from "../../src/core/win32-taskkill.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-bash-exec-settlement-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 class DeterministicScheduler implements BashProgressScheduler {
 	#nowMs = 0;
@@ -524,5 +537,45 @@ describe("Windows process-tree taskkill command (C78)", () => {
 			args: ["/PID", "4321", "/T", "/F"],
 			options: { stdio: "ignore", windowsHide: true },
 		});
+	});
+});
+
+describe("signalProcessGroup macOS fork-race guard (C375)", () => {
+	it("stops the process group before SIGKILL and resumes around SIGTERM on darwin, while leaving linux direct", () => {
+		const calls: Array<[number, NodeJS.Signals | number | undefined]> = [];
+		const record = (pid: number, signal?: NodeJS.Signals | number): true => {
+			calls.push([pid, signal]);
+			return true;
+		};
+
+		signalProcessGroup(42, "SIGKILL", "darwin", record);
+		deepStrictEqual(calls, [
+			[-42, "SIGSTOP"],
+			[-42, "SIGKILL"],
+		]);
+
+		calls.length = 0;
+		signalProcessGroup(42, "SIGTERM", "darwin", record);
+		deepStrictEqual(calls, [
+			[-42, "SIGSTOP"],
+			[-42, "SIGTERM"],
+			[-42, "SIGCONT"],
+		]);
+
+		calls.length = 0;
+		signalProcessGroup(42, "SIGKILL", "linux", record);
+		deepStrictEqual(calls, [[-42, "SIGKILL"]]);
+
+		// Best-effort SIGSTOP failure still delivers SIGKILL on darwin.
+		calls.length = 0;
+		signalProcessGroup(42, "SIGKILL", "darwin", (pid, sig) => {
+			calls.push([pid, sig]);
+			if (sig === "SIGSTOP") throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+			return true;
+		});
+		deepStrictEqual(calls, [
+			[-42, "SIGSTOP"],
+			[-42, "SIGKILL"],
+		]);
 	});
 });

@@ -322,6 +322,13 @@ async function main(argv: string[]): Promise<number> {
 		const { runVersionCommand } = await import("./version.js");
 		return runVersionCommand();
 	}
+	try {
+		process.cwd();
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		printError("the current working directory no longer exists; change to an existing directory and try again");
+		return 1;
+	}
 
 	const subArgs = subcommandIndex === -1 ? [] : rest.slice(subcommandIndex + 1);
 	const bootOptions = {

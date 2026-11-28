@@ -134,7 +134,49 @@ export async function runWithBudget(
 	}
 }
 
-class TerminationCoordinator {
+const STDOUT_FLUSH_TIMEOUT_MS = 1000;
+
+export type FlushableStream = {
+	destroyed?: boolean;
+	writableEnded?: boolean;
+	write(chunk: string, cb?: (err?: Error | null) => void): boolean;
+	on(event: "error", listener: (err: Error) => void): unknown;
+	off(event: "error", listener: (err: Error) => void): unknown;
+};
+
+/**
+ * Flush buffered stdout (e.g. JSON/print output piped to another process) before
+ * `process.exit()`. Bounded so a stalled reader cannot wedge shutdown, and keeps
+ * an error listener attached on broken pipes so post-callback EPIPE events do
+ * not crash exit.
+ */
+export async function flushStdout(
+	stdout: FlushableStream = process.stdout,
+	timeoutMs = STDOUT_FLUSH_TIMEOUT_MS,
+): Promise<void> {
+	if (stdout.destroyed || stdout.writableEnded) return;
+	await new Promise<void>((resolve) => {
+		let settled = false;
+		const onError = (): void => finish(true);
+		const finish = (hadError?: boolean | Error | null): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			if (!hadError) stdout.off("error", onError);
+			resolve();
+		};
+		stdout.on("error", onError);
+		const timer = setTimeout(() => finish(false), clampTimerDelayMs(timeoutMs));
+		timer.unref?.();
+		try {
+			stdout.write("", (err) => finish(err));
+		} catch (error) {
+			finish(error instanceof Error ? error : true);
+		}
+	});
+}
+
+export class TerminationCoordinator {
 	private readonly drainHooks: RegisteredHook[] = [];
 	private readonly terminateHooks: RegisteredHook[] = [];
 	private readonly persistHooks: RegisteredHook[] = [];
@@ -254,6 +296,7 @@ class TerminationCoordinator {
 				this.exitCode = 1;
 			}
 		}
+		await flushStdout();
 		log("process.exit");
 		process.exit(this.exitCode);
 	}

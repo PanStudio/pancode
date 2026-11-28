@@ -11,11 +11,22 @@
  * 211 bytes to 112 with only the new entry left.
  */
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, win32 } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { applyOwnerOnlyAcl } from "../../src/core/owner-only-acl.js";
+import { withStateFileLock } from "../../src/core/state-file-lock.js";
 import { FileAuthStorageBackend } from "../../src/domains/providers/auth/backend-file.js";
 import { InMemoryAuthStorageBackend } from "../../src/domains/providers/auth/backend-memory.js";
 import {
@@ -177,6 +188,30 @@ describe("contracts/auth storage durability", () => {
 		const storage = open();
 		ok(storage.damageReason() !== null, "a bare provider map was never a readable shape");
 		throws(() => storage.setApiKey("openai", "sk-not-a-real-key"), AuthStorageDamagedError);
+	});
+
+	it("locks and writes the real file behind a symlinked store, so every alias shares one lock and keeps its link", async () => {
+		open().setApiKey("mistral", "sk-not-a-real-key-shared");
+		const alias = join(root, "other-config", "credentials.yaml");
+		mkdirSync(dirname(alias));
+		symlinkSync(path, alias);
+		const viaAlias = new AuthStorage(new FileAuthStorageBackend(alias));
+		viaAlias.setApiKey("openai", "sk-not-a-real-key-alias");
+		ok(lstatSync(alias).isSymbolicLink(), "the write replaced the real file, not the link");
+		ok(readFileSync(path, "utf8").includes("sk-not-a-real-key-alias"));
+		let entered = false;
+		await withStateFileLock(path, async () => {
+			await rejects(
+				new FileAuthStorageBackend(alias).withLockAsync(
+					async () => {
+						entered = true;
+						return { result: undefined };
+					},
+					{ signal: AbortSignal.timeout(300) },
+				),
+			);
+		});
+		strictEqual(entered, false, "the alias waited on the lock the real path holds");
 	});
 
 	it("round trips set, replace, and remove on a clean store", () => {

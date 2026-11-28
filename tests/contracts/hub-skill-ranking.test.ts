@@ -3,13 +3,25 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import {
 	capabilityWorthNaming,
 	createCapabilityGate,
 	skillWorthOffering,
 } from "../../src/domains/middleware/capability-gate.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-hub-skill-ranking-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const packs = join(import.meta.dirname, "..", "..", "hub", "packs");
 

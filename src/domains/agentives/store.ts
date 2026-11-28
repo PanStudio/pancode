@@ -53,7 +53,7 @@ export interface LedgerSource {
 }
 
 /** An entry before the writer stamps it. A restricted entry names its set; the store holds the set once and cites it. */
-export type LedgerEntryDraft = Omit<LedgerEntry, "v" | "seq" | "id" | "at" | "epoch" | "prev" | "flow"> & {
+type LedgerEntryDraft = Omit<LedgerEntry, "v" | "seq" | "id" | "at" | "epoch" | "prev" | "flow"> & {
 	flowSet?: FlowRestrictionSet;
 };
 

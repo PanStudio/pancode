@@ -383,6 +383,31 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 		}
 	});
 
+	it("answers a command started from a deleted working directory with one line, exit 1 and no crash record", {
+		skip: process.platform === "win32" ? "Windows cannot remove a process's working directory" : false,
+	}, async () => {
+		const scratch = home();
+		try {
+			const gone = join(scratch.root, "gone");
+			// Preloaded before the CLI module: the process stands in a directory removed under it.
+			const probe = `import{mkdirSync,rmdirSync}from"node:fs";mkdirSync(${JSON.stringify(gone)});process.chdir(${JSON.stringify(gone)});rmdirSync(${JSON.stringify(gone)});`;
+			const env = {
+				...scratch.env,
+				NODE_OPTIONS: `--import=data:text/javascript;base64,${Buffer.from(probe).toString("base64")}`,
+			};
+			strictEqual((await runCli(["--version"], { env })).code, 0, "the version needs no working directory");
+			const doctor = await runCli(["doctor"], { env });
+			strictEqual(doctor.code, 1);
+			strictEqual(
+				doctor.stderr,
+				"error: the current working directory no longer exists; change to an existing directory and try again\n",
+			);
+			strictEqual(existsSync(join(scratch.root, "state", "reports", "crashes")), false);
+		} finally {
+			scratch.cleanup();
+		}
+	});
+
 	it("drops an inherited OSC 7577 resume token at boot so no child inherits it", async () => {
 		const scratch = home();
 		try {

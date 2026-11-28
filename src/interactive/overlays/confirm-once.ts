@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { matchesKey } from "../../engine/tui.js";
+import { getKeybindings, getSelectPageIndex, matchesKey } from "../../engine/tui.js";
 import type { HintEntry } from "../overlay-frame.js";
 import { GLYPH } from "../theme/index.js";
 
@@ -25,12 +25,9 @@ const LIST_PAGE_ROWS = 10;
 /** E-13 paging: PgUp, PgDn, Home and End move a list selection and stop at its ends; null for any other key. */
 export function listJump(data: string, index: number, count: number): number | null {
 	if (count <= 0) return null;
-	const last = count - 1;
 	if (matchesKey(data, "home")) return 0;
-	if (matchesKey(data, "end")) return last;
-	if (matchesKey(data, "pageUp")) return Math.max(0, index - LIST_PAGE_ROWS);
-	if (matchesKey(data, "pageDown")) return Math.min(last, index + LIST_PAGE_ROWS);
-	return null;
+	if (matchesKey(data, "end")) return count - 1;
+	return getSelectPageIndex(getKeybindings(), data, index, count, LIST_PAGE_ROWS) ?? null;
 }
 
 /**
@@ -41,7 +38,8 @@ export function scrollJump(data: string, scroll: number, max?: number): number |
 	const cap = (value: number): number => Math.max(0, max === undefined ? value : Math.min(max, value));
 	if (matchesKey(data, "home")) return 0;
 	if (max !== undefined && matchesKey(data, "end")) return cap(max);
-	if (matchesKey(data, "pageUp")) return cap(scroll - LIST_PAGE_ROWS);
-	if (matchesKey(data, "pageDown")) return cap(scroll + LIST_PAGE_ROWS);
+	const kb = getKeybindings();
+	if (kb.matches(data, "tui.select.pageUp")) return cap(scroll - LIST_PAGE_ROWS);
+	if (kb.matches(data, "tui.select.pageDown")) return cap(scroll + LIST_PAGE_ROWS);
 	return null;
 }

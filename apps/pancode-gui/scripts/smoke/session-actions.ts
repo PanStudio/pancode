@@ -393,6 +393,57 @@ export async function sessionActionSteps(run: SmokeRun) {
 		await settled();
 		await check("cancelled");
 	});
+	await step("wide table off screen", async () => {
+		// A settled turn off screen skips layout, so its table hears no resize of its own. The window
+		// narrows while the workload table is skipped; once the table overflows it still takes a Tab stop.
+		const table = page.locator(".md-table").filter({ hasText: "Residual" }).last();
+		const frames = () =>
+			page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		// The 200% zoom run sizes the real window, not an emulated viewport, so it narrows the window.
+		const fixed = page.viewportSize();
+		const cdp = await context.newCDPSession(page);
+		const { windowId, bounds } = await cdp.send("Browser.getWindowForTarget");
+		const resize = async (width: number) => {
+			if (fixed) await page.setViewportSize({ width, height: fixed.height });
+			else {
+				await cdp.send("Browser.setWindowBounds", { windowId, bounds: { width } });
+				await page.waitForFunction((target) => Math.abs(window.outerWidth - target) <= 2, width);
+			}
+			await frames();
+		};
+		await resize(2400);
+		await table.scrollIntoViewIfNeeded();
+		await page.waitForFunction(
+			(element) => element.scrollWidth <= element.clientWidth + 1 && !element.hasAttribute("tabindex"),
+			await table.elementHandle(),
+		);
+		const transcript = page.locator(".chat-transcript");
+		await transcript.evaluate((element) => {
+			element.scrollTop = 0;
+		});
+		await frames();
+		const read = () =>
+			table.evaluate((element) => ({
+				skipped: !element.checkVisibility({ contentVisibilityAuto: true }),
+				overflows: element.scrollWidth > element.clientWidth + 1,
+			}));
+		assert.ok((await read()).skipped, "the workload table stayed rendered at the top of the transcript");
+		let overflowed = false;
+		for (const width of [1600, 1200, 1050, 800, 640, 480, 400, 320]) {
+			await resize(width);
+			const state = await read();
+			assert.ok(state.skipped, `the workload table came on screen at ${width}px`);
+			if (!state.overflows) continue;
+			overflowed = true;
+			await eventually(() => table.getAttribute("tabindex"), "0", `the table overflowed at ${width}px with no Tab stop`);
+			break;
+		}
+		assert.ok(overflowed, "the workload table never overflowed");
+		await resize(fixed?.width ?? bounds.width ?? 1600);
+		await cdp.detach();
+		await page.locator(".jump-to-latest").click();
+		await page.locator(".jump-to-latest").waitFor({ state: "detached" });
+	});
 	await step("playbook run", async () => {
 		// A playbook: preview compiles and starts nothing; the run starts the plan shown.
 		const fleetDialog = await slashAction("fleet run", "Run a playbook", "Run a playbook");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { afterEach, beforeEach, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { AgentMessage } from "../../src/engine/types.js";
@@ -9,6 +9,18 @@ import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-contr
 import { createTurnQueues, type QueuedChatMessage } from "../../src/session-control/turn-queues.js";
 import { type ChatTurnState, ContinuationState } from "../../src/session-control/turn-state.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-queue-hold-after-stop-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function fixture() {
 	const steered: string[] = [];
