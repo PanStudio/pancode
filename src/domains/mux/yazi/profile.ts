@@ -2,20 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-	cpSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { readPancodeVersion, resolvePackageRoot } from "../../../core/package-root.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { parseTomlDocument } from "../../../core/toml.js";
@@ -320,7 +311,7 @@ function validatesWithYazi(dir: string, yaziPath: string): boolean {
 function recordGenerationFailure(dir: string): void {
 	try {
 		rmSync(dir, { recursive: true, force: true });
-		mkdirSync(dir, { recursive: true });
+		makeDirectorySync(dir);
 		safeResourceWrite(join(dir, FAILURE_FILE), "Yazi profile generation failed validation. Run doctor --fix to retry.\n");
 	} catch {
 		// The marker is diagnostic; the null return already keeps either launcher off a failed profile.
@@ -344,7 +335,7 @@ export function ensureYaziProfile(options: EnsureYaziProfileOptions): YaziProfil
 
 	let staging: string | null = null;
 	try {
-		mkdirSync(dirname(inputs.dir), { recursive: true });
+		makeDirectorySync(dirname(inputs.dir));
 		staging = mkdtempSync(join(dirname(inputs.dir), ".profile-"));
 		cpSync(join(inputs.assetDir, "init.lua"), join(staging, "init.lua"));
 		cpSync(join(inputs.assetDir, "plugins"), join(staging, "plugins"), { recursive: true });
