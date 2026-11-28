@@ -694,6 +694,19 @@ async function runCollect(
 					},
 				};
 			}
+			const pendingProposals = Array.isArray(result.details?.pendingProposals) ? result.details.pendingProposals : [];
+			const pendingTaskIds = Array.isArray(result.details?.pendingTaskIds) ? result.details.pendingTaskIds : [];
+			if (pendingRunIds.length === 0 && pendingTaskIds.length === 0 && pendingProposals.length > 0) {
+				return {
+					...result,
+					details: {
+						...result.details,
+						timedOut: false,
+						proposalPending: true,
+						waitedMs: elapsed,
+					},
+				};
+			}
 			if (elapsed >= timeoutMs) {
 				return {
 					...result,

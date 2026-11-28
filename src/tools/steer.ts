@@ -224,7 +224,10 @@ function editApproval(
 	if (options?.approval?.actionClass === "dispatch") {
 		return { basis: "operator", requestId: options.approval.requestId };
 	}
-	if ((deps.getAutonomy?.() ?? "default") === "yolo") return { basis: "yolo" };
+	// Plan edits follow the operator's autonomy (matching dispatch), while worker permission grants
+	// in decideAsMain continue to follow admission autonomy (`getAutonomy`, where contained yolo is default).
+	const planAutonomy = deps.getOperatorAutonomy?.() ?? deps.getAutonomy?.() ?? "default";
+	if (planAutonomy === "yolo") return { basis: "yolo" };
 	return readOnlyFallback ? { basis: "read-only" } : undefined;
 }
 
