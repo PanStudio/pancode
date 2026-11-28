@@ -227,7 +227,7 @@ export function ProgramsPage({
 						</>
 					)}
 					{operation.data.status === "cancelled" && (
-						<p role="status">The operation stopped. Refresh resolution before choosing another action.</p>
+						<p role="status">The operation was canceled. Refresh resolution before choosing another action.</p>
 					)}
 					{operation.data.status !== "running" && operation.data.status !== "queued" && (
 						<button type="button" disabled={tools.isFetching} onClick={() => void tools.refetch()}>

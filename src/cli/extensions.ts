@@ -42,7 +42,7 @@ import { installStopSignals } from "./stop-signals.js";
 
 const HELP = `pancode extensions <command>
 
-Manage PanCode extension packages.
+Manage PanCode extension packs.
 
 Commands:
   pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]

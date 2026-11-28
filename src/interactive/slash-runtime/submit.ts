@@ -238,7 +238,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 					signal?.throwIfAborted();
 					if (postInstallSubmitted.pendingSkillRequests.some((request) => !request.installed)) {
 						throw new Error(
-							`Installed package is not available after reload; inspect it with pancode hub inspect skill:${uninstalled.name}`,
+							`Installed pack is not available after reload; inspect it with pancode hub inspect skill:${uninstalled.name}`,
 						);
 					}
 					await submitExpanded(postInstallSubmitted, true, captured, captured ? undefined : text, submitSeq);

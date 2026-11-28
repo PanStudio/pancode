@@ -121,11 +121,11 @@ export function summarizeActivity(items: readonly TimelineItem[], decisions?: Ca
 			[
 				[rejected, "denied"],
 				[declined - rejected, "refused"],
-				[canceled, "stopped"],
+				[canceled, "canceled"],
 			] as const
 		).filter(([count]) => count > 0);
 		if (completed === 0 && endings.length > 0) {
-			// The first count carries the noun: "1 tool refused · 1 stopped".
+			// The first count carries the noun: "1 tool refused · 1 canceled".
 			label = endings.map(([count, word], index) => `${index === 0 ? plural(count, noun) : count} ${word}`).join(" · ");
 			tone = "neutral";
 		} else {
@@ -225,7 +225,7 @@ const DIGEST_PHRASES: Readonly<Record<string, Phrase>> = {
 	"change:rejected": (count) => `${plural(count, "change")} denied`,
 	"change:refused": (count) => `${plural(count, "change")} refused`,
 	"change:failed": (count) => `${plural(count, "change")} failed`,
-	"change:stopped": (count) => `${plural(count, "change")} stopped`,
+	"change:canceled": (count) => `${plural(count, "change")} canceled`,
 	"change:open": (count) => `${plural(count, "change")} in progress`,
 	unknown: (count) => `${plural(count, "tool")} with no reported outcome`,
 };
@@ -246,7 +246,7 @@ const BY_PATH = new Set([
 	"change:rejected",
 	"change:refused",
 	"change:failed",
-	"change:stopped",
+	"change:canceled",
 	"change:open",
 ]);
 
@@ -260,7 +260,7 @@ function changeKey(item: TimelineItem, decisions: CallDecisions | undefined): st
 	if (item.status === "completed" && !wire.isError) return "change:done";
 	if (notApproved(item, wire)) return decisionFor(item, decisions) === "rejected" ? "change:rejected" : "change:refused";
 	if (item.status === "failed" || wire.isError) return "change:failed";
-	if (item.status === "cancelled") return "change:stopped";
+	if (item.status === "cancelled") return "change:canceled";
 	return "change:open";
 }
 

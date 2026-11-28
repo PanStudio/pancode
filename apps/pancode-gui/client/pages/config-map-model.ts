@@ -26,7 +26,7 @@ const CATEGORY_PRESENTATION: Record<Category, { short: string; label: string; de
 		description: "Declared operator preferences added to context.",
 	},
 	hook: { short: "HOK", label: "Hooks", description: "Middleware reactions loaded by PanCode." },
-	extension: { short: "EXT", label: "Extensions", description: "Installed packs and their effective precedence." },
+	extension: { short: "EXT", label: "Extensions", description: "Installed extensions and their effective precedence." },
 	"skill-root": { short: "SKL", label: "Skill roots", description: "Locations PanCode searches for skills." },
 	"prompt-root": {
 		short: "PMT",
