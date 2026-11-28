@@ -4,6 +4,7 @@ import { doesNotMatch, match, ok } from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { ModelOverlayView } from "../../src/interactive/overlays/model-selector.js";
+import { filterModelRows } from "../../src/interactive/overlays/model-selector-model.js";
 import { GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
 import { selectableModelRow } from "../harness/packaged-model-catalog.js";
 
@@ -80,6 +81,54 @@ test("model cell fits wide graphemes without cutting the distinguishing suffix",
 			for (const line of block) ok(visibleWidth(line) <= width);
 			match(block.map((line) => line.trim()).join(""), /-FINAL/);
 		}
+	} finally {
+		view.dispose();
+	}
+});
+
+test("model picker shows display name beside id only when it adds words the id lacks (C353)", () => {
+	const models = [
+		{
+			...selectableModelRow(),
+			value: "openrouter/minimax/minimax-m3",
+			target: "openrouter",
+			model: "minimax/minimax-m3",
+			displayName: "MiniMax M3 [parasail]",
+			active: true,
+		},
+		{
+			...selectableModelRow(),
+			value: "mistral/mistral-small-2603",
+			target: "mistral",
+			model: "mistral-small-2603",
+			displayName: "Mistral Small 4",
+		},
+		{
+			...selectableModelRow(),
+			value: "bedrock/eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			target: "bedrock",
+			model: "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			displayName: "Claude Sonnet 4.5 (EU)",
+		},
+	];
+	const view = new ModelOverlayView(
+		models,
+		{ totalModels: 3, targets: 3, localModels: 0, cloudModels: 3, activeRef: "openrouter/minimax/minimax-m3" },
+		() => {},
+		undefined,
+		() => {},
+	);
+	try {
+		for (const width of [60, 80, 120, 200]) {
+			const rendered = view.render(width);
+			for (const line of rendered) ok(visibleWidth(line) <= width, `${width}: ${stripTerminalSequences(line)}`);
+		}
+		const plain = view.render(140).map(stripTerminalSequences).join("\n");
+		match(plain, /minimax\/minimax-m3 \(MiniMax M3 \[parasail\]\)/u);
+		match(plain, /mistral-small-2603 \(Mistral Small 4\)/u);
+		doesNotMatch(plain, /\(Claude Sonnet 4\.5 \(EU\)\)/u);
+		const byName = filterModelRows(models, "parasail");
+		ok(byName.length === 1 && byName[0]?.model === "minimax/minimax-m3");
 	} finally {
 		view.dispose();
 	}

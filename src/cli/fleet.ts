@@ -797,7 +797,8 @@ async function runFleetTracked(
 						}
 					},
 					onNotice(text, kind) {
-						// A notice without a kind (a failed workspace lock release) goes to stderr like a write boundary.
+						// Progress (queued, kept or removed a task worktree) stays on stderr beside the run's other status lines; a notice
+						// without a kind (a failed workspace lock release) goes there too, like a write boundary.
 						if (kind === "gate") {
 							if (!structured) reporter.stdout(`${text}\n`);
 						} else reporter.stderr(`${text}\n`);

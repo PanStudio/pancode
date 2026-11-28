@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
-import { sessionPaths } from "../../src/engine/session.js";
-import type { TUI } from "../../src/engine/tui.js";
+import { readSessionMeta, sessionPaths } from "../../src/engine/session.js";
+import { type Component, stripTerminalSequences, type TUI } from "../../src/engine/tui.js";
 import { createChatPanel } from "../../src/interactive/chat-panel.js";
+import { dockTop } from "../../src/interactive/dock.js";
 import type { OverlaySessionLifecycleDeps } from "../../src/interactive/overlay-session-lifecycle.js";
 import { createOverlaySessionLifecycle } from "../../src/interactive/overlay-session-lifecycle.js";
+import {
+	type OpenCwdFallbackOverlayDeps,
+	openCwdFallbackOverlay,
+} from "../../src/interactive/overlays/cwd-fallback.js";
 import { buildMessagePickerRows } from "../../src/interactive/overlays/message-picker.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
@@ -200,5 +205,87 @@ describe("/fork session isolation", () => {
 		match(h.notices.pop() ?? "", /fork failed/);
 		strictEqual(session.current()?.id, parent.id);
 		strictEqual(h.replayLeaf(), null);
+	});
+
+	it("offers Fork here on missing session cwd and forks into the current directory (C199)", async () => {
+		const goneDir = join(scratch.dir, "removed-project");
+		mkdirSync(goneDir, { recursive: true });
+		const original = session.create({ cwd: goneDir });
+		append("t1", null, "user", { text: "hello" });
+		append("t2", "t1", "assistant", { text: "hi" });
+		rmSync(goneDir, { recursive: true, force: true });
+
+		// Switch to a valid session in current cwd before resuming the missing-cwd session.
+		session.create({ cwd: process.cwd() });
+
+		let capturedOverlay: Component | null = null;
+		let capturedDeps: OpenCwdFallbackOverlayDeps | null = null;
+		const stubTui = {
+			terminal: { columns: 100, rows: 30 },
+			showOverlay: (component: Component) => {
+				capturedOverlay = component;
+				return { hide() {}, setHidden() {}, isHidden: () => false, focus() {}, unfocus() {}, isFocused: () => true };
+			},
+			requestRender() {},
+		} as unknown as TUI;
+
+		const transitions: OverlaySessionLifecycleDeps["transitions"] = {
+			state: "closed",
+			handle: null,
+			showPermission: () => false,
+			close() {
+				this.state = "closed";
+				this.handle = null;
+			},
+		};
+		const h = harness({
+			tui: stubTui,
+			transitions,
+			onForkSession: (parent, input) => {
+				session.fork(parent, input);
+			},
+			openSessionOverlay: (_tui, deps) => {
+				deps.onResume(original.id);
+				deps.onClose();
+				return {
+					hide() {},
+					setHidden() {},
+					isHidden: () => false,
+					focus() {},
+					unfocus() {},
+					isFocused: () => true,
+					getBounds: () => ({ row: 0, col: 0, width: 80, height: 24 }),
+				};
+			},
+			openCwdFallbackOverlay: (tui, deps) => {
+				capturedDeps = deps;
+				return openCwdFallbackOverlay(tui, deps);
+			},
+		});
+
+		h.lifecycle.openResume();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		ok(capturedOverlay !== null, "cwd-fallback overlay should open for a missing cwd");
+		ok(capturedDeps !== null, "cwd-fallback deps should be captured");
+		const docked = dockTop(stubTui);
+		ok(docked !== null, "cwd-fallback overlay should mount in the dock");
+		const rendered = stripTerminalSequences(docked.frame.renderDockBody(88, 20).join("\n"));
+		match(rendered, /Continue here/u);
+		match(rendered, /Fork here/u);
+		match(rendered, /Cancel/u);
+
+		// Down moves from Continue here -> Fork here, Enter selects Fork here.
+		(capturedOverlay as Component).handleInput?.("\x1b[B");
+		(capturedOverlay as Component).handleInput?.("\r");
+
+		const forked = session.current();
+		ok(forked !== null);
+		notStrictEqual(forked.id, original.id, "Fork here must create a new session");
+		strictEqual(forked.cwd, process.cwd(), "Fork here must record the current working directory");
+		strictEqual(forked.parentSessionId, original.id, "Fork here must link back to the original session");
+		strictEqual(h.replayLeaf(), "t2", "Fork here must replay the forked branch up to its leaf");
+		// Original session on disk must keep its original cwd untouched.
+		strictEqual(readSessionMeta(original.id)?.cwd, goneDir);
 	});
 });

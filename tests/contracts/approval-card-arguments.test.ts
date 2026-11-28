@@ -7,6 +7,8 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import {
 	describeCallAction,
 	describeCallTarget,
+	sanitizeCallTargetText,
+	sanitizeMultilineDisplayText,
 	WORKER_CALL_TARGET_MAX_CHARS,
 } from "../../src/lib/call-target/call-target.js";
 import { createRedactionTally, redactCommandOutputSecrets, redactSecretsText } from "../../src/lib/secrets/redact.js";
@@ -277,5 +279,24 @@ describe("run record of a limitation call", () => {
 			describeCallAction(ToolNames.Limitation, { scope: "npm test could not run in the sandbox", reason: "environment" }),
 			{ verb: "recording", object: "environment: npm test could not run in the sandbox" },
 		);
+	});
+});
+
+describe("CSI sanitization covers private parameters and intermediate bytes (C379)", () => {
+	it("strips SGR mouse, kitty keyboard, modifyOtherKeys, colon SGR, and intermediate-byte CSI sequences", () => {
+		const cases: ReadonlyArray<[string, string]> = [
+			["before\u001b[<35;59;1Mafter", "beforeafter"],
+			["a\u001b[>4;2mb", "ab"],
+			["a\u001b[=1ub", "ab"],
+			["a\u001b[38:2:255:0:0mred\u001b[0m", "ared"],
+			["a\u001b[2 qb", "ab"],
+			["a\u001b[15~b", "ab"],
+		];
+		for (const [input, expected] of cases) {
+			strictEqual(sanitizeCallTargetText(input), expected, JSON.stringify(input));
+			const multi = sanitizeMultilineDisplayText(input);
+			strictEqual(multi.text, expected, JSON.stringify(input));
+			strictEqual(multi.neutralized, true, JSON.stringify(input));
+		}
 	});
 });

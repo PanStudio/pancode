@@ -135,7 +135,7 @@ function argumentText(value: string): string {
 	if (value.length > 0 && !/[\s"']/u.test(value)) return value;
 	if (!value.includes('"')) return `"${value}"`;
 	if (!value.includes("'")) return `'${value}'`;
-	return `'${value.replace(/'/gu, `'"'"'`)}'`;
+	return `"${value.replace(/"/gu, '\\"')}"`;
 }
 
 /**

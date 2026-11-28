@@ -79,6 +79,7 @@ export interface ModelRow {
 	value: string;
 	target: string;
 	model: string;
+	displayName?: string;
 	runtimeName: string;
 	runtimeShortName: string;
 	runtimeId: string;
@@ -445,6 +446,7 @@ export function buildModelItems(deps: {
 				value: rowRef,
 				target: target.id,
 				model: wireModel,
+				...(candidate.label ? { displayName: candidate.label } : {}),
 				runtimeName,
 				runtimeShortName,
 				runtimeId: status.runtime?.id ?? target.runtime,
@@ -498,6 +500,26 @@ export function modelRefWords(target: string, model: string): string {
 	return model.length > 0 ? `${target} ${GLYPH.sep} ${model}` : target;
 }
 
+const splitModelLabel = (value: string): string[] =>
+	value
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter(Boolean);
+
+/**
+ * Display name when it adds words the model id does not already carry, or
+ * undefined when it only restates the id.
+ */
+export function getDistinctModelName(id: string, name?: string): string | undefined {
+	const trimmed = name?.trim();
+	if (!trimmed) return undefined;
+	const idWords = splitModelLabel(id);
+	const idTokens = new Set(idWords);
+	const compactId = idWords.join("");
+	const isCovered = (word: string) => idTokens.has(word) || (word.length > 1 && compactId.includes(word));
+	return splitModelLabel(trimmed).every(isCovered) ? undefined : trimmed;
+}
+
 /**
  * Keep the target-qualified ref ahead of the bare model id. This mirrors
  * pi-coding-agent's provider-first model-selector search text, so an exact
@@ -512,6 +534,7 @@ function modelSelectorSearchText(row: ModelRow): string {
 		qualifiedModel,
 		row.target,
 		row.model,
+		row.displayName ?? "",
 		row.runtimeName,
 		row.runtimeShortName,
 		row.runtimeId,

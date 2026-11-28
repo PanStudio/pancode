@@ -193,7 +193,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const { spec, capabilityMismatch } = rt.preview.assertRecipeAdmissible(req, recipe, settings);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
 		publishDispatchPathScope(req, pathScope);
-		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope);
+		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
 		const targets = readWorkerConnections(settings);
 		const resolveConnection = () =>
 			resolveDispatchConnection(

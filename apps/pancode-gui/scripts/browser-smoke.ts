@@ -221,9 +221,11 @@ try {
 		page.on("request", (request) => {
 			const path = new URL(request.url()).pathname;
 			if (path === "/api/evidence" && request.method() === "GET") evidenceReads++;
-			// Issuing and rotating this window's credential and stream tickets changes nothing it shows.
-			const credentialPlumbing = path.startsWith("/api/auth/") || path === "/api/events/ticket";
-			if (path.startsWith("/api/") && !credentialPlumbing && !["GET", "HEAD", "OPTIONS"].includes(request.method()))
+			// Issuing and rotating this window's credential and stream tickets changes nothing it shows, and neither does
+			// the once-a-minute residency sighting (use-shown.ts), which a slow step can catch mid-inspection.
+			const plumbing =
+				path.startsWith("/api/auth/") || path === "/api/events/ticket" || /^\/api\/sessions\/[^/]+\/view$/.test(path);
+			if (path.startsWith("/api/") && !plumbing && !["GET", "HEAD", "OPTIONS"].includes(request.method()))
 				apiWrites.push(`${request.method()} ${path}`);
 		});
 		page.on("pageerror", (error) => errors.push(error.message));
@@ -347,11 +349,11 @@ try {
 		const pane = page.locator(".pane:not([hidden])");
 		// The pane docks open from 1440px; narrower it is a modal slide-over behind the top bar's toggle.
 		async function openPane() {
-			if (!(await pane.count())) await page.getByRole("button", { name: "Show task details", exact: true }).click();
+			if (!(await pane.count())) await page.getByRole("button", { name: "Show session details", exact: true }).click();
 			await pane.locator(".pane__body").waitFor();
-			const back = pane.getByRole("button", { name: "Back to task details", exact: true });
+			const back = pane.getByRole("button", { name: "Back to session details", exact: true });
 			if (await back.count()) await back.click();
-			await pane.locator(".pane__title", { hasText: "Task details" }).waitFor();
+			await pane.locator(".pane__title", { hasText: "Session details" }).waitFor();
 		}
 		async function openDrill(name: string) {
 			await openPane();
@@ -367,11 +369,11 @@ try {
 					await disclosure.locator(":scope > summary").click();
 				await disclosure.getByRole("button", { name: `Open ${name.toLowerCase()}`, exact: true }).click();
 			} else await pane.locator(".pane-card__open", { hasText: name }).click();
-			await pane.getByRole("button", { name: "Back to task details", exact: true }).waitFor();
+			await pane.getByRole("button", { name: "Back to session details", exact: true }).waitFor();
 		}
 		async function closePane() {
 			if (!(await pane.count())) return;
-			// Docked or as a slide-over, one control closes the task details.
+			// Docked or as a slide-over, one control closes the session details.
 			await pane.getByRole("button", { name: "Close session details", exact: true }).click();
 			await pane.waitFor({ state: "detached" });
 		}
@@ -382,7 +384,7 @@ try {
 			// With the palette dismissed, Enter on a line that names a pane view opens it rather than sending.
 			await page.keyboard.press("Escape");
 			await composerField.press("Enter");
-			await pane.getByRole("button", { name: "Back to task details", exact: true }).waitFor();
+			await pane.getByRole("button", { name: "Back to session details", exact: true }).waitFor();
 		}
 		// The top bar's live chips open their drill-ins; where a phone's bar has no room for them, the same
 		// views are one slash command away.
@@ -390,7 +392,7 @@ try {
 			const button = page.locator(".conversation .wb-bar").getByRole("button", { name: chip });
 			if (await button.isVisible()) {
 				await button.click();
-				await pane.getByRole("button", { name: "Back to task details", exact: true }).waitFor();
+				await pane.getByRole("button", { name: "Back to session details", exact: true }).waitFor();
 			} else await slashPane(view);
 		}
 		// A settled turn leaves no working chip in the top bar and no Stop in the composer.

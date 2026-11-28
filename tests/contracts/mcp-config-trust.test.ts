@@ -333,6 +333,45 @@ describe("mcp server configuration", () => {
 		rmSync(join(configDir, "mcp.yaml"));
 		deepStrictEqual(loadMcpServerConfig({ cwd: project, configDir }).servers, []);
 	});
+
+	it("lets a project switch a user server off, never on, and leaves out a server declared enabled: false", () => {
+		const { project, configDir } = scratch();
+		writeUserConfig(
+			configDir,
+			[
+				"version: 1",
+				"servers:",
+				"  - id: docs",
+				"    command: docs",
+				"  - id: heavy",
+				"    command: heavy",
+				"    enabled: false",
+				"  - id: search",
+				"    command: search",
+				"",
+			].join("\n"),
+		);
+		writeProjectConfig(
+			project,
+			"version: 1\nservers:\n  - id: docs\n    enabled: false\n  - id: heavy\n    enabled: true\n  - id: ghost\n    enabled: false\n",
+		);
+		const loaded = loadMcpServerConfig({ cwd: project, configDir });
+		deepStrictEqual(
+			loaded.servers.map((server) => server.id),
+			["search"],
+		);
+		ok(loaded.diagnostics.every((entry) => entry.severity === "warning"));
+		const messages = loaded.diagnostics.map((entry) => entry.message).join("\n");
+		match(messages, /'heavy' cannot be enabled from the project/u);
+		match(messages, /no user server 'ghost' exists/u);
+		match(messages, /server 'docs' is disabled \(enabled: false in .*\.pancode\/mcp\.yaml\)/u);
+		match(messages, /server 'heavy' is disabled \(enabled: false in .*config\/mcp\.yaml\)/u);
+		writeProjectConfig(project, "version: 1\nservers:\n  - id: docs\n    enabled: off\n");
+		match(
+			loadMcpServerConfig({ cwd: project, configDir }).diagnostics[0]?.message ?? "",
+			/servers\[0\]\.enabled must be true or false/u,
+		);
+	});
 });
 
 describe("mcp server trust", () => {
