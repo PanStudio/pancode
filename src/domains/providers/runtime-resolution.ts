@@ -3,7 +3,7 @@
 import { defaultModelTier, type ModelTier } from "../../core/model-tier.js";
 import { runOverrides } from "../../core/run-overrides.js";
 import { pricingBasisFields } from "../../core/telemetry/pricing.js";
-import { targetRequiresAuth } from "./auth/index.js";
+import { connectionRequiresAuth } from "./auth/index.js";
 import { ignoredCapabilityRaises } from "./capabilities.js";
 import type { EffectivePricing } from "./catalog.js";
 import { getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
@@ -574,7 +574,7 @@ export function resolveRuntimeConnection(
 		runtimeKind: runtime.kind,
 		apiFamily: runtime.apiFamily,
 		auth: runtime.auth,
-		authRequired: targetRequiresAuth(target, runtime),
+		authRequired: connectionRequiresAuth(target, runtime),
 		wireModelId,
 		...pricingBasisFields(resolveEffectivePricing(target, runtime, wireModelId)),
 		requestedThinkingLevel,

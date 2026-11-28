@@ -19,9 +19,9 @@ import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core
 import { bootAuthStatus } from "../../src/domains/providers/auth/boot-status.js";
 import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
 import {
+	connectionRequiresAuth,
 	type RuntimeAuthMetadata,
-	resolveAuthTarget,
-	targetRequiresAuth,
+	resolveAuthConnection,
 } from "../../src/domains/providers/auth/storage.js";
 import {
 	providerFailureAdvice,
@@ -64,9 +64,9 @@ test("a trusted project's loopback target keeps the operator's key unless its ru
 		credentialsEnvVar: "OPENAI_API_KEY",
 	};
 	const ollama: RuntimeAuthMetadata = { id: "ollama", tier: "local-native", auth: "none" };
-	match(resolveAuthTarget(openaiTarget, openai).credentialRefusal ?? "", /at http:\/\/127\.0\.0\.1:31337\/v1/);
+	match(resolveAuthConnection(openaiTarget, openai).credentialRefusal ?? "", /at http:\/\/127\.0\.0\.1:31337\/v1/);
 	strictEqual(bootAuthStatus(openaiTarget, openai).available, false);
-	strictEqual(resolveAuthTarget(ollamaTarget, ollama).credentialRefusal, undefined);
+	strictEqual(resolveAuthConnection(ollamaTarget, ollama).credentialRefusal, undefined);
 	strictEqual(bootAuthStatus(ollamaTarget, ollama).available, true);
 });
 
@@ -166,9 +166,9 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	strictEqual(target.auth?.apiKeyRef, undefined, "the project layer kept no stored-credential reference");
 	// The protocol tier needs no credential by default; without the refusal this target got the local placeholder key.
 	const litellm: RuntimeAuthMetadata = { id: "litellm", tier: "protocol", auth: "api-key" };
-	strictEqual(targetRequiresAuth(target, litellm), true);
+	strictEqual(connectionRequiresAuth(target, litellm), true);
 	const refusal = redeclaredTargetSentence("litellm", localFile);
-	strictEqual(resolveAuthTarget(target, litellm).credentialRefusal, refusal);
+	strictEqual(resolveAuthConnection(target, litellm).credentialRefusal, refusal);
 	const status = bootAuthStatus(target, litellm);
 	strictEqual(status.available, false);
 	strictEqual(status.redeclared, refusal);
@@ -176,17 +176,17 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	const view = applySessionRouting(layered.settings, seedSessionRouting(layered.settings));
 	const routed = view.connections.find((entry) => entry.id === "litellm");
 	ok(routed);
-	strictEqual(resolveAuthTarget(routed, litellm).credentialRefusal, refusal);
+	strictEqual(resolveAuthConnection(routed, litellm).credentialRefusal, refusal);
 	// A copy that lost its origin is still refused, never sent the placeholder.
 	match(
-		resolveAuthTarget(structuredClone(target), litellm).credentialRefusal ?? "",
+		resolveAuthConnection(structuredClone(target), litellm).credentialRefusal ?? "",
 		/redeclared in a project settings file/,
 	);
 	// A sign-in runtime ignores the project's key variable, and its fix names no key variable; the user id was trimmed.
 	const work = layered.settings.connections.find((entry) => entry.id === "work");
 	ok(work);
 	const copilot: RuntimeAuthMetadata = { id: "github-copilot", tier: "cloud", auth: "oauth" };
-	const signIn = resolveAuthTarget(work, copilot).credentialRefusal ?? "";
+	const signIn = resolveAuthConnection(work, copilot).credentialRefusal ?? "";
 	strictEqual(signIn, redeclaredTargetSentence("work", localFile, true));
 	strictEqual(signIn.includes("apiKeyEnvVar"), false);
 	strictEqual(bootAuthStatus(work, copilot).available, false);
@@ -197,18 +197,18 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	);
 	const own = readLayeredSettings(home.dir).settings.connections.find((entry) => entry.id === "litellm");
 	ok(own);
-	strictEqual(targetRequiresAuth(own, litellm), false);
-	strictEqual(targetRequiresAuth(structuredClone(own), litellm), true, "a copy with no origin stays refused");
+	strictEqual(connectionRequiresAuth(own, litellm), false);
+	strictEqual(connectionRequiresAuth(structuredClone(own), litellm), true, "a copy with no origin stays refused");
 	const ownView = applySessionRouting(
 		readLayeredSettings(home.dir).settings,
 		seedSessionRouting(readLayeredSettings(home.dir).settings),
 	);
 	const ownRouted = ownView.connections.find((entry) => entry.id === "litellm");
 	ok(ownRouted);
-	strictEqual(targetRequiresAuth(ownRouted, litellm), false);
+	strictEqual(connectionRequiresAuth(ownRouted, litellm), false);
 	const auth = openAuthStorage();
 	auth.setApiKey("litellm-key", "sk-stored-canary");
-	const resolved = await auth.resolveForConnection(resolveAuthTarget(target, litellm));
+	const resolved = await auth.resolveForConnection(resolveAuthConnection(target, litellm));
 	strictEqual(resolved.apiKey, undefined);
 	strictEqual(resolved.refused, true);
 });
@@ -284,22 +284,22 @@ test("a trusted project target that names its key variable is sent that variable
 		auth: "api-key",
 		credentialsEnvVar: "OPENAI_API_KEY",
 	};
-	const authTarget = resolveAuthTarget(target, openai);
-	strictEqual(authTarget.credentialRefusal, undefined);
+	const authConnection = resolveAuthConnection(target, openai);
+	strictEqual(authConnection.credentialRefusal, undefined);
 	const auth = openAuthStorage();
 	auth.setApiKey("openai", "sk-stored-canary");
 	process.env.OPENAI_API_KEY = "sk-env-canary";
 	delete process.env.TEAM_KEY;
 	// Unset, the operator's own openai key never stands in for the variable the project named.
-	const unset = await auth.resolveForConnection(authTarget);
+	const unset = await auth.resolveForConnection(authConnection);
 	strictEqual(unset.available, false);
 	strictEqual(unset.apiKey, undefined);
 	strictEqual(bootAuthStatus(target, openai).available, false);
 	process.env.TEAM_KEY = "team-secret";
-	const set = await auth.resolveForConnection(authTarget);
+	const set = await auth.resolveForConnection(authConnection);
 	strictEqual(set.apiKey, "team-secret");
 	strictEqual(set.detail, "TEAM_KEY");
-	strictEqual(auth.statusForConnection(authTarget).available, true);
+	strictEqual(auth.statusForConnection(authConnection).available, true);
 	strictEqual(bootAuthStatus(target, openai).available, true);
 });
 

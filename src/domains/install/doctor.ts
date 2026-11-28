@@ -54,7 +54,7 @@ import { shadowedPlaybooks } from "../agents/playbook.js";
 import { loadSkills, type SkillSource } from "../hub/skills/loader.js";
 import { detectInteropAgents, interopAgentKind, resolveOnPath } from "../interop/index.js";
 import { inspectMemoryStoreRepair, type MemoryStoreRepair, repairMemoryStore } from "../memory/index.js";
-import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../providers/auth/index.js";
+import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { ModelCatalogOverlays, resolveModelCatalogOverlayRoots } from "../providers/catalog-overlays.js";
 import { credentialsPresent } from "../providers/credentials.js";
 import { fingerprintNativeRuntime } from "../providers/probe/fingerprint.js";
@@ -1214,26 +1214,26 @@ async function doctorProbeContext(
 	};
 	try {
 		const auth = openAuthStorage();
-		const authTarget = resolveAuthTarget(target, runtime);
+		const authConnection = resolveAuthConnection(target, runtime);
 		// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-		if (auth.statusForConnection(authTarget, { includeFallback: false }).refused) {
+		if (auth.statusForConnection(authConnection, { includeFallback: false }).refused) {
 			ctx.credentialsPresent = new Set();
 			ctx.credentialRefused = true;
 			return ctx;
 		}
-		if (!targetRequiresAuth(target, runtime)) return ctx;
-		const stored = auth.get(authTarget.providerId);
+		if (!connectionRequiresAuth(target, runtime)) return ctx;
+		const stored = auth.get(authConnection.providerId);
 		// Standard doctor is read-only: resolving an expired OAuth credential
 		// would refresh it and persist the new token. Let the passive probe
 		// report missing auth instead, with the expiry explained in its row.
 		if (
-			auth.statusForConnection(authTarget, { includeFallback: false }).source === "stored-oauth" &&
+			auth.statusForConnection(authConnection, { includeFallback: false }).source === "stored-oauth" &&
 			stored?.type === "oauth"
 		) {
 			if (stored.expires > Date.now()) ctx.authToken = stored.access;
 			return ctx;
 		}
-		const resolution = await auth.resolveForConnection(authTarget, {
+		const resolution = await auth.resolveForConnection(authConnection, {
 			includeFallback: false,
 			signal,
 		});
@@ -1379,14 +1379,14 @@ export async function runDoctorModelChecks(
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
 		{ listKnownModelsForRuntime },
-		{ readTargetModelSnapshot },
+		{ readConnectionModelSnapshot },
 		{ runtimeListsModelsLive },
 	] = await Promise.all([
 		import("../providers/registry.js"),
 		import("../providers/runtimes/builtins.js"),
 		import("../providers/plugins.js"),
 		import("../providers/support.js"),
-		import("../providers/target-model-cache.js"),
+		import("../providers/connection-model-cache.js"),
 		import("../providers/model-discovery.js"),
 	]);
 	const registry = getRuntimeRegistry();
@@ -1413,7 +1413,7 @@ export async function runDoctorModelChecks(
 			}
 			const roles = configuredModelRoles(settings, target);
 			const active = targetIsActive(settings, target.id);
-			const requiredCredential = targetRequiresAuth(target, runtime);
+			const requiredCredential = connectionRequiresAuth(target, runtime);
 			let credentialAvailable = !requiredCredential;
 			let projectKeyUnset: string | null = null;
 			let credentialDetail = requiredCredential
@@ -1424,15 +1424,15 @@ export async function runDoctorModelChecks(
 						? `sign-in is the \`${runtime.externalLogin}\` the runtime reads; PanCode stores no credential`
 						: "no credential required";
 			try {
-				const authTarget = resolveAuthTarget(target, runtime);
-				const status = openAuthStorage().statusForConnection(authTarget, {
+				const authConnection = resolveAuthConnection(target, runtime);
+				const status = openAuthStorage().statusForConnection(authConnection, {
 					includeFallback: false,
 				});
 				credentialAvailable = !requiredCredential || status.available;
 				const stored = openAuthStorage().get(status.providerId);
-				if (requiredCredential && !status.available && authTarget.projectKeyEnvVar) {
-					projectKeyUnset = authTarget.projectKeyEnvVar;
-					credentialDetail = `required credential not found: ${unsetKeyVariableSentence(target.id, authTarget.projectKeyEnvVar).replace(/\.$/u, "")}; this project sends only that variable to ${target.url ?? "its url"}`;
+				if (requiredCredential && !status.available && authConnection.projectKeyEnvVar) {
+					projectKeyUnset = authConnection.projectKeyEnvVar;
+					credentialDetail = `required credential not found: ${unsetKeyVariableSentence(target.id, authConnection.projectKeyEnvVar).replace(/\.$/u, "")}; this project sends only that variable to ${target.url ?? "its url"}`;
 				} else if (requiredCredential && status.refused && status.detail) {
 					credentialDetail = `no credential sent: ${status.detail.replace(/\.$/u, "")}`;
 				} else if (status.source === "stored-oauth" && stored?.type === "oauth" && stored.expires <= Date.now()) {
@@ -1441,8 +1441,8 @@ export async function runDoctorModelChecks(
 				} else if (
 					requiredCredential &&
 					!status.available &&
-					authTarget.targetEnvVar === undefined &&
-					authTarget.credentialRefusal === undefined
+					authConnection.targetEnvVar === undefined &&
+					authConnection.credentialRefusal === undefined
 				) {
 					// The chat row names the same command; without it this row fell back to `pancode configure`.
 					credentialDetail = `required credential not found (run \`pancode auth login ${target.id}\`)`;
@@ -1513,7 +1513,7 @@ export async function runDoctorModelChecks(
 
 			const catalog = listKnownModelsForRuntime(runtime.id);
 			const live = observation?.probe.ok === true && observation.advertised.length > 0;
-			const snapshot = readTargetModelSnapshot(target, { cacheDir: resolvePancodeDirs().cache });
+			const snapshot = readConnectionModelSnapshot(target, { cacheDir: resolvePancodeDirs().cache });
 			const cachedModels = snapshot?.models ?? [];
 			const catalogOnly = !runtimeListsModelsLive(runtime) && catalog.length > 0;
 			const advertised = live

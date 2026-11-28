@@ -12,10 +12,10 @@ import { runtimesForCategory } from "../../src/cli/configure-target.js";
 import { runDoctorModelChecks } from "../../src/domains/install/doctor.js";
 import { AuthStorage, openAuthStorage } from "../../src/domains/providers/auth/index.js";
 import {
+	connectionModelSnapshotPath,
 	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
-	recordTargetModelSnapshot,
-	targetModelSnapshotPath,
+	recordConnectionModelSnapshot,
 } from "../../src/domains/providers/index.js";
 import { createRuntimeRegistry, getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
@@ -324,8 +324,8 @@ test("doctor reads earlier model-cache evidence without rewriting it or claiming
  chat: { connection: cached, model: cached-model }
  `.replace(/^ /gm, ""),
 	);
-	assert.equal(recordTargetModelSnapshot(target, ["cached-model"]), true);
-	const file = targetModelSnapshotPath(target.id);
+	assert.equal(recordConnectionModelSnapshot(target, ["cached-model"]), true);
+	const file = connectionModelSnapshotPath(target.id);
 	const before = readFileSync(file, "utf8");
 	const findings = await runDoctorModelChecks();
 	assert.equal(findings.find((row) => row.name === "connection cached")?.ok, false);

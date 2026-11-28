@@ -1,9 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { acpDelegationCapabilities } from "../../src/acp/adapter.js";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { AgentLedger, memberCapabilities, SUBPROCESS_MEMBER_CAPABILITIES } from "../../src/domains/agentives/index.js";
+import {
+	CLAUDE_SDK_WORKER_CAPABILITIES,
+	NATIVE_WORKER_CAPABILITIES,
+	SUBPROCESS_WORKER_CAPABILITIES,
+	workerRuntimeCapabilities,
+} from "../../src/engine/worker-runtime-capabilities.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import type { LedgerBody, LedgerWireEntry } from "../../src/lib/worker-wire/agentives.js";
 import { LEDGER_POSTS_PER_ATTEMPT } from "../../src/lib/worker-wire/agentives.js";
@@ -252,6 +263,110 @@ describe("ledger tool", () => {
 				errorMessage(await call({ action: "post", kind: "finding", claim: "x" })),
 				/^ledger: There is no coordination ledger/,
 			);
+		}
+	});
+
+	it("reports honest capability rows for every runtime and refuses ledger proposals when propose is false", async () => {
+		deepStrictEqual(workerRuntimeCapabilities({ id: "openai", kind: "http" }), NATIVE_WORKER_CAPABILITIES);
+		deepStrictEqual(workerRuntimeCapabilities({ id: "openai", kind: "http" }, { ledgerAdmitted: false }), {
+			hostFacts: true,
+			readBoard: false,
+			propose: false,
+			peerData: false,
+			directive: true,
+			abort: true,
+		});
+		deepStrictEqual(
+			memberCapabilities({ runtime: { id: "openai", kind: "http" }, bridgesLedger: false }),
+			workerRuntimeCapabilities({ id: "openai", kind: "http" }, { ledgerAdmitted: false }),
+		);
+		deepStrictEqual(workerRuntimeCapabilities({ id: "claude-sdk", kind: "sdk" }), CLAUDE_SDK_WORKER_CAPABILITIES);
+		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.readBoard, true);
+		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.propose, true);
+		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.peerData, false);
+		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.directive, true);
+
+		for (const cli of ["codex-cli", "claude-code", "opencode-cli", "pi-cli", "antigravity-code"]) {
+			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_WORKER_CAPABILITIES);
+			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_MEMBER_CAPABILITIES);
+		}
+
+		deepStrictEqual(acpDelegationCapabilities({ id: "antigravity", command: "agy", args: ["acp"] }), {
+			hostFacts: true,
+			readBoard: false,
+			propose: false,
+			peerData: false,
+			directive: true,
+			abort: true,
+		});
+		deepStrictEqual(acpDelegationCapabilities({ id: "other-acp", command: "peer", args: [] }), {
+			hostFacts: true,
+			readBoard: false,
+			propose: false,
+			peerData: false,
+			directive: false,
+			abort: true,
+		});
+
+		const root = mkdtempSync(join(tmpdir(), "pancode-x1-refuse-"));
+		const ledger = await AgentLedger.open({ ledger: "x1-refuse", root, owned: () => true });
+		try {
+			ledger.record({
+				collective: "c1",
+				body: {
+					kind: "collective.open",
+					form: "peers",
+					audience: "all",
+					carry: "none",
+					failure: "continue",
+					isolation: "unenforced",
+					limits: { workers: 1, writers: 1 },
+					origin: "x1 test",
+					settle: { kind: "all" },
+				},
+			});
+			ledger.record({
+				collective: "c1",
+				body: {
+					kind: "graph.revise",
+					add: [{ task: "t1", def: { title: "cli run", dependsOn: [], writes: [], brief: "a".repeat(64) } }],
+					revise: [],
+					rewire: [],
+					cancel: [],
+				},
+			});
+			ledger.record({
+				collective: "c1",
+				task: "t1",
+				body: { kind: "task.assign", member: "m1", attempt: "a1" },
+			});
+			ledger.record({
+				collective: "c1",
+				body: {
+					kind: "member.join",
+					member: "m1",
+					attempt: "a1",
+					agent: "coder",
+					role: "builder",
+					run: "run-1",
+					node: "local",
+					route: { target: "codex-cli", model: "gpt-6-luna" },
+					capabilities: { ...SUBPROCESS_WORKER_CAPABILITIES },
+				},
+			});
+			const refused = ledger.propose(
+				{ principal: "member", collective: "c1", member: "m1", attempt: "a1", run: "run-1" },
+				{ collective: "c1", task: "t1", body: { kind: "finding", claim: "unauthorized post" } },
+			);
+			deepStrictEqual(refused, {
+				ok: false,
+				code: "invalid",
+				reason: "m1's runtime cannot post to the ledger",
+			});
+			strictEqual(ledger.collective("c1")?.board.findings.length, 0);
+		} finally {
+			await ledger.close();
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });

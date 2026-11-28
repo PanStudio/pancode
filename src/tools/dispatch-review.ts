@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TelemetryContext } from "../core/telemetry/context.js";
-import { ledgerOutcomeOf, openReviewBoard } from "../domains/agentives/contests.js";
+import { ledgerOutcomeOf, openReviewBoard } from "../domains/agentives/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { buildEvidencePacket, type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { reviewerGateSeat, withRunRole } from "../domains/dispatch/execution-role.js";

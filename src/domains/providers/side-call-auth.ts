@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SideCallAuth } from "../../core/oauth-retry.js";
-import { targetRequiresAuth } from "./auth/storage.js";
+import { connectionRequiresAuth } from "./auth/storage.js";
 import type { ProvidersContract } from "./contract.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
@@ -23,7 +23,7 @@ export async function resolveSideCallAuth(
 	fallback: string,
 	signal?: AbortSignal,
 ): Promise<SideCallAuth> {
-	if (!targetRequiresAuth(target, runtime)) return { apiKey: fallback };
+	if (!connectionRequiresAuth(target, runtime)) return { apiKey: fallback };
 	const resolved = await auth.resolveForConnection(target, runtime, signal ? { signal } : undefined);
 	// Streaming on with no key would let the engine's env fallback send the refused credential.
 	if (resolved.refused) throw new Error(resolved.detail ?? `credential refused for connection '${target.id}'`);

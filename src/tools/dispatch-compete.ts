@@ -7,7 +7,7 @@ import {
 	contestIsolationOf,
 	ledgerOutcomeOf,
 	openContestBoard,
-} from "../domains/agentives/contests.js";
+} from "../domains/agentives/index.js";
 import type { AbortReason, DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
 import { packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
