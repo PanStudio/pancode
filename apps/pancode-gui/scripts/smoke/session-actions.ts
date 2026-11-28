@@ -631,13 +631,13 @@ export async function sessionActionSteps(run: SmokeRun) {
 		assert.ok(await viewerField.isEnabled(), "taking control left the message box disabled");
 		// The first window is told, and its own message box now waits for it to take control back.
 		const pageNote = page.locator(".composer__delivery-note");
-		await page.locator(".notice-region .notice", { hasText: "took control of a task" }).waitFor();
+		await page.locator(".notice-region .notice", { hasText: "took control of a session" }).waitFor();
 		await viewing(pageNote).waitFor();
 		assert.ok(await page.getByLabel("Message PanCode", { exact: true }).isDisabled());
 		await pageNote.getByRole("button", { name: "Take control", exact: true }).click();
 		await viewing(pageNote).waitFor({ state: "detached" });
 		await viewing(viewerNote).waitFor();
-		await page.getByRole("button", { name: /^Dismiss .+ took control of a task$/ }).click();
+		await page.getByRole("button", { name: /^Dismiss .+ took control of a session$/ }).click();
 		await viewer.close();
 		run.failedPage = page;
 	});
