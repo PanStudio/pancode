@@ -1,52 +1,53 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { stripPlanCloseOptions } from "../core/plan-request.js";
-import { effectiveToolCall } from "../core/tool-surface.js";
-import { createRunCapCounter } from "../core/turn-constraints.js";
-import { requestFits } from "../domains/context/budget/request-fit.js";
-import { withOperatorSessionNotes } from "../domains/memory/index.js";
-import { acceptsImageInput, runtimeTargetSnapshot } from "../domains/providers/index.js";
-import { estimateAgentMessageTokens } from "../domains/session/context-accounting.js";
-import { createContinuityPersistencePorts } from "../domains/session/continuity/ports.js";
-import { continuityReplayText, resolveContinuityProjection } from "../domains/session/continuity/projection.js";
-import type { SessionEntry } from "../domains/session/entries.js";
-import { activePath } from "../domains/session/tree/active-path.js";
-import { cacheKeepalivePromptTokens } from "../engine/cache-keepalive.js";
-import { countImageBlocks } from "../engine/image-context.js";
-import type { MainRequestRecord } from "../engine/in-prefix-summary.js";
-import type { AgentEvent, AgentMessage, EngineModel } from "../engine/types.js";
-import type { TurnFailureRecord } from "../lib/turn-control/outcome.js";
-import { resolveSessionTools } from "../tools/agent-tools.js";
-import { isGatewayChain } from "../tools/gateway-display.js";
-import { requestCursorOf } from "./attempt-receipt.js";
-import type { ChatLoopEvent, RouteMoveFit, RouteMoveWait } from "./chat-loop.js";
+import { stripPlanCloseOptions } from "../../core/plan-request.js";
+import type { ToolName } from "../../core/tool-names.js";
+import { effectiveToolCall } from "../../core/tool-surface.js";
+import { createRunCapCounter } from "../../core/turn-constraints.js";
+import { requestFits } from "../../domains/context/budget/request-fit.js";
+import { withOperatorSessionNotes } from "../../domains/memory/index.js";
+import { acceptsImageInput, runtimeTargetSnapshot } from "../../domains/providers/index.js";
+import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
+import { createContinuityPersistencePorts } from "../../domains/session/continuity/ports.js";
+import { continuityReplayText, resolveContinuityProjection } from "../../domains/session/continuity/projection.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
+import { activePath } from "../../domains/session/tree/active-path.js";
+import { cacheKeepalivePromptTokens } from "../../engine/cache-keepalive.js";
+import { countImageBlocks } from "../../engine/image-context.js";
+import type { MainRequestRecord } from "../../engine/in-prefix-summary.js";
+import type { AgentEvent, AgentMessage, EngineModel } from "../../engine/types.js";
+import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
+import { resolveSessionTools } from "../../tools/agent-tools.js";
+import { isGatewayChain } from "../../tools/gateway-display.js";
+import { requestCursorOf } from "../attempt-receipt.js";
+import type { ChatLoopEvent, RouteMoveFit, RouteMoveWait } from "../chat-loop.js";
+import { coldCacheNoticeText } from "../cold-reasons.js";
+import { ContinuityController } from "../continuity-controller.js";
+import { createHostInserts } from "../host-inserts.js";
+import { createMessagePath } from "../message-path.js";
+import { continuityContextFromSession } from "../model-session-replay.js";
+import { createOperatorMemory } from "../operator-memory.js";
+import { resolveFitOutputReserve } from "../output-reserve.js";
+import { repetitionRecoveryForecast, repetitionRecoveryStage } from "../repetition-detector.js";
+import { createSteerInterrupter } from "../steer-interrupt.js";
+import { compactCommandHint } from "../surface-hints.js";
+import { createTurnContext } from "../turn-context.js";
+import { createTurnMiddleware } from "../turn-middleware.js";
+import { createTurnOutcomeCollector } from "../turn-outcome-collector.js";
+import { createTurnPersistence } from "../turn-persistence.js";
+import { createTurnQueues, heldQueueNotice } from "../turn-queues.js";
+import { createTurnRecovery, type MovedRoute, type RetryForecast, rewriteStallAbortMessage } from "../turn-recovery.js";
+import type { AssistantDeltaEvent } from "../turn-runtime/types.js";
+import { createTurnRuntime } from "../turn-runtime.js";
+import type { AgentRuntime, ChatLoopCompositionState, ChatLoopTarget } from "../turn-state.js";
 import {
 	explainInterruptedAssistant,
 	isThinkingOnlyLengthStop,
 	nameMissingCredentialRemedy,
 	terminalFailureFromAssistantMessage,
 	toolSignatureFromState,
-} from "./chat-loop-messages.js";
-import type { ChatLoopScope } from "./chat-loop-scope.js";
-import { coldCacheNoticeText } from "./cold-reasons.js";
-import { ContinuityController } from "./continuity-controller.js";
-import { createHostInserts } from "./host-inserts.js";
-import { createMessagePath } from "./message-path.js";
-import { continuityContextFromSession } from "./model-session-replay.js";
-import { createOperatorMemory } from "./operator-memory.js";
-import { resolveFitOutputReserve } from "./output-reserve.js";
-import { repetitionRecoveryForecast, repetitionRecoveryStage } from "./repetition-detector.js";
-import { createSteerInterrupter } from "./steer-interrupt.js";
-import { compactCommandHint } from "./surface-hints.js";
-import { createTurnContext } from "./turn-context.js";
-import { createTurnMiddleware } from "./turn-middleware.js";
-import { createTurnOutcomeCollector } from "./turn-outcome-collector.js";
-import { createTurnPersistence } from "./turn-persistence.js";
-import { createTurnQueues, heldQueueNotice } from "./turn-queues.js";
-import { createTurnRecovery, type MovedRoute, type RetryForecast, rewriteStallAbortMessage } from "./turn-recovery.js";
-import { createTurnRuntime } from "./turn-runtime.js";
-import type { AssistantDeltaEvent } from "./turn-runtime-types.js";
-import type { AgentRuntime, ChatLoopCompositionState, ChatLoopTarget } from "./turn-state.js";
+} from "./messages.js";
+import type { ChatLoopScope } from "./scope.js";
 
 /** The chat loop's module composition: builds the turn modules over the shared state and returns them. */
 export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCompositionState) {
@@ -360,7 +361,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 
 	const persistence = createTurnPersistence({
 		hostInserts,
-		getToolOwner: (name) => deps.toolRegistry?.get(name as import("../core/tool-names.js").ToolName)?.sourceInfo?.owner,
+		getToolOwner: (name) => deps.toolRegistry?.get(name as ToolName)?.sourceInfo?.owner,
 		state,
 		session: deps.session,
 		...(deps.beforeTurnRecorded ? { beforeTurnRecorded: deps.beforeTurnRecorded } : {}),
