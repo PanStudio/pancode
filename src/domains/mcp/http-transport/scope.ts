@@ -14,6 +14,8 @@ export const DEFAULT_RETRY_DELAYS_MS = [200, 400, 800, 1600] as const;
 export const MAX_REDIRECTS = 5;
 /** Bytes of a non-JSON error body an answer quotes. */
 export const ERROR_BODY_BYTES = 512;
+/** Bytes of an error status body read while looking for a JSON-RPC error; the rest is never read. */
+export const ERROR_BODY_READ_BYTES = 64 * 1024;
 export const ACCEPT = "application/json, text/event-stream";
 /** A connection failure before any byte reached the server; the message was not delivered and may be sent again. */
 export const UNREACHED = new Set([
@@ -81,23 +83,24 @@ export function fetchFailure(error: unknown): { code: string; message: string } 
 	return { code, message: errorText(cause) };
 }
 
-/** Read a body up to `cap` bytes; null when it is longer. */
-export async function readBounded(response: Response, cap: number): Promise<Buffer | null> {
-	if (response.body === null) return Buffer.alloc(0);
+/** Read a body up to `cap` bytes; a longer one is cancelled after its first `cap` bytes. */
+export async function readBounded(response: Response, cap: number): Promise<{ bytes: Buffer; whole: boolean }> {
+	if (response.body === null) return { bytes: Buffer.alloc(0), whole: true };
 	const reader = response.body.getReader();
 	const chunks: Buffer[] = [];
 	let total = 0;
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		total += value.byteLength;
-		if (total > cap) {
+		if (total + value.byteLength > cap) {
+			chunks.push(Buffer.from(value.subarray(0, cap - total)));
 			await reader.cancel().catch(() => {});
-			return null;
+			return { bytes: Buffer.concat(chunks), whole: false };
 		}
+		total += value.byteLength;
 		chunks.push(Buffer.from(value));
 	}
-	return Buffer.concat(chunks);
+	return { bytes: Buffer.concat(chunks), whole: true };
 }
 
 /**

@@ -2261,6 +2261,33 @@ describe("remote Streamable HTTP MCP safeguards", () => {
 		}
 	});
 
+	it("reads only the head of a large HTTP error body and still quotes it", async () => {
+		let pulled = 0;
+		const server = remoteMcpFetch((message) => {
+			if (message.method !== "tools/call") return undefined;
+			const chunk = new TextEncoder().encode(`<html>${"y".repeat(16 * 1024 - 6)}`);
+			const body = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (pulled >= 1024 * 1024) return controller.close();
+					pulled += chunk.length;
+					controller.enqueue(chunk);
+				},
+			});
+			return new Response(body, { status: 502, statusText: "Bad Gateway", headers: { "content-type": "text/html" } });
+		});
+		const client = createMcpClient(
+			{ id: "remote", url: REMOTE_MCP_URL },
+			{ workspaceRoot: "/", fetch: server.fetch, initializeTimeoutMs: 2_000 },
+		);
+		try {
+			await client.initialize();
+			await rejects(client.callTool("echo", {}), /HTTP 502 Bad Gateway: <html>yyy/u);
+		} finally {
+			await client.close();
+		}
+		ok(pulled <= 96 * 1024, `read ${pulled} bytes of the error body`);
+	});
+
 	it("reloadDeclarations detects user fileTargets changes even though fileTargets is outside the digest", async () => {
 		const env = await isolatePancodeEnv("pancode-mcp-reload-targets-");
 		try {

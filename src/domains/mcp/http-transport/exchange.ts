@@ -8,6 +8,7 @@ import type { McpSendOptions } from "../transport.js";
 import {
 	createSseParser,
 	ERROR_BODY_BYTES,
+	ERROR_BODY_READ_BYTES,
 	type Exchange,
 	errorText,
 	fetchFailure,
@@ -270,7 +271,7 @@ async function readHttpAnswer(
 		}
 	}
 	const body = await readBounded(response, scope.maxMessageBytes);
-	if (body === null) {
+	if (!body.whole) {
 		scope.fatal(
 			new McpError(
 				"protocol",
@@ -279,8 +280,8 @@ async function readHttpAnswer(
 		);
 		return true;
 	}
-	if (body.toString("utf8").trim().length === 0) return false;
-	return scope.accept(exchange, parseJsonRpcLine(body));
+	if (body.bytes.toString("utf8").trim().length === 0) return false;
+	return scope.accept(exchange, parseJsonRpcLine(body.bytes));
 }
 
 /** The answer an error status carries: its JSON-RPC error when the body is one, else the status itself. */
@@ -289,8 +290,8 @@ async function answerFromHttpStatus(
 	exchange: Exchange,
 	response: Response,
 ): Promise<void> {
-	const body = await readBounded(response, scope.maxMessageBytes).catch(() => null);
-	const parsed = body === null ? null : parseJsonRpcLine(body);
+	const body = await readBounded(response, Math.min(scope.maxMessageBytes, ERROR_BODY_READ_BYTES)).catch(() => null);
+	const parsed = body?.whole === true ? parseJsonRpcLine(body.bytes) : null;
 	if (parsed !== null && !(parsed instanceof McpError) && parsed.kind === "response" && parsed.message.error) {
 		if (exchange.answered || exchange.withdrawn) return;
 		exchange.answered = true;
@@ -298,7 +299,8 @@ async function answerFromHttpStatus(
 		scope.deliver({ kind: "response", message: { ...parsed.message, id: exchange.clientId } });
 		return;
 	}
-	const text = body === null ? "" : boundedExternalDiagnostic(scope.scrub(body.toString("utf8")), ERROR_BODY_BYTES);
+	const text =
+		body === null ? "" : boundedExternalDiagnostic(scope.scrub(body.bytes.toString("utf8")), ERROR_BODY_BYTES);
 	const detail = text.replace(/\s+/gu, " ").trim();
 	scope.failExchange(
 		exchange,
