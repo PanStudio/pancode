@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings } from "../core/config.js";
 import { projectChosenTargetUrl, projectTargetKeyVariable } from "../core/project-target-urls.js";
+import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { readSettingsDocument } from "../core/settings-document.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import {
@@ -14,7 +15,6 @@ import {
 	setupStatus,
 } from "../domains/install/setup-status.js";
 import { bootAuthStatus } from "../domains/providers/auth/boot-status.js";
-import { findBuiltinRuntimeBootMetadata } from "../domains/providers/runtimes/boot-manifest.js";
 
 /**
  * Why the configured chat target cannot be used, in the operator's terms

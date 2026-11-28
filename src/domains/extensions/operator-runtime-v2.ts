@@ -27,7 +27,6 @@ import { layeredConfineList, layeredSandboxMode } from "../../core/settings-laye
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
 import { extensionIdentity } from "./activity.js";
-import type { ExtensionServiceBinding, ExtensionServiceHost } from "./host-services.js";
 import {
 	type ExtensionCommandRow,
 	extensionInvocation,
@@ -59,6 +58,8 @@ import { type ActiveExtensionWorkspace, ExtensionSurfaceModel } from "./surface-
 import {
 	type ExtensionLoadScope,
 	type ExtensionProvenance,
+	type ExtensionServiceBinding,
+	type ExtensionServiceHost,
 	type InstalledExtension,
 	isLoadableExtension,
 	type LoadableExtension,

@@ -8,7 +8,6 @@ import { readLayeredSettings } from "../core/settings-layers.js";
 import { approveOperatorProjectInstall, captureProjectInstallBaseline } from "../core/workspace-trust.js";
 import { pancodeConfigDir } from "../core/xdg.js";
 import { envelopeReviewLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
-import { assignExtensionServiceModel, createExtensionHostServices } from "../domains/extensions/host-services.js";
 import {
 	assignExtensionModel,
 	disableExtension,
@@ -35,6 +34,7 @@ import {
 import type { ExtensionWorkOptions } from "../domains/extensions/services/work.js";
 import { bundledPluginCatalog } from "../domains/plugins/catalog.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
+import { assignExtensionServiceModel, createExtensionHostServices } from "../tools/extension-host-services.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { installStopSignals } from "./stop-signals.js";
 

@@ -15,7 +15,7 @@ import {
 	createChatTurnUsage,
 	createTurnObservations,
 	subscribeExtensionObservations,
-} from "../../src/domains/extensions/bus-observations.js";
+} from "../../src/tools/extension-observations.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "pancode-telemetry-wiring-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));

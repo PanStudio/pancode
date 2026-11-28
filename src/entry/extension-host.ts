@@ -2,19 +2,19 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ExtensionObservationV2 } from "@pancode/sdk/extension";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import {
-	createTurnObservations,
-	observeChatTurns,
-	subscribeExtensionObservations,
-} from "../domains/extensions/bus-observations.js";
-import { createExtensionHostServices, type ExtensionHostServicesDeps } from "../domains/extensions/host-services.js";
 import { OperatorExtensions, type OperatorExtensionsOptions } from "../domains/extensions/operator-extensions.js";
 import type { OperatorReloadResult } from "../domains/extensions/operator-runtime-v2.js";
 import { OBSERVATION_BACKLOG } from "../domains/extensions/operator-runtime-v2.js";
 import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-hook-bridge.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
+import { createExtensionHostServices, type ExtensionHostServicesDeps } from "../tools/extension-host-services.js";
 import { cancelUnansweredInterview, runParkedInterview } from "../tools/extension-interview.js";
+import {
+	createTurnObservations,
+	observeChatTurns,
+	subscribeExtensionObservations,
+} from "../tools/extension-observations.js";
 
 /**
  * Hosts api 2 extension runtimes for a session with no terminal: a headless
