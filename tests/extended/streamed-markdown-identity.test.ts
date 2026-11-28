@@ -183,3 +183,25 @@ test("streamed leading and trailing blank lines around settled chunks match whol
 		deepStrictEqual(panel.render(40), finished(acc.slice(0, -1)));
 	}
 });
+
+test("a streamed open code fence carries the fullscreen copy marks its finished rendering does (#453)", () => {
+	const finishedMarked = (text: string): readonly string[] => {
+		const panel = createChatPanel({ now: () => 1_000, copyMarks: true });
+		panel.appendUser("Q");
+		panel.applyEvent({ type: "agent_start" } as never);
+		const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
+		panel.applyEvent({ type: "message_end", message } as never);
+		return panel.render(40);
+	};
+	const code = Array.from({ length: 6 }, (_, index) => `const value${index} = ${index};`).join("\n");
+	const deltas = ["Intro.\n\n```ts\n", `${code}\n`, "const open", " = 1;\nconst next"];
+	const panel = createChatPanel({ now: () => 1_000, copyMarks: true });
+	panel.appendUser("Q");
+	panel.applyEvent({ type: "agent_start" } as never);
+	let acc = "";
+	for (const delta of deltas) {
+		acc += delta;
+		panel.applyEvent({ type: "text_delta", delta } as never);
+		deepStrictEqual(panel.render(40), finishedMarked(acc.slice(0, -1)), `after ${JSON.stringify(delta)}`);
+	}
+});
