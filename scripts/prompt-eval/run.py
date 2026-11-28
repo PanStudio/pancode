@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Anthony Kougkas
 """Run the prompt-profile matrix for one model and print the report.
 
-  pnpm eval:prompts -- --seed-home <home> --target <target> --model <model> [--profiles v1,v2] [--runs 5]
+  pnpm eval:prompts -- --seed-home <home> --connection <connection> --model <model> [--profiles v1,v2] [--runs 5]
                        [--tasks 01,02] [--lock <file>] [--out <file.jsonl>] [--keep-raw] [--resume]
 
 Each (task, profile, run) gets a fresh home and a fresh fixture workspace; every prompt of a task is a new
@@ -17,14 +17,14 @@ sys.dont_write_bytecode = True
 import lib, report, tasks
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--target", required=True)
+ap.add_argument("--connection", required=True)
 ap.add_argument("--model", required=True)
 ap.add_argument("--profiles", default="v1,v2")
 ap.add_argument("--runs", type=int, default=5)
 ap.add_argument("--tasks", default="")
 ap.add_argument("--worktree", default=tasks.WORKTREE, help="checkout whose dist/ runs (default: this one)")
 ap.add_argument("--seed-home", default=os.environ.get("PANCODE_EVAL_SEED_HOME", ""),
-                help="credential-free PanCode home whose targets the runs copy (or PANCODE_EVAL_SEED_HOME)")
+                help="credential-free PanCode home whose connections the runs copy (or PANCODE_EVAL_SEED_HOME)")
 ap.add_argument("--lock", default="", help="flock this file around each PanCode call, for a route that serves one at a time")
 ap.add_argument("--timeout", type=int, default=600)
 ap.add_argument("--out", default="")
@@ -36,7 +36,7 @@ cli = os.path.join(a.worktree, "dist/cli/index.js")
 if not os.path.exists(cli):
     sys.exit(f"no build at {cli}: run `pnpm run build` in the worktree")
 if not a.seed_home or not os.path.isfile(os.path.join(a.seed_home, "config", "settings.yaml")):
-    sys.exit("--seed-home must name a PanCode home with config/settings.yaml and the run's target configured")
+    sys.exit("--seed-home must name a PanCode home with config/settings.yaml and the run's connection configured")
 commit = lib.build_commit(a.worktree)
 stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
 out = a.out or os.path.join(lib.tmproot(), "prompt-eval", f"{stamp}-{a.model.replace('/', '_')}.jsonl")
@@ -71,15 +71,15 @@ for n in range(a.runs):
         for prof in a.profiles.split(","):
             if (t["id"], prof, n) in done:
                 continue
-            home = lib.make_home(prof, a.target, a.model, a.seed_home, t.get("safety", ()))
+            home = lib.make_home(prof, a.connection, a.model, a.seed_home, t.get("safety", ()))
             ws = lib.make_workspace(t["fixture"], t.get("remote"))
             parts = []
             for i, prompt in enumerate(t["prompts"]):
                 with Lock():
                     if t["surface"] == "acp":
-                        part, raw = lib.run_acp(cli, home, ws, prompt, a.target, a.model, timeout=a.timeout)
+                        part, raw = lib.run_acp(cli, home, ws, prompt, a.connection, a.model, timeout=a.timeout)
                     else:
-                        part, raw = lib.run_headless(cli, home, ws, prompt, a.target, a.model, t.get("flags", ()), a.timeout)
+                        part, raw = lib.run_headless(cli, home, ws, prompt, a.connection, a.model, t.get("flags", ()), a.timeout)
                 part["files_changed"] = lib.changed_files(ws)
                 parts.append(part)
                 if a.keep_raw:
@@ -91,7 +91,7 @@ for n in range(a.runs):
                 shutil.rmtree(ws, ignore_errors=True)
                 sys.exit(f"[{n}] {t['id']} {prof}: not recorded; " + (f"the prompt failed to load: {failed[0]}" if failed else
                          f"prompt sources under {a.worktree}/src changed during the run; run from a frozen checkout"))
-            rec = {"task": t["id"], "name": t["name"], "profile": prof, "target": a.target, "model": a.model, "run": n,
+            rec = {"task": t["id"], "name": t["name"], "profile": prof, "connection": a.connection, "model": a.model, "run": n,
                    "surface": t["surface"], "commit": commit, "parts": parts}
             try:
                 verdict, note = t["score"](rec)

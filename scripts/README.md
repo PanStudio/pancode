@@ -40,7 +40,7 @@ use system `/tmp` or commit run output under `scripts/`.
 | `pnpm run release:build -- --out <dir>` | Build the release directory: the npm tarball, the bundle for this machine (`--targets all` builds every platform), the installers, `SHA256SUMS` and the website. |
 | `pnpm run release:smoke -- <dir>/assets` | Install this machine's bundle in a throwaway home with the release's installer, then run it, upgrade it, roll it back and uninstall it. |
 | `pnpm run eval:onboarding` | Run the onboarding prompts against a live model in isolated homes and score each run. Calls the model. |
-| `pnpm run eval:prompts -- --target <t> --model <m>` / `pnpm run eval:prompts:selftest` | Score the main-agent prompt on harness-use tasks (see `prompt-eval/README.md`), or check the scorers against recorded runs. Calls the model; writes results under `TMPDIR`. |
+| `pnpm run eval:prompts -- --connection <c> --model <m>` / `pnpm run eval:prompts:selftest` | Score the main-agent prompt on harness-use tasks (see `prompt-eval/README.md`), or check the scorers against recorded runs. Calls the model; writes results under `TMPDIR`. |
 
 ## Files
 
