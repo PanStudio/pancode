@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { zstdDecompressSync } from "node:zlib";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { type LoadResult, loadDomains } from "../../src/core/domain-loader.js";
 import { createConfigDomainModule } from "../../src/domains/config/module.js";
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
-import { engineMainStreamSimple } from "../../src/engine/api-registry.js";
+import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex.js";
+import { engineMainStreamSimple, engineStreamSimple } from "../../src/engine/api-registry.js";
 import {
 	anchorContextAtInputTokens,
 	LOCAL_CONTEXT_OVERFLOW_PREFIX,
@@ -17,6 +19,13 @@ import { type ChatLoop, createChatLoop } from "../../src/session-control/chat-lo
 import { startCaptureServer } from "../harness/context-capture.js";
 import { closeServer, startOpenAICompatFixture } from "../harness/openai-compat-fixture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+/** A Codex SSE request body as sent: Pi zstd-compresses it where Node can. */
+function codexBody(init: RequestInit | undefined): unknown {
+	const raw = Buffer.from(init?.body as Uint8Array);
+	const zstd = new Headers(init?.headers).get("content-encoding") === "zstd";
+	return JSON.parse((zstd ? zstdDecompressSync(raw) : raw).toString("utf8"));
+}
 
 test("foreground requests use the effective output budget when the existing session changes settings", async () => {
 	const env = await isolatePancodeEnv("pancode-foreground-output-");
@@ -116,5 +125,44 @@ test("a Responses main turn sends the effective output budget fitted to its inpu
 	} finally {
 		setGlobalDefaultMaxOutputTokens(0);
 		await server.close();
+	}
+});
+
+test("a Codex main turn and worker send their output budgets as max_output_tokens (R04)", async () => {
+	const model = openaiCodex.synthesizeModel(
+		{ id: "fixture", runtime: "openai-codex", url: "https://codex.invalid/backend-api" },
+		"gpt-6-luna",
+		null,
+	);
+	const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" } }));
+	const sent: unknown[] = [];
+	const fetch = async (_url: unknown, init?: RequestInit) => {
+		sent.push((codexBody(init) as { max_output_tokens?: unknown }).max_output_tokens);
+		const response = {
+			id: "resp_1",
+			status: "completed",
+			output: [],
+			usage: { input_tokens: 10, output_tokens: 1, total_tokens: 11, input_tokens_details: { cached_tokens: 0 } },
+		};
+		const events = [
+			{ type: "response.created", response: { ...response, status: "in_progress" } },
+			{ type: "response.completed", response },
+		];
+		return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+			status: 200,
+			headers: { "content-type": "text/event-stream" },
+		});
+	};
+	const options = { apiKey: `e30.${claims.toString("base64url")}.signature`, transport: "sse", fetch };
+	const context = { systemPrompt: "# Identity", messages: [{ role: "user" as const, content: "Task", timestamp: 1 }] };
+	try {
+		setGlobalDefaultMaxOutputTokens(8192);
+		await engineMainStreamSimple(model, context, options as never).result();
+		setGlobalDefaultMaxOutputTokens(0);
+		await engineMainStreamSimple(model, context, options as never).result();
+		await engineStreamSimple(model, context, { ...options, maxTokens: 50_000 } as never).result();
+		deepStrictEqual(sent, [8192, 128_000, 50_000]);
+	} finally {
+		setGlobalDefaultMaxOutputTokens(0);
 	}
 });
