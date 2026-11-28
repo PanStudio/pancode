@@ -80,10 +80,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 
 	/** A reserved plan member owns its retry chain independently of the shared fleet root assignment. */
 	function retryChainIsLive(run: ActiveRun): boolean {
-		if (
-			run.aborted ||
-			rt.control.canceledControlRoots.has(rt.control.controlRootOf(run.runId, run.lineage.rootRunId))
-		)
+		if (run.aborted || rt.control.canceledControlRoots.has(rt.control.controlRootOf(run.runId, run.lineage.rootRunId)))
 			return false;
 		const reservation = run.req.reservation;
 		if (reservation === undefined) return assignments.get(run.lineage.rootRunId)?.status === "running";
