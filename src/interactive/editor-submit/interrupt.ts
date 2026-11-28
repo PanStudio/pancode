@@ -12,7 +12,9 @@ import { unguardPastedEditorOperator } from "../editor-bash.js";
 import type { EditorSubmitExpansion } from "../editor-submit.js";
 import type { EditorSubmitScope } from "./scope.js";
 
-export function createEditorInterrupt(scope: EditorSubmitScope) {
+export function createEditorInterrupt(
+	scope: Pick<EditorSubmitScope, "deps" | "setLiteralText" | "pendingDrafts" | "captureDraft" | "submitEditorText">,
+) {
 	const { deps, setLiteralText, pendingDrafts, captureDraft, submitEditorText } = scope;
 	/**
 	 * A slash command is not chat text. Queued or sent as an interrupt it would
