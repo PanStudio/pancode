@@ -78,7 +78,6 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		agents,
 		getEffectiveSettings,
 		getProtectedArtifactState,
-		maybeAgents,
 		previewNode,
 		projectContext,
 		providers,
@@ -275,7 +274,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				protectedArtifactStateForRequest(getProtectedArtifactState(), req),
 			);
 			const lifecycle = resolveAcpDelegationLifecycle(
-				{ ledgerAssignmentsFor: rt.runs.ledgerAssignmentsFor, maybeAgents, projectContext, safety },
+				{ agents, ledgerAssignmentsFor: rt.runs.ledgerAssignmentsFor, projectContext, safety },
 				req,
 				settings,
 			);
