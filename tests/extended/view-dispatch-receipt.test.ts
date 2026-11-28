@@ -9,8 +9,9 @@ import type { RunEnvelope, RunResultDraft } from "../../src/domains/dispatch/typ
 import type { SessionMeta } from "../../src/domains/session/contract.js";
 import type { MessageEntry } from "../../src/domains/session/entries.js";
 import { recordedRunAnswerLines } from "../../src/interactive/fleet-run-history.js";
+import { DispatchArtifactProvider } from "../../src/session-control/view-artifacts/dispatch-results.js";
 import { RunRecordArtifactProvider } from "../../src/session-control/view-artifacts/run-records.js";
-import { DispatchArtifactProvider, ScreenshotArtifactProvider } from "../../src/session-control/view-artifacts.js";
+import { ScreenshotArtifactProvider } from "../../src/session-control/view-artifacts.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 import { writeSettledRun } from "../harness/settled-run.js";
