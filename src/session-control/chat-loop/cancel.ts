@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ownerTelemetryContext } from "../../core/telemetry/context.js";
 import type { ChatCancelOptions, ChatLoop } from "../chat-loop.js";
-import { isOperatorCancelReason, OPERATOR_CANCEL_REASON } from "../chat-loop-messages.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import type { ChatLoopCancelState } from "../turn-state.js";
+import { isOperatorCancelReason, OPERATOR_CANCEL_REASON } from "./messages.js";
+import type { ChatLoopScope } from "./scope.js";
 import { isRedirectReason } from "./submit-turn.js";
 
 /**

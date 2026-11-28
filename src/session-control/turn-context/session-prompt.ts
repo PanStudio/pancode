@@ -22,7 +22,7 @@ import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { capabilityArgumentShape, capabilityStarterArgs } from "../../tools/gateway/guidance.js";
 import { TOOL_PLANES } from "../../tools/policy.js";
 import { declaredCheckIds } from "../../tools/verify/resolve.js";
-import { HOST_STATUS_NOTICE_KEY, runtimeSupportsTools, toolNamesFromAgentState } from "../chat-loop-messages.js";
+import { HOST_STATUS_NOTICE_KEY, runtimeSupportsTools, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import { contextOperationAwareness } from "../context-operation-awareness.js";
 import { effectivePosture, postureCheckpoint, readPostureGeneration } from "../posture-policy.js";
 import { attachedToolSchemasFromState, mainPromptCacheIdentity } from "../prompt-cache-identity.js";

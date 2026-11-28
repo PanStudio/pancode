@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ChatSubmitOptions } from "../chat-loop.js";
-import type { ChatLoopScope } from "../chat-loop-scope.js";
 import type { QueuedChatMessage } from "../turn-queues.js";
 import { DEFAULT_STEERING_MODE, type SteeringMode } from "../turn-queues.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
 import { isWorkerShareNote } from "../worker-share.js";
+import type { ChatLoopScope } from "./scope.js";
 import { INTERRUPT_CANCEL_REASON, TRIAGE_INTERRUPT_REASON } from "./submit-turn.js";
 
 /** What `submit` hands its streaming path: the submitted text and how to give back an unstarted queued message. */
