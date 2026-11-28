@@ -7,8 +7,9 @@
  * the package runs without the harness and writes the same files the same way.
  */
 import { randomBytes } from "node:crypto";
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { open, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { makeDirectory } from "./make-directory.js";
 
 let resourceWriteSequence = 0;
 
@@ -44,7 +45,7 @@ export async function safeResourceWriteAsync(
 ): Promise<void> {
 	const dir = path.dirname(targetPath);
 	const buffer = Buffer.from(contents, "utf8");
-	await mkdir(dir, { recursive: true });
+	await makeDirectory(dir);
 	const tempPath = tempPathFor(targetPath);
 	let tempExists = false;
 	try {

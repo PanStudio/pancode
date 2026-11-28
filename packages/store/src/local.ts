@@ -7,7 +7,6 @@ import {
 	copyFile,
 	link,
 	lstat,
-	mkdir,
 	open,
 	readdir,
 	readFile,
@@ -37,6 +36,7 @@ import { fsyncDirectoryAsync, safeResourceWriteAsync } from "./durable-write.js"
 import { hashStoreFile } from "./hash.js";
 import { ensureStoreRootId, readStoreRootId } from "./identity.js";
 import { breakStoreLock, listStoreLocks, readStoreLock, withStoreLock } from "./lock.js";
+import { makeDirectory } from "./make-directory.js";
 import {
 	decodeTagSegment,
 	emptyStorePlacement,
@@ -189,7 +189,7 @@ async function fsyncFile(filePath: string): Promise<void> {
  * the real name, and link's EEXIST picks one winner as open("wx") would.
  */
 async function createExclusive(target: string, data: Uint8Array | string): Promise<boolean> {
-	await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+	await makeDirectory(path.dirname(target), 0o700);
 	const temp = tempSibling(target);
 	try {
 		const handle = await open(temp, "wx", 0o600);
@@ -444,7 +444,7 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 		await assertUnder(place, dir);
 		await ensureStoreRootId(primary.path);
 		if (place !== onPrimary) await ensureStoreRootId(place.root.path);
-		await mkdir(path.join(dir, "blobs"), { recursive: true, mode: 0o700 });
+		await makeDirectory(path.join(dir, "blobs"), 0o700);
 		await assertUnder(place, path.join(dir, "blobs"));
 		const createdAt = new Date().toISOString();
 		const projectFile = `${JSON.stringify({ v: 1, root: projectRoot, ...(projectId !== undefined ? { projectId } : {}), createdAt })}\n`;
@@ -461,7 +461,7 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 	async function tickTagList(place: PlacedTag): Promise<void> {
 		if (place === onPrimary) return;
 		const tagsDir = path.join(projectDir, "tags");
-		await mkdir(tagsDir, { recursive: true, mode: 0o700 });
+		await makeDirectory(tagsDir, 0o700);
 		const now = new Date();
 		await utimes(tagsDir, now, now);
 	}
@@ -502,7 +502,7 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 			const root = place.root;
 			// The decision is written down before the tag exists, so no reader ever finds the tag on a root
 			// the map does not name.
-			await mkdir(projectDir, { recursive: true, mode: 0o700 });
+			await makeDirectory(projectDir, 0o700);
 			await safeResourceWriteAsync(placementFile, serializeStorePlacement(mapping, tag, root.name), { mode: 0o600 });
 			const made = await materializeTag(place, tag);
 			await tickTagList(place);
@@ -802,7 +802,7 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 				if (!sourceInfo.isFile()) throw new StoreRefusal("not-a-file", `${source} is not a regular file.`);
 				if (signal?.aborted) throw new StoreRefusal("io", `The put of ${blob} into ${tag} was aborted.`);
 				await refuseNameConflict(place, tag, blob);
-				await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+				await makeDirectory(path.dirname(target), 0o700);
 				// A link may have been planted between the check and mkdir; judge the path again.
 				await blobTarget(tag, blob, true);
 				const temp = tempSibling(target);

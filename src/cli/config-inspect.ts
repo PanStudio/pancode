@@ -31,13 +31,12 @@ import { loadOperatorProfile, renderOperatorProfile } from "../domains/context/o
 import { loadProjectPancodeMd } from "../domains/context/pancode-md.js";
 import { selectProjectPreload } from "../domains/context/preload.js";
 import { loadProjectRules } from "../domains/context/project-rules.js";
+import { listExtensionEntries } from "../domains/extensions/listing.js";
 import { extensionSnapshotFor } from "../domains/extensions/snapshot-access.js";
-import { listInstalledExtensions } from "../domains/extensions/state.js";
 import { defaultScopedResourceRoots } from "../domains/hub/common-loader.js";
 import { loadMemoryRecordsSync, memoryStorePath } from "../domains/memory/store.js";
 import { loadUserHooks } from "../domains/middleware/hooks.js";
 import { readHookSources } from "../domains/middleware/hooks-io.js";
-import { readServedPlugins } from "../domains/plugins/index.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import { ceilChars } from "../domains/session/context-accounting.js";
 import { HOOK_RUN_WINDOW_DAYS, workspaceHookRuns } from "../domains/telemetry/hook-runs.js";
@@ -312,7 +311,7 @@ function inspectHookRuns(cwd: string, graph: CustomizationGraph): void {
 
 function inspectExtensions(cwd: string, graph: CustomizationGraph): void {
 	try {
-		for (const ext of listInstalledExtensions(readServedPlugins, cwd, { all: true })) {
+		for (const ext of listExtensionEntries(cwd, { all: true })) {
 			graph.entries.push({
 				category: "extension",
 				id: ext.id,
