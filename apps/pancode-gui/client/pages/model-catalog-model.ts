@@ -14,7 +14,7 @@ export interface ModelCatalogView {
 	readonly check: { readonly targetId: string; readonly checking: boolean } | null;
 }
 
-interface CatalogTarget {
+interface CatalogConnection {
 	readonly id: string;
 	readonly models: readonly string[];
 	readonly defaultModel: string | null;
@@ -29,7 +29,7 @@ export function modelCatalogView(input: {
 	readonly targetLabel: string;
 	readonly inventory: {
 		readonly pending: boolean;
-		readonly targets: readonly CatalogTarget[] | null;
+		readonly targets: readonly CatalogConnection[] | null;
 		readonly error: string | null;
 	};
 	/** The last "Check again", only when it asked this target. */
