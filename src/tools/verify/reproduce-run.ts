@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { release, tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFile } from "../../core/internal-git-run.js";
+import { makeDirectory } from "../../core/make-directory.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { resolveSafeCwd, runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { type MainSandboxPolicy, mainSandboxWriteHint } from "../../core/sandbox/main-session.js";
@@ -341,7 +342,7 @@ async function createCleanEnvironment(input: {
 	inputs: ReadonlyArray<{ path: string; sha256: string; source: string }>;
 	cwd: string;
 }): Promise<CleanEnvironment> {
-	await mkdir(input.scratchRoot, { recursive: true });
+	await makeDirectory(input.scratchRoot);
 	const base = path.join(input.scratchRoot, randomUUID());
 	const tree = path.join(base, "tree");
 	let registered = false;
@@ -355,7 +356,7 @@ async function createCleanEnvironment(input: {
 		}
 	};
 	try {
-		await mkdir(base, { recursive: true });
+		await makeDirectory(base);
 		const owner: EnvironmentOwner = {
 			owner: currentProcessLease(),
 			repository: reproduceEnvironment(input.spec) === "worktree" ? (input.repository?.toplevel ?? null) : null,
@@ -381,17 +382,17 @@ async function createCleanEnvironment(input: {
 		} else {
 			root = tree;
 		}
-		await mkdir(root, { recursive: true });
+		await makeDirectory(root);
 		for (const pin of input.inputs) {
 			const destination = resolveSafeCwd(pin.path, root);
-			await mkdir(path.dirname(destination), { recursive: true });
+			await makeDirectory(path.dirname(destination));
 			await copyFile(pin.source, destination);
 			const copied = await sha256File(destination);
 			if (copied.sha256 !== pin.sha256) {
 				throw new Error(`input '${pin.path}' changed while it was copied (sha256 ${copied.sha256})`);
 			}
 		}
-		await mkdir(resolveSafeCwd(input.cwd, root), { recursive: true });
+		await makeDirectory(resolveSafeCwd(input.cwd, root));
 		return { root, dispose };
 	} catch (error) {
 		await dispose();
@@ -451,7 +452,7 @@ export async function runReproduce(input: ReproduceRunInput): Promise<ReproduceO
 	if (base === undefined) return runReproduceIn(input, path.join(pancodeStateDir(), "scratch", "reproduce"));
 	let scratchRoot: string;
 	try {
-		await mkdir(base, { recursive: true });
+		await makeDirectory(base);
 		scratchRoot = await mkdtemp(path.join(base, "pancode-reproduce-"));
 	} catch (error) {
 		return {

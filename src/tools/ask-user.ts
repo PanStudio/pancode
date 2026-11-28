@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { TSchema } from "typebox";
 import { Type } from "typebox";
+import { makeDirectory } from "../core/make-directory.js";
 import { isPlanCloseQuestion } from "../core/plan-request.js";
 import { safeResourceWriteAsync } from "../core/safe-resource-write.js";
 import { stripSkillInstallOfferTag } from "../core/skill-activation.js";
@@ -761,7 +761,7 @@ async function persistAskUserTranscript(
 	hydratePolicy(policy, options);
 	const dir = path.join(pancodeStateDir(), "interviews");
 	try {
-		await mkdir(dir, { recursive: true });
+		await makeDirectory(dir);
 		if (!policy.transcriptPath) policy.transcriptPath = path.join(dir, transcriptFileName(policy));
 		const transcript = {
 			schema: "pancode.ask_user.interview.v1",

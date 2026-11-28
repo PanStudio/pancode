@@ -11,7 +11,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -19,6 +19,7 @@ import { createInterface } from "node:readline";
 import type { Duplex } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { format } from "node:util";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import type {
 	BrowserAttachRequest,
 	BrowserConsoleRecord,
@@ -510,7 +511,7 @@ function viewportTag(page: Any): string {
 async function takeShot(page: Any, name: string, options: { fullPage?: boolean } = {}): Promise<BrowserShot> {
 	if (!init) throw new Error("driver not initialised");
 	const dir = path.join(init.scratchDir, "shots");
-	mkdirSync(dir, { recursive: true });
+	makeDirectorySync(dir);
 	const tag = viewportTag(page);
 	const file = path.join(
 		dir,
@@ -543,7 +544,7 @@ function capSnapshot(full: string, matches?: number): BrowserSnapshot {
 	}
 	let offloadPath: string | undefined;
 	if (init) {
-		mkdirSync(init.scratchDir, { recursive: true });
+		makeDirectorySync(init.scratchDir);
 		offloadPath = path.join(init.scratchDir, `snapshot-${++snapshotCount}.yml`);
 		writeFileSync(offloadPath, full);
 	}

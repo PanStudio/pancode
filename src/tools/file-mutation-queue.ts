@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, realpath, rename, stat, unlink } from "node:fs/promises";
+import { lstat, open, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { makeDirectory } from "../core/make-directory.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
 import { type AuthoredFileIdentity, recordAuthoredPublish } from "../core/session-authored-files.js";
 
@@ -93,7 +94,7 @@ async function resolvePublishTarget(
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
-	await mkdir(dirname(absolute), { recursive: true });
+	await makeDirectory(dirname(absolute));
 	const target = join(await realpath(dirname(absolute)), basename(absolute));
 	assertAdmitted(target, admitTarget);
 	return target;

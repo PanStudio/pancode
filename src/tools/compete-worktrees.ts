@@ -37,6 +37,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/dispatch/contract.js";
@@ -394,7 +395,7 @@ export function claimCompeteGroup(root: string, group: string): CompeteGroupOwne
 	const canonical = canonicalRoot(root);
 	const directory = groupDirectory(canonical, group);
 	const parent = competeParent(canonical);
-	mkdirSync(parent, { recursive: true });
+	makeDirectorySync(parent);
 	if (!isCanonicalDirectoryAt(parent)) {
 		throw new Error(`compete parent ${parent} is not a canonical local directory`);
 	}
