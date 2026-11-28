@@ -141,7 +141,7 @@ interface RoutingGestureDeps {
 	/** The level Shift+Tab steps to from the active route's current one. */
 	nextThinkingLevel(): SessionThinkingLevel;
 	/** The next entry of the scoped model cycle, or null when the cycle is empty. */
-	nextScopedConnection(direction: "forward" | "backward"): { target: string; model: string | null } | null;
+	nextScopedConnection(direction: "forward" | "backward"): { connection: string; model: string | null } | null;
 	apply(patch: RoutingPatch, scope: "session" | "global"): void;
 }
 
@@ -166,7 +166,7 @@ export function createRoutingGestures(deps: RoutingGestureDeps): RoutingGestures
 		cycleScopedModel(direction): boolean {
 			const next = deps.nextScopedConnection(direction);
 			if (!next) return false;
-			deps.apply({ orchestrator: { target: next.target, model: next.model } }, "session");
+			deps.apply({ orchestrator: { target: next.connection, model: next.model } }, "session");
 			return true;
 		},
 	};

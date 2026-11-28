@@ -159,7 +159,10 @@ export interface TurnRuntime {
 	/** Where the run's current model call stands: what decides whether a route pick can still move it. */
 	callWait(): RunningCallWait;
 	/** Resolve a route without touching the live agent. Throws as `ensureRuntime` does on a route that cannot run. */
-	previewRoute(route?: { target: string; model: string }): { connection: ChatLoopConnection; model: EngineModel } | null;
+	previewRoute(route?: {
+		connection: string;
+		model: string;
+	}): { connection: ChatLoopConnection; model: EngineModel } | null;
 	/** Put a settled agent on another route for its next call, keeping its conversation, subscribers and run. */
 	rebindRoute(connection: ChatLoopConnection): void;
 	/**

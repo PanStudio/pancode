@@ -47,7 +47,8 @@ export function unpricedRunRoutes(
 	if (compaction) {
 		try {
 			const selected = resolveModelReference(compaction, providers, { use: "chat" });
-			if (selected.ref && !selected.warning) routes.push({ connection: selected.ref.target, model: selected.ref.model });
+			if (selected.ref && !selected.warning)
+				routes.push({ connection: selected.ref.connection, model: selected.ref.model });
 		} catch {
 			// An invalid compaction pattern fails compaction itself with its own message.
 		}

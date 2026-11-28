@@ -121,7 +121,7 @@ test("keyboard routing gestures move only the session that pressed them", () => 
 	const gestures = createRoutingGestures({
 		nextThinkingLevel: () => "high",
 		nextScopedConnection: (direction) =>
-			direction === "forward" ? { target: "beta", model: "beta-default" } : { target: "alpha", model: null },
+			direction === "forward" ? { connection: "beta", model: "beta-default" } : { connection: "alpha", model: null },
 		apply: (patch, scope) => applied.push({ patch, scope }),
 	});
 	gestures.cycleThinking();

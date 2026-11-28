@@ -337,7 +337,7 @@ async function resolveInitialBootRoute(params: {
 			},
 		);
 		if (selected.ref) {
-			initialRoutingSettings.chat.connection = selected.ref.target;
+			initialRoutingSettings.chat.connection = selected.ref.connection;
 			initialRoutingSettings.chat.model = selected.ref.model;
 			if (options.headless?.thinking === undefined && selected.ref.thinkingLevel) {
 				initialRoutingSettings.chat.thinkingLevel = selected.ref.thinkingLevel;

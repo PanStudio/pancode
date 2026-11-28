@@ -14,7 +14,7 @@ export interface ResolveModelOptions {
 }
 
 export interface ResolvedModelRef {
-	target: string;
+	connection: string;
 	model: string;
 	thinkingLevel?: ThinkingLevel;
 }
@@ -176,7 +176,7 @@ function buildResult(
 		first,
 	);
 	const newest = familyMatches.length > 1 && chosen.dateMs !== null;
-	const ref: ResolvedModelRef = { target: chosen.target, model: chosen.model };
+	const ref: ResolvedModelRef = { connection: chosen.target, model: chosen.model };
 	if (thinkingLevel) ref.thinkingLevel = thinkingLevel;
 	const result: ResolveModelResult = { ref };
 	if (candidates.length > 1) {
@@ -278,7 +278,7 @@ function resolveUnlisted(
 			(!isOrchestratorEligibleRuntime(runtime) || scoped.connection.capabilities?.chat === false)
 		)
 			return null;
-		const ref: ResolvedModelRef = { target: scoped.connection.id, model };
+		const ref: ResolvedModelRef = { connection: scoped.connection.id, model };
 		if (thinkingLevel) ref.thinkingLevel = thinkingLevel;
 		return { ref, warning: `${scoped.connection.id} does not list "${model}"; sending it as typed` };
 	}

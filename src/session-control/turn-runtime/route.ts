@@ -41,9 +41,9 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	 */
 	const announcedResolutionWarnings = new Set<string>();
 
-	const readTarget = (route?: { target: string; model: string }): ChatLoopConnection | null => {
+	const readTarget = (route?: { connection: string; model: string }): ChatLoopConnection | null => {
 		const settings = deps.getSettings();
-		const connectionId = (route?.target ?? settings.chat.connection)?.trim();
+		const connectionId = (route?.connection ?? settings.chat.connection)?.trim();
 		const wireModelId = (route?.model ?? settings.chat.model)?.trim();
 		if (!connectionId || !wireModelId) return null;
 		const resolved = resolveRuntimeConnection(deps.providers, {

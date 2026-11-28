@@ -87,7 +87,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		let onChatRoute = true;
 		try {
 			const { ref } = resolveModelReference(compactionModel, shared.deps.providers, { use: "chat" });
-			if (ref) onChatRoute = ref.target === agentRuntime.connectionId && ref.model === agentRuntime.wireModelId;
+			if (ref) onChatRoute = ref.connection === agentRuntime.connectionId && ref.model === agentRuntime.wireModelId;
 		} catch {
 			// An invalid reference fails the summary itself; the trigger keeps the chat route's reserve.
 		}

@@ -33,7 +33,7 @@ test("chat model resolution excludes worker runtimes and prefers the active elig
 	const connections = [worker, subscription];
 	const providers = { list: () => connections } as unknown as ProvidersContract;
 	const expected = { target: subscription.connection.id, model };
-	strictEqual(resolveModelReference(model, providers).ref?.target, worker.connection.id);
+	strictEqual(resolveModelReference(model, providers).ref?.connection, worker.connection.id);
 	deepStrictEqual(resolveModelReference(model, providers, { use: "chat" }), { ref: expected });
 	deepStrictEqual(resolveModelReference(model, providers, { use: "chat", preferTarget: worker.connection.id }), {
 		ref: expected,
@@ -44,7 +44,7 @@ test("chat model resolution excludes worker runtimes and prefers the active elig
 
 	const active = status("active-sub", "anthropic-max", "http");
 	connections.push(active);
-	strictEqual(resolveModelReference(model, providers, { use: "chat" }).ref?.target, subscription.connection.id);
+	strictEqual(resolveModelReference(model, providers, { use: "chat" }).ref?.connection, subscription.connection.id);
 	const preferred = resolveModelReference(`${model}:high`, providers, {
 		use: "chat",
 		preferTarget: active.connection.id,

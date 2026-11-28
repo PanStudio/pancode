@@ -430,17 +430,11 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			return usage.breakdown && usage.breakdown.messageTokens <= 0 ? null : usage.tokens;
 		},
 		...(deps.app.chat.routeLeavesCache
-			? {
-					routeLeavesCache: (route) =>
-						deps.app.chat.routeLeavesCache?.({ target: route.connection, model: route.model }) ?? false,
-				}
+			? { routeLeavesCache: (route) => deps.app.chat.routeLeavesCache?.(route) ?? false }
 			: {}),
 		...(deps.app.chat.routeMoveWait ? { routeMoveWait: () => deps.app.chat.routeMoveWait?.() ?? "idle" } : {}),
 		...(deps.app.chat.routeMoveFit
-			? {
-					routeMoveFit: (route) =>
-						deps.app.chat.routeMoveFit?.({ target: route.connection, model: route.model }) ?? { kind: "fits" },
-				}
+			? { routeMoveFit: (route) => deps.app.chat.routeMoveFit?.(route) ?? { kind: "fits" } }
 			: {}),
 		...(deps.app.chat.moveWaitingRequest
 			? { moveWaitingRequest: () => deps.app.chat.moveWaitingRequest?.() ?? { kind: "idle" } }

@@ -355,7 +355,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		deps.selectModel(
 			providers,
 			{
-				target: choice.connection,
+				connection: choice.connection,
 				model: choice.model,
 				thinkingLevel: choice.thinkingLevel ?? current.chat.thinkingLevel,
 			},
@@ -513,10 +513,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			const effectiveAvailable = thinking?.supportedLevels ?? (["off"] as ThinkingLevel[]);
 			return advanceThinkingLevel(thinking?.effectiveLevel ?? current.chat.thinkingLevel ?? "off", effectiveAvailable);
 		},
-		nextScopedConnection: (direction) => {
-			const next = advanceScopedConnection(getCurrentSettings(), direction);
-			return next ? { target: next.connection, model: next.model } : null;
-		},
+		nextScopedConnection: (direction) => advanceScopedConnection(getCurrentSettings(), direction),
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),
 	});
 	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null =>

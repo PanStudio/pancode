@@ -140,7 +140,7 @@ async function resolveCompactionModel(
 				"context.compaction.model must match exactly one chat-eligible configured model; set a unique connection/model reference on a loaded HTTP connection with chat enabled",
 			);
 		}
-		connectionId = selected.ref.target;
+		connectionId = selected.ref.connection;
 		wireModelId = selected.ref.model;
 	}
 	if (!connectionId || !wireModelId) return null;

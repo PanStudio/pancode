@@ -194,10 +194,10 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				}
 				if (!options.setSessionRouting || !options.providers)
 					throw new AcpRequestError(-32601, "model selection is unavailable", { code: "method_not_found" });
-				const target = request.configId === "connection" ? value : session.target;
-				if (request.configId === "connection" && target !== session.target) await listTargetModels(target);
-				const status = options.providers.list().find((item) => item.connection.id === target);
-				if (!target || !status)
+				const connection = request.configId === "connection" ? value : session.target;
+				if (request.configId === "connection" && connection !== session.target) await listTargetModels(connection);
+				const status = options.providers.list().find((item) => item.connection.id === connection);
+				if (!connection || !status)
 					throw new AcpRequestError(-32602, "connection is not available", { code: "invalid_params" });
 				const models = connectionModelCandidates(status);
 				const defaultModel =
@@ -210,15 +210,15 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						: session.model && models.includes(session.model)
 							? session.model
 							: defaultModel;
-				if (!model || (!models.includes(model) && !(target === session.target && model === session.model)))
-					throw modelNotDeclared(target, model, models);
+				if (!model || (!models.includes(model) && !(connection === session.target && model === session.model)))
+					throw modelNotDeclared(connection, model, models);
 				try {
 					const selected = selectModel(
 						options.providers,
-						{ target, model, thinkingLevel: session.thinkingLevel },
+						{ connection, model, thinkingLevel: session.thinkingLevel },
 						(selected) => options.setSessionRouting?.(selected, scope.handshake.clientSurface),
 					);
-					session.target = selected.target;
+					session.target = selected.connection;
 					session.model = selected.model;
 					// The session keeps the level asked for; each model resolves what it does with it, shown as currentValue.
 				} catch (error) {
