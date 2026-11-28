@@ -89,7 +89,6 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/semantic -> src/domains/safety", 1],
 		["src/domains/session -> src/domains/extensions", 2],
 		["src/domains/session -> src/domains/safety", 1],
-		["src/domains/session -> src/domains/scheduling", 1],
 		["src/domains/session -> src/domains/telemetry", 4],
 		["src/domains/share -> src/domains/agents", 1],
 		["src/domains/share -> src/domains/extensions", 5],
@@ -111,6 +110,5 @@ export const LAYER_EXEMPTIONS: {
 		["scheduling -> dispatch", 1],
 		["session -> extensions", 2],
 		["session -> safety", 1],
-		["session -> scheduling", 1],
 	]),
 };
