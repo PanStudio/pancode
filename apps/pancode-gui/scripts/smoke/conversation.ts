@@ -461,7 +461,7 @@ export async function conversationSteps(run: SmokeRun) {
 		assert.equal(settingsWrites().length, writesBefore, "YOLO was saved as the default without the second press");
 		await saveAsDefault.click();
 		await confirm.getByRole("button", { name: "Save YOLO as default", exact: true }).click();
-		await saveAsDefault.waitFor({ state: "detached" });
+		await confirm.waitFor({ state: "detached" });
 		await closed();
 		assert.equal(settingsWrites().length, writesBefore + 1);
 		assert.equal(await summaryFocused(), true, "saving the default lost keyboard focus");
