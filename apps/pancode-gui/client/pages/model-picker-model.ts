@@ -91,7 +91,7 @@ export const catalogMayBeCut = (models: readonly string[], limit = ACP_TARGET_MO
 	models.length >= limit;
 
 /** After a target change, keep the model only if the new target lists it; otherwise use its default. */
-export function modelAfterTargetChange(model: string, models: readonly string[] | null): string {
+export function modelAfterConnectionChange(model: string, models: readonly string[] | null): string {
 	return model !== "" && models !== null && models.includes(model) ? model : "";
 }
 

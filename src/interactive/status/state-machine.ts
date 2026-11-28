@@ -123,7 +123,7 @@ function isActive(phase: StatusPhase): phase is Exclude<StatusPhase, "idle" | "e
 	return phase !== "idle" && phase !== "ended";
 }
 
-function targetModel(ctx: ReduceContext): { modelId: string; targetId: string } {
+function connectionModel(ctx: ReduceContext): { modelId: string; targetId: string } {
 	return { modelId: ctx.modelId ?? "", targetId: ctx.targetId ?? "" };
 }
 
@@ -370,7 +370,7 @@ function cancelledSummary(
 	stopDetail?: string,
 ) {
 	const start = prev.since > 0 ? prev.since : ctx.now;
-	const model = targetModel(ctx);
+	const model = connectionModel(ctx);
 	// The engine hands the cancel path a message window it has already replaced
 	// with one synthetic zero-usage failure message, so a summary rebuilt from
 	// it reports nothing. The live tally is what this run actually settled.
@@ -769,7 +769,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			}
 			const truncated = prev.phase === "idle";
 			const start = prev.since > 0 ? prev.since : ctx.now;
-			const model = targetModel(ctx);
+			const model = connectionModel(ctx);
 			const rebuilt = buildSummary({
 				startedAt: start,
 				endedAt: ctx.now,

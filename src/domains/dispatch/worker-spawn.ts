@@ -399,7 +399,6 @@ function attachWorkerChannel(
 		announceAccepted: false,
 		announceFailed: false,
 		attestation: null,
-		attestationGraceTimer: null,
 		channelFailure: null,
 		isAlive,
 		appendStderr,
@@ -417,7 +416,7 @@ function attachWorkerChannel(
 	const { send, failChannel, reportStdoutFailure } = stdinLane;
 	const { queue, events, push, end, overflowBulkLane } = createBulkLane(scope);
 	const gate = createAttestationGate(scope, push);
-	const { preAnnounce, clearAnnounceDeadline, startAnnounceDeadline, failAttestation, startAttestationGrace } = gate;
+	const { preAnnounce, clearTimers, startAnnounceDeadline, failAttestation, startAttestationGrace } = gate;
 	const ledgerPager = spec.ledger === undefined ? null : createLedgerPager(scope, stdinLane, spec.ledger.view);
 	if (ledgerPager !== null) stdinLane.onIdle(ledgerPager.pump);
 	const { handleControlLine } = createControlLane(scope, gate, send, ledgerPager);
@@ -626,9 +625,8 @@ function attachWorkerChannel(
 		flushStderr();
 		scope.settled = true;
 		if (drainTimer !== null) clearTimeout(drainTimer);
-		if (scope.attestationGraceTimer !== null) clearTimeout(scope.attestationGraceTimer);
-		drainTimer = scope.attestationGraceTimer = null;
-		clearAnnounceDeadline();
+		drainTimer = null;
+		clearTimers();
 		try {
 			child.stdin?.end();
 		} catch {

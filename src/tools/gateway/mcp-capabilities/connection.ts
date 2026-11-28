@@ -28,7 +28,9 @@ import { errorMessage } from "../mcp-call-results.js";
 import type { OwnedConnection, ServerState } from "../mcp-capability-types.js";
 import { catalogChangeLine } from "../mcp-catalog-change.js";
 import { refreshPrompts, refreshResources, resourceCapabilitySpecs } from "../mcp-resources.js";
+import { judgeServedSurfaceFor, publishMcpCatalog } from "./catalog-view.js";
 import { type McpCapabilityScope, preparePluginDataDir, sameMcpAdmission } from "./scope.js";
+import { type BuildMcpToolSpecScope, buildMcpToolSpec } from "./tool-spec.js";
 
 /**
  * List the event types of a server that offers MCP Events, before its
@@ -52,7 +54,10 @@ async function listEventsOf(state: ServerState, client: McpClient, signal?: Abor
 	}
 }
 
-export function installMcpListing(scope: McpCapabilityScope, state: ServerState, listing: McpToolListing): void {
+export type InstallMcpListingScope = BuildMcpToolSpecScope &
+	Pick<McpCapabilityScope, "registry" | "cachedCatalog" | "catalogIdentity" | "isClosed" | "ownerOf" | "resourceHost">;
+
+export function installMcpListing(scope: InstallMcpListingScope, state: ServerState, listing: McpToolListing): void {
 	for (const name of state.registered) scope.registry.unregister?.(name);
 	state.registered = [];
 	state.unregistrable = [];
@@ -76,11 +81,11 @@ export function installMcpListing(scope: McpCapabilityScope, state: ServerState,
 	const { declaration } = state;
 	if (declaration.scope !== "client") {
 		const served = mcpSurface(listing.tools);
-		state.surface = { served, status: scope.judgeServedSurface(declaration, served) };
+		state.surface = { served, status: judgeServedSurfaceFor(scope, declaration, served) };
 	}
 	// The memo is read before the write replaces it, so a recorded prompt list carries over.
 	if (declaration.scope !== "client") scope.cachedCatalog(state);
-	scope.publishCatalog(state);
+	publishMcpCatalog(scope, state);
 	for (const tool of listing.tools) {
 		if (scope.isClosed() || state.client === null || state.failure !== null) return;
 		const name = mcpToolName(state.declaration.id, tool.name);
@@ -88,7 +93,7 @@ export function installMcpListing(scope: McpCapabilityScope, state: ServerState,
 			state.unregistrable.push(tool.name);
 			continue;
 		}
-		scope.registry.register(scope.makeSpec(state, tool, name));
+		scope.registry.register(buildMcpToolSpec(scope, state, tool, name));
 		state.registered.push(name);
 	}
 	for (const spec of resourceCapabilitySpecs(scope.resourceHost, state)) {
@@ -106,7 +111,11 @@ export function installMcpListing(scope: McpCapabilityScope, state: ServerState,
  * record them. Listing reads entries only, never a skill file. A failed
  * listing leaves the tools alone and is reported when a skill is asked for.
  */
-export function listSkillsFor(scope: McpCapabilityScope, state: ServerState, signal?: AbortSignal): Promise<void> {
+export function listSkillsFor(
+	scope: Pick<McpCapabilityScope, "isClosed" | "options" | "catalogIdentity">,
+	state: ServerState,
+	signal?: AbortSignal,
+): Promise<void> {
 	const client = state.client;
 	if (client === null) return Promise.resolve();
 	const offered = mcpClientSkills(client, client.serverInfo()?.capabilities);
@@ -129,7 +138,20 @@ export function listSkillsFor(scope: McpCapabilityScope, state: ServerState, sig
 	return state.skillsListing;
 }
 
-export function startMcpConnection(scope: McpCapabilityScope, state: ServerState): OwnedConnection {
+export type ConnectionScope = InstallMcpListingScope &
+	Pick<
+		McpCapabilityScope,
+		| "elicitationHost"
+		| "attestedNetwork"
+		| "headerCredentials"
+		| "oauthStorage"
+		| "clientFactory"
+		| "installExitHook"
+		| "watchIdle"
+		| "teardowns"
+	>;
+
+function startMcpConnection(scope: ConnectionScope, state: ServerState): OwnedConnection {
 	const { options, elicitationHost } = scope;
 	const controller = new AbortController();
 	const { declaration } = state;
@@ -263,9 +285,9 @@ export function startMcpConnection(scope: McpCapabilityScope, state: ServerState
 			if (scope.isClosed() || controller.signal.aborted || state.client !== client || state.failure !== null) return;
 			await listEventsOf(state, client, controller.signal);
 			if (scope.isClosed() || controller.signal.aborted || state.client !== client || state.failure !== null) return;
-			scope.installListing(state, listing);
+			installMcpListing(scope, state, listing);
 			// Listed beside the tools, not before them: a slow skills/list never holds a tool call back.
-			void scope.listSkills(state);
+			void listSkillsFor(scope, state);
 		} catch (error) {
 			scope.failWith(state, error);
 			await close();
@@ -275,7 +297,7 @@ export function startMcpConnection(scope: McpCapabilityScope, state: ServerState
 }
 
 export async function discoverMcpServer(
-	scope: McpCapabilityScope,
+	scope: ConnectionScope,
 	state: ServerState,
 	signal?: AbortSignal,
 	refresh = false,
@@ -319,7 +341,7 @@ export async function discoverMcpServer(
 		if (scope.isClosed() || signal?.aborted) return;
 	}
 	const refreshLive = refresh && state.listed === true;
-	state.connection ??= scope.startConnection(state);
+	state.connection ??= startMcpConnection(scope, state);
 	const connection = state.connection;
 	const onAbort = (): void => {
 		state.failure = errorMessage(aborted());
@@ -344,8 +366,8 @@ export async function discoverMcpServer(
 					if (scope.isClosed() || signal?.aborted || state.client !== client || state.failure !== null) return;
 					await listEventsOf(state, client, signal);
 					if (scope.isClosed() || signal?.aborted || state.client !== client || state.failure !== null) return;
-					scope.installListing(state, listing);
-					if (refreshLive) await scope.listSkills(state, signal);
+					installMcpListing(scope, state, listing);
+					if (refreshLive) await listSkillsFor(scope, state, signal);
 				} catch (error) {
 					state.failure ??= errorMessage(error);
 					await scope.closeClient(state);

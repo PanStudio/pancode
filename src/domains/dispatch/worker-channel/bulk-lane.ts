@@ -24,7 +24,23 @@ export interface BulkLane {
 	overflowBulkLane(reason: string): void;
 }
 
-export function createBulkLane(scope: WorkerChannelScope): BulkLane {
+export type BulkLaneScope = Pick<
+	WorkerChannelScope,
+	| "child"
+	| "bulkHeld"
+	| "bulkPauses"
+	| "finishing"
+	| "bulkDiscarding"
+	| "bulkOverflowed"
+	| "settled"
+	| "stdoutReader"
+	| "abort"
+	| "stampHeartbeat"
+	| "markEvidenceIncomplete"
+	| "forceOwnedKill"
+>;
+
+export function createBulkLane(scope: BulkLaneScope): BulkLane {
 	const { child, stampHeartbeat, markEvidenceIncomplete, forceOwnedKill } = scope;
 
 	const queue = createBoundedEventQueue();

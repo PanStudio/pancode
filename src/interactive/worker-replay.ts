@@ -26,8 +26,8 @@ import {
 	type WorkerAttempt,
 	type WorkerEntryState,
 	type WorkerRunResultReader,
+	workerConnectionLabel,
 	workerRunResultSummary,
-	workerTargetLabel,
 } from "../session-control/worker-stream.js";
 
 /** The `workerRun` entry a live block is worth, minus the fields the ledger stamps. */
@@ -201,7 +201,7 @@ export function workerEntriesFromRunEntries(
 		const contextTokens = settled?.contextTokens;
 		const trail: WorkerAttempt[] = attempts.map((attempt) => ({
 			runId: attempt.runId,
-			targetLabel: workerTargetLabel(attempt.runtime),
+			targetLabel: workerConnectionLabel(attempt.runtime),
 			...(attempt.runId === last.runId && facts !== null ? { outcome: facts.outcome } : {}),
 		}));
 		states.set(assignmentId, {

@@ -29,7 +29,11 @@ interface StartupPreparation {
 }
 
 /** One tiny inference handshake, not a claim to cache a future worker's prompt. */
-async function warmWorkerTarget(input: StartupPreparation, status: ConnectionStatus, modelId: string): Promise<void> {
+async function warmWorkerConnection(
+	input: StartupPreparation,
+	status: ConnectionStatus,
+	modelId: string,
+): Promise<void> {
 	const { target, runtime } = status;
 	if (!runtime || target.cache?.warm?.startup !== true || target.cache.retention === "none") return;
 	if (target.pricing && target.pricing !== "free" && Object.values(target.pricing).some((rate) => rate > 0)) return;
@@ -96,7 +100,7 @@ async function warmWorkerTarget(input: StartupPreparation, status: ConnectionSta
 }
 
 /** Post-paint, bounded work. No model requests unless the target explicitly opts in. */
-export async function prepareWorkerTargets(input: StartupPreparation): Promise<void> {
+export async function prepareWorkerConnections(input: StartupPreparation): Promise<void> {
 	const { settings, providers, signal, isBusy } = input;
 	if (signal.aborted || isBusy()) return;
 	publishPancodeCompileCache();
@@ -141,7 +145,7 @@ export async function prepareWorkerTargets(input: StartupPreparation): Promise<v
 			}
 			if (signal.aborted || isBusy()) return;
 			const model = route.model ?? status.target.defaultModel;
-			if (model) await warmWorkerTarget(input, status, model);
+			if (model) await warmWorkerConnection(input, status, model);
 		} catch {
 			// Foreground admission retries normally. An optional warm is never a notice.
 		}

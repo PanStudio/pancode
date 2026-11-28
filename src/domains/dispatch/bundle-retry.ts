@@ -6,6 +6,7 @@ import { engineRetryDelayMs } from "../../engine/ai.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
 import { asAssignmentId } from "./assignment.js";
 import { recordAssignmentAttempt, registerAssignment } from "./assignment-store.js";
+import { holdRetrySeat, suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ActiveRun, RetryQueueEntry, RetryScheduleResult } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
@@ -243,6 +244,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			rejectContinuation = reject;
 		});
 		rt.control.trackMemberWork(run.runId, continuation);
+		const ledgerSeat = holdRetrySeat(run.ledgerSeat ?? null);
 		const timer = setTimeout(() => {
 			retryQueue.delete(run.runId);
 			// Ownership starts at scheduling, covering admission before a handle
@@ -257,6 +259,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					failureClassWords(failureClass),
 					{},
 					otherModelFallThrough,
+					ledgerSeat,
 				)
 				.then(settleCanceled, rejectContinuation);
 		}, delayMs);
@@ -272,6 +275,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			terminalCandidate: receipt,
 			timer,
 			settleCanceled,
+			ledgerSeat,
 		});
 		context.bus.emit("run.progressed", {
 			runId: run.runId,
@@ -348,6 +352,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		for (const [finishedRunId, entry] of retryQueue) {
 			clearTimeout(entry.timer);
 			entry.settleCanceled();
+			suppressRetrySeat(entry.ledgerSeat, "canceled", "the owning session is shutting down");
 			if (assignments.get(entry.rootRunId)?.status === "running") {
 				rt.runs.settleAssignmentDurably(asAssignmentId(entry.rootRunId), entry.terminalCandidate, "canceled");
 			}

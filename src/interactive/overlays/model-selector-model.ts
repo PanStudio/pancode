@@ -178,7 +178,7 @@ export const RESIDENCY_TONES: Record<ModelResidencyWord, PancodeToken> = {
 };
 
 /** Enumerate target wire model ids with live discovery taking precedence when available. */
-export function modelsForTarget(status: ConnectionStatus): string[] {
+export function modelsForConnection(status: ConnectionStatus): string[] {
 	return modelIdsForStatus(status);
 }
 
@@ -219,7 +219,7 @@ interface OverlayRuntimeResolution {
 }
 
 /** Resolve the same runtime/capability descriptor used by the footer and chat loop for one overlay row. */
-function resolveOverlayRuntimeTarget(input: {
+function resolveOverlayRuntimeConnection(input: {
 	providers: ProvidersContract;
 	status: ConnectionStatus;
 	wireModelId: string;
@@ -328,7 +328,7 @@ function buildSummary(rows: ReadonlyArray<ModelRow>, targets: number, activeRef:
 
 /**
  * Build the target-first model picker. Each configured target renders one
- * row per candidate wire model (see `modelsForTarget`). Targets without
+ * row per candidate wire model (see `modelsForConnection`). Targets without
  * a resolvable wire model still render a single "no-model" row so users can
  * see the target exists and why it is not selectable. Scope stars come from
  * `settings.chat.modelPicker.cycleSet`: both plain `targetId` and `targetId/wireModelId` refs
@@ -372,7 +372,7 @@ export function buildModelItems(deps: {
 			const fallbackModel = target.defaultModel?.trim() ?? "";
 			const resolution =
 				fallbackModel.length > 0
-					? resolveOverlayRuntimeTarget({
+					? resolveOverlayRuntimeConnection({
 							providers: deps.providers,
 							status,
 							wireModelId: fallbackModel,
@@ -423,7 +423,7 @@ export function buildModelItems(deps: {
 		for (const candidate of candidates) {
 			const wireModel = candidate.id;
 			const rowRef = `${target.id}/${wireModel}`;
-			const resolution = resolveOverlayRuntimeTarget({
+			const resolution = resolveOverlayRuntimeConnection({
 				providers: deps.providers,
 				status,
 				wireModelId: wireModel,

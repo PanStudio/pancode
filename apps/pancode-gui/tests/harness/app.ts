@@ -15,6 +15,7 @@ import { launcherProof } from "../../server/launch-proof.js";
 import { getVersionInfo, runningBuildId } from "../../server/pancode/http-shims.js";
 import { ArenaService } from "../../server/services/arena.js";
 import { CliRunner } from "../../server/services/cli-runner.js";
+import { ConnectionsService } from "../../server/services/connections-cli.js";
 import { EventHub } from "../../server/services/event-hub.js";
 import { EvidenceService } from "../../server/services/evidence.js";
 import { FleetService } from "../../server/services/fleet.js";
@@ -30,7 +31,6 @@ import { SessionService } from "../../server/services/sessions.js";
 import { SettingsService, turnCapacitySetting } from "../../server/services/settings.js";
 import { SetupService } from "../../server/services/setup.js";
 import { SystemService } from "../../server/services/system.js";
-import { TargetsService } from "../../server/services/targets-cli.js";
 import { TelemetryService } from "../../server/services/telemetry.js";
 import { TraceService } from "../../server/services/traces.js";
 import { WorkspaceService } from "../../server/services/workspaces.js";
@@ -146,7 +146,7 @@ async function boot(
 		arena: new ArenaService(cli, workspaces, operations, cliEnv),
 		research,
 		evidence: new EvidenceService(reads, cli, workspaces, operations),
-		targets: new TargetsService(cli, workspaces, settingsService, operations, supervisor),
+		connections: new ConnectionsService(cli, workspaces, settingsService, operations, supervisor),
 		sessions,
 		idle: () =>
 			!(operations.activeCount || cli.activeCount || setup.busy || supervisor.busy || supervisor.hasOpenSessions),

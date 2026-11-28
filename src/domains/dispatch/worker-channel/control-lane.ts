@@ -29,9 +29,21 @@ export interface ControlLane {
 	handleControlLine(line: string): void;
 }
 
+export type ControlLaneScope = Pick<
+	WorkerChannelScope,
+	| "opts"
+	| "approved"
+	| "announceAccepted"
+	| "announceFailed"
+	| "attestation"
+	| "appendStderr"
+	| "stampHeartbeat"
+	| "forceOwnedKill"
+>;
+
 export function createControlLane(
-	scope: WorkerChannelScope,
-	gate: AttestationGate,
+	scope: ControlLaneScope,
+	gate: Pick<AttestationGate, "failAttestation" | "clearAnnounceDeadline" | "releaseHeldFrames">,
 	send: StdinLane["send"],
 	ledger: LedgerPager | null,
 ): ControlLane {

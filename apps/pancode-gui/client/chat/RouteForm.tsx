@@ -11,7 +11,7 @@ import type { SessionSnapshot } from "../../contracts/sessions.js";
 import { ApiProblem, type Client } from "../api/client.js";
 import { sessionQuery } from "../api/session-query.js";
 import { announce } from "../interaction/announcer.js";
-import { modelAfterTargetChange, modelRefusalChoices, modelSelectionRefusal } from "../pages/model-picker-model.js";
+import { modelAfterConnectionChange, modelRefusalChoices, modelSelectionRefusal } from "../pages/model-picker-model.js";
 import type { RouteDraft } from "./route-picker-model.js";
 import {
 	catalogNote,
@@ -187,7 +187,7 @@ export function RouteForm({
 					disabled={locked || !choices.targetEditable}
 					onChange={(event) => {
 						const target = event.target.value;
-						edit({ target, model: modelAfterTargetChange(draft.model, target === "" ? null : catalogFor(target)) });
+						edit({ target, model: modelAfterConnectionChange(draft.model, target === "" ? null : catalogFor(target)) });
 					}}
 				>
 					{choices.targets.map((row) => (
