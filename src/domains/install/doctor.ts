@@ -1379,14 +1379,14 @@ export async function runDoctorModelChecks(
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
 		{ listKnownModelsForRuntime },
-		{ readTargetModelSnapshot },
+		{ readConnectionModelSnapshot },
 		{ runtimeListsModelsLive },
 	] = await Promise.all([
 		import("../providers/registry.js"),
 		import("../providers/runtimes/builtins.js"),
 		import("../providers/plugins.js"),
 		import("../providers/support.js"),
-		import("../providers/target-model-cache.js"),
+		import("../providers/connection-model-cache.js"),
 		import("../providers/model-discovery.js"),
 	]);
 	const registry = getRuntimeRegistry();
@@ -1513,7 +1513,7 @@ export async function runDoctorModelChecks(
 
 			const catalog = listKnownModelsForRuntime(runtime.id);
 			const live = observation?.probe.ok === true && observation.advertised.length > 0;
-			const snapshot = readTargetModelSnapshot(target, { cacheDir: resolvePancodeDirs().cache });
+			const snapshot = readConnectionModelSnapshot(target, { cacheDir: resolvePancodeDirs().cache });
 			const cachedModels = snapshot?.models ?? [];
 			const catalogOnly = !runtimeListsModelsLive(runtime) && catalog.length > 0;
 			const advertised = live

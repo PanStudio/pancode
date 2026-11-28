@@ -23,9 +23,9 @@ import {
 	isOrchestratorEligibleRuntime,
 	listKnownModelsForRuntime,
 	type ProviderSupportEntry,
-	readTargetModelSnapshot,
+	readConnectionModelSnapshot,
+	recordConnectionModelSnapshot,
 	recordProbedModelSnapshot,
-	recordTargetModelSnapshot,
 	resolveRuntimeAuthConnection,
 	runtimeListsModelsLive,
 	unverifiedModelListNote,
@@ -722,14 +722,14 @@ export async function resolveSupportedWireModels(
 		probeError = probe?.error ?? (probe?.ok ? "the provider listed no models" : undefined);
 		const discovered = await runtimeProbeModels(runtime, target, authToken);
 		if (discovered.length > 0) {
-			recordTargetModelSnapshot(target, discovered);
+			recordConnectionModelSnapshot(target, discovered);
 			return { models: discovered, source: "probe" };
 		}
 	}
 	const known = listKnownModelsForRuntime(runtime.id);
 	// A runtime that cannot list live never cached a live answer, so its catalog outranks the cache.
 	if (!listsLive && known.length > 0) return { models: known, source: "catalog" };
-	const cached = readTargetModelSnapshot(target);
+	const cached = readConnectionModelSnapshot(target);
 	if (cached && cached.models.length > 0) {
 		return {
 			models: [...cached.models],
@@ -740,7 +740,7 @@ export async function resolveSupportedWireModels(
 	}
 	if (known.length > 0) return { models: known, source: "catalog", ...(probeError ? { probeError } : {}) };
 	if (existing?.wireModels && existing.wireModels.length > 0) {
-		recordTargetModelSnapshot(target, existing.wireModels);
+		recordConnectionModelSnapshot(target, existing.wireModels);
 		return { models: [...existing.wireModels], source: "existing", ...(probeError ? { probeError } : {}) };
 	}
 	return { models: [], source: "none", ...(probeError ? { probeError } : {}) };

@@ -3,13 +3,13 @@
 import { listCopilotSdkModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
-import { applyModelCapabilityPatch } from "../../model-capabilities.js";
 import {
 	type CachedContextWindows,
-	readTargetModelSnapshot,
-	recordTargetModelSnapshot,
-	type TargetModelSnapshot,
-} from "../../target-model-cache.js";
+	type ConnectionModelSnapshot,
+	readConnectionModelSnapshot,
+	recordConnectionModelSnapshot,
+} from "../../connection-model-cache.js";
+import { applyModelCapabilityPatch } from "../../model-capabilities.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import { copilotContextTierOf } from "../../types/connection-descriptor.js";
@@ -84,7 +84,7 @@ export function copilotTierCapabilities(
  * tier's window comes from the snapshot's per-tier record; a snapshot without that record does not
  * say which tier its one window belongs to, so every target lists afresh instead.
  */
-function adoptCachedCapabilities(snapshot: TargetModelSnapshot | null): boolean {
+function adoptCachedCapabilities(snapshot: ConnectionModelSnapshot | null): boolean {
 	const cached = snapshot?.modelCapabilities;
 	if (!snapshot || !cached || !snapshot.models.every((id) => cached[id] !== undefined)) return false;
 	const windows = snapshot.modelContextWindows;
@@ -106,7 +106,7 @@ const adoptedTargets = new Set<string>();
 function listedFor(id: string, target: ConnectionDescriptor): Partial<CapabilityFlags> | undefined {
 	if (!listed.has(id) && !adoptedTargets.has(target.id)) {
 		adoptedTargets.add(target.id);
-		adoptCachedCapabilities(readTargetModelSnapshot(target));
+		adoptCachedCapabilities(readConnectionModelSnapshot(target));
 	}
 	const entry = listed.get(id);
 	if (!entry) return undefined;
@@ -119,7 +119,7 @@ async function probeCopilotSdk(
 	listModels = listCopilotSdkModels,
 ): Promise<ProbeResult> {
 	ctx.signal?.throwIfAborted();
-	const snapshot = readTargetModelSnapshot(target);
+	const snapshot = readConnectionModelSnapshot(target);
 	// The cached listing is used only with the capabilities that go with it: this process's, else the cache's own.
 	// A fresh probe asks the SDK whatever the cache holds, because a refusal rests on its answer (row 384).
 	if (
@@ -167,7 +167,7 @@ async function probeCopilotSdk(
 				longContext: row.longContext ? rowCapabilities(row, row.longContext.contextWindow) : undefined,
 			});
 		}
-		recordTargetModelSnapshot(target, models, { modelLabels, modelCapabilities, modelContextWindows });
+		recordConnectionModelSnapshot(target, models, { modelLabels, modelCapabilities, modelContextWindows });
 		const capabilityModelId = target.defaultModel && listed.has(target.defaultModel) ? target.defaultModel : models[0];
 		const discoveredCapabilities = capabilityModelId ? modelCapabilities[capabilityModelId] : undefined;
 		return {

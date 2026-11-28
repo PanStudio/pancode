@@ -24,8 +24,8 @@ import {
 	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
 	type ProviderSupportEntry,
+	recordConnectionCheck,
 	recordProbedModelSnapshot,
-	recordTargetCheck,
 	resolveAuthConnection,
 	resolveRuntimeAuthConnection,
 	supportGroupLabel,
@@ -349,7 +349,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			);
 			return 1;
 		}
-		recordTargetCheck(descriptor, descriptor.defaultModel, outcome.latencyMs);
+		recordConnectionCheck(descriptor, descriptor.defaultModel, outcome.latencyMs);
 		process.stdout.write(
 			`Testing ${args.id} / ${descriptor.defaultModel} ... answered in ${(outcome.latencyMs / 1000).toFixed(1)} s.\n`,
 		);

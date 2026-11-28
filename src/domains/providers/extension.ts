@@ -13,6 +13,8 @@ import { registerPancodeOAuthProviders } from "../../engine/oauth.js";
 import { authNotRequiredStatus, connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
+import { readConnectionCheck } from "./connection-check-record.js";
+import { readConnectionModelSnapshot, recordProbedModelSnapshot } from "./connection-model-cache.js";
 import {
 	type ConnectionHealth,
 	type ConnectionStatus,
@@ -33,8 +35,6 @@ import { getRuntimeRegistry } from "./registry.js";
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
 import { resolveRuntimeConnection } from "./runtime-resolution.js";
 import { registerBuiltinRuntimes } from "./runtimes/builtins.js";
-import { readTargetCheck } from "./target-check-record.js";
-import { readTargetModelSnapshot, recordProbedModelSnapshot } from "./target-model-cache.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import { EMPTY_CAPABILITIES } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -61,7 +61,7 @@ function emptyHealth(): ConnectionHealth {
 
 /** Before any probe, a request setup sent to this target's default model and saw answered is a passed check. */
 function startingHealth(target: ConnectionDescriptor): ConnectionHealth {
-	const check = target.defaultModel ? readTargetCheck(target) : null;
+	const check = target.defaultModel ? readConnectionCheck(target) : null;
 	if (check === null || check.model !== target.defaultModel) return emptyHealth();
 	return { status: "healthy", lastCheckAt: check.answeredAt, lastError: null, latencyMs: check.latencyMs };
 }
@@ -444,7 +444,7 @@ function buildConnectionStatus(
 		return out;
 	}
 	const availability = availabilityFor(desc, target, (t, r) => authStatusFor(authStore, t, r));
-	const cachedSnapshot = readTargetModelSnapshot(target);
+	const cachedSnapshot = readConnectionModelSnapshot(target);
 	const cachedModels = cachedSnapshot?.models ?? [];
 	const merge = mergeProbeResult(
 		desc,
