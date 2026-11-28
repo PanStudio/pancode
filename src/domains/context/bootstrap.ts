@@ -547,7 +547,7 @@ function durableGenerationTelemetry(telemetry: BootstrapGenerationTelemetry): Bo
 	state.structuredOutputMode = run.structuredOutputMode;
 	for (const [key, value] of [
 		["runId", run.runId],
-		["targetId", run.targetId],
+		["connectionId", run.connectionId],
 		["wireModelId", run.wireModelId],
 		["runtimeId", run.runtimeId],
 		["runtimeKind", run.runtimeKind],

@@ -48,7 +48,7 @@ async function probeCodexRoute(backend: { url: string }) {
 	try {
 		const status = await bundle.contract.probeConnection("codex");
 		const resolved = resolveRuntimeConnection(bundle.contract, {
-			targetId: "codex",
+			connectionId: "codex",
 			wireModelId: "gpt-6-sol",
 			use: "orchestrator",
 			requireTools: false,

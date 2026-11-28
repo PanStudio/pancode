@@ -106,11 +106,6 @@ export interface RunOwnerRecord {
 	started: DispatchStartedPayload;
 }
 
-type PersistedDispatchStartedPayload = Omit<DispatchStartedPayload, "targetId" | "routeMove"> & {
-	connectionId: string;
-	routeMove?: { fromConnectionId: string; fromModelId: string; reason: string } | undefined;
-};
-
 /** Name this process as the run's owner. Written when the run starts; a later attempt of the same run rewrites it. */
 export function writeRunOwnerRecord(
 	stateDir: string,
@@ -119,20 +114,6 @@ export function writeRunOwnerRecord(
 	owner: OwnerIdentity = ownerIdentity(),
 ): boolean {
 	if (!isSafeId(started.runId)) return false;
-	const { targetId, routeMove, ...rest } = started;
-	const persistedStarted: PersistedDispatchStartedPayload = {
-		...rest,
-		connectionId: targetId,
-		...(routeMove !== undefined
-			? {
-					routeMove: {
-						fromConnectionId: routeMove.fromTargetId,
-						fromModelId: routeMove.fromModelId,
-						reason: routeMove.reason,
-					},
-				}
-			: {}),
-	};
 	const record = {
 		v: RECORD_VERSION,
 		runId: started.runId,
@@ -140,7 +121,7 @@ export function writeRunOwnerRecord(
 		cwd: location.cwd,
 		projectRoot: location.projectRoot,
 		startedAt: new Date().toISOString(),
-		started: persistedStarted,
+		started,
 	};
 	return writeRecord(stateDir, started.runId, RUN_OWNER_FILE, record);
 }
@@ -150,28 +131,10 @@ export function readRunOwnerRecord(stateDir: string, runId: string): RunOwnerRec
 	const value = readJsonObjectFile(join(runDirectory(stateDir, runId), RUN_OWNER_FILE));
 	if (value === null || value.v !== RECORD_VERSION || value.runId !== runId) return null;
 	const owner = recordedOwner(value.owner);
-	const startedRaw = value.started as Partial<PersistedDispatchStartedPayload> | undefined;
+	const started = value.started as Partial<DispatchStartedPayload> | undefined;
 	if (owner === null || typeof value.cwd !== "string" || typeof value.projectRoot !== "string") return null;
-	if (
-		typeof startedRaw?.agentId !== "string" ||
-		startedRaw.runId !== runId ||
-		typeof startedRaw.connectionId !== "string"
-	)
+	if (typeof started?.agentId !== "string" || started.runId !== runId || typeof started.connectionId !== "string")
 		return null;
-	const { connectionId, routeMove, ...rest } = startedRaw as PersistedDispatchStartedPayload;
-	const started: DispatchStartedPayload = {
-		...rest,
-		targetId: connectionId,
-		...(routeMove !== undefined
-			? {
-					routeMove: {
-						fromTargetId: routeMove.fromConnectionId,
-						fromModelId: routeMove.fromModelId,
-						reason: routeMove.reason,
-					},
-				}
-			: {}),
-	};
 	return {
 		v: RECORD_VERSION,
 		runId,
@@ -179,7 +142,7 @@ export function readRunOwnerRecord(stateDir: string, runId: string): RunOwnerRec
 		cwd: value.cwd,
 		projectRoot: value.projectRoot,
 		startedAt: typeof value.startedAt === "string" ? value.startedAt : "",
-		started,
+		started: started as DispatchStartedPayload,
 	};
 }
 

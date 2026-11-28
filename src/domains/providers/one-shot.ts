@@ -39,7 +39,7 @@ export type LlmRequestAccounting = ((usage: LlmRequestUsage | null, observation?
 export type LlmRequestAdmission = (request: {
 	/** The System One engine asking, which names the call's agent; absent for a caller that is not an engine (#434). */
 	readonly engine?: string;
-	readonly targetId: string;
+	readonly connectionId: string;
 	readonly model: string;
 	readonly signal: AbortSignal;
 }) => Promise<LlmRequestAccounting>;
@@ -56,7 +56,7 @@ export class LlmAdmissionRefused extends Error {}
 export type OneShotPort = (request: {
 	/** The System One engine asking, passed through to request admission (#434). */
 	engine?: string;
-	targetId: string;
+	connectionId: string;
 	model: string | null;
 	system: string;
 	user: string;

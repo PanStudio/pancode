@@ -169,7 +169,7 @@ function recordCouncilRoundOnBoard(
 			agent: run.receipt.agentId,
 			role: "council",
 			node: run.receipt.node?.id ?? "local",
-			connection: run.receipt.targetId ?? "default",
+			connection: run.receipt.connectionId ?? "default",
 			model: run.receipt.wireModelId ?? "default",
 		});
 		board.endSeat(round, index, attempt, {
@@ -575,7 +575,7 @@ export function councilResult(deps: DispatchToolDeps, outcome: Awaited<ReturnTyp
 			if (isCouncilSeatNotRun(member))
 				return `[${member.label}] ${COUNCIL_SEAT_NOT_RUN_WORDS}: ${(member.failed?.reason ?? "").replace(/^seat not run:?\s*/u, "")}`;
 			if (run === undefined && member.failed !== undefined) return `[${member.label}] ${member.failed.reason}`;
-			return `[${member.label}] ${run?.receipt.targetId ?? "unknown"}/${run?.receipt.wireModelId ?? "unknown"}\n${member.answer}`;
+			return `[${member.label}] ${run?.receipt.connectionId ?? "unknown"}/${run?.receipt.wireModelId ?? "unknown"}\n${member.answer}`;
 		});
 	sections.push(
 		`[synthesis] ${outcome.report.synthesis.kind}\n${outcome.report.synthesis.text ?? outcome.report.synthesis.verdict ?? "none"}`,

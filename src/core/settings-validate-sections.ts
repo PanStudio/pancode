@@ -102,10 +102,10 @@ export function normalizeModelRefs(
 	refs: ReadonlyArray<string>,
 	targets: ReadonlyArray<PancodeSettings["connections"][number]>,
 ): string[] {
-	const targetIds = new Set(targets.map((target) => target.id));
+	const connectionIds = new Set(targets.map((target) => target.id));
 	return refs.filter((ref) => {
-		const [targetId, ...model] = ref.split("/");
-		return Boolean(targetId && targetIds.has(targetId) && model.join("/").trim());
+		const [connectionId, ...model] = ref.split("/");
+		return Boolean(connectionId && connectionIds.has(connectionId) && model.join("/").trim());
 	});
 }
 
@@ -254,7 +254,7 @@ function validateDelegationRoles(issues: Issues, path: string, value: unknown): 
 				const parsed = expectString(issues, `${path}.${role}.model`, rawRoute.model);
 				if (parsed !== undefined) route.model = parsed;
 			}
-			if ("thinkingLevel" in rawRoute) {
+			if ("thinkingLevel" in rawRoute && rawRoute.thinkingLevel !== null) {
 				const parsed = expectEnum(issues, `${path}.${role}.thinkingLevel`, rawRoute.thinkingLevel, THINKING_LEVELS);
 				if (parsed !== undefined) route.thinkingLevel = parsed;
 			}

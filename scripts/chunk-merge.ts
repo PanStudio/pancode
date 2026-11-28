@@ -666,10 +666,7 @@ async function mergeChunks(options: MergeOptions): Promise<{ files: BuiltFile[];
 								packages.push(imported);
 							}
 						}
-						// A package root that re-exports its subpaths links them all in one task: pi-ai's root alone held
-						// the loop for about 150 ms, against at most 22 ms when each subpath loads first on its own turn.
-						const subpath = (specifier: string): number => (specifier === packageRoot(specifier) ? 1 : 0);
-						order.push(...packages.sort((left, right) => subpath(left) - subpath(right)));
+						order.push(...packages);
 						order.push(rendered.fileName);
 					};
 					const roots = (stages: ReadonlySet<string>): string[] =>
@@ -678,7 +675,24 @@ async function mergeChunks(options: MergeOptions): Promise<{ files: BuiltFile[];
 					const loaded = order.length;
 					// Imports first, in statement order: the order Node evaluates the same graph in.
 					for (const source of roots(PRELOADED_STAGES)) visit(fileOf.get(sourceOf(source)));
-					const files = order.slice(loaded).map((file) => (meta.chunks[file] === undefined ? file : `./${file}`));
+					// A package root that re-exports its subpaths links them all in one task: pi-ai's root alone held
+					// the loop for about 150 ms, against at most 22 ms when each subpath loads first on its own turn. A
+					// subpath first imported by a file visited after the root was claimed moves up to just before it.
+					const preloaded = order.slice(loaded);
+					const isPackage = (file: string): boolean => meta.chunks[file] === undefined;
+					const hoisted = new Set<string>();
+					const files: string[] = [];
+					for (const [at, file] of preloaded.entries()) {
+						if (hoisted.has(file)) continue;
+						if (isPackage(file) && file === packageRoot(file)) {
+							for (const subpath of preloaded.slice(at + 1)) {
+								if (!isPackage(subpath) || subpath === file || packageRoot(subpath) !== file) continue;
+								hoisted.add(subpath);
+								files.push(subpath);
+							}
+						}
+						files.push(isPackage(file) ? file : `./${file}`);
+					}
 					return { code: text.replaceAll(STAGE1_FILES_MARKER, files.join(",")), map: null };
 				},
 			},

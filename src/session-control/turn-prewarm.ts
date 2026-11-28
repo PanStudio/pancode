@@ -171,12 +171,12 @@ function defaultWarmInputTokens(contextWindow: number): number {
 }
 
 /** What a target on this runtime must bind before a pre-warm can run against it. */
-function unboundNotice(targetId: string, backend: WarmableBackend): string {
+function unboundNotice(connectionId: string, backend: WarmableBackend): string {
 	const requirement =
 		backend === "lmstudio"
 			? "set cache.deployment on the connection with backend lmstudio, controlUrl and model, and set cache.warm.startup to true"
 			: "set cache.deployment on the connection with backend llamacpp, controlUrl, model and build (the server's build_info)";
-	return `[PanCode] chat.prewarm is on, but connection ${targetId} binds no cache.deployment, so PanCode does not prewarm it. To prewarm it, ${requirement}; otherwise set chat.prewarm to false.`;
+	return `[PanCode] chat.prewarm is on, but connection ${connectionId} binds no cache.deployment, so PanCode does not prewarm it. To prewarm it, ${requirement}; otherwise set chat.prewarm to false.`;
 }
 
 export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
@@ -231,13 +231,13 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		// resolved runtime is checked again below, but asking here means a target
 		// that was never eligible costs no capability probe, no agent, and no
 		// notice from either.
-		const targetId = deps.getSettings().chat?.connection?.trim();
-		const runtimeId = targetId ? deps.providers.getConnection(targetId)?.runtime : undefined;
+		const connectionId = deps.getSettings().chat?.connection?.trim();
+		const runtimeId = connectionId ? deps.providers.getConnection(connectionId)?.runtime : undefined;
 		if (
 			runtimeId === undefined ||
 			(deps.providers.getRuntime(runtimeId)?.tier !== "local-native" &&
 				runtimeId !== "openai-codex" &&
-				!(runtimeId === "litellm" && targetId && deps.providers.getConnection(targetId)?.cache?.deployment))
+				!(runtimeId === "litellm" && connectionId && deps.providers.getConnection(connectionId)?.cache?.deployment))
 		)
 			return "tier";
 		return null;
@@ -246,8 +246,8 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 	const runOnce = async (trigger: PrewarmTrigger, controller: AbortController): Promise<PrewarmOutcome> => {
 		const refusal = admissionRefusal();
 		if (refusal) return { ran: false, reason: refusal };
-		const targetId = deps.getSettings().chat.connection;
-		const target = targetId ? deps.providers.getConnection(targetId) : null;
+		const connectionId = deps.getSettings().chat.connection;
+		const target = connectionId ? deps.providers.getConnection(connectionId) : null;
 		if (!target) return { ran: false, reason: "unresolved" };
 		const targetSettings = JSON.stringify(target);
 		const started = Date.now();
@@ -301,7 +301,11 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		if (!prepared.ok) return { ran: false, reason: "unresolved" };
 		const runtime = prepared.runtime;
 		const origin = deps.session?.current() ?? null;
-		if (runtime.targetId !== target.id || runtime.wireModelId !== selectedModel || runtime.runtimeId !== target.runtime)
+		if (
+			runtime.connectionId !== target.id ||
+			runtime.wireModelId !== selectedModel ||
+			runtime.runtimeId !== target.runtime
+		)
 			return { ran: false, reason: "superseded" };
 		if (
 			deps.providers.getRuntime(runtime.runtimeId)?.tier !== "local-native" &&
@@ -454,7 +458,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		}
 		telemetryHub().emit("prewarm.settled", {
 			round: "prompt",
-			connectionId: runtime.targetId,
+			connectionId: runtime.connectionId,
 			model: runtime.wireModelId,
 			trigger,
 			ttftMs: result.timing.ttftMs,
@@ -476,7 +480,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				data: {
 					trigger,
 					deployment,
-					connection: runtime.targetId,
+					connection: runtime.connectionId,
 					model: runtime.wireModelId,
 					promptTokens,
 					aborted: result.aborted,

@@ -30,7 +30,7 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 test("headless budget and admission stops do not report an endpoint outage", () => {
 	const chat = {
-		lastRunSnapshot: () => ({ targetId: "openai-codex", runtimeId: "openai-codex" }) as ChatLoopRunSnapshot,
+		lastRunSnapshot: () => ({ connectionId: "openai-codex", runtimeId: "openai-codex" }) as ChatLoopRunSnapshot,
 	};
 	const budget = "budget_ceiling: this run's priced spend $0.0007 reached its --max-cost-usd $0.0006 cap.";
 	strictEqual(prefixHeadlessFailure(chat, budget), budget);
@@ -486,7 +486,7 @@ test("a provider error that ends the run is provider_error under v2 and unchange
 		errorMessage: stop,
 		failure: { invoked: true, stage: "harness", httpStatus: null, errorClass: "oversized_tool_result", retryAttempts: 0 },
 	};
-	const route = { snapshot: { targetId: "copilot", runtimeId: "copilot" } };
+	const route = { snapshot: { connectionId: "copilot", runtimeId: "copilot" } };
 	match((await writtenCallRun(undefined, failed, undefined, route)).stderr, /connection 'copilot' \(copilot\): /u);
 	const guardV1 = await writtenCallRun(undefined, guard, undefined, route);
 	strictEqual(guardV1.code, 1, guardV1.stderr);

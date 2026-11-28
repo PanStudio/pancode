@@ -371,7 +371,7 @@ export interface UseConnectionOptions {
 	model?: string;
 	orchestratorModel?: string;
 	workerModel?: string;
-	workerTargetId?: string;
+	workerConnectionId?: string;
 	backgroundModel?: string;
 }
 
@@ -384,23 +384,25 @@ export type ConnectionSelectionRole = "chat" | "fleet" | "memory";
  * call is refused instead. `connections use blade --model X --fleet-connection Y
  * --fleet-model Z` changed fleet alone and left chat where it was.
  */
-export function unusedSharedModelReason(targetId: string, options: UseConnectionOptions): string | null {
+export function unusedSharedModelReason(connectionId: string, options: UseConnectionOptions): string | null {
 	if (options.model === undefined) return null;
 	const scoped =
 		options.orchestratorModel !== undefined ||
 		options.workerModel !== undefined ||
-		options.workerTargetId !== undefined ||
+		options.workerConnectionId !== undefined ||
 		options.backgroundModel !== undefined;
 	if (!scoped) return null;
 	// Scoped, chat is selected only by --orchestrator-model, which it then uses.
 	// Fleet falls back to --model only on this target with no --fleet-model.
 	const fleetUsesShared =
-		options.workerModel === undefined && options.workerTargetId !== undefined && options.workerTargetId === targetId;
+		options.workerModel === undefined &&
+		options.workerConnectionId !== undefined &&
+		options.workerConnectionId === connectionId;
 	if (fleetUsesShared) return null;
 	const flags = [
 		options.orchestratorModel !== undefined ? "--orchestrator-model" : null,
 		options.backgroundModel !== undefined ? "--background-model" : null,
-		options.workerTargetId !== undefined ? "--fleet-connection" : null,
+		options.workerConnectionId !== undefined ? "--fleet-connection" : null,
 		options.workerModel !== undefined ? "--fleet-model" : null,
 	].filter((flag): flag is string => flag !== null);
 	return `--model '${options.model}' would not be used: ${flags.join(" and ")} select${flags.length === 1 ? "s" : ""} only the roles named, and none of them falls back to --model. To set the chat model, pass --orchestrator-model '${options.model}', or drop the role flags to set chat and fleet together.`;
@@ -412,27 +414,27 @@ export class ConnectionUseRefusal extends Error {}
 /** Select only explicitly named roles; without role options retain chat/fleet selection. */
 export function useConnectionInSettings(
 	settings: PancodeSettings,
-	targetId: string,
+	connectionId: string,
 	options: UseConnectionOptions = {},
-): { workerTargetId: string; roles: ConnectionSelectionRole[]; changedRoles: ConnectionSelectionRole[] } | null {
-	const refusal = unusedSharedModelReason(targetId, options);
+): { workerConnectionId: string; roles: ConnectionSelectionRole[]; changedRoles: ConnectionSelectionRole[] } | null {
+	const refusal = unusedSharedModelReason(connectionId, options);
 	if (refusal !== null) throw new ConnectionUseRefusal(refusal);
-	const target = settings.connections.find((entry) => entry.id === targetId);
+	const target = settings.connections.find((entry) => entry.id === connectionId);
 	if (!target) return null;
 	// A worker target of its own is the split topology; its model defaults to that node's own default.
 	const workerTarget =
-		options.workerTargetId !== undefined && options.workerTargetId !== target.id
-			? settings.connections.find((entry) => entry.id === options.workerTargetId)
+		options.workerConnectionId !== undefined && options.workerConnectionId !== target.id
+			? settings.connections.find((entry) => entry.id === options.workerConnectionId)
 			: target;
 	if (!workerTarget) return null;
 	const scoped =
 		options.orchestratorModel !== undefined ||
 		options.workerModel !== undefined ||
-		options.workerTargetId !== undefined ||
+		options.workerConnectionId !== undefined ||
 		options.backgroundModel !== undefined;
 	const roles: ConnectionSelectionRole[] = [];
 	if (!scoped || options.orchestratorModel !== undefined) roles.push("chat");
-	if (!scoped || options.workerModel !== undefined || options.workerTargetId !== undefined) roles.push("fleet");
+	if (!scoped || options.workerModel !== undefined || options.workerConnectionId !== undefined) roles.push("fleet");
 	if (options.backgroundModel !== undefined) roles.push("memory");
 	const changedRoles: ConnectionSelectionRole[] = [];
 	const sharedModel = options.model ?? target.defaultModel ?? null;
@@ -449,7 +451,7 @@ export function useConnectionInSettings(
 		current.connection = nextTarget;
 		current.model = nextModel;
 	}
-	return { workerTargetId: workerTarget.id, roles, changedRoles };
+	return { workerConnectionId: workerTarget.id, roles, changedRoles };
 }
 
 /** Drop a target and every routing field, profile, and scope entry that named it. */
@@ -482,10 +484,10 @@ export function removeConnectionFromSettings(settings: PancodeSettings, id: stri
 export function setFleetProfileInSettings(
 	settings: PancodeSettings,
 	name: string,
-	targetId: string,
+	connectionId: string,
 	options: { model?: string; thinkingLevel?: ThinkingLevel } = {},
 ): boolean {
-	const target = settings.connections.find((entry) => entry.id === targetId);
+	const target = settings.connections.find((entry) => entry.id === connectionId);
 	if (!target) return false;
 	const existing = settings.fleet.profiles[name];
 	settings.fleet.profiles[name] = {

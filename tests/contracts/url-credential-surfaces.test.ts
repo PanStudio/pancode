@@ -381,7 +381,7 @@ test("the human answer of a run that was cut off holds an open URL", () => {
 			runId: "r",
 			agentId: "a",
 			exitCode: 1,
-			targetId: "t",
+			connectionId: "t",
 			wireModelId: "m",
 			startedAt: "2026-01-01T00:00:00Z",
 			endedAt: "2026-01-01T00:00:01Z",
@@ -1006,7 +1006,7 @@ test("a reply cut off inside an opaque token shows none of it at any headless or
 			runId: "r",
 			agentId: "a",
 			exitCode: 1,
-			targetId: "t",
+			connectionId: "t",
 			wireModelId: "m",
 			startedAt: "2026-01-01T00:00:00Z",
 			endedAt: "2026-01-01T00:00:01Z",
@@ -1032,7 +1032,7 @@ test("a reply cut off inside an opaque token shows none of it at any headless or
 test("a headless failure hides the password in the target URL it names", () => {
 	const url = "https://alice:hunter2XY@127.0.0.1:9/v1";
 	const chat = {
-		lastRunSnapshot: () => ({ targetId: "mock-chat", runtimeId: "openai-compat", targetUrl: url }),
+		lastRunSnapshot: () => ({ connectionId: "mock-chat", runtimeId: "openai-compat", targetUrl: url }),
 	} as never;
 	strictEqual(
 		prefixHeadlessFailure(chat, "Connection error"),

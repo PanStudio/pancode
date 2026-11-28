@@ -25,11 +25,11 @@ import type { TurnContextScope } from "./scope.js";
 export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "state" | "summaryRouteMemo">) {
 	const resolveTargetWithoutRuntime = (): ResolvedRuntimeConnection | null => {
 		const settings = shared.deps.getSettings();
-		const targetId = settings.chat?.connection?.trim();
+		const connectionId = settings.chat?.connection?.trim();
 		const wireModelId = settings.chat?.model?.trim();
-		if (!targetId || !wireModelId) return null;
+		if (!connectionId || !wireModelId) return null;
 		const resolved = resolveRuntimeConnection(shared.deps.providers, {
-			targetId,
+			connectionId,
 			wireModelId,
 			requestedThinkingLevel: settings.chat?.thinkingLevel ?? "off",
 			use: "orchestrator",
@@ -65,12 +65,12 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 	 * still describe the last one until a rebuild lands. A read then states the picked route's window from the frame
 	 * the route changed. A turn in flight stays on the route it started with.
 	 */
-	const routeSuperseded = (targetId: string | null | undefined, modelId: string | null | undefined): boolean => {
+	const routeSuperseded = (connectionId: string | null | undefined, modelId: string | null | undefined): boolean => {
 		const route = shared.deps.getSettings().chat;
 		const target = route?.connection?.trim();
 		const model = route?.model?.trim();
 		if (!target || !model || shared.state.streaming || shared.deps.isTurnActive?.() === true) return false;
-		return targetId !== target || modelId !== model;
+		return connectionId !== target || modelId !== model;
 	};
 
 	/**
@@ -82,12 +82,12 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		compactionModel: string | null | undefined,
 	): boolean => {
 		if (!compactionModel) return true;
-		const key = JSON.stringify([compactionModel, agentRuntime.targetId, agentRuntime.wireModelId]);
+		const key = JSON.stringify([compactionModel, agentRuntime.connectionId, agentRuntime.wireModelId]);
 		if (shared.summaryRouteMemo?.key === key) return shared.summaryRouteMemo.onChatRoute;
 		let onChatRoute = true;
 		try {
 			const { ref } = resolveModelReference(compactionModel, shared.deps.providers, { use: "chat" });
-			if (ref) onChatRoute = ref.target === agentRuntime.targetId && ref.model === agentRuntime.wireModelId;
+			if (ref) onChatRoute = ref.target === agentRuntime.connectionId && ref.model === agentRuntime.wireModelId;
 		} catch {
 			// An invalid reference fails the summary itself; the trigger keeps the chat route's reserve.
 		}
@@ -168,7 +168,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		const { model, runtimeResolution } = synthesized;
 		return routeCompaction(
 			{
-				targetId: resolved.target.id,
+				connectionId: resolved.target.id,
 				wireModelId: resolved.wireModelId,
 				runtimeResolution: {
 					...runtimeResolution,

@@ -151,7 +151,7 @@ test("native warm cannot administer residency or JIT-load a model and applies it
 		origin: { id: "prewarm-session", cwdHash: "repo" },
 		acquire: journals.acquire,
 		role: "prewarm" as const,
-		targetId: "local",
+		connectionId: "local",
 		runtimeId: "llamacpp",
 		pricedBy: "free" as const,
 	};

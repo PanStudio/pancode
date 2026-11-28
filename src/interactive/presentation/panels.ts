@@ -135,7 +135,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		deps.isWatchPaneVisible?.() === true ||
 		deps.getOverlayState?.() === "dispatch-board";
 	const chatPanel = factories.createChatPanel({
-		getRunTarget: () => deps.chat.lastRunSnapshot?.()?.targetId ?? null,
+		getRunTarget: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		getOutputStyle: () => deps.getSettings?.().interface.outputDetail ?? "standard",

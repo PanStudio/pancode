@@ -115,14 +115,14 @@ export function abbreviateModelId(modelId: string | null | undefined): string {
 
 /** Raw route fields stay separate until the surface knows its terminal-cell budget. */
 export interface ConnectionIdentity {
-	targetId: string | null | undefined;
+	connectionId: string | null | undefined;
 	modelId: string | null | undefined;
 }
 
 /** The effective route in the spelling the header and dashboards use, or null while either half is unknown. */
 export function exactRouteLabel(route: ConnectionIdentity | string): string | null {
 	if (typeof route === "string") return sanitizeCallTargetText(route) || null;
-	const target = sanitizeCallTargetText(route.targetId ?? "");
+	const target = sanitizeCallTargetText(route.connectionId ?? "");
 	if (!target || !route.modelId) return null;
 	return `${fitIdentityLabel(target, MODEL_ID_LABEL_WIDTH)} ${GLYPH.dot} ${abbreviateModelId(route.modelId)}`;
 }
@@ -190,11 +190,11 @@ export interface ConnectionLabelOptions {
  * editable field rather than reporting status.
  */
 export function formatConnectionLabel(
-	targetId: string | null | undefined,
+	connectionId: string | null | undefined,
 	modelId: string | null | undefined,
 	options: ConnectionLabelOptions = {},
 ): string {
-	const target = sanitizeCallTargetText(targetId ?? "");
+	const target = sanitizeCallTargetText(connectionId ?? "");
 	const model = sanitizeCallTargetText(modelId ?? "");
 	const fit = (label: string): string => (options.width === undefined ? label : fitIdentityLabel(label, options.width));
 	if (target.length === 0 && model.length === 0) return fit("not configured");

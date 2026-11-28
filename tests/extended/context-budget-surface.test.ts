@@ -111,7 +111,7 @@ describe("native budget inspection through the registered context tool", () => {
 			defaultCapabilities: { chat: true, tools: true, reasoning: false, contextWindow: WINDOW, maxTokens: 8192 },
 		} as AgentRuntime["runtimeResolution"]["runtime"];
 		const runtime = {
-			targetId: "fixture",
+			connectionId: "fixture",
 			runtimeId: "fixture",
 			wireModelId: "model",
 			runtimeResolution: {
@@ -428,7 +428,7 @@ describe("native budget inspection through the registered context tool", () => {
 		f.descriptor.defaultCapabilities.contextWindow = 131_072;
 		const saved = viewOf((await inspect(f.registry)).payload);
 		strictEqual(saved.historical, true);
-		strictEqual(saved.targetId, original.targetId);
+		strictEqual(saved.connectionId, original.connectionId);
 		strictEqual(saved.modelId, original.modelId);
 		strictEqual(saved.effectiveWindow, original.effectiveWindow);
 		notStrictEqual(saved.effectiveWindow, 131_072);
@@ -760,13 +760,13 @@ describe("native budget inspection through the registered context tool", () => {
 
 	/** A dispatch bundle whose chat route is a Codex target spending a stored ChatGPT login. */
 	async function codexRouteBundle(
-		targetId: string,
+		connectionId: string,
 		nowMs: () => number,
 		options: Parameters<typeof makeDispatchBundle>[1] = {},
 	) {
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.connections = [{ id: targetId, runtime: "openai-codex", defaultModel: "gpt-6-luna" }];
-		settings.chat.connection = targetId;
+		settings.connections = [{ id: connectionId, runtime: "openai-codex", defaultModel: "gpt-6-luna" }];
+		settings.chat.connection = connectionId;
 		const runtime = {
 			id: "openai-codex",
 			displayName: "OpenAI Codex",
@@ -802,7 +802,7 @@ describe("native budget inspection through the registered context tool", () => {
 		const dispatch = makeDispatchBundle(ctx, { heartbeatIntervalMs: 3_600_000, now: nowMs, ...options });
 		await dispatch.extension.start();
 		const observe = (agoMs: number, usedPercent = 12, account = accountScope) =>
-			noteCodexStreamQuota(targetId, {
+			noteCodexStreamQuota(connectionId, {
 				accountScope: account,
 				observedAt: new Date(nowMs() - agoMs).toISOString(),
 				windows: [{ windowMinutes: 300, usedPercent, resetsAt: "2030-01-01T04:00:00.000Z" }],

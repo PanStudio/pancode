@@ -80,10 +80,10 @@ describe("model tier", () => {
 			modelTierOverride: (id) => real.modelTierOverride?.(id) ?? null,
 		};
 
-		const heuristic = resolveRuntimeConnection(providers, { targetId: "tier-heuristic" });
+		const heuristic = resolveRuntimeConnection(providers, { connectionId: "tier-heuristic" });
 		ok(heuristic.ok);
 		strictEqual(heuristic.target.modelTier, "small");
-		const override = resolveRuntimeConnection(providers, { targetId: "tier-override" });
+		const override = resolveRuntimeConnection(providers, { connectionId: "tier-override" });
 		ok(override.ok);
 		strictEqual(override.target.modelTier, "frontier");
 		const snapshot = runtimeConnectionSnapshot(override.target);

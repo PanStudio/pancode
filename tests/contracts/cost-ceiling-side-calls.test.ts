@@ -162,7 +162,7 @@ it("side questions, System One and the safety judge are checked against the cost
 		repoIdentity: () => null,
 		role: "safety-judge",
 	});
-	await rejects(judge({ targetId: "unpriced", model: "chat", signal: new AbortController().signal }), /ceiling/u);
+	await rejects(judge({ connectionId: "unpriced", model: "chat", signal: new AbortController().signal }), /ceiling/u);
 	strictEqual(checked, 1);
 
 	const loop = unpricedLoop(target, scheduling, false);

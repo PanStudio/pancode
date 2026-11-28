@@ -969,7 +969,7 @@ describe("W10 (F10 -> CF-10): the council peer briefing", () => {
 		const seated: DispatchRequest[] = [];
 		try {
 			const parentRoute = resolveRuntimeConnection(parent.context.getContract("providers") as ProvidersContract, {
-				targetId: parent.settings.chat.connection,
+				connectionId: parent.settings.chat.connection,
 			});
 			ok(parentRoute.ok, "the parent's route resolves");
 			strictEqual(

@@ -21,9 +21,10 @@
  * surfaces. Pane ownership policy lives in `pane-policy.ts`.
  */
 
+import { selfStateFor } from "../core/agent-self-state.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import type { AgentStatusChangedPayload, DispatchRunIdentity } from "../core/telemetry/live-events.js";
+import type { DispatchRunIdentity } from "../core/telemetry/live-events.js";
 import { NEVER_STARTED_WORDS, plainOutcomeLabel, workerFailureHeadline } from "../domains/dispatch/failure-headline.js";
 import type { MuxContract, MuxLog } from "../domains/panes/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -68,13 +69,6 @@ export interface MuxBridge {
 
 function isFailure(outcome: BridgeRunOutcome): boolean {
 	return outcome === "failed" || outcome === "timed_out";
-}
-
-/** PanCode's own pane state (SA-3), mapped from the interactive status machine. */
-function selfStateFor(phase: AgentStatusChangedPayload["phase"]): "working" | "blocked" | "idle" {
-	if (phase === "tool_blocked") return "blocked";
-	// `ended` is the settle step on the way back to idle, so both read idle.
-	return phase === "idle" || phase === "ended" ? "idle" : "working";
 }
 
 /**

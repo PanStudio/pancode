@@ -13,7 +13,7 @@ export type LocalModelLifecycle = "user-managed" | "pancode-managed";
 
 export interface PancodeLocalModelMetadata {
 	pancode?: {
-		targetId: string;
+		connectionId: string;
 		runtimeId: string;
 		/**
 		 * Present only when settings set the target's lifecycle explicitly. An
@@ -109,7 +109,7 @@ export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
 		contextWindow: caps.contextWindow,
 		maxTokens: caps.maxTokens,
 		pancode: {
-			targetId: target.id,
+			connectionId: target.id,
 			runtimeId: target.runtime,
 			...(target.lifecycle ? { lifecycle: target.lifecycle } : {}),
 			...(target.modelRouter === true ? { modelRouter: true } : {}),

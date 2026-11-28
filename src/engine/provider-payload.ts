@@ -379,8 +379,8 @@ function applyToolRound(
 // capabilities separate within each target and model so text locks survive (#426).
 const rejectedChoices = new Map<string, string>();
 
-function choiceKey(model: EngineModel, targetId: string, kind: "forced" | "named" | "none"): string {
-	return JSON.stringify([targetId, model.api, model.provider, model.baseUrl, model.id, kind]);
+function choiceKey(model: EngineModel, connectionId: string, kind: "forced" | "named" | "none"): string {
+	return JSON.stringify([connectionId, model.api, model.provider, model.baseUrl, model.id, kind]);
 }
 
 /**
@@ -414,8 +414,8 @@ function readNamedChoiceMarks(): Record<string, { reason: string; at: number }> 
 	return marks;
 }
 
-function namedChoiceRejection(model: EngineModel, targetId: string): string | undefined {
-	const key = choiceKey(model, targetId, "named");
+function namedChoiceRejection(model: EngineModel, connectionId: string): string | undefined {
+	const key = choiceKey(model, connectionId, "named");
 	const known = rejectedChoices.get(key);
 	if (known !== undefined) return known;
 	const persisted = readNamedChoiceMarks()[key]?.reason;
@@ -423,8 +423,8 @@ function namedChoiceRejection(model: EngineModel, targetId: string): string | un
 	return persisted;
 }
 
-function rememberNamedChoiceRejection(model: EngineModel, targetId: string, reason: string): void {
-	const key = choiceKey(model, targetId, "named");
+function rememberNamedChoiceRejection(model: EngineModel, connectionId: string, reason: string): void {
+	const key = choiceKey(model, connectionId, "named");
 	rejectedChoices.set(key, reason);
 	try {
 		const marks = readNamedChoiceMarks();
@@ -441,13 +441,15 @@ export function applyToolRounds(
 	context: Context,
 	options: SimpleStreamOptions | undefined,
 	rounds: readonly (ToolRound | undefined)[],
-	targetId = model.provider,
+	connectionId = model.provider,
 ): ControlledRequest {
 	for (const round of rounds) {
 		if (round === undefined) continue;
-		const rejection = rejectedChoices.get(choiceKey(model, targetId, round.kind === "required" ? "forced" : "none"));
+		const rejection = rejectedChoices.get(choiceKey(model, connectionId, round.kind === "required" ? "forced" : "none"));
 		const namedRejection =
-			round.kind === "required" && model.api === "openai-completions" ? namedChoiceRejection(model, targetId) : undefined;
+			round.kind === "required" && model.api === "openai-completions"
+				? namedChoiceRejection(model, connectionId)
+				: undefined;
 		let controlled = applyToolRound(model, context, options, round, rejection, namedRejection);
 		if (controlled === undefined) continue;
 		if (rejection !== undefined && controlled.options?.toolChoice === "none") {
@@ -507,11 +509,11 @@ function noteCacheRead(key: string, message: AssistantMessage, choice: unknown):
 export function firstToolRoundAttempt(
 	model: EngineModel,
 	controlled: ControlledRequest,
-	targetId = model.provider,
+	connectionId = model.provider,
 ): ControlledRequest {
 	return controlled.toolRounds?.[0]?.kind === "text-only" &&
 		controlled.options?.toolChoice === "none" &&
-		noneRerenders.has(choiceKey(model, targetId, "none"))
+		noneRerenders.has(choiceKey(model, connectionId, "none"))
 		? { ...controlled, options: { ...controlled.options, toolChoice: "auto" } }
 		: controlled;
 }
@@ -525,10 +527,10 @@ export function streamToolRound(
 	model: EngineModel,
 	controlled: ControlledRequest,
 	invoke: (request: ControlledRequest) => AssistantMessageEventStream,
-	targetId = model.provider,
+	connectionId = model.provider,
 	observeRetry?: (message: AssistantMessage) => void,
 ): AssistantMessageEventStream {
-	const routeKey = choiceKey(model, targetId, "none");
+	const routeKey = choiceKey(model, connectionId, "none");
 	const initial = controlled.toolRounds?.[0];
 	const observed = (request: ControlledRequest): AssistantMessageEventStream => {
 		const stream = invoke(request);
@@ -544,7 +546,7 @@ export function streamToolRound(
 					(message.stopReason === "stop" || message.stopReason === "toolUse") &&
 					!message.content.some((block) => block.type === "toolCall" && block.name === named)
 				) {
-					rememberNamedChoiceRejection(model, targetId, NAMED_CHOICE_IGNORED);
+					rememberNamedChoiceRejection(model, connectionId, NAMED_CHOICE_IGNORED);
 				}
 			},
 			() => {},
@@ -553,7 +555,7 @@ export function streamToolRound(
 	};
 	if (!initial) return observed(controlled);
 	const output = createAssistantMessageEventStream();
-	const first = firstToolRoundAttempt(model, controlled, targetId);
+	const first = firstToolRoundAttempt(model, controlled, connectionId);
 	const complianceFirst = first !== controlled;
 	const records = [complianceFirst ? { ...initial, choice: "auto" as const, downgradeReason: NONE_RERENDERS } : initial];
 	const annotate = (event: AssistantMessageEvent): AssistantMessageEvent => {
@@ -610,8 +612,8 @@ export function streamToolRound(
 					}
 					const reason = (message.split("\n\n")[0] ?? message).slice(0, 512);
 					const fallback = controlled.fallback;
-					if (fallback !== undefined) rememberNamedChoiceRejection(model, targetId, reason);
-					else rejectedChoices.set(choiceKey(model, targetId, choice === "none" ? "none" : "forced"), reason);
+					if (fallback !== undefined) rememberNamedChoiceRejection(model, connectionId, reason);
+					else rejectedChoices.set(choiceKey(model, connectionId, choice === "none" ? "none" : "forced"), reason);
 					const retry: ControlledRequest =
 						fallback !== undefined
 							? { ...fallback, ...(controlled.toolRounds ? { toolRounds: controlled.toolRounds } : {}) }

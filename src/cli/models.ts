@@ -186,7 +186,7 @@ function routeThinkingLevels(
 	providers: ProvidersContract,
 ): string[] | undefined {
 	for (const use of ["orchestrator", "dispatch"] as const) {
-		const resolved = resolveRuntimeConnection(providers, { targetId: status.target.id, wireModelId: modelId, use });
+		const resolved = resolveRuntimeConnection(providers, { connectionId: status.target.id, wireModelId: modelId, use });
 		if (resolved.ok) return [...resolved.target.modelRuntime.thinking.supportedLevels];
 	}
 	return undefined;

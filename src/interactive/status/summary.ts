@@ -21,7 +21,7 @@ export interface BuildSummaryInput {
 	startedAt: number;
 	endedAt: number;
 	modelId: string;
-	targetId: string;
+	connectionId: string;
 	messages: ReadonlyArray<AgentMessage>;
 	watchdogPeak: WatchdogTier;
 	cancelled: boolean;
@@ -104,7 +104,7 @@ export interface SummaryFromTallyInput {
 	startedAt: number;
 	endedAt: number;
 	modelId: string;
-	targetId: string;
+	connectionId: string;
 	watchdogPeak: WatchdogTier;
 	stopReason: TurnStopReason;
 	stopDetail?: string;
@@ -115,7 +115,7 @@ export function summaryFromRunTally(tally: RunTally, input: SummaryFromTallyInpu
 	return {
 		elapsedMs: Math.max(0, input.endedAt - input.startedAt),
 		modelId: input.modelId,
-		targetId: input.targetId,
+		connectionId: input.connectionId,
 		toolCount: tally.toolCount,
 		toolErrorCount: tally.toolErrorCount,
 		stopReason: input.stopReason,
@@ -149,7 +149,7 @@ export function buildSummary(input: BuildSummaryInput): TurnSummary {
 		startedAt: input.startedAt,
 		endedAt: input.endedAt,
 		modelId: input.modelId,
-		targetId: input.targetId,
+		connectionId: input.connectionId,
 		watchdogPeak: input.watchdogPeak,
 		stopReason,
 		...(input.truncated !== undefined ? { truncated: input.truncated } : {}),

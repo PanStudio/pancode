@@ -106,7 +106,7 @@ export interface RuntimeCapabilityDecision {
 }
 
 export interface ResolvedRuntimeConnection {
-	targetId: string;
+	connectionId: string;
 	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	runtimeId: string;
@@ -149,7 +149,7 @@ export interface ToolsVerification {
 }
 
 export interface RuntimeConnectionSnapshot {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	runtimeKind: RuntimeKind;
 	apiFamily: RuntimeApiFamily;
@@ -187,7 +187,7 @@ export type RuntimeConnectionResolution =
 	| { ok: false; diagnostics: RuntimeResolutionDiagnostic[] };
 
 export interface ResolveRuntimeConnectionInput {
-	targetId?: string | null;
+	connectionId?: string | null;
 	wireModelId?: string | null;
 	requestedThinkingLevel?: ThinkingLevel;
 	requiredCapabilities?: ReadonlyArray<string>;
@@ -260,16 +260,22 @@ function appendCapabilityDiagnostics(
 	input: ResolveRuntimeConnectionInput,
 	capabilities: CapabilityFlags,
 	decisions: RuntimeCapabilityDecision,
-	targetId: string,
+	connectionId: string,
 ): void {
 	if (!decisions.chat) {
-		diagnostics.push(diagnostic("error", "chat-unsupported", `connection '${targetId}' does not advertise chat support`));
+		diagnostics.push(
+			diagnostic("error", "chat-unsupported", `connection '${connectionId}' does not advertise chat support`),
+		);
 	}
 	if (input.requireTools === true && !decisions.tools) {
-		diagnostics.push(diagnostic("warning", "tools-unsupported", `connection '${targetId}' does not support tool calls`));
+		diagnostics.push(
+			diagnostic("warning", "tools-unsupported", `connection '${connectionId}' does not support tool calls`),
+		);
 	}
 	if (input.requireStreaming === true && !decisions.streaming) {
-		diagnostics.push(diagnostic("error", "streaming-unsupported", `connection '${targetId}' cannot stream responses`));
+		diagnostics.push(
+			diagnostic("error", "streaming-unsupported", `connection '${connectionId}' cannot stream responses`),
+		);
 	}
 	if (input.requireOutputBudget === true && decisions.maxTokens <= 0) {
 		// Unknown is a normal state: no server or profile named a cap, so the configured request
@@ -278,7 +284,7 @@ function appendCapabilityDiagnostics(
 			diagnostic(
 				"info",
 				"output-budget-unknown",
-				`connection '${targetId}' does not report an output limit; the request budget applies and the server enforces its own`,
+				`connection '${connectionId}' does not report an output limit; the request budget applies and the server enforces its own`,
 			),
 		);
 	}
@@ -288,7 +294,7 @@ function appendCapabilityDiagnostics(
 				diagnostic(
 					"error",
 					"required-capability-missing",
-					`connection '${targetId}' does not satisfy required capability '${capability}'`,
+					`connection '${connectionId}' does not satisfy required capability '${capability}'`,
 				),
 			);
 		}
@@ -426,20 +432,20 @@ export function resolveRuntimeConnection(
 	input: ResolveRuntimeConnectionInput,
 ): RuntimeConnectionResolution {
 	const diagnostics: RuntimeResolutionDiagnostic[] = [];
-	const targetId = input.targetId?.trim();
-	if (!targetId) {
+	const connectionId = input.connectionId?.trim();
+	if (!connectionId) {
 		return {
 			ok: false,
 			diagnostics: [diagnostic("error", "connection-not-configured", "no connection is configured")],
 		};
 	}
 
-	const target = providers.getConnection(targetId);
+	const target = providers.getConnection(connectionId);
 	if (!target) {
 		return {
 			ok: false,
 			diagnostics: [
-				diagnostic("error", "connection-not-found", `connection '${targetId}' not found in settings.connections`),
+				diagnostic("error", "connection-not-found", `connection '${connectionId}' not found in settings.connections`),
 			],
 		};
 	}
@@ -459,7 +465,7 @@ export function resolveRuntimeConnection(
 				diagnostic(
 					"error",
 					"runtime-connection-unsupported",
-					`connection '${targetId}' uses runtime '${runtime.id}' (${runtime.kind}); PanCode cannot drive this runtime as a connection`,
+					`connection '${connectionId}' uses runtime '${runtime.id}' (${runtime.kind}); PanCode cannot drive this runtime as a connection`,
 				),
 			],
 		};
@@ -473,7 +479,7 @@ export function resolveRuntimeConnection(
 				diagnostic(
 					"error",
 					"runtime-use-unsupported",
-					`connection '${targetId}' uses runtime '${runtime.id}' (${runtime.kind}); this runtime is only supported for worker dispatch`,
+					`connection '${connectionId}' uses runtime '${runtime.id}' (${runtime.kind}); this runtime is only supported for worker dispatch`,
 				),
 			],
 		};
@@ -483,7 +489,7 @@ export function resolveRuntimeConnection(
 	if (!wireModelId) {
 		return {
 			ok: false,
-			diagnostics: [diagnostic("error", "model-not-configured", `connection '${targetId}' has no model configured`)],
+			diagnostics: [diagnostic("error", "model-not-configured", `connection '${connectionId}' has no model configured`)],
 		};
 	}
 
@@ -536,7 +542,7 @@ export function resolveRuntimeConnection(
 			diagnostic(
 				"info",
 				"capability-override-ignored",
-				`connection '${targetId}' sets ${flag}: true, but the server reports ${flag} unsupported for '${wireModelId}'; the report stands`,
+				`connection '${connectionId}' sets ${flag}: true, but the server reports ${flag} unsupported for '${wireModelId}'; the report stands`,
 			),
 		);
 	}
@@ -550,7 +556,7 @@ export function resolveRuntimeConnection(
 		requestedThinkingLevel,
 	);
 	const decisions = capabilityDecisions(runtime, capabilities);
-	appendCapabilityDiagnostics(diagnostics, input, capabilities, decisions, targetId);
+	appendCapabilityDiagnostics(diagnostics, input, capabilities, decisions, connectionId);
 	appendThinkingDiagnostics(diagnostics, modelRuntime, requestedThinkingLevel);
 	appendChatTemplateKwargsDiagnostics(diagnostics, modelRuntime);
 	const toolsVerification = toolsVerificationFor(status, wireModelId);
@@ -559,7 +565,7 @@ export function resolveRuntimeConnection(
 			diagnostic(
 				"warning",
 				"tools-probe-failed",
-				`connection '${targetId}' model '${wireModelId}' failed the live tool-call probe: ${toolsVerification.error ?? "unknown error"}`,
+				`connection '${connectionId}' model '${wireModelId}' failed the live tool-call probe: ${toolsVerification.error ?? "unknown error"}`,
 			),
 		);
 	}
@@ -567,7 +573,7 @@ export function resolveRuntimeConnection(
 	if (hasError(diagnostics)) return { ok: false, diagnostics };
 
 	const resolved: ResolvedRuntimeConnection = {
-		targetId: target.id,
+		connectionId: target.id,
 		target,
 		runtime,
 		runtimeId: runtime.id,
@@ -607,10 +613,10 @@ function resolvedModelTier(
 	providers: ProvidersContract,
 	resolved: Pick<
 		ResolvedRuntimeConnection,
-		"targetId" | "runtimeId" | "wireModelId" | "contextWindowDetails" | "runtimeTier"
+		"connectionId" | "runtimeId" | "wireModelId" | "contextWindowDetails" | "runtimeTier"
 	>,
 ): ModelTier {
-	const key = `${resolved.targetId}\u0000${resolved.runtimeId}\u0000${resolved.wireModelId}`;
+	const key = `${resolved.connectionId}\u0000${resolved.runtimeId}\u0000${resolved.wireModelId}`;
 	const settled = settledModelTiers.get(key);
 	if (settled !== undefined) return settled;
 	const tier =
@@ -730,7 +736,7 @@ export function refineRuntimeConnectionWithModelHints(
 	capabilities.contextWindow = contextWindowDetails.effectiveContextWindow;
 
 	const modelRuntime = resolveModelRuntimeCapabilities({
-		targetId: target.targetId,
+		connectionId: target.connectionId,
 		runtimeId: target.runtimeId,
 		apiFamily: target.apiFamily,
 		modelId: target.wireModelId,
@@ -756,7 +762,7 @@ export function refineRuntimeConnectionWithModelHints(
 
 export function runtimeConnectionSnapshot(target: ResolvedRuntimeConnection): RuntimeConnectionSnapshot {
 	const snapshot: RuntimeConnectionSnapshot = {
-		targetId: target.targetId,
+		connectionId: target.connectionId,
 		runtimeId: target.runtimeId,
 		runtimeKind: target.runtimeKind,
 		apiFamily: target.apiFamily,

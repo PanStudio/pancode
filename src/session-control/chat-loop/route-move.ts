@@ -32,14 +32,14 @@ export function createChatLoopRouteMove(
 				const runtime = state.runtime;
 				// A session resumed with nothing sent yet has no runtime; the route it would run on is the one it left off with.
 				const current = runtime
-					? { targetId: runtime.targetId, wireModelId: runtime.wireModelId }
+					? { connectionId: runtime.connectionId, wireModelId: runtime.wireModelId }
 					: (() => {
 							const resolved = turnRuntime.previewRoute();
-							return resolved ? { targetId: resolved.target.target.id, wireModelId: resolved.target.wireModelId } : null;
+							return resolved ? { connectionId: resolved.target.target.id, wireModelId: resolved.target.wireModelId } : null;
 						})();
 				return (
 					current === null ||
-					current.targetId !== candidate.target.target.id ||
+					current.connectionId !== candidate.target.target.id ||
 					current.wireModelId !== candidate.target.wireModelId
 				);
 			} catch {
@@ -71,7 +71,7 @@ export function createChatLoopRouteMove(
 			else if (!alreadyStopped && inFlight) {
 				// The stall path's seam, because this is the same event to everything below it: PanCode aborted a silent call
 				// with no operator stop behind it, and the run goes on. The reason stays in the ledger for /view.
-				state.streamStallReason = `aborted to move this request to ${candidate.target.target.id}/${candidate.target.wireModelId}: no output had arrived from ${inFlight.targetId}/${inFlight.wireModelId}`;
+				state.streamStallReason = `aborted to move this request to ${candidate.target.target.id}/${candidate.target.wireModelId}: no output had arrived from ${inFlight.connectionId}/${inFlight.wireModelId}`;
 				state.streamStallStage = null;
 				turnRuntime.cancelRunWatchdog();
 				inFlight.agent.abort();

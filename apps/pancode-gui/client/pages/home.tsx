@@ -121,14 +121,14 @@ function WorkspaceMenu({
 function Onboarding({
 	ready,
 	summary,
-	targetId,
+	connectionId,
 	hasWorkspace,
 	onOpenWorkspace,
 }: {
 	ready: boolean;
 	/** What is connected when it is, or what is wrong with the saved connection when it is not. */
 	summary: string | null;
-	targetId: string | undefined;
+	connectionId: string | undefined;
 	hasWorkspace: boolean;
 	onOpenWorkspace: () => void;
 }) {
@@ -144,8 +144,8 @@ function Onboarding({
 						{summary ?? "Choose the app, subscription, provider or server you already use."}
 					</p>
 					{ready ? null : (
-						<Link className="primary wb-link-button" to={setupLink(targetId)} state={{ from: "/" }}>
-							{targetId ? "Repair the connection" : "Connect a model"}
+						<Link className="primary wb-link-button" to={setupLink(connectionId)} state={{ from: "/" }}>
+							{connectionId ? "Repair the connection" : "Connect a model"}
 						</Link>
 					)}
 				</div>
@@ -277,7 +277,7 @@ export function Home({ client }: { client: Client }) {
 						<Onboarding
 							ready={ready}
 							summary={summary}
-							targetId={setup.data?.connectionId ?? undefined}
+							connectionId={setup.data?.connectionId ?? undefined}
 							hasWorkspace={!!workspace}
 							onOpenWorkspace={() => shell?.openWorkspace()}
 						/>

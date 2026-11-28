@@ -92,7 +92,7 @@ const IDENTITY: DispatchEnqueuedPayload = {
 	agentId: "coder",
 	agentAudience: "shadow",
 	requestOrigin: "user",
-	targetId: "local",
+	connectionId: "local",
 	wireModelId: "test-model",
 	runtimeId: "native",
 	runtimeKind: "http",
@@ -323,7 +323,7 @@ describe("dispatch board uses the telemetry projection", () => {
 				origin: row.requestOrigin,
 				runtimeKind: row.runtimeKind,
 				runtimeId: row.runtimeId,
-				target: row.targetId,
+				target: row.connectionId,
 				model: row.wireModelId,
 				node: row.node,
 				gate: row.gate,
@@ -843,6 +843,7 @@ describe("dispatch quality presentation", () => {
 				strictEqual(status.kind, "ok", JSON.stringify(status));
 				ok(status.output.includes(wording), status.output);
 				match(status.output, /outcome=succeeded/u);
+				match(status.output, /^connection=\S+ model=/mu);
 				deepStrictEqual(status.details?.trust, trust);
 				const collected = await monitor.run({ mode: "collect", run_ids: [envelope.id] }, { sessionId });
 				strictEqual(collected.kind, "ok");
@@ -893,7 +894,7 @@ it("Fleet Runs moves off a finished run when a live one appears, unless the oper
 		agentId: "coder",
 		runtimeKind: "http",
 		runtimeId: "test",
-		targetId: "test",
+		connectionId: "test",
 		wireModelId: "test",
 		status,
 		elapsedMs: 0,

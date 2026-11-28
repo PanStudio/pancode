@@ -676,7 +676,7 @@ test("a reconcile reports the switch it makes and the restore a failed load forc
 	await rejects(
 		reconcileResidency({
 			targetKey,
-			targetId: "router",
+			connectionId: "router",
 			runtimeId: "llamacpp",
 			keepModelId: "new",
 			managed: true,
@@ -1027,7 +1027,7 @@ test("a no-answer receipt says why, with or without usage, and never wears the g
 			startedAt: 0,
 			endedAt: 1,
 			modelId: "m",
-			targetId: "t",
+			connectionId: "t",
 			messages: [message] as never,
 			watchdogPeak: 0,
 			cancelled: false,
@@ -1799,7 +1799,7 @@ test("a cancelled interview ends the turn as cancelled, not as a success", () =>
 			startedAt: 0,
 			endedAt: 1,
 			modelId: "m",
-			targetId: "t",
+			connectionId: "t",
 			messages: [
 				{ role: "assistant", stopReason: "toolUse", content: [], usage: {} },
 				{ role: "toolResult", toolName: "ask_user", details: { cancelled: true }, content: [] },
@@ -2216,7 +2216,7 @@ test("an opened Fleet Runs detail keeps its trust row on screen and says how man
 		agentId: "verifier",
 		runtimeKind: "http",
 		runtimeId: "native",
-		targetId: "mock",
+		connectionId: "mock",
 		wireModelId: "mock/model",
 		status: "completed",
 		elapsedMs: 1000,
@@ -2407,7 +2407,7 @@ test("each step of a plan opens its own worker card, though every step shares th
 			requestOrigin: "user",
 			agentId: "coder",
 			task,
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "worker-model",
 			runtimeId: "openai",
 			runtimeKind: "http",
@@ -2437,7 +2437,7 @@ test("a start or progress frame that arrives after its run ended opens no card a
 		requestOrigin: "user",
 		agentId: "coder",
 		task: "map the stats",
-		targetId: "local",
+		connectionId: "local",
 		wireModelId: "worker-model",
 		runtimeId: "openai",
 		runtimeKind: "http",
@@ -2459,7 +2459,7 @@ test("a loop repair after a step that succeeded opens its own card, and a retry 
 			requestOrigin: "user",
 			agentId: "coder",
 			task: "add stdev",
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "worker-model",
 			runtimeId: "openai",
 			runtimeKind: "http",
@@ -2539,7 +2539,7 @@ test("a card replayed by /fork while its worker runs keeps streaming and settles
 		requestOrigin: "agent",
 		agentId: "coder",
 		task: "write slugify",
-		targetId: "local",
+		connectionId: "local",
 		wireModelId: "worker-model",
 		runtimeId: "openai",
 		runtimeKind: "http",
@@ -2642,7 +2642,7 @@ test("a plan step's worker card names its step, whether the step is announced be
 			requestOrigin: "user",
 			agentId: "coder",
 			task: "map the stats",
-			targetId: "local",
+			connectionId: "local",
 			wireModelId: "worker-model",
 			runtimeId: "openai",
 			runtimeKind: "http",
@@ -2978,11 +2978,11 @@ test("the exit summary counts a finished worker whose validation failed as Fleet
 		["run-b", "failed"],
 		["run-c", "validated"],
 	] as const) {
-		bus.emit("run.started", { runId, agentId: "verifier", targetId: "mini", wireModelId: "m" } as never);
+		bus.emit("run.started", { runId, agentId: "verifier", connectionId: "mini", wireModelId: "m" } as never);
 		bus.emit("run.completed", { runId, agentId: "verifier", outcome: "succeeded" } as never);
 		collector.observeRunResult(runId, { outcome: "succeeded", trust: trust(state), toolCalls: 3 });
 	}
-	bus.emit("run.started", { runId: "run-d", agentId: "verifier", targetId: "mini", wireModelId: "m" } as never);
+	bus.emit("run.started", { runId: "run-d", agentId: "verifier", connectionId: "mini", wireModelId: "m" } as never);
 	bus.emit("run.failed", { runId: "run-d", agentId: "verifier", outcome: "canceled" } as never);
 	const card = renderExitSummary(collector.snapshot(), "on", 120, false, "standard").join("\n");
 	match(card, /^ {2}workers +2 validation failed · 1 succeeded · 1 cancelled$/mu, card);
@@ -3027,7 +3027,7 @@ test("the exit summary reads a review's failing verdict as what it found, not as
 			artifacts: [],
 		},
 	});
-	bus.emit("run.started", { runId: "run-r", agentId: "verifier", targetId: "mini", wireModelId: "m" } as never);
+	bus.emit("run.started", { runId: "run-r", agentId: "verifier", connectionId: "mini", wireModelId: "m" } as never);
 	bus.emit("run.completed", { runId: "run-r", agentId: "verifier", outcome: "succeeded" } as never);
 	collector.observeRunResult("run-r", { outcome: "succeeded", trust, toolCalls: 3, reviewFindings: 1 });
 	const detail = renderExitSummary(collector.snapshot(), "on", 120, false, "detailed").join("\n");
@@ -3056,7 +3056,7 @@ test("the exit summary counts a failed-over council member once, by its last att
 		bus.emit("run.started", {
 			runId,
 			agentId: "scout",
-			targetId: "mini",
+			connectionId: "mini",
 			wireModelId: "m",
 			assignmentId,
 			attempt,
@@ -3071,7 +3071,7 @@ test("the exit summary counts a failed-over council member once, by its last att
 	bus.emit("run.started", {
 		runId: "seal-1",
 		agentId: "council-synthesis",
-		targetId: "mini",
+		connectionId: "mini",
 		wireModelId: "m",
 		assignmentId: "seal-1",
 		attempt: 0,

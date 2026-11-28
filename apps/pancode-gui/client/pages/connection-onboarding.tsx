@@ -22,20 +22,20 @@ export function setupStatusInput(workspaceId?: string | null) {
 }
 
 /** Where the setup wizard is opened from, so it can return there. */
-export function setupLink(targetId?: string): string {
-	return targetId ? `/setup?target=${encodeURIComponent(targetId)}` : "/setup?mode=add";
+export function setupLink(connectionId?: string): string {
+	return connectionId ? `/setup?target=${encodeURIComponent(connectionId)}` : "/setup?mode=add";
 }
 
 /**
  * The way into the setup wizard from Settings: add a connection, or repair one that exists. The wizard
  * is a full-window experience of its own (client/wizard), so this is a link, not a form.
  */
-export function ConnectionSetup({ targetId }: { targetId?: string }) {
+export function ConnectionSetup({ connectionId }: { connectionId?: string }) {
 	const location = useLocation();
 	return (
 		<p className="connection-setup">
-			<Link to={setupLink(targetId)} state={{ from: `${location.pathname}${location.search}` }}>
-				{targetId ? "Repair or edit this connection" : "Add a connection with guided setup"}{" "}
+			<Link to={setupLink(connectionId)} state={{ from: `${location.pathname}${location.search}` }}>
+				{connectionId ? "Repair or edit this connection" : "Add a connection with guided setup"}{" "}
 				<span aria-hidden="true">→</span>
 			</Link>
 		</p>

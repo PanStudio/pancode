@@ -429,7 +429,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 			outcome: receipt.outcome,
 			text: [
 				formatOracleAnswer(parsed),
-				oracleIndependenceLine(mainModel.model, receipt.targetId, receipt.wireModelId),
+				oracleIndependenceLine(mainModel.model, receipt.connectionId, receipt.wireModelId),
 				oracleVerifiabilityLine(question, ctx.getAutonomy?.() ?? "default"),
 			].join("\n\n"),
 		});

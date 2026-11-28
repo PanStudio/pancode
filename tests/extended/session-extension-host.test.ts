@@ -176,7 +176,7 @@ test("a headless session hosts api 2 runtimes: hooks gate, observations arrive, 
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
 		sessionId: () => "headless-session",
-		targetId: () => "target",
+		connectionId: () => "target",
 		notify: (line) => notices.push(line),
 	});
 	equal((await host.ready).status, "committed", notices.join("\n"));
@@ -226,7 +226,7 @@ test("a turn that starts right after a session change still runs the gate on the
 		bus,
 		chat: { isStreaming: () => streaming, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
 		sessionId: () => "acp-session",
-		targetId: () => "target",
+		connectionId: () => "target",
 		notify: (line) => notices.push(line),
 	});
 	equal((await host.ready).status, "committed", notices.join("\n"));
@@ -276,7 +276,7 @@ test("a headless run's last turn_end reaches its runtime before the host dispose
 			},
 		},
 		sessionId: () => "headless-session",
-		targetId: () => "target",
+		connectionId: () => "target",
 		notify: (line) => notices.push(line),
 	});
 	equal((await host.ready).status, "committed", notices.join("\n"));
@@ -313,7 +313,7 @@ test("a headless run that ends while its startup reload stages reports no reload
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
 		sessionId: () => "headless-session",
-		targetId: () => "target",
+		connectionId: () => "target",
 		notify: (line) => notices.push(line),
 	});
 	await new Promise((resolve) => setTimeout(resolve, 100));
@@ -513,7 +513,7 @@ export default (api) => {
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
 		sessionId: () => "headless-session",
-		targetId: () => "target",
+		connectionId: () => "target",
 		notify: (line) => notices.push(line),
 	});
 	const executor = bridge.current();
@@ -559,7 +559,7 @@ export default (api) => {
 		bus,
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
 		sessionId: () => sessionId,
-		targetId: () => "target",
+		connectionId: () => "target",
 		notify: (line) => notices.push(line),
 	});
 	const executor = bridge.current();
@@ -601,7 +601,7 @@ test("a hook that arrives after a second session change, while the first change'
 		bus,
 		chat: { isStreaming: () => true, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
 		sessionId: () => "acp-session",
-		targetId: () => "target",
+		connectionId: () => "target",
 		notify: (line) => notices.push(line),
 	});
 	equal((await host.ready).status, "committed", notices.join("\n"));

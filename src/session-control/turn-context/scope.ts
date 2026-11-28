@@ -55,7 +55,7 @@ export interface TurnContextScope {
 	readonly overflowStop: (agentRuntime: AgentRuntime) => string | null;
 	readonly boundBatchToFit: (agentRuntime: AgentRuntime) => BoundBatchOutcome;
 	readonly liveStreamingOutputTokens: () => number;
-	readonly routeSuperseded: (targetId: string | null | undefined, modelId: string | null | undefined) => boolean;
+	readonly routeSuperseded: (connectionId: string | null | undefined, modelId: string | null | undefined) => boolean;
 	readonly previewCompactionRoute: (
 		window: number,
 		settings: Readonly<PancodeSettings>,
@@ -166,7 +166,7 @@ export interface TurnContextScope {
 		runtime: AgentRuntime;
 		model: AgentRuntime["agent"]["state"]["model"];
 		modelKey: string;
-		targetId: string;
+		connectionId: string;
 		runtimeId: string;
 		wireModelId: string;
 		systemPromptTokens: number;

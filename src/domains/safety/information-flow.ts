@@ -59,7 +59,7 @@ import { compilePathPolicy, evaluatePathPolicy } from "./path-policy.js";
 export type FlowDestination =
 	| {
 			readonly kind: "model";
-			readonly targetId: string;
+			readonly connectionId: string;
 			readonly runtime: string;
 			/** Exact endpoint identity, or null when the runtime sends through no URL (an SDK or a CLI). */
 			readonly endpoint: string | null;
@@ -280,8 +280,8 @@ function flowEndpointOrigin(identity: string): string | null {
 }
 
 /** The pinned, exact form a `target:<id>` recipient expands to: a JSON tuple, so no component can forge a delimiter. */
-function pinnedConnectionRef(targetId: string, runtime: string, endpoint: string | null): string {
-	return `target:${JSON.stringify([targetId, runtime, endpoint])}`;
+function pinnedConnectionRef(connectionId: string, runtime: string, endpoint: string | null): string {
+	return `target:${JSON.stringify([connectionId, runtime, endpoint])}`;
 }
 
 /** The exact launch identity of a declared MCP server, as the policy pins it and as the gateway reports it. */
@@ -619,7 +619,7 @@ function describeDestination(destination: FlowDestination): string {
 			? `tool ${destination.tool}`
 			: `tool ${destination.tool} -> ${destination.endpoint}`;
 	}
-	return `connection ${destination.targetId} (${destination.runtime}, ${destination.endpoint ?? "no endpoint"})`;
+	return `connection ${destination.connectionId} (${destination.runtime}, ${destination.endpoint ?? "no endpoint"})`;
 }
 
 /** A pinned recipient in the words the destination is described with; other references as written. */
@@ -654,7 +654,7 @@ function noRecipientRemedy(restriction: FlowRestriction, policy: InformationFlow
 
 function recipientAdmits(ref: string, destination: FlowDestination): boolean {
 	if (destination.kind === "model") {
-		return ref === pinnedConnectionRef(destination.targetId, destination.runtime, destination.endpoint);
+		return ref === pinnedConnectionRef(destination.connectionId, destination.runtime, destination.endpoint);
 	}
 	if (ref.startsWith("mcp:"))
 		return destination.mcp !== undefined && destination.mcp !== null && ref === destination.mcp;
@@ -757,7 +757,7 @@ export function flowTransferRefusal(
  * approved only through the operator's binding of all three.
  */
 export function resolveModelDestination(input: {
-	readonly targetId: string;
+	readonly connectionId: string;
 	readonly runtimeId: string;
 	readonly url: string | null | undefined;
 	readonly model: string | null | undefined;
@@ -766,7 +766,7 @@ export function resolveModelDestination(input: {
 	const hasUrl = typeof input.url === "string" && input.url.trim().length > 0;
 	return {
 		kind: "model",
-		targetId: input.targetId,
+		connectionId: input.connectionId,
 		runtime: input.runtimeId,
 		endpoint,
 		model: input.model ?? null,

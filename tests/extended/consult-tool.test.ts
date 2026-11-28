@@ -108,7 +108,7 @@ function fakeEngine(
 		kind: profile === "llm-structured" ? "llm" : "systemone",
 		profile,
 		capabilities: engineCapabilities(PROFILES[profile], window),
-		destination: { targetId: name, runtimeId: "fake", wireModelId: "m" },
+		destination: { connectionId: name, runtimeId: "fake", wireModelId: "m" },
 		asked,
 		decide(request) {
 			asked.push(request);

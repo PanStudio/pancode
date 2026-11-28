@@ -94,7 +94,7 @@ export function subjectRef(receipt: Pick<GateRunFacts, "runId" | "digest">): Run
 export function gateCorrelationOf(subject: GateRunFacts, decider: GateRunFacts): GateDecisionCorrelation {
 	const facts = (receipt: GateRunFacts): RouteCorrelationFacts => ({
 		agentId: receipt.agentId,
-		targetId: receipt.targetId,
+		connectionId: receipt.connectionId,
 		wireModelId: receipt.wireModelId,
 		runtimeId: receipt.runtimeId,
 		nodeId: receipt.node?.id ?? "local",
@@ -114,7 +114,7 @@ export function judgeIntent(intent: DispatchIntent): DispatchIntent {
 /** What gate decisions read of a finished run: its identity, route and verdict. A run in memory and a sealed run both carry it. */
 type GateRunFacts = Pick<
 	RunResult,
-	"runId" | "digest" | "agentId" | "targetId" | "wireModelId" | "runtimeId" | "outcome"
+	"runId" | "digest" | "agentId" | "connectionId" | "wireModelId" | "runtimeId" | "outcome"
 > & {
 	exitCode: number | null;
 	node?: { id: string };
@@ -131,7 +131,7 @@ function readVerifiedGateRun(deps: DispatchToolDeps, runId: string): GateRunFact
 		runId,
 		digest: settled.digest,
 		agentId: settled.agentId,
-		targetId: settled.route.connectionId,
+		connectionId: settled.route.connectionId,
 		wireModelId: settled.route.wireModelId,
 		runtimeId: settled.route.runtimeId,
 		outcome: settled.outcome,

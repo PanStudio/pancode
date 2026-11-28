@@ -182,7 +182,7 @@ it("reports a model the worker's request loaded, once, and never one that was al
 	} finally {
 		setModelLoadReportSink(null);
 	}
-	deepStrictEqual(reports, [{ runtimeId: "ollama", targetId: "ollama", modelId: "cold:latest", aliasIds: [] }]);
+	deepStrictEqual(reports, [{ runtimeId: "ollama", connectionId: "ollama", modelId: "cold:latest", aliasIds: [] }]);
 });
 
 function workerRoute(url: string, node: RunNodeIdentity = { id: "local", kind: "local" }): WorkerModelLoadRoute {

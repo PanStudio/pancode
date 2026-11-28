@@ -1046,11 +1046,17 @@ test("ACP adapter reopens an earlier session by session/resume over session/load
 		const row = {
 			runtimeKind: "acp-delegation",
 			agentId: "antigravity",
+			connectionId: "delegation:antigravity",
 			sessionId: "owner",
 			endedAt: "2026-11-21T12:00:00.000Z",
 			acpSession: { sessionId: "agy-1" },
 		} as unknown as RunEnvelope;
-		const ask = { runId: "run-1", agentId: "antigravity", ownerSessionId: "owner" };
+		const ask = {
+			runId: "run-1",
+			agentId: "antigravity",
+			connectionId: "delegation:antigravity",
+			ownerSessionId: "owner",
+		};
 		deepStrictEqual(resolveAcpContinuation({ ...ask, row }), {
 			kind: "reopen",
 			fromRunId: "run-1",
@@ -1060,6 +1066,10 @@ test("ACP adapter reopens an earlier session by session/resume over session/load
 		strictEqual(resolveAcpContinuation({ ...ask, row: spent }).kind, "fresh");
 		throws(() => resolveAcpContinuation({ ...ask, ownerSessionId: "other", row }), /belongs to another session/u);
 		throws(() => resolveAcpContinuation({ ...ask, agentId: "codex", row }), /ran agent 'antigravity', not 'codex'/u);
+		throws(
+			() => resolveAcpContinuation({ ...ask, connectionId: "delegation:other-peer", row }),
+			/ran on external agent 'delegation:antigravity', not 'delegation:other-peer'/u,
+		);
 		throws(() => resolveAcpContinuation({ ...ask, row: { ...row, endedAt: null } }), /has not settled/u);
 		throws(() => resolveAcpContinuation({ ...ask, row: null }), /names no run/u);
 	} finally {

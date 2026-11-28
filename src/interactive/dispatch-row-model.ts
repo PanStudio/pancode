@@ -51,7 +51,7 @@ export interface DispatchBoardRow {
 	requestOrigin?: DispatchRequestOrigin;
 	runtimeKind: RunKind;
 	runtimeId: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	/** Canonical inference scheduler and its independent request-slot bound. */
 	endpoint?: { key: string; label: string; limit: number };

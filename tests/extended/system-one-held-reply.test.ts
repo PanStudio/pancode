@@ -344,7 +344,7 @@ describe("an out-of-turn round on the subscription", () => {
 			},
 		});
 		await complete({
-			targetId: "max",
+			connectionId: "max",
 			model: "claude-haiku-5-5",
 			system: "judge",
 			user: "ls",

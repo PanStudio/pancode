@@ -625,7 +625,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			workers.set(run.runId, {
 				runId: run.runId,
 				agent: run.agentId,
-				target: run.targetId,
+				target: run.connectionId,
 				model: run.wireModelId,
 				outcome: "running",
 				record: "not available",
@@ -634,8 +634,8 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			const owner = (run as { sessionId?: unknown }).sessionId;
 			const dispatcher = typeof owner === "string" && owner ? owner : deps.session?.current()?.id;
 			if (dispatcher) runSessions.set(run.runId, dispatcher);
-			highlight(`${run.agentId} started on ${run.targetId}`);
-			noteModel(run.targetId, run.wireModelId);
+			highlight(`${run.agentId} started on ${run.connectionId}`);
+			noteModel(run.connectionId, run.wireModelId);
 		}),
 		deps.bus.subscribe("run.progressed", ({ runId, event }) => {
 			if (!workers.has(runId) || !event || typeof event !== "object") return;

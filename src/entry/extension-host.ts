@@ -36,7 +36,7 @@ export interface ExtensionHostOptions {
 	chat: Pick<ChatLoop, "isStreaming" | "turnPreparation" | "onEvent"> &
 		Partial<Pick<ChatLoop, "toolLimits" | "currentTurnConstraints">>;
 	sessionId: () => string | null;
-	targetId: () => string;
+	connectionId: () => string;
 	frozenTools?: OperatorExtensionsOptions["frozenTools"];
 	/** What the consent-gated host services draw on; absent, a runtime gets none of them. */
 	services?: Omit<ExtensionHostServicesDeps, "ask">;
@@ -147,7 +147,7 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 			options.bus.subscribe(channel, () => operator.invalidateContext(channel === "session.reattached")),
 		),
 		subscribeExtensionObservations(options.bus, observeV2),
-		observeChatTurns((handler) => options.chat.onEvent(handler), turns, options.targetId),
+		observeChatTurns((handler) => options.chat.onEvent(handler), turns, options.connectionId),
 		options.chat.onEvent((event) => {
 			if (event.type !== "agent_end") return;
 			schedule();

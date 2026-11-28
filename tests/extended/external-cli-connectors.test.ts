@@ -128,6 +128,27 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		equal(modes.find((mode) => mode.mode === "headless")?.command, "/run --connection codex-peer <agent> <task>");
 		equal(modes.find((mode) => mode.mode === "pane")?.status, "unavailable");
 		equal(modes.find((mode) => mode.mode === "pane")?.command, "/panes peer codex <brief>");
+		// Antigravity lost its headless runtime, but still supports interactive pane handoff (PANE_PEER_IDS), while copilot does not.
+		const agyKind = interopAgentKind("antigravity");
+		ok(agyKind);
+		const agyModes = peerModeCapabilities(
+			agyKind,
+			{ ...record, kind: "antigravity", binary: "/usr/bin/agy" },
+			{ configuredAcp: true, configuredTargets: [], paneAvailable: true },
+		);
+		equal(agyModes.find((mode) => mode.mode === "pane")?.status, "ready");
+		equal(agyModes.find((mode) => mode.mode === "pane")?.command, "/panes peer antigravity <brief>");
+		const copilotKind = interopAgentKind("copilot");
+		ok(copilotKind);
+		const copilotModes = peerModeCapabilities(
+			copilotKind,
+			{ ...record, kind: "copilot", binary: "/usr/bin/copilot" },
+			{ configuredAcp: false, configuredTargets: [], paneAvailable: true },
+		);
+		equal(
+			copilotModes.find((mode) => mode.mode === "pane"),
+			undefined,
+		);
 		const parsed = parseSlashCommand("/run --connection codex-peer --worktree coder Fix parser");
 		equal(parsed.kind, "run");
 		if (parsed.kind === "run") {
@@ -191,9 +212,9 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 				list: () => [],
 				knowledgeBase: { lookup: () => null, entries: () => [] },
 			} as unknown as ProvidersContract;
-			const dispatch = resolveRuntimeConnection(providers, { targetId: target.id, use: "dispatch" });
+			const dispatch = resolveRuntimeConnection(providers, { connectionId: target.id, use: "dispatch" });
 			ok(dispatch.ok, `${runtime.id}: ${dispatch.diagnostics.map((item) => item.message).join("; ")}`);
-			const main = resolveRuntimeConnection(providers, { targetId: target.id, use: "orchestrator" });
+			const main = resolveRuntimeConnection(providers, { connectionId: target.id, use: "orchestrator" });
 			equal(main.ok, false);
 		}
 	});

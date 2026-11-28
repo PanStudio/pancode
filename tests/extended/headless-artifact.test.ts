@@ -358,7 +358,7 @@ for (const scenario of [
 				const chat: Pick<ChatLoop, "getSessionId" | "lastRunSnapshot" | "onEvent" | "submit" | "whenSettled"> = {
 					getSessionId: () => "fixture-session",
 					lastRunSnapshot: () => ({
-						targetId: "fixture",
+						connectionId: "fixture",
 						targetUrl: "http://127.0.0.1",
 						runtimeId: "openai-compat",
 						runtimeKind: "http",

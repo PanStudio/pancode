@@ -219,7 +219,7 @@ export function createHttpChannel(input: HttpChannelInput): Channel {
 	let token: Promise<string | undefined> | null = null;
 
 	async function post(body: Record<string, unknown>): Promise<ChatCompletion> {
-		const recordUsage = await host.admitLlmRequest?.({ engine: input.engine, targetId: target.id, model, signal });
+		const recordUsage = await host.admitLlmRequest?.({ engine: input.engine, connectionId: target.id, model, signal });
 		const tracking = trackCallFetch();
 		const request = async () => {
 			// This wire bypasses the engine seam, so it marks its own auth and send for the call it runs in (#429).
@@ -323,21 +323,21 @@ export function createHttpChannel(input: HttpChannelInput): Channel {
 export interface OneShotChannelInput {
 	/** The engine this channel answers for. */
 	readonly engine: string;
-	readonly targetId: string;
+	readonly connectionId: string;
 	readonly model: string | null;
 	readonly port: OneShotPort;
 	readonly signal: AbortSignal;
 }
 
 export function createOneShotChannel(input: OneShotChannelInput): Channel {
-	const { targetId, model, port, signal } = input;
+	const { connectionId, model, port, signal } = input;
 	return {
 		wire: "oneshot",
 		async batch(prompt, schema, maxTokens) {
 			try {
 				const reply = await port({
 					engine: input.engine,
-					targetId,
+					connectionId,
 					model,
 					system: prompt.system,
 					user: prompt.user,

@@ -97,7 +97,7 @@ export type BootstrapProgressSink = (event: BootstrapProgressEvent) => void;
 export interface BootstrapRunTelemetry {
 	structuredOutputMode: "native-schema" | "prompt-parser";
 	runId?: string;
-	targetId?: string;
+	connectionId?: string;
 	wireModelId?: string;
 	runtimeId?: string;
 	runtimeKind?: string;

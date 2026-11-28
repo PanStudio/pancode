@@ -18,7 +18,7 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
 async function sessionInputs(): Promise<SessionPromptInputs | undefined> {
 	let captured: SessionPromptInputs | undefined;
 	const runtime = {
-		targetId: "target",
+		connectionId: "target",
 		runtimeId: "runtime",
 		wireModelId: "model",
 		runtimeResolution: {

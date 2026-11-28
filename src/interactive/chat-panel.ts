@@ -95,7 +95,7 @@ export interface ChatPanel extends Component {
 	appendReplayBlock(renderBlock: ReplayBlockRenderer, isLive?: () => boolean): void;
 	applyEvent(event: ChatLoopEvent): void;
 	/** The target a replay's next messages ran on, from the ledger's own route changes. */
-	replayRoute?(targetId: string | null): void;
+	replayRoute?(connectionId: string | null): void;
 	/** Mark a just-rehydrated tool segment so its mutation diff remains plain. */
 	markToolReplayed?(toolCallId: string): void;
 	/**
@@ -475,8 +475,8 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			clearRenderCaches();
 			markDirty();
 		},
-		replayRoute(targetId: string | null): void {
-			scope.replayTarget = targetId;
+		replayRoute(connectionId: string | null): void {
+			scope.replayTarget = connectionId;
 		},
 		replayAt(timestampMs: number | undefined): void {
 			if (timestampMs === undefined) scope.replayTarget = null;

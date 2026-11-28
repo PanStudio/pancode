@@ -130,7 +130,7 @@ export function createTurnContextSession(shared: TurnContextScope) {
 		return captureContextSnapshot({
 			sessionId: shared.deps.session?.current()?.id ?? null,
 			turnId,
-			providerId: agentRuntime.targetId,
+			providerId: agentRuntime.connectionId,
 			runtimeId: agentRuntime.runtimeId,
 			modelId: agentRuntime.wireModelId,
 			systemPrompt,

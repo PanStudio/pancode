@@ -15,7 +15,7 @@ export function assistantMessageNeverSent(message: unknown): boolean {
 }
 
 /** Recorded response provenance, independent of the session's current route; a call never sent has none. */
-export function assistantModelLabel(message: unknown, targetId?: string | null): string | null {
+export function assistantModelLabel(message: unknown, connectionId?: string | null): string | null {
 	if (message === null || typeof message !== "object" || Array.isArray(message)) return null;
 	if (assistantMessageNeverSent(message)) return null;
 	const record = message as Record<string, unknown>;
@@ -29,6 +29,6 @@ export function assistantModelLabel(message: unknown, targetId?: string | null):
 	const model = clean(record.model);
 	if (model === null) return null;
 	// A message records the wire protocol as its provider. The target is what the operator chose and the rail names.
-	const provider = clean(targetId) ?? clean(record.provider);
+	const provider = clean(connectionId) ?? clean(record.provider);
 	return provider === null ? model : `${provider} · ${model}`;
 }

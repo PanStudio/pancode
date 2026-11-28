@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
+import { PANE_PEER_IDS } from "../../core/pane-peers.js";
 import type { InteropAgentKind, InteropAgentRecord } from "./types.js";
 
 export type PeerModeStatus = "ready" | "experimental" | "unavailable";
@@ -13,7 +14,7 @@ export interface PeerModeCapability {
 	/** The existing PanCode command that reaches the mode when configured. */
 	command: string | null;
 	/** Configured target IDs are explicit: a runtime ID is not automatically a target ID. */
-	targetIds?: ReadonlyArray<string>;
+	connectionIds?: ReadonlyArray<string>;
 }
 
 export interface PeerModeContext {
@@ -78,32 +79,32 @@ export function peerModeCapabilities(
 		});
 	}
 	if (kind.headlessRuntimeId) {
-		const targetIds = context.configuredTargets
+		const connectionIds = context.configuredTargets
 			.filter((target) => target.runtime === kind.headlessRuntimeId)
 			.map((target) => target.id);
-		const status: PeerModeStatus = !binaryPresent || targetIds.length === 0 ? "unavailable" : "experimental";
+		const status: PeerModeStatus = !binaryPresent || connectionIds.length === 0 ? "unavailable" : "experimental";
 		const reason = !binaryPresent
 			? `${kind.binaryNames[0] ?? kind.label} CLI is missing`
-			: targetIds.length === 0
+			: connectionIds.length === 0
 				? `No connection uses the ${kind.headlessRuntimeId} runtime`
 				: kind.id === "opencode"
 					? "connection configured; OpenCode headless supports writable runs but refuses read-only runs; authentication is checked at launch"
 					: "connection configured; CLI authentication and the selected model are checked when a run starts";
 		const setupAction = !binaryPresent
 			? installAction(kind)
-			: targetIds.length === 0
+			: connectionIds.length === 0
 				? `Configure a connection with runtime ${kind.headlessRuntimeId}`
-				: `Try /run --connection ${targetIds[0]} <agent> <task> and verify its run record`;
+				: `Try /run --connection ${connectionIds[0]} <agent> <task> and verify its run record`;
 		modes.push({
 			mode: "headless",
 			status,
 			reason,
 			setupAction,
-			command: targetIds.length > 0 ? `/run --connection ${targetIds[0]} <agent> <task>` : null,
-			targetIds,
+			command: connectionIds.length > 0 ? `/run --connection ${connectionIds[0]} <agent> <task>` : null,
+			connectionIds,
 		});
 	}
-	if (kind.binaryNames.length > 0 && kind.headlessRuntimeId) {
+	if (kind.binaryNames.length > 0 && (PANE_PEER_IDS as readonly string[]).includes(kind.id)) {
 		const status: PeerModeStatus =
 			!binaryPresent || context.paneAvailable === false
 				? "unavailable"

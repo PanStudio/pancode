@@ -343,8 +343,8 @@ export interface ProvidersBundleOptions {
 
 type AuthStore = ReturnType<typeof openAuthStorage>;
 
-function reasoningCacheKey(targetId: string, modelId: string): string {
-	return `${targetId}:${modelId}`;
+function reasoningCacheKey(connectionId: string, modelId: string): string {
+	return `${connectionId}:${modelId}`;
 }
 
 function authStatusFor(
@@ -834,19 +834,19 @@ export function createProvidersBundle(
 	}
 
 	async function probeReasoningForModelInternal(
-		targetId: string,
+		connectionId: string,
 		modelId: string,
 		options?: { active?: boolean; signal?: AbortSignal },
 	): Promise<boolean | null> {
 		if (stopped) return null;
 		const settings = readConfig();
-		const configuredTarget = settings.connections.find((ep) => ep.id === targetId);
+		const configuredTarget = settings.connections.find((ep) => ep.id === connectionId);
 		if (!configuredTarget) return null;
 		const target = structuredClone(configuredTarget);
 		keepConnectionOrigins([configuredTarget], [target]);
 		const desc = registry.get(target.runtime);
 		if (!desc || typeof desc.probeReasoning !== "function") return null;
-		const cached = reasoningCache.get(reasoningCacheKey(targetId, modelId)) ?? null;
+		const cached = reasoningCache.get(reasoningCacheKey(connectionId, modelId)) ?? null;
 		if (options?.active !== true) return cached;
 		options.signal?.throwIfAborted();
 		const probeCtx = await buildProbeContextForConnection(authStore, target, desc, options.signal);
@@ -855,7 +855,7 @@ export function createProvidersBundle(
 			const result = await desc.probeReasoning(target, modelId, probeCtx);
 			if (!currentProbeConnection(target) || options.signal?.aborted) return null;
 			if (result.reasoning === true && !result.error) {
-				reasoningCache.set(reasoningCacheKey(targetId, modelId), true);
+				reasoningCache.set(reasoningCacheKey(connectionId, modelId), true);
 				return true;
 			}
 			return cached;
@@ -879,11 +879,11 @@ export function createProvidersBundle(
 					for (const row of comparison) {
 						if (!row.profileId) {
 							writeDiagnostic(
-								`[providers:profiles:compare] unmatched connection=${row.targetId} runtime=${row.runtimeId} model=${row.modelId ?? "(unset)"} fallback=${row.fallbackFamily ?? "none"}`,
+								`[providers:profiles:compare] unmatched connection=${row.connectionId} runtime=${row.runtimeId} model=${row.modelId ?? "(unset)"} fallback=${row.fallbackFamily ?? "none"}`,
 							);
 						} else if (row.differentFields.length > 0) {
 							writeDiagnostic(
-								`[providers:profiles:compare] differs connection=${row.targetId} model=${row.modelId} profile=${row.profileId} fields=${row.differentFields.join(",")}`,
+								`[providers:profiles:compare] differs connection=${row.connectionId} model=${row.modelId} profile=${row.profileId} fields=${row.differentFields.join(",")}`,
 							);
 						}
 					}
@@ -967,12 +967,12 @@ export function createProvidersBundle(
 			if (!target) return null;
 			return probeConnectionInternal(target, true, options);
 		},
-		getDetectedReasoning(targetId, modelId) {
-			const cached = reasoningCache.get(reasoningCacheKey(targetId, modelId));
+		getDetectedReasoning(connectionId, modelId) {
+			const cached = reasoningCache.get(reasoningCacheKey(connectionId, modelId));
 			return cached ?? null;
 		},
-		probeReasoningForModel(targetId, modelId, options) {
-			return probeReasoningForModelInternal(targetId, modelId, options);
+		probeReasoningForModel(connectionId, modelId, options) {
+			return probeReasoningForModelInternal(connectionId, modelId, options);
 		},
 		auth: createAuthContract(authStore),
 		knowledgeBase: kb,
@@ -984,7 +984,7 @@ export function createProvidersBundle(
 			const chat = (options.getSettings?.() ?? readConfig()).chat;
 			if (!chat.connection) return null;
 			const resolved = resolveRuntimeConnection(contract, {
-				targetId: chat.connection,
+				connectionId: chat.connection,
 				...(chat.model ? { wireModelId: chat.model } : {}),
 				requestedThinkingLevel: chat.thinkingLevel,
 				use: "orchestrator",

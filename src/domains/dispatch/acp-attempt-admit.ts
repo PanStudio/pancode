@@ -63,6 +63,7 @@ export async function admitAcpDelegation(
 	});
 	rt.lifecycle.publishDispatchPathScope(req, lifecycle.pathScope);
 	req = withoutDelegationStandInModel(req, lifecycle.agentConfig.id);
+	const connectionId = `delegation:${lifecycle.agentConfig.id}`;
 	// continue_run (Phase 3.2): judged before the run takes a slot, so a refusal costs nothing.
 	const continuation =
 		req.continueRunId === undefined
@@ -71,17 +72,17 @@ export async function admitAcpDelegation(
 					runId: req.continueRunId,
 					row: rt.runs.requireLedger().get(req.continueRunId),
 					agentId: req.agentId,
+					connectionId,
 					ownerSessionId: req.ownerSessionId ?? null,
 				});
 	assertAcpWorkerIsolationAdmitted(settings?.safety.workerIsolation, lifecycle.agentConfig.id);
-	const targetId = `delegation:${lifecycle.agentConfig.id}`;
 	const runtimeId = "acp";
 	const wireModelId = req.model ?? lifecycle.agentConfig.id;
-	assertConnectionNotCoolingDown(req, targetId, runtimeId, wireModelId, probeClaims);
+	assertConnectionNotCoolingDown(req, connectionId, runtimeId, wireModelId, probeClaims);
 
 	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
 	// ACP delegation has no pricing, so `run --require-priced` refuses it here and the model hears why.
-	const delegationUnpriced = requirePricedRefusal("none", `${targetId}/${wireModelId}`);
+	const delegationUnpriced = requirePricedRefusal("none", `${connectionId}/${wireModelId}`);
 	if (delegationUnpriced !== undefined) throw new Error(`dispatch: admission denied: ${delegationUnpriced}`);
 	await rt.budget.assertBudgetAdmitsRoute(req, { rates: null, pricedBy: "none" }, settings, lifecycle);
 
@@ -93,7 +94,7 @@ export async function admitAcpDelegation(
 					agentId: req.agentId,
 					task: req.task,
 					requestOrigin: lifecycle.requestOrigin,
-					targetId,
+					connectionId,
 					wireModelId,
 					runtimeId,
 					runtimeKind: "acp-delegation" as const,
@@ -209,7 +210,7 @@ export async function admitAcpDelegation(
 		lifecycle,
 		budgetEnvelope,
 		continuation,
-		targetId,
+		connectionId,
 		runtimeId,
 		wireModelId,
 		launch,

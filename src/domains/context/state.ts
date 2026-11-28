@@ -27,7 +27,7 @@ export interface BootstrapGenerationState {
 	fallbackReason?: string;
 	structuredOutputMode?: "native-schema" | "prompt-parser";
 	runId?: string;
-	targetId?: string;
+	connectionId?: string;
 	wireModelId?: string;
 	runtimeId?: string;
 	runtimeKind?: string;
@@ -67,7 +67,7 @@ const BOOTSTRAP_GENERATION_KEYS = new Set([
 	"fallbackReason",
 	"structuredOutputMode",
 	"runId",
-	"targetId",
+	"connectionId",
 	"wireModelId",
 	"runtimeId",
 	"runtimeKind",
@@ -78,7 +78,14 @@ const BOOTSTRAP_GENERATION_KEYS = new Set([
 	"promptBytes",
 	"outputBytes",
 ]);
-const BOOTSTRAP_ID_KEYS = ["runId", "targetId", "wireModelId", "runtimeId", "runtimeKind", "thinkingLevel"] as const;
+const BOOTSTRAP_ID_KEYS = [
+	"runId",
+	"connectionId",
+	"wireModelId",
+	"runtimeId",
+	"runtimeKind",
+	"thinkingLevel",
+] as const;
 const BOOTSTRAP_COUNTER_KEYS = ["tokenCount", "toolCalls", "durationMs", "promptBytes", "outputBytes"] as const;
 
 function isBoundedNonemptyString(value: unknown, maxLength: number): value is string {

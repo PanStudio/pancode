@@ -9,7 +9,7 @@ import { captureProjectSurface, recordProjectSurfaceTrust } from "../../../../sr
 import { openAuthStorage } from "../../../../src/domains/providers/auth/index.js";
 
 const cwd = process.argv[2];
-const targetId = process.argv[3] ?? "fixture-target";
+const connectionId = process.argv[3] ?? "fixture-target";
 assert.ok(cwd);
 const config = process.env.PANCODE_CONFIG_DIR;
 assert.ok(config);
@@ -21,13 +21,13 @@ writeFileSync(
 		version: 2,
 		connections: [
 			{
-				id: targetId,
+				id: connectionId,
 				runtime: "openai-compat",
 				url: "http://127.0.0.1:9",
 				auth: { headers: { "X-Fixture": "fixture-header-secret" } },
 			},
 		],
-		chat: { connection: targetId, thinkingLevel: "high", model: "fixture-user-model" },
+		chat: { connection: connectionId, thinkingLevel: "high", model: "fixture-user-model" },
 		integrations: {
 			externalAgents: {
 				entries: [

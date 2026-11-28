@@ -188,7 +188,7 @@ function overflowFixture(activeTask = false) {
 	settings.chat.maxOutputTokens = 8192;
 	const requests: string[] = [];
 	const runtime = {
-		targetId: "source",
+		connectionId: "source",
 		runtimeId: "source",
 		wireModelId: "source",
 		runtimeResolution: { capabilityDecisions: { tools: true }, contextWindowDetails: { effectiveContextWindow: 32768 } },
@@ -1372,7 +1372,7 @@ describe("typed historical skill checkpoints (pure source)", () => {
 		state.activeUserTurnId = "task";
 		state.lastTurnId = "read-result";
 		const runtime = {
-			targetId: "source",
+			connectionId: "source",
 			runtimeId: "source",
 			wireModelId: "source",
 			runtimeResolution: { contextWindowDetails: { effectiveContextWindow: 32768 } },
