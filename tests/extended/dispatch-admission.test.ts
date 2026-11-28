@@ -1141,6 +1141,83 @@ describe("dispatch admission boundary", () => {
 		);
 	});
 
+	it("treats a typed readOnly request as no-write intent for capability matching without disabling path inference", async () => {
+		const specs = [agent("debugger", "verification"), agent("coder", "workspace-edit")];
+		const playbookTask =
+			"Fix the off-by-one bug in src/stats.js.\n\nDiagnose. Find the cause with file and line.\n\nFix. Fix the cause and add a reproduction test.";
+		strictEqual(
+			assessCapabilityMismatch({
+				agentId: "debugger",
+				capabilityClass: "verification",
+				task: playbookTask,
+				autoSelected: false,
+				resultContractKind: "debugger-report",
+				specs,
+			})?.verdict,
+			"refuse",
+		);
+		strictEqual(
+			assessCapabilityMismatch({
+				agentId: "debugger",
+				capabilityClass: "verification",
+				task: playbookTask,
+				autoSelected: false,
+				resultContractKind: "debugger-report",
+				specs,
+				readOnly: true,
+			}),
+			null,
+		);
+		strictEqual(
+			assessCapabilityMismatch({
+				agentId: "debugger",
+				capabilityClass: "verification",
+				task: playbookTask,
+				autoSelected: false,
+				resultContractKind: "debugger-report",
+				specs,
+				readOnly: true,
+				intent: { writeRoots: ["src/"], expectedOutputs: [] },
+			})?.verdict,
+			"refuse",
+		);
+		const bundle = makeDispatchBundle(dispatchStubContext());
+		await bundle.extension.start();
+		try {
+			const preview = bundle.contract.preview;
+			ok(preview);
+			throws(
+				() =>
+					preview({
+						agentId: "debugger",
+						executionRole: "explorer",
+						task: playbookTask,
+						cwd: tmpdir(),
+					}),
+				/cannot write to the workspace/u,
+			);
+			const admitted = preview({
+				agentId: "debugger",
+				executionRole: "explorer",
+				task: playbookTask,
+				cwd: tmpdir(),
+				readOnly: true,
+			});
+			strictEqual(admitted.agentId, "debugger");
+			const scope = resolveDispatchPathScope({
+				agentId: "debugger",
+				executionRole: "explorer",
+				task: playbookTask,
+				cwd: tmpdir(),
+				readOnly: true,
+			});
+			strictEqual(scope.source, "inferred");
+			deepStrictEqual(scope.workingContextPaths, ["src/stats.js"]);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
 	it("orders capacity requests deterministically and fails closed at the queue bound", async () => {
 		deepStrictEqual(
 			orderAdmissionRequests([queued("b"), queued("a"), queued("urgent", 1)]).map((entry) => entry.requestId),
