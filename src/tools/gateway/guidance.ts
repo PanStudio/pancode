@@ -54,7 +54,12 @@ export function capabilityArgumentShape(spec: ToolSpec, exampleLimit = EXAMPLES_
 }
 
 /** Ready-to-adapt gateway arguments; sample paths and values are examples, not observations. */
-export function gatewayExamples(spec: ToolSpec, query = "", limit = 3, surface: ReadonlySet<string> | null = null) {
+export function gatewayExamples(
+	spec: ToolSpec,
+	query = "",
+	limit = 3,
+	surface: Pick<ReadonlySet<string>, "has"> | null = null,
+) {
 	// Dispatch can be described here, but its attached tool must still be called directly.
 	if (surfaceSpecPlacement(spec, surface) === "direct") return [];
 	const examples = validatedExamples(spec);

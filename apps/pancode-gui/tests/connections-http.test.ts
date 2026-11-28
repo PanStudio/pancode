@@ -24,7 +24,7 @@ async function finished(h: Awaited<ReturnType<typeof harness>>, id: string) {
 	throw new Error("CLI operation did not finish within 30 seconds");
 }
 
-test("targets HTTP: real CLI use/remove, typed follow-up reads, redaction and offline routing parity", async () => {
+test("connections HTTP: real CLI use/remove, typed follow-up reads, redaction and offline routing parity", async () => {
 	const h = await harness({}, { scenario: "markdown", env: { PANCODE_WEB_FIXTURE_ROUTE: "1" } });
 	try {
 		await seedSettings(h.home.path, h.home.env);
@@ -107,7 +107,7 @@ test("targets HTTP: real CLI use/remove, typed follow-up reads, redaction and of
 	}
 });
 
-test("targets HTTP: connections, routing, the interop inventory and the config graph load with no workspace open", async () => {
+test("connections HTTP: connections, routing, the interop inventory and the config graph load with no workspace open", async () => {
 	const h = await harness({}, { scenario: "markdown", env: { PANCODE_WEB_FIXTURE_ROUTE: "1" } });
 	try {
 		await seedSettings(h.home.path, h.home.env);
@@ -128,7 +128,7 @@ test("targets HTTP: connections, routing, the interop inventory and the config g
 	}
 });
 
-test("targets HTTP: ACP probe reaps its child and failed administrative CLI exits expose only sanitized problems", async () => {
+test("connections HTTP: ACP probe reaps its child and failed administrative CLI exits expose only sanitized problems", async () => {
 	for (const scenario of ["probe", "fail"]) {
 		const h = await harness(
 			{},

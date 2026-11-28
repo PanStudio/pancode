@@ -124,11 +124,11 @@ export function sessionTreeQuery(client: Client, id: string, settledTurns: numbe
 /** A project's connections layered on the user's; no project (null or "") is the user's own list. */
 export function connectionsQuery(client: Client, workspaceId: string | null) {
 	return queryOptions({
-		queryKey: ["targets", workspaceId ?? ""],
+		queryKey: ["connections", workspaceId ?? ""],
 		queryFn: () =>
 			workspaceId
-				? client.call(routes.targetsList, sessionInput(workspaceId))
-				: client.call(routes.userTargetsList, emptyInput),
+				? client.call(routes.connectionsList, sessionInput(workspaceId))
+				: client.call(routes.userConnectionsList, emptyInput),
 	});
 }
 

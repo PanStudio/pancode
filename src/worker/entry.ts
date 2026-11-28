@@ -423,6 +423,7 @@ async function main(): Promise<number> {
 		cwd: process.cwd(),
 	};
 	if (spec.modelCapabilities) input.modelCapabilities = spec.modelCapabilities;
+	if (spec.catalogRow) input.catalogRow = spec.catalogRow;
 	if (spec.sessionId) input.sessionId = spec.sessionId;
 	if (spec.telemetryContext) input.telemetryContext = { ...spec.telemetryContext };
 	if (spec.apiKey) input.apiKey = spec.apiKey;

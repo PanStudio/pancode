@@ -3,7 +3,7 @@
 
 import { resolveGuardrail, resolveTemplateCeiling, templateBudgetLimit } from "./guardrails.js";
 import { MODEL_TIERS, type ModelTier } from "./model-tier.js";
-import { toolLimitListMatches } from "./tool-limit-flags.js";
+import { isToolLimitEntry, toolLimitListMatches } from "./tool-limit-flags.js";
 import { ToolNames } from "./tool-names.js";
 import { COORDINATOR_DIRECT_TOOLS, toolPlacement } from "./tool-surface.js";
 
@@ -513,7 +513,7 @@ function snapshotSurfaceSources(sources: readonly ToolSurfaceSource[]): readonly
 function isToolNameList(value: unknown): boolean {
 	return (
 		value === undefined ||
-		(Array.isArray(value) && value.every((name) => typeof name === "string" && /^[a-zA-Z0-9_.-]+$/.test(name)))
+		(Array.isArray(value) && value.every((name) => typeof name === "string" && isToolLimitEntry(name)))
 	);
 }
 

@@ -14,12 +14,12 @@ const connectionParams = Type.Object({ connectionId: Id }, { additionalPropertie
 const settingsScope = Type.Object({ workspace: Type.Optional(Id) }, { additionalProperties: false });
 /** Targets, routing, settings and the config graph. */
 export const settingsRoutes = {
-	targetsList: defineRoute({
+	connectionsList: defineRoute({
 		...get,
 		params: operationParams,
 		response: CliConnections,
 		summary: "Configured connections through the canonical CLI",
-		...runtimeRoutes.targetsList,
+		...runtimeRoutes.connectionsList,
 	}),
 	routing: defineRoute({
 		...get,
@@ -28,39 +28,39 @@ export const settingsRoutes = {
 		summary: "Offline models, fleet profiles and agent bindings",
 		...runtimeRoutes.routing,
 	}),
-	targetsProbe: defineRoute({
+	connectionsProbe: defineRoute({
 		...post,
 		params: Type.Object({ id: Id, connectionId: Id }, { additionalProperties: false }),
 		response: Accepted,
 		summary: "Probe configured connections and return this connection's status",
-		...runtimeRoutes.targetsProbe,
+		...runtimeRoutes.connectionsProbe,
 	}),
-	targetsUse: defineRoute({
+	connectionsUse: defineRoute({
 		...post,
 		params: Type.Object({ id: Id, connectionId: Id }, { additionalProperties: false }),
 		response: Accepted,
 		summary: "Use a connection for chat and fleet through the CLI",
-		...runtimeRoutes.targetsUse,
+		...runtimeRoutes.connectionsUse,
 	}),
-	targetsRemove: defineRoute({
+	connectionsRemove: defineRoute({
 		...post,
 		params: Type.Object({ id: Id, connectionId: Id }, { additionalProperties: false }),
 		response: Accepted,
 		summary: "Remove a configured connection through the CLI",
-		...runtimeRoutes.targetsRemove,
+		...runtimeRoutes.connectionsRemove,
 	}),
-	targetsSignOut: defineRoute({
+	connectionsSignOut: defineRoute({
 		...post,
 		params: Type.Object({ id: Id, connectionId: Id }, { additionalProperties: false }),
 		response: Accepted,
 		summary: "Remove the stored credential for a connection through the CLI",
-		...runtimeRoutes.targetsSignOut,
+		...runtimeRoutes.connectionsSignOut,
 	}),
-	userTargetsList: defineRoute({
+	userConnectionsList: defineRoute({
 		...get,
 		response: CliConnections,
 		summary: "The user's configured connections with no workspace open",
-		...runtimeRoutes.userTargetsList,
+		...runtimeRoutes.userConnectionsList,
 	}),
 	userRouting: defineRoute({
 		...get,
@@ -68,33 +68,33 @@ export const settingsRoutes = {
 		summary: "Offline models, fleet profiles and agent bindings from the user layer alone",
 		...runtimeRoutes.userRouting,
 	}),
-	userTargetsProbe: defineRoute({
+	userConnectionsProbe: defineRoute({
 		...post,
 		params: connectionParams,
 		response: Accepted,
 		summary: "Probe a user-level connection with no workspace open",
-		...runtimeRoutes.userTargetsProbe,
+		...runtimeRoutes.userConnectionsProbe,
 	}),
-	userTargetsUse: defineRoute({
+	userConnectionsUse: defineRoute({
 		...post,
 		params: connectionParams,
 		response: Accepted,
 		summary: "Use a connection for chat and fleet with no workspace open",
-		...runtimeRoutes.userTargetsUse,
+		...runtimeRoutes.userConnectionsUse,
 	}),
-	userTargetsRemove: defineRoute({
+	userConnectionsRemove: defineRoute({
 		...post,
 		params: connectionParams,
 		response: Accepted,
 		summary: "Remove a user-level connection with no workspace open",
-		...runtimeRoutes.userTargetsRemove,
+		...runtimeRoutes.userConnectionsRemove,
 	}),
-	userTargetsSignOut: defineRoute({
+	userConnectionsSignOut: defineRoute({
 		...post,
 		params: connectionParams,
 		response: Accepted,
 		summary: "Remove the stored credential for a connection with no workspace open",
-		...runtimeRoutes.userTargetsSignOut,
+		...runtimeRoutes.userConnectionsSignOut,
 	}),
 	settingsReport: defineRoute({
 		...get,

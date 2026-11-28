@@ -76,7 +76,7 @@ test("a project targets list that drops a user-only target warns against the pro
 	const configDir = process.env.PANCODE_CONFIG_DIR;
 	ok(configDir);
 	mkdirSync(configDir, { recursive: true });
-	const userTargets = [
+	const userConnections = [
 		"connections:",
 		"  - id: copilot",
 		"    runtime: github-copilot",
@@ -88,7 +88,7 @@ test("a project targets list that drops a user-only target warns against the pro
 	for (const label of ["one", "two"]) rosters.push(`        - label: ${label}`, "          connection: litellm");
 	writeFileSync(
 		join(configDir, "settings.yaml"),
-		[...userTargets, ...rosters, "safety:", "  judge:", "    connection: litellm", "    model: dummy", ""].join("\n"),
+		[...userConnections, ...rosters, "safety:", "  judge:", "    connection: litellm", "    model: dummy", ""].join("\n"),
 	);
 	const workspace = join(home.dir, "workspace");
 	mkdirSync(join(workspace, ".pancode"), { recursive: true });
@@ -118,7 +118,7 @@ test("a project targets list that drops a user-only target warns against the pro
 	// A route naming a target no layer declares is still the user file's error.
 	writeFileSync(
 		join(configDir, "settings.yaml"),
-		[...userTargets, "safety:", "  review:", "    connection: ghost", ""].join("\n"),
+		[...userConnections, "safety:", "  review:", "    connection: ghost", ""].join("\n"),
 	);
 	throws(() => readStrictLayeredSettings(workspace), /safety\.review\.connection: unknown connection 'ghost'/);
 });

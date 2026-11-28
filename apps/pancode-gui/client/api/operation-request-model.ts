@@ -21,8 +21,9 @@ export type TrackedRequest = RequestIntent &
  */
 export function finishedOperationInvalidations(kind: string): readonly string[] {
 	if (kind.startsWith("evidence.")) return ["evidence", "evidence-detail", "fleet-run-record"];
-	if (kind === "targets.probe") return [];
-	if (kind.startsWith("targets.")) return ["targets", "routing", "settings-report", "config-graph", "settings-controls"];
+	if (kind === "connections.probe") return [];
+	if (kind.startsWith("connections."))
+		return ["connections", "routing", "settings-report", "config-graph", "settings-controls"];
 	return [];
 }
 export function terminalOperation(operation: Operation) {

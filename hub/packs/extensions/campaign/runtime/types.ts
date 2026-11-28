@@ -1,7 +1,10 @@
 import type { ExtensionRunDigest } from "pancode/sdk/extension";
 
-/** 2: entries repeat (`repetition`), and each carries the run's `completion` and `verification` from its run_end. */
-export const CAMPAIGN_SCHEMA_VERSION = 2;
+/**
+ * 2: entries repeat (`repetition`), and each carries the run's `completion` and `verification` from its run_end.
+ * 3: each entry carries its hidden `grade` (`--grader`) and the `context` facts folded from its session journals.
+ */
+export const CAMPAIGN_SCHEMA_VERSION = 3;
 
 /** One roster entry: the connection, model and thinking level one run uses, and the label naming its row and directory. */
 export interface RosterEntry {
@@ -52,6 +55,56 @@ export interface CampaignEntryVerification {
 	checks: Array<{ command: string; status: string }>;
 }
 
+/** One hidden check's verdict, as the verify service judged it in the entry's project copy after the run. */
+export interface CampaignGradeCheck {
+	id: string;
+	/** `succeeded` when the check ran to a verdict; `failed`, `timed-out`, `unavailable` and the like when it did not. */
+	execution: string;
+	/** `passed` or `failed` for a check that ran; null when there is none. */
+	validation: string | null;
+	exitCode: number | null;
+	durationMs: number;
+}
+
+/** The `--grader` verdict: every check its catalog declares, run after the agent finished, and how many passed. */
+export interface CampaignGrade {
+	checks: CampaignGradeCheck[];
+	passed: number;
+	total: number;
+	/** Why grading could not run (an unreadable catalog, a copy that failed); the checks then are empty. */
+	error: string | null;
+}
+
+/** Per prune stage: how often it ran, the tokens it removed and its triggers (`auto`, `overflow`, ...). */
+export interface CampaignPruneFacts {
+	count: number;
+	tokensRemoved: number;
+	triggers: Record<string, number>;
+}
+
+/** What the context engine did across every session journal an entry's run wrote (main session and workers). */
+export interface CampaignContextFacts {
+	sessions: number;
+	/** Model calls settled. */
+	calls: number;
+	/** The last effective window a context snapshot reported; null when none did. */
+	window: number | null;
+	/** The largest estimated context a snapshot reported. */
+	peakContextTokens: number | null;
+	/** The largest prompt a provider measured: a call's total less its output. */
+	peakPromptTokens: number | null;
+	folds: { count: number; byCheckpoint: Record<string, number>; tokensRemoved: number };
+	pruned: Record<string, CampaignPruneFacts>;
+	/** Compaction outcomes (`committed`, `failed`, ...) and their counts. */
+	compactions: Record<string, number>;
+	cache: {
+		verdicts: Record<string, number>;
+		coldReasons: Record<string, number>;
+		cacheReadTokens: number;
+		rePrefilledTokens: number;
+	};
+}
+
 export interface CampaignEntryResult {
 	schemaVersion: number;
 	/** The entry's roster position, from 0. */
@@ -73,6 +126,10 @@ export interface CampaignEntryResult {
 	completion: CampaignEntryCompletion | null;
 	/** Null when the run wrote no run_end. */
 	verification: CampaignEntryVerification | null;
+	/** Null without `--grader`, or when the run never started. */
+	grade: CampaignGrade | null;
+	/** Null when the run's home holds no session journal. */
+	context: CampaignContextFacts | null;
 	desk: CampaignProbeResult | null;
 	error: string | null;
 }
@@ -87,6 +144,8 @@ export interface CampaignResult {
 	timeoutSeconds: number;
 	repeat: number;
 	autonomy: CampaignAutonomy;
+	/** The `--grader` directory; null without one. */
+	grader: string | null;
 	startedAt: string;
 	completedAt: string;
 	canceled: boolean;
@@ -109,6 +168,8 @@ export interface CampaignInput {
 	timeoutSeconds: number;
 	autonomy: CampaignAutonomy;
 	probe: CampaignProbe | null;
+	/** Hidden files and a `.pancode/verifiers.yaml`, copied over each entry's project after its run and judged there. */
+	grader: string | null;
 }
 
 /** A digest with nothing in it: an entry whose run never started, or whose digest could not be read. */

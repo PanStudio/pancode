@@ -101,7 +101,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				});
 				return [...fleet, ...external];
 			},
-			targets: async () =>
+			connections: async () =>
 				deps.providers.list().map(({ target, reason }) => ({
 					id: target.id,
 					value: target.id,
