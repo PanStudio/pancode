@@ -9,7 +9,6 @@ import { HIDDEN_CONTENT_RULE_ID } from "../policy-bash-net.js";
 import type { OperatorScope, SafetyPolicyDecision } from "../policy-engine.js";
 import { gateDecision } from "./decisions.js";
 import { WORKER_SANDBOX_CONTAINED_RULE_ID } from "./resort.js";
-import type { PolicyEngineScope } from "./scope.js";
 import type { createEngineScoped } from "./scoped.js";
 
 export interface TaskGateUnderJudgment {
@@ -31,8 +30,7 @@ export interface EngineTaskGateDeps {
 	evaluateOperatorDefault: ReturnType<typeof createEngineScoped>["evaluateOperatorDefault"];
 }
 
-export function createEngineTaskGate(engineScope: PolicyEngineScope, deps: EngineTaskGateDeps) {
-	const { cwd } = engineScope;
+export function createEngineTaskGate(cwd: string, deps: EngineTaskGateDeps) {
 	const { evaluateScoped, evaluateOperatorDefault } = deps;
 
 	const taskGateUnderJudgment = (call: ClassifierCall): TaskGateUnderJudgment | null => {

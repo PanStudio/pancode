@@ -27,6 +27,7 @@ import type { SafetyJudgeSeat } from "../safety/safety-judge.js";
 import type { WorkerPermit } from "../safety/worker-permit.js";
 import type { TelemetrySessionOrigin } from "../telemetry/session-journals.js";
 import type { DispatchAdmissionStage } from "./admission-scope.js";
+import type { AttemptLedgerSeat } from "./attempt-ledger.js";
 import type { WorktreeBootRecovery } from "./boot-recovery.js";
 import type { CapabilityMismatch } from "./capability-match.js";
 import type { ResolvedConnection } from "./connection-resolution.js";
@@ -62,6 +63,8 @@ export interface ActiveRun {
 	detached?: boolean;
 	/** Original request, kept verbatim so a retry re-passes the full admission chain. */
 	req: DispatchRequest;
+	/** The attempt's seat on its collective; a scheduled retry holds its next attempt there. */
+	ledgerSeat?: AttemptLedgerSeat | null;
 	abort: () => void;
 	/** Hard termination used by the reconciler; for native workers this is the SIGTERM→SIGKILL path. */
 	kill: () => void;
@@ -355,6 +358,8 @@ export interface RetryQueueEntry {
 	terminalCandidate: RunResult;
 	timer: ReturnType<typeof setTimeout>;
 	settleCanceled: () => void;
+	/** The retry's attempt, held on the failed attempt's collective until it launches. */
+	ledgerSeat: AttemptLedgerSeat | null;
 }
 
 export type RetryScheduleResult = { scheduled: true } | { scheduled: false; settlementDetail?: string };

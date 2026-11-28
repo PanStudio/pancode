@@ -18,15 +18,31 @@ import {
 	OPERATOR_ONLY_ASKS,
 	snapshotRecoverableRule,
 } from "../policy-damage-resort.js";
-import type { DeferredAsk, SafetyPolicyDecision } from "../policy-engine.js";
-import { gateDecision } from "./decisions.js";
-import type { DefaultResort, PolicyEngineScope } from "./scope.js";
+import type { DeferredAsk, SafetyPolicyDecision, SourcedRule } from "../policy-engine.js";
+import { type DecisionBase, gateDecision } from "./decisions.js";
+
+/** What {@link OperatorDefaultScope} resolves to for one evaluation. */
+export interface DefaultResort {
+	/** Canonical: the built-in temp roots plus the operator's valid scratch roots. */
+	scratchRoots: ReadonlyArray<string>;
+	/** The call runs in the main-session sandbox. */
+	contained: boolean;
+	/** A workspace snapshot precedes a destructive call. */
+	snapshots: boolean;
+	/** The contained call runs in the read-only sandbox. */
+	readOnly?: true;
+	/** The call would run contained but asks to leave the sandbox with `unsandboxed: true`. */
+	leavesSandbox?: true;
+}
 
 /** Rule id of an unrecognized bash command admitted inside a write-confined worker sandbox (row 371, M-49). */
 export const WORKER_SANDBOX_CONTAINED_RULE_ID = "worker-sandbox-contained";
 
-export function createEngineResort(scope: PolicyEngineScope) {
-	const { cwd, workerSandboxContained, sourcedRules } = scope;
+export function createEngineResort(
+	cwd: string,
+	workerSandboxContained: boolean,
+	sourcedRules: ReadonlyArray<SourcedRule>,
+) {
 	/**
 	 * What the operator's default makes of the damage-control rules a call
 	 * matched (Phase 2c). A hit the workspace snapshot taken right before the
@@ -128,7 +144,7 @@ export function createEngineResort(scope: PolicyEngineScope) {
 	 */
 	const settleDefault = (
 		decision: SafetyPolicyDecision,
-		base: Pick<SafetyPolicyDecision, "classification" | "tool" | "actionClass" | "cwd" | "posture" | "command">,
+		base: DecisionBase,
 		deferred: DeferredAsk | null,
 		resort: DefaultResort,
 		recoverable: boolean,

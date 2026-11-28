@@ -17,6 +17,7 @@ import { liveSessionOwner } from "../../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import type { SessionMeta } from "../contract.js";
 import type { SessionEntry, SessionInfoEntry } from "../entries.js";
+import { pruneSessionLedgers } from "../ledger-retention.js";
 
 /**
  * Domain-level tree-file helpers. Operates directly on the on-disk artifacts
@@ -108,7 +109,7 @@ export function appendEntryToSessionFile(sessionId: string, entry: SessionEntry)
 /**
  * Destructively remove the entire session directory (current.jsonl,
  * tree.json, meta.json, plus any sidecars the engine adds in future) and
- * what extensions kept for the session under the state directory.
+ * what extensions and its agent ledgers kept for the session under the state directory.
  * Used by deleteSession when `keepFiles` is not requested.
  */
 export function removeSessionDirectory(sessionId: string): void {
@@ -116,6 +117,8 @@ export function removeSessionDirectory(sessionId: string): void {
 	// The record is already gone under the claim lock; removal needs no lock.
 	rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 	forgetExtensionSessionState(pancodeStateDir(), sessionId);
+	// An undeletable ledger stays; nothing reads it once no session descends from it.
+	void pruneSessionLedgers(pancodeStateDir(), sessionId).catch(() => {});
 	scheduleProviderCheckpointPrune();
 }
 

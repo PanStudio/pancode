@@ -175,7 +175,7 @@ export function settingsPathLabel(path: string): string {
 }
 
 /** The two action rows under the connections table: Add a target and Connect by URL. */
-function isTargetsCta(item: SettingsCenterItem): boolean {
+function isConnectionsCta(item: SettingsCenterItem): boolean {
 	return item.id === "connections.add-cta" || item.id === "connections.url-cta";
 }
 
@@ -185,7 +185,7 @@ function isTargetsCta(item: SettingsCenterItem): boolean {
  * after a value is chosen, stated before the operator opens the row.
  */
 export function effectTiming(item: SettingsCenterItem): string | null {
-	if (item.presentationKind === "group-header" || item.id === "connections" || isTargetsCta(item)) return null;
+	if (item.presentationKind === "group-header" || item.id === "connections" || isConnectionsCta(item)) return null;
 	if (item.id.startsWith("maintenance.")) return null;
 	if (item.scope === "restart") return "after restart";
 	if (item.id.startsWith("connections.")) return `chat now ${GLYPH.sep} workers next dispatch`;
@@ -299,7 +299,7 @@ const VALUE_DEMAND_CEILING = 22;
  * chip, since only the chip is ever dropped whole.
  */
 export function settingRowDemand(theme: PancodeTheme, item: SettingsCenterItem, state: SettingRowState): number {
-	if (item.presentationKind === "group-header" || isTargetsCta(item) || item.targetConsole) return 0;
+	if (item.presentationKind === "group-header" || isConnectionsCta(item) || item.targetConsole) return 0;
 	const origin = state.pending ? "preview" : originChip(state.origin);
 	if (origin === null) return 0;
 	return visibleWidth(stripTerminalSequences(settingValueText(theme, item, state))) + 2 + visibleWidth(origin);
@@ -370,7 +370,7 @@ export function clippedSettingValue(
 	labelWidth: number,
 	state: SettingRowState,
 ): string | null {
-	if (item.presentationKind === "group-header" || isTargetsCta(item) || item.targetConsole) return null;
+	if (item.presentationKind === "group-header" || isConnectionsCta(item) || item.targetConsole) return null;
 	const shown = stripTerminalSequences(settingValueText(theme, item, state));
 	const { valueWidth } = valueRowLayout({ labelWidth, width });
 	// A row built from segments (a profile, a node) may arrive already
@@ -392,7 +392,7 @@ export function renderSettingRow(
 ): string {
 	// A group rule names a block of rows; the lane's title is the one orange anchor, so the rule stays ivory.
 	if (item.presentationKind === "group-header") return sectionRule(theme, width, item.label, { token: "groupHeading" });
-	if (isTargetsCta(item)) {
+	if (isConnectionsCta(item)) {
 		return valueRow(theme, {
 			focused: state.selected,
 			label: state.selected ? item.label : theme.style("commandHint", item.label, { bold: true }),
@@ -430,7 +430,7 @@ export function renderSettingRow(
  * Returns the table's lines and, for the windowing caller, which line each
  * item starts on: the header item owns the column labels and their divider.
  */
-export function renderTargetTable(
+export function renderConnectionTable(
 	theme: PancodeTheme,
 	items: ReadonlyArray<SettingsCenterItem>,
 	selectedId: string | null,

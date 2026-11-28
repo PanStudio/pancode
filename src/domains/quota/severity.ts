@@ -18,7 +18,7 @@ export type QuotaSeverity = "normal" | "caution" | "warning" | "critical";
  * Percent-used floors for a window the provider did not classify.
  *
  * Anthropic sends its own `severity` and that is preferred; these floors exist
- * for Codex and Antigravity, which send none.
+ * for Codex, which sends none.
  */
 const QUOTA_SEVERITY_FLOORS: Readonly<Record<Exclude<QuotaSeverity, "normal">, number>> = {
 	caution: 60,

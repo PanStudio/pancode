@@ -30,16 +30,16 @@ import { runUsageOf } from "../harness/telemetry-view.js";
 
 const now = Date.parse("2026-09-21T14:00:00Z");
 const account: UsageSnapshot = {
-	providerId: "antigravity",
-	displayName: "Antigravity",
+	providerId: "anthropic-max",
+	displayName: "Anthropic Max",
 	status: "ok",
-	plan: "Pro",
+	plan: "Max",
 	windows: [
-		{ key: "weekly", label: "Weekly", scope: "Gemini models", usedPct: 73, resetsAt: "2026-09-23T16:00:00Z" },
+		{ key: "weekly", label: "Weekly", scope: "All models", usedPct: 73, resetsAt: "2026-09-23T16:00:00Z" },
 		{
-			key: "group.1.weekly",
+			key: "weekly_scoped.opus",
 			label: "Weekly",
-			scope: "Claude and GPT models",
+			scope: "Opus models",
 			usedPct: 96,
 			resetsAt: "2026-09-21T15:00:00Z",
 		},
@@ -73,32 +73,31 @@ test("account cards retain all groups, local resets and stale status across term
 		const rows = renderQuotaAccounts(quotaRows([account]), width, { now, timeZone: "America/Chicago" });
 		ok(rows.every((row) => visibleWidth(row) <= width));
 		const text = plain(rows).replace(/\n/g, " ");
-		match(text, /Gemini models/);
-		match(text, /Claude and GPT/);
+		match(text, /All models/);
+		match(text, /Opus models/);
 		match(text, /96% used/);
 		match(text, /America\/Chicago/);
 	}
 	const stale = plain(renderQuotaAccounts(quotaRows([{ ...account, stale: true }]), 50, { compact: true }));
 	match(stale, /STALE/);
 	const compact = plain(renderQuotaAccounts(quotaRows([account]), 120, { compact: true }));
-	ok(compact.indexOf("Claude and GPT") < compact.indexOf("Gemini"), "a binding scope must survive truncation first");
+	ok(compact.indexOf("Opus models") < compact.indexOf("All models"), "a binding scope must survive truncation first");
 });
 
 test("equal percentages across providers never merge unrelated accounts", () => {
 	const codex = { ...account, providerId: "codex", displayName: "Codex" };
 	deepStrictEqual(
 		foldDuplicateAccounts([account, codex]).map((item) => item.providerId),
-		["antigravity", "codex"],
+		["anthropic-max", "codex"],
 	);
 	const claude = { ...account, providerId: "claude-code" };
-	const max = { ...account, providerId: "anthropic-max" };
-	strictEqual(foldDuplicateAccounts([claude, max]).length, 1);
+	strictEqual(foldDuplicateAccounts([claude, account]).length, 1);
 	strictEqual(
 		foldDuplicateAccounts([
 			claude,
 			{
-				...max,
-				windows: max.windows.map((window) => ({
+				...account,
+				windows: account.windows.map((window) => ({
 					...window,
 					resetsAt: new Date(Date.parse(window.resetsAt ?? "") + 70).toISOString(),
 				})),
@@ -108,26 +107,28 @@ test("equal percentages across providers never merge unrelated accounts", () => 
 		"the live endpoint adds per-response milliseconds to reset times",
 	);
 	strictEqual(
-		foldDuplicateAccounts([claude, { ...max, windows: max.windows.map((window) => ({ ...window, resetsAt: null })) }])
-			.length,
+		foldDuplicateAccounts([
+			claude,
+			{ ...account, windows: account.windows.map((window) => ({ ...window, resetsAt: null })) },
+		]).length,
 		2,
 	);
 });
 
 test("a binding scoped quota is surfaced even when the primary group has headroom", () => {
-	match(footerQuotaSegment([account]) ?? "", /Claude and GPT models Weekly 96%/);
-	strictEqual(primaryWindow(account)?.scope, "Claude and GPT models");
+	match(footerQuotaSegment([account]) ?? "", /Opus models Weekly 96%/);
+	strictEqual(primaryWindow(account)?.scope, "Opus models");
 	const reported = {
 		...account,
 		windows: account.windows.map((window, index) => ({ ...window, severity: index === 0 ? "critical" : "normal" })),
 	};
-	strictEqual(primaryWindow(reported)?.scope, "Gemini models", "the provider's severity outranks percentage inference");
+	strictEqual(primaryWindow(reported)?.scope, "All models", "the provider's severity outranks percentage inference");
 });
 
 test("worker quota joins only known local credential owners and does not claim a per-worker share", () => {
-	match(workerQuotaLabel({ runtimeId: "antigravity-code" }, quotaRows([account])), /Shared antigravity.*96% used/);
+	match(workerQuotaLabel({ runtimeId: "anthropic-max" }, quotaRows([account])), /Shared anthropic-max.*96% used/);
 	match(
-		workerQuotaLabel({ runtimeId: "antigravity-code", node: "remote-1" }, quotaRows([account])),
+		workerQuotaLabel({ runtimeId: "anthropic-max", node: "remote-1" }, quotaRows([account])),
 		/unavailable for remote/,
 	);
 	match(workerQuotaLabel({ runtimeId: "openai-codex" }, quotaRows([{ ...account, providerId: "codex" }])), /not linked/);
@@ -135,10 +136,10 @@ test("worker quota joins only known local credential owners and does not claim a
 	const row: DispatchBoardRow = {
 		runId: "worker-1",
 		agentId: "researcher",
-		runtimeKind: "subprocess",
-		runtimeId: "antigravity-code",
-		targetId: "agy",
-		wireModelId: "gemini-pro",
+		runtimeKind: "http",
+		runtimeId: "anthropic-max",
+		targetId: "max",
+		wireModelId: "claude-opus",
 		status: "running",
 		elapsedMs: 1000,
 		usage: runUsageOf("run", [{ usage: { input: 1000, output: 234 }, usd: null }]),
@@ -150,7 +151,7 @@ test("worker quota joins only known local credential owners and does not claim a
 	match(text, /\bin\s+out\b/);
 	match(text, /\b1\.0k {2}234\b/);
 	doesNotMatch(text, /prompt|\$0/);
-	match(text, /Shared antigravity/);
+	match(text, /Shared anthropic-max/);
 	doesNotMatch(text, /\$0.00|quota saved/);
 	match(
 		plain(renderWorkerUsage([{ ...row, usage: { kind: "unavailable" } }], [], quotaRows([account]), 80)),
@@ -208,15 +209,13 @@ test("after a resume the Workers tab shows the board's earlier-session runs with
 	doesNotMatch(lines.join("\n"), /Recorded|completed/, "the run is not listed again with another state word");
 });
 
-test("weekly badges select the model's own group and never infer another account's quota", () => {
-	const route = { runtimeId: "antigravity-code", wireModelId: "gemini-3.8-flash" };
-	strictEqual(routeWeeklyQuota(route, quotaRows([account]))?.label, "weekly 73% used");
+test("weekly badges read the account's one weekly window and never infer another account's quota", () => {
+	const route = { runtimeId: "anthropic-max", wireModelId: "claude-opus" };
 	strictEqual(
-		routeWeeklyQuota({ ...route, wireModelId: "claude-opus" }, quotaRows([account]))?.label,
-		"weekly 96% used",
+		routeWeeklyQuota(route, quotaRows([account]))?.label,
+		"weekly 73% used",
+		"a scoped group is not the weekly window",
 	);
-	strictEqual(routeWeeklyQuota({ ...route, wireModelId: "gpt-oss" }, quotaRows([account]))?.label, "weekly 96% used");
-	strictEqual(routeWeeklyQuota({ ...route, wireModelId: "auto" }, quotaRows([account])), null);
 	strictEqual(routeWeeklyQuota({ ...route, node: "remote" }, quotaRows([account])), null);
 	strictEqual(routeWeeklyQuota({ ...route, runtimeId: "litellm" }, quotaRows([account])), null);
 	strictEqual(
@@ -307,13 +306,13 @@ test("the receipt leads with the binding window, keeps sub-cent digits and leave
 			window: { from: Date.parse("2026-09-21T00:00:00Z"), to: Date.parse("2026-09-21T23:59:59Z") },
 		},
 	);
-	const binding = bindingQuotaWindow(linkedQuotaAccounts(quotaRows([account]), { runtimeIds: ["antigravity-code"] }));
+	const binding = bindingQuotaWindow(linkedQuotaAccounts(quotaRows([account]), { runtimeIds: ["anthropic-max"] }));
 	ok(binding);
 	const receipt = economyReceipt(economy.total, bindingWindowPart(binding, now));
 	const line = receiptLine(receipt);
 	match(
 		line,
-		/^Antigravity Claude and GPT models Weekly 96% used · resets in 1h 0m · included \(estimate\) for \d+ of \d+ calls · API equiv /,
+		/^Anthropic Max Opus models Weekly 96% used · resets in 1h 0m · included \(estimate\) for \d+ of \d+ calls · API equiv /,
 	);
 	match(line, /\$0\.0004/, "a sub-cent API equivalent keeps its digits");
 	doesNotMatch(line, /\$0\.00\b|free|\$20/, "neither free nor the period fee on the receipt");
@@ -331,7 +330,7 @@ test("the receipt leads with the binding window, keeps sub-cent digits and leave
 	match(evidence.find(([label]) => label === "priced from")?.[1] ?? "", /google\/gemini-pro as of 2026-09-01/);
 	match(
 		quotaWaitWords(binding, now),
-		/^waiting for quota on Antigravity Claude and GPT models Weekly 96% used · resets in 1h 0m · read 1m00s ago$/,
+		/^waiting for quota on Anthropic Max Opus models Weekly 96% used · resets in 1h 0m · read 1m00s ago$/,
 	);
 	match(quotaWaitWords(null, now), /window unknown/);
 

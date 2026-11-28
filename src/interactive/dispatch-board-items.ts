@@ -29,12 +29,12 @@ import {
 	presentWorkerContractAnswer,
 } from "./renderers/worker-answer.js";
 import type { PancodeTheme } from "./theme/index.js";
-import { animationStep, formatTargetLabel, GLYPH } from "./theme/index.js";
+import { animationStep, formatConnectionLabel, GLYPH } from "./theme/index.js";
 import { completedRunMark } from "./worker-activity.js";
 
 /** The route as the run's detail card words it, so the dock and the board never name one route two ways. */
 export function formatRowRoute(row: Pick<DispatchBoardRow, "targetId" | "wireModelId">): string {
-	return sanitizeCallTargetText(formatTargetLabel(row.targetId, row.wireModelId, { abbreviate: false }));
+	return sanitizeCallTargetText(formatConnectionLabel(row.targetId, row.wireModelId, { abbreviate: false }));
 }
 
 /** A settled member's typed answer in the words its own card shows; a live one streams its raw tail. */

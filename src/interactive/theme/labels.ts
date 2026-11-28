@@ -114,13 +114,13 @@ export function abbreviateModelId(modelId: string | null | undefined): string {
 }
 
 /** Raw route fields stay separate until the surface knows its terminal-cell budget. */
-export interface TargetIdentity {
+export interface ConnectionIdentity {
 	targetId: string | null | undefined;
 	modelId: string | null | undefined;
 }
 
 /** The effective route in the spelling the header and dashboards use, or null while either half is unknown. */
-export function exactRouteLabel(route: TargetIdentity | string): string | null {
+export function exactRouteLabel(route: ConnectionIdentity | string): string | null {
 	if (typeof route === "string") return sanitizeCallTargetText(route) || null;
 	const target = sanitizeCallTargetText(route.targetId ?? "");
 	if (!target || !route.modelId) return null;
@@ -165,7 +165,7 @@ function fitModelTokenSuffix(value: string, width: number): string {
 	return best;
 }
 
-export interface TargetLabelOptions {
+export interface ConnectionLabelOptions {
 	/** Separator between the target id and the model. The narrow rail omits the spaces. */
 	separator?: string;
 	/** Off for surfaces with room for the whole wire id. */
@@ -189,10 +189,10 @@ export interface TargetLabelOptions {
  * same phrase. The settings overlay keeps `(unset)`, which labels an empty
  * editable field rather than reporting status.
  */
-export function formatTargetLabel(
+export function formatConnectionLabel(
 	targetId: string | null | undefined,
 	modelId: string | null | undefined,
-	options: TargetLabelOptions = {},
+	options: ConnectionLabelOptions = {},
 ): string {
 	const target = sanitizeCallTargetText(targetId ?? "");
 	const model = sanitizeCallTargetText(modelId ?? "");

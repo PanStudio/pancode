@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** PanCode's supported managed CLI connectors. Each peer owns its wire parser and permissions. */
 
-import { startAntigravityWorkerRun } from "../antigravity/subprocess-runtime.js";
 import { startClaudeCodeWorkerRun } from "../claude/subprocess-runtime.js";
 import { startCodexCliWorkerRun } from "../codex/subprocess-runtime.js";
 import { observeExternalWorkerRun } from "../external-call-telemetry.js";
@@ -27,7 +26,6 @@ const CONNECTORS: ReadonlyArray<ExternalCliConnector> = [
 		start: (input, emit) => startJsonlCliRun(OPENCODE_CLI_CONNECTOR, input, emit),
 	},
 	{ runtimeId: "pi-cli", capabilities: SUBPROCESS_WORKER_CAPABILITIES, start: startPiCliWorkerRun },
-	{ runtimeId: "antigravity-code", capabilities: SUBPROCESS_WORKER_CAPABILITIES, start: startAntigravityWorkerRun },
 ];
 
 const BY_RUNTIME = new Map(CONNECTORS.map((connector) => [connector.runtimeId, connector]));

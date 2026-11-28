@@ -24,7 +24,7 @@ import type { ToolFinishEvent } from "../../tools/agent-tools.js";
 import type { AttemptReceipt, RequestCursor } from "../attempt-receipt.js";
 import type { BackendCacheVerdict } from "../chat-loop/messages.js";
 import type { ExpectedColdReason } from "../turn-context.js";
-import type { AgentRuntime, ChatLoopTarget, PreInvocationStage } from "../turn-state.js";
+import type { AgentRuntime, ChatLoopConnection, PreInvocationStage } from "../turn-state.js";
 import type { RunningCallWait, TurnRuntime, TurnRuntimeDeps } from "./types.js";
 
 /** The admission outcome the tool registry settled for one call, kept until the call's end event. */
@@ -76,15 +76,15 @@ export interface TurnRuntimeScope {
 	callWait: () => RunningCallWait;
 	readonly cleanupSessionResources: TurnRuntime["cleanupSessionResources"];
 	readonly ensureRuntime: TurnRuntime["ensureRuntime"];
-	readonly readTarget: (route?: { target: string; model: string }) => ChatLoopTarget | null;
+	readonly readTarget: (route?: { target: string; model: string }) => ChatLoopConnection | null;
 	readonly modelOfferRefusal: (
 		targetId: string,
 		modelId: string,
 		signal: AbortSignal | undefined,
 	) => Promise<ModelRouteRefusal | null>;
-	readonly synthesizeModel: (target: ChatLoopTarget) => EngineModel;
-	readonly ensureReasoningProbe: (target: ChatLoopTarget) => void;
-	readonly emitThinkingClampNotice: (resolution: ChatLoopTarget["runtimeResolution"]) => void;
+	readonly synthesizeModel: (target: ChatLoopConnection) => EngineModel;
+	readonly ensureReasoningProbe: (target: ChatLoopConnection) => void;
+	readonly emitThinkingClampNotice: (resolution: ChatLoopConnection["runtimeResolution"]) => void;
 }
 
 type RequestStructures = ReturnType<typeof createRequestStructures>;
