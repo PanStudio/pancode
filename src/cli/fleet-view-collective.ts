@@ -86,25 +86,6 @@ export function resolveAgentLedgerId(
 	return { candidates: matches };
 }
 
-export interface LoadCollectivesViewOptions {
-	readonly root?: string;
-	readonly stateDir?: string;
-	readonly collectiveId?: string;
-}
-
-function loadCollectivesView(
-	ledgerId: string,
-	options: LoadCollectivesViewOptions = {},
-): { snapshot: CollectivesSnapshot; scope: CollectivesViewScope } {
-	const stateDir = options.stateDir ?? pancodeStateDir();
-	const scope = resolveSessionCollectivesScope(stateDir, ledgerId, { role: "coord" });
-	const service = createCollectivesViewService({
-		...(options.root !== undefined ? { root: options.root } : {}),
-	});
-	const snapshot = service.snapshot(scope);
-	return { snapshot, scope };
-}
-
 function filterSnapshot(snapshot: CollectivesSnapshot, collectiveId?: string): CollectivesSnapshot {
 	if (collectiveId === undefined) return snapshot;
 	return {
