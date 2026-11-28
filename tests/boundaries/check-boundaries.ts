@@ -1280,6 +1280,11 @@ const STAGE0_SEAMS: ReadonlyArray<Stage0Seam> = [
 		module: "src/session-control/watchdog-run.ts",
 		reason: "the Stage 1 composition root wires watchdog review into the complete interactive application.",
 	},
+	{
+		module: "src/session-control/collectives-view.ts",
+		reason:
+			"the one agentives view contract for TUI, headless, CLI and ACP (spec §8); reads only through domains/agentives/index.ts and stays off the Stage 0 instant-shell closure.",
+	},
 ];
 
 const STAGE0_SEAMS_BY_MODULE = new Map(STAGE0_SEAMS.map((seam) => [seam.module, seam]));
