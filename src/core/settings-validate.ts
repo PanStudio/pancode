@@ -52,6 +52,12 @@ import {
 	type SettingsIssue,
 } from "./settings-issues.js";
 import {
+	fundingMap,
+	TOOL_GOVERNANCE,
+	validateConnection,
+	validateFundingPool,
+} from "./settings-validate-connection.js";
+import {
 	type ExternalAgent,
 	type FleetNodeConfig,
 	normalizeCycleSet,
@@ -69,7 +75,6 @@ import {
 	validateSystemOne,
 	validateTelemetry,
 } from "./settings-validate-sections.js";
-import { fundingMap, TOOL_GOVERNANCE, validateFundingPool, validateTarget } from "./settings-validate-target.js";
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
 import { RUN_ROLES } from "./views/run-roles.js";
@@ -248,7 +253,7 @@ export function validateSettings(raw: unknown): SettingsValidationResult {
 			const seen = new Set<string>();
 			const targets: PancodeSettings["connections"] = [];
 			for (let index = 0; index < raw.connections.length; index += 1) {
-				const target = validateTarget(issues, `connections[${index}]`, raw.connections[index], settings.funding);
+				const target = validateConnection(issues, `connections[${index}]`, raw.connections[index], settings.funding);
 				if (!target) continue;
 				if (seen.has(target.id)) {
 					issues.add(`connections[${index}].id`, `duplicate connection id '${target.id}'`);

@@ -3,7 +3,7 @@
 import { relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
-import { isProjectKeyVariableName } from "../core/project-target-urls.js";
+import { isProjectKeyVariableName } from "../core/project-connection-urls.js";
 import {
 	captureProjectSurface,
 	type ProjectSurfaceSnapshot,

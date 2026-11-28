@@ -3,15 +3,15 @@
 import chalk from "chalk";
 import {
 	bindAgentProfileInSettings,
+	type ConnectionSelectionRole,
 	type PancodeSettings,
 	readSettings,
 	removeFleetProfileFromSettings,
 	setFleetProfileInSettings,
-	type TargetSelectionRole,
-	type UseTargetOptions,
+	type UseConnectionOptions,
 	unusedSharedModelReason,
 	updateSettings,
-	useTargetInSettings,
+	useConnectionInSettings,
 } from "../core/config.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { loadDomains } from "../core/domain-loader.js";
@@ -310,7 +310,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		printError(`usage: ${USE_USAGE}`);
 		return 2;
 	}
-	const options: UseTargetOptions = {
+	const options: UseConnectionOptions = {
 		...(parsed.model !== undefined ? { model: parsed.model } : {}),
 		...(parsed.orchestratorModel !== undefined ? { orchestratorModel: parsed.orchestratorModel } : {}),
 		...(parsed.workerModel !== undefined ? { workerModel: parsed.workerModel } : {}),
@@ -332,12 +332,12 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 	const candidate = structuredClone(settings);
-	const selection = useTargetInSettings(candidate, target.id, options);
+	const selection = useConnectionInSettings(candidate, target.id, options);
 	if (!selection) {
 		printError(`no connection with id ${parsed.workerTarget}`);
 		return 1;
 	}
-	const labels: Record<TargetSelectionRole, string> = {
+	const labels: Record<ConnectionSelectionRole, string> = {
 		chat: "chat",
 		fleet: "fleet dispatch",
 		memory: "background memory",
@@ -395,7 +395,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	}
 	// Re-read under the settings lock. A changed endpoint/default invalidates the
 	// checked inventory; unrelated concurrent role edits are preserved by the scoped mutation.
-	let changedRoles: TargetSelectionRole[] = [];
+	let changedRoles: ConnectionSelectionRole[] = [];
 	try {
 		updateSettings((fresh) => {
 			for (const [id, descriptor] of checkedTargets) {
@@ -403,7 +403,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 					throw new Error(`connection '${id}' changed while checking models; retry connections use`);
 				}
 			}
-			const applied = useTargetInSettings(fresh, target.id, options);
+			const applied = useConnectionInSettings(fresh, target.id, options);
 			if (!applied) throw new Error("connection changed while checking models; retry connections use");
 			changedRoles = applied.changedRoles;
 		});

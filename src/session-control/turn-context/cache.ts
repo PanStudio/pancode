@@ -9,7 +9,7 @@ import {
 	uncachedPrefillTokens,
 } from "../../core/cache-telemetry.js";
 import { sha256Hex } from "../../core/hash.js";
-import { residencyTargetKey } from "../../core/residency-target-key.js";
+import { residencyConnectionKey } from "../../core/residency-connection-key.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import type {
 	CompactionPayload,
@@ -131,7 +131,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			const runtime = shared.state.runtime;
 			const model = runtime?.agent.state.model as { baseUrl?: unknown } | undefined;
 			const baseUrl = typeof model?.baseUrl === "string" ? model.baseUrl : null;
-			if (payload.targetKey !== residencyTargetKey(runtime?.runtimeId ?? "", baseUrl)) return;
+			if (payload.targetKey !== residencyConnectionKey(runtime?.runtimeId ?? "", baseUrl)) return;
 			noteColdReason("residency");
 		}) ?? null,
 		// A memory step on another endpoint disturbs nothing here, so the stamp is

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, strictEqual, throws } from "node:assert/strict";
 import { it } from "node:test";
-import { type PancodeSettings, TargetUseRefusal, useTargetInSettings } from "../../src/core/config.js";
+import { ConnectionUseRefusal, type PancodeSettings, useConnectionInSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 
 function settings(): PancodeSettings {
@@ -22,7 +22,7 @@ function settings(): PancodeSettings {
 it("background selection preserves the entire chat and fleet configuration", () => {
 	const value = settings();
 	const before = structuredClone(value);
-	useTargetInSettings(value, "blade-gateway", { backgroundModel: "zbook-lemonade/LFM2.5-8B-A1B" });
+	useConnectionInSettings(value, "blade-gateway", { backgroundModel: "zbook-lemonade/LFM2.5-8B-A1B" });
 	deepStrictEqual(value.chat, before.chat);
 	deepStrictEqual(value.fleet, before.fleet);
 	deepStrictEqual(value.context.memory, {
@@ -36,7 +36,7 @@ it("fleet and orchestrator flags change only their named roles", () => {
 	for (const role of ["fleet", "chat"] as const) {
 		const value = settings();
 		const before = structuredClone(value);
-		useTargetInSettings(
+		useConnectionInSettings(
 			value,
 			"worker-node",
 			role === "fleet" ? { workerModel: "selected" } : { orchestratorModel: "selected" },
@@ -55,7 +55,7 @@ it("fleet and orchestrator flags change only their named roles", () => {
 it("a fleet target flag selects only fleet, using that target's default model", () => {
 	const value = settings();
 	const before = structuredClone(value);
-	useTargetInSettings(value, "blade-gateway", { workerTargetId: "worker-node" });
+	useConnectionInSettings(value, "blade-gateway", { workerTargetId: "worker-node" });
 	deepStrictEqual(value.chat, before.chat);
 	deepStrictEqual(value.context, before.context);
 	deepStrictEqual(value.fleet.default, { ...before.fleet.default, connection: "worker-node", model: "worker/default" });
@@ -66,14 +66,18 @@ it("multiple scoped flags leave unnamed roles untouched and refuse a shared mode
 	const before = structuredClone(value);
 	throws(
 		() =>
-			useTargetInSettings(value, "worker-node", { model: "shared", orchestratorModel: "main", backgroundModel: "memory" }),
+			useConnectionInSettings(value, "worker-node", {
+				model: "shared",
+				orchestratorModel: "main",
+				backgroundModel: "memory",
+			}),
 		(error: unknown) =>
-			error instanceof TargetUseRefusal &&
+			error instanceof ConnectionUseRefusal &&
 			/--model 'shared' would not be used/u.test(error.message) &&
 			/--orchestrator-model 'shared'/u.test(error.message),
 	);
 	deepStrictEqual(value, before, "a refused call changes nothing");
-	useTargetInSettings(value, "worker-node", { orchestratorModel: "main", backgroundModel: "memory" });
+	useConnectionInSettings(value, "worker-node", { orchestratorModel: "main", backgroundModel: "memory" });
 	strictEqual(value.chat.model, "main");
 	strictEqual(value.context.memory.model, "memory");
 	deepStrictEqual(value.fleet, before.fleet);
@@ -84,16 +88,16 @@ it("a fleet-scoped call refuses --model that neither fleet nor chat would use", 
 	const before = structuredClone(value);
 	throws(
 		() =>
-			useTargetInSettings(value, "blade-gateway", {
+			useConnectionInSettings(value, "blade-gateway", {
 				model: "chat-wanted",
 				workerTargetId: "worker-node",
 				workerModel: "fleet-model",
 			}),
-		TargetUseRefusal,
+		ConnectionUseRefusal,
 	);
 	deepStrictEqual(value, before);
 	// --fleet-connection naming this same connection with no --fleet-model does use --model.
-	useTargetInSettings(value, "worker-node", { model: "shared", workerTargetId: "worker-node" });
+	useConnectionInSettings(value, "worker-node", { model: "shared", workerTargetId: "worker-node" });
 	deepStrictEqual(value.fleet.default, { ...before.fleet.default, connection: "worker-node", model: "shared" });
 	deepStrictEqual(value.chat, before.chat);
 });
@@ -102,7 +106,7 @@ it("no role flags preserve legacy chat and fleet selection without rewriting mem
 	for (const options of [{}, { model: "shared" }]) {
 		const value = settings();
 		const before = structuredClone(value);
-		useTargetInSettings(value, "worker-node", options);
+		useConnectionInSettings(value, "worker-node", options);
 		deepStrictEqual(value.chat, { ...before.chat, connection: "worker-node", model: options.model ?? "worker/default" });
 		deepStrictEqual(value.fleet.default, {
 			...before.fleet.default,
@@ -116,7 +120,7 @@ it("no role flags preserve legacy chat and fleet selection without rewriting mem
 it("missing targets leave all role settings unchanged", () => {
 	const value = settings();
 	const before = structuredClone(value);
-	strictEqual(useTargetInSettings(value, "missing"), null);
-	strictEqual(useTargetInSettings(value, "blade-gateway", { workerTargetId: "missing" }), null);
+	strictEqual(useConnectionInSettings(value, "missing"), null);
+	strictEqual(useConnectionInSettings(value, "blade-gateway", { workerTargetId: "missing" }), null);
 	deepStrictEqual(value, before);
 });

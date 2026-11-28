@@ -8,7 +8,7 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { classifyCallFailure } from "../../src/core/call-failure.js";
-import { redeclaredTargetSentence } from "../../src/core/project-target-urls.js";
+import { redeclaredConnectionSentence } from "../../src/core/project-connection-urls.js";
 import { applySessionRouting, seedSessionRouting } from "../../src/core/session-routing.js";
 import {
 	PROJECT_TARGETS_REPLACE_USER_TARGETS,
@@ -167,7 +167,7 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	// The protocol tier needs no credential by default; without the refusal this target got the local placeholder key.
 	const litellm: RuntimeAuthMetadata = { id: "litellm", tier: "protocol", auth: "api-key" };
 	strictEqual(connectionRequiresAuth(target, litellm), true);
-	const refusal = redeclaredTargetSentence("litellm", localFile);
+	const refusal = redeclaredConnectionSentence("litellm", localFile);
 	strictEqual(resolveAuthConnection(target, litellm).credentialRefusal, refusal);
 	const status = bootAuthStatus(target, litellm);
 	strictEqual(status.available, false);
@@ -187,7 +187,7 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	ok(work);
 	const copilot: RuntimeAuthMetadata = { id: "github-copilot", tier: "cloud", auth: "oauth" };
 	const signIn = resolveAuthConnection(work, copilot).credentialRefusal ?? "";
-	strictEqual(signIn, redeclaredTargetSentence("work", localFile, true));
+	strictEqual(signIn, redeclaredConnectionSentence("work", localFile, true));
 	strictEqual(signIn.includes("apiKeyEnvVar"), false);
 	strictEqual(bootAuthStatus(work, copilot).available, false);
 	// Back on the user's own list, now keyless on purpose: the recorded redeclaration does not reach it.
@@ -214,9 +214,9 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 });
 
 test("a refused credential and a placeholder-key 401 each name their real cause, not a key to replace", () => {
-	const signInRefusal = redeclaredTargetSentence("work", "/w/.pancode/settings.yaml", true);
+	const signInRefusal = redeclaredConnectionSentence("work", "/w/.pancode/settings.yaml", true);
 	const refused = classifyCallFailure(
-		new Error(redeclaredTargetSentence("litellm", "/w/.pancode/settings.local.yaml")),
+		new Error(redeclaredConnectionSentence("litellm", "/w/.pancode/settings.local.yaml")),
 		{
 			invoked: false,
 		},
