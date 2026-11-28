@@ -192,11 +192,7 @@ export function allowedSet(options: ToolInvokeOptions | undefined): AdmittedSurf
  * has been listed, matches one of its tools; before that, when it names the
  * server's prefix.
  */
-export function surfaceAdmitsServer(
-	surface: AdmittedSurface,
-	id: string,
-	mcp: McpCapabilitySource | undefined,
-): boolean {
+function surfaceAdmitsServer(surface: AdmittedSurface, id: string, mcp: McpCapabilitySource | undefined): boolean {
 	return surface.lists.every((list) => listAdmitsServer(list, id, mcp));
 }
 
