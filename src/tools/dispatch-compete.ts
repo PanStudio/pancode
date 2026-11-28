@@ -124,6 +124,99 @@ function rejectedReasons(results: ReadonlyArray<PromiseSettledResult<unknown>>):
 		.map((result) => result.reason as unknown);
 }
 
+async function settleCompeteRun(
+	deps: RegisteredDispatchToolDeps,
+	gateTelemetry: TelemetryContext | undefined,
+	requestedRoot: string,
+	handle: Awaited<ReturnType<DispatchContract["dispatch"]>>,
+	request: DispatchRequest,
+): Promise<CompletedRun> {
+	const summaryPromise = consumeGateSensitiveDispatchEvents(deps, handle.runId, request.agentId, handle.events).then(
+		(summary) => {
+			const pendingGate =
+				request.gate?.role === "judge"
+					? stagePendingGateOutput({
+							...(gateTelemetry === undefined ? {} : { telemetry: gateTelemetry }),
+							group: request.gate.group,
+							topology: "compete",
+							cycle: request.gate.cycle,
+							subjects: request.gate.subjects ?? [],
+							deciderRunId: summary.terminalAttemptRunId,
+							finalOutput: normalizedAssistantText(summary),
+							// Always recorded, so restart settlement never has to guess the
+							// root from whichever process happens to recover the record.
+							resourceRoot: request.cwd ?? requestedRoot,
+						})
+					: undefined;
+			return { summary, pendingGate };
+		},
+	);
+	const [summaryResult, receiptResult] = await Promise.allSettled([summaryPromise, handle.finalPromise]);
+	const failures = rejectedReasons([summaryResult, receiptResult]);
+	if (failures.length > 0) {
+		throw new Error(`run ${handle.runId} failed to settle: ${failures.map(competeErrorMessage).join("; ")}`);
+	}
+	const summaryWithGate = summaryResult.status === "fulfilled" ? summaryResult.value : null;
+	const receipt = receiptResult.status === "fulfilled" ? receiptResult.value : null;
+	if (summaryWithGate === null || receipt === null) throw new Error(`run ${handle.runId} produced no settled result`);
+	return completeRun(deps, receipt, summaryWithGate.summary, summaryWithGate.pendingGate);
+}
+
+async function settledCompletedRuns(owned: ReadonlyArray<OwnedCompeteRun>, phase: string): Promise<CompletedRun[]> {
+	const results = await Promise.allSettled(owned.map((run) => run.settlement));
+	const failures = rejectedReasons(results);
+	if (failures.length > 0) {
+		throw new Error(`${phase} failed: ${failures.map(competeErrorMessage).join("; ")}`);
+	}
+	return results.map((result) => {
+		if (result.status !== "fulfilled") throw new Error(`${phase} produced no completed run`);
+		return result.value;
+	});
+}
+
+async function releaseCompeteWorktrees(
+	ownership: CompeteGroupOwnership,
+	winnerAtFinalization: CompeteOutcome["winner"],
+	worktrees: ReadonlyArray<CandidateWorktree>,
+	deps: RegisteredDispatchToolDeps,
+	finalizationErrors: unknown[],
+): Promise<void> {
+	if (winnerAtFinalization !== null && !winnerAtFinalization.applied) {
+		try {
+			ownership = markCompeteGroupWinnerPreserved(ownership, winnerAtFinalization.index);
+			for (const worktree of worktrees) {
+				if (worktree.index === winnerAtFinalization.index) continue;
+				try {
+					await removeCandidateWorktreeMapped(ownership, worktree, true, deps.competeWorktrees?.mux);
+				} catch (err) {
+					finalizationErrors.push(err);
+				}
+			}
+		} catch (err) {
+			// Without the preserved-state record, retain every candidate; a
+			// later process must not guess which path is safe to remove.
+			finalizationErrors.push(err);
+		}
+	} else {
+		try {
+			ownership = markCompeteGroupCleanupReady(ownership);
+		} catch (err) {
+			finalizationErrors.push(err);
+		}
+		try {
+			if (deps.competeWorktrees?.mux) {
+				for (const worktree of worktrees) {
+					await removeCandidateWorktreeMapped(ownership, worktree, true, deps.competeWorktrees.mux);
+				}
+			}
+			const cleanupGroup = deps.competeWorktrees?.cleanupGroup ?? cleanupCompeteGroup;
+			await cleanupGroup(ownership);
+		} catch (err) {
+			finalizationErrors.push(err);
+		}
+	}
+}
+
 /**
  * Best-of-N compete: N candidate builders run the same task in isolated
  * scratch git worktrees, each candidate's work is committed on its branch, a
@@ -202,40 +295,6 @@ export async function runCompete(
 	// through the generic exception path after the settlement barrier.
 	const stoppedOutcome = (): CompeteOutcome | null =>
 		stop === null ? null : { runs, decisions, group, winner: null, needsDecision: stop.message };
-	const settleRun = async (
-		handle: Awaited<ReturnType<DispatchContract["dispatch"]>>,
-		request: DispatchRequest,
-	): Promise<CompletedRun> => {
-		const summaryPromise = consumeGateSensitiveDispatchEvents(deps, handle.runId, request.agentId, handle.events).then(
-			(summary) => {
-				const pendingGate =
-					request.gate?.role === "judge"
-						? stagePendingGateOutput({
-								...(gateTelemetry === undefined ? {} : { telemetry: gateTelemetry }),
-								group: request.gate.group,
-								topology: "compete",
-								cycle: request.gate.cycle,
-								subjects: request.gate.subjects ?? [],
-								deciderRunId: summary.terminalAttemptRunId,
-								finalOutput: normalizedAssistantText(summary),
-								// Always recorded, so restart settlement never has to guess the
-								// root from whichever process happens to recover the record.
-								resourceRoot: request.cwd ?? requestedRoot,
-							})
-						: undefined;
-				return { summary, pendingGate };
-			},
-		);
-		const [summaryResult, receiptResult] = await Promise.allSettled([summaryPromise, handle.finalPromise]);
-		const failures = rejectedReasons([summaryResult, receiptResult]);
-		if (failures.length > 0) {
-			throw new Error(`run ${handle.runId} failed to settle: ${failures.map(competeErrorMessage).join("; ")}`);
-		}
-		const summaryWithGate = summaryResult.status === "fulfilled" ? summaryResult.value : null;
-		const receipt = receiptResult.status === "fulfilled" ? receiptResult.value : null;
-		if (summaryWithGate === null || receipt === null) throw new Error(`run ${handle.runId} produced no settled result`);
-		return completeRun(deps, receipt, summaryWithGate.summary, summaryWithGate.pendingGate);
-	};
 	const admitOwnedRun = async (request: DispatchRequest, label: string): Promise<OwnedCompeteRun> => {
 		try {
 			const handle = await deps.dispatch.dispatch(request, {
@@ -253,7 +312,7 @@ export async function runCompete(
 			ownedRuns.push(owned);
 			owned.settlement = (async () => {
 				try {
-					return await settleRun(handle, request);
+					return await settleCompeteRun(deps, gateTelemetry, requestedRoot, handle, request);
 				} catch (err) {
 					requestStop({ message: `${label} failed to settle: ${competeErrorMessage(err)}` });
 					throw err;
@@ -272,17 +331,6 @@ export async function runCompete(
 			requestStop({ message: `${label} admission failed: ${competeErrorMessage(err)}` });
 			throw err;
 		}
-	};
-	const settledCompletedRuns = async (owned: ReadonlyArray<OwnedCompeteRun>, phase: string): Promise<CompletedRun[]> => {
-		const results = await Promise.allSettled(owned.map((run) => run.settlement));
-		const failures = rejectedReasons(results);
-		if (failures.length > 0) {
-			throw new Error(`${phase} failed: ${failures.map(competeErrorMessage).join("; ")}`);
-		}
-		return results.map((result) => {
-			if (result.status !== "fulfilled") throw new Error(`${phase} produced no completed run`);
-			return result.value;
-		});
 	};
 
 	let outcome: CompeteOutcome | null = null;
@@ -626,42 +674,8 @@ export async function runCompete(
 	// failed merge). Every removed candidate is archived under a durable recovery ref. The durable state transition happens after the worker
 	// barrier and before deletion, defining the safe restart boundary.
 	const winnerAtFinalization = currentWinner();
-	if (ownership !== null) {
-		if (winnerAtFinalization !== null && !winnerAtFinalization.applied) {
-			try {
-				ownership = markCompeteGroupWinnerPreserved(ownership, winnerAtFinalization.index);
-				for (const worktree of worktrees) {
-					if (worktree.index === winnerAtFinalization.index) continue;
-					try {
-						await removeCandidateWorktreeMapped(ownership, worktree, true, deps.competeWorktrees?.mux);
-					} catch (err) {
-						finalizationErrors.push(err);
-					}
-				}
-			} catch (err) {
-				// Without the preserved-state record, retain every candidate; a
-				// later process must not guess which path is safe to remove.
-				finalizationErrors.push(err);
-			}
-		} else {
-			try {
-				ownership = markCompeteGroupCleanupReady(ownership);
-			} catch (err) {
-				finalizationErrors.push(err);
-			}
-			try {
-				if (deps.competeWorktrees?.mux) {
-					for (const worktree of worktrees) {
-						await removeCandidateWorktreeMapped(ownership, worktree, true, deps.competeWorktrees.mux);
-					}
-				}
-				const cleanupGroup = deps.competeWorktrees?.cleanupGroup ?? cleanupCompeteGroup;
-				await cleanupGroup(ownership);
-			} catch (err) {
-				finalizationErrors.push(err);
-			}
-		}
-	}
+	if (ownership !== null)
+		await releaseCompeteWorktrees(ownership, winnerAtFinalization, worktrees, deps, finalizationErrors);
 
 	if (finalizationErrors.length > 0) {
 		const unique = [...new Set(finalizationErrors)];

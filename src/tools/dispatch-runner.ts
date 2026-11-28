@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { evaluateSkillToolSurface } from "../core/skill-activation.js";
-import { telemetryContext, withToolTelemetryContext } from "../core/telemetry/context.js";
+import { type TelemetryContext, telemetryContext, withToolTelemetryContext } from "../core/telemetry/context.js";
 import { ToolNames } from "../core/tool-names.js";
 import { turnAllowsTool } from "../core/turn-constraints.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
@@ -47,7 +47,11 @@ import { type PlaybookExecutionSnapshot, runPlaybookCall } from "./dispatch-play
 import { REVIEW_SINGLE_TASK_MESSAGE, reviewGateResult, runReviewGated } from "./dispatch-review.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-scout.js";
-import type { DispatchLandExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
+import type {
+	DispatchApplyWinnerExecutionSnapshot,
+	DispatchLandExecutionSnapshot,
+	DispatchToolDeps,
+} from "./dispatch-types.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
@@ -128,6 +132,62 @@ async function runPlaybookSnapshot(
 	});
 }
 
+/** `dispatch apply_winner`: merge an approved compete winner, held to the destination the operator approved. */
+async function runApplyWinnerSnapshot(
+	deps: RegisteredDispatchToolDeps,
+	admissionState: DispatchAdmissionState,
+	args: Record<string, unknown>,
+	snapshot: DispatchApplyWinnerExecutionSnapshot,
+	options: ToolInvokeOptions | undefined,
+	gateTelemetry: TelemetryContext | undefined,
+): Promise<ToolResult> {
+	const trustedWinnerPlan = admissionState.trustedResolvedPlans.get(args);
+	if (trustedWinnerPlan === undefined) {
+		return { kind: "error", message: "dispatch: trusted winner-application plan is unavailable" };
+	}
+	const confirmation = trustedWinnerPlan.confirmation;
+	if (confirmation !== undefined) {
+		if (
+			snapshot.branch !== confirmation.branch ||
+			(confirmation.cwd !== undefined && snapshot.cwd !== confirmation.cwd)
+		) {
+			return { kind: "error", message: "dispatch: winner destination differs from the approved plan" };
+		}
+	}
+	const approval = options?.approval;
+	const authority =
+		approval?.actionClass === "dispatch"
+			? {
+					outcome: "operator-confirmed" as const,
+					requestId: approval.requestId,
+					requestedBy: approval.requestedBy,
+				}
+			: deps.getAutonomy?.() === "yolo"
+				? { outcome: "yolo-applied" as const }
+				: null;
+	let protectedPaths: string[];
+	try {
+		protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
+	} catch (error) {
+		return {
+			kind: "error",
+			message: `dispatch: protected artifact state is unavailable: ${competeErrorMessage(error)}`,
+		};
+	}
+	const planHash = describeDispatchPlan({
+		apply_winner: { branch: snapshot.branch, cwd: snapshot.cwd },
+		[RESOLVED_DISPATCH_PLAN_ARGUMENT]: trustedWinnerPlan,
+	}).hash;
+	return runApplyWinner(
+		snapshot,
+		planHash,
+		authority,
+		gateTelemetry,
+		deps.competeWorktrees?.mergeWinner,
+		protectedPaths,
+	);
+}
+
 export async function runDispatchTool(
 	inputDeps: DispatchToolDeps,
 	admissionState: DispatchAdmissionState,
@@ -175,53 +235,8 @@ export async function runDispatchTool(
 			message: `dispatch: pending gate evidence recovery failed closed: ${competeErrorMessage(error)}`,
 		};
 	}
-	if (snapshot?.kind === "apply-winner") {
-		const trustedWinnerPlan = admissionState.trustedResolvedPlans.get(args);
-		if (trustedWinnerPlan === undefined) {
-			return { kind: "error", message: "dispatch: trusted winner-application plan is unavailable" };
-		}
-		const confirmation = trustedWinnerPlan.confirmation;
-		if (confirmation !== undefined) {
-			if (
-				snapshot.branch !== confirmation.branch ||
-				(confirmation.cwd !== undefined && snapshot.cwd !== confirmation.cwd)
-			) {
-				return { kind: "error", message: "dispatch: winner destination differs from the approved plan" };
-			}
-		}
-		const approval = options?.approval;
-		const authority =
-			approval?.actionClass === "dispatch"
-				? {
-						outcome: "operator-confirmed" as const,
-						requestId: approval.requestId,
-						requestedBy: approval.requestedBy,
-					}
-				: deps.getAutonomy?.() === "yolo"
-					? { outcome: "yolo-applied" as const }
-					: null;
-		let protectedPaths: string[];
-		try {
-			protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
-		} catch (error) {
-			return {
-				kind: "error",
-				message: `dispatch: protected artifact state is unavailable: ${competeErrorMessage(error)}`,
-			};
-		}
-		const planHash = describeDispatchPlan({
-			apply_winner: { branch: snapshot.branch, cwd: snapshot.cwd },
-			[RESOLVED_DISPATCH_PLAN_ARGUMENT]: trustedWinnerPlan,
-		}).hash;
-		return runApplyWinner(
-			snapshot,
-			planHash,
-			authority,
-			gateTelemetry,
-			deps.competeWorktrees?.mergeWinner,
-			protectedPaths,
-		);
-	}
+	if (snapshot?.kind === "apply-winner")
+		return runApplyWinnerSnapshot(deps, admissionState, args, snapshot, options, gateTelemetry);
 	if (snapshot?.kind !== "dispatch") {
 		return { kind: "error", message: "dispatch: trusted execution admission snapshot is unavailable" };
 	}
