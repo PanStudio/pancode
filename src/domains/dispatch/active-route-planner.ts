@@ -45,8 +45,8 @@ export function routeValidationProjection(
 		assignmentDeadlineAt,
 		// The run's wall clock is stamped by dispatch beside its deadline (M8), never model-authored.
 		runWallMs,
-		// Orchestrator-minted, never model-authored: ledger and host-only seat
-		// references are stripped before validation for the same reason the reservation is.
+		// Orchestrator-minted, never model-authored: the ledger reference and
+		// host-side seat are stripped before validation like the reservation.
 		ledger,
 		seat,
 		// Presentation-only parentage stamped by the calling tool, on the same
