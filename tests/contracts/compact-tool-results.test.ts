@@ -11,6 +11,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import type { ExtensionRuntimeHookExecutor } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { storeToolDetail } from "../../src/domains/session/tool-details.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createDetailTool } from "../../src/tools/detail.js";
@@ -65,7 +66,7 @@ it("an api 2 tool's summary reaches the model and detail(ref) returns the stored
 	);
 	writeFileSync(path.join(root, "extension.mjs"), "export default () => {};\n");
 	ok(installExtension(root, { cwd, scope: "user" }).extension?.loadable);
-	const [entry] = listInstalledExtensions(cwd, { all: true });
+	const [entry] = listInstalledExtensions(readServedPlugins, cwd, { all: true });
 	ok(entry?.runtimeV2);
 	const declaration = entry.runtimeV2;
 

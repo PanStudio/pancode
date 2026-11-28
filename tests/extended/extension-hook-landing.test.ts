@@ -11,6 +11,7 @@ import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { buildExtensionRuntimeHookRegistrations } from "../../src/entry/extension-runtime-hooks.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
@@ -66,7 +67,7 @@ async function hookedRegistry(t: TestContext, tools: string[], onHook?: () => vo
 	// As in the orchestrator, hooks read MCP ownership from the session gateway registered after them.
 	let mcp: McpCapabilitySource | null = null;
 	const registrations = buildExtensionRuntimeHookRegistrations(
-		listInstalledExtensions(workspace, { all: true }),
+		listInstalledExtensions(readServedPlugins, workspace, { all: true }),
 		bridge,
 		{ generation: 1, recordReceipt: () => {}, mcpOwner: (tool) => mcp?.ownerIdOf(tool) ?? null },
 	);

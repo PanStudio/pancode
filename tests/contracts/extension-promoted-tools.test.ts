@@ -20,6 +20,7 @@ import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/r
 import { disableExtension, installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { engineStreamSimple } from "../../src/engine/api-registry.js";
 import { applyToolRounds, type ToolRound } from "../../src/engine/provider-payload.js";
 import type { AgentTool, EngineModel } from "../../src/engine/types.js";
@@ -203,7 +204,7 @@ test("a promoted tool is attached under its one name, and a requirement pins the
 	const cwd = path.join(env.dir, "workspace");
 	mkdirSync(cwd);
 	install(env.dir, cwd, "desk", { tools: [tool("next_step"), tool("status")], promote: ["next_step"] });
-	const packages = listInstalledExtensions(cwd, { all: true });
+	const packages = listInstalledExtensions(readServedPlugins, cwd, { all: true });
 	const bridge = createExtensionRuntimeHookBridge();
 	const specs = buildExtensionRuntimeToolSpecs(packages, bridge);
 	deepStrictEqual(
@@ -292,7 +293,7 @@ test("the promoted set follows the published generation: an unchanged reload kee
 	mkdirSync(cwd);
 	install(env.dir, cwd, "desk", { tools: [tool("next_step"), tool("status")], promote: ["next_step"] });
 	const domainContext: DomainContext = { bus: {} as DomainContext["bus"], getContract: () => undefined };
-	const bundle = createExtensionsBundle(domainContext, { cwd: () => cwd });
+	const bundle = createExtensionsBundle(domainContext, { servedPlugins: readServedPlugins, cwd: () => cwd });
 	bundle.extension.start();
 	t.after(() => {
 		bundle.extension.stop?.();
@@ -370,7 +371,7 @@ test("a requirement for a promoted tool reaches the session's turn and never a d
 		hook: async () => ({ kind: "ok", effects: [{ kind: "require_tool", toolName: "extension_desk__next_step" }] }),
 		notify: () => {},
 	});
-	const hooks = buildExtensionRuntimeHooks(listInstalledExtensions(cwd, { all: true }), bridge, {
+	const hooks = buildExtensionRuntimeHooks(listInstalledExtensions(readServedPlugins, cwd, { all: true }), bridge, {
 		generation: 1,
 		recordReceipt: () => {},
 	});

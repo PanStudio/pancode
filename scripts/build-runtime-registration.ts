@@ -19,16 +19,16 @@ const root = path.resolve(import.meta.dirname, "..");
 const sourceRelative = "packages/sdk/src/testing/registration.ts";
 const moduleRelative = "src/domains/extensions/runtime-registration.mjs";
 
-/** biome's formatting of the generated text, so the committed file passes lint as written. */
+/** biome's formatting and safe fixes of the generated text, so the committed file passes lint as written. */
 function formatted(source: string): string {
 	const biome = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "biome.cmd" : "biome");
-	const result = spawnSync(biome, ["format", `--stdin-file-path=${moduleRelative}`], {
+	const result = spawnSync(biome, ["check", "--write", `--stdin-file-path=${moduleRelative}`], {
 		cwd: root,
 		input: source,
 		encoding: "utf8",
 		shell: process.platform === "win32",
 	});
-	if (result.status !== 0) throw new Error(`biome format failed: ${result.stderr || result.stdout}`);
+	if (result.status !== 0) throw new Error(`biome check failed: ${result.stderr || result.stdout}`);
 	return result.stdout;
 }
 

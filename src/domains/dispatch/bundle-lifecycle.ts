@@ -6,6 +6,7 @@ import { workerBudgetFromEnvelope } from "../../core/run-budget-envelope.js";
 import type { SandboxAvailability } from "../../core/sandbox/types.js";
 import { workerEgressMode, workerMcpNoNetworkNotice } from "../../core/sandbox/worker-policy.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
+import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { endpointIdentityHash, toolSignatureOf } from "../../lib/worker-wire/protocol.js";
 import { toolPromptHintsForNames } from "../../tools/builtin-tool-catalog.js";
 import type { CheckoutRootLookup } from "../../tools/task-worktree.js";
@@ -448,8 +449,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 						: false,
 			projectExternalReadTools: target.runtime.kind === "subprocess",
 			withheld: envelope.withheld,
-			ledgerToolAvailable:
-				target.runtime.kind === "http" && connectionToolCapability(target) && effectiveTools.includes(ToolNames.Ledger),
+			ledgerToolAvailable: workerRuntimeCapabilities(target.runtime, {
+				ledgerAdmitted: connectionToolCapability(target) && effectiveTools.includes(ToolNames.Ledger),
+			}).propose,
 			workspace: readWorkspaceRootFacts(cwd, req.taskWorktree?.root),
 		};
 		const composePrompt = (delivered: PeerInstructions | null): PeerPromptComposition => {
