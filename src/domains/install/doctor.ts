@@ -58,8 +58,8 @@ import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../provi
 import { ModelCatalogOverlays, resolveModelCatalogOverlayRoots } from "../providers/catalog-overlays.js";
 import { credentialsPresent } from "../providers/credentials.js";
 import { fingerprintNativeRuntime } from "../providers/probe/fingerprint.js";
+import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../providers/types/target-descriptor.js";
 import { readPackagedChangelog, reportsDoctorDetail } from "../report/index.js";
 import { workspaceTelemetryCapture } from "../telemetry/consent.js";
 import { loadSessionTelemetrySource } from "../telemetry/index.js";
@@ -1160,7 +1160,7 @@ interface ConfiguredModelRole {
 
 function configuredModelRoles(
 	settings: ReturnType<typeof readSettings>,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 ): ConfiguredModelRole[] {
 	const roles: ConfiguredModelRole[] = [];
 	if (target.defaultModel)
@@ -1203,7 +1203,7 @@ function configuredModelRoles(
 const DOCTOR_MODEL_PROBE_TIMEOUT_MS = 2_500;
 
 async function doctorProbeContext(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	signal: AbortSignal,
 ): Promise<ProbeContext> {
@@ -1216,7 +1216,7 @@ async function doctorProbeContext(
 		const auth = openAuthStorage();
 		const authTarget = resolveAuthTarget(target, runtime);
 		// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-		if (auth.statusForTarget(authTarget, { includeFallback: false }).refused) {
+		if (auth.statusForConnection(authTarget, { includeFallback: false }).refused) {
 			ctx.credentialsPresent = new Set();
 			ctx.credentialRefused = true;
 			return ctx;
@@ -1227,13 +1227,13 @@ async function doctorProbeContext(
 		// would refresh it and persist the new token. Let the passive probe
 		// report missing auth instead, with the expiry explained in its row.
 		if (
-			auth.statusForTarget(authTarget, { includeFallback: false }).source === "stored-oauth" &&
+			auth.statusForConnection(authTarget, { includeFallback: false }).source === "stored-oauth" &&
 			stored?.type === "oauth"
 		) {
 			if (stored.expires > Date.now()) ctx.authToken = stored.access;
 			return ctx;
 		}
-		const resolution = await auth.resolveForTarget(authTarget, {
+		const resolution = await auth.resolveForConnection(authTarget, {
 			includeFallback: false,
 			signal,
 		});
@@ -1253,7 +1253,7 @@ interface DoctorProbeObservation {
 
 /** Passive endpoint result and any model inventory it returned. Null means no check exists, not success. */
 async function probeAdvertisedModels(
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 ): Promise<DoctorProbeObservation | null> {
 	const passiveProbe = runtime.probe;
@@ -1425,7 +1425,7 @@ export async function runDoctorModelChecks(
 						: "no credential required";
 			try {
 				const authTarget = resolveAuthTarget(target, runtime);
-				const status = openAuthStorage().statusForTarget(authTarget, {
+				const status = openAuthStorage().statusForConnection(authTarget, {
 					includeFallback: false,
 				});
 				credentialAvailable = !requiredCredential || status.available;

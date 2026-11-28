@@ -46,6 +46,7 @@ import {
 	listInstalledPlugins,
 	PLUGIN_SCHEMA,
 	readPluginInstallRecord,
+	readServedPlugins,
 	removePlugin,
 } from "../../src/domains/plugins/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
@@ -185,7 +186,7 @@ describe("hub import of foreign plugin packages", () => {
 			ok(installed.extension, JSON.stringify(installed.diagnostics));
 		}
 		trustProjectPackages(cwd, "extensions");
-		ok(listInstalledExtensions(cwd, { scope: "project" }).every((entry) => entry.loadable));
+		ok(listInstalledExtensions(readServedPlugins, cwd, { scope: "project" }).every((entry) => entry.loadable));
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd }) });
 		registerHarnessExtensionTools(registry, cwd);
 		const frozenTools = registry
@@ -196,6 +197,7 @@ describe("hub import of foreign plugin packages", () => {
 			["measurements"],
 		);
 		const runtime = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: cwd, sessionId: "joint-hub-session", mode: "interactive" }),
 			isIdle: () => true,
 			frozenTools,
@@ -285,7 +287,7 @@ describe("hub import of foreign plugin packages", () => {
 			ok(!existsSync(path.join(importedRoot, "hooks")) && !existsSync(path.join(importedRoot, "scripts")));
 			deepStrictEqual(snapshot(source), sourceBytes);
 			deepStrictEqual(
-				listInstalledExtensions(cwd, { all: true })
+				listInstalledExtensions(readServedPlugins, cwd, { all: true })
 					.map((entry) => entry.id)
 					.sort(),
 				["lab-status", "measurements"],

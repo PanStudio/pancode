@@ -162,8 +162,8 @@ function fakeContext(options: { abortAfterStart?: boolean; resolve?: unknown } =
 const REQUEST: ArenaRunRequest = {
 	prompt: "fix it",
 	contenders: [
-		{ target: "a", model: "m1" },
-		{ target: "b", model: "m2" },
+		{ connection: "a", model: "m1" },
+		{ connection: "b", model: "m2" },
 	],
 	seed: 1,
 	suite: null,

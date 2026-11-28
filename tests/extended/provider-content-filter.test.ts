@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { AssistantMessageEvent, Context, Model } from "@earendil-works/pi-ai";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import {
-	affectsTargetBreaker,
+	affectsConnectionBreaker,
 	classifyFailure,
 	decideRetry,
 	isInfrastructureFailure,
@@ -101,7 +101,7 @@ describe("provider content filter", () => {
 			`provider content filter refused the response (content_filter): ${REFUSAL}`,
 		);
 		strictEqual(failureClass, "provider-refusal");
-		strictEqual(affectsTargetBreaker(failureClass), false);
+		strictEqual(affectsConnectionBreaker(failureClass), false);
 		strictEqual(isInfrastructureFailure(failureClass), false);
 		deepStrictEqual(decideRetry(failureClass, 0, 2), {
 			retry: true,

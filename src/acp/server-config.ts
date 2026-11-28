@@ -5,7 +5,7 @@
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { PROVIDER_PROBE_TIMEOUT_MS } from "../domains/providers/contract.js";
-import { resolveRuntimeTarget } from "../domains/providers/runtime-resolution.js";
+import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { clampThinkingLevel, selectModel } from "../session-control/index.js";
@@ -76,7 +76,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		const status = providers.list().find((item) => item.target.id === targetId);
 		if (!status?.runtime?.listsModelCapabilities || typeof status.runtime.probe !== "function") return;
 		if (status.discoveredModelsSource === "probe" || listedLive(status)) return;
-		const probe = providers.probeTarget(targetId, { reasoning: false }).then(
+		const probe = providers.probeConnection(targetId, { reasoning: false }).then(
 			(probed) =>
 				listedLive(probed) ? null : `the live model listing failed: ${probed?.reason ?? "it returned no models"}`,
 			(error: unknown) => `the live model listing failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -112,10 +112,10 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		const providers = options.providers;
 		const targetId = session.target;
 		const runtime = providers?.list().find((item) => item.target.id === targetId)?.runtime;
-		if (!providers || targetId === null || !runtime || typeof providers.probeTarget !== "function") return;
+		if (!providers || targetId === null || !runtime || typeof providers.probeConnection !== "function") return;
 		if (runtime.tier === "cloud" && typeof runtime.probeServingWindows !== "function") return;
 		const before = JSON.stringify(sessionThinking(options, session));
-		void providers.probeTarget(targetId).then(
+		void providers.probeConnection(targetId).then(
 			() => {
 				if (scope.sessions.get(session.id) !== session || session.target !== targetId) return;
 				if (JSON.stringify(sessionThinking(options, session)) !== before) notifyConfigOptions(session);
@@ -307,7 +307,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						break;
 					}
 					const target = requireBoundedClientString(value, key, ACP_MAX_TARGET_ID_BYTES);
-					if (options.providers?.getTarget(target) === null || options.providers === undefined) {
+					if (options.providers?.getConnection(target) === null || options.providers === undefined) {
 						throw new AcpRequestError(-32602, "connection is not configured", {
 							code: "invalid_params",
 							reason: "connection-unknown",
@@ -386,7 +386,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			budgetBytes += targetSeparatorBytes + boundedBytes;
 			for (const model of projected.models) {
 				const candidateModels = [...bounded.models, model];
-				const resolved = resolveRuntimeTarget(options.providers, {
+				const resolved = resolveRuntimeConnection(options.providers, {
 					targetId: projected.id,
 					wireModelId: model,
 					requestedThinkingLevel: "off",
@@ -423,7 +423,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		const connectionId = requireBoundedClientString(request.connectionId, "connectionId", ACP_MAX_TARGET_ID_BYTES);
 		if (options.providers === undefined)
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
-		if (options.providers.getTarget(connectionId) === null) {
+		if (options.providers.getConnection(connectionId) === null) {
 			throw new AcpRequestError(-32602, "connection is not configured", {
 				code: "invalid_params",
 				reason: "connection-unknown",
@@ -432,7 +432,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		try {
 			// An operator's check asks the provider itself. A runtime that answers from its cached listing
 			// records no health, so a cached answer read as unreachable on a working target.
-			const status = await options.providers.probeTarget(connectionId, { reasoning: false, fresh: true });
+			const status = await options.providers.probeConnection(connectionId, { reasoning: false, fresh: true });
 			if (status === null) return { connectionId, healthy: false, latencyMs: null, reason: "probe-failed" };
 			for (const session of scope.sessions.values()) if (session.target === connectionId) notifyConfigOptions(session);
 			const reason = safeProbeReason(options.providers, status);

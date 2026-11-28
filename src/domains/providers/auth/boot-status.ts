@@ -14,7 +14,7 @@ import {
 import { asRecord } from "../../../core/type-guards.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import { findEngineEnvKeys, getEngineEnvApiKey } from "../../../engine/env-api-keys.js";
-import type { TargetDescriptor } from "../types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { RuntimeAuthMetadata } from "./storage.js";
 
 function storedCredentialPresent(providerId: string): boolean {
@@ -51,7 +51,7 @@ export interface BootAuthStatus {
 	redeclared?: string;
 }
 
-export function bootAuthStatus(target: TargetDescriptor, runtime: RuntimeAuthMetadata): BootAuthStatus {
+export function bootAuthStatus(target: ConnectionDescriptor, runtime: RuntimeAuthMetadata): BootAuthStatus {
 	const required =
 		runtime.auth === "oauth" ||
 		(runtime.auth === "api-key" &&

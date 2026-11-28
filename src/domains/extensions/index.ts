@@ -40,6 +40,7 @@ export {
 	enableExtension,
 	installExtension,
 	installedExtensionClaims,
+	listInstalledExtensionRecords,
 	listInstalledExtensions,
 	readExtensionInstallRecord,
 	removeExtension,
@@ -56,6 +57,8 @@ export {
 	type InstalledExtension,
 	isLoadableExtension,
 	type LoadableExtension,
+	type ServedPlugin,
+	type ServedPluginReader,
 } from "./types.js";
 /** Brings one extension's vendored binaries in line with its installed copies; loaded on demand off the barrel path. */
 export async function syncPackBinaries(

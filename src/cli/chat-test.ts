@@ -8,15 +8,15 @@
  */
 
 import { proxyForUrl } from "../core/proxy-env.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 
 const CHAT_TEST_TIMEOUT_MS = 15_000;
 
 export interface ChatTestRequest {
 	runtime: RuntimeDescriptor;
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	model: string;
 	/** A key the person typed or named this session; absent reads the stored credential. */
 	apiKey?: string;
@@ -44,11 +44,11 @@ export const sendChatTest: SendChatTest = async (request) => {
 					? { apiKey: LOCAL_API_KEY_FALLBACK }
 					: await resolveSideCallAuth(
 							{
-								resolveForTarget: (
-									t: TargetDescriptor,
+								resolveForConnection: (
+									t: ConnectionDescriptor,
 									r: RuntimeDescriptor,
 									options?: { signal?: AbortSignal; rejectedApiKey?: string },
-								) => openAuthStorage().resolveForTarget(resolveAuthTarget(t, r), options ?? {}),
+								) => openAuthStorage().resolveForConnection(resolveAuthTarget(t, r), options ?? {}),
 							} as never,
 							target,
 							runtime,

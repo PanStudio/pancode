@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { pancodeStateDir } from "../core/xdg.js";
-import { closeCollective, openPeerCollective, type PeerCollective } from "../domains/agentives/index.js";
+import {
+	closeCollective,
+	openCollective,
+	openPeerCollective,
+	type PeerCollective,
+	skipTasks,
+} from "../domains/agentives/index.js";
 import {
 	projectLedgerAssignments,
 	projectReceiptFindings,
 	renderAgentLedgerSection,
 } from "../domains/dispatch/agent-ledger.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
 import {
@@ -47,6 +54,52 @@ function ledgerProjectionFor(deps: DispatchToolDeps, ledgerId: string) {
 }
 
 /**
+ * Ledger seam for the serialized forms (sequential, pipeline, a lone task): the host records the collective, its graph
+ * and each attempt, and no member reads a board. A ledger that cannot be opened leaves the runs unseated; requests that
+ * already sit in a collective keep theirs.
+ */
+async function openSerializedLedger(
+	requests: ReadonlyArray<DispatchRequest>,
+	origin: string,
+	pipeline: boolean,
+): Promise<PeerCollective | null> {
+	if (requests.some((request) => request.ledger !== undefined || request.seat !== undefined)) return null;
+	try {
+		return await openCollective({
+			ledger: newGateGroupId("ledger"),
+			origin,
+			tasks: requests.map((request, index) => ({
+				title: request.agentId,
+				brief: request.task,
+				...(pipeline && index > 0 ? { dependsOn: [index - 1] } : {}),
+			})),
+			policy: {
+				form: "serialized",
+				audience: "all",
+				carry: pipeline ? "output" : "none",
+				failure: pipeline ? "halt-on-quality" : "continue",
+				settle: { kind: "all" },
+				workers: 1,
+			},
+		});
+	} catch (error) {
+		reportDispatchDiagnostic(`open the ${origin} collective`, error);
+		return null;
+	}
+}
+
+function seatSerialized(
+	collective: PeerCollective | null,
+	requests: ReadonlyArray<DispatchRequest>,
+): DispatchRequest[] {
+	if (collective === null) return [...requests];
+	return requests.map((request, index) => ({
+		...request,
+		seat: { id: collective.ledger, collective: collective.collective, task: collective.tasks[index] as string },
+	}));
+}
+
+/**
  * One at a time: each run completes before the next dispatches. Also serves
  * single-task parallel calls, where batching adds nothing. The timeout and
  * abort signal cover the whole sequence; remaining tasks are skipped once
@@ -60,6 +113,9 @@ export async function runSequential(
 	signal: AbortSignal | undefined,
 	background: BackgroundSwitch,
 ): Promise<CompletedRun[]> {
+	const collective = await openSerializedLedger(requests, `dispatch ${mode}`, false);
+	requests = seatSerialized(collective, requests);
+	let backgrounded = false;
 	const runs: CompletedRun[] = [];
 	let expired = false;
 	let activeRunId: string | null = null;
@@ -98,6 +154,7 @@ export async function runSequential(
 				// activeRunId stays set on purpose: the finally below only clears the
 				// timer and the abort listener, and the live step must survive both.
 				completion.catch(() => {});
+				backgrounded = true;
 				throw new DispatchBackgroundedError(
 					newGateGroupId("batch"),
 					[{ runId: handle.runId, assignmentId: handle.runId, agentId: request.agentId }],
@@ -114,6 +171,8 @@ export async function runSequential(
 	} finally {
 		if (timer) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
+		if (collective !== null && !backgrounded)
+			await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
 	}
 }
 
@@ -131,6 +190,8 @@ export async function runPipeline(
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<CompletedRun[]> {
+	const collective = await openSerializedLedger(requests, "dispatch pipeline", true);
+	requests = seatSerialized(collective, requests);
 	const runs: CompletedRun[] = [];
 	let expired = false;
 	let activeRunId: string | null = null;
@@ -177,6 +238,13 @@ export async function runPipeline(
 			if (isPipelineStepFailure(receipt) || failedQuality) {
 				const skipped = requests.length - (index + 1);
 				const reason = isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail";
+				if (collective !== null) {
+					try {
+						skipTasks(collective.ledger, collective.collective, collective.tasks.slice(index + 1), "upstream-failed");
+					} catch (error) {
+						reportDispatchDiagnostic("record the pipeline's skipped steps", error);
+					}
+				}
 				throw new PipelineHaltError(
 					`pipeline dispatch halted at step ${index + 1}/${requests.length} (run ${receipt.runId}, ${reason}); skipped ${skipped} later step(s)`,
 					[...runs],
@@ -191,6 +259,7 @@ export async function runPipeline(
 	} finally {
 		if (timer) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
+		if (collective !== null) await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
 	}
 }
 

@@ -39,7 +39,7 @@ import { surfaceSpecPlacement, withGatewayForCapabilities } from "../core/tool-s
 import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
 import { isRecord } from "../core/type-guards.js";
 import { acceptsImageInput } from "../domains/providers/image-input.js";
-import type { ResolvedRuntimeTarget } from "../domains/providers/index.js";
+import type { ResolvedRuntimeConnection } from "../domains/providers/index.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
 import { denialLines, type ToolDenial } from "../domains/safety/denial.js";
 import { YOLO_ADMITTED_REASON_PREFIX } from "../domains/safety/policy-floor-scripts.js";
@@ -903,7 +903,7 @@ export async function invokeRegisteredTool(
  * and agree with prewarm (#423).
  */
 export function resolveSessionTools(
-	runtime: { runtimeResolution: ResolvedRuntimeTarget },
+	runtime: { runtimeResolution: ResolvedRuntimeConnection },
 	toolRegistry: ToolRegistry | undefined,
 	invokeOptions?: (toolCallId?: string) => Partial<ToolInvokeOptions>,
 	telemetry?: ToolTelemetry,

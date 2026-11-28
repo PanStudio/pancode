@@ -17,8 +17,12 @@ import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
 import { type CapabilityFlags, THINKING_LEVELS, type ThinkingLevel } from "./types/capability-flags.js";
+import {
+	type ConnectionDescriptor,
+	type CopilotContextTier,
+	copilotContextTierOf,
+} from "./types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import { type CopilotContextTier, copilotContextTierOf, type TargetDescriptor } from "./types/target-descriptor.js";
 
 export const TARGET_MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 const TARGET_MODEL_CACHE_VERSION = 1;
@@ -27,7 +31,7 @@ const TARGET_MODEL_CACHE_MAX_MODEL_ID_CHARS = 1_024;
 
 export interface TargetModelSnapshot {
 	version: 1;
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	url: string | null;
 	models: string[];
@@ -71,7 +75,7 @@ function targetCacheKey(targetId: string): string {
 }
 
 export function targetModelSnapshotPath(targetId: string, cacheDir = pancodeCachePath()): string {
-	return join(cacheDir, "provider-target-models", `${targetCacheKey(targetId)}.json`);
+	return join(cacheDir, "provider-connection-models", `${targetCacheKey(targetId)}.json`);
 }
 
 function normalizedModels(models: ReadonlyArray<string>): string[] {
@@ -165,7 +169,7 @@ function parseSnapshot(value: unknown): TargetModelSnapshot | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const row = value as Partial<TargetModelSnapshot>;
 	if (row.version !== TARGET_MODEL_CACHE_VERSION) return null;
-	if (typeof row.targetId !== "string" || row.targetId.length === 0) return null;
+	if (typeof row.connectionId !== "string" || row.connectionId.length === 0) return null;
 	if (typeof row.runtimeId !== "string" || row.runtimeId.length === 0) return null;
 	if (row.url !== null && typeof row.url !== "string") return null;
 	if (!Array.isArray(row.models) || row.models.some((model) => typeof model !== "string")) return null;
@@ -174,7 +178,7 @@ function parseSnapshot(value: unknown): TargetModelSnapshot | null {
 	if (models.length !== row.models.length) return null;
 	const snapshot: TargetModelSnapshot = {
 		version: TARGET_MODEL_CACHE_VERSION,
-		targetId: row.targetId,
+		connectionId: row.connectionId,
 		runtimeId: row.runtimeId,
 		url: row.url,
 		models,
@@ -199,7 +203,7 @@ function parseSnapshot(value: unknown): TargetModelSnapshot | null {
  */
 function projectToReaderTier(
 	snapshot: TargetModelSnapshot,
-	target: Pick<TargetDescriptor, "runtime" | "contextTier">,
+	target: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
 ): TargetModelSnapshot {
 	const capabilities = snapshot.modelCapabilities;
 	const windows = snapshot.modelContextWindows;
@@ -217,7 +221,7 @@ function projectToReaderTier(
 
 /** Read a fresh snapshot only when it still describes this target identity. */
 export function readTargetModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	options: TargetModelCacheOptions = {},
 ): TargetModelSnapshot | null {
 	const path = targetModelSnapshotPath(target.id, options.cacheDir);
@@ -225,7 +229,7 @@ export function readTargetModelSnapshot(
 	try {
 		const snapshot = parseSnapshot(JSON.parse(readFileSync(path, "utf8")) as unknown);
 		if (snapshot === null) return null;
-		if (snapshot.targetId !== target.id || snapshot.runtimeId !== target.runtime) return null;
+		if (snapshot.connectionId !== target.id || snapshot.runtimeId !== target.runtime) return null;
 		if (snapshot.url !== (target.url ?? null)) return null;
 		const observedMs = Date.parse(snapshot.observedAt);
 		const nowMs = options.nowMs ?? Date.now();
@@ -239,7 +243,7 @@ export function readTargetModelSnapshot(
 
 /** Best-effort atomic replacement of one target's disposable probe snapshot. */
 export function recordTargetModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	models: ReadonlyArray<string>,
 	options: Pick<
 		TargetModelCacheOptions,
@@ -249,7 +253,7 @@ export function recordTargetModelSnapshot(
 	if (target.id.length === 0 || target.runtime.length === 0) return false;
 	const snapshot: TargetModelSnapshot = {
 		version: TARGET_MODEL_CACHE_VERSION,
-		targetId: target.id,
+		connectionId: target.id,
 		runtimeId: target.runtime,
 		url: target.url ?? null,
 		models: normalizedModels(models),
@@ -288,7 +292,7 @@ export function recordTargetModelSnapshot(
  * records nothing, and a partial rewrite would drop the capabilities a later process needs to answer from it.
  */
 export function recordProbedModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
 	probe: ProbeResult,
 ): void {

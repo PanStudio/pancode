@@ -13,7 +13,7 @@ import { restoreTaskWorktreeOverlay } from "../../tools/task-worktree-overlay.js
 import { createDirectiveRecorder } from "../agentives/index.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
 import { mergeFlowRestrictions } from "../safety/information-flow.js";
-import { type LedgerProposalAnswer, proposeFromSeat, seatAttempt } from "./attempt-ledger.js";
+import { type LedgerProposalAnswer, proposeFromSeat, seatRequest } from "./attempt-ledger.js";
 import type { AdmittedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { GRANT_DEADLINE_MARGIN_MS, operatorContainedYolo } from "./bundle-support.js";
@@ -93,7 +93,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			modelRoute = await openWorkerModelRoute(rt.core.providers, lifecycle.target, preparation?.signal);
 		}
 		const routeBinding = modelRoute?.binding;
-		attempt.ledgerSeat = req.ledger === undefined ? null : await seatAttempt(req.ledger);
+		attempt.ledgerSeat = await seatRequest(req);
 		const ledgerMember = attempt.ledgerSeat?.member;
 		if (attempt.ledgerSeat !== null) {
 			const { ledger, ref, member } = attempt.ledgerSeat;
@@ -153,7 +153,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// that lands in the gap is held in order and admitted the moment the seat
 	// joins; its ack waits with it. The control lane bounds proposals per
 	// attempt, which bounds the hold.
-	const agentLedgerId = attempt.ledgerSeat?.ref.id ?? null;
+	const agentLedgerId = attempt.ledgerSeat?.board === true ? attempt.ledgerSeat.ref.id : null;
 	attempt.unsubscribeAgentLedger = null;
 	const heldLedgerPosts: Array<{
 		proposal: LedgerProposal;

@@ -10,7 +10,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/backoff.js";
 import type { GateTopologyRole } from "../../src/domains/dispatch/execution-role.js";
 import {
-	affectsTargetBreaker,
+	affectsConnectionBreaker,
 	classifyFailure,
 	decideRetry,
 	nodeComponentRemedy,
@@ -258,7 +258,7 @@ describe("dispatch failure classification", () => {
 		const failure = classifyFailure(evidence, null, "failed", "obligation_unmet");
 		strictEqual(failure, "deterministic-task");
 		strictEqual(decideRetry(failure, 0, 2).retry, false);
-		strictEqual(affectsTargetBreaker(failure), false);
+		strictEqual(affectsConnectionBreaker(failure), false);
 	});
 
 	it("does not retry ACP model admission or peer HTTP 400/404 or charge the peer breaker", () => {
@@ -273,7 +273,7 @@ describe("dispatch failure classification", () => {
 			const failureClass = classifyTail(tail);
 			strictEqual(failureClass, "deterministic-task", tail);
 			strictEqual(decideRetry(failureClass, 0, 2).retry, false, tail);
-			strictEqual(affectsTargetBreaker(failureClass), false, tail);
+			strictEqual(affectsConnectionBreaker(failureClass), false, tail);
 		}
 		strictEqual(classifyTail("ACP peer reported HTTP 500: server error"), "connection-transient");
 		strictEqual(classifyTail("ACP peer reported HTTP 408: request was rejected"), "connection-transient");
@@ -307,7 +307,7 @@ describe("dispatch failure classification", () => {
 		]) {
 			const failureClass = classifyTail(tail);
 			strictEqual(failureClass, "deterministic-task", tail);
-			strictEqual(affectsTargetBreaker(failureClass), false, tail);
+			strictEqual(affectsConnectionBreaker(failureClass), false, tail);
 			strictEqual(decideRetry(failureClass, 0, 2).retry, false, tail);
 		}
 	});
@@ -318,7 +318,7 @@ describe("dispatch failure classification", () => {
 		const failureClass = classifyTail(`[worker] agent ended with stopReason=error: ${message}`);
 		strictEqual(failureClass, "deterministic-task");
 		strictEqual(decideRetry(failureClass, 0, 2).retry, false);
-		strictEqual(affectsTargetBreaker(failureClass), false);
+		strictEqual(affectsConnectionBreaker(failureClass), false);
 		match(
 			nodeComponentRemedy(message, "loop"),
 			/^The copilot-sdk runtime needs \S+\. Install it on node 'loop' from this client: pancode fleet nodes programs install loop copilot-sdk --yes\. This installs a separate component at \/home\/u\/\S+ on that node;/,
@@ -378,7 +378,7 @@ describe("dispatch failure classification", () => {
 		]) {
 			const failureClass = classifyGap(gap);
 			strictEqual(failureClass, "internal", gap);
-			strictEqual(affectsTargetBreaker(failureClass), false, gap);
+			strictEqual(affectsConnectionBreaker(failureClass), false, gap);
 			const decision = decideRetry(failureClass, 0, 2);
 			strictEqual(decision.retry, true, gap);
 			strictEqual(decision.excludedRouteParts.length, 0, gap);

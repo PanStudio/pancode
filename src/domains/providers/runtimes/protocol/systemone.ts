@@ -21,10 +21,10 @@
 import type { Api, Model } from "../../../../engine/types.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { DecideOptions, DecideResult } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { postSystemOne, systemOneBaseUrl } from "../common/systemone-wire.js";
 
@@ -42,7 +42,7 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: 0,
 };
 
-function authHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<string, string> {
+function authHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
 	const headers: Record<string, string> = { ...(target.auth?.headers ?? {}) };
 	const envName = target.auth?.apiKeyEnvVar;
 	const key =
@@ -52,12 +52,12 @@ function authHeaders(target: TargetDescriptor, ctx: ProbeContext): Record<string
 	return headers;
 }
 
-function baseUrl(target: TargetDescriptor): string | null {
+function baseUrl(target: ConnectionDescriptor): string | null {
 	if (!target.url) return null;
 	return systemOneBaseUrl(target, target.url);
 }
 
-async function probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+async function probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 	const base = baseUrl(target);
 	if (base === null) return { ok: false, error: `systemone connection '${target.id}' needs a url` };
 	const headers = authHeaders(target, ctx);
@@ -96,11 +96,11 @@ const systemOneRuntime: RuntimeDescriptor = {
 	// Not a conversational target; the configure wizard must not offer it as one.
 	hidden: true,
 	probe,
-	async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 		const result = await probe(target, ctx);
 		return result.ok && result.models ? [...result.models] : [];
 	},
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
 			target,
 			wireModelId,
@@ -111,7 +111,7 @@ const systemOneRuntime: RuntimeDescriptor = {
 			baseUrlForTarget: withAsIs,
 		});
 	},
-	decide(target: TargetDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
+	decide(target: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
 		const base = baseUrl(target);
 		if (base === null) return Promise.reject(new Error(`systemone connection '${target.id}' needs a url`));
 		return postSystemOne(

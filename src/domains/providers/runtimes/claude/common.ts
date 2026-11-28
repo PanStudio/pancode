@@ -4,9 +4,9 @@ import type { Api, Model } from "../../../../engine/types.js";
 
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { RuntimeApiFamily } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 
 export const CLAUDE_CODE_AUTH_NOTICE =
 	"Runs the Claude Code agent loop. Uses PanCode's Claude subscription when connected; an explicitly selected Claude profile or credential uses that external login instead. PanCode never copies Claude Code's refresh credentials.";
@@ -37,7 +37,7 @@ export const claudeCodeCapabilities: CapabilityFlags = {
 };
 
 export function synthesizeClaudeDelegatedModel(input: {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;

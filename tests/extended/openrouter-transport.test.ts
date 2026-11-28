@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 
 import { getCatalogModelForRuntime } from "../../src/domains/providers/catalog.js";
 import openrouter from "../../src/domains/providers/runtimes/cloud/openrouter.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { streamSimple } from "../../src/engine/ai.js";
 import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
 
@@ -105,7 +105,7 @@ const cases = [
 describe("OpenRouter catalog transport", () => {
 	for (const fixture of cases) {
 		it(`constructs and dispatches the ${fixture.name} request`, async () => {
-			const target: TargetDescriptor = {
+			const target: ConnectionDescriptor = {
 				id: "router",
 				runtime: "openrouter",
 				...("url" in fixture ? { url: fixture.url } : {}),

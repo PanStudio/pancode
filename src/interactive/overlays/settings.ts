@@ -14,10 +14,10 @@ import { listSettingsShortcuts, rememberChangedSetting, setSettingPinned } from 
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import {
 	applyTargetCredentialPlan,
+	type ConnectionDescriptor,
 	getRuntimeRegistry,
 	type ProvidersContract,
 	planTargetCredentialRemoval,
-	type TargetDescriptor,
 } from "../../domains/providers/index.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { getKeybindings, Input, isKeyRelease, matchesKey, truncateToWidth, visibleWidth } from "../../engine/tui.js";
@@ -1496,7 +1496,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		const remaining = deps.getSettings().connections;
 		if (!removed || remaining.some((target) => target.id === targetId)) return null;
 		return applyTargetCredentialPlan(
-			planTargetCredentialRemoval(removed as TargetDescriptor, remaining, getRuntimeRegistry().list()),
+			planTargetCredentialRemoval(removed as ConnectionDescriptor, remaining, getRuntimeRegistry().list()),
 			{
 				isStored: (key) => auth.getStored(key) !== null,
 				remove: (key) => auth.remove(key),

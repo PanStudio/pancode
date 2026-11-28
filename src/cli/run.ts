@@ -118,7 +118,7 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
 /**
  * True when an explicit --connection override names a target that is not in
  * effective settings.connections. Include project overlays just as the runtime
- * resolver does (providers.getTarget), so this mirrors its `target-not-found`
+ * resolver does (providers.getConnection), so this mirrors its `target-not-found`
  * verdict without booting the providers domain. Unreadable/invalid settings
  * fall through (returns false) so the normal boot path surfaces that error
  * instead of a misleading "target not found".
@@ -867,9 +867,10 @@ async function runDispatch(
 	const { createDispatchDomainModule } = await import("../domains/dispatch/module.js");
 	const { configureRunEventJournal } = await import("../domains/dispatch/run-event-journal.js");
 	const { WORKER_PROCESS_CLEANUP_BOUND_MS } = await import("../domains/dispatch/worker-spawn.js");
-	const { ExtensionsDomainModule } = await import("../domains/extensions/module.js");
+	const { createExtensionsDomainModule } = await import("../domains/extensions/module.js");
 	const { InteropDomainModule } = await import("../domains/interop/module.js");
 	const { PluginsDomainModule } = await import("../domains/plugins/module.js");
+	const { readServedPlugins } = await import("../domains/plugins/index.js");
 	const { ensurePancodeState } = await import("../domains/install/index.js");
 	const { buildDispatchMemorySection, memoryRecordCount } = await import("../domains/memory/index.js");
 	const { createPromptsDomainModule } = await import("../domains/prompts/module.js");
@@ -893,7 +894,7 @@ async function runDispatch(
 	const workerHooks = createCliWorkerHooks("run");
 	const loaded = await loadDomains([
 		ConfigDomainModule,
-		ExtensionsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,
@@ -977,7 +978,7 @@ async function runDispatch(
 			writeRunDiagnostic("pancode run: --api-key supplied but no connection resolved; pass --connection <id>\n");
 			return await stopDomains(2);
 		}
-		const target = providers.getTarget(targetId);
+		const target = providers.getConnection(targetId);
 		if (!target) {
 			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${targetId}' not found\n`);
 			return await stopDomains(2);
@@ -988,7 +989,7 @@ async function runDispatch(
 			writeRunDiagnostic(`pancode run: cannot use connection '${target.id}': ${runtimeNotRegistered(target.runtime)}\n`);
 			return await stopDomains(1);
 		}
-		providers.auth.setRuntimeOverrideForTarget(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
 	}
 
 	const noSkills = options.noSkills === true || parsed.noSkills === true;
@@ -1081,7 +1082,7 @@ async function runDispatch(
 		try {
 			const preview = dispatch.preview?.(dispatchReq);
 			// The one previewed route; admission rechecks the route it resolves.
-			const target = preview !== undefined ? runProviders.getTarget(preview.targetId) : null;
+			const target = preview !== undefined ? runProviders.getConnection(preview.targetId) : null;
 			const runtime = target ? runProviders.getRuntime(target.runtime) : null;
 			const refusal =
 				preview !== undefined && target && runtime
@@ -1277,7 +1278,7 @@ async function runDispatch(
 			]);
 			const usage = settledRunUsage([receipt.runId], pancodeStateDir()).get(receipt.runId);
 			noteMainRunV2({
-				route: { target: receipt.targetId, model: receipt.wireModelId },
+				route: { connection: receipt.targetId, model: receipt.wireModelId },
 				...(usage !== undefined ? { usage: { main: usage } } : {}),
 			});
 		}

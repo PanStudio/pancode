@@ -53,7 +53,6 @@ import type { ExtensionPaneHost } from "./services/pane.js";
 import { createExtensionWork, type ExtensionWorkOptions } from "./services/work.js";
 import { pruneOrphanedExtensionSessionState } from "./session-state.js";
 import { validateSkin } from "./skin-schema.js";
-import { listInstalledExtensions } from "./state.js";
 import { type ActiveExtensionWorkspace, ExtensionSurfaceModel } from "./surface-model.js";
 import {
 	type ExtensionLoadScope,
@@ -108,7 +107,8 @@ export interface OperatorRuntimeV2Options {
 	/** Read as each runtime starts: a read-only session's runtimes may write their store but no user path. */
 	readOnly?: () => boolean;
 	isIdle(): boolean;
-	list?: (cwd: string) => InstalledExtension[];
+	/** The listing with `plugin:` links resolved, so prompt takeovers follow the served plugin. */
+	list: (cwd: string) => InstalledExtension[];
 	/** Root of per-extension state, store and files. */
 	stateDir?: () => string;
 	embed?: (request: ExtensionEmbeddingRequest, signal: AbortSignal, workspace: string) => Promise<EmbeddingResponse>;
@@ -404,7 +404,7 @@ export class OperatorExtensionRuntimeV2 {
 	private list(): InstalledExtension[] {
 		const start = performance.now();
 		try {
-			return (this.options.list ?? ((cwd) => listInstalledExtensions(cwd, { all: true })))(this.context().workspace);
+			return this.options.list(this.context().workspace);
 		} finally {
 			this.lastScanMs = performance.now() - start;
 		}

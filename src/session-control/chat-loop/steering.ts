@@ -7,8 +7,8 @@ import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import {
 	modelEndpointKey,
-	refineRuntimeTargetWithModelHints,
-	resolveRuntimeTarget,
+	refineRuntimeConnectionWithModelHints,
+	resolveRuntimeConnection,
 } from "../../domains/providers/index.js";
 import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
 import type { AgentMessage, EngineModel } from "../../engine/types.js";
@@ -124,7 +124,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		wireModelId: string,
 		model: EngineModel,
 	): ThinkingLevel => {
-		const resolved = resolveRuntimeTarget(deps.providers, {
+		const resolved = resolveRuntimeConnection(deps.providers, {
 			targetId,
 			wireModelId,
 			requestedThinkingLevel: level,
@@ -133,7 +133,8 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			requireOutputBudget: false,
 		});
 		if (!resolved.ok) return "off";
-		return refineRuntimeTargetWithModelHints(resolved.target, model, deps.providers.knowledgeBase).effectiveThinkingLevel;
+		return refineRuntimeConnectionWithModelHints(resolved.target, model, deps.providers.knowledgeBase)
+			.effectiveThinkingLevel;
 	};
 
 	/** The configured triage target, or the session's active runtime when none is named. */
@@ -168,7 +169,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 				),
 			};
 		}
-		const resolved = resolveRuntimeTarget(deps.providers, {
+		const resolved = resolveRuntimeConnection(deps.providers, {
 			targetId: triage.connection,
 			wireModelId: triage.model,
 			requestedThinkingLevel: "off",

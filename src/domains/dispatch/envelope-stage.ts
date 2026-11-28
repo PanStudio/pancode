@@ -36,6 +36,7 @@ import {
 	type WorkerPermit,
 } from "../safety/worker-permit.js";
 import type { DispatchAdmissionStage } from "./admission-scope.js";
+import { connectionToolCapability, type ResolvedConnection } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import {
 	type EnvelopeInput,
@@ -53,7 +54,6 @@ import { assertWorkerIsolationAdmitted } from "./model-route-binding.js";
 import { requestedWriteNone, resolveRunRole } from "./obligation.js";
 import type { DispatchPathScope } from "./path-scope.js";
 import type { FleetPlacementPreview } from "./placement.js";
-import { type ResolvedTarget, targetToolCapability } from "./target-resolution.js";
 import { canonicalContextAttached } from "./worker-dynamic-prompt.js";
 
 /** The level a worker's permit and ask routing take from the operator's settings: contained yolo is default. */
@@ -96,7 +96,7 @@ export function writeModeInput(input: {
 	recipe: AgentRecipe;
 	spec: Pick<ReturnType<typeof normalizeAgentSpec>, "capabilityClass">;
 	pathScope: DispatchPathScope;
-	target: ResolvedTarget;
+	target: ResolvedConnection;
 	settings: EffectiveSettings;
 	placement: FleetPlacementPreview;
 	/** The admission's checkout reader; a lone call reads git itself. */
@@ -126,7 +126,7 @@ export function resolveDispatchEnvelopeStage(input: {
 	recipe: AgentRecipe;
 	spec: ReturnType<typeof normalizeAgentSpec>;
 	admission: DispatchAdmissionStage;
-	target: ResolvedTarget;
+	target: ResolvedConnection;
 	settings: EffectiveSettings;
 	/** `settings` with the main session's live autonomy, which the permit is resolved under. */
 	liveSettings: EffectiveSettings;
@@ -194,7 +194,7 @@ export function resolveDispatchEnvelopeStage(input: {
 		ledger: req.ledger !== undefined,
 		write: { mode, roots: facts.roots },
 		runtime: {
-			toolsSupported: targetToolCapability(target),
+			toolsSupported: connectionToolCapability(target),
 			ownLoop,
 			offers: (tool) => target.runtime.id !== "claude-sdk" || isClaudeSdkTool(tool),
 		},
@@ -285,7 +285,7 @@ function resolveDispatchPermit(
 	readOnly: boolean,
 	writeRoots: ReadonlyArray<string>,
 	settings: EffectiveSettings,
-	target: ResolvedTarget,
+	target: ResolvedConnection,
 	judgeSeated: boolean,
 	mcp?: WorkerMcpAttestation,
 ): { permit: WorkerPermit; narrowedToDeny: boolean } {
@@ -332,7 +332,7 @@ function resolveDispatchPermit(
 /** What decides whether the safety judge can answer this dispatch's worker asks. */
 function workerJudgeState(
 	settings: EffectiveSettings,
-	target: ResolvedTarget,
+	target: ResolvedConnection,
 	judgeSeated: boolean,
 ): Parameters<typeof effectiveWorkerPermissionMode>[0] {
 	return {
@@ -357,7 +357,7 @@ function resolveDispatchPermitOnce(
 	readOnly: boolean,
 	writeRoots: ReadonlyArray<string>,
 	settings: EffectiveSettings,
-	target: ResolvedTarget,
+	target: ResolvedConnection,
 	judgeSeated: boolean,
 	mcp?: WorkerMcpAttestation,
 ): WorkerPermit {
@@ -524,7 +524,7 @@ function placementSandboxFacts(
 }
 
 /** The static head the worker recomputes from its spec; the envelope seals it once the prompt is compiled. */
-export function envelopeStaticHeadInput(target: ResolvedTarget, systemPrompt: string, envelope: WorkerEnvelope) {
+export function envelopeStaticHeadInput(target: ResolvedConnection, systemPrompt: string, envelope: WorkerEnvelope) {
 	const names = envelopeToolNames(envelope);
 	return {
 		api: target.runtime.id,

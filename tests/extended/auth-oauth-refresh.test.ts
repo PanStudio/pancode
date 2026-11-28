@@ -25,8 +25,8 @@ import { FileAuthStorageBackend } from "../../src/domains/providers/auth/backend
 import { AuthStorage, resolveAuthTarget } from "../../src/domains/providers/auth/storage.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { resolveSideCallAuth } from "../../src/domains/providers/side-call-auth.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
 import { registerPancodeOAuthProviders } from "../../src/engine/oauth.js";
 import { retryStreamOnceOnAuthRejection } from "../../src/engine/oauth-retry-stream.js";
 import { createWorkerCallTelemetry } from "../../src/engine/worker-call-telemetry.js";
@@ -157,12 +157,12 @@ describe("contracts/auth OAuth refresh", () => {
 		const storage = open();
 		// The same delegation the providers extension gives the auth contract.
 		const auth = {
-			resolveForTarget: (target, runtime, options) =>
-				storage.resolveForTarget(resolveAuthTarget(target, runtime), { includeFallback: false, ...options }),
-		} as Pick<ProvidersContract["auth"], "resolveForTarget"> as ProvidersContract["auth"];
+			resolveForConnection: (target, runtime, options) =>
+				storage.resolveForConnection(resolveAuthTarget(target, runtime), { includeFallback: false, ...options }),
+		} as Pick<ProvidersContract["auth"], "resolveForConnection"> as ProvidersContract["auth"];
 		const sideAuth = await resolveSideCallAuth(
 			auth,
-			{ id: "codex", runtime: "openai-codex" } as TargetDescriptor,
+			{ id: "codex", runtime: "openai-codex" } as ConnectionDescriptor,
 			{ id: "openai-codex", auth: "oauth" } as RuntimeDescriptor,
 			"unused",
 		);

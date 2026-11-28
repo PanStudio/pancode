@@ -6,6 +6,7 @@ import type { detectRunIdentity } from "../../core/run-identity.js";
 import type { admitAcpDelegation } from "./acp-attempt-admit.js";
 import type { openAcpRun } from "./acp-attempt-run.js";
 import type { spawnAcpPeer } from "./acp-attempt-spawn.js";
+import type { AttemptLedgerSeat } from "./attempt-ledger.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
@@ -19,6 +20,8 @@ import type { RunEnvelope, RunLineage, RunOutcomeCode, RunPhaseMarks, RunResult 
  */
 export interface AcpDelegationState {
 	req: DispatchRequest;
+	/** This delegation's seat on its collective; the peer joins with a delegated capability row. */
+	ledgerSeat: AttemptLedgerSeat | null;
 	timing: RunPhaseMarks;
 	routeDecision: RouteDecisionV1;
 	observer: DispatchAdmissionObserver | undefined;

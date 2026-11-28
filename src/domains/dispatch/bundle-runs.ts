@@ -39,7 +39,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		heartbeatSpec,
 		monotonicNow,
 		now,
-		recordTargetOutcome,
+		recordConnectionOutcome,
 		recordingJournal,
 	} = rt.core;
 	let ledger: RunRegistry | null = null;
@@ -226,7 +226,7 @@ export function createRunTable(rt: DispatchRuntime) {
 				);
 			}
 			if (!state.targetOutcomeRecorded) {
-				recordTargetOutcome(
+				recordConnectionOutcome(
 					envelope.id,
 					run.targetId,
 					run.runtimeId,
@@ -274,7 +274,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		});
 		await flushRunFeed(envelope.id);
 		settleAssignmentDurablyWithoutReceipt(run.lineage.rootRunId, envelope.id, "failed");
-		recordTargetOutcome(envelope.id, run.targetId, run.runtimeId, run.wireModelId, "failed", 1, "internal");
+		recordConnectionOutcome(envelope.id, run.targetId, run.runtimeId, run.wireModelId, "failed", 1, "internal");
 		context.bus.emit("run.failed", {
 			runId: envelope.id,
 			agentId: run.req.agentId,

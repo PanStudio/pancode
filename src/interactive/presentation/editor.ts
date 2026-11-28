@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { outputStyleLabel } from "../../core/defaults.js";
 import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
 import { setPresentationTier, tierPolicy } from "../../core/presentation-tier.js";

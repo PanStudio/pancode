@@ -18,7 +18,7 @@ import { resolveFundingBinding } from "../core/funding-config.js";
 import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
 import { credentialsPresent } from "../domains/providers/credentials.js";
-import { FUNDING_SIGNAL_LABELS, targetFundingEvidence } from "../domains/providers/funding-evidence.js";
+import { connectionFundingEvidence, FUNDING_SIGNAL_LABELS } from "../domains/providers/funding-evidence.js";
 import {
 	isOrchestratorEligibleRuntime,
 	listKnownModelsForRuntime,
@@ -35,13 +35,13 @@ import { loadedContextWindowForModel, offeredAsChatModel } from "../domains/prov
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
 import type { CapabilityFlags } from "../domains/providers/types/capability-flags.js";
+import type { ConnectionDescriptor, CopilotContextTier } from "../domains/providers/types/connection-descriptor.js";
 import type {
 	ProbeContext,
 	ProbeModelStatus,
 	ProbeResult,
 	RuntimeDescriptor,
 } from "../domains/providers/types/runtime-descriptor.js";
-import type { CopilotContextTier, TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import type { ConfigureCategory } from "./configure-layout.js";
 import { type LiveModelInventory, validateModelChoice } from "./validate-model.js";
 
@@ -124,7 +124,7 @@ export function requiredUrlGuidance(runtime: Pick<RuntimeDescriptor, "requiredUr
 	return [`Required. For example ${required.example}`, ...(required.detail ? [required.detail] : [])];
 }
 
-export function deriveTargetId(runtimeId: string, existing: ReadonlyArray<TargetDescriptor>): string {
+export function deriveTargetId(runtimeId: string, existing: ReadonlyArray<ConnectionDescriptor>): string {
 	const base = runtimeId;
 	const taken = new Set(existing.map((e) => e.id));
 	if (!taken.has(base)) return base;
@@ -136,7 +136,7 @@ export function deriveTargetId(runtimeId: string, existing: ReadonlyArray<Target
 }
 
 /** A renamed target can still own the credential under its previous name. */
-export function targetApiKeyRef(targetId: string, targets: ReadonlyArray<TargetDescriptor>): string {
+export function targetApiKeyRef(targetId: string, targets: ReadonlyArray<ConnectionDescriptor>): string {
 	const taken = new Set(targets.filter((target) => target.id !== targetId).map((target) => target.auth?.apiKeyRef));
 	const base = `target:${targetId}`;
 	let ref = base;
@@ -144,7 +144,7 @@ export function targetApiKeyRef(targetId: string, targets: ReadonlyArray<TargetD
 	return ref;
 }
 
-async function buildProbeContext(runtime?: RuntimeDescriptor, target?: TargetDescriptor): Promise<ProbeContext> {
+async function buildProbeContext(runtime?: RuntimeDescriptor, target?: ConnectionDescriptor): Promise<ProbeContext> {
 	const probeCtx: ProbeContext = {
 		credentialsPresent: credentialsPresent(),
 		httpTimeoutMs: 5000,
@@ -153,14 +153,14 @@ async function buildProbeContext(runtime?: RuntimeDescriptor, target?: TargetDes
 	const auth = openAuthStorage();
 	const authTarget = resolveAuthTarget(target, runtime);
 	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-	if (auth.statusForTarget(authTarget, { includeFallback: false }).refused) {
+	if (auth.statusForConnection(authTarget, { includeFallback: false }).refused) {
 		probeCtx.credentialsPresent = new Set();
 		probeCtx.credentialRefused = true;
 		return probeCtx;
 	}
 	if (!targetRequiresAuth(target, runtime)) return probeCtx;
 	try {
-		const resolution = await auth.resolveForTarget(authTarget, {
+		const resolution = await auth.resolveForConnection(authTarget, {
 			includeFallback: false,
 		});
 		if (resolution.apiKey) probeCtx.authToken = resolution.apiKey;
@@ -196,7 +196,7 @@ function catalogContextWindowFor(runtime: RuntimeDescriptor, modelId: string): n
  */
 export function validateResolvedModel(
 	runtime: RuntimeDescriptor,
-	target: Pick<TargetDescriptor, "id" | "url">,
+	target: Pick<ConnectionDescriptor, "id" | "url">,
 	modelId: string | undefined,
 	force: boolean,
 	inventory: WireModelInventory,
@@ -254,7 +254,7 @@ export function validateContextWindowOverride(
 	return true;
 }
 
-async function loopbackConnectionFailure(target: TargetDescriptor): Promise<ProbeResult | null> {
+async function loopbackConnectionFailure(target: ConnectionDescriptor): Promise<ProbeResult | null> {
 	if (!target.url) return null;
 	let url: URL;
 	try {
@@ -301,7 +301,7 @@ async function loopbackConnectionFailure(target: TargetDescriptor): Promise<Prob
 
 export async function runtimeProbe(
 	runtime: RuntimeDescriptor,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	authToken?: string,
 	options: Pick<ProbeContext, "fresh"> = {},
 ): Promise<ProbeResult | null> {
@@ -318,7 +318,7 @@ export async function runtimeProbe(
 
 async function runtimeProbeModels(
 	runtime: RuntimeDescriptor,
-	target: TargetDescriptor,
+	target: ConnectionDescriptor,
 	authToken?: string,
 ): Promise<string[]> {
 	if (typeof runtime.probeModels !== "function") return [];
@@ -331,7 +331,7 @@ async function runtimeProbeModels(
 	}
 }
 
-export function applyTarget(settings: PancodeSettings, descriptor: TargetDescriptor): void {
+export function applyTarget(settings: PancodeSettings, descriptor: ConnectionDescriptor): void {
 	const idx = settings.connections.findIndex((e) => e.id === descriptor.id);
 	const previous = settings.connections[idx];
 	if (previous) {
@@ -344,7 +344,7 @@ export function applyTarget(settings: PancodeSettings, descriptor: TargetDescrip
 
 export function setOrchestratorPointer(
 	settings: PancodeSettings,
-	descriptor: TargetDescriptor,
+	descriptor: ConnectionDescriptor,
 	model?: string | null,
 ): void {
 	const runtime = getRuntimeRegistry().get(descriptor.runtime);
@@ -364,7 +364,7 @@ export function setOrchestratorPointer(
 
 export function setWorkerDefaultPointer(
 	settings: PancodeSettings,
-	descriptor: TargetDescriptor,
+	descriptor: ConnectionDescriptor,
 	model?: string | null,
 ): void {
 	settings.fleet.default.connection = descriptor.id;
@@ -373,7 +373,7 @@ export function setWorkerDefaultPointer(
 
 export function setBackgroundPointer(
 	settings: PancodeSettings,
-	descriptor: TargetDescriptor,
+	descriptor: ConnectionDescriptor,
 	model?: string | null,
 ): void {
 	const runtime = getRuntimeRegistry().get(descriptor.runtime);
@@ -386,7 +386,10 @@ export function setBackgroundPointer(
 	settings.context.memory.model = model ?? descriptor.defaultModel ?? null;
 }
 
-export function assertOrchestratorReplacementEligible(settings: PancodeSettings, descriptor: TargetDescriptor): void {
+export function assertOrchestratorReplacementEligible(
+	settings: PancodeSettings,
+	descriptor: ConnectionDescriptor,
+): void {
 	if (settings.chat.connection !== descriptor.id && settings.context.memory.connection !== descriptor.id) return;
 	const role = settings.chat.connection === descriptor.id ? "orchestrator" : "background";
 	const runtime = getRuntimeRegistry().get(descriptor.runtime);
@@ -403,7 +406,7 @@ export function assertOrchestratorReplacementEligible(settings: PancodeSettings,
 export function setWorkerProfilePointer(
 	settings: PancodeSettings,
 	name: string,
-	descriptor: TargetDescriptor,
+	descriptor: ConnectionDescriptor,
 	model?: string | null,
 ): void {
 	const trimmed = name.trim();
@@ -422,7 +425,7 @@ export function setWorkerProfilePointer(
  * alternative is a plausible-looking number the operator never chose and the
  * server never claimed.
  */
-export function contextWindowUndiscovered(descriptor: TargetDescriptor, probe: ProbeResult | null): boolean {
+export function contextWindowUndiscovered(descriptor: ConnectionDescriptor, probe: ProbeResult | null): boolean {
 	if (!probe?.ok) return false;
 	if (typeof descriptor.capabilities?.contextWindow === "number" && descriptor.capabilities.contextWindow > 0) {
 		return false;
@@ -445,7 +448,7 @@ export function contextWindowUndiscovered(descriptor: TargetDescriptor, probe: P
 	return !(typeof discovered?.contextWindow === "number" && discovered.contextWindow > 0);
 }
 
-export function warnUndiscoveredContextWindow(descriptor: TargetDescriptor, probe: ProbeResult | null): void {
+export function warnUndiscoveredContextWindow(descriptor: ConnectionDescriptor, probe: ProbeResult | null): void {
 	if (!contextWindowUndiscovered(descriptor, probe)) return;
 	process.stdout.write(
 		"  warning: the connection reported no context window; PanCode will use the runtime default as a guess. Set one with --context-window.\n",
@@ -455,7 +458,7 @@ export function warnUndiscoveredContextWindow(descriptor: TargetDescriptor, prob
 /** Whether the chosen model is one PanCode will send a thinking level to. */
 export function modelSupportsThinking(
 	runtime: RuntimeDescriptor,
-	descriptor: TargetDescriptor,
+	descriptor: ConnectionDescriptor,
 	probe: ProbeResult | null,
 ): boolean {
 	const discovered = probe
@@ -495,7 +498,7 @@ export function probeReadings(probe: ProbeResult): string[] {
 }
 
 /** The probe result as the lines a user reads, cause and next step included. */
-export function probeLines(descriptor: TargetDescriptor, probe: ProbeResult): string[] {
+export function probeLines(descriptor: ConnectionDescriptor, probe: ProbeResult): string[] {
 	const latency = probe.latencyMs !== undefined ? ` (${probe.latencyMs}ms)` : "";
 	if (!probe.ok) {
 		if (descriptor.runtime === "antigravity-code") {
@@ -540,27 +543,27 @@ export interface DescriptorParts {
 	apiKeyRef?: string;
 	oauthProfile?: string;
 	modelRouter?: boolean;
-	lifecycle?: TargetDescriptor["lifecycle"];
+	lifecycle?: ConnectionDescriptor["lifecycle"];
 	contextWindow?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
-	lmstudio?: TargetDescriptor["lmstudio"];
-	litellm?: TargetDescriptor["litellm"];
-	ollama?: TargetDescriptor["ollama"];
+	lmstudio?: ConnectionDescriptor["lmstudio"];
+	litellm?: ConnectionDescriptor["litellm"];
+	ollama?: ConnectionDescriptor["ollama"];
 }
 
-export function buildDescriptor(runtime: RuntimeDescriptor, id: string, parts: DescriptorParts): TargetDescriptor {
-	const descriptor: TargetDescriptor = { id, runtime: runtime.id };
+export function buildDescriptor(runtime: RuntimeDescriptor, id: string, parts: DescriptorParts): ConnectionDescriptor {
+	const descriptor: ConnectionDescriptor = { id, runtime: runtime.id };
 	if (parts.url) descriptor.url = parts.url;
 	if (parts.model) descriptor.defaultModel = parts.model;
-	const auth: NonNullable<TargetDescriptor["auth"]> = {};
+	const auth: NonNullable<ConnectionDescriptor["auth"]> = {};
 	if (parts.apiKeyEnv) auth.apiKeyEnvVar = parts.apiKeyEnv;
 	if (parts.apiKeyRef) auth.apiKeyRef = parts.apiKeyRef;
 	if (parts.oauthProfile) auth.oauthProfile = parts.oauthProfile;
 	if (Object.keys(auth).length > 0) descriptor.auth = auth;
 	if (parts.modelRouter) descriptor.modelRouter = true;
 	if (parts.lifecycle) descriptor.lifecycle = parts.lifecycle;
-	const caps: NonNullable<TargetDescriptor["capabilities"]> = {};
+	const caps: NonNullable<ConnectionDescriptor["capabilities"]> = {};
 	if (parts.contextWindow !== undefined) caps.contextWindow = parts.contextWindow;
 	if (parts.maxTokens !== undefined) caps.maxTokens = parts.maxTokens;
 	if (parts.reasoning !== undefined) caps.reasoning = parts.reasoning;
@@ -589,13 +592,13 @@ export function contextTierProblem(
  * Sets a `--context-tier` choice on a descriptor built over an existing target. `default` removes the opt-in the
  * existing target carried, since an absent tier is the default.
  */
-export function applyContextTier(descriptor: TargetDescriptor, tier: CopilotContextTier | undefined): void {
+export function applyContextTier(descriptor: ConnectionDescriptor, tier: CopilotContextTier | undefined): void {
 	if (tier === "long_context") descriptor.contextTier = tier;
 	else if (tier === "default") delete descriptor.contextTier;
 }
 
-export function describeAuthStatus(runtime: RuntimeDescriptor, target?: TargetDescriptor): string {
-	const status = openAuthStorage().statusForTarget(
+export function describeAuthStatus(runtime: RuntimeDescriptor, target?: ConnectionDescriptor): string {
+	const status = openAuthStorage().statusForConnection(
 		target ? resolveAuthTarget(target, runtime) : resolveRuntimeAuthTarget(runtime),
 		{ includeFallback: false },
 	);
@@ -609,10 +612,10 @@ export function describeAuthStatus(runtime: RuntimeDescriptor, target?: TargetDe
 	return status.source;
 }
 
-export function describeTargetFunding(target: TargetDescriptor, definitions: PancodeSettings["funding"]): string {
+export function describeTargetFunding(target: ConnectionDescriptor, definitions: PancodeSettings["funding"]): string {
 	const observation =
 		target.funding !== undefined && definitions[target.funding.pool]?.scheme === "detected"
-			? targetFundingEvidence(target).observation
+			? connectionFundingEvidence(target).observation
 			: undefined;
 	const resolved = resolveFundingBinding(definitions, target.funding, observation);
 	if (resolved.status === "unknown") {
@@ -691,8 +694,8 @@ function liveInventoryFor(
 
 export async function resolveSupportedWireModels(
 	runtime: RuntimeDescriptor,
-	target: TargetDescriptor,
-	existing?: TargetDescriptor,
+	target: ConnectionDescriptor,
+	existing?: ConnectionDescriptor,
 	authToken?: string,
 ): Promise<WireModelInventory> {
 	let probeError: string | undefined;

@@ -28,6 +28,7 @@ import type {
 import type { AssignmentId, DispatchAssignment } from "./assignment.js";
 import type { DurableAssignmentRecord } from "./assignment-store.js";
 import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./batch-store.js";
+import type { BreakerState } from "./connection-breaker.js";
 import type { DispatchResultSummaryAllowance, ExecutionRole } from "./execution-role.js";
 import type { GrantState } from "./grant-broker.js";
 import type { DispatchOwner } from "./ownership.js";
@@ -35,7 +36,6 @@ import type { DispatchReservationRecord, ReservationTopology } from "./reservati
 import type { ApprovedAssignmentRoute } from "./route-approval.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
 import type { RouteCandidateForecast } from "./route-policy.js";
-import type { BreakerState } from "./target-breaker.js";
 import type { DispatchRequestOrigin, RunEnvelope, RunLineage, RunNodeIdentity, RunResult, RunStatus } from "./types.js";
 import type { DispatchFailoverCandidate, JobSpec } from "./validation.js";
 import type { WorkerApprovalWindowView } from "./worker-approval-window.js";
@@ -174,6 +174,11 @@ export interface DispatchRequest extends JobSpec {
 	 * run. Each attempt takes its own seat on admission.
 	 */
 	ledger?: LedgerSeatRef;
+	/**
+	 * A seat in a collective whose members do not share a board (sequential, pipeline): its attempts' host facts are
+	 * recorded, and the run gets no board and no ledger tool. Ignored when `ledger` is set.
+	 */
+	seat?: LedgerSeatRef;
 	/**
 	 * Absolute root-assignment deadline, preserved through retries. Every dispatched run gets one from its wall clock
 	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), lowered by an explicit deadline or the call's timeout_ms.

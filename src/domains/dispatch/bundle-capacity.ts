@@ -109,13 +109,13 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			if (key === null || capacities[key]?.source !== "local-native-default") continue;
 			if (probedDefaultBoundEndpoints.has(key)) continue;
 			probedDefaultBoundEndpoints.add(key);
-			void providers.probeTarget(target.id, { reasoning: false }).catch(() => undefined);
+			void providers.probeConnection(target.id, { reasoning: false }).catch(() => undefined);
 		}
 	}
 
-	function endpointCapacityForTarget(targetId: string): EndpointCapacity | null {
+	function endpointCapacityForConnection(targetId: string): EndpointCapacity | null {
 		const status = providers.list().find((entry) => entry.target.id === targetId);
-		const target = status?.target ?? providers.getTarget(targetId);
+		const target = status?.target ?? providers.getConnection(targetId);
 		if (target === null || target === undefined) return null;
 		const endpoint =
 			status === undefined
@@ -349,7 +349,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		acquireDispatchLaunch,
 		capacityAdmission,
 		configuredGlobalCapacity,
-		endpointCapacityForTarget,
+		endpointCapacityForConnection,
 		pendingCapacity,
 		prepareReservation,
 		probeEndpointsAtDefaultBound,

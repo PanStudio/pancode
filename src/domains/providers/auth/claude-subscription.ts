@@ -3,7 +3,7 @@
 import { hasExternalClaudeAuth } from "../../../core/claude-environment.js";
 import type { DelegationAgentConfig } from "../../../core/defaults.js";
 import type { AuthOperationOptions } from "../../../engine/types.js";
-import type { TargetAuth } from "../types/target-descriptor.js";
+import type { ConnectionAuth } from "../types/connection-descriptor.js";
 import { FileAuthStorageBackend } from "./backend-file.js";
 import { AuthStorage } from "./storage.js";
 
@@ -27,7 +27,7 @@ export function isBuiltinClaudeAcp(agent: DelegationAgentConfig): boolean {
 
 /** A selected external profile/backend wins; otherwise PanCode's subscription is shared by PanCode launches. */
 export async function resolveClaudeLaunchCredential(
-	auth?: TargetAuth,
+	auth?: ConnectionAuth,
 	environment: NodeJS.ProcessEnv = process.env,
 	options?: AuthOperationOptions,
 ): Promise<ClaudeLaunchCredential | null> {

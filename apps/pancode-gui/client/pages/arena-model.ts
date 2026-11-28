@@ -101,7 +101,7 @@ export function entryFacts(entry: ArenaMatch["entries"][number]): EntryFact[] {
 		});
 	if (entry.reveal) {
 		facts.push(
-			{ label: "Contender", value: `${entry.reveal.target}/${entry.reveal.model}` },
+			{ label: "Contender", value: `${entry.reveal.connection}/${entry.reveal.model}` },
 			{
 				label: "Duration",
 				value: entry.reveal.durationMs === null ? "not recorded" : `${(entry.reveal.durationMs / 1000).toFixed(1)} s`,
@@ -114,7 +114,7 @@ export function entryFacts(entry: ArenaMatch["entries"][number]): EntryFact[] {
 }
 
 export interface ContenderDraft {
-	target: string;
+	connection: string;
 	model: string;
 }
 
@@ -134,11 +134,11 @@ export function arenaRequest(draft: ArenaDraft): { request: ArenaStartRequest } 
 	const prompt = draft.prompt.trim();
 	if (!prompt) return { problem: "Write the prompt every contender gets." };
 	if (prompt.length > ARENA_PROMPT_MAX) return { problem: `The prompt is longer than ${ARENA_PROMPT_MAX} characters.` };
-	const contenders = draft.contenders.filter((contender) => contender.target || contender.model);
+	const contenders = draft.contenders.filter((contender) => contender.connection || contender.model);
 	if (contenders.length < ARENA_MIN_CONTENDERS) return { problem: "Pick at least two contenders." };
 	if (contenders.length > ARENA_MAX_CONTENDERS) return { problem: "A match takes at most four contenders." };
 	for (const [index, contender] of contenders.entries()) {
-		if (!ID.test(contender.target)) return { problem: `Contender ${index + 1} needs a connection.` };
+		if (!ID.test(contender.connection)) return { problem: `Contender ${index + 1} needs a connection.` };
 		if (!MODEL.test(contender.model)) return { problem: `Contender ${index + 1} needs a model id.` };
 	}
 	const timeoutSeconds = Number(draft.timeoutSeconds);
@@ -151,7 +151,7 @@ export function arenaRequest(draft: ArenaDraft): { request: ArenaStartRequest } 
 	return {
 		request: {
 			prompt,
-			contenders: contenders.map(({ target, model }) => ({ target, model })),
+			contenders: contenders.map(({ connection, model }) => ({ connection, model })),
 			timeoutSeconds,
 			...(suite ? { suite } : {}),
 			...(check ? { check } : {}),

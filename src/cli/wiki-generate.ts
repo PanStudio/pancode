@@ -52,11 +52,12 @@ import { declaredScopeIntent } from "../domains/dispatch/intent.js";
 import { createDispatchDomainModule } from "../domains/dispatch/module.js";
 import { callLevelUpstreamResponses, type RunResult } from "../domains/dispatch/types.js";
 import type { JobSpec } from "../domains/dispatch/validation.js";
-import { ExtensionsDomainModule } from "../domains/extensions/module.js";
+import { createExtensionsDomainModule } from "../domains/extensions/module.js";
 import { HubDomainModule } from "../domains/hub/module.js";
 import { loadSkills } from "../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
 import { memoryRecordCount } from "../domains/memory/index.js";
+import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { canonicalizeWireModelId } from "../domains/providers/index.js";
@@ -1065,7 +1066,7 @@ async function loadWikiDispatch(): Promise<{
 	const workerHooks = createCliWorkerHooks("context wiki");
 	const loaded = await loadDomains([
 		ConfigDomainModule,
-		ExtensionsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,
@@ -1137,7 +1138,7 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const targetId =
 			route.target ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
 		if (!targetId) return UNRESOLVED_DOCUMENTER_MODEL;
-		const target = providers.getTarget(targetId);
+		const target = providers.getConnection(targetId);
 		const requestedModel = route.model ?? profile?.model ?? workers?.default?.model ?? target?.defaultModel ?? null;
 		if (!requestedModel) return UNRESOLVED_DOCUMENTER_MODEL;
 		const status = providers.list().find((entry) => entry.target.id === targetId);

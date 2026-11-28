@@ -55,7 +55,7 @@ import type { normalizeAgentSpec } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import { computeSettingsFingerprint } from "../config/index.js";
 import type { MiddlewareContract } from "../middleware/contract.js";
-import { type RuntimeDescriptor, runtimeTargetSnapshot } from "../providers/index.js";
+import { type RuntimeDescriptor, runtimeConnectionSnapshot } from "../providers/index.js";
 import {
 	compileWorkerFlowPolicy,
 	type FlowRestrictionSet,
@@ -68,6 +68,7 @@ import {
 import type { ProtectedArtifactState } from "../safety/protected-artifacts.js";
 import { mainGrantsUnavailable, type WorkerPermit, workerPermissionModeForPermit } from "../safety/worker-permit.js";
 import type { DispatchAdmissionStage } from "./admission-scope.js";
+import { connectionToolCapability, type ResolvedConnection } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { WorkerEnvelope } from "./envelope.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
@@ -81,7 +82,6 @@ import {
 	assertRuntimeCanHonorWorkerPermissionMode,
 	assertWriteRootsEnforceable,
 } from "./runtime-enforceability.js";
-import { type ResolvedTarget, targetToolCapability } from "./target-resolution.js";
 import { workerApprovalBackstopMs } from "./worker-approval-window.js";
 import type { WorkerSpec } from "./worker-spawn.js";
 
@@ -95,7 +95,7 @@ interface DispatchWorkerSpecInput {
 	flowRestrictions?: FlowRestrictionSet | null;
 	flowPolicy?: WorkerFlowPolicyInput;
 	pathScope: DispatchPathScope;
-	target: ResolvedTarget;
+	target: ResolvedConnection;
 	admission: DispatchAdmissionStage;
 	recipe?: AgentRecipe | null;
 	systemPrompt: string;
@@ -442,7 +442,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 			input.recipe?.audience === "shadow" ||
 			input.recipe?.audience === "internal") &&
 		input.target.runtime.kind === "http" &&
-		targetToolCapability(input.target) === true &&
+		connectionToolCapability(input.target) === true &&
 		workerResultContract &&
 		(INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(workerResultContract.kind)
 	)
@@ -457,10 +457,10 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// from the merged capability decision made an unanswered tool question
 	// resolve differently in the two processes, and the announcement was then
 	// refused for tool surface drift.
-	const resolutionSnapshot = runtimeTargetSnapshot(input.target.runtimeResolution);
+	const resolutionSnapshot = runtimeConnectionSnapshot(input.target.runtimeResolution);
 	spec.runtimeResolution = {
 		...resolutionSnapshot,
-		capabilities: { ...resolutionSnapshot.capabilities, tools: targetToolCapability(input.target) },
+		capabilities: { ...resolutionSnapshot.capabilities, tools: connectionToolCapability(input.target) },
 	};
 	if (input.target.modelCapabilities) spec.modelCapabilities = input.target.modelCapabilities;
 	// Configured model ids with the role each serves, so the worker's empty

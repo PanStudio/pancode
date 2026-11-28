@@ -3,6 +3,8 @@
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
+import { ToolNames } from "../../core/tool-names.js";
+import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
 import { renameStoredAssignment } from "./assignment-store.js";
 import { followSeat, joinAttemptSeat } from "./attempt-ledger.js";
@@ -70,6 +72,15 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			requestOrigin: lifecycle.requestOrigin,
 			...rootOriginFields(req),
 			task: req.task,
+			...(attempt.ledgerSeat === null
+				? {}
+				: {
+						ledgerLocator: {
+							ledger: attempt.ledgerSeat.ref.id,
+							collective: attempt.ledgerSeat.ref.collective,
+							member: attempt.ledgerSeat.member,
+						},
+					}),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			budget: lifecycle.budgetEnvelope,
 			targetId: lifecycle.target.target.id,
@@ -102,28 +113,22 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		const seat = attempt.ledgerSeat;
 		if (seat !== null) {
 			const http = lifecycle.runtimeKind === "http";
-			// B1 capability row: an HTTP worker reads its board and proposes over
-			// the wire; a CLI peer has neither channel.
+			const capabilities = workerRuntimeCapabilities(lifecycle.target.runtime, {
+				ledgerAdmitted: lifecycle.envelope.tools.direct.includes(ToolNames.Ledger),
+			});
 			joinAttemptSeat(seat, {
 				agent: req.agentId,
 				role: lifecycle.runRole,
 				run: envelope.id,
 				node: placed.id,
 				route: { target: lifecycle.target.target.id, model: lifecycle.target.wireModelId },
-				capabilities: {
-					hostFacts: false,
-					readBoard: http,
-					propose: http,
-					peerData: false,
-					directive: false,
-					abort: false,
-				},
+				capabilities,
 			});
 			// The pager starts at cursor 0, so this worker's first pages are a
 			// snapshot of its view whatever its spawn timing was, then deltas. A
 			// held follower has no ledger channel until its worker exists, so that
 			// run subscribes when it starts. An entry carrying flow restrictions is
-			// visible only where this run's flow policy admits it.
+			// visible only where this run's flow policy admits it and tracks taint.
 			const flowAdmits = (set: FlowRestrictionSet): boolean => {
 				if (set.restrictions.length === 0) return true;
 				if (attempt.spec.flowPolicy === undefined || !http) return false;
@@ -141,7 +146,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				);
 			};
 			const subscribeBoard = (): (() => void) | null => {
-				const link = http ? (attempt.worker.ledger?.() ?? null) : null;
+				const link = capabilities.readBoard ? (attempt.worker.ledger?.() ?? null) : null;
 				return link === null ? null : followSeat(seat, link, flowAdmits);
 			};
 			if (heldFollower) {

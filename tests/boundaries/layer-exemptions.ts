@@ -90,5 +90,5 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/user-tasks -> src/domains/session", 1],
 		["src/domains/workspace-snapshots -> src/domains/safety", 2],
 	]),
-	dependsOn: new Map([["extensions -> plugins", 1]]),
+	dependsOn: new Map(),
 };

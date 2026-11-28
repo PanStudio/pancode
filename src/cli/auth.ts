@@ -163,7 +163,7 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 			if (target.runtime !== runtime.id || !targetRequiresAuth(target, runtime)) return [];
 			const authTarget = resolveAuthTarget(target, runtime);
 			if (authTarget.providerId === runtimeProviderId) return [];
-			const targetStatus = auth.statusForTarget(authTarget, { includeFallback: false });
+			const targetStatus = auth.statusForConnection(authTarget, { includeFallback: false });
 			return [
 				[
 					authTarget.providerId,
@@ -250,7 +250,7 @@ function statusForResolvedTarget(
 	if (!resolved.target && resolved.runtime.auth !== "api-key" && resolved.runtime.auth !== "oauth") {
 		return authNotRequiredStatus(resolved.authTarget.providerId);
 	}
-	return auth.statusForTarget(resolved.authTarget, { includeFallback: false });
+	return auth.statusForConnection(resolved.authTarget, { includeFallback: false });
 }
 
 /** The row holding the active chat target's key, else its runtime's row, else the first choice. */
@@ -332,7 +332,7 @@ function removeStoredCredential(auth: ReturnType<typeof openAuthStorage>, entry:
 function logoutChoice(choice: LogoutChoice): number {
 	const auth = openAuthStorage();
 	warnIfCredentialsDamaged(auth);
-	const status = auth.statusForTarget(choice.authTarget, { includeFallback: false });
+	const status = auth.statusForConnection(choice.authTarget, { includeFallback: false });
 	return removeStoredCredential(auth, choice.entry, status);
 }
 
@@ -650,7 +650,9 @@ function runLogout(args: ReadonlyArray<string>): Promise<number> | number {
 		// Logout by runtime id never drops a target's own key; name those targets.
 		const keyed = readSettings()
 			.connections.filter((t) => t.runtime === resolved.runtime.id && targetRequiresAuth(t, resolved.runtime))
-			.filter((t) => auth.statusForTarget(resolveAuthTarget(t, resolved.runtime), { includeFallback: false }).available)
+			.filter(
+				(t) => auth.statusForConnection(resolveAuthTarget(t, resolved.runtime), { includeFallback: false }).available,
+			)
 			.map((t) => t.id);
 		if (keyed.length > 0) {
 			printError(
