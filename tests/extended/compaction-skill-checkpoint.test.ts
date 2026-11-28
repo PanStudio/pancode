@@ -6,12 +6,9 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { withModelSkillActivation } from "../../src/core/skill-activation.js";
 import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
 import { resolveRecall } from "../../src/domains/context/working-set/recall.js";
-import {
-	type CompactInput,
-	type CompactResult,
-	captureSkillContext,
-	compact,
-} from "../../src/domains/memory/compaction/compact.js";
+import { compact } from "../../src/domains/memory/compaction/compact.js";
+import { captureSkillContext } from "../../src/domains/memory/compaction/skill-context.js";
+import type { CompactInput, CompactResult } from "../../src/domains/memory/compaction/types.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { findCutPoint } from "../../src/domains/session/compaction/cut-point.js";

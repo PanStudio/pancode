@@ -39,12 +39,8 @@ import type { CallSettled } from "../../src/core/telemetry/schemas.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { foldEconomy } from "../../src/domains/telemetry/economy-fold.js";
-import {
-	continueSource,
-	explain,
-	runningSelectionsForTesting,
-	turnsSum,
-} from "../../src/domains/telemetry/read-model.js";
+import { continueSource, runningSelectionsForTesting } from "../../src/domains/telemetry/read-model/analysis.js";
+import { explain, turnsSum } from "../../src/domains/telemetry/read-model.js";
 import { cacheReport } from "../../src/domains/telemetry/read-model-cache.js";
 import {
 	costReport,

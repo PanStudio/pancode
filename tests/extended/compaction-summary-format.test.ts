@@ -3,12 +3,12 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { compact } from "../../src/domains/memory/compaction/compact.js";
 import {
 	COMPACTION_SYSTEM_PROMPT,
 	COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE,
 	COMPACTION_USER_PROMPT_TEMPLATE,
-	compact,
-} from "../../src/domains/memory/compaction/compact.js";
+} from "../../src/domains/memory/compaction-prompts.js";
 import type { DecisionRecord, SessionEntry } from "../../src/domains/session/entries.js";
 import { toTaskLedgerEntryFields } from "../../src/domains/session/task-board.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
