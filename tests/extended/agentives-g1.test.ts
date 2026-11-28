@@ -37,7 +37,7 @@ import { pancodeControlPaths } from "../../src/lib/secrets/secret-paths.js";
 import { competeResult } from "../../src/tools/dispatch-compete.js";
 import { councilResult, runCouncil } from "../../src/tools/dispatch-council.js";
 import { reviewGateResult } from "../../src/tools/dispatch-review.js";
-import type { DispatchToolDeps, RegisteredDispatchToolDeps } from "../../src/tools/dispatch-types.js";
+import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const DIGEST_A = "a".repeat(64);
@@ -1070,7 +1070,7 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 		const stateDir = makeTempRoot();
 		process.env.PANCODE_STATE_DIR = stateDir;
 		try {
-			const makeCouncilDeps = (outcomes: Record<string, "succeeded" | "failed">): RegisteredDispatchToolDeps => {
+			const makeCouncilDeps = (outcomes: Record<string, "succeeded" | "failed">): Parameters<typeof runCouncil>[0] => {
 				let n = 0;
 				return {
 					dispatch: {
@@ -1101,13 +1101,13 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 					},
 					getAgentSpecs: () => [],
 					getSandboxIsolation: () => "unenforced",
-				} as unknown as RegisteredDispatchToolDeps;
+				} as unknown as Parameters<typeof runCouncil>[0];
 			};
 
 			const partialId = `g1-council-partial-${Date.now()}`;
 			await runCouncil(
 				makeCouncilDeps({ ok: "succeeded", broken: "failed" }),
-				{ agentId: "scout", task: "Inspect math.js" },
+				{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
 				{
 					members: [
 						{ label: "ok", target: "openai-codex", model: "gpt-6-luna" },
@@ -1134,7 +1134,7 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 			const failedId = `g1-council-failed-${Date.now()}`;
 			await runCouncil(
 				makeCouncilDeps({ a: "failed", b: "failed" }),
-				{ agentId: "scout", task: "Inspect math.js" },
+				{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
 				{
 					members: [
 						{ label: "a", target: "openai-codex", model: "missing-a" },
