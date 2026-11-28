@@ -4,6 +4,7 @@
 
 export * from "../../../../src/acp/types.js";
 export * from "../../../../src/acp/types-capabilities.js";
+export * from "../../../../src/acp/types-collectives.js";
 export * from "../../../../src/acp/types-fleet.js";
 export * from "../../../../src/acp/types-readouts.js";
 export * from "../../../../src/acp/types-session.js";

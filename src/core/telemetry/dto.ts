@@ -1563,7 +1563,17 @@ const HealthSchema = Type.Object(
 );
 export type HealthV1 = Static<typeof HealthSchema>;
 
-export const TELEMETRY_TOPICS = ["session", "calls", "cost", "cache", "timeline", "runs", "quota", "health"] as const;
+export const TELEMETRY_TOPICS = [
+	"session",
+	"calls",
+	"cost",
+	"cache",
+	"timeline",
+	"runs",
+	"quota",
+	"health",
+	"collectives",
+] as const;
 export type TelemetryTopic = (typeof TELEMETRY_TOPICS)[number];
 /** Coalesced change notice; readers fetch the topics they show. Never per token. */
 const TelemetryUpdateSchema = Type.Object(

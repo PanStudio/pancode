@@ -15,6 +15,10 @@ import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
 import { probeWorkspaceAsync } from "../../domains/session/workspace/index.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { resizeImage } from "../../lib/image/image-resize.js";
+import {
+	createCollectivesViewService,
+	resolveSessionCollectivesScope,
+} from "../../session-control/collectives-view.js";
 import { detectSupportedImageMimeType } from "../../tools/file-references.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult } from "../orchestrator.js";
@@ -405,6 +409,12 @@ export async function runAcpSurface(
 						refreshQuota: refreshAcpQuota,
 					}
 				: {}),
+			collectives: {
+				service: createCollectivesViewService({
+					hub: bus,
+				}),
+				resolveScope: (sessionId, reader) => resolveSessionCollectivesScope(pancodeStateDir(), sessionId, reader),
+			},
 			// /btw and /draft run the chat loop's own out-of-turn rounds.
 			aside: {
 				ask: (question, signal) => chat.askSideQuestion(question, { signal }),
