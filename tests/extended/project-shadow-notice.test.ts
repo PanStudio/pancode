@@ -14,7 +14,7 @@ const BUILTINS = join(import.meta.dirname, "..", "..", "src", "domains", "agents
 function customAgent(name: string): string {
 	return readFileSync(join(BUILTINS, "builtins", "documenter.md"), "utf8")
 		.replace(/^name: Documenter$/mu, `name: ${name}`)
-		.replace(/^audience: base$/mu, "audience: custom");
+		.replace(/^audience: base\n/mu, "");
 }
 
 test("the session names, in words, the agents and playbooks this project replaces", async () => {
