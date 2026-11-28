@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { resolveSafeCwd, runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import {
 	type MainSandboxPolicy,
@@ -1146,7 +1147,7 @@ export async function recordPerfBaseline(
 	const recordedAt = (options?.now?.() ?? new Date()).toISOString();
 	const environment = options?.environment ?? capturePerfEnvironment();
 	try {
-		mkdirSync(path.dirname(target), { recursive: true });
+		makeDirectorySync(path.dirname(target));
 		writeFileSync(
 			target,
 			renderPerfBaseline({ wallTimeMs: result.durationMs, check: check.id, recordedAt, environment }),

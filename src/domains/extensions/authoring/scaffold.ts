@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { resolvePackageRoot } from "../../../core/package-root.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { parseExtensionManifest } from "../discovery.js";
@@ -61,7 +62,7 @@ export function scaffoldExtension(
 			2,
 		)}\n`,
 	});
-	mkdirSync(target, { recursive: true });
+	makeDirectorySync(target);
 	for (const file of files) safeResourceWrite(join(target, file.path), file.text);
 	return target;
 }

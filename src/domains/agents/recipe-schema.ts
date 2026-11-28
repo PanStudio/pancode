@@ -25,10 +25,9 @@ import {
 /**
  * The v1 recipe frontmatter schema, split into the keys every recipe must
  * declare and the keys it may. `audience` is required only of a shipped recipe;
- * any other recipe takes `custom` from where it lives and must not declare it.
- * Exported because `scripts/check-release.mjs` enforces the same schema against
- * the built recipes in the tarball and used to carry its own copy of the list,
- * which drifted the moment `product` was added.
+ * any other recipe takes `custom` from where it lives. Exported because `scripts/check-release.mjs`
+ * enforces the same schema against the built recipes in the tarball and used to
+ * carry its own copy of the list, which drifted the moment `product` was added.
  * A contract test holds the gate against these two arrays.
  */
 const RECIPE_KEYS = [
@@ -89,23 +88,18 @@ function enumArray<T extends string>(value: unknown, path: string, predicate: (v
  * itself from `pancode agents` while staying reachable by internal orchestration,
  * and one declaring `base` would present itself as shipped. Only recipes PanCode
  * ships declare an audience; everything discovered under a plugin, user or
- * project root is `custom` by location and must not carry the line at all, not
- * even `audience: custom`. Any declaration is rejected rather than coerced,
- * because a recipe whose audience was quietly rewritten is a recipe whose
- * author still believes it is hidden.
+ * project root is `custom` by location and may omit the line. Any other claim is
+ * rejected rather than coerced, because a recipe whose audience was quietly
+ * rewritten is a recipe whose author still believes it is hidden.
  */
-function parseAudience(
-	frontmatter: Record<string, unknown>,
-	source: AgentRecipe["source"],
-	filepath: string,
-): AgentAudience {
+function parseAudience(value: unknown, source: AgentRecipe["source"], filepath: string): AgentAudience {
 	if (source !== "builtin") {
-		if (!("audience" in frontmatter)) return "custom";
+		if (value === undefined || value === "custom") return "custom";
 		throw new Error(
-			`agent recipe: ${filepath}: audience is set by where the recipe lives (a ${source} recipe is always 'custom'); remove the audience line`,
+			`agent recipe: ${filepath}: audience is set by where the recipe lives, and a ${source} recipe is always 'custom'; remove the audience line`,
 		);
 	}
-	const audience = enumValue<AgentAudience>(frontmatter.audience, `${filepath}: audience`, isAgentAudience);
+	const audience = enumValue<AgentAudience>(value, `${filepath}: audience`, isAgentAudience);
 	if (audience === "custom") {
 		throw new Error(`agent recipe: ${filepath}: a builtin recipe must not declare audience 'custom'`);
 	}
@@ -338,7 +332,7 @@ export function parseAgentRecipeSchemaIssues(input: ParseRecipeSchemaInput): Par
 	issues.push(...skillProblems);
 	const audience =
 		"audience" in frontmatter || input.source !== "builtin"
-			? attempt("audience", () => parseAudience(frontmatter, input.source, filepath))
+			? attempt("audience", () => parseAudience(frontmatter.audience, input.source, filepath))
 			: undefined;
 	const category =
 		"category" in frontmatter

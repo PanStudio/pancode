@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -10,6 +10,7 @@ import { backgroundCapability } from "../../contracts/launch-capability.js";
 import { findLocalServer, type LocalServerMeta, launchTicket, showPage, waitForLocalServer } from "../local-server.js";
 import {
 	getVersionInfo,
+	makeDirectory,
 	readInstallerRecord,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
@@ -236,7 +237,7 @@ export async function installBackground(
 ) {
 	const capability = backgroundCapability(process.platform);
 	if (!capability.available) throw new Error(capability.reason);
-	await mkdir(directory, { recursive: true, mode: 0o700 });
+	await makeDirectory(directory, 0o700);
 	const info = await lstat(directory);
 	if (
 		!info.isDirectory() ||

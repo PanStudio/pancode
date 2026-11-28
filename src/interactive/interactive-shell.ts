@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { setShutdownTextWrapper } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
@@ -399,7 +399,7 @@ export function createProcessInteractiveShell(
 				if (testTui) return testTui;
 				// pi-tui dumps every rendered row here when a row overflows; keep the transcript out of the shared temp dir.
 				const logDirectory = join(pancodeStateDir(), "tui");
-				mkdirSync(logDirectory, { recursive: true, mode: 0o700 });
+				makeDirectorySync(logDirectory, 0o700);
 				return options.tuiMode === "fullscreen"
 					? new InstrumentedTuiAltScreen(
 							terminal,

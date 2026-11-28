@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
-	type AgentLedgerEntry,
-	parseAgentLedgerEntry,
+	parseLedgerDeltaFrame,
 	parseWorkerHookResult,
 	WORKER_PERMISSION_HOLD_LIMIT_MS,
 	WORKER_PERMISSION_HOLD_VERSION,
 	WORKER_STDIN_FRAME_MAX_BYTES,
 	type WorkerHookResultFrame,
+	type WorkerLedgerPage,
 	withinFrameBudget,
 } from "../lib/worker-wire/protocol.js";
 import { parseWorkerSpec, type WorkerSpec } from "../lib/worker-wire/spec-contract.js";
@@ -34,13 +34,14 @@ interface WorkerStdinDemux {
 	 */
 	onPermissionDecision(handler: (decision: WorkerPermissionDecision) => void): void;
 	/**
-	 * Register the handler for agent-ledger delta lines
-	 * (`{"type":"ledger_delta","entries":[...]}`). The orchestrator replays the
-	 * full board on subscription, which can land before the runtime wires its
-	 * handler, so batches that arrive early are buffered in order and flushed.
-	 * Single handler; a second registration replaces the first.
+	 * Register the handler for agent-ledger pages
+	 * (`{"type":"ledger_delta","view":...,"cursor":N,"entries":[...],"flows":{...},"acks":[...]}`).
+	 * The orchestrator pages the snapshot of the view on subscription, which can
+	 * land before the runtime wires its handler, so pages that arrive early are
+	 * buffered in order and flushed. Single handler; a second registration
+	 * replaces the first.
 	 */
-	onLedgerDelta(handler: (entries: ReadonlyArray<AgentLedgerEntry>) => void): void;
+	onLedgerDelta(handler: (page: WorkerLedgerPage) => void): void;
 	/**
 	 * Register the handler for extension hook answers
 	 * (`{"type":"hook_result","requestId":"...","effects":[...]}`). An answer
@@ -188,10 +189,10 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 	const pendingSteers: WorkerSteerMessage[] = [];
 	let permissionHandler: ((decision: WorkerPermissionDecision) => void) | null = null;
 	const pendingPermissionDecisions: WorkerPermissionDecision[] = [];
-	let ledgerDeltaHandler: ((entries: ReadonlyArray<AgentLedgerEntry>) => void) | null = null;
+	let ledgerDeltaHandler: ((page: WorkerLedgerPage) => void) | null = null;
 	let hookResultHandler: ((result: WorkerHookResultFrame) => void) | null = null;
 	let holdHandler: ((hold: WorkerPermissionHold) => void) | null = null;
-	const pendingLedgerDeltas: Array<ReadonlyArray<AgentLedgerEntry>> = [];
+	const pendingLedgerDeltas: WorkerLedgerPage[] = [];
 	let droppedLines = 0;
 	let channelCloseHandler: (() => void) | null = null;
 	let channelCloseDelivered = false;
@@ -258,12 +259,12 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 		pendingPermissionDecisions.push(entry);
 	}
 
-	function deliverLedgerDelta(entries: ReadonlyArray<AgentLedgerEntry>): void {
+	function deliverLedgerDelta(page: WorkerLedgerPage): void {
 		if (ledgerDeltaHandler) {
-			ledgerDeltaHandler(entries);
+			ledgerDeltaHandler(page);
 			return;
 		}
-		pendingLedgerDeltas.push(entries);
+		pendingLedgerDeltas.push(page);
 	}
 
 	function processPostSpecLine(line: string): void {
@@ -311,21 +312,12 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			return;
 		}
 		if (typeof value === "object" && value !== null && (value as { type?: unknown }).type === "ledger_delta") {
-			const raw = (value as { entries?: unknown }).entries;
-			if (!Array.isArray(raw)) {
+			const page = parseLedgerDeltaFrame(value);
+			if (page === null) {
 				droppedLines += 1;
 				return;
 			}
-			const entries: AgentLedgerEntry[] = [];
-			for (const candidate of raw) {
-				const entry = parseAgentLedgerEntry(candidate);
-				if (entry !== null) entries.push(entry);
-			}
-			if (entries.length === 0) {
-				droppedLines += 1;
-				return;
-			}
-			deliverLedgerDelta(entries);
+			deliverLedgerDelta(page);
 			return;
 		}
 		if (typeof value === "object" && value !== null && (value as { type?: unknown }).type === "hook_result") {
@@ -462,11 +454,11 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 		onPermissionHold(handler: (hold: WorkerPermissionHold) => void): void {
 			holdHandler = handler;
 		},
-		onLedgerDelta(handler: (entries: ReadonlyArray<AgentLedgerEntry>) => void): void {
+		onLedgerDelta(handler: (page: WorkerLedgerPage) => void): void {
 			ledgerDeltaHandler = handler;
 			while (pendingLedgerDeltas.length > 0) {
-				const batch = pendingLedgerDeltas.shift();
-				if (batch !== undefined) handler(batch);
+				const page = pendingLedgerDeltas.shift();
+				if (page !== undefined) handler(page);
 			}
 		},
 		awaitAdmission(expectedDigest: string, timeoutMs: number): Promise<void> {

@@ -3,6 +3,7 @@
 
 import type {
 	AgentLedgerBody,
+	LedgerRefusal,
 	WorkerGrantRequestFrame,
 	WorkerHookEffect,
 	WorkerHookRequest,
@@ -13,12 +14,7 @@ import { recordAgentLedgerDispute } from "../claims/index.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
 import { type FlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
 import { publishAgentLedgerEntry } from "./agent-ledger-hub.js";
-import {
-	type AgentLedgerAttribution,
-	appendAgentLedgerEntry,
-	MAX_AGENT_LEDGER_POSTS_PER_RUN,
-	readAgentLedger,
-} from "./agent-ledger-store.js";
+import { type AgentLedgerAttribution, appendAgentLedgerEntry, readAgentLedger } from "./agent-ledger-store.js";
 import type { AdmittedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { GRANT_DEADLINE_MARGIN_MS, operatorContainedYolo } from "./bundle-support.js";
@@ -148,51 +144,56 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// nothing else; every attribution field below is stamped from this
 	// process's own admission record, so no worker-supplied value can reach
 	// one. Attribution exists only once the run has an envelope, and the
-	// worker is already live before that, so a post that lands in the gap is
-	// held in order and appended the moment attribution exists. The hold is
-	// bounded by the per-run cap, which is what the append would refuse past
-	// anyway.
+	// worker is already live before that, so a proposal that lands in the gap
+	// is held in order and appended the moment attribution exists; its ack
+	// waits with it. The control lane bounds proposals per attempt, which
+	// bounds the hold.
 	const agentLedgerId = attempt.spec.ledger?.id ?? null;
 	attempt.agentLedgerAttribution = null;
 	attempt.unsubscribeAgentLedger = null;
-	const heldLedgerPosts: Array<{ body: AgentLedgerBody; flowRestrictions?: FlowRestrictionSet }> = [];
-	const appendLedgerPost = (
+	type LedgerAnswer = { id: string } | { refusal: LedgerRefusal };
+	const heldLedgerPosts: Array<{
+		body: AgentLedgerBody;
+		flowRestrictions?: FlowRestrictionSet;
+		answer: (outcome: LedgerAnswer) => void;
+	}> = [];
+	const appendLedgerPost = async (
 		attribution: AgentLedgerAttribution,
 		body: AgentLedgerBody,
 		flowRestrictions?: FlowRestrictionSet,
-	): void => {
-		if (agentLedgerId === null) return;
+	): Promise<LedgerAnswer> => {
+		if (agentLedgerId === null) return { refusal: "ledger-closed" };
 		const carried = mergeFlowRestrictions(attempt.spec.flowRestrictions, flowRestrictions);
 		attempt.trustedFlow = mergeFlowRestrictions(attempt.trustedFlow, carried);
-		void appendAgentLedgerEntry(
-			agentLedgerId,
-			{ ...attribution, ...(carried ? { flowRestrictions: carried } : {}) },
-			body,
-		)
-			.then(async (result) => {
-				if (!result.ok) return;
-				publishAgentLedgerEntry(agentLedgerId, result.entry);
-				// A failing review outlives this dispatch as a dispute in the project's claims log (#406); the ledger
-				// itself is a ring of recent dispatches no later session reads.
-				if (result.entry.body.kind === "review" && !result.entry.body.passed)
-					await recordAgentLedgerDispute({
-						ledgerId: agentLedgerId,
-						review: result.entry,
-						entries: readAgentLedger(agentLedgerId)?.entries ?? [],
-						projectCwd: lifecycle.cwd,
-					});
-			})
-			.catch((error) => reportDispatchDiagnostic(`append agent ledger entry for ${attribution.runId}`, error));
-	};
-	const onLedgerPost = (body: AgentLedgerBody, flowRestrictions?: FlowRestrictionSet): void => {
-		if (agentLedgerId === null) return;
-		const attribution = attempt.agentLedgerAttribution;
-		if (attribution === null) {
-			if (heldLedgerPosts.length < MAX_AGENT_LEDGER_POSTS_PER_RUN)
-				heldLedgerPosts.push({ body, ...(flowRestrictions ? { flowRestrictions } : {}) });
-			return;
+		try {
+			const result = await appendAgentLedgerEntry(
+				agentLedgerId,
+				{ ...attribution, ...(carried ? { flowRestrictions: carried } : {}) },
+				body,
+			);
+			if (!result.ok) return { refusal: result.refusal === "per-run-cap" ? "post-budget" : result.refusal };
+			publishAgentLedgerEntry(agentLedgerId, result.entry);
+			// A failing review outlives this dispatch as a dispute in the project's claims log (#406); the ledger
+			// itself is a ring of recent dispatches no later session reads.
+			if (result.entry.body.kind === "review" && !result.entry.body.passed)
+				await recordAgentLedgerDispute({
+					ledgerId: agentLedgerId,
+					review: result.entry,
+					entries: readAgentLedger(agentLedgerId)?.entries ?? [],
+					projectCwd: lifecycle.cwd,
+				}).catch((error) => reportDispatchDiagnostic(`record agent ledger dispute for ${attribution.runId}`, error));
+			return { id: result.entry.id };
+		} catch (error) {
+			reportDispatchDiagnostic(`append agent ledger entry for ${attribution.runId}`, error);
+			return { refusal: "append-failed" };
 		}
-		appendLedgerPost(attribution, body, flowRestrictions);
+	};
+	const onLedgerPropose = (body: AgentLedgerBody, flowRestrictions?: FlowRestrictionSet): Promise<LedgerAnswer> => {
+		const attribution = attempt.agentLedgerAttribution;
+		if (attribution !== null) return appendLedgerPost(attribution, body, flowRestrictions);
+		return new Promise<LedgerAnswer>((answer) => {
+			heldLedgerPosts.push({ body, ...(flowRestrictions ? { flowRestrictions } : {}), answer });
+		});
 	};
 	// A model this worker loaded is this process's to release at exit, and
 	// stays out of mid-session eviction until then (#379). The report is
@@ -356,7 +357,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		agentLedgerId,
 		heldLedgerPosts,
 		appendLedgerPost,
-		onLedgerPost,
+		onLedgerPropose,
 		onModelLoaded,
 		onGrantRequest,
 		onHookRequest,

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { validateHubPack } from "../hub/hub-validation.js";
 import { loadPromptTemplates } from "../hub/prompts/loader.js";
@@ -845,7 +846,7 @@ export function applyInteropAdoption(
 			staging = mkdtempSync(path.join(tmpdir(), "pancode-interop-adopt-"));
 			for (const [file, text] of Object.entries(entry.files)) {
 				const target = path.join(staging, file);
-				mkdirSync(path.dirname(target), { recursive: true });
+				makeDirectorySync(path.dirname(target));
 				writeFileSync(target, text, { mode: 0o644 });
 			}
 			const candidate = readPluginManifest(staging);

@@ -102,8 +102,7 @@ export async function runDetached(
 		return { kind: "error", message: "dispatch: detach is not supported in this context" };
 	}
 	const ledgerId = await openDetachedLedger(requests);
-	const ledgered =
-		ledgerId === null ? requests : requests.map((request) => ({ ...request, ledger: { id: ledgerId, sequence: 0 } }));
+	const ledgered = ledgerId === null ? requests : requests.map((request) => ({ ...request, ledger: { id: ledgerId } }));
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
 		handle,

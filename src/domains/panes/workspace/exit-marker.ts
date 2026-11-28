@@ -11,7 +11,7 @@
  * that path, the launcher because it chose it and the pane because herdr
  * hands every pane `HERDR_SOCKET_PATH`, so they agree on it without a variable
  * of PanCode's own having to survive the pane host's environment, and on either
- * platform layout (src/domains/mux/workspace/platform.ts).
+ * platform layout (src/domains/panes/workspace/platform.ts).
  */
 
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";

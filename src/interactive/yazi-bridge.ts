@@ -2,13 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { writeDiagnostic } from "../core/diagnostics.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { pancodeCacheDir } from "../core/xdg.js";
-import type { MuxContract } from "../domains/mux/index.js";
-import { YAZI_DOCK_EVENT, type YaziEvent } from "../domains/mux/yazi/event-stream.js";
-import { ensureYaziProfile, yaziProfileDir } from "../domains/mux/yazi/profile.js";
+import type { MuxContract } from "../domains/panes/index.js";
+import { YAZI_DOCK_EVENT, type YaziEvent } from "../domains/panes/yazi/event-stream.js";
+import { ensureYaziProfile, yaziProfileDir } from "../domains/panes/yazi/profile.js";
 import {
 	createYaziSession,
 	resolveYaziBinaries,
@@ -18,7 +19,7 @@ import {
 	type YaziSessionMode,
 	type YaziSessionOpenResult,
 	type YaziSessionOptions,
-} from "../domains/mux/yazi/session.js";
+} from "../domains/panes/yazi/session.js";
 
 const YAZI_PICK_MAX_PATHS = 32;
 const YAZI_PICK_MAX_CHARS = 4096;
@@ -148,7 +149,7 @@ export async function runYaziTerminalChooser(options: YaziTerminalChooserOptions
 
 	const cacheDir = options.cacheDir ?? pancodeCacheDir();
 	const sessionsDir = join(cacheDir, "yazi", "sessions");
-	mkdirSync(sessionsDir, { recursive: true });
+	makeDirectorySync(sessionsDir);
 	const sessionId = options.sessionId ?? randomUUID();
 	const chooserPath = join(sessionsDir, `${sessionId}.chooser`);
 	const cwdPath = join(sessionsDir, `${sessionId}.cwd`);

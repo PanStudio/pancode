@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { makeDirectorySync } from "../core/make-directory.js";
 import type { TuiRenderObserver, TuiRenderPhase } from "../engine/tui.js";
 
 /** The trace format is append-only JSONL so partial sessions remain readable. */
@@ -215,7 +216,7 @@ function classifyInputWedge(
  */
 export function writeInputWedgeDump(stateDir: string, snapshot: InputWedgeSnapshot): string {
 	const directory = join(stateDir, INPUT_WEDGE_DUMP_DIRNAME);
-	mkdirSync(directory, { recursive: true });
+	makeDirectorySync(directory);
 	const stamp = new Date(snapshot.atEpochMs).toISOString().replace(/[:.]/gu, "-");
 	const path = join(directory, `${stamp}-${snapshot.pid}.json`);
 	writeFileSync(path, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
@@ -407,7 +408,7 @@ export function createRenderTrace(
 ): RenderTrace {
 	// Initialization happens before the terminal/TUI starts, never in a frame.
 	if (path !== null) {
-		mkdirSync(dirname(path), { recursive: true });
+		makeDirectorySync(dirname(path));
 		writeFileSync(path, "", "utf8");
 	}
 	const openedAt = now();

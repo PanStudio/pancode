@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import { settingsPath, withSettingsLock } from "../core/config.js";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "../core/defaults.js";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { validateSettings } from "../core/settings-validate.js";
@@ -107,7 +108,7 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 			if (trustBefore && captureProjectSurface(deps.cwd, "settings").contentHash !== trustBefore.contentHash) {
 				throw new Error("project settings changed while the editor was open; edit it again");
 			}
-			mkdirSync(dirname(file), { recursive: true });
+			makeDirectorySync(dirname(file));
 			safeResourceWrite(file, next, { encoding: "utf8", mode: SETTINGS_FILE_MODE, backup: original !== null });
 			if (trustBefore) {
 				const after = captureProjectSurface(deps.cwd, "settings");

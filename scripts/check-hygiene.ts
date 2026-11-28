@@ -749,6 +749,53 @@ function checkTierDiscipline(): void {
 }
 
 // ---------------------------------------------------------------------------
+// recursive-mkdir: Node's recursive mkdir before 26.12 (nodejs/node#66340) retries ENOENT without a bound below a
+// dead directory, and the sync form never returns to the event loop. Every recursive create goes through
+// src/core/make-directory.ts; retire this rule with the helper once the Node floor carries the fix.
+// ---------------------------------------------------------------------------
+const RECURSIVE_MKDIR_HOME = "src/core/make-directory.ts";
+const MKDIR_NAMES = new Set(["mkdir", "mkdirSync"]);
+
+function checkRecursiveMkdir(): void {
+	const files = [...typescriptSources(join(root, "src")), ...typescriptSources(join(root, "apps/pancode-gui/server"))];
+	const offenders: string[] = [];
+	for (const file of files) {
+		const path = relative(root, file);
+		if (path === RECURSIVE_MKDIR_HOME) continue;
+		const text = readFileSync(file, "utf8");
+		if (!text.includes("mkdir") || !text.includes("recursive")) continue;
+		const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+		const visit = (node: ts.Node): void => {
+			if (ts.isCallExpression(node)) {
+				const callee = node.expression;
+				const name = ts.isIdentifier(callee)
+					? callee.text
+					: ts.isPropertyAccessExpression(callee)
+						? callee.name.text
+						: undefined;
+				const recursive = node.arguments.some(
+					(argument) =>
+						ts.isObjectLiteralExpression(argument) &&
+						argument.properties.some(
+							(property) =>
+								property.name !== undefined && ts.isIdentifier(property.name) && property.name.text === "recursive",
+						),
+				);
+				if (name !== undefined && MKDIR_NAMES.has(name) && recursive)
+					offenders.push(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(source);
+	}
+	if (offenders.length > 0)
+		fail(
+			"recursive-mkdir",
+			`a recursive mkdir can spin forever below a dead directory on Node < 26.12; call makeDirectorySync or makeDirectory from ${RECURSIVE_MKDIR_HOME}:\n  ${offenders.join("\n  ")}`,
+		);
+}
+
+// ---------------------------------------------------------------------------
 // glyph-discipline: ASCII mode is a promise about chrome (spec 2.6). Every ASCII_GLYPHS value is ASCII bytes, and the
 // non-ASCII string literals left outside theme/ and src/core/glyphs.ts are counted so the sweep can see them shrink.
 // ---------------------------------------------------------------------------
@@ -1600,6 +1647,7 @@ const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["theme-discipline", checkThemeDiscipline],
 	["tier-discipline", checkTierDiscipline],
 	["glyph-discipline", checkGlyphDiscipline],
+	["recursive-mkdir", checkRecursiveMkdir],
 	["packaging", checkPackaging],
 	["gitignored-reference", checkGitignoredReference],
 	["tracked-ignored", checkTrackedIgnored],

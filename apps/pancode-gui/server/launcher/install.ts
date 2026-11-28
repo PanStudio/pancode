@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
-import { xdgBaseDir } from "../pancode/http-shims.js";
+import { makeDirectory, xdgBaseDir } from "../pancode/http-shims.js";
 import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from "./desktop-entry.js";
 import { missing, sha256Hex } from "./fs-util.js";
 
@@ -119,7 +119,7 @@ export async function installLauncher(prefix: string, paths: LaunchPaths) {
 	const state = await launcherStatus(prefix);
 	if (state.status === "installed" && (await contents(state.entry)) === entry) return state;
 	if (state.status !== "absent") throw new Error(await launcherClash(state, prefix));
-	await mkdir(state.directory, { recursive: true });
+	await makeDirectory(state.directory);
 	await launcherFiles(prefix);
 	try {
 		await writeFile(state.entry, entry, { flag: "wx", mode: 0o644 });

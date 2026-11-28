@@ -49,9 +49,17 @@ const NO_LEDGER = "There is no coordination ledger for this run: no peers are ru
 
 /** Turn one refusal token from the port into a sentence a model can act on. */
 function refusalMessage(reason: string): string {
-	if (reason === "per-run-cap") return "this run has used all 20 of its ledger posts; nothing further is postable";
+	if (reason === "per-run-cap" || reason === "post-budget")
+		return "this run has used all 20 of its ledger posts; nothing further is postable";
 	if (reason === "no-ledger") return NO_LEDGER;
 	if (reason === "invalid-body") return "that entry does not fit the ledger bounds";
+	if (reason === "too-large") return "that entry is larger than one ledger entry may be; shorten it";
+	if (reason === "ledger-closed") return "the ledger is closed; nothing further is postable";
+	if (reason === "ledger-full") return "the ledger is full; nothing further is postable";
+	if (reason === "append-failed") return "the orchestrator could not append the entry; it was not posted";
+	if (reason === "channel-closed") return "the orchestrator channel is closed; the entry was not posted";
+	if (reason === "outcome-unknown")
+		return "the orchestrator channel closed before it answered; the entry may or may not be on the board";
 	return reason;
 }
 
@@ -254,8 +262,8 @@ export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
 			const output = boardOutput(port, [], undefined) ?? NO_LEDGER;
 			return {
 				kind: "ok",
-				output: `submitted a ${body.kind}; admission is confirmed when its attributed entry appears on the board\n\n${output}`,
-				details: { action: "post", kind: body.kind, ledger: true, ...flowDetails() },
+				output: `posted a ${body.kind} as ${posted.id}\n\n${output}`,
+				details: { action: "post", kind: body.kind, id: posted.id, ledger: true, ...flowDetails() },
 			};
 		},
 	};

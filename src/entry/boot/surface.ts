@@ -38,8 +38,8 @@ import type { MemoryInterventionRegistration } from "../../domains/memory/interv
 import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { TaskMemoryHandoffSeedOutcome } from "../../domains/memory/task-memory-handoff.js";
 import type { HistoryReviewActivity } from "../../domains/memory/task-memory-status.js";
-import type { MuxContract } from "../../domains/mux/contract.js";
-import type { PanesOperations } from "../../domains/mux/operations.js";
+import type { MuxContract } from "../../domains/panes/contract.js";
+import type { PanesOperations } from "../../domains/panes/operations.js";
 import type { PluginSnapshot } from "../../domains/plugins/types.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { ReportSessionFacts } from "../../domains/report/environment.js";

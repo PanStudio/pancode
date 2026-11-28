@@ -24,9 +24,10 @@
  * it never opens a host either.
  */
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { relaunchScript } from "../core/relaunch-script.js";
 import type { BootOptions } from "../entry/boot-options.js";
 
@@ -86,7 +87,7 @@ function recentInstallFailure(stamp: string, version: string, now: number): bool
 
 function writeStamp(stamp: string, version: string): void {
 	try {
-		mkdirSync(dirname(stamp), { recursive: true, mode: 0o700 });
+		makeDirectorySync(dirname(stamp), 0o700);
 		writeFileSync(stamp, `${JSON.stringify({ version, at: Date.now() })}\n`, { mode: 0o600 });
 	} catch {
 		// Without the stamp the next launch says it again.
@@ -158,7 +159,7 @@ export async function maybeLaunchWorkspace(
 	options: Pick<BootOptions, "headless" | "acp" | "panes">,
 	settings: PancodeSettings,
 ): Promise<number | null> {
-	const { isPancodeHostSocket } = await import("../domains/mux/workspace/platform.js");
+	const { isPancodeHostSocket } = await import("../domains/panes/workspace/platform.js");
 	const eligibility = workspaceEligibility({
 		options,
 		env: process.env,
@@ -171,8 +172,8 @@ export async function maybeLaunchWorkspace(
 	const herdr = await vendoredHerdr();
 	if (herdr === null) return null;
 
-	const { launchWorkspace } = await import("../domains/mux/workspace/launch.js");
-	const { pancodePaneEnv } = await import("../domains/mux/child-env.js");
+	const { launchWorkspace } = await import("../domains/panes/workspace/launch.js");
+	const { pancodePaneEnv } = await import("../domains/panes/child-env.js");
 	// The pane starts PanCode before the host's client is attached, and until then the host cannot say what the
 	// terminal paints behind it or how large it is. This process still owns the real terminal, so it asks and
 	// hands both on.

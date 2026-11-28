@@ -6,7 +6,6 @@ import {
 	existsSync,
 	fstatSync,
 	fsyncSync,
-	mkdirSync,
 	openSync,
 	readFileSync,
 	readSync,
@@ -16,6 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { type CanonicalCheckout, canonicalCheckout } from "../../core/project-root.js";
 import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
@@ -489,7 +489,7 @@ async function appendLines(project: string, lines: (context: AppendContext) => s
 	const path = claimsLogPath(project);
 	const dir = dirname(path);
 	const created = !existsSync(dir);
-	mkdirSync(dir, { recursive: true });
+	makeDirectorySync(dir);
 	let result: ClaimsIndex = emptyIndex();
 	await withStateFileLock(path, () => {
 		const fd = openSync(path, "a+", 0o600);

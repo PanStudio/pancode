@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { MuxDetection } from "../../src/domains/mux/detect.js";
-import { createDockController, type DockState } from "../../src/domains/mux/dock-controller.js";
-import type { MuxClient, MuxPaneMoveRequest } from "../../src/domains/mux/socket-client.js";
-import type { MuxPaneRecord } from "../../src/domains/mux/types.js";
+import type { MuxDetection } from "../../src/domains/panes/detect.js";
+import { createDockController, type DockState } from "../../src/domains/panes/dock-controller.js";
+import type { MuxClient, MuxPaneMoveRequest } from "../../src/domains/panes/socket-client.js";
+import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
 import { describePanesLeftBehind } from "../../src/interactive/panes-runtime.js";
 
 function record(paneId: string, label: string, purpose: MuxPaneRecord["purpose"] = "utility"): MuxPaneRecord {
