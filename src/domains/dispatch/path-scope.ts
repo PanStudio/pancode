@@ -591,7 +591,7 @@ export function runLedgerProjection(
 	const source = req.intent !== undefined ? "intent" : (req.writeRoots?.length ?? 0) > 0 ? "write-roots" : "none";
 	return {
 		version: 1,
-		ledgerId: req.ledger?.id ?? null,
+		board: req.ledger === undefined ? null : { ledger: req.ledger.id, collective: req.ledger.collective },
 		readRoots: req.intent !== undefined ? [...req.intent.readRoots] : [],
 		writeRoots: source === "none" ? [] : [...scope.writeBoundaries],
 		scopeSource: source,

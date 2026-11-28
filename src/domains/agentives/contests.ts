@@ -9,7 +9,8 @@
 import { createHash } from "node:crypto";
 import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
 import type { CollectiveView } from "./fold.js";
-import { AgentLedger } from "./ledger.js";
+import { hostLedger, releaseHostLedger } from "./host.js";
+import type { AgentLedger } from "./ledger.js";
 
 export type ContestIsolation = "enforced" | "unenforced";
 export type AttemptOutcome = BodyOf<"attempt.end">["outcome"];
@@ -196,13 +197,10 @@ export interface ContestBoard {
 
 /** Open a `competitors` / `slot` collective for `dispatch(compete)`. Returns null if the store cannot open. */
 export async function openContestBoard(options: ContestBoardOptions): Promise<ContestBoard | null> {
+	const ledgerId = normalizeLedgerId(options.ledgerId);
 	let ledger: AgentLedger;
 	try {
-		ledger = await AgentLedger.open({
-			ledger: normalizeLedgerId(options.ledgerId),
-			owned: () => true,
-			...(options.root ? { root: options.root } : {}),
-		});
+		ledger = await hostLedger(ledgerId, options.root || undefined);
 	} catch {
 		return null;
 	}
@@ -226,7 +224,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 		},
 	});
 	if (opened === null) {
-		await ledger.close().catch(() => {});
+		await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
 		return null;
 	}
 	safeRecord(ledger, {
@@ -343,7 +341,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 					},
 				});
 			}
-			await ledger.close().catch(() => {});
+			await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
 		},
 	};
 }
@@ -380,13 +378,10 @@ export interface CouncilBoard {
 
 /** Open a `peers` / `round` collective for `dispatch(council)`. Returns null if the store cannot open. */
 export async function openCouncilBoard(options: CouncilBoardOptions): Promise<CouncilBoard | null> {
+	const ledgerId = normalizeLedgerId(options.ledgerId);
 	let ledger: AgentLedger;
 	try {
-		ledger = await AgentLedger.open({
-			ledger: normalizeLedgerId(options.ledgerId),
-			owned: () => true,
-			...(options.root ? { root: options.root } : {}),
-		});
+		ledger = await hostLedger(ledgerId, options.root || undefined);
 	} catch {
 		return null;
 	}
@@ -410,7 +405,7 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 		},
 	});
 	if (opened === null) {
-		await ledger.close().catch(() => {});
+		await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
 		return null;
 	}
 	const briefDigest = toDigest(undefined, options.brief);
@@ -523,7 +518,7 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 					},
 				});
 			}
-			await ledger.close().catch(() => {});
+			await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
 		},
 	};
 }
@@ -559,13 +554,10 @@ export interface ReviewBoard {
 
 /** Open a `serialized` / `gate` collective for `dispatch(review)`. Returns null if the store cannot open. */
 export async function openReviewBoard(options: ReviewBoardOptions): Promise<ReviewBoard | null> {
+	const ledgerId = normalizeLedgerId(options.ledgerId);
 	let ledger: AgentLedger;
 	try {
-		ledger = await AgentLedger.open({
-			ledger: normalizeLedgerId(options.ledgerId),
-			owned: () => true,
-			...(options.root ? { root: options.root } : {}),
-		});
+		ledger = await hostLedger(ledgerId, options.root || undefined);
 	} catch {
 		return null;
 	}
@@ -588,7 +580,7 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 		},
 	});
 	if (opened === null) {
-		await ledger.close().catch(() => {});
+		await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
 		return null;
 	}
 	safeRecord(ledger, {
@@ -694,7 +686,7 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 					},
 				});
 			}
-			await ledger.close().catch(() => {});
+			await releaseHostLedger(ledgerId, options.root || undefined).catch(() => {});
 		},
 	};
 }
