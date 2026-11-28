@@ -39,12 +39,14 @@ export type {
 	TaskView,
 	VerdictView,
 } from "./fold.js";
-export { foldLedger, pendingCollectiveDecisions, unsettledCloseBlockers } from "./fold.js";
+export { foldLedger, grantOpen, pendingCollectiveDecisions, pendingGrants, unsettledCloseBlockers } from "./fold.js";
 export type { RefuseProposalResult, ReviseGraphInput, ReviseGraphResult } from "./graph-edits.js";
 export { pendingGraphProposals, refuseGraphProposal, reviseCollectiveGraph } from "./graph-edits.js";
 export type {
 	AttemptEnd,
 	DetachCollectiveInput,
+	GrantFact,
+	LedgerSeat,
 	LedgerSeatRef,
 	OpenCollectiveInput,
 	OpenPeerCollectiveInput,
@@ -56,6 +58,7 @@ export {
 	assignSeat,
 	closeCollective,
 	collectCollective,
+	collectiveGrants,
 	deleteLedger,
 	detachCollective,
 	endSeat,
@@ -69,6 +72,7 @@ export {
 	openCollective,
 	openPeerCollective,
 	readLedgerSource,
+	recordGrant,
 	releaseHostLedger,
 	SESSIONLESS_COLLECTOR,
 	skipTasks,

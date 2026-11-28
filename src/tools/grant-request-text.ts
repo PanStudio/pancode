@@ -40,13 +40,32 @@ export function requestsAwaitingMain(
 	const ids = new Set(runIds);
 	return grants
 		.list({ pendingOnly: true })
-		.filter(
-			(view) =>
-				view.approvalAuthority === "main" &&
-				view.forwardedByMain !== true &&
-				view.reviewer === undefined &&
-				(ids.has(view.runId) || ids.has(view.rootRunId)),
-		);
+		.filter((view) => awaitsMain(view) && (ids.has(view.runId) || ids.has(view.rootRunId)));
+}
+
+function awaitsMain(view: WorkerGrantView): boolean {
+	return (
+		view.state === "pending" &&
+		view.approvalAuthority === "main" &&
+		view.forwardedByMain !== true &&
+		view.reviewer === undefined
+	);
+}
+
+/**
+ * The requests a collective's ledger shows pending that main decides (agentives D4). The ledger says which requests
+ * exist; the broker, which alone decides them, says whether each still waits and on whom.
+ */
+export function collectiveRequestsAwaitingMain(
+	dispatch: Pick<DispatchContract, "grants">,
+	pendingRequestIds: ReadonlyArray<string>,
+): WorkerGrantView[] {
+	const grants = dispatch.grants;
+	if (grants === undefined) return [];
+	return pendingRequestIds.flatMap((requestId) => {
+		const view = grants.get(requestId);
+		return view !== null && awaitsMain(view) ? [view] : [];
+	});
 }
 
 /** Every pending request of these runs, whoever decides it. */
