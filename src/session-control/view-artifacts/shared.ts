@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-
 import { statSync } from "node:fs";
 import { isRecord } from "../../core/type-guards.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
