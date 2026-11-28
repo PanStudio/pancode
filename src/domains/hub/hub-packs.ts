@@ -25,6 +25,7 @@ import {
 	pluginContentDigest,
 	readPluginInstallRecord,
 	readPluginManifest,
+	readServedPlugins,
 	withPluginScopeLock,
 } from "../plugins/index.js";
 
@@ -76,7 +77,7 @@ export function extensionHubCopy(entry: InstalledExtension): HubInstalledPack {
 export function listInstalledHubPacks(cwd = process.cwd(), options: PluginListOptions = {}): HubInstalledPack[] {
 	return [
 		...listInstalledPlugins(cwd, options),
-		...listInstalledExtensions(cwd, options)
+		...listInstalledExtensions(readServedPlugins, cwd, options)
 			.filter((entry) => entry.scope !== "dev")
 			.map(extensionHubCopy),
 	];
@@ -134,7 +135,7 @@ export function observeHubCopy(scope: PluginScope, id: string, cwd: string, kind
 	if (kind !== "extension") return observePluginCopy(scope, id, cwd);
 	const root = path.join(extensionBaseDir(scope, cwd), id);
 	const saved = readExtensionInstallRecord(id, { cwd, scope });
-	const copy = listInstalledExtensions(cwd, { scope, all: true }).find((entry) => entry.id === id);
+	const copy = listInstalledExtensions(readServedPlugins, cwd, { scope, all: true }).find((entry) => entry.id === id);
 	return {
 		scope,
 		id,

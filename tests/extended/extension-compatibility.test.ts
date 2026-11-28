@@ -13,6 +13,7 @@ import {
 import { loadManifestFromRoot, parseExtensionManifest } from "../../src/domains/extensions/discovery.js";
 import { enableExtension, installExtension, listInstalledExtensions } from "../../src/domains/extensions/index.js";
 import { getVersionInfo } from "../../src/domains/install/version.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 
 const roots: string[] = [];
@@ -123,7 +124,7 @@ describe("contracts/extension PanCode compatibility", () => {
 		deepStrictEqual(result.diagnostics, []);
 		strictEqual(result.extension.compatible, true);
 		trustProjectPackages(project, "extensions");
-		const [listed] = listInstalledExtensions(project, { scope: "project", all: true });
+		const [listed] = listInstalledExtensions(readServedPlugins, project, { scope: "project", all: true });
 		strictEqual(listed?.compatible, true);
 		strictEqual(listed?.effective, true);
 	});
@@ -136,7 +137,7 @@ describe("contracts/extension PanCode compatibility", () => {
 		const candidate = loadManifestFromRoot(installedRoot);
 		strictEqual(candidate.valid, false);
 		ok(candidate.manifest, "a syntactically valid incompatible manifest remains diagnosable");
-		const loaded = listInstalledExtensions(project);
+		const loaded = listInstalledExtensions(readServedPlugins, project);
 		strictEqual(loaded.length, 1);
 		strictEqual(loaded[0]?.compatible, false);
 		strictEqual(loaded[0]?.effective, false);
@@ -160,7 +161,7 @@ describe("contracts/extension PanCode compatibility", () => {
 		mkdirSync(path.join(outside, "payload"));
 		symlinkSync(path.join(outside, "payload"), path.join(projectRoot, "payload"), "dir");
 
-		const loaded = listInstalledExtensions(project);
+		const loaded = listInstalledExtensions(readServedPlugins, project);
 		strictEqual(loaded.length, 2, "the invalid higher-precedence package remains visible");
 		const user = loaded.find((entry) => entry.scope === "user");
 		const projectEntry = loaded.find((entry) => entry.scope === "project");
@@ -175,7 +176,9 @@ describe("contracts/extension PanCode compatibility", () => {
 		const enabled = enableExtension("winner-contract", { cwd: project, scope: "project" });
 		trustProjectPackages(project, "extensions");
 		strictEqual(enabled.extension?.enabled, true);
-		const reenabled = listInstalledExtensions(project, { scope: "project" }).find((entry) => entry.scope === "project");
+		const reenabled = listInstalledExtensions(readServedPlugins, project, { scope: "project" }).find(
+			(entry) => entry.scope === "project",
+		);
 		strictEqual(reenabled?.enabled, true);
 		strictEqual(reenabled?.loadable, false, "enabling cannot override package admission");
 	});

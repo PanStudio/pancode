@@ -11,12 +11,13 @@ import { createAgentsDomainModule } from "../../src/domains/agents/module.js";
 import { ConfigDomainModule } from "../../src/domains/config/module.js";
 import { createContextDomainModule } from "../../src/domains/context/module.js";
 import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
-import { ExtensionsDomainModule } from "../../src/domains/extensions/module.js";
+import { createExtensionsDomainModule } from "../../src/domains/extensions/module.js";
 import { HubDomainModule } from "../../src/domains/hub/module.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { InteropDomainModule } from "../../src/domains/interop/module.js";
 import { createMiddlewareDomain } from "../../src/domains/middleware/module.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { PluginsDomainModule } from "../../src/domains/plugins/module.js";
 import { createPromptsDomainModule } from "../../src/domains/prompts/module.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
@@ -51,7 +52,7 @@ describe("external-agent settings reach the session prompt cache", { concurrency
 		const loaded = await loadDomains([
 			ConfigDomainModule,
 			SafetyDomainModule,
-			ExtensionsDomainModule,
+			createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 			PluginsDomainModule,
 			HubDomainModule,
 			createAgentsDomainModule({ loadSkills }),

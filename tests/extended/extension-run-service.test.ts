@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import {
@@ -54,7 +55,7 @@ import {
 	type ExtensionRunServiceDeps,
 } from "../../src/domains/extensions/services/runs.js";
 import { createExtensionRequestScope } from "../../src/domains/extensions/services/scope.js";
-import { disableExtension, installExtension } from "../../src/domains/extensions/state.js";
+import { disableExtension, installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import {
 	CLAUDE_AGENT_SDK_VERSION,
 	ClaudeAgentSdkUnavailableError,
@@ -65,6 +66,7 @@ import {
 	CopilotSdkUnavailableError,
 	resolveCopilotSdkEntry,
 } from "../../src/domains/install/copilot-sdk-install.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { foldRunDigest } from "../../src/domains/session/run-digest.js";
 import { findPinnedProgram, resolveVendoredBinary } from "../../src/lib/programs/index.js";
@@ -704,6 +706,7 @@ export default function (api) {
 		process.chdir(repo);
 
 		const writer = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "s1", mode: "interactive" }),
 			isIdle: () => true,
 		});
@@ -721,6 +724,7 @@ export default function (api) {
 
 		// In a read-only session from a subdirectory, pack-alpha reads its own projectDir but cannot write to it.
 		const reader = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: sub, sessionId: "s2", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "pack-alpha",
@@ -741,6 +745,7 @@ export default function (api) {
 		rmSync(join(repo, ".pancode", "data", "pack-alpha"), { recursive: true });
 		symlinkSync(tmpdir(), join(repo, ".pancode", "data", "pack-alpha"));
 		const badReader = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "s3", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "pack-alpha",
@@ -816,6 +821,7 @@ describe("an installed extension's work services", () => {
 	it("a long command reports progress and waits on a run it started; others get no progress", async (t) => {
 		const { cleanup, launch } = await installDriver(t);
 		const operator = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: process.cwd(), sessionId: "attended", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "driver",
@@ -984,6 +990,7 @@ describe("an installed extension's work services", () => {
 		assert.ok(installExtension(root, { cwd: repo, scope: "user" }).extension?.loadable);
 		process.chdir(repo);
 		const operator = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "attended", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "wt-scope",
@@ -1174,6 +1181,7 @@ describe("a runtime that declares worktrees", () => {
 		assert.ok(installExtension(noservice, { cwd: repo, scope: "user" }).extension?.loadable);
 		process.chdir(repo);
 		const operator = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "attended", mode: "interactive" }),
 			isIdle: () => true,
 		});
@@ -1209,6 +1217,7 @@ describe("a runtime that declares worktrees", () => {
 		assert.ok(parent !== undefined);
 		assert.throws(() => assertPlainWorktreeParent(parent), /not a plain directory/u);
 		const badReader = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "ro", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "wt-read",

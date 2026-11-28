@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,12 @@ import { createExtensionRuntimeHookBridge, type ExtensionEffect } from "../../sr
 import { buildExtensionSnapshot } from "../../src/domains/extensions/snapshot.js";
 import { extensionSnapshotFor } from "../../src/domains/extensions/snapshot-access.js";
 import { bindExtensionSnapshotStore } from "../../src/domains/extensions/snapshot-store.js";
-import { installExtension, listInstalledExtensions, removeExtension } from "../../src/domains/extensions/state.js";
+import {
+	installExtension,
+	listInstalledExtensionRecords,
+	listInstalledExtensions,
+	removeExtension,
+} from "../../src/domains/extensions/state.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { HookReceipt } from "../../src/domains/middleware/hooks.js";
 import type {
@@ -28,6 +34,7 @@ import type {
 	MiddlewareRegistrationReplacement,
 	PrepareRegistrationReplacementResult,
 } from "../../src/domains/middleware/index.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import {
 	createExtensionReloadCoordinator,
 	type ExtensionGenerationCommitted,
@@ -65,7 +72,8 @@ function installFixture(project: string, id: string, hookId = `${id}.hook`, mess
 	const result = installExtension(source, { cwd: project, scope: "project" });
 	trustProjectPackages(project, "extensions");
 	ok(
-		listInstalledExtensions(project, { scope: "project", all: true }).find((entry) => entry.id === id)?.loadable,
+		listInstalledExtensions(readServedPlugins, project, { scope: "project", all: true }).find((entry) => entry.id === id)
+			?.loadable,
 		result.diagnostics.map((diagnostic) => diagnostic.message).join("; "),
 	);
 }
@@ -102,7 +110,7 @@ interface LiveHarness {
 }
 
 function liveHarness(project: string): LiveHarness {
-	const bundle = createExtensionsBundle(domainContext, { cwd: () => project });
+	const bundle = createExtensionsBundle(domainContext, { servedPlugins: readServedPlugins, cwd: () => project });
 	bundle.extension.start();
 	const middleware = middlewareOwner(createMiddlewareBundle());
 	const receipts: HookReceipt[] = [];
@@ -578,7 +586,11 @@ function candidateFor(
 	const candidate: ExtensionReloadCandidate = {
 		generation,
 		previousGeneration: generation - 1,
-		snapshot: buildExtensionSnapshot({ cwd: project, generation }),
+		snapshot: buildExtensionSnapshot({
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+			cwd: project,
+			generation,
+		}),
 		changed: true,
 		added: [],
 		removed: [],

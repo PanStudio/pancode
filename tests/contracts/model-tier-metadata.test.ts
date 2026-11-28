@@ -20,6 +20,7 @@ import {
 } from "../../src/domains/hub/prompts/loader.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
 import { resolveRuntimeTarget, runtimeTargetSnapshot } from "../../src/domains/providers/runtime-resolution.js";
@@ -126,10 +127,14 @@ describe("hook inputs carry the model", () => {
 			},
 			notify: () => {},
 		});
-		const hooks = buildExtensionRuntimeHooks(listInstalledExtensions(workspace, { all: true }), bridge, {
-			generation: 1,
-			recordReceipt: () => {},
-		});
+		const hooks = buildExtensionRuntimeHooks(
+			listInstalledExtensions(readServedPlugins, workspace, { all: true }),
+			bridge,
+			{
+				generation: 1,
+				recordReceipt: () => {},
+			},
+		);
 		const inputs: MiddlewareHookInput[] = [];
 		const middleware = createMiddlewareBundle({
 			registrations: [

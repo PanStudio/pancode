@@ -4,6 +4,7 @@
  * The research pack's campaign loop on the host's own worktrees, verify and claims services, with a scripted agent in
  * place of `pancode run`. The pack's pure parts are tested in the pack itself.
  */
+
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -21,7 +22,8 @@ import {
 	createExtensionVerifyService,
 } from "../../src/domains/extensions/services/verify.js";
 import { createExtensionWorktreeService } from "../../src/domains/extensions/services/worktrees.js";
-import { installExtension } from "../../src/domains/extensions/state.js";
+import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 interface Campaign {
@@ -430,6 +432,7 @@ describe("research pack panel", () => {
 		const packDir = join(process.cwd(), "hub", "packs", "extensions", "research");
 		ok(installExtension(packDir, { cwd: repo, scope: "user" }).extension?.loadable);
 		const host = new OperatorExtensions({
+			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 			context: () => ({ workspace: repo, sessionId: "s1", mode: "interactive" }),
 			isIdle: () => true,
 			onlyId: "research",

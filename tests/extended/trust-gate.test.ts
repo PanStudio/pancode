@@ -28,6 +28,7 @@ import { runDoctorHarnessChecks } from "../../src/domains/install/doctor.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { loadUserHooks, userHookToRegistration } from "../../src/domains/middleware/hooks.js";
 import { buildUserHookRegistrations, spawnSyncCommandRunner } from "../../src/domains/middleware/hooks-io.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { createExtensionReloadCoordinator } from "../../src/entry/extension-reload.js";
 import { middlewareOwner } from "../harness/middleware-owner.js";
@@ -263,7 +264,9 @@ test("an unapproved disabled project extension cannot shadow the user copy under
 		ok(installExtension(source("shared"), { cwd: workspace, scope: "project" }).extension);
 		disableExtension("shared", { cwd: workspace, scope: "project" });
 		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "trusted");
-		const shared = listInstalledExtensions(workspace, { all: true }).filter((entry) => entry.id === "shared");
+		const shared = listInstalledExtensions(readServedPlugins, workspace, { all: true }).filter(
+			(entry) => entry.id === "shared",
+		);
 		const user = shared.find((entry) => entry.scope === "user");
 		const project = shared.find((entry) => entry.scope === "project");
 		strictEqual(user?.effective, true);

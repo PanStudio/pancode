@@ -11,6 +11,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
@@ -435,7 +436,7 @@ test("a continuation's prompt_submit names the last tool call; an operator promp
 		writeFileSync(path.join(dir, "extension.mjs"), "export default () => {};\n");
 		ok(installExtension(dir, { cwd: workspace, scope: "user" }).extension?.loadable);
 	}
-	const gate = buildExtensionPromptGate(listInstalledExtensions(workspace, { all: true }), bridge, {
+	const gate = buildExtensionPromptGate(listInstalledExtensions(readServedPlugins, workspace, { all: true }), bridge, {
 		generation: 1,
 		recordReceipt: () => {},
 	});

@@ -12,6 +12,7 @@ import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/r
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
@@ -64,7 +65,7 @@ test("chat-loop turn hooks are told who started the turn and name it by the user
 		},
 		notify: () => {},
 	});
-	const packages = listInstalledExtensions(workspace, { all: true });
+	const packages = listInstalledExtensions(readServedPlugins, workspace, { all: true });
 	const options = { generation: 1, recordReceipt: () => {} };
 	const gate = buildExtensionPromptGate(packages, bridge, options);
 	const settings = structuredClone(DEFAULT_SETTINGS);
@@ -217,7 +218,7 @@ test("WTF-P F13: a prompt_submit hook's notify_operator is a keyed advisory, not
 		}),
 		notify: () => {},
 	});
-	const gate = buildExtensionPromptGate(listInstalledExtensions(workspace, { all: true }), bridge, {
+	const gate = buildExtensionPromptGate(listInstalledExtensions(readServedPlugins, workspace, { all: true }), bridge, {
 		generation: 1,
 		recordReceipt: () => {},
 	});
@@ -267,7 +268,7 @@ test("a turn_start hook that fails under a block policy refuses the turn, and tu
 	const bridge = createExtensionRuntimeHookBridge();
 	bridge.bind({ hook: async () => ({ kind: "error", message: "boom" }), notify: (text) => notices.push(text) });
 	const registrations = buildExtensionRuntimeHookRegistrations(
-		listInstalledExtensions(workspace, { all: true }),
+		listInstalledExtensions(readServedPlugins, workspace, { all: true }),
 		bridge,
 		{
 			generation: 1,
