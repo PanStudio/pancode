@@ -7,9 +7,11 @@ import { renderFactField, renderPricing } from "../core/telemetry/render.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	agentLedgerFlows,
+	type LedgerBoardRef,
 	projectLedgerAssignments,
 	projectReceiptFindings,
 	renderAgentLedgerSection,
+	runOnBoard,
 } from "../domains/dispatch/agent-ledger.js";
 import type { DurableAssignmentRecord } from "../domains/dispatch/assignment-store.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
@@ -219,14 +221,14 @@ export async function collectRuns(
 ): Promise<ToolResult> {
 	let rows: CollectRow[];
 	let scope: string;
-	let ledgerId: string | null = null;
+	let ledgerBoard: LedgerBoardRef | null = null;
 	if (batchId.length > 0) {
 		const detached = deps.dispatch.detached;
 		if (!detached) return { kind: "error", message: "monitor: no detached batch records are available in this context" };
 		const record = detached.get(batchId);
 		if (!record) return { kind: "error", message: `monitor: unknown batch '${batchId}'` };
-		// Collecting marks the batch collected and closes its agent ledger, which
-		// silences the owner's nudge and ends its peers' board. Only the session
+		// Collecting marks the batch collected, which silences the owner's
+		// nudge. Only the session
 		// that dispatched the batch, or a fork of it while the batch is still
 		// uncollected, may do that.
 		if (!ownership.collectsBatch(record)) {
@@ -241,7 +243,7 @@ export async function collectRuns(
 				message: `monitor: batch '${batchId}' belongs to another session; only the session that dispatched it can collect it`,
 			};
 		}
-		ledgerId = record.ledgerId ?? null;
+		ledgerBoard = record.board ?? null;
 		rows = record.runs.map((entry) => resolveCollectRow(deps, entry.assignmentId, entry.agentId));
 		const firstCollector =
 			record.collectedBy !== undefined && record.collectedBy !== ownership.owner.sessionId
@@ -297,17 +299,17 @@ export async function collectRuns(
 			(row.run.outcome !== undefined && row.run.outcome !== "succeeded" && row.run.outcome !== null),
 	);
 	const missing = rows.filter((row) => row.run === null);
-	// Every run is terminal here, so the board is what the peers finished with.
-	// It is read before the collect that closes it, and a closed board still
-	// renders, so a repeated collect answers the same way as the first.
-	const ledgerRuns =
-		ledgerId === null ? [] : deps.dispatch.listRuns().filter((run) => run.projection?.ledgerId === ledgerId);
+	// Every run is terminal here, so the board is what the peers finished with,
+	// and a closed board still renders, so a repeated collect answers the same
+	// way as the first.
+	const shared = ledgerBoard;
+	const ledgerRuns = shared === null ? [] : deps.dispatch.listRuns().filter((run) => runOnBoard(run, shared));
 	const settledRuns = new Map(ledgerRuns.map((run) => [run.id, readVerifiedRun(pancodeStateDir(), run.id)]));
 	const readRun = (run: RunEnvelope) => settledRuns.get(run.id) ?? null;
 	const board =
-		ledgerId === null
+		ledgerBoard === null
 			? null
-			: renderAgentLedgerSection(ledgerId, {
+			: renderAgentLedgerSection(ledgerBoard, {
 					assignments: projectLedgerAssignments(ledgerRuns, readRun),
 					// Each run's answer is printed with its run, so its findings are not repeated on the board.
 					answered: projectReceiptFindings(ledgerRuns, readRun),
@@ -360,7 +362,7 @@ export async function collectRuns(
 			...(() => {
 				const carried = mergeFlowRestrictions(
 					flowRestrictionsOfRuns(collectedRows.map((row) => row.evidence.run?.facts.flowRestrictions ?? null)),
-					...(ledgerId ? agentLedgerFlows(ledgerId) : []),
+					...(ledgerBoard === null ? [] : agentLedgerFlows(ledgerBoard)),
 				);
 				return carried !== null ? { [FLOW_RESTRICTIONS_DETAIL]: carried } : {};
 			})(),

@@ -13,12 +13,21 @@ import {
 	openCouncilBoard,
 	openReviewBoard,
 } from "../../src/domains/agentives/contests.js";
+import {
+	assignSeat,
+	closeCollective,
+	foldLedger,
+	hostLedger,
+	openPeerCollective,
+	readLedgerSource,
+} from "../../src/domains/agentives/index.js";
 import { AgentLedger } from "../../src/domains/agentives/ledger.js";
 import { AgentLedgerError } from "../../src/domains/agentives/store.js";
 import { visibleEntries } from "../../src/domains/agentives/view.js";
 import { pancodeControlPaths } from "../../src/lib/secrets/secret-paths.js";
 import { competeResult } from "../../src/tools/dispatch-compete.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const DIGEST_A = "a".repeat(64);
 const DIGEST_B = "b".repeat(64);
@@ -823,6 +832,45 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 			const competeDetails = (res.details as { compete?: { isolation?: string; board?: string } } | undefined)?.compete;
 			assert.equal(competeDetails?.isolation, "unenforced");
 			assert.match(competeDetails?.board ?? "", /isolation=unenforced/);
+		}
+	});
+});
+
+describe("G1 contests on the session ledger", () => {
+	it("shares the host writer with a dispatch collective, so neither fences the other", async () => {
+		const env = await isolatePancodeEnv("pancode-g1-shared-");
+		try {
+			const peers = await openPeerCollective({
+				ledger: "shared-session",
+				origin: "dispatch",
+				tasks: [{ title: "scout", brief: "Inspect" }],
+			});
+			const board = await openCouncilBoard({
+				ledgerId: "shared-session",
+				origin: "council:shared",
+				rounds: 1,
+				synthesis: "judge",
+				isolation: "unenforced",
+				rosterSize: 1,
+				title: "Shared",
+				brief: "Compare",
+			});
+			assert.ok(board);
+			const seat = board.assignSeat(1, 0);
+			assert.ok(seat);
+			board.endSeat(1, 0, seat, { outcome: "timed_out", noRun: "cancelled-before-spawn", evidence: "down" });
+			await board.close("failed", "council-shared");
+			assignSeat(await hostLedger("shared-session"), {
+				id: "shared-session",
+				collective: peers.collective,
+				task: peers.tasks[0] ?? "",
+			});
+			await closeCollective("shared-session", peers.collective);
+			const collectives = foldLedger(readLedgerSource("shared-session").entries).collectives;
+			assert.equal(collectives.length, 2);
+			assert.ok(collectives.every((collective) => collective.close !== undefined));
+		} finally {
+			env.restore();
 		}
 	});
 });
