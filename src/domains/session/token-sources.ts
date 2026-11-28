@@ -566,9 +566,11 @@ function tokenSourcesReport(
 			const linked = sideCalls.filter(
 				(record) => record.ctx.agent.role === "compaction" && entry.callIds?.includes(record.data.callId) === true,
 			);
-			for (const record of linked) charged.add(record);
-			stamped.push(...linked.filter((record) => servedTurn(record) !== undefined));
-			pending.push(...linked.filter((record) => servedTurn(record) === undefined).map(sideCharge));
+			for (const record of linked) {
+				charged.add(record);
+				if (servedTurn(record) !== undefined) stamped.push(record);
+				else pending.push(sideCharge(record));
+			}
 			if (linked.length === 0 && entry.usage !== undefined)
 				pending.push({
 					role: "compaction",
@@ -599,11 +601,11 @@ function tokenSourcesReport(
 		}
 		if (entry.role === "user") {
 			flushPending(openTurn(entry));
-			context.push(...userSegments(entry));
+			for (const segment of userSegments(entry)) context.push(segment);
 			continue;
 		}
 		if (entry.role === "tool_result") {
-			context.push(...toolResultSegments(entry, callArgs));
+			for (const segment of toolResultSegments(entry, callArgs)) context.push(segment);
 			continue;
 		}
 		if (entry.role !== "assistant") continue;

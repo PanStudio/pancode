@@ -384,10 +384,17 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 				const nativeMessages: Context["messages"] = [nativeHelperContext.initial];
 				let start = 0;
 				for (const update of nativeHelperContext.updates) {
-					nativeMessages.push(...projected.slice(start, update.at), update.message);
+					for (let i = start; i < update.at; i += 1) {
+						const msg = projected[i];
+						if (msg !== undefined) nativeMessages.push(msg);
+					}
+					nativeMessages.push(update.message);
 					start = update.at;
 				}
-				nativeMessages.push(...projected.slice(start));
+				for (let i = start; i < projected.length; i += 1) {
+					const msg = projected[i];
+					if (msg !== undefined) nativeMessages.push(msg);
+				}
 				requestContext = { messages: nativeMessages };
 			}
 			// Pi's SDK adapters report onResponse only for a 2xx answer, so the

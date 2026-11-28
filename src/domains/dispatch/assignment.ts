@@ -185,6 +185,7 @@ export function assignmentNotRetried(
 export class AssignmentRegistry {
 	readonly #assignments = new Map<AssignmentId, MutableAssignment>();
 	readonly #onStreamError: ((error: unknown) => void) | undefined;
+	readonly #settleListeners = new Set<() => void>();
 
 	constructor(options: { onStreamError?: (error: unknown) => void } = {}) {
 		this.#onStreamError = options.onStreamError;
@@ -238,7 +239,10 @@ export class AssignmentRegistry {
 	/** Mark cancellation immediately so retry scheduling observes it. */
 	cancel(id: AssignmentId): void {
 		const assignment = this.#require(id);
-		if (assignment.status === "running") assignment.status = "canceled";
+		if (assignment.status === "running") {
+			assignment.status = "canceled";
+			this.#settled();
+		}
 		// A canceled assignment produces no further attempts, so the stream ends
 		// now rather than waiting on a worker that is being torn down.
 		assignment.stream.abort();
@@ -255,6 +259,7 @@ export class AssignmentRegistry {
 		if (outcomeDetail !== undefined) assignment.outcomeDetail = outcomeDetail;
 		assignment.stream.close();
 		assignment.resolve(terminalReceipt);
+		this.#settled();
 	}
 
 	/** Reject only when attempt finalization cannot produce an immutable receipt. */
@@ -265,6 +270,17 @@ export class AssignmentRegistry {
 		if (assignment.status === "running") assignment.status = "failed";
 		assignment.stream.close();
 		assignment.reject(reason);
+		this.#settled();
+	}
+
+	/** Wake `listener` whenever an assignment stops running. */
+	onSettle(listener: () => void): () => void {
+		this.#settleListeners.add(listener);
+		return () => this.#settleListeners.delete(listener);
+	}
+
+	#settled(): void {
+		for (const listener of this.#settleListeners) queueMicrotask(listener);
 	}
 
 	get(id: AssignmentId | string): DispatchAssignment | null {

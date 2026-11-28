@@ -78,7 +78,6 @@ export async function onFleetStepSettled(
 		| "events"
 		| "rootJournalPath"
 		| "unrecordedSettles"
-		| "fileStepAttempt"
 	>,
 	step: ExecutionPlanStep,
 	stepResult: ExecutionStepResult,
@@ -92,7 +91,6 @@ export async function onFleetStepSettled(
 		events,
 		rootJournalPath,
 		unrecordedSettles,
-		fileStepAttempt,
 	} = fleet;
 	// A revalidation settles its step again; the cycle's checkpoint stays the
 	// tree the cycle itself was checked on.
@@ -141,11 +139,6 @@ export async function onFleetStepSettled(
 			...(stepResult.failureReason !== undefined ? { failureReason: stepResult.failureReason } : {}),
 		});
 	}
-	// The scheduler settles both kinds of step here, so this is where a
-	// deterministic step enters the assignment: a code step's `code-*` run
-	// id reads exactly like an agent receipt id, and its evidence sits under
-	// `code-steps/<fleetRootId>/`.
-	await fileStepAttempt(stepResult.terminalRunId);
 }
 
 export function spliceFleetPlan(

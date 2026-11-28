@@ -38,7 +38,7 @@ export interface FleetTaskWorktreeInput {
 	worktreeRootSetting?: WorktreeRootSetting;
 	/** True when fleet nodes are configured, as dispatch decides it for one task worktree. */
 	remoteEligible: boolean;
-	onNotice?: (text: string) => void;
+	onNotice?: (text: string, kind?: "progress") => void;
 }
 
 /** Create the run's worktree, or take back the one a resumed run left. Throws before any step starts. */
@@ -96,7 +96,7 @@ export interface FleetKeptWorktree {
 export function keepFleetTaskWorktree(
 	worktree: TaskWorktree,
 	run: { fleetRootId: string; playbookName: string; resumeRootId: string | null },
-	onNotice?: (text: string) => void,
+	onNotice?: (text: string, kind?: "progress") => void,
 ): FleetKeptWorktree | null {
 	const { fleetRootId } = run;
 	try {
@@ -107,11 +107,12 @@ export function keepFleetTaskWorktree(
 					run.resumeRootId === fleetRootId
 						? `fleet ${fleetRootId} stopped before it changed anything; kept its task worktree ${worktree.path} for fleet run --resume ${fleetRootId}`
 						: `fleet ${fleetRootId} ended before starting; kept task worktree ${worktree.path} for fleet run --resume ${run.resumeRootId}`,
+					"progress",
 				);
 				return null;
 			}
 			if (discardIdleTaskWorktree(worktree)) {
-				onNotice?.(`fleet ${fleetRootId} changed nothing; removed its task worktree`);
+				onNotice?.(`fleet ${fleetRootId} changed nothing; removed its task worktree`, "progress");
 				return null;
 			}
 		}
@@ -149,6 +150,7 @@ export function keepFleetTaskWorktree(
 		};
 		onNotice?.(
 			`fleet ${fleetRootId} kept its work on ${worktree.branch}${commit !== null ? ` at ${commit.slice(0, 12)}` : ""} in ${worktree.path}; the checkout is unchanged. Preview: ${kept.preview}; land: ${kept.land}; drop: ${kept.preview} --discard`,
+			"progress",
 		);
 		return kept;
 	} catch (error) {

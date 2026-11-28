@@ -1,23 +1,34 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Derived from pi-coding-agent packages/coding-agent/src/core/prompt-templates.ts at v1.0.0 (MIT license),
-// with the v1.3.0 empty-argument fix (upstream #10867).
+// with the v1.3.0 empty-argument fix (upstream #10867) and v1.5.0 apostrophe/unclosed-quote fix (#11873).
 /**
  * Parse bash-style quoted arguments. Unquoted whitespace of any kind, including newlines, separates arguments.
  * A quoted empty string (`""` or `''`) is an argument, so later positions do not shift and `${N:-default}` applies.
+ * Quotes only open at token start, escaped quotes inside a quoted string are unescaped, and an unclosed quote is kept
+ * literally instead of swallowing the rest of the line.
  */
 export function parseCommandArgs(argsString: string): string[] {
 	const args: string[] = [];
 	let current = "";
 	let hasToken = false;
 	let inQuote: string | null = null;
+	let quoteStart = -1;
 
-	for (const char of argsString) {
+	for (let i = 0; i < argsString.length; i++) {
+		const char = argsString.charAt(i);
 		if (inQuote) {
-			if (char === inQuote) inQuote = null;
-			else current += char;
-		} else if (char === '"' || char === "'") {
+			if (char === "\\" && argsString[i + 1] === inQuote) {
+				current += inQuote;
+				i++;
+			} else if (char === inQuote) {
+				inQuote = null;
+			} else {
+				current += char;
+			}
+		} else if ((char === '"' || char === "'") && !hasToken) {
 			inQuote = char;
+			quoteStart = i;
 			hasToken = true;
 		} else if (/\s/.test(char)) {
 			if (hasToken) {
@@ -28,6 +39,13 @@ export function parseCommandArgs(argsString: string): string[] {
 		} else {
 			current += char;
 			hasToken = true;
+		}
+		// An unclosed quote at end of input (including a quote opened on the last character)
+		// stays literal; rewind to resume normal parsing from the character after it.
+		if (inQuote && i === argsString.length - 1) {
+			inQuote = null;
+			current = argsString.charAt(quoteStart);
+			i = quoteStart;
 		}
 	}
 	if (hasToken) args.push(current);

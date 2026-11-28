@@ -40,7 +40,8 @@ export function GeneralPage({ client }: { client: Client }) {
 	const selection = useWorkspaceSelection(client);
 	const theme = useTheme();
 	const meta = useQuery(metaQuery(client));
-	const workspaceId = selection.id ?? shell?.activeWorkspaceId ?? null;
+	// The selection reads "" until the project list loads; an empty id would request /workspaces//reports.
+	const workspaceId = selection.id || shell?.activeWorkspaceId || null;
 	const reports = useQuery({
 		meta: { errorSurface: "inline" },
 		queryKey: ["problem-reports", workspaceId],
@@ -153,7 +154,9 @@ export function GeneralPage({ client }: { client: Client }) {
 					<p>Saved drafts and sent problem reports for the selected project.</p>
 				</div>
 				<div className="general__control">
-					{workspaceId === null ? (
+					{workspaceId === null && selection.workspaces.isPending ? (
+						<p role="status">Reading projects…</p>
+					) : workspaceId === null ? (
 						<p>Open a project first to view saved drafts or send a problem report.</p>
 					) : (
 						<>

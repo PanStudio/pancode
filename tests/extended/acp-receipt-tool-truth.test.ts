@@ -530,7 +530,8 @@ it("preserves Google's validated verification URL on settled acp_account_verific
 			agentId: "agy-validation",
 			task: "check verification",
 			executionRole: "explorer",
-			requestOrigin: "internal",
+			// Consumer agy acp is attended-only; an internal origin is refused at admission.
+			requestOrigin: "user",
 		});
 		const receipt = await run.finalPromise;
 		const ledger = bundle.contract.getRun(run.runId);

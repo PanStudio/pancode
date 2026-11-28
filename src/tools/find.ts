@@ -3,7 +3,7 @@
 
 import { existsSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { Type } from "typebox";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import { packedSourceDirectory, packedSourcePathsUnder } from "../core/source-pack.js";
@@ -54,17 +54,36 @@ const MTIME_CANDIDATE_FLOOR = 2000;
 
 type FindOrder = "path" | "mtime";
 
+function normalizeFindPattern(pattern: string, platform: NodeJS.Platform = process.platform): string {
+	const slashes = platform === "win32" ? pattern.replaceAll("\\", "/") : pattern;
+	const stripped = slashes.replace(/^(?:\.\/)+/, "");
+	return stripped.length > 0 ? stripped : slashes;
+}
+
 // Build fd's argv. Ignore semantics (hidden files, .gitignore honoring,
 // generated-dir excludes, include_ignored) come entirely from the shared
 // ignore policy so grep and find never disagree about tree visibility.
-function buildFdArgs(pattern: string, searchPath: string, includeIgnored: boolean): string[] {
+export function buildFdArgs(
+	pattern: string,
+	searchPath: string,
+	includeIgnored: boolean,
+	platform: NodeJS.Platform = process.platform,
+): string[] {
 	const args = ["--glob", "--color=never", ...fdIgnoreArgs(searchPath, includeIgnored)];
 	args.push("--show-errors");
-	let effectivePattern = pattern;
-	if (pattern.includes("/")) {
+	let effectivePattern = normalizeFindPattern(pattern, platform);
+	if (effectivePattern.includes("/")) {
 		args.push("--full-path");
-		if (!pattern.startsWith("/") && !pattern.startsWith("**/") && pattern !== "**") {
-			effectivePattern = `**/${pattern}`;
+		const isAbs =
+			effectivePattern.startsWith("/") ||
+			(platform === "win32" && /^[A-Za-z]:\//.test(effectivePattern)) ||
+			isAbsolute(effectivePattern);
+		if (!isAbs) {
+			const ignoreCase = effectivePattern === effectivePattern.toLowerCase();
+			const root = platform === "win32" ? searchPath.replaceAll("\\", "/") : searchPath;
+			const escapedRoot = root.replace(/\/+$/, "").replace(/[\\*?[\]{}]/g, "\\$&");
+			effectivePattern = `${escapedRoot}/${effectivePattern}`;
+			if (ignoreCase) args.push("--ignore-case");
 		}
 	}
 	args.push("--", effectivePattern, searchPath);
@@ -136,7 +155,8 @@ async function fallbackFind(
 	allows: (path: string) => boolean,
 	signal?: AbortSignal,
 ): Promise<string[]> {
-	const matcher = compileGlobRegex(pattern.includes("/") ? pattern : `**/${pattern}`);
+	const effectivePattern = normalizeFindPattern(pattern);
+	const matcher = compileGlobRegex(effectivePattern.includes("/") ? effectivePattern : `**/${effectivePattern}`);
 	const ignored = fallbackIgnoredDirs(includeIgnored);
 	const out: string[] = [];
 	async function walk(dir: string): Promise<void> {
@@ -189,7 +209,8 @@ function packedFind(
 ): { paths: string[]; mtimeMs: number } | null {
 	const packed = packedSourcePathsUnder(searchPath);
 	if (packed === null) return null;
-	const matcher = compileGlobRegex(pattern.includes("/") ? pattern : `**/${pattern}`);
+	const effectivePattern = normalizeFindPattern(pattern);
+	const matcher = compileGlobRegex(effectivePattern.includes("/") ? effectivePattern : `**/${effectivePattern}`);
 	const seen = new Set(collected.map((entry) => entry.replace(/\/$/, "")));
 	const paths: string[] = [];
 	for (const rel of [...packed.directories, ...packed.files]) {
