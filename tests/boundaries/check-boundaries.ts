@@ -801,7 +801,6 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/domains/mcp/http-transport.ts#createMcpHttpTransport", 642],
 	["src/domains/mux/contract.ts#createMuxRuntime", 734],
 	["src/domains/mux/socket-client.ts#createMuxClient", 553],
-	["src/domains/providers/extension.ts#createProvidersBundle", 625],
 	["src/domains/safety/policy-engine.ts#createSafetyPolicyEngine", 1709],
 	["src/domains/scheduling/job-controller.ts#createJobController", 979],
 	["src/domains/memory/compaction/compact.ts#compactWithCalls", 738],
