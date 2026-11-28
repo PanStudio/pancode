@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { pancodeStateDir } from "../core/xdg.js";
+import { closeCollective, skipTasks } from "../domains/agentives/index.js";
 import {
-	closeCollective,
-	openCollective,
-	openPeerCollective,
-	type PeerCollective,
-	skipTasks,
-} from "../domains/agentives/index.js";
-import {
+	type LedgerBoardRef,
 	projectLedgerAssignments,
 	projectReceiptFindings,
 	renderAgentLedgerSection,
+	runOnBoard,
 } from "../domains/dispatch/agent-ledger.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
@@ -22,9 +18,17 @@ import {
 	newGateGroupId,
 	PARENT_CANCEL,
 	type RegisteredDispatchToolDeps,
+	sessionLedgerId,
 } from "./dispatch-call.js";
 import { type BackgroundSwitch, DispatchBackgroundedError, watchGrantYield } from "./dispatch-detach.js";
 import { isPipelineStepFailure, pipelineFailureReason } from "./dispatch-gate-runs.js";
+import {
+	closeWhenSettled,
+	openPeerLedger,
+	openSerializedLedger,
+	seatRequests,
+	seatSerialized,
+} from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
 
@@ -38,8 +42,8 @@ export class PipelineHaltError extends Error {
 	}
 }
 
-function ledgerProjectionFor(deps: DispatchToolDeps, ledgerId: string) {
-	const runs = deps.dispatch.listRuns().filter((run) => run.projection?.ledgerId === ledgerId);
+function ledgerProjectionFor(deps: DispatchToolDeps, board: LedgerBoardRef) {
+	const runs = deps.dispatch.listRuns().filter((run) => runOnBoard(run, board));
 	const settled = new Map<string, SettledRunRecord | null>();
 	// S8: a run whose seal does not verify cannot appear as findings on the board.
 	const readRun = (run: RunEnvelope): SettledRunRecord | null => {
@@ -51,52 +55,6 @@ function ledgerProjectionFor(deps: DispatchToolDeps, ledgerId: string) {
 		// Each run's answer is printed above the board, so its findings are not repeated there.
 		answered: projectReceiptFindings(runs, readRun),
 	};
-}
-
-/**
- * Ledger seam for the serialized forms (sequential, pipeline, a lone task): the host records the collective, its graph
- * and each attempt, and no member reads a board. A ledger that cannot be opened leaves the runs unseated; requests that
- * already sit in a collective keep theirs.
- */
-async function openSerializedLedger(
-	requests: ReadonlyArray<DispatchRequest>,
-	origin: string,
-	pipeline: boolean,
-): Promise<PeerCollective | null> {
-	if (requests.some((request) => request.ledger !== undefined || request.seat !== undefined)) return null;
-	try {
-		return await openCollective({
-			ledger: newGateGroupId("ledger"),
-			origin,
-			tasks: requests.map((request, index) => ({
-				title: request.agentId,
-				brief: request.task,
-				...(pipeline && index > 0 ? { dependsOn: [index - 1] } : {}),
-			})),
-			policy: {
-				form: "serialized",
-				audience: "all",
-				carry: pipeline ? "output" : "none",
-				failure: pipeline ? "halt-on-quality" : "continue",
-				settle: { kind: "all" },
-				workers: 1,
-			},
-		});
-	} catch (error) {
-		reportDispatchDiagnostic(`open the ${origin} collective`, error);
-		return null;
-	}
-}
-
-function seatSerialized(
-	collective: PeerCollective | null,
-	requests: ReadonlyArray<DispatchRequest>,
-): DispatchRequest[] {
-	if (collective === null) return [...requests];
-	return requests.map((request, index) => ({
-		...request,
-		seat: { id: collective.ledger, collective: collective.collective, task: collective.tasks[index] as string },
-	}));
 }
 
 /**
@@ -112,8 +70,14 @@ export async function runSequential(
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
 	background: BackgroundSwitch,
+	sessionId: string | null | undefined,
 ): Promise<CompletedRun[]> {
-	const collective = await openSerializedLedger(requests, `dispatch ${mode}`, false);
+	const collective = await openSerializedLedger(
+		sessionLedgerId(deps.dispatch, sessionId),
+		requests,
+		`dispatch ${mode}`,
+		false,
+	);
 	requests = seatSerialized(collective, requests);
 	let backgrounded = false;
 	const runs: CompletedRun[] = [];
@@ -155,6 +119,7 @@ export async function runSequential(
 				// timer and the abort listener, and the live step must survive both.
 				completion.catch(() => {});
 				backgrounded = true;
+				if (collective !== null) closeWhenSettled(collective, completion, collective.tasks.slice(index + 1));
 				throw new DispatchBackgroundedError(
 					newGateGroupId("batch"),
 					[{ runId: handle.runId, assignmentId: handle.runId, agentId: request.agentId }],
@@ -189,8 +154,14 @@ export async function runPipeline(
 	requests: ReadonlyArray<DispatchRequest>,
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
+	sessionId: string | null | undefined,
 ): Promise<CompletedRun[]> {
-	const collective = await openSerializedLedger(requests, "dispatch pipeline", true);
+	const collective = await openSerializedLedger(
+		sessionLedgerId(deps.dispatch, sessionId),
+		requests,
+		"dispatch pipeline",
+		true,
+	);
 	requests = seatSerialized(collective, requests);
 	const runs: CompletedRun[] = [];
 	let expired = false;
@@ -269,50 +240,23 @@ interface BatchOutcome {
 	board: string | null;
 }
 
-/** One peer task per request: its agent names it, its task text is the brief. */
-function peerTasks(requests: ReadonlyArray<DispatchRequest>) {
-	return requests.map((request) => ({ title: request.agentId, brief: request.task }));
-}
-
-/** Each request carries its own task on the collective; its attempts take seats on admission. */
-function seatRequests(collective: PeerCollective, requests: ReadonlyArray<DispatchRequest>): DispatchRequest[] {
-	return requests.map((request, index) => ({
-		...request,
-		ledger: { id: collective.ledger, collective: collective.collective, task: collective.tasks[index] as string },
-	}));
-}
-
-/** Ledger seam: opens the peers collective a parallel fan-out shares. */
-function openBatchLedger(requests: ReadonlyArray<DispatchRequest>): Promise<PeerCollective> {
-	return openPeerCollective({
-		ledger: newGateGroupId("ledger"),
-		origin: "dispatch parallel batch",
-		tasks: peerTasks(requests),
-	});
-}
-
-/** Ledger seam: opens the peers collective a writer-limited batch's readers and one-at-a-time writers share. */
-function openWriterLimitedLedger(requests: ReadonlyArray<DispatchRequest>): Promise<PeerCollective> {
-	return openPeerCollective({
-		ledger: newGateGroupId("ledger"),
-		origin: "dispatch writer-limited batch",
-		tasks: peerTasks(requests),
-		writers: 1,
-	});
-}
-
 export async function runBatch(
 	deps: RegisteredDispatchToolDeps,
 	requests: ReadonlyArray<DispatchRequest>,
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
 	background: BackgroundSwitch,
+	sessionId: string | null | undefined,
 ): Promise<BatchOutcome> {
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
 	// no worker spawns into a dispatch whose board it cannot reach.
-	const collective = await openBatchLedger(requests);
-	const ledgerId = collective.ledger;
+	const collective = await openPeerLedger(
+		sessionLedgerId(deps.dispatch, sessionId),
+		requests,
+		"dispatch parallel batch",
+	);
+	const board = { ledger: collective.ledger, collective: collective.collective };
 	const ledgered = seatRequests(collective, requests);
 	const handle = await deps.dispatch.dispatchBatch(ledgered);
 	const registered = deps.runEvents.registerBatch(
@@ -329,9 +273,9 @@ export async function runBatch(
 	const onSignalAbort = (): void => abort(true);
 	const timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
 	signal?.addEventListener("abort", onSignalAbort, { once: true });
-	// The board closes when the batch settles in this call. A backgrounded
-	// batch settles elsewhere: its runs are still live and still posting, so
-	// the ledger rides on the converted record and closes at collect instead.
+	// The board closes when the batch settles, in this call or, once
+	// backgrounded, when its still-live runs do; the converted record carries
+	// the board so a later collect can render it.
 	let backgrounded = false;
 	try {
 		const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
@@ -346,6 +290,7 @@ export async function runBatch(
 			// a parallel batch is already live, so the whole batch converts.
 			completion.catch(() => {});
 			backgrounded = true;
+			closeWhenSettled(collective, completion);
 			throw new DispatchBackgroundedError(
 				handle.batchId,
 				handle.assignmentIds.map((runId, index) => ({
@@ -355,14 +300,14 @@ export async function runBatch(
 				})),
 				[],
 				[],
-				ledgerId,
+				board,
 				settled.kind === "yield" ? settled.views : [],
 			);
 		}
 		const { summaries, receipts } = settled.value;
-		await closeCollective(ledgerId, collective.collective);
+		await closeCollective(collective.ledger, collective.collective);
 		// Closing flushes the ledger before the final snapshot is rendered.
-		const board = renderAgentLedgerSection(ledgerId, ledgerProjectionFor(deps, ledgerId));
+		const rendered = renderAgentLedgerSection(board, ledgerProjectionFor(deps, board));
 		return {
 			runs: receipts.map((receipt) =>
 				completeRun(
@@ -376,12 +321,12 @@ export async function runBatch(
 					},
 				),
 			),
-			board,
+			board: rendered,
 		};
 	} finally {
 		if (timer) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
-		if (!backgrounded) await closeCollective(ledgerId, collective.collective, signal?.aborted === true);
+		if (!backgrounded) await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
 	}
 }
 
@@ -391,15 +336,21 @@ export async function runWriterLimitedBatch(
 	requests: ReadonlyArray<DispatchRequest>,
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
+	sessionId: string | null | undefined,
 ): Promise<BatchOutcome> {
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
 	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");
 	const writers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass !== "read-only");
 	const ordered = [...readers, ...writers];
-	const collective = await openWriterLimitedLedger(ordered);
+	const collective = await openPeerLedger(
+		sessionLedgerId(deps.dispatch, sessionId),
+		ordered,
+		"dispatch writer-limited batch",
+		1,
+	);
 	const withSeats = seatRequests(collective, ordered);
 	const seated = new Map(ordered.map((request, index) => [request, withSeats[index] ?? request]));
-	const ledgerId = collective.ledger;
+	const board = { ledger: collective.ledger, collective: collective.collective };
 	const activeIds = new Set<string>();
 	const completed = new Map<DispatchRequest, CompletedRun>();
 	const start = async (request: DispatchRequest): Promise<CompletedRun> => {
@@ -424,17 +375,17 @@ export async function runWriterLimitedBatch(
 		const readerPromises = readers.map((request) => start(request));
 		for (const writer of writers) await start(writer);
 		await Promise.all(readerPromises);
-		await closeCollective(ledgerId, collective.collective);
+		await closeCollective(collective.ledger, collective.collective);
 		return {
 			runs: requests.flatMap((request) => {
 				const run = completed.get(request);
 				return run === undefined ? [] : [run];
 			}),
-			board: renderAgentLedgerSection(ledgerId, ledgerProjectionFor(deps, ledgerId)),
+			board: renderAgentLedgerSection(board, ledgerProjectionFor(deps, board)),
 		};
 	} finally {
 		if (timer !== null) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
-		await closeCollective(ledgerId, collective.collective, signal?.aborted === true);
+		await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
 	}
 }

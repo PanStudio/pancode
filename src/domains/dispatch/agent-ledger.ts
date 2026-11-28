@@ -22,6 +22,27 @@ import {
 import type { SettledRunRecord } from "../telemetry/index.js";
 import type { RunEnvelope, RunLedgerProjection, RunOutcome, RunStatus } from "./types.js";
 
+/**
+ * Main reads every entry of a dispatch's collective, restricted ones included; the caller carries their sets into
+ * main's flow state (`agentLedgerFlows`).
+ */
+const MAIN_READER: LedgerReader = { role: "coord", flowAdmits: () => true };
+
+export type LedgerBoardRef = NonNullable<RunLedgerProjection["board"]>;
+
+/** Whether the run sat on this collective's board. */
+export function runOnBoard(run: RunEnvelope, board: LedgerBoardRef): boolean {
+	return run.projection?.board?.ledger === board.ledger && run.projection.board.collective === board.collective;
+}
+
+function boardEntries(board: LedgerBoardRef) {
+	const source = readLedgerSource(board.ledger);
+	return {
+		source,
+		entries: visibleEntries(source, MAIN_READER).filter((entry) => entry.collective === board.collective),
+	};
+}
+
 export interface LedgerAssignment {
 	runId: string;
 	assignmentId: string | null;
@@ -160,19 +181,12 @@ export function renderAgentLedger(
 }
 
 /**
- * Main reads every entry of a dispatch's ledger, restricted ones included; the caller carries their sets into main's
- * flow state (`agentLedgerFlows`).
- */
-const MAIN_READER: LedgerReader = { role: "coord", flowAdmits: () => true };
-
-/**
  * The board as one bounded section for a result the main model reads, headed by its size and watermark. Null when
  * there is nothing on it, so a result with nothing to add is byte-identical to one that never had a ledger. A closed
  * collective keeps its entries, so a late read still renders.
  */
-export function renderAgentLedgerSection(ledgerId: string, projection: LedgerBoardProjection = {}): string | null {
-	const source = readLedgerSource(ledgerId);
-	const entries = visibleEntries(source, MAIN_READER);
+export function renderAgentLedgerSection(board: LedgerBoardRef, projection: LedgerBoardProjection = {}): string | null {
+	const { source, entries } = boardEntries(board);
 	const count = boardContributions(entries);
 	if (count === 0 && (projection.assignments?.length ?? 0) === 0 && (projection.receiptFindings?.length ?? 0) === 0)
 		return null;
@@ -181,9 +195,9 @@ export function renderAgentLedgerSection(ledgerId: string, projection: LedgerBoa
 }
 
 /** The flow sets the entries main reads cite, for the caller to carry into main's own flow state. */
-export function agentLedgerFlows(ledgerId: string): FlowRestrictionSet[] {
-	const source = readLedgerSource(ledgerId);
-	return visibleEntries(source, MAIN_READER).flatMap((entry) => {
+export function agentLedgerFlows(board: LedgerBoardRef): FlowRestrictionSet[] {
+	const { source, entries } = boardEntries(board);
+	return entries.flatMap((entry) => {
 		const set = entry.flow === undefined ? undefined : source.flows.get(entry.flow);
 		return set === undefined ? [] : [set];
 	});
