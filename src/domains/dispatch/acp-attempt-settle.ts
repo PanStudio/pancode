@@ -59,6 +59,13 @@ import type {
 } from "./types.js";
 import type { SpawnedWorkerResult } from "./worker-spawn.js";
 
+function boundDiagnosticBytes(input: string, maxBytes: number): string {
+	const trimmed = input.trim();
+	const bytes = Buffer.from(trimmed, "utf8");
+	if (bytes.byteLength <= maxBytes) return trimmed;
+	return `${bytes.subarray(0, Math.max(0, maxBytes - 32)).toString("utf8")}\n[diagnostic truncated]`;
+}
+
 export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDelegation) {
 	const { collectReproducibility, getProtectedArtifactState, recordConnectionOutcome, recordingJournal, safety } =
 		rt.core;
@@ -313,12 +320,19 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			// A failure the adapter typed (sign-in, an unoffered model or thinking level, a broken channel) settles
 			// under its own code, with the adapter's words beside the generic exit detail (C-16).
 			const adapterCode = outcome === "failed" ? (result.failureCode ?? null) : null;
-			const terminationDetail =
+			const rawTerminationDetail =
 				adapterCode !== null && result.failureMessage !== undefined
-					? boundedExternalDiagnostic(
-							detail !== null ? `${detail}; ${result.failureMessage}` : result.failureMessage,
-							MAX_ACP_FAILURE_DETAIL_BYTES,
-						)
+					? detail !== null
+						? `${detail}; ${result.failureMessage}`
+						: result.failureMessage
+					: null;
+			// `acp_account_verification_required` carries PanCode-authored wording with a google.com verification URL
+			// already validated by `antigravity-sideband.ts`; untrusted-prose URL redaction would wipe its `/signin` URL.
+			const terminationDetail =
+				rawTerminationDetail !== null
+					? adapterCode === "acp_account_verification_required"
+						? boundDiagnosticBytes(rawTerminationDetail, MAX_ACP_FAILURE_DETAIL_BYTES)
+						: boundedExternalDiagnostic(rawTerminationDetail, MAX_ACP_FAILURE_DETAIL_BYTES)
 					: detail;
 			// Same high-rigor completion gate as native dispatch: an external
 			// agent is a guest inside PanCode's policy model, not an exemption.
