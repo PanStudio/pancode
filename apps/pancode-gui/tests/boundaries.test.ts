@@ -136,6 +136,7 @@ const testModules = new Set([
 	"src/engine/session.ts",
 	"src/domains/session/entries.ts",
 	"tests/harness/receipt.ts",
+	"tests/harness/scratch-env.ts",
 	"tests/harness/settled-run.ts",
 	"src/domains/dispatch/state.ts",
 	"src/domains/dispatch/types.ts",

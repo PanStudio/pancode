@@ -4,6 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+export { type IsolatedPancodeEnv, isolatePancodeEnv } from "../../../../tests/harness/scratch-env.js";
+
 export async function scratchHome() {
 	const path = await mkdtemp(join(tmpdir(), "pancode-gui-test-"));
 	// Hermetic: the core finds other agents' folders (`~/.claude/skills`, `~/.codex`) through the home
