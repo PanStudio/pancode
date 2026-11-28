@@ -85,8 +85,8 @@ describe("contracts/metering integrity", () => {
 			attempt,
 			roundKind: "normal",
 			toolChoice: "auto",
-			target: {
-				targetId: "test",
+			connection: {
+				connectionId: "test",
 				runtimeId: "test",
 				api: "test",
 				requestedModel: "requested",

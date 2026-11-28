@@ -329,7 +329,7 @@ function sinceMs(row: MessageRow): number {
  */
 export function foldMessagePaths(
 	dto: TimelineV1,
-	calls: ReadonlyArray<Pick<CallRowV1, "attemptId" | "callId" | "startedAt" | "target">>,
+	calls: ReadonlyArray<Pick<CallRowV1, "attemptId" | "callId" | "startedAt" | "connection">>,
 	queued: ReadonlySet<string> | undefined,
 	clock: (at: string) => string,
 ): MessagePathView[] {
@@ -339,7 +339,7 @@ export function foldMessagePaths(
 	for (const call of started) {
 		const ordinal = ordinals.get(call.callId) ?? ordinals.size + 1;
 		ordinals.set(call.callId, ordinal);
-		carriers.set(call.attemptId, { ordinal, model: call.target.requestedModel });
+		carriers.set(call.attemptId, { ordinal, model: call.connection.requestedModel });
 	}
 	const groups = new Map<string, MessageRow[]>();
 	for (const entry of dto.entries) {

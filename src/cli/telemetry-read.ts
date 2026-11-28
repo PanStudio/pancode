@@ -264,7 +264,7 @@ function printRun(dto: RunTelemetryV1, fleetRoot: FleetRootRollup | null = null)
 				: "settled   not yet, or not recorded",
 		...(dto.settled
 			? [
-					`outcome   ${dto.settled.outcome}${dto.settled.outcomeCode ? ` (${dto.settled.outcomeCode})` : ""} · ${dto.settled.agentId} on ${dto.settled.route.targetId}/${dto.settled.route.wireModelId}`,
+					`outcome   ${dto.settled.outcome}${dto.settled.outcomeCode ? ` (${dto.settled.outcomeCode})` : ""} · ${dto.settled.agentId} on ${dto.settled.route.connectionId}/${dto.settled.route.wireModelId}`,
 				]
 			: []),
 		sealLine(dto.seal),
@@ -285,7 +285,7 @@ function printCalls(dto: CallsReportV1): string {
 		call.startedAt,
 		call.agent.role,
 		call.disposition,
-		`${call.target.targetId}/${call.target.requestedModel}`,
+		`${call.connection.connectionId}/${call.connection.requestedModel}`,
 		call.usage ? show(call.usage.total) : "none",
 		show(call.usd),
 		show(call.timing.ttft),

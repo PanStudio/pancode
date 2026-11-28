@@ -53,7 +53,7 @@ export function createBackgroundCallTracker(
 			if (!known || calls.has(payload.callId)) return;
 			calls.set(payload.callId, {
 				callId: payload.callId,
-				model: payload.target.requestedModel,
+				model: payload.connection.requestedModel,
 				startedAt: now(),
 				...known,
 			});
