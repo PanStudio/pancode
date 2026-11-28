@@ -59,12 +59,6 @@ import { summarizePortable } from "./summaries.js";
 import { addCompactionUsage, buildUserMessage, runSummaryStream, SummaryStallError } from "./summary-stream.js";
 import type { CompactEmptyReason, CompactInput, CompactResult, FoldScope, LivePrefixSummary } from "./types.js";
 
-export {
-	COMPACTION_SYSTEM_PROMPT,
-	COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE,
-	COMPACTION_USER_PROMPT_TEMPLATE,
-} from "../compaction-prompts.js";
-
 /** Skeletons of the over-cap code reads in `entries`, parsed by context's tree-sitter, loaded only when a read qualifies. */
 const codeReadSkeletonsOf = (entries: ReadonlyArray<SessionEntry>) =>
 	codeReadSkeletons(entries, TOOL_RESULT_MAX_CHARS, lazyCodeSkeleton);
