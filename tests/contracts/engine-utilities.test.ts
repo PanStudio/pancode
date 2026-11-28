@@ -54,6 +54,15 @@ test("tail truncation keeps partial bytes of an oversized line followed by trail
 	strictEqual(spaced.lastLinePartial, true);
 	strictEqual(spaced.outputBytes, 50);
 	strictEqual(spaced.content, `${"b".repeat(47)}\n  `);
+	// Reaching maxLines on a partial tail line must keep truncatedBy as "bytes", not "lines".
+	const atMaxLines = truncateTail(oversized, { maxLines: 2, maxBytes: 50 });
+	strictEqual(atMaxLines.lastLinePartial, true);
+	strictEqual(atMaxLines.outputLines, 2);
+	strictEqual(atMaxLines.truncatedBy, "bytes");
+	const singleLineAtMax = truncateTail("a".repeat(200), { maxLines: 1, maxBytes: 50 });
+	strictEqual(singleLineAtMax.lastLinePartial, true);
+	strictEqual(singleLineAtMax.outputLines, 1);
+	strictEqual(singleLineAtMax.truncatedBy, "bytes");
 });
 
 test("truncateLine never splits a UTF-16 surrogate pair at maxChars (C260)", () => {
@@ -230,6 +239,23 @@ test("PANCODE_CLIPBOARD_OSC52=1 emits OSC 52 after a successful local clipboard 
 			const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { input: string };
 			strictEqual(seen.input, "remote mux copy");
 			deepStrictEqual(osc52, [`\x1b]52;c;${Buffer.from("remote mux copy").toString("base64")}\x07`]);
+		},
+		{ PANCODE_CLIPBOARD_OSC52: "1" },
+	);
+});
+
+test("PANCODE_CLIPBOARD_OSC52=1 reports terminal OSC 52 status when a stale local tool fails", {
+	skip: process.platform !== "linux",
+}, async () => {
+	await withWaylandClipboardStub(
+		async ({ seenFile }) => {
+			const wlCopy = path.join(path.dirname(seenFile), "wl-copy");
+			writeFileSync(wlCopy, "#!/bin/sh\nexit 1\n");
+			chmodSync(wlCopy, 0o755);
+			const osc52: string[] = [];
+			const result = await copyToSystemClipboard("reattached tmux copy", (seq) => osc52.push(seq));
+			strictEqual(result, "Sent to terminal clipboard (OSC 52)");
+			deepStrictEqual(osc52, [`\x1b]52;c;${Buffer.from("reattached tmux copy").toString("base64")}\x07`]);
 		},
 		{ PANCODE_CLIPBOARD_OSC52: "1" },
 	);

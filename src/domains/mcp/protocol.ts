@@ -115,7 +115,9 @@ export type ProtocolFrame = { kind: "message"; message: JsonRpcMessage } | { kin
  */
 export function ownRequestId(value: unknown): number | null {
 	if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
-	return typeof value === "string" && /^(0|[1-9]\d*)$/u.test(value) ? Number(value) : null;
+	if (typeof value !== "string" || !/^(0|[1-9]\d*)$/u.test(value)) return null;
+	const parsed = Number(value);
+	return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 function isJsonRpcId(value: unknown): value is JsonRpcId {
