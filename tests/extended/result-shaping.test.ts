@@ -6,12 +6,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import type { ToolSpec } from "../../src/tools/contracts.js";
-import {
-	shapeToolResult,
-	sweepExpiredToolOffloads,
-	TOOL_OFFLOAD_MAX_AGE_MS,
-} from "../../src/tools/result-shaping.js";
+import { bashTool } from "../../src/tools/bash.js";
+import { toolPresentationPolicy } from "../../src/tools/presentation.js";
+import { shapeToolResult, sweepExpiredToolOffloads, TOOL_OFFLOAD_MAX_AGE_MS } from "../../src/tools/result-shaping.js";
+import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("contracts/result-shaping", () => {
@@ -73,19 +71,21 @@ describe("contracts/result-shaping", () => {
 
 		const oversize = `${"line-content-0123456789\n".repeat(120)}`;
 		const baseSpec: ToolSpec = {
-			name: "bash",
-			description: "test",
-			inputSchema: { type: "object", properties: {} },
+			...bashTool,
 			metadata: {
+				objective: "test",
+				uiLabel: "test",
 				resultSizePolicy: { kind: "truncate", maxBytes: 512, followUpHint: "Narrow the output." },
 			},
 		};
 		const tailSpec: ToolSpec = {
 			...baseSpec,
 			metadata: {
+				objective: "test",
+				uiLabel: "test",
 				resultSizePolicy: { kind: "truncate", maxBytes: 512, followUpHint: "Narrow the output." },
 				resultDisposition: {
-					presentation: { mode: "bounded", maxBytes: 512, overflow: "tail" },
+					presentation: { ...toolPresentationPolicy("bash", undefined), maxBytes: 512, overflow: "tail" },
 					context: { mode: "bounded", maxBytes: 512, excerpt: "tail" },
 				},
 			},
@@ -94,8 +94,7 @@ describe("contracts/result-shaping", () => {
 		const headResult = shapeToolResult(baseSpec, { kind: "ok", output: oversize }, { sessionId: "blocked-session" });
 		strictEqual(headResult.kind, "ok");
 		match(headResult.output, /Could not save full output:/);
-		const headSize = (headResult.details as { resultSize?: { offloadPath?: string; offloadError?: string } })
-			?.resultSize;
+		const headSize = (headResult.details as { resultSize?: { offloadPath?: string; offloadError?: string } })?.resultSize;
 		strictEqual(headSize?.offloadPath, undefined);
 		strictEqual(typeof headSize?.offloadError, "string");
 		strictEqual((headSize?.offloadError?.length ?? 0) > 0, true);
@@ -103,8 +102,7 @@ describe("contracts/result-shaping", () => {
 		const tailResult = shapeToolResult(tailSpec, { kind: "ok", output: oversize }, { sessionId: "blocked-session" });
 		strictEqual(tailResult.kind, "ok");
 		match(tailResult.output, /Could not save full output:/);
-		const tailSize = (tailResult.details as { resultSize?: { offloadPath?: string; offloadError?: string } })
-			?.resultSize;
+		const tailSize = (tailResult.details as { resultSize?: { offloadPath?: string; offloadError?: string } })?.resultSize;
 		strictEqual(tailSize?.offloadPath, undefined);
 		strictEqual(typeof tailSize?.offloadError, "string");
 		strictEqual((tailSize?.offloadError?.length ?? 0) > 0, true);

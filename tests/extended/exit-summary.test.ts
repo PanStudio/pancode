@@ -1036,8 +1036,10 @@ test("exit summary places the resume command on its own line in off and card mod
 	deepStrictEqual(renderExitSummary(snapshot, "off", 120, false), ["To resume:", "pancode --resume session-copy"]);
 
 	for (const tier of ["compact", "standard", "detailed"] as const) {
-		const lines = renderExitSummary(snapshot, "on", 120, true, tier).map((line) => stripTerminalSequences(line).trim());
-		const resumeLine = lines.find((line) => line.includes("pancode --resume session-copy"));
+		const rendered: string[] = renderExitSummary(snapshot, "on", 120, true, tier).map((line) =>
+			stripTerminalSequences(line).trim(),
+		);
+		const resumeLine = rendered.find((line) => line.includes("pancode --resume session-copy"));
 		strictEqual(resumeLine, "pancode --resume session-copy", `${tier}: resume command must stand on its own line`);
 	}
 });

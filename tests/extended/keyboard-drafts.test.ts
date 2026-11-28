@@ -430,7 +430,13 @@ it("Enter on a Tab path menu or slash-argument menu completes without submitting
 	editor.setAutocompleteProvider({
 		getSuggestions: suggest,
 		getForceFileSuggestions: suggest,
-		applyCompletion: (lines: string[], _line: number, col: number, item: { value: string; kind?: string }, prefix: string) => {
+		applyCompletion: (
+			lines: string[],
+			_line: number,
+			col: number,
+			item: { value: string; kind?: string },
+			prefix: string,
+		) => {
 			const line = lines[0] ?? "";
 			const replacement = item.kind === "command" ? `/${item.value} ` : item.value;
 			const next = `${line.slice(0, col - prefix.length)}${replacement}${line.slice(col)}`;

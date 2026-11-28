@@ -79,7 +79,6 @@ describe("operator-private provider context boundary", () => {
 		const serialized = serializeConversation([
 			{
 				kind: "message",
-				version: 1,
 				turnId: "01",
 				parentTurnId: null,
 				timestamp: "2026-04-12T00:00:00.000Z",
