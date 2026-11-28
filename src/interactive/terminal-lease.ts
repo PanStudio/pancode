@@ -185,7 +185,7 @@ class DirectRootHost implements RootHost {
 		this.current = next;
 	}
 
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		return this.current.render(width);
 	}
 

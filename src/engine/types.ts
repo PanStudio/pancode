@@ -84,12 +84,6 @@ export interface AnthropicResponseObservation {
 	threadRequests?: Array<"create" | "continue" | "none">;
 }
 
-/** Codex context generation; positions are durable ledger user-turn ids (#423). */
-export interface CodexConfiguration {
-	initialEffort: string;
-	updates: ReadonlyArray<{ position: string; effort: string }>;
-}
-
 /** Private opaque state is addressed by integrity hash, never embedded in a ledger or prompt (#423). */
 export interface ProviderCheckpointHandle {
 	version: 1;

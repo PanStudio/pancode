@@ -19,6 +19,7 @@ import { dockBodyRows } from "../dock.js";
 import { clockLocal } from "../format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import { buildHint, fitRows, selectionMark, showPancodeOverlayFrame } from "../overlay-frame.js";
+import { renderSummaryMarkdown } from "../renderers/branch-summary.js";
 import { inlineImageRows } from "../renderers/tool-images.js";
 import {
 	emptyState,
@@ -95,7 +96,7 @@ interface LoadedContent {
 	error?: string;
 	renderWidth?: number;
 	renderEpoch?: number;
-	renderedLines?: string[];
+	renderedLines?: readonly string[];
 	renderingWidth?: number;
 	renderingEpoch?: number;
 }
@@ -594,13 +595,17 @@ export class ViewOverlayView implements Component {
 				if (token !== this.loadToken) return;
 				const image = loaded.image;
 				const render =
-					image === undefined
-						? loaded.render
-						: (width: number) => {
+					image !== undefined
+						? (width: number) => {
 								const rows = inlineImageRows({ ...image, key: `view:${key}` }, width);
 								const text = loaded.lines.flatMap((line) => wrapTextWithAnsi(line, Math.max(1, width)));
 								return rows.length > 0 ? [...rows, "", ...text] : text;
-							};
+							}
+						: loaded.render !== undefined
+							? loaded.render
+							: artifact.category === "compaction" && loaded.format === "markdown"
+								? (width: number) => renderSummaryMarkdown(loaded.lines.join("\n"), width)
+								: undefined;
 				this.content = {
 					key,
 					status: "loaded",
@@ -675,7 +680,7 @@ export class ViewOverlayView implements Component {
 			});
 	}
 
-	private renderedContentLines(width: number): string[] {
+	private renderedContentLines(width: number): readonly string[] {
 		if (this.showProvenance) {
 			const artifact = this.selectedArtifact();
 			if (!artifact) return [];

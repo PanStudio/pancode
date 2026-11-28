@@ -949,7 +949,7 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 		statusLabel: refused
 			? declinedLabel(options.decision)
 			: stopped
-				? "Stopped"
+				? "Canceled"
 				: wire.isError && item.status === "completed"
 					? "Failed"
 					: // A call held for the operator's answer is not queued or running: it waits on them.

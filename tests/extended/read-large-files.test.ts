@@ -430,10 +430,10 @@ describe("read windowed reader", () => {
 		ok(image.kind === "ok");
 		strictEqual(image.images?.[0]?.mimeType, "image/png");
 		deepStrictEqual(image.details?.file, identity(path));
-		const unsupported = await readTool.run({ path }, {});
-		ok(unsupported.kind === "error");
-		match(unsupported.message, /IMAGE_INPUT_UNSUPPORTED/);
-		deepStrictEqual(unsupported.details?.file, identity(path));
+		const withoutVision = await readTool.run({ path }, {});
+		ok(withoutVision.kind === "ok");
+		strictEqual(withoutVision.images?.[0]?.mimeType, "image/png");
+		deepStrictEqual(withoutVision.details?.file, identity(path));
 	});
 
 	it("never shows a cut first line as complete at any tail window alignment", async () => {

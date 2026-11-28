@@ -8,7 +8,14 @@ import { test } from "node:test";
 import { composeTitle } from "../client/interaction/announcer.js";
 import { isAppWindowTitle, SWAY_APP_CRITERIA, wmctrlAppWindow } from "../server/launcher/window-focus.js";
 import { serverOptions } from "../server/options.js";
-import { browserCommand, focusAppWindow, openBrowser } from "../server/process-policy.js";
+import {
+	browserCommand,
+	chromiumPwaId,
+	focusAppWindow,
+	isWsl,
+	openBrowser,
+	windowsAppCommand,
+} from "../server/process-policy.js";
 import { relaunchWindow, type WindowAnswer } from "../server/relaunch-model.js";
 import { lifecycleLog } from "../server/services/log.js";
 import { serverProcess } from "./harness/server.js";
@@ -39,6 +46,47 @@ test("browser opener accepts only the loopback app and treats URL as one literal
 	await openBrowser(url, { PATH: dir, OPENER_LOG: log });
 	assert.equal(await readFile(log, "utf8"), `1\n${url}\n`);
 	await assert.rejects(openBrowser(url, { PATH: "" }));
+});
+
+test("Windows and WSL open an app window: the installed PWA first, then Chrome or Edge, else the OS opener", () => {
+	const url = "http://127.0.0.1:4317/#ticket=abc";
+	const has =
+		(...paths: string[]) =>
+		(path: string) =>
+			paths.includes(path);
+	const env = { LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" };
+	const chrome = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+	const edge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+	const pwa = `C:\\Users\\a\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Web Applications\\_crx_${chromiumPwaId("http://127.0.0.1:4317")}`;
+	assert.match(chromiumPwaId("http://127.0.0.1:4317"), /^[a-p]{32}$/);
+	assert.notEqual(chromiumPwaId("http://127.0.0.1:4317"), chromiumPwaId("http://127.0.0.1:4318"));
+	// The PWA installed in Edge wins over a plain Chrome app window, and the link still reaches it as one argument.
+	assert.deepEqual(windowsAppCommand(url, env, "win32", has(chrome, edge, pwa)), {
+		file: edge,
+		argv: [
+			"--profile-directory=Default",
+			`--app-id=${chromiumPwaId("http://127.0.0.1:4317")}`,
+			`--app-launch-url-for-shortcuts-menu-item=${url}`,
+		],
+	});
+	assert.deepEqual(windowsAppCommand(url, env, "win32", has(chrome, edge)), { file: chrome, argv: [`--app=${url}`] });
+	assert.deepEqual(windowsAppCommand(url, {}, "win32", has(edge)), { file: edge, argv: [`--app=${url}`] });
+	assert.equal(windowsAppCommand(url, env, "win32", has()), null, "no Chromium browser: rundll32 opens a tab");
+	assert.throws(() => windowsAppCommand("https://example.com/", env, "win32", has(chrome)));
+	// WSL2 needs Windows interop (PowerShell reachable) and reaches the Windows browser through /mnt/c.
+	const powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+	const wslChrome = "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe";
+	for (const wsl of [{ WSL_DISTRO_NAME: "Ubuntu" }, { WSL_INTEROP: "/run/WSL/1_interop" }]) {
+		assert.equal(isWsl(wsl, "linux", has(powershell)), true);
+		assert.deepEqual(windowsAppCommand(url, wsl, "linux", has(powershell, wslChrome)), {
+			file: wslChrome,
+			argv: [`--app=${url}`],
+			cwd: "/mnt/c/Windows",
+		});
+	}
+	assert.equal(isWsl({ WSL_DISTRO_NAME: "Ubuntu" }, "linux", has()), false, "WSL without interop uses xdg-open");
+	assert.equal(windowsAppCommand(url, { DISPLAY: ":0" }, "linux", has(powershell, wslChrome)), null);
+	assert.equal(windowsAppCommand(url, {}, "darwin", has(chrome)), null);
 });
 
 test("a launch on a Linux desktop raises an open app window and otherwise reports none", async (t) => {
@@ -193,6 +241,19 @@ test("--open uses the actual bound URL with its own launch ticket; a removed --t
 	assert.match(opened.hash, /^#ticket=[\w-]{43}$/);
 	assert.notEqual(opened.hash, s.launch.hash);
 	assert.equal(s.launch.pathname, "/docs/architecture/safety-model.md");
+	// Over SSH even --open only prints the link: a browser would open on the wrong machine.
+	const sshLog = join(dir, "ssh-url");
+	const ssh = await serverProcess(t, ["--open", "--idle-exit", "1500"], {
+		PATH: join(dir, "bin"),
+		OPENER_LOG: sshLog,
+		SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22",
+		SSH_TTY: "",
+		SSH_CLIENT: "",
+		WSL_DISTRO_NAME: "",
+		WSL_INTEROP: "",
+	});
+	assert.equal(await ssh.exited, 0);
+	await assert.rejects(readFile(sshLog, "utf8"), { code: "ENOENT" });
 	const target = join(dir, "unrelated");
 	await writeFile(target, "keep");
 	await symlink(target, join(dir, "symlink"));

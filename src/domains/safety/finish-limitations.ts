@@ -60,8 +60,8 @@ export function verifyFoundNoChecks(recent: ReadonlyArray<unknown>): boolean {
 			if (id !== null && stringFromFirst(payload, ["name", "toolName", "tool"]) === ToolNames.Verify) calls.add(id);
 			continue;
 		}
-		if (record?.role !== "tool_result" || payload.outcome === "blocked" || typeof payload.blockReason === "string")
-			continue;
+		// An unresolved verify settles as an error carrying its message in `blockReason`; only a blocked outcome is a refusal.
+		if (record?.role !== "tool_result" || payload.outcome === "blocked") continue;
 		const resultId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]);
 		if (
 			resultId !== null &&

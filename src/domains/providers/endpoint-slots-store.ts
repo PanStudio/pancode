@@ -13,8 +13,7 @@
  * happened to probe it again. This file is what carries the count across
  * process boundaries.
  *
- * Conventions follow the rest of dispatch state (see dispatch/state.ts and
- * dispatch/assignment-store.ts): reads are lock-free and tolerate a partially
+ * Conventions follow the rest of dispatch state (see dispatch/state.ts): reads are lock-free and tolerate a partially
  * written or foreign-versioned file by answering empty, writes take the shared
  * cross-process `withStateFileLock` on the target path and land through the
  * canonical atomic writer.

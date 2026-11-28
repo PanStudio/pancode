@@ -178,7 +178,7 @@ export async function recoverySteps(run: SmokeRun) {
 		await page.goto(run.noticeSessionUrl);
 		await composerField.waitFor();
 		await page.keyboard.press("Control+/");
-		await page.getByRole("heading", { name: "Shortcuts & help", exact: true }).waitFor();
+		await page.getByRole("heading", { name: "Help and shortcuts", exact: true }).waitFor();
 		await page.waitForFunction(() =>
 			performance.getEntriesByType("resource").some((entry) => /\/ReportDialog[-.][^/]*\.js$/.test(entry.name)),
 		);
@@ -197,7 +197,7 @@ export async function recoverySteps(run: SmokeRun) {
 		);
 		assert.doesNotMatch(await preview.innerText(), /No preview yet/);
 		// Report opens over Help: Esc closes Report alone and returns to the button that opened it (R2-18).
-		const helpDialog = page.getByRole("dialog", { name: "Shortcuts & help", exact: true });
+		const helpDialog = page.getByRole("dialog", { name: "Help and shortcuts", exact: true });
 		assert.equal(await helpDialog.count(), 1, "opening Report closed Help");
 		await page.keyboard.press("Escape");
 		await dialog.waitFor({ state: "detached" });
@@ -321,7 +321,7 @@ export async function recoverySteps(run: SmokeRun) {
 		if (!(await lastGroup.evaluate((node) => (node as HTMLDetailsElement).open)))
 			await lastGroup.locator(":scope > summary").click();
 		const recordRow = lastGroup.locator(".activity__rows > li", {
-			has: page.locator(".approval-record", { hasText: "Allowed once by the operator." }),
+			has: page.locator(".approval-record", { hasText: "Approved once by the operator." }),
 		});
 		await recordRow.waitFor();
 		assert.ok((await recordRow.locator(".tool-card").count()) > 0, "the decision record is not at its call's row");

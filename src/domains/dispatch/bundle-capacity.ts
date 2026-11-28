@@ -13,7 +13,6 @@ import {
 import { describeLocalCapacityRefusal, resolveGlobalConcurrency } from "../scheduling/local-capacity.js";
 import { createCapacityAdmissionController } from "./admission.js";
 import { AdmissionCanceledError, AdmissionTimedOutError } from "./admission-error.js";
-import { registerAssignment } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { PendingCapacityAdmission } from "./bundle-types.js";
 import { capacityLeaseUsage, capacityLeaseUsageAsync, createNodeLeaseUsageReader } from "./capacity-lease.js";
@@ -21,7 +20,7 @@ import type { DispatchContract, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { fleetPreflightVerdict } from "./fleet-preflight.js";
-import { acquireLaunch, type LaunchAcquisition, settleUnstartedAssignment } from "./launch-acquisition.js";
+import { acquireLaunch, type LaunchAcquisition } from "./launch-acquisition.js";
 import {
 	createDispatchReservation,
 	planQueueSlot,
@@ -30,7 +29,7 @@ import {
 	reservedPlanPeakSlots,
 	rollbackDispatchReservation,
 } from "./reservation-store.js";
-import type { DispatchRequestOrigin, RunNodeIdentity, RunOutcome, RunPhaseMarks } from "./types.js";
+import type { DispatchRequestOrigin, RunLineage, RunNodeIdentity, RunOutcome, RunPhaseMarks } from "./types.js";
 
 export function createCapacityMachine(rt: DispatchRuntime) {
 	const { context } = rt;
@@ -239,7 +238,6 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 				? undefined
 				: requestedAt + req.routingIntent.deadlineMs);
 		if (deadlineAt !== undefined) req.assignmentDeadlineAt = deadlineAt;
-		if (req.lineage === undefined) await registerAssignment(assignmentId);
 		// A plan's queued members keep their wave order and their reserved peak.
 		const plan =
 			req.reservation === undefined
@@ -247,40 +245,29 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 				: planQueueSlot(req.reservation.ownerId, req.reservation.memberId, (error) =>
 						reportDispatchDiagnostic("read plan queue identity", error),
 					);
-		try {
-			signal?.throwIfAborted();
-			const admitted = await capacityAdmission.admit({
-				assignmentId,
-				nodeId,
-				...(endpoint !== null && endpoint !== undefined ? { endpointKey: endpoint.key } : {}),
-				...(deadlineAt === undefined ? {} : { deadlineAt }),
-				...plan,
-				// A fleet's first attempt carries lineage and still owns the held
-				// reservation member that admission must transfer into its lease.
-				// Retries carry the same reservation identity after that member was
-				// consumed, so they reacquire/rebind the assignment lease normally.
-				...(req.reservation !== undefined && (req.lineage === undefined || req.lineage.attempt === 0)
-					? { reservation: req.reservation }
-					: {}),
-				...(req.requestOrigin === "user" ? { operatorStarted: true } : {}),
-				// This attempt's own signal; siblings sharing the assignment keep waiting.
-				...(signal !== undefined ? { signal } : {}),
-			});
-			timing.admittedAt = new Date(admitted.admittedAt).toISOString();
-			return admitted.lease;
-		} catch (error) {
-			if (req.lineage === undefined) {
-				try {
-					await settleUnstartedAssignment(assignmentId, error, signal);
-				} catch (settleError) {
-					reportDispatchDiagnostic(`persist assignment ${assignmentId}:admission`, settleError);
-				}
-			}
-			throw error;
-		}
+		signal?.throwIfAborted();
+		const admitted = await capacityAdmission.admit({
+			assignmentId,
+			nodeId,
+			...(endpoint !== null && endpoint !== undefined ? { endpointKey: endpoint.key } : {}),
+			...(deadlineAt === undefined ? {} : { deadlineAt }),
+			...plan,
+			// A fleet's first attempt carries lineage and still owns the held
+			// reservation member that admission must transfer into its lease.
+			// Retries carry the same reservation identity after that member was
+			// consumed, so they reacquire/rebind the assignment lease normally.
+			...(req.reservation !== undefined && (req.lineage === undefined || req.lineage.attempt === 0)
+				? { reservation: req.reservation }
+				: {}),
+			...(req.requestOrigin === "user" ? { operatorStarted: true } : {}),
+			// This attempt's own signal; siblings sharing the assignment keep waiting.
+			...(signal !== undefined ? { signal } : {}),
+		});
+		timing.admittedAt = new Date(admitted.admittedAt).toISOString();
+		return admitted.lease;
 	}
 
-	/** Native and ACP launches both queue, admit and resolve the ledger here; `fail` settles any later launch failure. */
+	/** Native and ACP launches both queue, admit and resolve the ledger here; `fail` releases what a later launch failure holds. */
 	function acquireDispatchLaunch(
 		req: DispatchRequest,
 		queuedIdentity: (DispatchRunIdentity & { requestOrigin: DispatchRequestOrigin }) | null,
@@ -334,6 +321,17 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		ownedReservations.clear();
 	}
 
+	/** Rename a top-level launch lease onto its final root run id and transfer ownership to the assignment. */
+	function adoptLaunchLease(req: DispatchRequest, launch: LaunchAcquisition, lineage: RunLineage): string {
+		const queuedAs = launch.lease.assignmentId;
+		if (req.lineage === undefined) {
+			if (launch.lease.assignmentId !== lineage.rootRunId)
+				capacityAdmission.rename(launch.lease.leaseId, lineage.rootRunId);
+			launch.adopt(lineage.rootRunId);
+		}
+		return queuedAs;
+	}
+
 	/** The run just entered `active`; stop it if its lease was lost while it launched. */
 	function stopIfCapacityLost(runId: string, leaseId: string): void {
 		const detail = capacityAdmission.lostLeaseDetail(leaseId);
@@ -347,6 +345,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 
 	return {
 		acquireDispatchLaunch,
+		adoptLaunchLease,
 		capacityAdmission,
 		configuredGlobalCapacity,
 		endpointCapacityForConnection,

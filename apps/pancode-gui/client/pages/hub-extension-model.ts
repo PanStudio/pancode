@@ -62,13 +62,22 @@ export function catalogKinds(packages: readonly HubPack[]): string[] {
 export const catalogKind = (kinds: readonly string[], value: string | null | undefined): string =>
 	kinds.find((candidate) => candidate === value) ?? "all";
 
+const CATALOG_KIND_LABELS: Readonly<Record<string, string>> = {
+	plugin: "Plugins",
+	skill: "Skills",
+	extension: "Extensions",
+	agent: "Agents",
+	prompt: "Prompts",
+	playbook: "Playbooks",
+};
+
 /** The kind buttons: "All kinds" first, then every kind with at least one pack, each with its count. */
 export function catalogFacets(packages: readonly HubPack[], kinds: readonly string[]) {
 	return ["all", ...kinds]
 		.filter((name) => name === "all" || packages.some((pkg) => pkg.kind === name))
 		.map((name) => ({
 			name,
-			label: name === "all" ? "All kinds" : `${name[0]?.toUpperCase()}${name.slice(1)} packs`,
+			label: name === "all" ? "All kinds" : (CATALOG_KIND_LABELS[name] ?? `${name[0]?.toUpperCase()}${name.slice(1)}s`),
 			count: name === "all" ? packages.length : packages.filter((pkg) => pkg.kind === name).length,
 		}));
 }

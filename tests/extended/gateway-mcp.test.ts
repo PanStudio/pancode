@@ -2035,6 +2035,40 @@ describe("gateway MCP capabilities", () => {
 	});
 });
 
+type RemoteMcpMessage = { id?: number | string; method: string; params?: Record<string, unknown> };
+
+/**
+ * A modern MCP server at REMOTE_MCP_URL reached through fetch. `answer` may
+ * replace the reply to any request; otherwise it answers discovery, a one-tool
+ * list and an `ok` call result as JSON, and accepts notifications with 202.
+ */
+function remoteMcpFetch(answer: (message: RemoteMcpMessage) => Response | undefined = () => undefined): {
+	fetch: typeof fetch;
+	methods: string[];
+} {
+	const methods: string[] = [];
+	const fetchFn = (async (_input: string | URL | Request, init?: RequestInit) => {
+		const message = JSON.parse(String(init?.body)) as RemoteMcpMessage;
+		methods.push(message.method);
+		if (message.id === undefined) return new Response(null, { status: 202 });
+		const replaced = answer(message);
+		if (replaced !== undefined) return replaced;
+		const result =
+			message.method === "server/discover"
+				? { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } }
+				: message.method === "tools/list"
+					? { tools: [{ name: "echo", inputSchema: { type: "object" } }] }
+					: { content: [{ type: "text", text: "ok" }] };
+		return new Response(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	}) as typeof fetch;
+	return { fetch: fetchFn, methods };
+}
+
+const REMOTE_MCP_URL = "http://127.0.0.1:49999/mcp";
+
 describe("remote Streamable HTTP MCP safeguards", () => {
 	it("encodes non-ASCII and sentinel Mcp-Name values, reports remote authorityNote, and blocks unapproved HeaderMismatch retries", async () => {
 		const env = await isolatePancodeEnv("pancode-mcp-http-safeguards-");
@@ -2164,6 +2198,136 @@ describe("remote Streamable HTTP MCP safeguards", () => {
 		} finally {
 			env.restore();
 		}
+	});
+
+	it("matches an answer that echoes PanCode's numeric request id as a string, and ends its stream", async () => {
+		let answered = 0;
+		let cancelled = 0;
+		const server = remoteMcpFetch((message) => {
+			const result =
+				message.method === "server/discover"
+					? { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } }
+					: { content: [{ type: "text", text: "ok" }] };
+			const frame = JSON.stringify({ jsonrpc: "2.0", id: String(message.id), result });
+			answered += 1;
+			// The server keeps each answer stream open; only the client knows the request is answered.
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(`event: message\ndata: ${frame}\n\n`));
+				},
+				cancel() {
+					cancelled += 1;
+				},
+			});
+			return new Response(body, { headers: { "content-type": "text/event-stream" } });
+		});
+		const client = createMcpClient(
+			{ id: "remote", url: REMOTE_MCP_URL },
+			{ workspaceRoot: "/", fetch: server.fetch, initializeTimeoutMs: 2_000, requestTimeoutMs: 2_000 },
+		);
+		try {
+			await client.initialize();
+			strictEqual((await client.callTool("echo", {})).text, "ok");
+			strictEqual(cancelled, answered, "each answered stream is cancelled");
+		} finally {
+			await client.close();
+		}
+	});
+
+	it("parses one large SSE event arriving in many chunks in linear time", async () => {
+		const text = "x".repeat(512 * 1024);
+		const frame = Buffer.from(
+			`data: ${JSON.stringify({ jsonrpc: "2.0", id: 0, result: { content: [{ type: "text", text }] } })}\n\n`,
+		);
+		const server = remoteMcpFetch((message) => {
+			if (message.method !== "tools/call") return undefined;
+			const wire = Buffer.from(frame.toString("utf8").replace(`"id":0`, `"id":${JSON.stringify(message.id)}`));
+			let offset = 0;
+			const body = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (offset >= wire.length) return controller.close();
+					controller.enqueue(new Uint8Array(wire.subarray(offset, offset + 512)));
+					offset += 512;
+				},
+			});
+			return new Response(body, { headers: { "content-type": "text/event-stream" } });
+		});
+		const client = createMcpClient(
+			{ id: "remote", url: REMOTE_MCP_URL },
+			{ workspaceRoot: "/", fetch: server.fetch, initializeTimeoutMs: 2_000, requestTimeoutMs: 30_000 },
+		);
+		const concat = Buffer.concat;
+		let copied = 0;
+		try {
+			await client.initialize();
+			Buffer.concat = ((list: readonly Uint8Array[], length?: number) => {
+				const joined = concat(list, length);
+				copied += joined.length;
+				return joined;
+			}) as typeof Buffer.concat;
+			const result = await client.callTool("echo", {});
+			Buffer.concat = concat;
+			ok(result.text.startsWith("xxx"));
+		} finally {
+			Buffer.concat = concat;
+			await client.close();
+		}
+		// The event is joined a bounded number of times, not once per chunk (the old parser copied ~256 MiB here).
+		ok(copied < 4 * frame.length, `copied ${copied} bytes for a ${frame.length}-byte event`);
+	});
+
+	it("cancels an SSE answer whose event exceeds the message cap, though the server keeps it open", async () => {
+		let cancelled = false;
+		const server = remoteMcpFetch((message) => {
+			if (message.method !== "tools/call") return undefined;
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(`data: ${"x".repeat(96 * 1024)}\n\n`));
+				},
+				cancel() {
+					cancelled = true;
+				},
+			});
+			return new Response(body, { headers: { "content-type": "text/event-stream" } });
+		});
+		const client = createMcpClient(
+			{ id: "remote", url: REMOTE_MCP_URL },
+			{ workspaceRoot: "/", fetch: server.fetch, maxLineBytes: 64 * 1024, initializeTimeoutMs: 2_000 },
+		);
+		try {
+			await client.initialize();
+			await rejects(client.callTool("echo", {}), /exceeds the 65536-byte message cap/u);
+			ok(cancelled, "the oversized response body must be cancelled, not only released");
+		} finally {
+			await client.close();
+		}
+	});
+
+	it("reads only the head of a large HTTP error body and still quotes it", async () => {
+		let pulled = 0;
+		const server = remoteMcpFetch((message) => {
+			if (message.method !== "tools/call") return undefined;
+			const chunk = new TextEncoder().encode(`<html>${"y".repeat(16 * 1024 - 6)}`);
+			const body = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (pulled >= 1024 * 1024) return controller.close();
+					pulled += chunk.length;
+					controller.enqueue(chunk);
+				},
+			});
+			return new Response(body, { status: 502, statusText: "Bad Gateway", headers: { "content-type": "text/html" } });
+		});
+		const client = createMcpClient(
+			{ id: "remote", url: REMOTE_MCP_URL },
+			{ workspaceRoot: "/", fetch: server.fetch, initializeTimeoutMs: 2_000 },
+		);
+		try {
+			await client.initialize();
+			await rejects(client.callTool("echo", {}), /HTTP 502 Bad Gateway: <html>yyy/u);
+		} finally {
+			await client.close();
+		}
+		ok(pulled <= 96 * 1024, `read ${pulled} bytes of the error body`);
 	});
 
 	it("reloadDeclarations detects user fileTargets changes even though fileTargets is outside the digest", async () => {

@@ -544,7 +544,6 @@ export function createAutoCompactSummary(
 		refreshLiveBudget,
 		state,
 		summaryOnChatRoute,
-		syncCodexConfiguration,
 	} = shared;
 	const summarizeHistory = async (pass: AutoCompactPass): Promise<boolean> => {
 		const {
@@ -754,7 +753,6 @@ export function createAutoCompactSummary(
 									providerCompaction: async (observe: CompactInput["onCall"], callTelemetry?: CallMessageObserver) => {
 										// A fresh process has history before its first prompt compile; native must use the main prefix (#423).
 										await shared.controller.ensureSessionPrompt(agentRuntime, false, undefined, true);
-										syncCodexConfiguration(agentRuntime);
 										const timestamp = new Date().toISOString();
 										const sessionId = deps.session?.current()?.id;
 										return compactEngineCodex(agentRuntime.agent, {

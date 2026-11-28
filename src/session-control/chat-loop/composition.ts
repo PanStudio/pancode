@@ -264,7 +264,6 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			turnRuntime.toolTelemetry,
 			loop.sessionToolLimits,
 		);
-		context.syncRouteConfiguration(runtime);
 		const compiled = await context.ensureSessionPrompt(runtime);
 		context.logPromptCompileIfPending();
 		// A request on another target or wire model shares no cached prefix with the previous call's (#434).

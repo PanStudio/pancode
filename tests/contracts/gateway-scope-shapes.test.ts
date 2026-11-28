@@ -22,7 +22,7 @@ test("a turn's scope names the argument shapes of the extension capabilities it 
 			mode: Type.Optional(Type.Union([Type.Literal("create"), Type.Literal("update")])),
 		}),
 	} as unknown as ToolSpec;
-	const registry = { get: (name: string) => (name === record.name ? record : undefined) };
+	const registry = { get: (name: string) => (name === record.name ? record : undefined), listAll: () => [record] };
 	const text = scopedCapabilityShapes(registry, ["read", "extension_desk__record", "extension_desk__missing"]);
 	strictEqual(
 		text.split("\n")[1],
@@ -43,7 +43,7 @@ test("the whole shapes block fits its budget and goes again only once the contex
 				parameters: Type.Object({ uri: Type.String(), payload: Type.Object({}), revision: Type.Optional(Type.Integer()) }),
 			}) as unknown as ToolSpec,
 	);
-	const registry = { get: (name: string) => specs.find((spec) => spec.name === name) };
+	const registry = { get: (name: string) => specs.find((spec) => spec.name === name), listAll: () => specs };
 	const shapes = scopedCapabilityShapes(
 		registry,
 		specs.map((spec) => spec.name),

@@ -700,10 +700,14 @@ async function until(predicate: () => boolean): Promise<void> {
 it("detached siblings keep distinct assignments; canceling a completed first attempt cancels only its current retry", {
 	timeout: 15000,
 }, async () => {
+	// Siblings launch concurrently, so spawn order is not task order: each worker is found by the task it runs.
 	const workers: ReturnType<typeof controlledWorker>[] = [];
-	const f = await fixture(true, () => {
+	const byTask: { task: string; worker: ReturnType<typeof controlledWorker> }[] = [];
+	const spawned = (task: string, nth = 0) => byTask.filter((entry) => entry.task.includes(task))[nth]?.worker;
+	const f = await fixture(true, (spec) => {
 		const worker = controlledWorker();
 		workers.push(worker);
+		byTask.push({ task: spec.task, worker });
 		return worker.worker;
 	});
 	try {
@@ -718,15 +722,16 @@ it("detached siblings keep distinct assignments; canceling a completed first att
 		const [first, second] = ids;
 		ok(typeof first === "string" && typeof second === "string");
 		notStrictEqual(first, second);
-		workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		await until(() => workers.length === 2);
+		spawned("Inspect first")?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
 		await until(() => workers.length === 3);
 		const retry = f.bundle.contract.snapshot().running.find((run) => run.lineage.attempt === 1);
 		ok(retry);
 		deepStrictEqual(retry.lineage, { ...childLineage, parentRunId: first, attempt: 1 });
 		f.bundle.contract.abort(first);
-		await until(() => workers[2]?.aborts() === 1);
-		strictEqual(workers[1]?.aborts(), 0, "cancel does not affect the sibling sharing the main root");
-		workers[1]?.finish({ exitCode: 0, signal: null });
+		await until(() => spawned("Inspect first", 1)?.aborts() === 1);
+		strictEqual(spawned("Inspect second")?.aborts(), 0, "cancel does not affect the sibling sharing the main root");
+		spawned("Inspect second")?.finish({ exitCode: 0, signal: null });
 		const monitor = createMonitorTool({ dispatch: f.bundle.contract });
 		for (const id of [first, second])
 			strictEqual((await monitor.run({ mode: "wait", run_id: id, timeout_ms: 5000 })).kind, "ok");

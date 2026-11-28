@@ -3,11 +3,11 @@
 
 import { pancodeStateDir } from "../../core/xdg.js";
 import { forkParentSessionId } from "../session/fork-journal.js";
-import { listStoredAssignments } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import { ledgerAssignment } from "./ledger-assignment.js";
 import { sessionAncestorIds } from "./ownership.js";
 import type { RunLineage, RunResult } from "./types.js";
 
@@ -26,8 +26,10 @@ export function createControlRoots(rt: DispatchRuntime) {
 	/** Control roots the dispatching session canceled through the steer tool (ns:61). */
 	const steerCanceledRoots = new Set<string>();
 	const memberWork = new Map<string, Set<Promise<unknown>>>();
+	const controlRootOf = (runId: string, fallback = runId): string => controlRootsByAttempt.get(runId) ?? fallback;
+
 	function trackMemberWork(runId: string, operation: Promise<unknown>): void {
-		const root = controlRootsByAttempt.get(runId) ?? runId;
+		const root = controlRootOf(runId);
 		const work = memberWork.get(root) ?? new Set<Promise<unknown>>();
 		memberWork.set(root, work);
 		work.add(operation);
@@ -68,10 +70,10 @@ export function createControlRoots(rt: DispatchRuntime) {
 		if (live) return live.lineage.rootRunId;
 		const local = assignmentRootsByAttempt.get(id);
 		if (local !== undefined) return local;
-		// After restart the immutable attempt history identifies the logical
+		// After restart the ledger's attempt chain identifies the logical
 		// assignment; a receipt's root may instead name its main host run.
-		const stored = listStoredAssignments().find((record) => record.assignmentId === id || record.attempts.includes(id));
-		return stored?.assignmentId ?? rt.runs.ledger?.get(id)?.lineage?.rootRunId ?? id;
+		const row = rt.runs.ledger?.get(id) ?? null;
+		return ledgerAssignment(id, row?.ledgerLocator)?.assignmentId ?? row?.lineage?.rootRunId ?? id;
 	}
 
 	/**
@@ -87,10 +89,10 @@ export function createControlRoots(rt: DispatchRuntime) {
 	function stopLostCapacityOwners(assignmentId: string, detail: string): void {
 		const roots = new Set<string>();
 		for (const [attempt, root] of assignmentRootsByAttempt) {
-			if (root === assignmentId) roots.add(controlRootsByAttempt.get(attempt) ?? attempt);
+			if (root === assignmentId) roots.add(controlRootOf(attempt));
 		}
 		for (const run of rt.runs.active.values()) {
-			if (run.lineage.rootRunId === assignmentId) roots.add(controlRootsByAttempt.get(run.runId) ?? run.runId);
+			if (run.lineage.rootRunId === assignmentId) roots.add(controlRootOf(run.runId));
 		}
 		for (const root of roots) {
 			// An aborted or stall-killed run already carries its own cause and its
@@ -111,7 +113,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 		if (exact !== undefined) return exact;
 		const roots = new Set<string>();
 		for (const [attempt, root] of assignmentRootsByAttempt) {
-			if (root === id) roots.add(controlRootsByAttempt.get(attempt) ?? root);
+			if (root === id) roots.add(controlRootOf(attempt, root));
 		}
 		if (roots.size > 1) {
 			throw new Error(`dispatch: '${id}' names multiple fleet members; use a concrete member or assignment id`);
@@ -127,7 +129,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 		const rootRunId = controlRootFor(id);
 		let current: ActiveRun | null = null;
 		for (const run of rt.runs.active.values()) {
-			if ((controlRootsByAttempt.get(run.runId) ?? run.lineage.rootRunId) !== rootRunId) continue;
+			if (controlRootOf(run.runId, run.lineage.rootRunId) !== rootRunId) continue;
 			if (current === null || run.lineage.attempt > current.lineage.attempt) current = run;
 		}
 		return current;
@@ -153,6 +155,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 		canceledControlRoots,
 		controlAttempts,
 		controlRootFor,
+		controlRootOf,
 		controlRootsByAttempt,
 		currentAssignmentRun,
 		lineageFor,

@@ -243,6 +243,7 @@ export async function runFleetCodeStep(
 		assignmentId: outcome.record.runId,
 		terminalRunId: outcome.record.runId,
 		runDigest: outcome.record.reportDigest,
+		commandRecord: { journal: fleetRootId, digest: outcome.record.reportDigest },
 		output: step.gate === undefined ? outcome.output : gateFailureLines(outcome.report.outputExcerpt),
 		succeeded: outcome.report.passed,
 		// The runner authored this report itself, so its provenance is

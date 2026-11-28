@@ -379,7 +379,13 @@ async function headlessSlashPreflight(
 
 export async function runPancodeRun(
 	args: ReadonlyArray<string>,
-	options: { apiKey?: string; noContextFiles?: boolean; noSkills?: boolean; skillPaths?: ReadonlyArray<string> } = {},
+	options: {
+		apiKey?: string;
+		noContextFiles?: boolean;
+		noSkills?: boolean;
+		noMcp?: boolean;
+		skillPaths?: ReadonlyArray<string>;
+	} = {},
 ): Promise<number> {
 	const parsed = await parseRunArgsWithTaskFile(args);
 	const coordinator = getTerminationCoordinator();
@@ -435,7 +441,13 @@ export async function runPancodeRun(
 
 async function executeRunCommand(
 	parsed: RunCliArgs,
-	options: { apiKey?: string; noContextFiles?: boolean; noSkills?: boolean; skillPaths?: ReadonlyArray<string> },
+	options: {
+		apiKey?: string;
+		noContextFiles?: boolean;
+		noSkills?: boolean;
+		noMcp?: boolean;
+		skillPaths?: ReadonlyArray<string>;
+	},
 ): Promise<number> {
 	// One-run overrides ride the scoped run-overrides transport (restored on
 	// exit) so dispatched worker subprocesses inherit them; see
@@ -669,6 +681,7 @@ async function executeRunCommand(
 							...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
 							...(options.noContextFiles ? { noContextFiles: true } : {}),
 							...(noSkills ? { noSkills: true } : {}),
+							...(options.noMcp ? { noMcp: true } : {}),
 							...(skillPaths.length > 0 ? { skillPaths } : {}),
 							...(borrowed !== null ? { startupSettings: borrowed.settings } : {}),
 							headless: {
@@ -829,6 +842,7 @@ async function runDispatch(
 		apiKey?: string;
 		noContextFiles?: boolean;
 		noSkills?: boolean;
+		noMcp?: boolean;
 		skillPaths?: ReadonlyArray<string>;
 		/** `--output-schema` (SPEC 6.8): validate the sealed final answer once; no repair, no schema on the request. */
 		outputSchema?: {
@@ -928,6 +942,7 @@ async function runDispatch(
 			journalRunEvents: true,
 			workerSteering: parsed.steerChannel !== undefined,
 			workerHooks: workerHooks.workerHooks,
+			...(options.noMcp ? { noMcp: true } : {}),
 		}),
 	]);
 	// The process journal records the status this command returns, which no shutdown coordinator sets here (#434).

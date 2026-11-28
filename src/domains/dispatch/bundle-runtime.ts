@@ -208,7 +208,6 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		getProtectedArtifactState,
 		heartbeatIntervalMs,
 		heartbeatSpec,
-		maybeAgents,
 		middleware,
 		monotonicNow,
 		now,

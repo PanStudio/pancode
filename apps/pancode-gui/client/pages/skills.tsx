@@ -197,7 +197,7 @@ export function SkillsPage({ client }: { client: Client }) {
 						</p>
 					) : null}
 					<p className="skills__foot">
-						Install or remove packs, agents, extensions and verifiers in <Link to="/hub">the hub</Link>.
+						Manage packs (plugins, skills, extensions), agents and verifiers in <Link to="/hub">the hub</Link>.
 					</p>
 				</div>
 			</div>

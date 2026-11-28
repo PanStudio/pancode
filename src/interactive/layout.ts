@@ -353,6 +353,7 @@ class RegularRoot implements Component {
 	 * normalizing them, so nothing holds this array across frames. Rows are
 	 * written by index and the array is trimmed at the end, so its backing store
 	 * survives from frame to frame instead of regrowing from empty.
+	 * Relies on `InstrumentedTuiMainScreen.render` bypassing `Container.renderChildLines` (`src/engine/instrumented-tui.ts`).
 	 */
 	private readonly out: string[] = [];
 	/**

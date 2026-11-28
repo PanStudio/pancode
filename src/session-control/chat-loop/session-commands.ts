@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { evaluateSkillToolSurface, skillSurfaceNames } from "../../core/skill-activation.js";
+import { toolLimitListMatches } from "../../core/tool-limit-flags.js";
 import { narrowTurnConstraints, snapshotTurnConstraints, toolSurfaceSources } from "../../core/turn-constraints.js";
 import type { WorkerContextSnapshot } from "../../domains/context/worker/contract.js";
 import { captureWorkerContext } from "../../domains/context/worker/snapshot.js";
@@ -70,7 +71,7 @@ export function createChatLoopSessionCommands(
 				.filter(
 					(name) =>
 						evaluateSkillToolSurface(policy, name) === null &&
-						(constraints?.allowedTools === undefined || constraints.allowedTools.includes(name)),
+						(constraints?.allowedTools === undefined || toolLimitListMatches(constraints.allowedTools, name)),
 				);
 			// The skill surface narrows the job, so a refusal must name it rather than
 			// blame a wider scope that still admits the tool.

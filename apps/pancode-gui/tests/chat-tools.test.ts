@@ -755,7 +755,7 @@ test("a live operator rejection or judge refusal is a refusal, not a failure ech
 	assert.equal(broke.statusLabel, "Failed");
 });
 
-test("a delegation whose run was stopped reads Stopped with a dash, not Failed", () => {
+test("a delegation whose run was canceled reads Canceled with a dash, not Failed", () => {
 	const stopped = presentTool(
 		toolItem({
 			title: "dispatch",
@@ -773,7 +773,7 @@ test("a delegation whose run was stopped reads Stopped with a dash, not Failed",
 	);
 	assert.deepEqual(
 		[stopped.statusLabel, stopped.tone, stopped.ended, stopped.digest],
-		["Stopped", "neutral", true, null],
+		["Canceled", "neutral", true, null],
 	);
 	// A run that failed on its own is still a failure with its last line on the row.
 	const failed = presentTool(

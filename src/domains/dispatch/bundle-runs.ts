@@ -6,7 +6,6 @@ import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { sumFactSums, sumRunSpend } from "../../core/telemetry/pricing.js";
 import { rawDurationMs } from "../../core/timers.js";
 import { type LedgerAssignment, projectLedgerAssignments, runOnBoard } from "./agent-ledger.js";
-import { settleStoredAssignment } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { RUN_WRITE_TARGET_HISTORY } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -16,7 +15,7 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { agentRoleFactsResolver, agentRunRoles } from "./execution-role.js";
 import { classifyHeartbeat, heartbeatMonotonicAt } from "./heartbeat.js";
 import { settledRowPatch } from "./orphan-recovery.js";
-import { assignmentStatusForOutcome, type ResolvedTerminalReason, runStatusForOutcome } from "./outcome.js";
+import { type ResolvedTerminalReason, runStatusForOutcome } from "./outcome.js";
 import { type DispatchPathScope, runLedgerProjection } from "./path-scope.js";
 import { unobservedRunUsageFacts } from "./run-call-usage.js";
 import { defaultRunEventJournal } from "./run-event-journal.js";
@@ -97,10 +96,6 @@ export function createRunTable(rt: DispatchRuntime) {
 		await flushDeferredWrites();
 	}
 
-	function persistAssignment(operation: Promise<unknown>, label: string): void {
-		trackDurableWrite(operation).catch((error) => reportDispatchDiagnostic(`persist assignment ${label}`, error));
-	}
-
 	function settleAssignmentDurably(
 		assignmentId: import("./assignment.js").AssignmentId,
 		receipt: RunResult,
@@ -109,19 +104,12 @@ export function createRunTable(rt: DispatchRuntime) {
 	): void {
 		void trackDurableWrite(
 			(async () => {
-				// A failed write is reported, never swapped for the worker's real
-				// outcome, and never left holding the capacity slot (#428).
-				try {
-					await settleStoredAssignment(assignmentId, receipt.runId, status, undefined, outcomeDetail);
-				} catch (error) {
-					reportDispatchDiagnostic(`persist assignment ${assignmentId}:settle:${status}`, error);
-				}
 				try {
 					await rt.capacity.capacityAdmission.releaseAssignmentAsync(assignmentId);
 				} catch (error) {
 					reportDispatchDiagnostic(`release capacity for assignment ${assignmentId}`, error);
 				}
-				// Terminal observers must wait for both directory flushes (#428).
+				// Terminal observers wait for the capacity release to land (#428).
 				try {
 					assignments.settle(assignmentId, receipt, status, outcomeDetail);
 				} catch (error) {
@@ -129,23 +117,6 @@ export function createRunTable(rt: DispatchRuntime) {
 				}
 			})(),
 		);
-	}
-
-	/**
-	 * Finalization failed, so the normal settlement path (completeAssignmentAttempt)
-	 * never ran. Settle the durable assignment against the attempt's run id, failed
-	 * unless the run's settlement already landed with another outcome, so a later
-	 * wait/collect can never observe a stuck "running" record. The in-memory
-	 * terminal promise is rejected by the attached finalPromise.catch on the
-	 * dispatch/retry handle.
-	 */
-	function settleAssignmentDurablyWithoutReceipt(
-		rootRunId: string,
-		attemptRunId: string,
-		status: "succeeded" | "failed" | "canceled",
-	): void {
-		persistAssignment(settleStoredAssignment(rootRunId, attemptRunId, status), `${rootRunId}:finalize-error`);
-		rt.capacity.capacityAdmission.releaseAssignment(rootRunId);
 	}
 
 	function requireLedger(): RunRegistry {
@@ -219,13 +190,8 @@ export function createRunTable(rt: DispatchRuntime) {
 				exitCode,
 			});
 			await flushRunFeed(envelope.id);
-			if (!state.assignmentCompleted) {
-				settleAssignmentDurablyWithoutReceipt(
-					run.lineage.rootRunId,
-					envelope.id,
-					assignmentStatusForOutcome(landed.outcome),
-				);
-			}
+			// Finalization failed before the assignment settled; its slot must not stay held (#428).
+			if (!state.assignmentCompleted) rt.capacity.capacityAdmission.releaseAssignment(run.lineage.rootRunId);
 			if (!state.targetOutcomeRecorded) {
 				recordConnectionOutcome(
 					envelope.id,
@@ -274,7 +240,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			exitCode: 1,
 		});
 		await flushRunFeed(envelope.id);
-		settleAssignmentDurablyWithoutReceipt(run.lineage.rootRunId, envelope.id, "failed");
+		rt.capacity.capacityAdmission.releaseAssignment(run.lineage.rootRunId);
 		recordConnectionOutcome(envelope.id, run.targetId, run.runtimeId, run.wireModelId, "failed", 1, "internal");
 		context.bus.emit("run.failed", {
 			runId: envelope.id,
@@ -440,8 +406,17 @@ export function createRunTable(rt: DispatchRuntime) {
 		};
 	}
 
+	/** Register an opened run as active, stop it if its lease was lost during launch, arm its deadline, and wait for its running row to land (#428). */
+	async function activateRun(activeRun: ActiveRun, leaseId: string, runningRowPersisted: Promise<void>): Promise<void> {
+		active.set(activeRun.runId, activeRun);
+		rt.capacity.stopIfCapacityLost(activeRun.runId, leaseId);
+		rt.heartbeat.watchAssignmentDeadline(activeRun);
+		await runningRowPersisted;
+	}
+
 	return {
 		accumulateFinalizedTotals,
+		activateRun,
 		active,
 		attachJournalBridge,
 		detachJournalBridge,
@@ -456,7 +431,6 @@ export function createRunTable(rt: DispatchRuntime) {
 		},
 		ledgerAssignmentsFor,
 		openRunLedger,
-		persistAssignment,
 		persistLedgerInBackground,
 		recordRunWriteAttribution,
 		requireLedger,

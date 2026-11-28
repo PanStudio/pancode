@@ -59,7 +59,7 @@ function worker(
 		result: { trust, outcome: "succeeded", contract: "pass", contractKind: kind },
 	};
 }
-function board(entry: WorkerEntryState, width: number, extra: Partial<DispatchBoardRow> = {}): string[] {
+function board(entry: WorkerEntryState, width: number, extra: Partial<DispatchBoardRow> = {}): readonly string[] {
 	const contract = entry.result?.contract;
 	const kind = entry.result?.contractKind;
 	const row: DispatchBoardRow = {
@@ -94,7 +94,7 @@ function board(entry: WorkerEntryState, width: number, extra: Partial<DispatchBo
 	view.toggleDetail();
 	return view.render(width);
 }
-const plain = (rows: string[]) => rows.map(stripTerminalSequences).join("\n");
+const plain = (rows: readonly string[]) => rows.map(stripTerminalSequences).join("\n");
 
 test("recognized settled debugger reports share diagnosis and reproduction truth at narrow widths", () => {
 	const entry = worker(

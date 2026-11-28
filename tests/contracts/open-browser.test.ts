@@ -73,3 +73,30 @@ it("starts the opener with the safe environment plus the display session, and le
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+it("starts wslview from / so deep Linux directories do not break WSL interop", {
+	skip: process.platform !== "linux",
+}, async () => {
+	const dir = mkdtempSync(path.join(tmpdir(), "pancode-wslview-"));
+	try {
+		const seen = path.join(dir, "seen.json");
+		writeFileSync(
+			path.join(dir, "wslview"),
+			`#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }))' ${JSON.stringify(seen)} "$@"\n`,
+		);
+		chmodSync(path.join(dir, "wslview"), 0o755);
+		const opened = openBrowser("https://example.com/login", {
+			PATH: `${dir}:/usr/bin:/bin`,
+			HOME: dir,
+			WSL_DISTRO_NAME: "Ubuntu",
+		});
+		strictEqual(opened, true);
+		const deadline = Date.now() + 10_000;
+		while (!existsSync(seen) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+		const record = JSON.parse(readFileSync(seen, "utf8")) as { cwd: string; args: string[] };
+		strictEqual(record.cwd, "/");
+		deepStrictEqual(record.args, ["https://example.com/login"]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
