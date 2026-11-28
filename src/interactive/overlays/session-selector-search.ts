@@ -24,8 +24,10 @@ function matchLiteralToken(meta: SessionMeta, lowerToken: string, rawToken: stri
 	if ((meta.firstMessagePreview ?? "").toLowerCase().includes(lowerToken)) return tierScore(TIER_TEXT);
 	if ((meta.cwd ?? "").toLowerCase().includes(lowerToken)) return tierScore(TIER_TEXT);
 	if (meta.labels?.some((label) => label.toLowerCase().includes(lowerToken))) return tierScore(TIER_TEXT);
-	const route = `${meta.connection ?? ""}/${meta.model ?? ""}`.toLowerCase();
-	if (route.includes(lowerToken)) return tierScore(TIER_TEXT);
+	if (meta.connection || meta.model) {
+		const route = `${meta.connection ?? ""}/${meta.model ?? ""}`.toLowerCase();
+		if (route.includes(lowerToken)) return tierScore(TIER_TEXT);
+	}
 	if (
 		(meta.createdAt ?? "").toLowerCase().includes(lowerToken) ||
 		(meta.endedAt ?? "").toLowerCase().includes(lowerToken) ||

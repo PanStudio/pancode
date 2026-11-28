@@ -85,6 +85,20 @@ export type RowMemo = {
 	plain: Map<string, string>;
 };
 
+/** Immutable sealed row chunks plus a small unsealed tail and trailing blank rows held until content follows. */
+export type RowChunkAccumulator = {
+	chunks: (readonly string[])[];
+	staging: readonly string[];
+	pendingBlanks: string[];
+	started: boolean;
+};
+
+/** A streaming text segment's rows as immutable settled chunks followed by its open tail (#428). */
+export type TextSegmentParts = {
+	readonly chunks: readonly (readonly string[])[];
+	readonly tail: string[];
+};
+
 export type TextSegment = {
 	kind: "text";
 	/** Changed only through `appendSegmentText` and `replaceSegmentText`, which keep `unprojected` and `scan` honest. */
@@ -107,11 +121,23 @@ export type TextSegment = {
 	/** While the segment streams, its settled leading blocks and its open tail; null once it cannot split (#428). */
 	settled?: SettledBlocks | null;
 	/** Reuse wrapped rows while another entry streams or its clock advances (#428). */
-	rendered?: { source: string; finalized: boolean; epoch: number; layouts: Map<string, string[]> };
+	rendered?: {
+		source: string;
+		finalized: boolean;
+		epoch: number;
+		layouts: Map<string, string[]>;
+		parts: Map<string, TextSegmentParts>;
+	};
 	/** The last rows hung under the gutter, so an unchanged row keeps its hung string (#428). */
-	hung?: { input: string[]; prefix: string; output: string[] };
-	/** The last streamed rows before and after their leading blank rows were dropped. */
-	unblanked?: { rows: string[]; lines: string[] };
+	hung?: { input: string[]; prefix: string; marks: boolean; output: string[] };
+	/** Hung immutable settled chunks cached by raw chunk identity while a segment streams (#428). */
+	hungChunks?: {
+		prefix: string;
+		marks: boolean;
+		first?: { input: readonly string[]; output: readonly string[] };
+		rest: WeakMap<readonly string[], readonly string[]>;
+		tail?: { input: string[]; output: string[] };
+	};
 	/** Fitted rows by Markdown row, so an unchanged row is not measured again on the next delta. Streaming only. */
 	rowMemo?: RowMemo | undefined;
 	/** Read by the stream renderer to price the next repaint; a new segment starts unpriced. */
@@ -149,23 +175,18 @@ export type SettledBlocks = {
 	restarts: number;
 	/** How far the prose reached at the last search for a cut. A new cut needs a line completed after that. */
 	searched: number;
-	/** The head's rows at one layout and how much of the head they cover. */
-	layout?: { width: number; bareFences: boolean; epoch: number; rows: string[]; through: number };
+	/** The head's immutable settled row chunks at one layout and how much of the head they cover. */
+	layout?: RowChunkAccumulator & {
+		width: number;
+		bareFences: boolean;
+		epoch: number;
+		marks: boolean;
+		through: number;
+	};
 	/** The open tail's Markdown component and the source it last rendered. */
 	tail?: { view: Markdown; source: string; epoch: number; bareFences: boolean };
 	/** The open tail as one top-level fence still open, found at the head length `at`; null when the tail is not one. */
 	fence?: { at: number; open: OpenFence | null };
-	/**
-	 * The rows last returned and how many of them were head rows at which layout, which later rows still lead with;
-	 * `fenceRows` more lead with them while the open fence keeps its layout.
-	 */
-	returned?: {
-		layout: NonNullable<SettledBlocks["layout"]>;
-		fence: OpenFence["layout"];
-		rows: string[];
-		headRows: number;
-		fenceRows: number;
-	};
 };
 /**
  * A streaming tail that is one fenced code block still open at the top level. Every code line is drawn on its own
@@ -188,14 +209,16 @@ export type OpenFence = {
 	 * may set `$...$` in the whole fence and not in a piece, so a tail holding a `$` renders whole.
 	 */
 	mathDrift: boolean;
-	/** The complete lines' rows at one layout, how far into the tail they reach, and the lexer state there. */
-	layout?: {
+	/** The complete lines' immutable row chunks at one layout, how far into the tail they reach, and the lexer state. */
+	layout?: RowChunkAccumulator & {
 		width: number;
 		bareFences: boolean;
 		epoch: number;
-		/** How many rows the opening line draws: `rows` opens with them, and every piece drawn after drops them. */
+		marks: boolean;
+		/** The settled head's `through` when this fence layout inherited its leading state. */
+		parentThrough: number;
+		/** How many rows the opening line draws: every complete batch drawn after drops them. */
 		header: number;
-		rows: string[];
 		through: number;
 		carry: CodeInkCarry | undefined;
 	};

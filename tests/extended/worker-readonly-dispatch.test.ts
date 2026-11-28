@@ -586,10 +586,10 @@ test("worker resource ceilings are sealed into the spec's limits, checked on rea
 		settings.safety.resources.workers.tasks = 64;
 		return settings;
 	};
-	const dispatched = async (prefix: string, context: ReturnType<typeof dispatchStubContext>) => {
+	const dispatched = async (prefix: string, createContext: () => ReturnType<typeof dispatchStubContext>) => {
 		const env = await isolatePancodeEnv(prefix);
 		let captured: WorkerSpec | undefined;
-		const bundle = makeDispatchBundle(context, {
+		const bundle = makeDispatchBundle(createContext(), {
 			spawnWorker(spec) {
 				captured = spec;
 				throw new Error("worker spec observed");
@@ -609,15 +609,14 @@ test("worker resource ceilings are sealed into the spec's limits, checked on rea
 			env.restore();
 		}
 	};
-	const sealed = await dispatched("pancode-worker-resources-", dispatchStubContext({ settings: withCeilings() }));
+	const sealed = await dispatched("pancode-worker-resources-", () => dispatchStubContext({ settings: withCeilings() }));
 	ok(sealed.spec);
 	deepStrictEqual(sealed.spec.limits.resources, { memoryMiB: 512, tasks: 64 });
 	deepStrictEqual(parseWorkerSpec(structuredClone(sealed.spec)).limits.resources, { memoryMiB: 512, tasks: 64 });
 	// Resource ceilings are independent of the OS sandbox: safety.sandbox off still carries limits.resources.
 	const sandboxOffSettings = withCeilings();
 	sandboxOffSettings.safety.sandbox = "off";
-	const sandboxOff = await dispatched(
-		"pancode-worker-resources-sandbox-off-",
+	const sandboxOff = await dispatched("pancode-worker-resources-sandbox-off-", () =>
 		dispatchStubContext({ settings: sandboxOffSettings }),
 	);
 	ok(sandboxOff.spec);
@@ -637,8 +636,7 @@ test("worker resource ceilings are sealed into the spec's limits, checked on rea
 	sdkSettings.connections = [{ id: "sdk-worker", runtime: "claude-sdk", defaultModel: "claude-sonnet-4-6" }];
 	sdkSettings.fleet.default.connection = "sdk-worker";
 	sdkSettings.fleet.default.model = "claude-sonnet-4-6";
-	const sdk = await dispatched(
-		"pancode-worker-resources-sdk-",
+	const sdk = await dispatched("pancode-worker-resources-sdk-", () =>
 		dispatchStubContext({ settings: sdkSettings, runtime: claudeSdkRuntime }),
 	);
 	strictEqual(sdk.spec, undefined);

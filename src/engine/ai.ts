@@ -49,6 +49,7 @@ import {
 	registerEngineFauxProvider,
 } from "./api-registry.js";
 import { sideCallCacheFamilyId } from "./apis/cache-family.js";
+import { answerOutputCap } from "./apis/output-budget.js";
 import type { CopilotQuotaReadOptions } from "./copilot/quota.js";
 import { engineModels } from "./models.js";
 import { deterministicSampling } from "./provider-payload.js";
@@ -57,6 +58,7 @@ import { type EngineModel, zeroUsage } from "./types.js";
 // Dispatch registers the admission store's cross-process cache lanes for main sessions here (M-11).
 export { useMainCacheLaneStore } from "./apis/cache-family.js";
 export { providerCheckpointCompatibility } from "./apis/openai-compaction.js";
+export { reasoningRoomTokens } from "./apis/output-budget.js";
 // The compaction summary's stall watchdog ends its first-token window where the main turn does (CLI-P9).
 export { hasAssistantGenerationDelta } from "./generation-delta.js";
 export { StringEnum };
@@ -249,7 +251,7 @@ async function completeEngineTextAttempt(input: EngineTextCompletionInput): Prom
 				...(sessionId === undefined ? {} : { sessionId }),
 				...(input.transport === undefined ? {} : { transport: input.transport }),
 				...(input.headers === undefined ? {} : { headers: input.headers }),
-				maxTokens: input.maxTokens,
+				maxTokens: answerOutputCap(input.model, input.thinkingLevel, input.maxTokens),
 				signal: input.signal,
 				timeoutMs: input.timeoutMs,
 				...(input.thinkingLevel === "off" ? {} : { reasoning: input.thinkingLevel }),

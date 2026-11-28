@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type TestContext, test } from "node:test";
+import { afterEach, beforeEach, type TestContext, test } from "node:test";
 import type { PancodeSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { rememberMessageCalls } from "../../src/core/message-accounting.js";
@@ -36,7 +36,19 @@ import type { ChatTurnState } from "../../src/session-control/turn-state.js";
 import type { WorkerEntryState, WorkerRunResultFacts } from "../../src/session-control/worker-stream.js";
 import { FINISH_WITHOUT_REPLY_REFUSAL } from "../../src/tools/finish.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-replay-turn-outcome-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const usage = {
 	input: 7,

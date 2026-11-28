@@ -6,7 +6,16 @@
  * belong to the caller (`src/session-control/turn-keepalive.ts`).
  */
 
-import type { Api, Context, Model, SimpleStreamOptions, Usage } from "@earendil-works/pi-ai";
+import {
+	type Api,
+	type Context,
+	getCacheWarmingDelayMs,
+	getPromptCacheTtlMs,
+	isCacheWarmingReplayable,
+	type Model,
+	type SimpleStreamOptions,
+	type Usage,
+} from "@earendil-works/pi-ai";
 import { calculateEngineCost } from "./ai.js";
 import { engineMainStreamSimple } from "./api-registry.js";
 import { effectiveCacheRetention } from "./provider-diagnostics.js";
@@ -34,62 +43,54 @@ export interface CacheKeepaliveReply {
 
 /**
  * OpenAI documents that a cached prefix stays active for 5 to 10 minutes of inactivity, and for 24 hours under
- * extended retention. Pi 1.4's catalog declares no lifetime for OpenAI models, so the keepalive assumes the floor.
+ * extended retention. Pi 1.7's catalog declares no lifetime (`promptCache`) for OpenAI or Codex models, so Pi's
+ * `getPromptCacheTtlMs` has none for them and the keepalive assumes the floor.
  */
-const OPENAI_IN_MEMORY_CACHE_SECONDS = 300;
-const OPENAI_EXTENDED_CACHE_SECONDS = 24 * 60 * 60;
+const OPENAI_IN_MEMORY_CACHE_MS = 300_000;
+const OPENAI_EXTENDED_CACHE_MS = 24 * 60 * 60_000;
 /** Pi's Responses adapter asks a route in explicit prompt-cache mode for `prompt_cache: { ttl: "30m" }` under long retention. */
-const OPENAI_EXPLICIT_LONG_CACHE_SECONDS = 30 * 60;
+const OPENAI_EXPLICIT_LONG_CACHE_MS = 30 * 60_000;
 /** Pi raises a smaller Responses output cap to 16, the API's minimum. */
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
 
 /** A refresh is worth sending only when it is expected to save at least this much. */
 export const CACHE_KEEPALIVE_MIN_SAVINGS_USD = 0.05;
 
-/** Refresh at 90% of the lifetime, keeping at least ten seconds of margin. */
-function refreshDelayMs(ttlMs: number): number | undefined {
-	if (ttlMs <= 10_000) return undefined;
-	return Math.max(1, Math.floor(Math.min(ttlMs * 0.9, ttlMs - 10_000)));
-}
-
-function route(ttlSeconds: number | undefined, outputTokens: number): CacheKeepaliveRoute {
-	const ttlMs = ttlSeconds === undefined ? undefined : ttlSeconds * 1000;
-	const delayMs = ttlMs === undefined ? undefined : refreshDelayMs(ttlMs);
+function route(ttlMs: number | undefined, outputTokens: number): CacheKeepaliveRoute {
+	const delayMs = ttlMs === undefined ? undefined : getCacheWarmingDelayMs(ttlMs);
 	return ttlMs === undefined || delayMs === undefined
 		? { ok: false, reason: "lifetime-unknown" }
 		: { ok: true, ttlMs, delayMs, outputTokens };
 }
 
-/** The lifetime of a cached prefix on this route under `retention`, in seconds, or undefined when none is known. */
-function lifetimeSeconds(model: Model<Api>, retention: "short" | "long"): number | undefined {
-	const declared = model.promptCache?.[retention];
+/** The lifetime of a cached prefix on this route under `retention`, in milliseconds, or undefined when none is known. */
+function lifetimeMs(model: Model<Api>, retention: "short" | "long"): number | undefined {
+	const declared = getPromptCacheTtlMs(model, { cacheRetention: retention });
 	switch (model.api) {
 		case "openai-responses": {
 			if (declared !== undefined) return declared;
 			// The lifetime Pi's adapter asks for on the wire: 24 hours, or 30 minutes in explicit prompt-cache mode.
 			const compat = (model as Model<"openai-responses">).compat;
-			if (retention !== "long" || compat?.supportsLongCacheRetention === false) return OPENAI_IN_MEMORY_CACHE_SECONDS;
-			return compat?.supportsExplicitPromptCacheMode === true
-				? OPENAI_EXPLICIT_LONG_CACHE_SECONDS
-				: OPENAI_EXTENDED_CACHE_SECONDS;
+			if (retention !== "long" || compat?.supportsLongCacheRetention === false) return OPENAI_IN_MEMORY_CACHE_MS;
+			return compat?.supportsExplicitPromptCacheMode === true ? OPENAI_EXPLICIT_LONG_CACHE_MS : OPENAI_EXTENDED_CACHE_MS;
 		}
 		case "openai-codex-responses":
 			// Measured on gpt-6-luna, 2026-10-30 (#423): the backend rejects prompt_cache_retention ("Unsupported
 			// parameter"), so Codex has no retention path and declares no lifetime; OpenAI's documented floor holds.
-			return OPENAI_IN_MEMORY_CACHE_SECONDS;
+			return OPENAI_IN_MEMORY_CACHE_MS;
 		default:
 			return declared;
 	}
 }
 
 /**
- * How long a cached prefix lives on `model`'s route for a main-turn request with `options`, in seconds. Undefined
- * when caching is off for the request or the route declares no lifetime. The keepalive and the per-call cache
- * telemetry read the same answer, so idle expiry is judged against the lifetime a refresh would have kept (#423).
+ * How long a cached prefix lives on `model`'s route for a main-turn request with `options`, in milliseconds.
+ * Undefined when caching is off for the request or the route declares no lifetime. The keepalive and the per-call
+ * cache telemetry read the same answer, so idle expiry is judged against the lifetime a refresh would have kept (#423).
  */
-export function cacheLifetimeSeconds(model: Model<Api>, options: SimpleStreamOptions | undefined): number | undefined {
+export function cacheLifetimeMs(model: Model<Api>, options: SimpleStreamOptions | undefined): number | undefined {
 	const retention = effectiveCacheRetention(model, options, "main") ?? "short";
-	return retention === "none" ? undefined : lifetimeSeconds(model, retention);
+	return retention === "none" ? undefined : lifetimeMs(model, retention);
 }
 
 /** Whether a keepalive can replay `request` with a bounded output, and how long its cache entry lives. */
@@ -97,21 +98,19 @@ export function cacheKeepaliveRoute(request: CacheKeepaliveRequest): CacheKeepal
 	const { model, options } = request;
 	const retention = effectiveCacheRetention(model, options, "main") ?? "short";
 	if (retention === "none") return { ok: false, reason: "retention-none" };
-	const lifetime = lifetimeSeconds(model, retention);
+	const lifetime = lifetimeMs(model, retention);
 	switch (model.api) {
 		case "anthropic-messages":
 			// Budget thinking needs max_tokens above its budget, so a one-token replay is rejected; adaptive has none.
-			if (options?.reasoning && (model as Model<"anthropic-messages">).compat?.forceAdaptiveThinking !== true)
-				return { ok: false, reason: "budget-thinking" };
+			if (!isCacheWarmingReplayable(model, options)) return { ok: false, reason: "budget-thinking" };
 			return route(lifetime, 1);
 		case "openai-responses":
+		case "openai-codex-responses":
+			// Both send the replay's maxTokens as max_output_tokens unless the model's compat turns the field off. Codex
+			// accepts it (the 16-token-capped request's unmodified follow-up read 1280 of its 1408 prompt tokens from
+			// cache, 2026-10-30).
 			if ((model as Model<"openai-responses">).compat?.supportsMaxOutputTokens === false)
 				return { ok: false, reason: "output-uncapped" };
-			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
-		case "openai-codex-responses":
-			// Codex accepts max_output_tokens (the 16-token-capped request's unmodified follow-up read 1280 of its
-			// 1408 prompt tokens from cache, 2026-10-30); the Codex runtime turns Pi's cap off (supportsMaxOutputTokens),
-			// so the replay adds it to the body.
 			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
 		default:
 			return route(lifetime, 1);
@@ -194,25 +193,7 @@ export function cacheKeepaliveOptions(
 	outputTokens: number,
 	signal: AbortSignal,
 ): SimpleStreamOptions {
-	const options: SimpleStreamOptions = {
-		...request.options,
-		maxTokens: outputTokens,
-		disableContinuation: true,
-		maxRetries: 0,
-		signal,
-	};
-	if (request.model.api !== "openai-codex-responses") return options;
-	// The Codex runtime keeps maxTokens off the request; the cap goes on the body after the turn's own payload edits.
-	const onPayload = request.options?.onPayload;
-	return {
-		...options,
-		onPayload: async (payload, model) => {
-			const base = (await onPayload?.(payload, model)) ?? payload;
-			return base !== null && typeof base === "object" && !Array.isArray(base)
-				? { ...(base as Record<string, unknown>), max_output_tokens: outputTokens }
-				: base;
-		},
-	};
+	return { ...request.options, maxTokens: outputTokens, disableContinuation: true, maxRetries: 0, signal };
 }
 
 /**

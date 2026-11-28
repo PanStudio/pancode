@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { MiddlewareContract } from "../../src/domains/middleware/contract.js";
@@ -18,6 +18,18 @@ import { type ChatNoticeEvent, createChatLoop } from "../../src/session-control/
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { startGatewayThinkingFixture } from "../harness/gateway-thinking-fixture.js";
 import { packagedModelCatalog } from "../harness/packaged-model-catalog.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-chat-template-kwargs-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 /**
  * Issue #268: a family's chat-template kwargs that LM Studio cannot carry are

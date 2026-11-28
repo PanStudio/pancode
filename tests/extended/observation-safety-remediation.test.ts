@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { findTool } from "../../src/tools/find.js";
 import { grepTool } from "../../src/tools/grep.js";
 import { lsTool } from "../../src/tools/ls.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-observation-safety-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const root = mkdtempSync(join(tmpdir(), "s4-observe-"));
 writeFileSync(join(root, "credentials.yaml"), "S4_DISTINCTIVE_SECRET");
@@ -264,17 +276,16 @@ test("S4-03 warning survives tail and metadata-only model projections within byt
 });
 
 test("S4-01 registry search retains compiled protections after policy mutation and revocation", async () => {
-	const { isolatePancodeEnv } = await import("../harness/scratch-env.js");
 	const { captureProjectSurface, recordProjectSurfaceTrust, revokeProjectSurfaceTrust } = await import(
 		"../../src/core/workspace-trust.js"
 	);
 	const { createWorkerSafety } = await import("../../src/engine/worker-tools.js");
 	const { createRegistry } = await import("../../src/tools/registry.js");
 	const { readTool } = await import("../../src/tools/read.js");
-	const home = await isolatePancodeEnv("s4-live-policy-");
+	const scratch = mkdtempSync(join(tmpdir(), "s4-live-policy-"));
 	const previous = process.cwd();
 	try {
-		const workspace = join(home.dir, "workspace");
+		const workspace = join(scratch, "workspace");
 		mkdirSync(join(workspace, ".pancode"), { recursive: true });
 		process.chdir(workspace);
 		const policyPath = join(workspace, ".pancode", "safety.yaml");
@@ -319,6 +330,6 @@ test("S4-01 registry search retains compiled protections after policy mutation a
 		assert.ok(checkedOffload, "exercise offloaded search output as well as inline output");
 	} finally {
 		process.chdir(previous);
-		home.restore();
+		rmSync(scratch, { recursive: true, force: true });
 	}
 });

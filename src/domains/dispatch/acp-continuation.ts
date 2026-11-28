@@ -20,6 +20,7 @@ export function resolveAcpContinuation(input: {
 	runId: string;
 	row: Readonly<RunEnvelope> | null;
 	agentId: string;
+	connectionId?: string;
 	ownerSessionId: string | null;
 }): AcpContinuation {
 	const { runId, row } = input;
@@ -30,6 +31,10 @@ export function resolveAcpContinuation(input: {
 	if (row.runtimeKind !== "acp-delegation") return refuse("is not an ACP delegation run");
 	if (row.agentId !== input.agentId)
 		return refuse(`ran agent '${row.agentId}', not '${input.agentId}'; a peer session continues with its own agent`);
+	if (input.connectionId !== undefined && row.connectionId !== input.connectionId)
+		return refuse(
+			`ran on external agent '${row.connectionId}', not '${input.connectionId}'; a peer session continues with its own peer`,
+		);
 	if ((row.sessionId ?? null) !== input.ownerSessionId)
 		return refuse("belongs to another session; only the session that dispatched it can continue it");
 	if (row.endedAt === null) return refuse("has not settled; steer it instead, or wait for it to end");

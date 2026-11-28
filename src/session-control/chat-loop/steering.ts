@@ -266,7 +266,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 							previous: state.runtime ? lastAssistantText(state.runtime.agent.state.messages) : "",
 							entries: asked,
 						}),
-						maxTokens: triageMaxTokens(resolved.thinkingLevel),
+						maxTokens: triageMaxTokens(resolved.model.api, resolved.thinkingLevel),
 						// A schema-bound classification; reasoning only spends the output budget, so
 						// `chat.steering.triage.thinkingLevel` defaults to off, and a raised level gets its own room.
 						thinkingLevel: resolved.thinkingLevel,

@@ -34,7 +34,7 @@ import {
 	mcpOAuthState,
 	mcpPkcePair,
 	mcpSecretAuthMethod,
-	PANCODE_CLIENT_METADATA_URL,
+	pancodeClientMetadataDocument,
 	parseWwwAuthenticate,
 	registerMcpOAuthClient,
 } from "./oauth.js";
@@ -242,20 +242,29 @@ export async function mcpOAuthLogin(
 				...(secret !== undefined ? { clientSecret: secret } : {}),
 			};
 			clientKind = "configured";
-		} else if (PANCODE_CLIENT_METADATA_URL !== undefined && as.clientIdMetadataDocumentSupported) {
-			client = { clientId: PANCODE_CLIENT_METADATA_URL, authMethod: "none" };
-			clientKind = "metadata document";
 		} else {
-			const earlier = mcpOAuthRegistration(issuer, redirectUri, storage);
-			if (earlier !== null) {
-				client = earlier;
-				clientKind = "registered earlier";
+			const document =
+				server.oauth?.clientRegistration === "dcr" ? null : await pancodeClientMetadataDocument(as, port, fetchFn, signal);
+			if (document !== null && "client" in document) {
+				client = document.client;
+				clientKind = "metadata document";
 			} else {
-				client = await registerMcpOAuthClient(as, redirectUri, fetchFn, signal);
-				storeMcpOAuthRegistration(issuer, redirectUri, client, storage);
-				clientKind = "registered";
+				if (document !== null && server.oauth?.clientRegistration === "cimd") {
+					throw new McpOAuthError(
+						`oauth.clientRegistration is cimd for ${server.id}, but ${document.unusable}; set it to auto or dcr to register instead`,
+					);
+				}
+				const earlier = mcpOAuthRegistration(issuer, redirectUri, storage);
+				if (earlier !== null) {
+					client = earlier;
+					clientKind = "registered earlier";
+				} else {
+					client = await registerMcpOAuthClient(as, redirectUri, fetchFn, signal);
+					storeMcpOAuthRegistration(issuer, redirectUri, client, storage);
+					clientKind = "registered";
+				}
+				registeredFor = redirectUri;
 			}
-			registeredFor = redirectUri;
 		}
 
 		const prior = mcpOAuthGrantFor(server, storage)?.grant;

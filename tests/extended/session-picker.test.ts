@@ -406,4 +406,14 @@ it("matches session ids and previews by substring only while keeping fuzzy searc
 		filterSessions([fuzzyCwdSession, uuidSession], "solver").map((s) => s.id),
 		[uuidSession.id, fuzzyCwdSession.id],
 	);
+
+	// A session with neither connection nor model must not fabricate a "/" route token.
+	const bareSession = session("bare-id", {
+		name: "bare",
+		cwd: "workspace",
+		connection: null,
+		model: null,
+		firstMessagePreview: "plain text",
+	});
+	assert.deepEqual(filterSessions([bareSession], "/"), []);
 });

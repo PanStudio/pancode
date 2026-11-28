@@ -496,6 +496,7 @@ for (const reported of [false, true]) {
 }
 
 test("response deadline starts after local residency finishes", async (t) => {
+	const env = await isolatePancodeEnv("worker-response-residency-");
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	let now = 0;
 	let finishLoad!: () => void;
@@ -560,6 +561,7 @@ test("response deadline starts after local residency finishes", async (t) => {
 		deepStrictEqual(codes, ["worker_turn_timeout"]);
 	} finally {
 		finishLoad();
+		env.restore();
 	}
 });
 

@@ -40,7 +40,7 @@ import { dockTop } from "../../src/interactive/dock.js";
 import { exitSpend } from "../../src/interactive/exit-summary-collector.js";
 import { footerTelemetry } from "../../src/interactive/footer/spend.js";
 import { openUsageOverlay } from "../../src/interactive/usage-overlay.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { dtoLies } from "../harness/telemetry-lies.js";
 import {
 	coldParityDtos,
@@ -51,12 +51,14 @@ import {
 	telemetryViewOf,
 } from "../harness/telemetry-view.js";
 
+let isolated: IsolatedPancodeEnv | undefined;
 let stateDir = "";
 let model: LiveTelemetryModel;
 let view: TelemetryView;
 let cold: ReturnType<typeof coldParityDtos>;
 
 before(async () => {
+	isolated = await isolatePancodeEnv("pancode-telemetry-parity-home-");
 	stateDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-parity-"));
 	await seedParitySession(stateDir);
 	cold = coldParityDtos(stateDir);
@@ -77,6 +79,8 @@ before(async () => {
 after(() => {
 	model?.stop();
 	if (stateDir) rmSync(stateDir, { recursive: true, force: true });
+	isolated?.restore();
+	isolated = undefined;
 });
 
 const timeless = (dto: unknown) =>
@@ -211,7 +215,6 @@ test("ACP's live totals and its telemetry methods carry the same value and prove
 });
 
 test("the CLI's telemetry runs, quota and health print the DTOs ACP's request/reply methods return", async () => {
-	const env = await isolatePancodeEnv("pancode-telemetry-snapshot-");
 	let acp: LiveTelemetryModel | undefined;
 	try {
 		// Taken once, so an ACP seed landing after restore cannot resolve the real state directory.
@@ -241,7 +244,6 @@ test("the CLI's telemetry runs, quota and health print the DTOs ACP's request/re
 		deepStrictEqual(await cli(["health", "--json"]), timeless(await handlers[ACP_TELEMETRY_METHODS.health]?.({})));
 	} finally {
 		acp?.stop();
-		env.restore();
 	}
 });
 

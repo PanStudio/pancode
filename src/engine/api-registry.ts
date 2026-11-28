@@ -10,6 +10,7 @@ import type {
 	SimpleStreamOptions,
 	StreamOptions,
 } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { googleVertexApi } from "@earendil-works/pi-ai/api/google-vertex.lazy";
@@ -34,6 +35,7 @@ import { withCodexPromptItems } from "./apis/codex-prompt-items.js";
 import { withCodexTurnState } from "./apis/codex-turn-state.js";
 import { observeResponsesCacheDiagnostics } from "./apis/openai-cache-diagnostics.js";
 import { withProviderCheckpoint } from "./apis/openai-compaction.js";
+import { withResponsesOutputBudget } from "./apis/output-budget.js";
 import { observeResponsesModelId } from "./apis/responses-model-id.js";
 import { observeResponsesTransport } from "./apis/responses-transport.js";
 import { filterAssistantProseStream } from "./assistant-prose-stream.js";
@@ -45,6 +47,7 @@ import { observePayloadBytes } from "./payload-bytes.js";
 import { instrumentProviderCall, type ProviderCallScope } from "./provider-diagnostics.js";
 import { researchCaptureFor } from "./research-capture.js";
 import { guardToolArgumentStream } from "./tool-argument-stream.js";
+import { zeroUsage } from "./types.js";
 
 export interface EngineRegisteredApiProvider extends ProviderStreams {
 	api: Api;
@@ -136,6 +139,25 @@ function refusePiCopilotProvider(model: Model<Api>): void {
 	}
 }
 
+/** A request PanCode refuses before the provider call, ended the way a transport ends a failed request. */
+function refusedEngineStream(model: Model<Api>, message: string): AssistantMessageEventStream {
+	const stream = createAssistantMessageEventStream();
+	const error: AssistantMessage = {
+		role: "assistant",
+		content: [],
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		usage: zeroUsage(),
+		stopReason: "error",
+		errorMessage: message,
+		timestamp: Date.now(),
+	};
+	stream.push({ type: "error", reason: "error", error });
+	stream.end(error);
+	return stream;
+}
+
 function dispatchEngineStream(
 	model: Model<Api>,
 	context: Context,
@@ -143,7 +165,9 @@ function dispatchEngineStream(
 ): AssistantMessageEventStream {
 	refusePiCopilotProvider(model);
 	registerEngineBuiltins();
-	const options = withPancodeIdentity(requested);
+	const budget = withResponsesOutputBudget(model, context, requested);
+	if (budget.refusal !== null) return refusedEngineStream(model, budget.refusal);
+	const options = withPancodeIdentity(budget.options);
 	if (compatUniverse) return compatUniverse.stream(model, context, options);
 	return resolved(model.api).stream(model, normalizeContext(context), withEnvApiKey(model, options));
 }
@@ -155,7 +179,9 @@ function dispatchEngineStreamSimple(
 ): AssistantMessageEventStream {
 	refusePiCopilotProvider(model);
 	registerEngineBuiltins();
-	const options = withPancodeIdentity(requested);
+	const budget = withResponsesOutputBudget(model, context, requested);
+	if (budget.refusal !== null) return refusedEngineStream(model, budget.refusal);
+	const options = withPancodeIdentity(budget.options);
 	if (compatUniverse) return compatUniverse.streamSimple(model, context, options);
 	return resolved(model.api).streamSimple(model, normalizeContext(context), withEnvApiKey(model, options));
 }

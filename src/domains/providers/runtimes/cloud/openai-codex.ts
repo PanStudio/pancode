@@ -213,11 +213,6 @@ const openaiCodexRuntime: RuntimeDescriptor = {
 				"User-Agent": `pancode/${readPancodeVersion()} (${platform()} ${release()}; ${arch()})`,
 			},
 		});
-		// Pi 1.6+ sends maxTokens as max_output_tokens on Codex, defaulting to the catalog's 128k output limit on a
-		// main turn and the remaining context on a worker turn. Codex CLI sends no cap and PanCode budgets its own
-		// output, so the field stays off the request; the cache keepalive sets its own cap on its payload.
-		const codexModel = model as Model<"openai-codex-responses">;
-		codexModel.compat = { ...codexModel.compat, supportsMaxOutputTokens: false };
 		// Explicit triggers are a runtime capability of the GPT-6 family, not an engine model-name rule (#423).
 		if (/^gpt-6(?:[.-]|$)/u.test(wireModelId))
 			Object.assign(model, {

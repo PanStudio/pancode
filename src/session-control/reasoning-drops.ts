@@ -46,6 +46,8 @@ function reportedRemovals(diagnostics: unknown): Array<{ kind: DropKind; key: st
 		return transformations.flatMap((entry, index) => {
 			const transformation = asRecord(entry);
 			if (transformation?.type !== kind.droppedType) return [];
+			if (transformation.action !== undefined && transformation.action !== "removed") return [];
+			if (transformation.reason === "turn_boundary") return [];
 			const id = transformation.id ?? transformation.path;
 			return [
 				{
@@ -64,9 +66,9 @@ export function newReasoningDrops(diagnostics: unknown, earlier: Iterable<unknow
 	if (current.length === 0) return undefined;
 	const seen = new Set<string>();
 	for (const previous of earlier) for (const removal of reportedRemovals(previous)) seen.add(removal.key);
-	const fresh = current.filter((removal) => !seen.has(removal.key) && removal.kind === current[0]?.kind);
-	const first = fresh[0];
+	const first = current.find((removal) => !seen.has(removal.key));
 	if (first === undefined) return undefined;
+	const fresh = current.filter((removal) => !seen.has(removal.key) && removal.kind === first.kind);
 	const reasons = [...new Set(fresh.flatMap((removal) => (removal.reason === undefined ? [] : [removal.reason])))];
 	return { kind: first.kind, count: fresh.length, reasons };
 }

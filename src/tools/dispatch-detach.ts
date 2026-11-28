@@ -7,8 +7,7 @@ import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../domains/dispatch/execution-plan.js";
 import { executePlan } from "../domains/dispatch/execution-scheduler.js";
-import { withDispatchIntentWriteRoots } from "../domains/dispatch/intent.js";
-import type { LiveCollectiveHandle } from "../domains/dispatch/live-collectives.js";
+import { type LiveCollectiveHandle, revisedStepRequest } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps, sessionLedgerId } from "./dispatch-call.js";
 import {
@@ -87,7 +86,6 @@ export function watchGrantYield(dispatch: DispatchContract, runIds: () => Readon
 }
 
 export interface RunDetachedOptions {
-	readOnlyPlan?: boolean;
 	reservationOwnerId?: string;
 }
 
@@ -159,13 +157,10 @@ async function runDetachedCollective(
 	let syntheticReserveSeq = 0;
 	const launchedSteps = new Set<string>();
 	const ledgerId = sessionLedgerId(deps.dispatch, sessionId);
-	const readOnlyPlan =
-		options?.readOnlyPlan ?? steps.every((step) => step.scope === "readonly" && (step.writes?.length ?? 0) === 0);
 
 	const planPromise = executePlan(plan, {
 		collectives,
 		ownerSessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
-		readOnlyPlan,
 		ledgerId,
 		initialStepWrites(step) {
 			const writeRoots = byStep.get(step.id)?.intent?.writeRoots;
@@ -219,22 +214,7 @@ async function runDetachedCollective(
 		onEditReviseStep(step, change) {
 			const existing = byStep.get(step.id);
 			if (existing === undefined) return;
-			const next: DispatchRequest = {
-				...existing,
-				task: change.task ?? step.task,
-			};
-			if (change.writes !== undefined) {
-				if (existing.intent !== undefined) {
-					next.intent = withDispatchIntentWriteRoots(existing.intent, change.writes);
-				}
-				if (change.writes.length > 0) {
-					next.writeRoots = [...change.writes];
-				} else {
-					delete next.writeRoots;
-					next.readOnly = true;
-				}
-			}
-			byStep.set(step.id, next);
+			byStep.set(step.id, revisedStepRequest(existing, step, change));
 		},
 		preflight(step) {
 			const request = byStep.get(step.id);

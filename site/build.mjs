@@ -1482,6 +1482,27 @@ if (castPages.length) {
 	await writeFile(join(out, "css/cast.css"), minifyCss(await read("css/cast.css")));
 	await cp(join(root, "js/cast.js"), join(out, "js/cast.js"));
 }
+// The Client ID Metadata Document MCP sign-in presents on PanCode's default loopback port; check.py holds it to
+// PANCODE_CLIENT_METADATA_URL and MCP_OAUTH_DEFAULT_REDIRECT_PORT in src/domains/mcp/oauth.ts.
+await mkdir(join(out, "oauth"), { recursive: true });
+await writeFile(
+	join(out, "oauth/client.json"),
+	`${JSON.stringify(
+		{
+			client_id: `${product.origin}/oauth/client.json`,
+			client_name: product.name,
+			client_uri: product.origin,
+			logo_uri: `${product.origin}/assets/brand/pancode-mark.svg`,
+			application_type: "native",
+			redirect_uris: ["http://127.0.0.1:33418/callback"],
+			grant_types: ["authorization_code", "refresh_token"],
+			response_types: ["code"],
+			token_endpoint_auth_method: "none",
+		},
+		null,
+		2,
+	)}\n`,
+);
 await writeFile(join(out, "CNAME"), `${new URL(product.origin).hostname}\n`);
 await writeFile(join(out, ".nojekyll"), "");
 await writeFile(

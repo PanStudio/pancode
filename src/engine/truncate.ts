@@ -154,19 +154,13 @@ function isBlankLine(line: string): boolean {
 	return line.trim().length === 0;
 }
 
-function isHighSurrogate(code: number): boolean {
-	return code >= 0xd800 && code <= 0xdbff;
-}
-
-function isLowSurrogate(code: number): boolean {
-	return code >= 0xdc00 && code <= 0xdfff;
-}
-
 function sliceHead(text: string, maxUnits: number): string {
 	if (maxUnits <= 0) return "";
 	if (text.length <= maxUnits) return text;
 	let end = maxUnits;
-	if (end > 0 && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
+	const prev = text.charCodeAt(end - 1);
+	const next = text.charCodeAt(end);
+	if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
 		end--;
 	}
 	return text.slice(0, end);
@@ -231,8 +225,8 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
 		outputBytesCount += lineBytes;
 	}
 
-	// If we exited due to line limit
-	if (outputLinesArr.length >= maxLines && outputBytesCount <= maxBytes) {
+	// If we exited due to line limit (without cutting a line on the byte limit)
+	if (outputLinesArr.length >= maxLines && outputBytesCount <= maxBytes && !lastLinePartial) {
 		truncatedBy = "lines";
 	}
 

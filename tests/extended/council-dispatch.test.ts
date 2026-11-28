@@ -3,7 +3,7 @@
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { Type } from "typebox";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
@@ -24,6 +24,16 @@ import { applyToolProfile } from "../../src/tools/profiles.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { runResultPath } from "../../src/tools/worker-evidence.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-council-dispatch-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 /**
  * `/council` invokes dispatch with no turn. The turn's denial memory must not

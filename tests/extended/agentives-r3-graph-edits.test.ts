@@ -38,6 +38,7 @@ import {
 import {
 	createLiveCollectiveRegistry,
 	type LiveCollectiveHandle,
+	type LiveGraphEditRequest,
 } from "../../src/domains/dispatch/live-collectives.js";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
@@ -476,7 +477,6 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				ledgerId,
 				collectives,
 				ownerSessionId: "sess-1",
-				readOnlyPlan: false,
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
@@ -534,6 +534,12 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			assert.equal(fails.length, 1);
 			const firstFail = must(fails[0]);
 			if (!firstFail.ok) assert.match(firstFail.reason, /revision 2; the edit was made against revision 1/);
+			const staleCancel = await liveHandle.applyEdit({
+				approval: { basis: "operator" },
+				cancel: [{ stepId: "c", baseRev: 1 }],
+			});
+			assert.equal(staleCancel.ok, false);
+			if (!staleCancel.ok) assert.match(staleCancel.reason, /revision 2; the edit was made against revision 1/);
 
 			// Scenario 4: Refusal to widen live sandbox of running task `b` (even with onRunning: "restart").
 			const widenRes = await liveHandle.applyEdit({
@@ -556,7 +562,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				cancel: ["a"],
 			});
 			assert.equal(cancelLost.ok, false);
-			if (!cancelLost.ok) assert.match(cancelLost.reason, /already settled/);
+			if (!cancelLost.ok) assert.match(cancelLost.reason, /^task a already settled; cannot cancel$/);
 
 			// Scenario 3b (cancel wins race): cancel running `d` -> aborts run-d without stopping `b`, `c`, or `e`!
 			const cancelWon = await liveHandle.applyEdit({
@@ -772,7 +778,6 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				ledgerId,
 				collectives,
 				ownerSessionId: "sess-tools",
-				readOnlyPlan: true,
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
@@ -936,7 +941,6 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				ledgerId,
 				collectives,
 				ownerSessionId: "sess-approval",
-				readOnlyPlan: false,
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
@@ -1196,7 +1200,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 					},
 				],
 				"sess-detach-restart",
-				{ reservationOwnerId: "prov-owner-1", readOnlyPlan: true },
+				{ reservationOwnerId: "prov-owner-1" },
 			);
 			assert.equal(detached.kind, "ok", detached.kind === "error" ? detached.message : "");
 			const batchId = must((detached.details as { batchId?: string })?.batchId);
@@ -1213,6 +1217,17 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				{ sessionId: "sess-detach-restart" },
 			);
 			assert.equal(addRes.kind, "ok", addRes.kind === "error" ? addRes.message : "");
+			const unknownRes = await dispatchTool.run(
+				{ collective: "no-such", agent: "scout", id: "step-x", task: "nowhere" },
+				{ sessionId: "sess-detach-restart" },
+			);
+			assert.equal(unknownRes.kind, "error");
+			if (unknownRes.kind === "error") {
+				assert.equal(
+					unknownRes.message,
+					"dispatch: collective 'no-such' is not an open editable collective in this session",
+				);
+			}
 
 			const restartRes = await steerTool.run(
 				{
@@ -1386,7 +1401,6 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				deps,
 				[{ agentId: "scout", executionRole: "explorer", task: "propose two followups" }],
 				"sess-detach-prop",
-				{ readOnlyPlan: true },
 			);
 			assert.equal(detached.kind, "ok", detached.kind === "error" ? detached.message : "");
 			const batchId = must((detached.details as { batchId?: string })?.batchId);
@@ -1656,5 +1670,98 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 		} finally {
 			scratch.restore();
 		}
+	});
+	it("an attached plan with no one to decide a member's graph.propose lapses it at close instead of failing", async () => {
+		const scratch = await isolatePancodeEnv("pancode-r3-attached-propose-");
+		try {
+			const ledgerId = "r3-attached-propose";
+			const plan = compileExecutionPlan({
+				topology: "fleet",
+				rootTask: "attached plan with a member proposal",
+				maxWorkers: 2,
+				onFailure: "stop",
+				steps: [makeStep("a"), makeStep("b")],
+			});
+			const adapter: ExecutionSchedulerAdapter = {
+				ledgerId,
+				collectives: createLiveCollectiveRegistry(),
+				beginWriteBoundary: async () => "snap-attached",
+				verifyWriteBoundary: async (window) => ({ window, violated: false, failedStepIds: [], detail: "ok" }),
+				preflight: (step) => ({ step, costUpperBoundUsd: 0.01, nodeId: "local" }),
+				reserve: () => ({ ownerId: "res-1" }),
+				async run(step, _handoffs, _reservation, place) {
+					const ref = must(place.ledger ?? place.seat, "plan seat");
+					const held = must(heldLedger(ref.id));
+					const seat = assignSeat(held, ref);
+					const runId = `run-${step.id}`;
+					held.record({ collective: ref.collective, task: ref.task, body: joinBody(seat.member, seat.attempt, runId) });
+					if (step.id === "a") {
+						const posted = held.propose(
+							{ principal: "member", collective: ref.collective, member: seat.member, attempt: seat.attempt, run: runId },
+							{
+								collective: ref.collective,
+								body: {
+									kind: "graph.propose",
+									tasks: [{ key: "extra", title: "one more look", dependsOn: [], writes: [] }],
+								},
+							},
+						);
+						assert.equal(posted.ok, true, posted.ok ? "" : posted.reason);
+					}
+					held.record({
+						collective: ref.collective,
+						task: ref.task,
+						body: { kind: "attempt.end", member: seat.member, attempt: seat.attempt, run: runId, outcome: "succeeded" },
+					});
+					return { assignmentId: runId, result: Promise.resolve(stepResult(step.id, `done-${step.id}`)) };
+				},
+				cancel() {},
+				release() {},
+				releaseUnconsumed() {},
+			};
+
+			const outcome = await executePlan(plan, adapter);
+			assert.equal(outcome.results.get("a")?.succeeded, true);
+			const col = must(foldLedger((await readLedgerSource(ledgerId)).entries).collectives[0]);
+			assert.equal(col.status, "closed");
+			assert.equal(col.close?.outcome, "succeeded");
+			const proposal = must(col.board.proposals[0]);
+			assert.equal(proposal.status, "refused");
+			assert.match(proposal.reason ?? "", /closed before main decided/);
+		} finally {
+			scratch.restore();
+		}
+	});
+	it("steer revise with only depends_on keeps on_running restart instead of sending a rewire", async () => {
+		const edits: LiveGraphEditRequest[] = [];
+		const collectives = createLiveCollectiveRegistry();
+		collectives.register({
+			collectiveId: "c1",
+			ledgerId: "steer-rewire",
+			ownerSessionId: "sess-rewire",
+			async applyEdit(edit: LiveGraphEditRequest) {
+				edits.push(edit);
+				return { ok: true, entryId: "e9", planHash: "h", added: [], revised: [], rewired: [], cancelled: [] };
+			},
+		} as unknown as LiveCollectiveHandle);
+		const steerTool = createSteerTool({
+			dispatch: { collectives } as unknown as DispatchContract,
+			getAgentSpecs: () => [],
+			getAutonomy: () => "yolo",
+		});
+		const args = { collective: "c1", action: "revise", task: "t2", base: 3, depends_on: ["t0"] };
+		for (const on_running of ["restart", undefined]) {
+			const res = await steerTool.run(
+				{ ...args, ...(on_running === undefined ? {} : { on_running }) },
+				{
+					sessionId: "sess-rewire",
+				},
+			);
+			assert.equal(res.kind, "ok", res.kind === "error" ? res.message : "");
+		}
+		assert.deepEqual(edits[0]?.revise, [{ stepId: "t2", baseRev: 3, onRunning: "restart", dependencies: ["t0"] }]);
+		assert.deepEqual(edits[0]?.rewire, []);
+		assert.deepEqual(edits[1]?.rewire, [{ stepId: "t2", baseRev: 3, dependencies: ["t0"] }]);
+		assert.deepEqual(edits[1]?.revise, []);
 	});
 });

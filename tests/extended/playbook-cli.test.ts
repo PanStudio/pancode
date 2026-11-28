@@ -321,6 +321,59 @@ describe("playbook CLI variables", () => {
 		deepStrictEqual(events, ["fleet_end"], streamed.stdout);
 	});
 
+	it("refuses consumer agy acp during headless fleet playbook runs before any step launches", () => {
+		writeFileSync(
+			join(root, ".pancode", "playbooks", "agy-role.md"),
+			[
+				"---",
+				"version: 3",
+				"name: agy-role",
+				'description: "Role routed to consumer agy acp."',
+				"steps:",
+				"  - kind: agent",
+				"    id: review",
+				"    agent: reviewer",
+				"    scope: workspace",
+				"    dependencies: []",
+				"maxWorkers: 1",
+				"onFailure: stop",
+				"---",
+				"",
+				"Review the workspace.",
+				"",
+			].join("\n"),
+		);
+		process.env.HOME = env.dir;
+		updateSettings((settings) => {
+			settings.integrations.externalAgents.entries = [
+				{
+					id: "antigravity",
+					command: "agy",
+					args: ["acp"],
+					toolGovernance: "pancode-policy",
+					roles: { reviewer: {} },
+				},
+			];
+		});
+		const run = spawnSync(
+			process.execPath,
+			["--import", import.meta.resolve("tsx"), CLI_ENTRY, "fleet", "run", "agy-role", "--output-format", "json"],
+			{ cwd: root, env: { ...process.env, NO_COLOR: "1" }, encoding: "utf8" },
+		);
+		strictEqual(run.status, 2, `${run.stdout}\n${run.stderr}`);
+		const result = JSON.parse(run.stdout) as {
+			exitCode: number;
+			completion: unknown;
+			causes: Array<{ code: string; message?: string }>;
+		};
+		strictEqual(result.exitCode, 2);
+		deepStrictEqual(result.completion, { state: "refused", stopReason: null });
+		match(
+			result.causes[0]?.message ?? "",
+			/runs consumer Antigravity \(agy acp\), which is restricted to interactive, single-user sessions/u,
+		);
+	});
+
 	it("names a worktree run's kept worktree, its committed branch and the land command in fleet_end", () => {
 		writeFileSync(
 			join(root, ".pancode", "playbooks", "wt.md"),

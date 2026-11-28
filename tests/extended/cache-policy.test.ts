@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, test } from "node:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
 import { zstdDecompressSync } from "node:zlib";
 import type { Context } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
@@ -51,7 +51,18 @@ import {
 } from "../../src/engine/apis/responses-websocket.js";
 import { engineModels } from "../../src/engine/models.js";
 import type { CodexTransportObservation, EngineModel } from "../../src/engine/types.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-cache-policy-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 registerPancodeApiProviders();
 
@@ -435,8 +446,6 @@ test("main sessions with one pinned head share a Codex cache routing key and kee
 });
 
 test("a main lane claim behind a held admission lock waits a bounded time, then routes on an in-process lane with one host notice per conversation (M-11)", async (t) => {
-	const env = await isolatePancodeEnv("pancode-main-lane-lock-");
-	t.after(() => env.restore());
 	// Another live PanCode process holds the admission lock and does not let go: this host, a live pid that is not ours.
 	const lockPath = `${capacityStateLockPath()}.lock`;
 	mkdirSync(dirname(lockPath), { recursive: true });
@@ -510,13 +519,15 @@ test("the main thread's public Responses request marks the pinned prompt layer w
 	const hash = createHash("sha256").update(pinned).digest("hex");
 	const dir = mkdtempSync(join(tmpdir(), "pancode-responses-split-"));
 	const previous = process.env.PANCODE_PROVIDER_DUMP_PATH;
-	type Body = { input: Array<{ role?: string; content?: unknown }>; prompt_cache_options?: unknown };
+	type Body = { input: Array<{ type?: string; role?: string; content?: unknown }>; prompt_cache_options?: unknown };
+	const readTool = { name: "read", description: "Read a file.", parameters: Type.Object({ path: Type.String() }) };
 	let calls = 0;
 	const send = async (
 		modelId: string,
 		scope: "main" | "side",
 		cacheRetention?: "none" | "short" | "long",
 		prefixHash = hash,
+		tools?: Context["tools"],
 	): Promise<Body> => {
 		const model = openai.synthesizeModel(
 			{ id: "fixture", runtime: "openai", url: "https://api.openai.com/v1" },
@@ -537,7 +548,11 @@ test("the main thread's public Responses request marks the pinned prompt layer w
 				return undefined;
 			},
 		};
-		const context = { systemPrompt: pinned + tail, messages: [{ role: "user" as const, content: "Task", timestamp: 0 }] };
+		const context = {
+			systemPrompt: pinned + tail,
+			messages: [{ role: "user" as const, content: "Task", timestamp: 0 }],
+			...(tools ? { tools } : {}),
+		};
 		const stream = (scope === "main" ? engineMainStreamSimple : streamSimple)(model, context, options as never);
 		for await (const _event of stream) {
 			/* Drain to the aborted end. */
@@ -550,6 +565,19 @@ test("the main thread's public Responses request marks the pinned prompt layer w
 			{ type: "input_text", text: pinned, prompt_cache_breakpoint: { mode: "explicit" } },
 			{ type: "input_text", text: tail },
 		]);
+		// Pi 1.7.0 emits a leading `additional_tools` item when tools are present; the split must advance past it.
+		const withTools = await send("gpt-6-luna", "main", undefined, hash, [readTool]);
+		strictEqual(withTools.input[0]?.type, "additional_tools");
+		deepStrictEqual(withTools.input[1]?.content, [
+			{ type: "input_text", text: pinned, prompt_cache_breakpoint: { mode: "explicit" } },
+			{ type: "input_text", text: tail },
+		]);
+		const withToolsLong = await send("gpt-6-luna", "main", "long", hash, [readTool]);
+		strictEqual(withToolsLong.input[0]?.type, "additional_tools");
+		deepStrictEqual((withToolsLong.input[1]?.content as Array<Record<string, unknown>>)[0]?.prompt_cache_breakpoint, {
+			mode: "explicit",
+			ttl: "12h",
+		});
 		// Long retention keeps the install-wide span 12 hours; the conversation keeps the request's 30 minutes (OI-7).
 		const long = await send("gpt-6-luna", "main", "long");
 		deepStrictEqual(long.prompt_cache_options, { ttl: "30m" });
@@ -567,6 +595,36 @@ test("the main thread's public Responses request marks the pinned prompt layer w
 		deepStrictEqual(off.prompt_cache_options, { mode: "explicit" });
 		strictEqual(off.input[0]?.content, pinned + tail);
 		strictEqual((await send("gpt-6-luna", "main", undefined, "0".repeat(64))).input[0]?.content, pinned + tail);
+		// Public Responses models with supportsMidConvoEffort pin top-level reasoning.effort to "medium", so
+		// switching effort mid-conversation keeps the same main cache routing key.
+		const luna = openai.synthesizeModel(
+			{ id: "fixture", runtime: "openai", url: "https://api.openai.com/v1" },
+			"gpt-6-luna",
+			null,
+		);
+		const routingContext: Context = {
+			systemPrompt: pinned + tail,
+			tools: [readTool],
+			messages: [{ role: "user", content: "Task", timestamp: 0 }],
+		};
+		const routeKey = (reasoning?: "low" | "high") =>
+			(
+				withMainCacheRouting(luna, routingContext, {
+					sessionId: "responses-mid-effort",
+					pancodePinnedPrefix: { chars: pinned.length, hash },
+					...(reasoning ? { reasoning } : {}),
+				} as never) as { sessionId?: string } | undefined
+			)?.sessionId;
+		try {
+			const lowKey = routeKey("low");
+			const highKey = routeKey("high");
+			const offKey = routeKey(undefined);
+			ok(typeof lowKey === "string" && lowKey.startsWith("pancode-m-"));
+			strictEqual(highKey, lowKey, "mid-convo effort change keeps the Responses cache routing key");
+			ok(offKey !== lowKey, "turning thinking off changes top-level reasoning.effort and routes separately");
+		} finally {
+			cleanupEngineSessionResources("responses-mid-effort");
+		}
 	} finally {
 		if (previous === undefined) delete process.env.PANCODE_PROVIDER_DUMP_PATH;
 		else process.env.PANCODE_PROVIDER_DUMP_PATH = previous;
@@ -979,8 +1037,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	afterEach(() => closeResponsesWebSockets());
 
 	test("a tool round continues on the same socket as a delta and replays the handshake's turn state", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({
 			handshake: { "x-codex-turn-state": "ts-1" },
 			onFrame: (_frame, connection, index) => {
@@ -1034,8 +1090,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	});
 
 	test("the turn after a generate:false warm chains to the warm response with only the new message", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({
 			onFrame: (_frame, connection, index) => {
 				const events =
@@ -1064,8 +1118,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	});
 
 	test("a lost continuation resends the request in full once, and the call succeeds", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({
 			onFrame: (frame, connection, index) => {
 				if (index === 1) {
@@ -1096,8 +1148,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	});
 
 	test("a refused handshake sends the request over SSE and pins the session for the cooldown", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({ rejectUpgrade: true, onFrame: () => {}, sse: textEvents("resp_sse", "via http") });
 		t.after(() => server.close());
 		const model = codexAt(server.url);
@@ -1121,8 +1171,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	});
 
 	test("a frame too big for the socket goes over SSE without pinning the session", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({
 			onFrame: (_frame, connection) => connection.close(1009),
 			sse: textEvents("resp_sse", "via http"),

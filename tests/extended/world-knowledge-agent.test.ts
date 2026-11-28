@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, equal, match, ok } from "node:assert/strict";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	cloneRunToolBudgetEnvelope,
 	formatEffectiveBudget,
@@ -14,6 +14,18 @@ import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/dom
 import { classifyAgentTask } from "../../src/domains/dispatch/agent-candidates.js";
 import { budgetEnforcementForRuntime } from "../../src/domains/dispatch/worker-spec.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-world-knowledge-agent-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function worldResult(discovery: "performed" | "caller-supplied-only" | "unavailable") {
 	return JSON.stringify({

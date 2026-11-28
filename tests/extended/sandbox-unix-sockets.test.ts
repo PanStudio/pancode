@@ -639,6 +639,8 @@ async function listenUnixOrSkip(t: TestContext, server: Server, path: string): P
 }
 
 test("under bwrap a contained command cannot open a unix socket but keeps socketpair and TCP; allow reopens it", async (t) => {
+	const home = await isolatePancodeEnv("pancode-unix-bwrap-");
+	t.after(() => home.restore());
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") {
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
@@ -732,6 +734,8 @@ test("under bwrap a contained command cannot open a unix socket but keeps socket
 });
 
 test("under bwrap a contained command can neither read nor add to the login's session keyring", async (t) => {
+	const home = await isolatePancodeEnv("pancode-unix-keyring-");
+	t.after(() => home.restore());
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") {
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
@@ -783,6 +787,8 @@ test("under bwrap a contained command can neither read nor add to the login's se
 });
 
 test("under bwrap owned masks the operator's own sockets and leaves a system daemon's reachable", async (t) => {
+	const home = await isolatePancodeEnv("pancode-unix-owned-env-");
+	t.after(() => home.restore());
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") {
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
@@ -835,6 +841,8 @@ test("under bwrap owned masks the operator's own sockets and leaves a system dae
 });
 
 test("socket discovery finds the pane host's socket and a home daemon's past a large data tree", async (t) => {
+	const isolated = await isolatePancodeEnv("pancode-unix-walk-env-");
+	t.after(() => isolated.restore());
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") {
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
@@ -965,6 +973,8 @@ test("resource ceilings: the probe, the refusal, the scope arguments, a launch f
 });
 
 test("under a systemd user scope a command's ceilings hold and nothing of it outlives the run", async (t) => {
+	const home = await isolatePancodeEnv("pancode-systemd-scope-");
+	t.after(() => home.restore());
 	const status = hostResourceStatus({
 		main: { memoryMiB: 64, tasks: 8, cpuPercent: 50 },
 		workers: { memoryMiB: null, tasks: null, cpuPercent: null },

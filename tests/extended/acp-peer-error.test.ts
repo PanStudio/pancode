@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { acpDelegationCapabilities, startAcpDelegationRun } from "../../src/acp/adapter.js";
@@ -22,6 +22,14 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { makeScratchHome } from "../harness/scratch-env.js";
+
+beforeEach(async () => {
+	await isolateDispatchState();
+});
+
+afterEach(() => {
+	restoreDispatchState();
+});
 
 for (const timing of ["before-start", "during-connect"] as const) {
 	test(`ACP cancellation ${timing} never submits the first prompt`, async () => {
@@ -1038,11 +1046,17 @@ test("ACP adapter reopens an earlier session by session/resume over session/load
 		const row = {
 			runtimeKind: "acp-delegation",
 			agentId: "antigravity",
+			connectionId: "delegation:antigravity",
 			sessionId: "owner",
 			endedAt: "2026-11-21T12:00:00.000Z",
 			acpSession: { sessionId: "agy-1" },
 		} as unknown as RunEnvelope;
-		const ask = { runId: "run-1", agentId: "antigravity", ownerSessionId: "owner" };
+		const ask = {
+			runId: "run-1",
+			agentId: "antigravity",
+			connectionId: "delegation:antigravity",
+			ownerSessionId: "owner",
+		};
 		deepStrictEqual(resolveAcpContinuation({ ...ask, row }), {
 			kind: "reopen",
 			fromRunId: "run-1",
@@ -1052,6 +1066,10 @@ test("ACP adapter reopens an earlier session by session/resume over session/load
 		strictEqual(resolveAcpContinuation({ ...ask, row: spent }).kind, "fresh");
 		throws(() => resolveAcpContinuation({ ...ask, ownerSessionId: "other", row }), /belongs to another session/u);
 		throws(() => resolveAcpContinuation({ ...ask, agentId: "codex", row }), /ran agent 'antigravity', not 'codex'/u);
+		throws(
+			() => resolveAcpContinuation({ ...ask, connectionId: "delegation:other-peer", row }),
+			/ran on external agent 'delegation:antigravity', not 'delegation:other-peer'/u,
+		);
 		throws(() => resolveAcpContinuation({ ...ask, row: { ...row, endedAt: null } }), /has not settled/u);
 		throws(() => resolveAcpContinuation({ ...ask, row: null }), /names no run/u);
 	} finally {
@@ -1166,7 +1184,6 @@ test("ACP adapter fails an unavailable explicit model before prompting", async (
 });
 
 test("ACP dispatch seals peer errors as failed and forwards a requested model", async () => {
-	await isolateDispatchState();
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.fleet.retry.maxRetries = 0;
 	settings.fleet.retry.routeCooldownMs = 0;
@@ -1230,7 +1247,6 @@ test("ACP dispatch seals peer errors as failed and forwards a requested model", 
 		strictEqual(classifyFailure(evidence, null, "failed", "acp_account_verification_required"), "connection-auth");
 	} finally {
 		await bundle.extension.stop?.();
-		restoreDispatchState();
 	}
 });
 
