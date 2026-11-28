@@ -487,6 +487,81 @@ describe("sign-in", () => {
 		);
 	});
 
+	it("presents PanCode's client metadata document only where it is published for the redirect URI, per oauth.clientRegistration", async () => {
+		const documentUrl = "https://pancode.dev/oauth/0/client.json";
+		let document: Response | null = json({ client_id: documentUrl, redirect_uris: ["http://127.0.0.1:0/callback"] });
+		let iss = true;
+		const authorizations: URL[] = [];
+		const { fetch, seen } = fakeFetch([
+			at(ENDPOINT, () => json({}, 401, { "www-authenticate": `Bearer resource_metadata="${RS}/meta", scope="mcp:read"` })),
+			at(`${RS}/meta`, () => prm(ENDPOINT)),
+			at(`${AS}/.well-known/oauth-authorization-server`, () =>
+				asMetadata({
+					client_id_metadata_document_supported: true,
+					token_endpoint_auth_methods_supported: ["none"],
+					authorization_response_iss_parameter_supported: iss,
+				}),
+			),
+			(request) => (request.url === documentUrl ? (document?.clone() ?? json({}, 404)) : undefined),
+			at(`${AS}/register`, () => json({ client_id: "dcr-client", token_endpoint_auth_method: "none" }, 201)),
+			at(`${AS}/token`, () => json({ access_token: "a", token_type: "bearer", expires_in: 60 })),
+		]);
+		const signIn = async (clientRegistration?: "auto" | "cimd" | "dcr") => {
+			await mcpOAuthLogin(
+				{ id: "docs", url: ENDPOINT, oauth: { redirectPort: 0, ...(clientRegistration ? { clientRegistration } : {}) } },
+				{
+					notice: () => {},
+					storage: memoryStorage(),
+					fetch,
+					openBrowser: (url) => {
+						authorizations.push(new URL(url));
+						return true;
+					},
+					pasted: async () => {
+						const state = authorizations.at(-1)?.searchParams.get("state");
+						return `http://127.0.0.1/callback?code=the-code&state=${state}&iss=${encodeURIComponent(AS)}`;
+					},
+				},
+			);
+			return authorizations.at(-1)?.searchParams.get("client_id");
+		};
+		const asked = (url: string) => seen.filter((entry) => entry.url === url).length;
+
+		strictEqual(await signIn(), documentUrl);
+		strictEqual(asked(`${AS}/register`), 0, "a published document needs no registration");
+		strictEqual(await signIn("dcr"), "dcr-client");
+		strictEqual(asked(documentUrl), 1, "dcr never reads the document");
+
+		iss = false;
+		strictEqual(await signIn(), "dcr-client", "a shared client id needs RFC 9207 iss to tell servers' responses apart");
+		await rejects(
+			signIn("cimd"),
+			/oauth\.clientRegistration is cimd for docs, but .* does not return the RFC 9207 iss parameter/u,
+		);
+		iss = true;
+
+		document = json({ client_id: documentUrl, redirect_uris: ["http://127.0.0.1:33418/callback"] });
+		strictEqual(await signIn("auto"), "dcr-client", "a document without this redirect URI falls back to registration");
+		document = null;
+		strictEqual(await signIn(), "dcr-client", "an unpublished document falls back to registration");
+		const before = authorizations.length;
+		await rejects(signIn("cimd"), /oauth\.clientRegistration is cimd for docs, but .*0\/client\.json is not published/u);
+		strictEqual(authorizations.length, before, "cimd never opens the browser without its document");
+
+		const declared = (oauth: string) =>
+			parseMcpConfigText(`version: 1\nservers:\n  - id: docs\n    url: ${ENDPOINT}\n    oauth: ${oauth}\n`, {
+				scope: "user",
+				path: "/config/mcp.yaml",
+				root: "/config",
+			}).diagnostics[0]?.message ?? "";
+		match(declared(`{ clientRegistration: dynamic }`), /clientRegistration must be auto, cimd or dcr/u);
+		match(
+			declared(`{ issuer: "${AS}", clientId: pancode, clientRegistration: cimd }`),
+			/clientRegistration cimd conflicts with .*clientId/u,
+		);
+		ok(!declared(`{ issuer: "${AS}", clientId: pancode, clientRegistration: auto }`).includes("oauth"));
+	});
+
 	it("parses multi-challenge WWW-Authenticate, rejects loopback SSRF/fragments/duplicates, accepts null registration_endpoint, and encodes Basic per RFC 6749", async () => {
 		const multi = parseWwwAuthenticate(
 			`DPoP algs="ES256", Bearer resource_metadata="${RS}/meta", scope="mcp:read", Basic realm="other", error="insufficient_scope"`,

@@ -60,16 +60,14 @@ export interface McpTokenResponse {
 	scope?: string[];
 }
 
-/**
- * PanCode's hosted Client ID Metadata Document. Unset: it needs an HTTPS URL
- * PanCode serves, so clients register dynamically until one exists. When set,
- * an authorization server advertising `client_id_metadata_document_supported`
- * is given this URL as the client id.
- */
-export const PANCODE_CLIENT_METADATA_URL: string | undefined = undefined;
-
 /** The loopback port the browser returns to unless a declaration sets `oauth.redirectPort`. */
 export const MCP_OAUTH_DEFAULT_REDIRECT_PORT = 33418;
+
+/**
+ * PanCode's Client ID Metadata Document for the default redirect port, published with pancode.dev
+ * (`site/build.mjs`). Another port's document is `/oauth/<port>/client.json` beside it.
+ */
+export const PANCODE_CLIENT_METADATA_URL = "https://pancode.dev/oauth/client.json";
 
 const METADATA_BYTES = 256 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -525,6 +523,43 @@ export function mcpOAuthState(): string {
 /** `http://127.0.0.1:<port>/callback`, the redirect PanCode registers and listens on. */
 export function mcpOAuthRedirectUri(port: number): string {
 	return `http://127.0.0.1:${port}/callback`;
+}
+
+/**
+ * PanCode's Client ID Metadata Document for sign-ins returning to `port`, as the client to present, or why
+ * it cannot be used: an authorization server must accept documents from public clients and return the RFC 9207
+ * `iss` parameter (every server shares this client id, so only `iss` tells their responses apart), and the document
+ * must be published, name itself as the client and list the exact redirect URI.
+ */
+export async function pancodeClientMetadataDocument(
+	server: McpAuthorizationServer,
+	port: number,
+	fetchFn: typeof fetch,
+	signal?: AbortSignal,
+): Promise<{ client: McpOAuthClient } | { unusable: string }> {
+	if (!server.clientIdMetadataDocumentSupported || !server.tokenEndpointAuthMethods?.includes("none")) {
+		return { unusable: `${server.issuer} does not accept Client ID Metadata Documents from public clients` };
+	}
+	if (!server.issParameterSupported) {
+		return { unusable: `${server.issuer} does not return the RFC 9207 iss parameter, which a shared client id needs` };
+	}
+	const url =
+		port === MCP_OAUTH_DEFAULT_REDIRECT_PORT
+			? PANCODE_CLIENT_METADATA_URL
+			: new URL(`${port}/client.json`, PANCODE_CLIENT_METADATA_URL).href;
+	const redirectUri = mcpOAuthRedirectUri(port);
+	let document: Record<string, unknown> | null;
+	try {
+		document = await getMetadata(fetchFn, url, signal);
+	} catch (error) {
+		if (signal?.aborted) throw error;
+		return { unusable: error instanceof Error ? error.message : String(error) };
+	}
+	if (document === null) return { unusable: `PanCode's client metadata document ${url} is not published` };
+	if (document.client_id !== url || !stringList(document.redirect_uris)?.includes(redirectUri)) {
+		return { unusable: `PanCode's client metadata document ${url} does not list the redirect URI ${redirectUri}` };
+	}
+	return { client: { clientId: url, authMethod: "none" } };
 }
 
 /**
