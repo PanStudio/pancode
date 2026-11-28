@@ -64,7 +64,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			task: req.task,
 			agentAudience: lifecycle.agentAudience,
 			requestOrigin: lifecycle.requestOrigin,
-			targetId: lifecycle.target.target.id,
+			connectionId: lifecycle.target.target.id,
 			wireModelId: lifecycle.target.wireModelId,
 			runtimeId: lifecycle.target.runtime.id,
 			runtimeKind: lifecycle.runtimeKind,

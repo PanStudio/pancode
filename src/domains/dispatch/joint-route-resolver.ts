@@ -58,7 +58,7 @@ export type JointRouteHardFilter = (typeof JOINT_ROUTE_HARD_FILTERS)[number];
 export type JointRouteHardFilterVerdicts = Readonly<Record<JointRouteHardFilter, string | null>>;
 
 export interface JointConnectionDimension {
-	targetId: string;
+	connectionId: string;
 	modelId: string;
 	runtimeId: string;
 	thinkingLevel?: string;
@@ -102,7 +102,14 @@ export function configuredJointConnections(
 		[...new Set([target.defaultModel, ...(target.wireModels ?? [])])].flatMap((modelId) =>
 			modelId === undefined
 				? []
-				: [{ targetId: target.id, modelId, runtimeId: target.runtime, endpointIdentityHash: endpointIdentity(target.url) }],
+				: [
+						{
+							connectionId: target.id,
+							modelId,
+							runtimeId: target.runtime,
+							endpointIdentityHash: endpointIdentity(target.url),
+						},
+					],
 		),
 	);
 	return targets.length > 0 ? targets : [{ ...fallback }];
@@ -196,12 +203,12 @@ function assertProjectionIdentity(
 		);
 	}
 	if (
-		candidate.targetId !== target.targetId ||
+		candidate.connectionId !== target.connectionId ||
 		candidate.nodeId !== node.nodeId ||
 		candidate.endpointIdentityHash !== target.endpointIdentityHash
 	) {
 		throw new Error(
-			`dispatch routing configuration error: projected candidate identity drifted from its joint dimensions (${candidate.targetId}/${candidate.nodeId}/${candidate.endpointIdentityHash} != ${target.targetId}/${node.nodeId}/${target.endpointIdentityHash})`,
+			`dispatch routing configuration error: projected candidate identity drifted from its joint dimensions (${candidate.connectionId}/${candidate.nodeId}/${candidate.endpointIdentityHash} != ${target.connectionId}/${node.nodeId}/${target.endpointIdentityHash})`,
 		);
 	}
 }

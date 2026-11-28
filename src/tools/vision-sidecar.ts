@@ -15,7 +15,7 @@ import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import type { ImageContent } from "../engine/types.js";
 
 export interface VisionBinding {
-	targetId: string;
+	connectionId: string;
 	model: string;
 	url: string;
 	apiKey?: string;
@@ -136,7 +136,7 @@ function parseAnalysis(raw: unknown, count: number, binding: VisionBinding): Vis
 	if (typeof record.answer !== "string" || record.answer.trim().length === 0 || record.answer.length > 4_096) {
 		throw new Error("vision model returned no usable structured answer");
 	}
-	return { target: binding.targetId, model: binding.model, images: descriptions, answer: record.answer.trim() };
+	return { target: binding.connectionId, model: binding.model, images: descriptions, answer: record.answer.trim() };
 }
 
 const count = (value: unknown): number | null =>
@@ -283,7 +283,7 @@ export function createVisionSidecar(input: {
 				}
 			}
 			const resolved = resolveRuntimeConnection(input.providers, {
-				targetId: selected.connection,
+				connectionId: selected.connection,
 				wireModelId: selected.model,
 				requestedThinkingLevel: "off",
 				requiredCapabilities: ["vision"],
@@ -304,9 +304,9 @@ export function createVisionSidecar(input: {
 				? await input.providers.auth.resolveForConnection(route.target, route.runtime, signal ? { signal } : undefined)
 				: null;
 			if (credential?.refused)
-				throw new Error(credential.detail ?? `credential refused for connection '${route.targetId}'`);
+				throw new Error(credential.detail ?? `credential refused for connection '${route.connectionId}'`);
 			const binding: VisionBinding = {
-				targetId: route.targetId,
+				connectionId: route.connectionId,
 				model: route.wireModelId,
 				url: route.target.url,
 				...(credential?.apiKey ? { apiKey: credential.apiKey } : {}),
@@ -318,7 +318,7 @@ export function createVisionSidecar(input: {
 					acquire,
 					role: "helper",
 					purpose: "vision",
-					targetId: route.targetId,
+					connectionId: route.connectionId,
 					runtimeId: route.runtimeId,
 					...pricingBasisFields(route),
 				},

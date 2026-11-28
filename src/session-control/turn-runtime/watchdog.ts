@@ -55,7 +55,7 @@ export function createStallWatchdog(scope: AgentBuildScope) {
 		firstTokenStallLimitMs(
 			retry,
 			deps.providers.getRuntime(scope.localRuntime.runtimeId)?.tier,
-			scope.outputHeld ? [] : routeFirstTokenSamples(scope.localRuntime.targetId, scope.localRuntime.wireModelId),
+			scope.outputHeld ? [] : routeFirstTokenSamples(scope.localRuntime.connectionId, scope.localRuntime.wireModelId),
 		);
 	const callWait = (): RunningCallWait =>
 		!scope.currentRun() || state.runtime !== scope.localRuntime || scope.localRuntime.agent.signal?.aborted
@@ -98,7 +98,7 @@ export function createStallWatchdog(scope: AgentBuildScope) {
 				}
 				state.streamStallStage = scope.apiCallStartedAt === null ? scope.preInvocationStage : null;
 				const stallReason = stallAbortReason(
-					scope.localRuntime.targetId,
+					scope.localRuntime.connectionId,
 					idleMs,
 					state.streamStallStage,
 					awaitingFirstToken,
@@ -125,7 +125,11 @@ export function createStallWatchdog(scope: AgentBuildScope) {
 		scope.modelCall?.mark("firstToken");
 		// The route's first-token limit adapts to what this process has seen it do (MD11).
 		if (scope.apiCallStartedAt !== null && !scope.outputHeld)
-			recordFirstTokenMs(scope.localRuntime.targetId, scope.localRuntime.wireModelId, eventClock - scope.apiCallStartedAt);
+			recordFirstTokenMs(
+				scope.localRuntime.connectionId,
+				scope.localRuntime.wireModelId,
+				eventClock - scope.apiCallStartedAt,
+			);
 		// The timer may be armed for the longer first-token window; the
 		// stream is live now, so the mid-stream window applies from here.
 		const stallMs = deps.retrySettings().streamStallMs;

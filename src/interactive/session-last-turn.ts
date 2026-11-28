@@ -69,7 +69,7 @@ interface BranchTurn {
 	/** The turn id of the user message that opened the turn; null for a turn with none. */
 	promptTurnId: string | null;
 	startedAt: string;
-	targetId: string | null;
+	connectionId: string | null;
 	modelId: string | null;
 }
 
@@ -92,16 +92,16 @@ function newestTurnOnBranch(entries: ReadonlyArray<SessionEntry>, defaults: Sess
 		}
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
-			turn = { rows: [], promptTurnId: entry.turnId, startedAt: entry.timestamp, targetId: target, modelId: model };
+			turn = { rows: [], promptTurnId: entry.turnId, startedAt: entry.timestamp, connectionId: target, modelId: model };
 			continue;
 		}
 		if (entry.role !== "assistant" && entry.role !== "tool_call" && entry.role !== "tool_result") continue;
 		// A ledger whose first rows predate any user message (an imported or
 		// repaired session) still has a turn to report; it just starts where the
 		// assistant does.
-		if (!turn) turn = { rows: [], promptTurnId: null, startedAt: entry.timestamp, targetId: target, modelId: model };
+		if (!turn) turn = { rows: [], promptTurnId: null, startedAt: entry.timestamp, connectionId: target, modelId: model };
 		if (entry.role === "assistant") {
-			turn.targetId = target;
+			turn.connectionId = target;
 			turn.modelId = model;
 		}
 		turn.rows.push(entry);
@@ -134,7 +134,7 @@ export function lastTurnSummaryFromLedger(
 	let toolErrorCount = 0;
 	// The calls of a reply the output limit cut off, which never ran and count as no call and no error (bt-39 a).
 	let notRun = new Set<string>();
-	let targetId = turn.targetId;
+	let connectionId = turn.connectionId;
 	let modelId = turn.modelId;
 	let responseModelIdObservation: ResponseModelIdObservation = { state: "not-observed" };
 
@@ -167,7 +167,7 @@ export function lastTurnSummaryFromLedger(
 		const reason = stopReasonOf(record.stopReason);
 		if (reason && reason !== "stop") stopReason = reason;
 		failure = turnFailureFacts(record);
-		targetId = targetId ?? nonEmptyString(record, "provider", "api");
+		connectionId = connectionId ?? nonEmptyString(record, "provider", "api");
 		modelId = modelId ?? nonEmptyString(record, "model");
 		responseModelIdObservation = responseModelIdObservationFromRecord(record);
 	}
@@ -183,7 +183,7 @@ export function lastTurnSummaryFromLedger(
 		elapsedMs: timing?.elapsedMs ?? (lastRow ? millisBetween(turn.startedAt, lastRow.timestamp) : 0),
 		...(timing?.humanWaitMs === undefined ? {} : { humanWaitMs: timing.humanWaitMs }),
 		modelId: modelId ?? "unknown",
-		targetId: targetId ?? "unknown",
+		connectionId: connectionId ?? "unknown",
 		toolCount,
 		toolErrorCount,
 		stopReason,

@@ -90,7 +90,7 @@ function readerFixture(t: TestContext, records: MemoryRecord[]) {
 		turnId: "1",
 		sessionAuthority: "session-a:0",
 		cwd: root,
-		targetId: "target",
+		connectionId: "target",
 		runtimeId: "runtime",
 		modelId: "model",
 		taskText: "",

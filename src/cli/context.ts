@@ -75,7 +75,7 @@ function formatGenerationStatus(generation: BootstrapGenerationState | undefined
 	if (!generation) return null;
 	const details: string[] = [`parser ${generation.parserOutcome}`];
 	if (generation.structuredOutputMode) details.push(generation.structuredOutputMode);
-	const route = [generation.targetId, generation.wireModelId, generation.runtimeId].filter(
+	const route = [generation.connectionId, generation.wireModelId, generation.runtimeId].filter(
 		(value): value is string => typeof value === "string",
 	);
 	if (route.length > 0) details.push(route.join("/"));

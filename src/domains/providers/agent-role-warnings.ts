@@ -19,11 +19,11 @@ export function agentRoleToolWarnings(providers: ProvidersContract, settings: Re
 	];
 	const warnings: string[] = [];
 	for (const role of roles) {
-		const targetId = role.target?.trim();
+		const connectionId = role.target?.trim();
 		const wireModelId = role.model?.trim();
-		if (!targetId || !wireModelId) continue;
+		if (!connectionId || !wireModelId) continue;
 		try {
-			const status = providers.list().find((entry) => entry.target.id === targetId);
+			const status = providers.list().find((entry) => entry.target.id === connectionId);
 			if (!status) continue;
 			const capabilities = resolveModelCapabilities(status, wireModelId, providers.knowledgeBase);
 			if (supportsAgentRoleTools(capabilities)) continue;
@@ -41,7 +41,7 @@ export function agentRoleToolWarnings(providers: ProvidersContract, settings: Re
 			)
 				continue;
 			warnings.push(
-				`${role.label} model '${wireModelId}' on connection '${targetId}' ${AGENT_ROLE_TOOLS_REQUIRED_REASON}. ` +
+				`${role.label} model '${wireModelId}' on connection '${connectionId}' ${AGENT_ROLE_TOOLS_REQUIRED_REASON}. ` +
 					`Pick another model, or state the correction in a model-catalog.d entry if the provider's flag is wrong.`,
 			);
 		} catch {

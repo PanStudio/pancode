@@ -304,7 +304,7 @@ it("a side call times its admission gate as its admission stage and names the ce
 				origin,
 				acquire: journals.acquire,
 				role: "btw",
-				targetId: "side-target",
+				connectionId: "side-target",
 				runtimeId: "fixture",
 				pricedBy: "connection-rates",
 			},
@@ -343,7 +343,7 @@ it("a side call cut off by shutdown settles with the shutdown cause a main call 
 	const origin = { id: "side-shutdown", cwdHash: "sidehash" };
 	const abortedSideCall = async (phase: TerminationPhase): Promise<void> => {
 		const scope = await openCallScope(
-			{ origin, acquire: journals.acquire, role: "memory", targetId: "t", runtimeId: "fixture", pricedBy: "none" },
+			{ origin, acquire: journals.acquire, role: "memory", connectionId: "t", runtimeId: "fixture", pricedBy: "none" },
 			{ api: "fixture", id: "side" },
 		);
 		scope.startAttempt();
@@ -368,7 +368,7 @@ it("a side call cut off by shutdown settles with the shutdown cause a main call 
 		role: "safety-judge",
 	});
 	const abortedAdmittedCall = async (phase: TerminationPhase): Promise<void> => {
-		const account = await admit({ targetId: "t", model: "side", signal: new AbortController().signal });
+		const account = await admit({ connectionId: "t", model: "side", signal: new AbortController().signal });
 		setTerminationPhase(phase);
 		try {
 			account(null, { callOutcome: "aborted" });
@@ -439,7 +439,7 @@ it("a side call whose session writer cannot open settles no call id, so its spen
 				origin: { id: "side-unjournaled", cwdHash: "sidehash" },
 				acquire: journals.acquire,
 				role: "btw",
-				targetId: "side-target",
+				connectionId: "side-target",
 				runtimeId: "fixture",
 				pricedBy: "connection-rates",
 			},

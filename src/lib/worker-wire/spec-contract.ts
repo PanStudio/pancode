@@ -900,7 +900,7 @@ function validateRuntimeCapabilityDecision(value: unknown, source: string): void
 function validateRuntimeResolution(value: unknown): void {
 	if (value === undefined) return;
 	const resolution = readRecord(value, "WorkerSpec.runtimeResolution");
-	readString(resolution.targetId, "WorkerSpec.runtimeResolution.targetId");
+	readString(resolution.connectionId, "WorkerSpec.runtimeResolution.connectionId");
 	readString(resolution.runtimeId, "WorkerSpec.runtimeResolution.runtimeId");
 	readEnum(resolution.runtimeKind, "WorkerSpec.runtimeResolution.runtimeKind", RUNTIME_KINDS);
 	readEnum(resolution.apiFamily, "WorkerSpec.runtimeResolution.apiFamily", RUNTIME_API_FAMILIES);

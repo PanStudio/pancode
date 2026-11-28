@@ -70,14 +70,14 @@ const FIRST_TOKEN_SAMPLES_KEPT = 64;
 /** Time to first token per route (target and wire model) observed by this process's main turns (MD11). */
 const firstTokenSamples = new Map<string, number[]>();
 
-function firstTokenRouteKey(targetId: string, modelId: string): string {
-	return `${targetId}\0${modelId}`;
+function firstTokenRouteKey(connectionId: string, modelId: string): string {
+	return `${connectionId}\0${modelId}`;
 }
 
 /** Record one main call's time to first token on its route. Only a call that produced output is a sample. */
-export function recordFirstTokenMs(targetId: string, modelId: string, ms: number): void {
+export function recordFirstTokenMs(connectionId: string, modelId: string, ms: number): void {
 	if (!Number.isFinite(ms) || ms < 0) return;
-	const key = firstTokenRouteKey(targetId, modelId);
+	const key = firstTokenRouteKey(connectionId, modelId);
 	const samples = firstTokenSamples.get(key) ?? [];
 	samples.push(ms);
 	if (samples.length > FIRST_TOKEN_SAMPLES_KEPT) samples.splice(0, samples.length - FIRST_TOKEN_SAMPLES_KEPT);
@@ -85,8 +85,8 @@ export function recordFirstTokenMs(targetId: string, modelId: string, ms: number
 }
 
 /** The route's recorded times to first token in this process, oldest first. */
-export function routeFirstTokenSamples(targetId: string, modelId: string): readonly number[] {
-	return firstTokenSamples.get(firstTokenRouteKey(targetId, modelId)) ?? [];
+export function routeFirstTokenSamples(connectionId: string, modelId: string): readonly number[] {
+	return firstTokenSamples.get(firstTokenRouteKey(connectionId, modelId)) ?? [];
 }
 
 /** Nearest-rank 95th percentile. */

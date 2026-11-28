@@ -299,7 +299,7 @@ describe("material identity versus ordinary revision growth", () => {
 		strictEqual(first.advisory.emit, true);
 		for (const identity of [
 			{ modelId: "model-b" },
-			{ modelId: "model-a", targetId: "other-target" },
+			{ modelId: "model-a", connectionId: "other-target" },
 			{ modelId: "model-a", promptFingerprint: "prompt-2" },
 			{ modelId: "model-a", toolSignature: "tools-2" },
 			{ modelId: "model-a", epoch: 7 },

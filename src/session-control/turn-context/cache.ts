@@ -190,7 +190,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 		cacheGeneration: () => shared.cacheGeneration,
 		noteCacheRequestToolChoice(toolChoice, afterRejection = false): void {
 			shared.cacheRequestToolChoice = toolChoice;
-			const route = JSON.stringify([shared.state.runtime?.targetId, shared.state.runtime?.wireModelId]);
+			const route = JSON.stringify([shared.state.runtime?.connectionId, shared.state.runtime?.wireModelId]);
 			const previous = afterRejection ? shared.priorSentToolChoice : shared.sentToolChoice;
 			if (previous?.route === route && previous.toolChoice !== toolChoice) noteColdReason("tool_choice_change");
 			if (!afterRejection) shared.priorSentToolChoice = shared.sentToolChoice;
@@ -201,7 +201,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			if (!runtime) return;
 			const hash = sha256Hex(engineInitialSystemPrompt(runtime.agent));
 			shared.cacheRequestSystemPromptHash = hash;
-			const route = JSON.stringify([runtime.targetId, runtime.wireModelId]);
+			const route = JSON.stringify([runtime.connectionId, runtime.wireModelId]);
 			loadCacheCallBaseline();
 			const recorded = shared.cacheCallBaseline?.requestFingerprint;
 			const previous = afterRejection
@@ -275,7 +275,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 				now,
 				shared.state.runtime
 					? {
-							connectionId: shared.state.runtime.targetId,
+							connectionId: shared.state.runtime.connectionId,
 							modelId: shared.state.runtime.wireModelId,
 							thinkingLevel: wireEffort ?? shared.state.runtime.runtimeResolution.effectiveThinkingLevel,
 							toolChoice: shared.cacheRequestToolChoice,

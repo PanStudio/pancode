@@ -148,9 +148,9 @@ export function createPresentationFacts(scope: PresentationScope) {
 		getActiveEggs: () => deps.chat?.activeEggs?.() ?? [],
 		getActiveSkillSurface: () => deps.chat?.activeSkillSurface?.() ?? [],
 		getAutonomyStatus: () => deps.chat?.autonomyStatus?.() ?? null,
-		hasReasoningRoute: (targetId, modelId) => reasoningRoutes.has(routeKey(targetId, modelId)),
-		hasDeliveredThinkingNote: (targetId, modelId, level) =>
-			thinkingNotesDelivered.has(`${routeKey(targetId, modelId)}#${level}`),
+		hasReasoningRoute: (connectionId, modelId) => reasoningRoutes.has(routeKey(connectionId, modelId)),
+		hasDeliveredThinkingNote: (connectionId, modelId, level) =>
+			thinkingNotesDelivered.has(`${routeKey(connectionId, modelId)}#${level}`),
 		getDismissKeyLabel: () => keybindings.actionLabel("pancode.notifications.dismiss"),
 	});
 	scope.bumpFacts = () => harnessFacts.bump();

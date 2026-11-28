@@ -384,7 +384,7 @@ function resolveDispatchPermitOnce(
 		hostHelper,
 		runtime: {
 			id: target.runtime.id,
-			targetId: target.target.id,
+			connectionId: target.target.id,
 			enforcement: runtimeEnforcement(target.runtime),
 			// Read from the effective settings, the operator's configuration, never
 			// from anything the request or the model carries.

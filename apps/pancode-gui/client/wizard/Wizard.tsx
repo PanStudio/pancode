@@ -98,12 +98,12 @@ function Stepper({ stages, current, done }: { stages: readonly StageId[]; curren
 export default function Wizard({
 	client,
 	mode,
-	targetId,
+	connectionId,
 	onExit,
 }: {
 	client: Client;
 	mode: WizardMode;
-	targetId?: string | undefined;
+	connectionId?: string | undefined;
 	onExit: (to: WizardExit) => void;
 }) {
 	const session = useSetupSession(client);
@@ -142,9 +142,9 @@ export default function Wizard({
 	useEffect(() => {
 		if (!started.current && session.state === null) {
 			started.current = true;
-			session.start(targetId);
+			session.start(connectionId);
 		}
-	}, [targetId, session.state, session.start]);
+	}, [connectionId, session.state, session.start]);
 	// Repairing keeps the provider the connection already has, so its first question answers itself once.
 	const kept = useRef(false);
 	useEffect(() => {
@@ -234,7 +234,7 @@ export default function Wizard({
 						busy={session.busy}
 						error={session.error}
 						onStart={() => {
-							if (session.state === null) session.start(targetId);
+							if (session.state === null) session.start(connectionId);
 							setIntro("done");
 						}}
 						onLater={() => onExit(mode === "first" ? "explore" : "back")}
@@ -370,7 +370,7 @@ export default function Wizard({
 							session.reset();
 							if (mode !== "first") {
 								started.current = true;
-								session.start(targetId);
+								session.start(connectionId);
 							}
 						}}
 					/>

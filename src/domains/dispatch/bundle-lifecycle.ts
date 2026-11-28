@@ -206,14 +206,14 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				providers,
 			);
 		// The route the listing serves is the one resolution would pick now, else the named target.
-		const listingTargetId = (): string | null => {
+		const listingConnectionId = (): string | null => {
 			try {
 				return resolveConnection().target.id;
 			} catch {
 				return req.connection ?? null;
 			}
 		};
-		await prepareWorkerModelListing(providers, listingTargetId, metadataDeadlineAt, signal, now);
+		await prepareWorkerModelListing(providers, listingConnectionId, metadataDeadlineAt, signal, now);
 		let target = resolveConnection();
 		// Before the SDK install ask: a runtime that cannot carry the recipe's MCP
 		// capabilities is refused whether or not its SDK is present.

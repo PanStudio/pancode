@@ -243,8 +243,8 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		emitNotice,
 		compactCommand: () => compactCommandHint(deps.headless === true, deps.session?.current()?.id),
 	});
-	const movedRoute = (route: { targetId: string; wireModelId: string }): MovedRoute => ({
-		connectionId: route.targetId,
+	const movedRoute = (route: { connectionId: string; wireModelId: string }): MovedRoute => ({
+		connectionId: route.connectionId,
 		modelId: route.wireModelId,
 	});
 	/**
@@ -272,7 +272,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		if (state.lastRunSnapshot) {
 			const promptHash = compiled?.systemPromptHash ?? state.lastRunSnapshot.compiledPromptHash;
 			Object.assign(state.lastRunSnapshot, {
-				targetId: runtime.targetId,
+				connectionId: runtime.connectionId,
 				targetUrl: runtime.runtimeResolution.target.url ?? null,
 				runtimeId: runtime.runtimeId,
 				runtimeKind: runtime.runtimeResolution.runtimeKind,
@@ -301,7 +301,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		const resolution = candidate.target.runtimeResolution;
 		if (
 			state.routeMove === null &&
-			runtime.targetId === candidate.target.target.id &&
+			runtime.connectionId === candidate.target.target.id &&
 			runtime.runtimeId === candidate.target.runtime.id &&
 			runtime.wireModelId === candidate.target.wireModelId
 		)

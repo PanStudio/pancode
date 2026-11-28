@@ -186,7 +186,7 @@ export function withAnthropicEvidence(snapshot: UsageSnapshot, accountScope: str
 /** The binding denial of one reading: the window that holds it, when the reading names one, and when it lifts. */
 export interface QuotaDenial {
 	provider: string;
-	targetId: string;
+	connectionId: string;
 	/** The pool the denial belongs to; null when the reading had no verified billing identity. */
 	pool: string | null;
 	/** The window that binds; null when the provider denied without naming or measuring one. */
@@ -219,7 +219,7 @@ export function quotaDenial(reading: QuotaReading, nowMs = Date.now()): QuotaDen
 	const validUntil = reading.validUntil ?? null;
 	return {
 		provider: reading.provider,
-		targetId: reading.connectionId,
+		connectionId: reading.connectionId,
 		pool: reading.accountPseudonym ?? null,
 		window: binding
 			? {

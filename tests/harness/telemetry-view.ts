@@ -84,7 +84,7 @@ export function goldenSessionJournal(sessionId = "golden-p0"): Buffer {
 export interface TelemetryCallOptions {
 	/** The calling agent's role; its id is the session, or the run once a caller rekeys the record to one. */
 	role?: AgentRole;
-	targetId?: string;
+	connectionId?: string;
 	/** The model the provider reported; it names the call's `target/model` group. */
 	model?: string;
 	turnId?: string;
@@ -124,7 +124,7 @@ export function telemetryCall(sessionId: string, options: TelemetryCallOptions =
 	const model = options.model ?? "fixture-model";
 	const connection = {
 		...started.data.connection,
-		connectionId: options.targetId ?? "fixture",
+		connectionId: options.connectionId ?? "fixture",
 		requestedModel: model,
 		reportedModel: { kind: "measured" as const, value: model, source: "provider" as const },
 	};

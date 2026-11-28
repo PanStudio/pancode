@@ -72,7 +72,7 @@ export function connectionRows(
 					tone: "activity",
 				}
 			: null;
-		const routes = breakers.filter((route) => route.targetId === target.id);
+		const routes = breakers.filter((route) => route.connectionId === target.id);
 		const liveHealth = activitySegment ?? routeBreakerSegment(routes) ?? healthSegment;
 		const breakerText = routes.length > 0 ? ` ${GLYPH.sep} Breaker: ${routes.map(routeBreakerPhrase).join("; ")}` : "";
 		const runtime = status?.runtime?.id ?? target.runtime;

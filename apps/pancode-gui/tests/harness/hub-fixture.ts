@@ -39,8 +39,8 @@ export async function seedFleet(cwd: string, env: NodeJS.ProcessEnv) {
 	return JSON.parse(await runSeed("fleet", [cwd], env)) as { count: number; gateId: string };
 }
 
-export async function seedSettings(cwd: string, env: NodeJS.ProcessEnv, targetId = "fixture-target") {
-	return JSON.parse(await runSeed("settings", [cwd, targetId], env)) as {
+export async function seedSettings(cwd: string, env: NodeJS.ProcessEnv, connectionId = "fixture-target") {
+	return JSON.parse(await runSeed("settings", [cwd, connectionId], env)) as {
 		settingsKeys: string[];
 		controlPaths: string[];
 		categories: string[];

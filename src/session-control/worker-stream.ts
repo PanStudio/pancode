@@ -233,7 +233,7 @@ function runtimeIdentity(payload: DispatchStartedPayload): WorkerRunRuntime {
 		const peerId = nonEmptyString(payload.agentId);
 		return { kind, ...(peerId !== undefined ? { peerId } : {}) };
 	}
-	const connectionId = nonEmptyString(payload.targetId);
+	const connectionId = nonEmptyString(payload.connectionId);
 	const wireModelId = nonEmptyString(payload.wireModelId);
 	return {
 		kind,

@@ -70,12 +70,12 @@ interface ConnectionModelCacheOptions {
 	modelContextWindows?: Readonly<Record<string, CachedContextWindows>>;
 }
 
-function connectionCacheKey(targetId: string): string {
-	return sha256Hex(targetId).slice(0, 24);
+function connectionCacheKey(connectionId: string): string {
+	return sha256Hex(connectionId).slice(0, 24);
 }
 
-export function connectionModelSnapshotPath(targetId: string, cacheDir = pancodeCachePath()): string {
-	return join(cacheDir, "provider-connection-models", `${connectionCacheKey(targetId)}.json`);
+export function connectionModelSnapshotPath(connectionId: string, cacheDir = pancodeCachePath()): string {
+	return join(cacheDir, "provider-connection-models", `${connectionCacheKey(connectionId)}.json`);
 }
 
 function normalizedModels(models: ReadonlyArray<string>): string[] {

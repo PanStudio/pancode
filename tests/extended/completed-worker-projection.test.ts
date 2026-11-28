@@ -54,7 +54,7 @@ test("only integrity-admitted receipt contract facts reach the board and a late 
 	const event: DispatchCompletedPayload = {
 		runId: "aa-run",
 		agentId: "debugger",
-		targetId: "test",
+		connectionId: "test",
 		wireModelId: "test",
 		runtimeId: "test",
 		runtimeKind: "http",
@@ -130,7 +130,7 @@ test("a live run another PanCode process owns becomes a board row fed from its r
 		const started = {
 			runId: "run-f",
 			agentId: "scout",
-			targetId: "t",
+			connectionId: "t",
 			wireModelId: "m",
 			runtimeId: "r",
 			runtimeKind: "subprocess" as const,
@@ -138,7 +138,7 @@ test("a live run another PanCode process owns becomes a board row fed from its r
 			pid: null,
 			assignmentId: "run-f",
 			attempt: 0,
-			routeMove: { fromTargetId: "prev", fromModelId: "old-m", reason: "failover" as const },
+			routeMove: { fromConnectionId: "prev", fromModelId: "old-m", reason: "failover" as const },
 		};
 		assert.ok(
 			writeRunOwnerRecord(stateDir, started, { cwd: project, projectRoot: canonicalProjectRoot(project) }, owner),
@@ -164,8 +164,8 @@ test("a live run another PanCode process owns becomes a board row fed from its r
 			reason: "failover",
 		});
 		const reloadedOwner = readRunOwnerRecord(stateDir, "run-f");
-		assert.equal(reloadedOwner?.started.targetId, "t");
-		assert.equal(reloadedOwner?.started.routeMove?.fromTargetId, "prev");
+		assert.equal(reloadedOwner?.started.connectionId, "t");
+		assert.equal(reloadedOwner?.started.routeMove?.fromConnectionId, "prev");
 		assert.equal(reloadedOwner?.started.routeMove?.fromModelId, "old-m");
 		viewer.poll();
 		store.reconcile();
@@ -204,7 +204,7 @@ test("ended and settled runs ignore late progress and keep settled outcome detai
 	const identity = {
 		runId: "settled-run",
 		agentId: "coder",
-		targetId: "t",
+		connectionId: "t",
 		wireModelId: "m",
 		runtimeId: "r",
 		runtimeKind: "http" as const,

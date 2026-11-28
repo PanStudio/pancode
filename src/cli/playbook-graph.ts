@@ -44,7 +44,7 @@ function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteRes
 			...(step.profile !== undefined ? { profile: step.profile } : {}),
 		});
 		if (route === null) return { unresolved: "no dispatch route preview in this process" };
-		return { connectionId: route.targetId, model: route.wireModelId, nodeId: route.nodeId };
+		return { connectionId: route.connectionId, model: route.wireModelId, nodeId: route.nodeId };
 	} catch (error) {
 		return { unresolved: error instanceof Error ? error.message : String(error) };
 	}

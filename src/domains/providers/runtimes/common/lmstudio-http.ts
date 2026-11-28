@@ -46,7 +46,7 @@ export interface LmStudioInstanceResolution {
 }
 
 interface LmStudioHostCatalog {
-	targetId: string;
+	connectionId: string;
 	rootUrl: string;
 	models: LmStudioModelInfo[];
 	catalog: LmStudioCatalog;
@@ -242,7 +242,7 @@ function peerConnectionsFor(target: ConnectionDescriptor, instanceId: string): s
 	for (const catalog of catalogsByHost.values()) {
 		if (catalog.rootUrl === rootUrl) continue;
 		if (catalog.models.some((model) => model.loadedInstances.some((instance) => instance.id === instanceId))) {
-			peers.push(catalog.targetId);
+			peers.push(catalog.connectionId);
 		}
 	}
 	return [...new Set(peers)];
@@ -422,7 +422,7 @@ export async function listLmStudioModels(
 		if (models) {
 			const catalog = { ok: true, models: foldLmStudioModels(models), tier, latencyMs };
 			catalogsByHost.set(root, {
-				targetId: target.id,
+				connectionId: target.id,
 				rootUrl: root,
 				models: catalog.models,
 				catalog,

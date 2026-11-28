@@ -65,7 +65,7 @@ export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngi
 			target.capabilities?.contextWindow ?? runtime.defaultCapabilities.contextWindow,
 		),
 		destination: {
-			targetId: target.id,
+			connectionId: target.id,
 			runtimeId: runtime.id,
 			wireModelId: asked,
 			...(target.url !== undefined ? { url: target.url } : {}),
@@ -75,7 +75,7 @@ export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngi
 			// telemetry, cost and usage readers and the decided event cites it (bt-33, #429).
 			const recordUsage = await host.admitLlmRequest?.({
 				engine: name,
-				targetId: target.id,
+				connectionId: target.id,
 				model: asked ?? "default",
 				signal: request.signal,
 			});

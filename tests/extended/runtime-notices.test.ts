@@ -66,7 +66,7 @@ function fixtureTurn(signal?: AbortSignal, options: { defaultClock?: boolean } =
 	setResidencyNoticeSink((notice) => notices.push(notice));
 	const output = partial();
 	const source = createDegradedInferenceStream({
-		targetId: "mini",
+		connectionId: "mini",
 		runtimeId: "ollama",
 		model: "qwen3:32b",
 		...(signal ? { signal } : {}),
@@ -130,7 +130,7 @@ describe("degraded-inference notice", () => {
 		const [notice] = turn.notices;
 		strictEqual(notice?.kind, "degraded");
 		strictEqual(notice?.level, "warning");
-		strictEqual(notice?.targetId, "mini");
+		strictEqual(notice?.connectionId, "mini");
 		deepStrictEqual(notice?.detail, {
 			tokens: 2,
 			elapsedMs: 31_000,
@@ -235,7 +235,7 @@ describe("degraded-inference error propagation", () => {
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 					contextWindow: 8192,
 					maxTokens: 1024,
-					pancode: { runtimeId: "llamacpp", targetId: "dragon" },
+					pancode: { runtimeId: "llamacpp", connectionId: "dragon" },
 				} as unknown as Model<"openai-completions">;
 				const output = partial();
 				const throwing = {
@@ -321,7 +321,7 @@ describe("runtime notice producers", () => {
 		bus.emit("runtime.notice_raised", {
 			kind: "swap",
 			level: "info",
-			targetId: "t",
+			connectionId: "t",
 			runtimeId: "r",
 			model: "m",
 			message: "raw",

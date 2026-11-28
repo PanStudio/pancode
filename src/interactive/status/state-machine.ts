@@ -27,7 +27,7 @@ export interface ReduceContext {
 	now: number;
 	localRuntime: boolean;
 	modelId?: string;
-	targetId?: string;
+	connectionId?: string;
 	runId?: string | null;
 	modelRequest?: ModelRequestFacts | null;
 }
@@ -123,8 +123,8 @@ function isActive(phase: StatusPhase): phase is Exclude<StatusPhase, "idle" | "e
 	return phase !== "idle" && phase !== "ended";
 }
 
-function connectionModel(ctx: ReduceContext): { modelId: string; targetId: string } {
-	return { modelId: ctx.modelId ?? "", targetId: ctx.targetId ?? "" };
+function connectionModel(ctx: ReduceContext): { modelId: string; connectionId: string } {
+	return { modelId: ctx.modelId ?? "", connectionId: ctx.connectionId ?? "" };
 }
 
 function peak(prev: AgentStatus, tier: AgentStatus["watchdogTier"]): AgentStatus["watchdogPeak"] {
@@ -378,7 +378,7 @@ function cancelledSummary(
 		startedAt: start,
 		endedAt: ctx.now,
 		modelId: model.modelId,
-		targetId: model.targetId,
+		connectionId: model.connectionId,
 		watchdogPeak: prev.watchdogPeak,
 		stopReason,
 		truncated,
@@ -774,7 +774,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 				startedAt: start,
 				endedAt: ctx.now,
 				modelId: model.modelId,
-				targetId: model.targetId,
+				connectionId: model.connectionId,
 				messages: event.messages,
 				watchdogPeak: prev.watchdogPeak,
 				cancelled: false,
@@ -794,7 +794,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 							startedAt: start,
 							endedAt: ctx.now,
 							modelId: model.modelId,
-							targetId: model.targetId,
+							connectionId: model.connectionId,
 							watchdogPeak: prev.watchdogPeak,
 							stopReason: rebuilt.stopReason,
 							truncated,

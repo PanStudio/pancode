@@ -53,7 +53,7 @@ export function attachedToolSchemaBytes(schemas: ReadonlyArray<AttachedToolSchem
 }
 
 export interface MainPromptCacheIdentityInput {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
 	autonomy: AutonomyLevel;
@@ -75,7 +75,7 @@ export function mainPromptCacheIdentity(input: MainPromptCacheIdentityInput): st
 	return sha256Hex(
 		canonicalJsonStrict({
 			version: 2,
-			targetId: input.targetId,
+			connectionId: input.connectionId,
 			runtimeId: input.runtimeId,
 			wireModelId: input.wireModelId,
 			autonomy: input.autonomy,

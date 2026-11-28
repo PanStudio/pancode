@@ -749,7 +749,7 @@ export interface CreateChatLoopDeps {
 	 * Information-flow admission of each model request; see TurnRuntimeDeps.admitFlow. It also admits
 	 * /btw, /draft, /handoff and the pre-warm, which send the live runtime's history.
 	 */
-	admitFlow?: (destination: { targetId: string; runtimeId: string; wireModelId: string }) => string | null;
+	admitFlow?: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	/** Labels the information-flow sources that `@file` references inlined into a submitted prompt. */
 	labelReferencedPaths?: (paths: ReadonlyArray<string>) => void;
 	/** Why an operator's context-handoff request, with the `@file` paths it inlines, may not run in this session, or null. */

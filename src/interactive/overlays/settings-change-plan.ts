@@ -326,9 +326,9 @@ function applyEntrySettingChange(settings: PancodeSettings, id: string, value: s
 		return true;
 	}
 	if (id.startsWith("connections.")) {
-		const targetId = id.slice("connections.".length);
-		if (value === "use") useConnectionInSettings(settings, targetId);
-		else if (value === "remove") removeConnectionFromSettings(settings, targetId);
+		const connectionId = id.slice("connections.".length);
+		if (value === "use") useConnectionInSettings(settings, connectionId);
+		else if (value === "remove") removeConnectionFromSettings(settings, connectionId);
 		return true;
 	}
 	return false;

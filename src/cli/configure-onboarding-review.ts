@@ -63,7 +63,7 @@ export const REVIEW_STEP: Step = {
 				heading: [
 					"",
 					chalk.bold("Review what PanCode could verify"),
-					truncate(`Connection: ${answers.targetId}`, wizard.host ? 36 : 70),
+					truncate(`Connection: ${answers.connectionId}`, wizard.host ? 36 : 70),
 					truncate(`Model: ${answers.model}`, wizard.host ? 36 : 70),
 					...verificationSummary(answers),
 					wizard.sendTest ? "Save sends one short test message first." : "No generation or quality/tool tests.",
@@ -95,7 +95,12 @@ export const REVIEW_STEP: Step = {
 			if (result.value !== "details")
 				return result.value === "save" ? "next" : result.value === "back" ? "back" : "cancel";
 			const detailPages = [
-				["Connection details", answers.runtime?.displayName ?? "", `ID: ${answers.targetId}`, `Model: ${answers.model}`],
+				[
+					"Connection details",
+					answers.runtime?.displayName ?? "",
+					`ID: ${answers.connectionId}`,
+					`Model: ${answers.model}`,
+				],
 				[
 					"Connection address",
 					answers.url ?? "Provider-managed address",
@@ -168,7 +173,7 @@ async function testBeforeSave(wizard: Wizard, answers: Answers, send: SendChatTe
 	const runtime = answers.runtime;
 	const model = answers.model;
 	if (!runtime || model === undefined) return "next";
-	const label = `${answers.targetId} / ${model}`;
+	const label = `${answers.connectionId} / ${model}`;
 	for (;;) {
 		wizard.presenter.note(`Testing ${label} ...`);
 		wizard.host?.waiting?.(`Testing ${label}…`);

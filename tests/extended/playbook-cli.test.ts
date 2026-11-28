@@ -201,7 +201,7 @@ describe("playbook CLI variables", () => {
 		strictEqual(trusted.code, 0, `${trusted.stdout}${trusted.stderr}`);
 		const graph = captured(() =>
 			runPlaybookGraph(["routed", "--json"], (step) => ({
-				targetId: step.connection ?? "unrouted",
+				connectionId: step.connection ?? "unrouted",
 				wireModelId: "fixture",
 				nodeId: "local",
 			})),
@@ -517,7 +517,7 @@ describe("playbook CLI variables", () => {
 			getAgentSpec: (id) => agents?.getSpec(id) ?? null,
 			roleFacts: agentRoleFactsResolver((id) => agents?.getSpec(id) ?? null),
 			resolveRoute: () => ({
-				targetId: "conn-a",
+				connectionId: "conn-a",
 				wireModelId: "model-a",
 				nodeId: "local",
 			}),

@@ -107,7 +107,7 @@ interface CouncilMemberTurn {
 interface CouncilMember {
 	readonly label: string;
 	readonly agentId: string;
-	readonly targetId: string;
+	readonly connectionId: string;
 	readonly wireModelId: string;
 	/** The role its route statistics were filed under; a council seats researchers. */
 	readonly executionRole: ExecutionRole;
@@ -119,7 +119,7 @@ interface CouncilMember {
 interface CouncilJudge {
 	readonly runId: string;
 	readonly agentId: string;
-	readonly targetId: string;
+	readonly connectionId: string;
 	readonly wireModelId: string;
 	readonly status: RunStatus;
 	readonly outcome: RunOutcome | null;
@@ -284,7 +284,7 @@ function projectMembers(rows: ReadonlyArray<RunEnvelope>): {
 		members.push({
 			label,
 			agentId: head.agentId,
-			targetId: head.connectionId,
+			connectionId: head.connectionId,
 			wireModelId: head.wireModelId,
 			executionRole: head.executionRole,
 			turns: visible,
@@ -306,7 +306,7 @@ function projectSynthesis(rows: CouncilRows): CouncilSynthesisRecord {
 				: {
 						runId: judge.id,
 						agentId: judge.agentId,
-						targetId: judge.connectionId,
+						connectionId: judge.connectionId,
 						wireModelId: judge.wireModelId,
 						status: statusOf(judge),
 						outcome: outcomeOf(judge),

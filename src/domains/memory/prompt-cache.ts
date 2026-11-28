@@ -27,7 +27,7 @@ export interface MemoryPromptRequest {
 	readonly turnId: string | null;
 	readonly sessionAuthority: string;
 	readonly cwd: string;
-	readonly targetId: string;
+	readonly connectionId: string;
 	readonly runtimeId: string;
 	readonly modelId: string;
 	readonly taskText: string;
@@ -156,7 +156,7 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 			request.sessionAuthority,
 			request.cwd,
 			activeRepository,
-			request.targetId,
+			request.connectionId,
 			request.runtimeId,
 			request.modelId,
 		]);

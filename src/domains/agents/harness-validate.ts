@@ -395,17 +395,17 @@ function modelIssue(
 	file: string,
 	field: string,
 	model: unknown,
-	targetId: string,
+	connectionId: string,
 	input: HarnessInput,
 ): HarnessIssue | null {
 	if (typeof model !== "string" || model.trim().length === 0) return null;
-	const target = input.targets.find((entry) => entry.id === targetId);
+	const target = input.targets.find((entry) => entry.id === connectionId);
 	if (target === undefined || target.wireModels === undefined || target.wireModels.length === 0) return null;
 	if (target.wireModels.includes(model)) return null;
 	return {
 		file,
 		field,
-		message: `names model '${model}', which connection '${targetId}' does not list${suggestion(model, target.wireModels)}; its recorded models are ${listOf(target.wireModels)}`,
+		message: `names model '${model}', which connection '${connectionId}' does not list${suggestion(model, target.wireModels)}; its recorded models are ${listOf(target.wireModels)}`,
 	};
 }
 
@@ -416,16 +416,16 @@ function settingsIssues(input: HarnessInput): HarnessIssue[] {
 	const issues: HarnessIssue[] = local.layerIssues.map((issue) => ({ file, field: issue.path, message: issue.message }));
 	if (!isRecord(local.blob) || !isRecord(local.blob.fleet)) return issues;
 	const fleet = local.blob.fleet;
-	const targetIds = input.targets.map((target) => target.id);
+	const connectionIds = input.targets.map((target) => target.id);
 	if (isRecord(fleet.profiles)) {
 		for (const [name, profile] of Object.entries(fleet.profiles)) {
 			if (!isRecord(profile)) continue;
 			const field = `fleet.profiles.${name}`;
-			if (typeof profile.connection === "string" && !targetIds.includes(profile.connection)) {
+			if (typeof profile.connection === "string" && !connectionIds.includes(profile.connection)) {
 				issues.push({
 					file,
 					field: `${field}.connection`,
-					message: `names connection '${profile.connection}', which is not configured${suggestion(profile.connection, targetIds)}; the profile is dropped silently and every agent bound to it falls back to fleet.default, so use one of ${listOf(targetIds)} or add the connection with \`pancode configure\``,
+					message: `names connection '${profile.connection}', which is not configured${suggestion(profile.connection, connectionIds)}; the profile is dropped silently and every agent bound to it falls back to fleet.default, so use one of ${listOf(connectionIds)} or add the connection with \`pancode configure\``,
 				});
 				continue;
 			}

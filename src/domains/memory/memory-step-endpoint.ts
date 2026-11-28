@@ -34,7 +34,7 @@ export interface MemoryStepEndpointAnnouncerDeps {
 	bus: Pick<TelemetryHub, "emit"> | null;
 	/** Canonical endpoint the step calls, or null when the route has none. */
 	endpointKey: string | null;
-	targetId: string;
+	connectionId: string;
 	/**
 	 * Synchronous admission against current occupancy. Called in the same
 	 * synchronous step that registers the hold, so no other local request can
@@ -58,7 +58,7 @@ export function announceMemoryStepEndpoint<Request extends { signal: AbortSignal
 	deps: MemoryStepEndpointAnnouncerDeps,
 	complete: (request: Request) => Promise<Response>,
 ): (request: Request) => Promise<Response> {
-	const { bus, endpointKey, targetId } = deps;
+	const { bus, endpointKey, connectionId } = deps;
 	if (endpointKey === null) return complete;
 	return async (request: Request): Promise<Response> => {
 		if (deps.admit !== undefined && !deps.admit()) {
@@ -97,7 +97,7 @@ export function announceMemoryStepEndpoint<Request extends { signal: AbortSignal
 			// must not turn a resolved step into a failed one.
 			if (bus !== null) {
 				try {
-					bus.emit("memory.step_completed", { endpointKey, connectionId: targetId });
+					bus.emit("memory.step_completed", { endpointKey, connectionId });
 				} catch {
 					// The safe bus already contains listener errors; this covers the rest.
 				}

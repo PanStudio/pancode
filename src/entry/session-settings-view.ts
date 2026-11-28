@@ -95,8 +95,8 @@ function advanceScopedTarget(
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 	const filteredScope = scope.filter((entry) => {
-		const [targetId] = entry.split("/");
-		const target = settings.connections.find((e) => e.id === targetId);
+		const [connectionId] = entry.split("/");
+		const target = settings.connections.find((e) => e.id === connectionId);
 		if (!target) return false;
 		const runtime = registry.get(target.runtime);
 		return runtime !== null && isOrchestratorEligibleRuntime(runtime);
@@ -109,16 +109,16 @@ function advanceScopedTarget(
 	const base = idx === -1 ? 0 : idx + (direction === "forward" ? 1 : filteredScope.length - 1);
 	const next = filteredScope[base % filteredScope.length];
 	if (!next) return null;
-	const [targetId, ...modelParts] = next.split("/");
-	if (!targetId) return null;
+	const [connectionId, ...modelParts] = next.split("/");
+	if (!connectionId) return null;
 	if (modelParts.length > 0) {
-		return { target: targetId, model: modelParts.join("/") };
+		return { target: connectionId, model: modelParts.join("/") };
 	}
-	if (activeTarget === targetId) {
-		return { target: targetId, model: activeModel || null };
+	if (activeTarget === connectionId) {
+		return { target: connectionId, model: activeModel || null };
 	}
-	const descriptor = settings.connections.find((entry) => entry.id === targetId);
-	return { target: targetId, model: descriptor?.defaultModel ?? null };
+	const descriptor = settings.connections.find((entry) => entry.id === connectionId);
+	return { target: connectionId, model: descriptor?.defaultModel ?? null };
 }
 
 export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
@@ -206,7 +206,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		const resolved =
 			chat.connection && chat.model
 				? resolveRuntimeConnection(providers, {
-						targetId: chat.connection,
+						connectionId: chat.connection,
 						wireModelId: chat.model,
 						requestedThinkingLevel: level,
 						use: "orchestrator",

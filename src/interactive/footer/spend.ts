@@ -65,7 +65,7 @@ export interface FooterSpeed {
 	/** The read model's TTFT display; null when the call has none to show. */
 	ttft: string | null;
 	/** The route that call ran on, which is the only route its rate says anything about. */
-	targetId: string;
+	connectionId: string;
 	modelId: string;
 }
 /** `unavailable` means no read model; `reading` means the live view is still merging its cold read. */
@@ -91,7 +91,7 @@ function footerSpeed(call: CallRowV1): FooterSpeed {
 			output && generation && generation.value >= RATE_MIN_WINDOW_MS ? output.value / (generation.value / 1000) : null,
 		estimated: output?.estimated === true || generation?.estimated === true,
 		ttft: ttft ? call.timing.ttft.display : null,
-		targetId: call.connection.connectionId,
+		connectionId: call.connection.connectionId,
 		modelId: call.connection.requestedModel,
 	};
 }

@@ -16,7 +16,7 @@ export function modelDateMs(value: unknown): number | null {
 
 /** #416: an upgrade notice requires provider dates for both concrete ids. */
 export function newerModelNotice(
-	targetId: string,
+	connectionId: string,
 	model: string,
 	models: ReadonlyArray<string>,
 	createdAt: Readonly<Record<string, string>> | undefined,
@@ -36,5 +36,5 @@ export function newerModelNotice(
 	}
 	return newest === model
 		? null
-		: `Newer model available: ${targetId}/${newest} (current ${model}). Use /model to switch.`;
+		: `Newer model available: ${connectionId}/${newest} (current ${model}). Use /model to switch.`;
 }

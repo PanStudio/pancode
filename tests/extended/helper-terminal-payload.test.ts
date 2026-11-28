@@ -198,7 +198,7 @@ test("Codex sends only accepted tool_choice shapes and retries one rejected choi
 		...(errorMessage === undefined ? {} : { errorMessage }),
 		timestamp: 5,
 	});
-	const attempt = async (fault: string, targetId: string, afterOutput = false) => {
+	const attempt = async (fault: string, connectionId: string, afterOutput = false) => {
 		const sent: unknown[] = [];
 		const suppressed: string[] = [];
 		const controlled = applyToolRounds(codex, { messages: [], tools: [tool("write")] }, undefined, [
@@ -223,7 +223,7 @@ test("Codex sends only accepted tool_choice shapes and retries one rejected choi
 				events.end(message);
 				return events;
 			},
-			targetId,
+			connectionId,
 			(message) => {
 				suppressed.push(message.stopReason);
 				throw new Error("observer failure cannot change retry");
@@ -368,9 +368,9 @@ test("a route where none re-renders asks text-only rounds with auto first and fa
 	});
 	const text = [{ type: "text", text: "answer" }];
 	const call = [{ type: "toolCall", id: "c1", name: "write", arguments: {} }];
-	const send = async (targetId: string, round: ToolRound[], replies: ReturnType<typeof reply>[]) => {
+	const send = async (connectionId: string, round: ToolRound[], replies: ReturnType<typeof reply>[]) => {
 		const sent: unknown[] = [];
-		const controlled = rounds(model, { messages: [], tools: [tool("write")] }, undefined, round, targetId);
+		const controlled = rounds(model, { messages: [], tools: [tool("write")] }, undefined, round, connectionId);
 		const result = await streamToolRound(
 			model,
 			controlled,
@@ -382,7 +382,7 @@ test("a route where none re-renders asks text-only rounds with auto first and fa
 				events.end(message as never);
 				return events;
 			},
-			targetId,
+			connectionId,
 		).result();
 		return { sent, result };
 	};

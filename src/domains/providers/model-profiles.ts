@@ -44,7 +44,7 @@ export interface ModelProfileHit {
 }
 
 export interface ProfileComparison {
-	targetId: string;
+	connectionId: string;
 	runtimeId: string;
 	modelId: string | null;
 	profileId: string | null;
@@ -414,7 +414,7 @@ export function compareConfiguredModelProfiles(
 				}
 			}
 			rows.push({
-				targetId: target.id,
+				connectionId: target.id,
 				runtimeId: target.runtime,
 				modelId,
 				profileId: profile?.id ?? null,

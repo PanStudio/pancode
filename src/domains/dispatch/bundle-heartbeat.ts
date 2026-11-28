@@ -68,7 +68,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 			runId: run.runId,
 			agentId: run.agentId,
 			task: run.task,
-			targetId: run.targetId,
+			connectionId: run.connectionId,
 			wireModelId: run.wireModelId,
 			runtimeId: run.runtimeId,
 			runtimeKind: run.runtimeKind,

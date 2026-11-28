@@ -241,16 +241,16 @@ function buildChange(
 	path: string,
 	value: string,
 ): { change: ConfigurePancodeChange; candidate: PancodeSettings } | { error: string } {
-	const targetId = connectionIdOf(saved, path);
-	if (targetId !== null && "error" in targetId) return targetId;
-	if (targetId !== null) {
+	const connectionId = connectionIdOf(saved, path);
+	if (connectionId !== null && "error" in connectionId) return connectionId;
+	if (connectionId !== null) {
 		const merged = mergeConnection(
-			saved.connections.find((target) => target.id === targetId.id),
-			targetId.id,
+			saved.connections.find((target) => target.id === connectionId.id),
+			connectionId.id,
 			value,
 		);
 		if ("error" in merged) return merged;
-		const change: ConfigurePancodeChange = { kind: "target", id: targetId.id, target: merged.target };
+		const change: ConfigurePancodeChange = { kind: "target", id: connectionId.id, target: merged.target };
 		const candidate = structuredClone(saved);
 		applyChange(candidate, change);
 		return { change, candidate };

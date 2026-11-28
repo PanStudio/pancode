@@ -8,13 +8,13 @@ import { PROVIDER_PROBE_TIMEOUT_MS, type ProvidersContract } from "./contract.js
  */
 export async function prepareBackgroundModelMetadata(
 	providers: ProvidersContract,
-	targetId: string,
+	connectionId: string,
 	signal?: AbortSignal,
 ): Promise<void> {
 	signal?.throwIfAborted();
-	const status = providers.list().find((entry) => entry.target.id === targetId);
+	const status = providers.list().find((entry) => entry.target.id === connectionId);
 	if (status?.target.runtime === "litellm" && status.health.lastCheckAt === null) {
-		await providers.probeConnection(targetId, { reasoning: false, ...(signal ? { signal } : {}) });
+		await providers.probeConnection(connectionId, { reasoning: false, ...(signal ? { signal } : {}) });
 	}
 	signal?.throwIfAborted();
 }
@@ -27,11 +27,11 @@ export async function prepareBackgroundModelMetadata(
  */
 export async function prepareListedModelCapabilities(
 	providers: ProvidersContract,
-	targetId: string,
+	connectionId: string,
 	timeoutMs: number = PROVIDER_PROBE_TIMEOUT_MS,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const status = providers.list().find((entry) => entry.target.id === targetId);
+	const status = providers.list().find((entry) => entry.target.id === connectionId);
 	if (!status || providers.getRuntime(status.target.runtime)?.listsModelCapabilities !== true) return;
 	if (Object.keys(status.probeModelCapabilities ?? {}).length > 0) return;
 	if (signal?.aborted) return;
@@ -45,7 +45,7 @@ export async function prepareListedModelCapabilities(
 	);
 	try {
 		await Promise.race([
-			providers.probeConnection(targetId, { reasoning: false, signal: controller.signal }).catch(() => null),
+			providers.probeConnection(connectionId, { reasoning: false, signal: controller.signal }).catch(() => null),
 			stopped,
 		]);
 	} finally {

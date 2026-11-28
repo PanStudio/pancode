@@ -40,7 +40,7 @@ function oracle(autonomy: AutonomyLevel) {
 			finalPromise: Promise.resolve({
 				runId: "oracle-1",
 				outcome: "succeeded",
-				targetId: "gw",
+				connectionId: "gw",
 				wireModelId: "gemma-3-27b",
 				output: {
 					text: JSON.stringify({ verdict: "v", challenge: "c", changesMyMind: "m", citedDecisions: [] }),

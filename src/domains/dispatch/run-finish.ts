@@ -33,7 +33,7 @@ export interface FinalizingRun {
 	req: DispatchRequest;
 	agentAudience?: AgentAudience;
 	requestOrigin: DispatchRequestOrigin;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	runtimeKind: RunKind;
@@ -72,7 +72,7 @@ export function emitTerminalDispatchEvent(
 		task: run.req.task,
 		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 		requestOrigin: run.requestOrigin,
-		targetId: run.targetId,
+		connectionId: run.connectionId,
 		wireModelId: run.wireModelId,
 		runtimeId: run.runtimeId,
 		runtimeKind: run.runtimeKind,
@@ -116,7 +116,7 @@ export function emitSettledDispatchEvent(
 		task: run.req.task,
 		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 		requestOrigin: run.requestOrigin,
-		targetId: run.targetId,
+		connectionId: run.connectionId,
 		wireModelId: run.wireModelId,
 		runtimeId: run.runtimeId,
 		runtimeKind: run.runtimeKind,

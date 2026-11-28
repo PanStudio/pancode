@@ -78,8 +78,8 @@ export function createTurnContextUsage(
 		>
 	> = {
 		inspectLiveBudget(): BudgetInspection {
-			const targetId = shared.deps.getSettings().chat?.connection;
-			const target = !shared.state.runtime && targetId ? shared.deps.providers.getConnection(targetId) : null;
+			const connectionId = shared.deps.getSettings().chat?.connection;
+			const target = !shared.state.runtime && connectionId ? shared.deps.providers.getConnection(connectionId) : null;
 			const runtime =
 				shared.state.runtime?.runtimeResolution.runtime ??
 				(target ? shared.deps.providers.getRuntime(target.runtime) : null);
@@ -139,7 +139,7 @@ export function createTurnContextUsage(
 				view.inputTokens === null
 					? null
 					: view.inputTokens + (shared.state.streaming ? shared.liveStreamingOutputTokens() : 0);
-			const window = shared.routeSuperseded(view.targetId, view.modelId)
+			const window = shared.routeSuperseded(view.connectionId, view.modelId)
 				? shared.windowWithoutRuntime().contextWindow
 				: view.effectiveWindow;
 			return {
@@ -157,7 +157,7 @@ export function createTurnContextUsage(
 			// snapshot, and the token facts from the snapshot: the resumed
 			// messages are the ones it measured.
 			const routed =
-				shared.state.runtime && !shared.routeSuperseded(shared.state.runtime.targetId, shared.state.runtime.wireModelId)
+				shared.state.runtime && !shared.routeSuperseded(shared.state.runtime.connectionId, shared.state.runtime.wireModelId)
 					? shared.state.runtime
 					: null;
 			const window = routed
@@ -200,7 +200,7 @@ export function createTurnContextUsage(
 								route.triggerReserve(economic.threshold * economic.triggerWindow),
 							)
 						: economic.threshold;
-			const provider = routed?.targetId ?? settings.chat?.connection ?? null;
+			const provider = routed?.connectionId ?? settings.chat?.connection ?? null;
 			const model = routed?.wireModelId ?? settings.chat?.model ?? null;
 			const liveToolCount = shared.state.runtime?.agent.state.tools.length ?? 0;
 			// The total is the published view's, the figure the footer and admission read; the capture only splits it.

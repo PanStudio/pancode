@@ -34,7 +34,7 @@ async function modelInventory(
 ): Promise<WireModelInventory> {
 	const key = [
 		runtime.id,
-		answers.targetId,
+		answers.connectionId,
 		answers.url,
 		answers.apiKeyEnv,
 		answers.apiKeyLiteral ? "literal" : "",
@@ -167,7 +167,8 @@ export const MODEL_STEP: Step = {
 				: undefined;
 		if (
 			automatic !== undefined &&
-			modelChoiceRefusal(runtime, { id: answers.targetId ?? runtime.id, url: answers.url }, automatic, inventory) === null
+			modelChoiceRefusal(runtime, { id: answers.connectionId ?? runtime.id, url: answers.url }, automatic, inventory) ===
+				null
 		) {
 			if (wizard.goingBack) return "back";
 			answers.model = automatic;
@@ -213,7 +214,7 @@ export const MODEL_STEP: Step = {
 		if (result.kind === "back") return "back";
 		const refusal = modelChoiceRefusal(
 			runtime,
-			{ id: answers.targetId ?? runtime.id, url: answers.url },
+			{ id: answers.connectionId ?? runtime.id, url: answers.url },
 			result.value,
 			inventory,
 		);

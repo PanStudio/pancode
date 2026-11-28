@@ -288,7 +288,7 @@ export function dispatchResultContract(
 /** The route dimensions a gate correlation is measured across. */
 export interface RouteCorrelationFacts {
 	agentId: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	nodeId: string;
@@ -297,14 +297,14 @@ export interface RouteCorrelationFacts {
 /** Project a trusted run envelope into the bounded gate-correlation identity. */
 export function routeCorrelationFactsForRun(run: {
 	agentId: string;
-	targetId: string;
+	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	node?: { id: string } | null;
 }): RouteCorrelationFacts {
 	return {
 		agentId: run.agentId,
-		targetId: run.targetId,
+		connectionId: run.connectionId,
 		wireModelId: run.wireModelId,
 		runtimeId: run.runtimeId,
 		nodeId: run.node?.id ?? "local",
@@ -346,7 +346,7 @@ export function gateRouteCorrelation(
 	decider: RouteCorrelationFacts,
 ): GateRouteCorrelation {
 	const agent = subject.agentId === decider.agentId;
-	const connection = subject.targetId === decider.targetId;
+	const connection = subject.connectionId === decider.connectionId;
 	const sameModelFamily = sameModelLineage(subject.wireModelId, decider.wireModelId);
 	const runtime = subject.runtimeId === decider.runtimeId;
 	const node = subject.nodeId === decider.nodeId;

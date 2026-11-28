@@ -55,7 +55,7 @@ export interface SubmitPrepareInput {
 export interface SubmitPrepared {
 	previousRunSnapshot: ChatLoopRunSnapshot | null;
 	previousThinkingLevel: string | undefined;
-	previousModel: { targetId: string; modelId: string } | undefined;
+	previousModel: { connectionId: string; modelId: string } | undefined;
 	agentRuntime: AgentRuntime;
 	reservedUserTurnId: string;
 	operatorText: string;
@@ -124,8 +124,8 @@ export async function prepareSubmittedTurn(
 			: snapshotTurnConstraints(narrowTurnConstraints(loop.promptToolLimits, options.constraints));
 	const previousRunSnapshot = state.lastRunSnapshot;
 	let previousThinkingLevel: string | undefined = previousRunSnapshot?.runtimeResolution?.effectiveThinkingLevel;
-	let previousModel: { targetId: string; modelId: string } | undefined = previousRunSnapshot
-		? { targetId: previousRunSnapshot.targetId, modelId: previousRunSnapshot.wireModelId }
+	let previousModel: { connectionId: string; modelId: string } | undefined = previousRunSnapshot
+		? { connectionId: previousRunSnapshot.connectionId, modelId: previousRunSnapshot.wireModelId }
 		: undefined;
 	if (previousThinkingLevel === undefined || previousModel === undefined) {
 		// #423: resume can append the newly requested dial before this loop boots.
@@ -141,7 +141,7 @@ export async function prepareSubmittedTurn(
 			} | null;
 			const fingerprint = payload?.promptCache?.observation?.requestFingerprint;
 			if (previousModel === undefined && fingerprint?.connectionId !== undefined && fingerprint.modelId !== undefined)
-				previousModel = { targetId: fingerprint.connectionId, modelId: fingerprint.modelId };
+				previousModel = { connectionId: fingerprint.connectionId, modelId: fingerprint.modelId };
 			previousThinkingLevel ??= fingerprint?.thinkingLevel;
 			if (previousThinkingLevel === undefined) {
 				const meta = deps.session?.current();
@@ -287,7 +287,7 @@ export async function prepareSubmittedTurn(
 				type: "notice",
 				level: "warning",
 				surface: "transcript",
-				text: `IMAGE_INPUT_UNSUPPORTED: ${route.targetId}/${route.wireModelId} cannot accept image input.${alternatives}`,
+				text: `IMAGE_INPUT_UNSUPPORTED: ${route.connectionId}/${route.wireModelId} cannot accept image input.${alternatives}`,
 				admission: { reason: "image-input-unsupported" },
 				source: "images",
 			});
@@ -297,11 +297,11 @@ export async function prepareSubmittedTurn(
 	const historicalImages = countImageBlocks(agentRuntime.agent.state.messages);
 	if (!routeAcceptsImages && historicalImages > 0) {
 		const route = agentRuntime.runtimeResolution;
-		const key = `${route.targetId}/${route.wireModelId}:${historicalImages}`;
+		const key = `${route.connectionId}/${route.wireModelId}:${historicalImages}`;
 		if (key !== loop.lastHistoricalImageNoticeKey) {
 			loop.lastHistoricalImageNoticeKey = key;
 			emitNotice(
-				`[PanCode] ${historicalImages} earlier image${historicalImages === 1 ? "" : "s"} omitted from requests to text-only ${route.targetId}/${route.wireModelId}. The original images remain in session history for a vision-capable model.`,
+				`[PanCode] ${historicalImages} earlier image${historicalImages === 1 ? "" : "s"} omitted from requests to text-only ${route.connectionId}/${route.wireModelId}. The original images remain in session history for a vision-capable model.`,
 				"warning",
 				undefined,
 				undefined,

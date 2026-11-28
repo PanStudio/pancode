@@ -37,7 +37,12 @@ export function createRetryRunner(rt: DispatchRuntime) {
 
 	function approvedRetryCandidates(run: ActiveRun, decision: RetryDecision): DispatchFailoverCandidate[] {
 		return recovery.selectApprovedRecoveryCandidates({
-			current: { agentId: run.agentId, connection: run.targetId, model: run.wireModelId, node: run.node?.id ?? "local" },
+			current: {
+				agentId: run.agentId,
+				connection: run.connectionId,
+				model: run.wireModelId,
+				node: run.node?.id ?? "local",
+			},
 			allowed: run.req.allowedCandidates ?? [],
 			approval: run.req.routeApproval ?? null,
 			decision,
@@ -82,7 +87,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			requestOrigin: "internal",
 			// Policy reads the stamp above; the board still names who asked for the work.
 			rootRequestOrigin: run.req.rootRequestOrigin ?? requestOriginFor(run.req),
-			routeMove: { fromTargetId: run.targetId, fromModelId: run.wireModelId, reason: moveReason },
+			routeMove: { fromConnectionId: run.connectionId, fromModelId: run.wireModelId, reason: moveReason },
 			// A retry starts with no grants and runs no wider than this attempt.
 			...(run.permit !== undefined ? { inheritedPermitAllowance: { ...run.permit.allowance } } : {}),
 			lineage: {
@@ -188,7 +193,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				// Exact mode freezes the effective first-attempt tuple.
 				if (rt.retry.failoverModeFor(run.req) === "none") {
 					retryReq.agentId = run.agentId;
-					retryReq.connection = run.targetId;
+					retryReq.connection = run.connectionId;
 					retryReq.model = run.wireModelId;
 					retryReq.node = run.node?.id ?? "local";
 				}
@@ -265,7 +270,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				task: run.task,
 				...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 				...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-				targetId: run.targetId,
+				connectionId: run.connectionId,
 				wireModelId: run.wireModelId,
 				runtimeId: run.runtimeId,
 				runtimeKind: run.runtimeKind,
@@ -298,7 +303,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				agentId: run.agentId,
 				task: run.task,
 				...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-				targetId: run.targetId,
+				connectionId: run.connectionId,
 				wireModelId: run.wireModelId,
 				runtimeId: run.runtimeId,
 				runtimeKind: run.runtimeKind,
@@ -344,7 +349,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				)
 					throw error;
 				// A route on the failed connection is another model, so the words name the model too.
-				const words = routeRefusalWords(connection === run.targetId ? `${connection}/${model}` : connection, error);
+				const words = routeRefusalWords(connection === run.connectionId ? `${connection}/${model}` : connection, error);
 				refused.push({ connection, model, words });
 				context.bus.emit("run.progressed", {
 					runId: run.lineage.rootRunId,
@@ -352,7 +357,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					task: run.task,
 					...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 					...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-					targetId: run.targetId,
+					connectionId: run.connectionId,
 					wireModelId: run.wireModelId,
 					runtimeId: run.runtimeId,
 					runtimeKind: run.runtimeKind,
@@ -372,9 +377,9 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				if (next.node !== undefined) retryReq.node = next.node;
 				retryReq.runIdHint = newRunId();
 				retryReq.routeMove = {
-					fromTargetId: run.targetId,
+					fromConnectionId: run.connectionId,
 					fromModelId: run.wireModelId,
-					reason: `${moveReason}; ${skipped}, so ${next.connection === run.targetId ? `${next.connection}/${next.model}` : next.connection} took the retry`,
+					reason: `${moveReason}; ${skipped}, so ${next.connection === run.connectionId ? `${next.connection}/${next.model}` : next.connection} took the retry`,
 				};
 			}
 		}

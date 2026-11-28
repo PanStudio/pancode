@@ -186,7 +186,7 @@ function safeIdentity(candidate: RouteCandidate): RouteCandidate {
 		...candidate,
 		agentId: safe(candidate.agentId),
 		specFingerprint: safe(candidate.specFingerprint),
-		targetId: safe(candidate.targetId),
+		connectionId: safe(candidate.connectionId),
 		modelId: safe(candidate.modelId),
 		runtimeId: safe(candidate.runtimeId),
 		nodeId: safe(candidate.nodeId),

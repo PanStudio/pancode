@@ -16,7 +16,7 @@ test("the narrow footer leads with the mark, keeps the model id at the right edg
 	const state = footerState();
 	state.agent.statusText = "Ready";
 	state.dispatchRows = [];
-	state.session.targetId = "blade";
+	state.session.connectionId = "blade";
 	state.session.modelId = "dynamo/qwopus3.8-27b-flash@q4_k_m";
 	state.context = { ...state.context, ledger: null, used: null };
 	for (const width of [40, 59, 60, 61, 80, 120]) {
@@ -206,7 +206,7 @@ test("shell draft omits duplicate Enter runs on status row 2 and dispatching sta
 
 	const dispatchState = footerState();
 	// A short route leaves room for the full phase wording at 120; a longer route keeps the count via shortSubject.
-	dispatchState.session.targetId = "copilot";
+	dispatchState.session.connectionId = "copilot";
 	dispatchState.session.modelId = "gpt-6-luna";
 	dispatchState.status = {
 		phase: "dispatching",
@@ -225,7 +225,7 @@ test("shell draft omits duplicate Enter runs on status row 2 and dispatching sta
 
 test("busy row 1 keeps elapsed clock from 0s, matches width step-downs, and places setting feedback below/inline", () => {
 	const state = footerState();
-	state.session.targetId = "copilot";
+	state.session.connectionId = "copilot";
 	state.session.modelId = "gpt-6-luna";
 	state.thinking = {
 		label: "low",
@@ -326,7 +326,7 @@ test("busy row 1 keeps elapsed clock from 0s, matches width step-downs, and plac
 
 test("Alt+U boxed island deck matches geometry, detailed default/welcome auto-fold, dock auto-hide, and light overOwned", () => {
 	const state = footerState();
-	state.session.targetId = "copilot";
+	state.session.connectionId = "copilot";
 	state.session.modelId = "gpt-6-luna";
 	state.thinking = {
 		label: "low",

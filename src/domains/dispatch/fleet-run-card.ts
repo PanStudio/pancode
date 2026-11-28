@@ -15,7 +15,7 @@ import type { FleetRunPreview, FleetRunPreviewStep } from "./fleet-run-preview.j
 const CARD_TASK_CHARS = 240;
 
 export interface FleetRunCardRoute {
-	targetId: string;
+	connectionId: string;
 	model: string;
 	nodeId: string;
 	endpoint?: { label: string; limit: number };
@@ -110,7 +110,7 @@ function cardStep(
 		...(step.route !== undefined
 			? {
 					route: {
-						targetId: cardField(step.route.targetId),
+						connectionId: cardField(step.route.connectionId),
 						model: cardField(step.route.wireModelId),
 						nodeId: cardField(step.route.nodeId),
 						...(step.route.endpoint !== undefined
@@ -232,7 +232,7 @@ function fleetRunArgvText(argv: ReadonlyArray<string>): string {
 
 function stepRouteText(step: FleetRunCardStep): string {
 	if (step.replayed === true || step.kind === "code") return "";
-	return step.route === undefined ? "route unresolved" : `${step.route.targetId}${SEP}${step.route.model}`;
+	return step.route === undefined ? "route unresolved" : `${step.route.connectionId}${SEP}${step.route.model}`;
 }
 
 function stepDetail(step: FleetRunCardStep): string[] {
