@@ -13,6 +13,7 @@ import { createFleetRunLauncher } from "../../src/domains/dispatch/fleet-run-lau
 import { compileFleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
 import type { FleetRunOutcome } from "../../src/domains/dispatch/fleet-run-types.js";
 import { writeFleetRunSync } from "../../src/domains/dispatch/state.js";
+import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import { readDurableFleetPlans } from "../../src/interactive/fleet-plan-history.js";
 import { createFleetPlanRuns } from "../../src/interactive/fleet-plan-runs.js";
 import {
@@ -24,6 +25,11 @@ import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const noop = () => {};
+const emptyDispatchBoard = () =>
+	createDispatchBoardView(
+		() => [],
+		() => undefined,
+	);
 
 test("a running fleet refuses a second /fleet run until it settles", async () => {
 	const scratch = await isolatePancodeEnv("pancode-fleet-overlay-");
@@ -42,6 +48,7 @@ test("a running fleet refuses a second /fleet run until it settles", async () =>
 		const deps: Partial<OverlayGeneralOpenersDeps> = {
 			dispatch: {} as DispatchContract,
 			agents,
+			dispatchBoard: emptyDispatchBoard(),
 			transitions: transitions as unknown as OverlayGeneralOpenersDeps["transitions"],
 			getSessionMeta: () => ({ cwd: root }) as ReturnType<OverlayGeneralOpenersDeps["getSessionMeta"]>,
 			terminal: { columns: 100 } as OverlayGeneralOpenersDeps["terminal"],
@@ -136,6 +143,7 @@ for (const outside of ["bash", "ledger"]) {
 			const constraints = { delegatedTools: ["read", "grep"] };
 			const deps: Partial<OverlayGeneralOpenersDeps> = {
 				agents,
+				dispatchBoard: emptyDispatchBoard(),
 				dispatch: {
 					preview: (request: DispatchRequest) => {
 						if (
@@ -205,6 +213,7 @@ test("a settled fleet names its loops, and a loop checkpoint reads as progress r
 		const deps: Partial<OverlayGeneralOpenersDeps> = {
 			dispatch: {} as DispatchContract,
 			agents,
+			dispatchBoard: emptyDispatchBoard(),
 			transitions: transitions as unknown as OverlayGeneralOpenersDeps["transitions"],
 			getSessionMeta: () => ({ cwd: root }) as ReturnType<OverlayGeneralOpenersDeps["getSessionMeta"]>,
 			terminal: { columns: 100 } as OverlayGeneralOpenersDeps["terminal"],
@@ -303,6 +312,7 @@ test("words after the playbook name are its task, refused when given twice or wh
 		const openers = createOverlayGeneralOpeners({
 			dispatch: {} as DispatchContract,
 			agents,
+			dispatchBoard: emptyDispatchBoard(),
 			transitions: transitions as unknown as OverlayGeneralOpenersDeps["transitions"],
 			getSessionMeta: () => ({ cwd: root }) as ReturnType<OverlayGeneralOpenersDeps["getSessionMeta"]>,
 			terminal: { columns: 100 } as OverlayGeneralOpenersDeps["terminal"],
@@ -403,6 +413,7 @@ test("fleet-run overlay refuses drift between card and accept, throwing surfaces
 		const deps: Partial<OverlayGeneralOpenersDeps> = {
 			dispatch: {} as DispatchContract,
 			agents,
+			dispatchBoard: emptyDispatchBoard(),
 			transitions: transitions as unknown as OverlayGeneralOpenersDeps["transitions"],
 			getSessionMeta: () => ({ cwd: root }) as ReturnType<OverlayGeneralOpenersDeps["getSessionMeta"]>,
 			terminal: { columns: 100 } as OverlayGeneralOpenersDeps["terminal"],
