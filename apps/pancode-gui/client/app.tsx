@@ -642,10 +642,10 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 				/>
 			) : null}
 			<Suspense fallback={null}>
-				{reportRequest && activeWorkspaceId ? (
+				{reportRequest && (reportRequest.workspaceId ?? activeWorkspaceId) ? (
 					<ReportDialog
 						client={client}
-						workspaceId={activeWorkspaceId}
+						workspaceId={reportRequest.workspaceId ?? (activeWorkspaceId as string)}
 						request={reportRequest}
 						onClose={() => setReportRequest(null)}
 					/>
