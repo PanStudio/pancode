@@ -831,7 +831,6 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/session-control/turn-recovery.ts#createTurnRecovery", 578],
 	["src/tools/dispatch-admission.ts#createDispatchAdmissionController", 868],
 	["src/tools/dispatch-compete.ts#runCompete", 543],
-	["src/tools/dispatch-runner.ts#runDispatchTool", 515],
 	["src/tools/gateway/index.ts#createGatewayTool", 857],
 	["src/tools/gateway/mcp-capabilities.ts#createMcpCapabilitySource", 1673],
 ]);
