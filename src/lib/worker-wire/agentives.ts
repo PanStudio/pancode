@@ -329,10 +329,7 @@ export type LedgerEntry = Omit<Static<typeof Envelope>, "body" | "aud"> & { aud:
 
 /** Null for anything that is not a well-formed entry, so a mirror never renders a malformed one as admitted. */
 export function parseLedgerEntry(value: unknown): LedgerEntry | null {
-	if (!checkRecordSchema(Envelope, value) || value.id !== `e${value.seq}`) return null;
-	const schema = BODY_SCHEMAS[value.body.kind];
-	if (schema === undefined || !checkRecordSchema(schema, value.body)) return null;
-	return value as LedgerEntry;
+	return wellFormed(Envelope, value) ? (value as LedgerEntry) : null;
 }
 
 /** One entry as a worker receives it: the chain link stays on the host, the flow set it cites rides once per page. */
@@ -342,10 +339,14 @@ const WireEnvelope = Type.Omit(Envelope, ["prev"]);
 
 /** Null for anything that is not a well-formed wire entry, so a mirror never renders a malformed one as admitted. */
 export function parseLedgerWireEntry(value: unknown): LedgerWireEntry | null {
-	if (!checkRecordSchema(WireEnvelope, value) || value.id !== `e${value.seq}`) return null;
+	return wellFormed(WireEnvelope, value) ? (value as LedgerWireEntry) : null;
+}
+
+/** The envelope holds, its id names its sequence, and its body is a known kind in that kind's shape. */
+function wellFormed(envelope: typeof Envelope | typeof WireEnvelope, value: unknown): boolean {
+	if (!checkRecordSchema(envelope, value) || value.id !== `e${value.seq}`) return false;
 	const schema = BODY_SCHEMAS[value.body.kind];
-	if (schema === undefined || !checkRecordSchema(schema, value.body)) return null;
-	return value as LedgerWireEntry;
+	return schema !== undefined && checkRecordSchema(schema, value.body);
 }
 
 /**
