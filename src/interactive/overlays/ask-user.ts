@@ -10,17 +10,14 @@ import {
 } from "../../domains/safety/decision-presentation.js";
 import {
 	type Component,
-	Editor,
 	getKeybindings,
 	Input,
 	matchesKey,
 	type OverlayHandle,
-	renderFakeCursor,
 	type SelectItem,
 	SelectList,
 	stripTerminalSequences,
 	type TUI,
-	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
@@ -47,7 +44,6 @@ import {
 } from "../overlay-frame.js";
 import {
 	dotSep,
-	editorTheme,
 	emptyState,
 	GLYPH,
 	type PancodeToken,
@@ -61,6 +57,7 @@ import {
 } from "../theme/index.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
 import { nextContentScrollOffset, type ViewScrollAction } from "../view/view-overlay.js";
+import { AnswerEditor, InputTextControl, type TextControl } from "./ask-user/text-controls.js";
 import type { BodyFit, Mode, QuestionState } from "./ask-user-model.js";
 import {
 	answerText,
@@ -117,7 +114,6 @@ const OTHER_CAPTION = `Other${SEP}recorded exactly as typed`;
 /** With no legend row at all, the Other row is the last place the option keys can be named. */
 const OTHER_POINTER_ALL_KEYS = `[t]${SEP}[n] note${SEP}[?] details`;
 const OTHER_ROW_ALL_KEYS_MIN_WIDTH = 38;
-const CURSOR_CELL = renderFakeCursor(" ");
 
 export interface OpenAskUserOverlayDeps {
 	onCancel: () => void;
@@ -169,94 +165,6 @@ export interface AskUserOverlayViewDeps extends OpenAskUserOverlayDeps {
 	requestRender: () => void;
 	/** The engine, for the multi-line answer editor. Absent, the field is a one-line input. */
 	tui?: TUI;
-}
-
-/** The typed answer box: a small editor whose chrome is a caption above and a key hint below. */
-class AnswerEditor extends Editor {
-	caption = "";
-
-	constructor(tui: TUI) {
-		super(tui, editorTheme(pancodeTheme()), { paddingX: 0 });
-		// The overlay forwards keys itself, so the engine never focuses this
-		// editor; the flag is what draws the cursor.
-		this.focused = true;
-	}
-
-	protected override renderTopBorder(width: number): string {
-		const theme = pancodeTheme();
-		return fitRow(theme.fg("annotation", this.caption), width);
-	}
-
-	override render(width: number): string[] {
-		const lines = super.render(width);
-		if (this.getText().length > 0) return lines;
-		// The dock trims trailing blank rows and an empty field's row reads as blank,
-		// which took the cursor with it, so the field keeps a visible placeholder.
-		const row = lines[1];
-		const at = row?.indexOf(CURSOR_CELL) ?? -1;
-		if (row === undefined || at < 0) return lines;
-		const start = row.slice(0, at + CURSOR_CELL.length);
-		const next = lines.slice();
-		next[1] = `${start}${pancodeTheme().fg("inputPlaceholder", truncateToWidth("type here", Math.max(0, width - 1), "", false))}`;
-		return next;
-	}
-
-	protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
-		if (hiddenLineCount <= 0) return "";
-		return fitRow(pancodeTheme().fg("annotation", `${GLYPH.down} ${hiddenLineCount} more rows`), width);
-	}
-}
-
-/** One shape over the two text controls, so the view never asks which it holds. */
-interface TextControl {
-	render(width: number): string[];
-	handleInput(data: string): void;
-	applyEdit?(operation: "undo"): void;
-	getText(): string;
-	setText(text: string): void;
-	invalidate(): void;
-}
-
-class InputTextControl implements TextControl {
-	constructor(
-		private readonly input: Input,
-		private readonly caption: string,
-	) {}
-
-	render(width: number): string[] {
-		const theme = pancodeTheme();
-		const rows = this.input
-			.render(width)
-			.map((line) =>
-				fitRow(
-					theme.base(
-						"inputText",
-						line.startsWith("> ") ? `${theme.fg("selectedOption", `${GLYPH.cursor} `)}${line.slice(2)}` : line,
-					),
-					width,
-				),
-			);
-		return [fitRow(theme.fg("annotation", this.caption), width), ...rows];
-	}
-
-	applyEdit(operation: "undo"): void {
-		this.input.applyEdit(operation);
-	}
-	handleInput(data: string): void {
-		this.input.handleInput(data);
-	}
-
-	getText(): string {
-		return this.input.getValue();
-	}
-
-	setText(text: string): void {
-		this.input.setValue(text);
-	}
-
-	invalidate(): void {
-		this.input.invalidate();
-	}
 }
 
 class AskUserOverlayView implements Component {
