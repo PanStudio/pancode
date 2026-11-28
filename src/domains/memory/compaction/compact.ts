@@ -6,21 +6,17 @@ import { trackCallFetch } from "../../../core/call-failure.js";
 import type { ThinkingLevel } from "../../../core/defaults.js";
 import type { SideCallAuth } from "../../../core/oauth-retry.js";
 import { rememberOAuthCallFailure, withOAuthRefresh } from "../../../core/oauth-retry.js";
-import { prepareProviderCheckpoint } from "../../../core/provider-checkpoint.js";
-import { ProviderCompactionError } from "../../../core/provider-checkpoint-handle.js";
 import type { SurfaceId } from "../../../core/side-surfaces.js";
 import type { CheckpointDefect, CompactionFailureCause } from "../../../core/telemetry/context-schemas.js";
 import type { CallMessageObserver } from "../../../core/telemetry/producer.js";
 import type { AdmissionHold, CallJournalOptions, CallScope } from "../../telemetry/call-scope.js";
 import { openCallScope } from "../../telemetry/index.js";
-import {
-	buildLivePrefixUserText,
-	buildTurnPrefixUserText,
-	buildUserText,
-	COMPACTION_SYSTEM_PROMPT,
-} from "../compaction-prompts.js";
-import type { MemoryCompactionOffer, MemoryConsumptionReceipt, MemoryOfferOutcome } from "../contract.js";
-import { observationEvent, observationTracing, traceObservation } from "../observation-events.js";
+import { buildLivePrefixUserText, COMPACTION_SYSTEM_PROMPT } from "../compaction-prompts.js";
+import type { MemoryCompactionOffer, MemoryConsumptionReceipt } from "../contract.js";
+import { observationTracing, traceObservation } from "../observation-events.js";
+import { compactNatively } from "./native.js";
+import { createFoldOffers } from "./offers.js";
+import { summarizePortable } from "./summaries.js";
 
 export {
 	COMPACTION_SYSTEM_PROMPT,
@@ -74,7 +70,6 @@ import {
 	OPERATOR_NOTE_ENTRY,
 	type PreservedUserContext,
 	recordPriorFileOperations,
-	type SerializeConversationOptions,
 	type SessionEntry,
 	type SkillContextCheckpoint,
 	type SkillContextState,
@@ -131,7 +126,7 @@ const HISTORY_HEADINGS = [
  * alone (FX-6). A fence still open at the end is closed there, which costs no call (CLI-P5); a missing or repeated
  * heading, including one the closed fence holds, is refused.
  */
-function checkedHistorySummary(summary: string): string {
+export function checkedHistorySummary(summary: string): string {
 	let text = summary;
 	const lines = text.split(/\r?\n/);
 	const found: Array<{ heading: string; line: number }> = [];
@@ -179,7 +174,7 @@ function checkedHistorySummary(summary: string): string {
 }
 
 /** The request a refused checkpoint is asked for again with: the original request and what the validator said. */
-function checkpointRetryText(userText: string, error: unknown, history: boolean): string {
+export function checkpointRetryText(userText: string, error: unknown, history: boolean): string {
 	const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/u, "");
 	const format = history
 		? ` Use each of these headings exactly once, in this order, outside code fences: ${HISTORY_HEADINGS.join(", ")}.`
@@ -413,7 +408,7 @@ export interface CompactResult {
 	isSplitTurn: boolean;
 }
 
-function buildUserMessage(text: string): {
+export function buildUserMessage(text: string): {
 	role: "user";
 	content: Array<{ type: "text"; text: string }>;
 	timestamp: number;
@@ -474,7 +469,7 @@ function preservedOperatorTurnId(input: CompactInput, entries: ReadonlyArray<Ses
  * pass would fold is the conversation since the latest checkpoint; below the summary room the portable path uses as
  * its bar, the paid native call gains nothing (CTX-12). A pass the request needs to fit, and /compact, always run.
  */
-function nativeSkipReason(input: CompactInput): "nothing-to-summarize" | "below-summary-room" | undefined {
+export function nativeSkipReason(input: CompactInput): "nothing-to-summarize" | "below-summary-room" | undefined {
 	if (input.automatic !== true || input.requireFit === true) return undefined;
 	const checkpoint = input.entries.map((entry) => entry.kind === "compactionSummary").lastIndexOf(true);
 	const preserved = preservedOperatorTurnId(input, input.entries);
@@ -493,7 +488,7 @@ function nativeSkipReason(input: CompactInput): "nothing-to-summarize" | "below-
  * Provider messages a slice replays as, the unit a context snapshot's `messageRange` counts: a tool call rides in its
  * assistant message, and bookkeeping rows send nothing.
  */
-function conversationMessages(slice: ReadonlyArray<SessionEntry>): number {
+export function conversationMessages(slice: ReadonlyArray<SessionEntry>): number {
 	return slice.filter(
 		(entry) =>
 			(entry.kind === "message" && entry.role !== "checkpoint" && entry.role !== "tool_call") ||
@@ -502,8 +497,6 @@ function conversationMessages(slice: ReadonlyArray<SessionEntry>): number {
 	).length;
 }
 
-/** Floor for the per-message cap applied when a span only fits with user and assistant text clipped. */
-const MESSAGE_MIN_CHARS = 2000;
 /** The least room a checkpoint is asked to fit, so a large kept suffix never squeezes the summary to nothing. */
 const CHECKPOINT_ROOM_FLOOR = 1024;
 
@@ -904,7 +897,7 @@ function unescapeOperatorNote(note: string): string {
 		.replace(/&amp;/gu, "&");
 }
 
-function operatorMessageText(entry: SessionEntry): string | null {
+export function operatorMessageText(entry: SessionEntry): string | null {
 	if (entry.kind !== "message" || entry.role !== "user") return null;
 	const payload = payloadObject(entry.payload);
 	if (payload === null || payload.synthetic === true) return null;
@@ -916,7 +909,7 @@ function operatorMessageText(entry: SessionEntry): string | null {
 	return parts.length > 0 ? parts.join("\n") : null;
 }
 
-function extractOperatorNotes(entries: ReadonlyArray<SessionEntry>, latest?: string): string[] {
+export function extractOperatorNotes(entries: ReadonlyArray<SessionEntry>, latest?: string): string[] {
 	const notes = new Set<string>();
 	const add = (note: string): void => {
 		const trimmed = note.trim();
@@ -947,7 +940,7 @@ function extractOperatorNotes(entries: ReadonlyArray<SessionEntry>, latest?: str
 	return [...notes].slice(-OPERATOR_NOTE_MAX_COUNT);
 }
 
-function formatOperatorNotes(notes: ReadonlyArray<string>): string {
+export function formatOperatorNotes(notes: ReadonlyArray<string>): string {
 	if (notes.length === 0) return "";
 	// Encode delimiters before promoting operator text into checkpoint context (p6/U1).
 	return `\n\n<operator-notes encoding="xml">\n${notes.map((note) => `- ${escapeOperatorNote(note)}`).join("\n")}\n</operator-notes>`;
@@ -1003,7 +996,7 @@ function extractFileOpsFromMessage(entry: SessionEntry, fileOps: FileOperations)
 	}
 }
 
-function extractFileOps(entries: ReadonlyArray<SessionEntry>): FileOperations {
+export function extractFileOps(entries: ReadonlyArray<SessionEntry>): FileOperations {
 	const fileOps = createFileOps();
 	// Chained read, write and edit steps touch files the summary must name.
 	for (const entry of expandChainMessages(entries)) {
@@ -1162,7 +1155,7 @@ function numberOrZero(value: unknown): number {
  * Fold one summarization call's provider report into the checkpoint's raw report. A split turn runs two calls; both
  * are reported. The calls' journal facts are the accounting (#434).
  */
-function addCompactionUsage(total: CompactionUsage | undefined, raw: unknown): CompactionUsage {
+export function addCompactionUsage(total: CompactionUsage | undefined, raw: unknown): CompactionUsage {
 	const usage = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Partial<Usage> & {
 		reasoning?: number;
 	};
@@ -1297,7 +1290,7 @@ async function* stallWatched<T>(
 	}
 }
 
-async function runSummaryStream(
+export async function runSummaryStream(
 	input: CompactInput,
 	purpose: Extract<SurfaceId, `compaction.${string}`>,
 	userText: string,
@@ -1545,97 +1538,32 @@ export async function compact(input: CompactInput): Promise<CompactResult> {
 	return { ...result, callIds: [...callIds] };
 }
 
+/** One fold's state shared by compactWithCalls and its native, offer and summary modules. */
+export interface FoldScope {
+	nativeUsage: CompactionUsage | undefined;
+	fallbackReason: string | undefined;
+	memoryOffer: MemoryCompactionOffer | null;
+	// Recorded only once a portable request carrying the offer is sent, so a
+	// request skipped as a repeat or replaced by a cheaper live prefix leaves no
+	// offer-used event behind.
+	commitMemoryOffer: (() => void) | undefined;
+	declineMemoryOffer: ((reason: string) => void) | undefined;
+	usage: CompactionUsage | undefined;
+}
+
 async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
-	let nativeUsage: CompactionUsage | undefined;
-	let fallbackReason = input.providerFallbackReason;
+	const fold: FoldScope = {
+		nativeUsage: undefined,
+		fallbackReason: input.providerFallbackReason,
+		memoryOffer: null,
+		commitMemoryOffer: undefined,
+		declineMemoryOffer: undefined,
+		usage: undefined,
+	};
 	const providerCompaction = input.providerCompaction;
 	if (providerCompaction && input.providerCheckpointSource && input.entries.some((entry) => entry.kind === "message")) {
-		const skip = nativeSkipReason(input);
-		if (skip !== undefined)
-			return {
-				summary: "",
-				firstKeptEntryIndex: input.entries.length,
-				firstKeptTurnId: null,
-				tokensBefore: calculateContextTokens(input.entries, getLastAssistantUsage(input.entries), input.continuityNote),
-				messagesSummarized: 0,
-				conversationMessagesSummarized: 0,
-				isSplitTurn: false,
-				emptyReason: skip,
-				...(skip === "below-summary-room" ? { noGain: true } : {}),
-			};
-		input.signal?.throwIfAborted();
-		const selection =
-			input.skillContextState === null ? undefined : (input.skillContextState ?? latestSkillContextState(input.entries));
-		const skillContext = captureSkillContext(input.entries, selection);
-		const scope = await openCallScope(
-			input.telemetry && { ...input.telemetry, purpose: "compaction.native" },
-			input.model,
-		);
-		const observations: CompactionCallObservation[] = [];
-		scope.startAttempt({ roundKind: "normal", toolChoice: "auto" });
-		try {
-			if (!skillContext && input.entries.some((entry) => entry.kind === "skillActivation" && !entry.activation.runId))
-				throw new ProviderCompactionError("native-skills-unverified");
-			await scope.admit((hold) => input.beforeSummaryCall?.(hold, input.signal));
-			input.signal?.throwIfAborted();
-			const native = await scope.withContext(() => providerCompaction((call) => observations.push(call), scope));
-			scope.settle({ stopReason: "stop", usage: native.usage });
-			nativeUsage = addCompactionUsage(undefined, native.usage);
-			input.signal?.throwIfAborted();
-			const cutCursor = [...input.entries].reverse().find((entry) => entry.kind === "message")?.turnId ?? "";
-			const prepared = prepareProviderCheckpoint(
-				{
-					...native,
-					...input.providerCheckpointSource,
-					version: 1,
-					createdAt: new Date().toISOString(),
-					cutCursor,
-					entryRefs: input.entries.map((entry) => entry.turnId),
-					receiptRefs: input.entries
-						.filter((entry) => entry.kind === "workerRun" || entry.kind === "skillActivation")
-						.map((entry) => entry.turnId),
-					recallRefs: input.entries
-						.filter((entry) => entry.kind === "message" && entry.role === "tool_result")
-						.map((entry) => entry.turnId),
-					skillContext: skillContext ?? null,
-				},
-				input.signal,
-			);
-			const latestUser = [...input.entries]
-				.reverse()
-				.find(
-					(entry) =>
-						entry.kind === "message" &&
-						entry.role === "user" &&
-						(entry.payload as { synthetic?: unknown } | null)?.synthetic !== true,
-				);
-			const text = latestUser?.kind === "message" ? operatorMessageText(latestUser) : null;
-			const userContext =
-				!input.pendingOperatorTurn && latestUser && text ? { turnId: latestUser.turnId, text } : undefined;
-			return {
-				providerCheckpoint: prepared.handle,
-				publishProviderCheckpoint: prepared.publish,
-				checkpointParentTurnId: cutCursor,
-				summary: `Native Codex checkpoint; original history is retained for recall.${formatOperatorNotes(extractOperatorNotes(input.entries, input.instructions))}${formatExactFacts(extractFileOps(input.entries), input.entries, input.cwd, recallableRefs(input.entries, foldWorkingSet(input.entries), { keptFrom: input.entries.length }))}`,
-				firstKeptEntryIndex: input.entries.length,
-				firstKeptTurnId: null,
-				tokensBefore: calculateContextTokens(input.entries, getLastAssistantUsage(input.entries), input.continuityNote),
-				messagesSummarized: input.entries.filter((entry) => entry.kind === "message").length,
-				conversationMessagesSummarized: conversationMessages(input.entries),
-				isSplitTurn: false,
-				...(nativeUsage ? { usage: nativeUsage } : {}),
-				...(skillContext ? { skillContext } : {}),
-				...(userContext ? { userContext } : {}),
-			};
-		} catch (error) {
-			scope.settle({ stopReason: input.signal?.aborted ? "aborted" : "error", callInvoked: false });
-			input.signal?.throwIfAborted();
-			if (!(error instanceof ProviderCompactionError)) throw error;
-			fallbackReason = error.category;
-		} finally {
-			for (const call of observations) input.onCall?.({ ...call, ...scope.identity() });
-			await scope.close();
-		}
+		const native = await compactNatively(input, providerCompaction, input.providerCheckpointSource, fold);
+		if (native) return native;
 	}
 	// Native checkpoints never replace evidence. A portable route summarizes the original ledger lazily (#423).
 	const latestCompaction = [...input.entries].reverse().find((entry) => entry.kind === "compactionSummary");
@@ -1645,21 +1573,21 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		const result = await compact({ ...portable, entries: original });
 		return {
 			...result,
-			providerFallbackReason: fallbackReason ?? "native-checkpoint-needs-portable-route",
+			providerFallbackReason: fold.fallbackReason ?? "native-checkpoint-needs-portable-route",
 			firstKeptEntryIndex:
 				result.firstKeptTurnId === null
 					? input.entries.length
 					: input.entries.findIndex((entry) => entry.turnId === result.firstKeptTurnId),
-			...(nativeUsage ? { usage: addCompactionUsage(result.usage, nativeUsage) } : {}),
+			...(fold.nativeUsage ? { usage: addCompactionUsage(result.usage, fold.nativeUsage) } : {}),
 		};
 	}
-	if (fallbackReason !== undefined) {
+	if (fold.fallbackReason !== undefined) {
 		const { providerCompaction: _native, providerFallbackReason: _reason, ...portable } = input;
 		const result = await compact(portable);
 		return {
 			...result,
-			providerFallbackReason: fallbackReason,
-			...(nativeUsage ? { usage: addCompactionUsage(result.usage, nativeUsage) } : {}),
+			providerFallbackReason: fold.fallbackReason,
+			...(fold.nativeUsage ? { usage: addCompactionUsage(result.usage, fold.nativeUsage) } : {}),
 		};
 	}
 	const reserveTokens = input.reserveTokens ?? DEFAULT_RESERVE_TOKENS;
@@ -1831,155 +1759,26 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		checkpointRoom === undefined || (pre.length === 0 && !summarizePriorSuffix)
 			? checkpointRoom
 			: checkpointRoom - (historyRoom ?? 0);
-	let memoryOffer: MemoryCompactionOffer | null = null;
-	// Every offer memory issued for this fold, chosen or declined: a fold that fails tells each of them, so a decline
-	// from a failed attempt never settles at a later commit.
-	const issuedOffers: MemoryCompactionOffer[] = [];
-	// The hook is memory's bookkeeping. A throw from it must never stop the raw fallback or replace the summary's own
-	// error, so it is swallowed here and its result ignored.
-	const tellOffer = (offer: MemoryCompactionOffer, outcome: MemoryOfferOutcome): void => {
-		try {
-			offer.onOutcome?.(outcome);
-		} catch {
-			// Ignored: see above.
-		}
-	};
-	// Once per fold: both concurrent split summaries fail when one does.
-	let offersSettledFailed = false;
-	const offersFailed = (): void => {
-		if (offersSettledFailed) return;
-		offersSettledFailed = true;
-		for (const offer of issuedOffers) tellOffer(offer, { kind: "failed" });
-	};
-	// Recorded only once a portable request carrying the offer is sent, so a
-	// request skipped as a repeat or replaced by a cheaper live prefix leaves no
-	// offer-used event behind.
-	let commitMemoryOffer: (() => void) | undefined;
-	let declineMemoryOffer: ((reason: string) => void) | undefined;
-	// A summary request sees whole tool results when they fit the summarizer's
-	// window beside its output room, else the largest per-result cap that fits,
-	// never below TOOL_RESULT_MAX_CHARS. The fixed 2000-char cap kept only a long
-	// read's opening even with the window nearly empty, so a checkpoint written
-	// between two reads and the answer lost every value past it and the answer
-	// filled the gap from the other file. The margin covers the chars/4 estimate
-	// running under real tokenization of code.
-	const summaryWindow = input.model.contextWindow;
-	const summaryInputBudget =
-		summaryWindow > 0
-			? Math.floor((summaryWindow - Math.min(maxTokens ?? summaryRoom, Math.floor(summaryWindow / 2))) * 0.8)
-			: 0;
 	// The previous context (the prior checkpoint and the suffix it kept live) shares the slice's tool-result cap and is
 	// priced with it: at the fixed floor a read the model last saw whole reached the next summary as its head and tail
 	// alone (CTX-6). Message clipping stays on the slice.
 	// A code read that would be clipped goes in as its signatures instead (CTX-17); one that fits stays whole.
 	const skeletons = await codeReadSkeletonsOf([...previousContextEntries, ...pre, ...turnPrefix]);
-	interface Serialized {
-		text: string;
-		previous: string;
-		options: SerializeConversationOptions;
-	}
-	const serializeWithinBudget = (
-		slice: readonly SessionEntry[],
-		previousEntries: readonly SessionEntry[],
-		build: (text: string, previous: string) => string,
-	): Serialized => {
-		const seen = seenBy(entries, slice);
-		const previousSeen = seenBy(entries, previousEntries);
-		const render = (toolResultMaxChars?: number, messageMaxChars?: number): Serialized => {
-			const caps = toolResultMaxChars === undefined ? {} : { toolResultMaxChars };
-			const options = { ...seen, skeletons, ...caps, ...(messageMaxChars === undefined ? {} : { messageMaxChars }) };
-			return {
-				text: serializeConversation(slice, options),
-				previous:
-					previousEntries.length > 0 ? serializeConversation(previousEntries, { ...previousSeen, skeletons, ...caps }) : "",
-				options,
-			};
-		};
-		const capped = render();
-		if (summaryInputBudget <= 0) return capped;
-		const price = (serialized: Serialized) =>
-			estimateAgentContextTokens({
-				systemPrompt,
-				messages: [buildUserMessage(build(serialized.text, serialized.previous))],
-			});
-		const whole = render(Number.POSITIVE_INFINITY);
-		if (price(whole) <= summaryInputBudget) return whole;
-		if ((whole.text === capped.text && whole.previous === capped.previous) || price(capped) >= summaryInputBudget) {
-			// Smallest tool-result cap still does not fit: one oversized user or
-			// assistant message would block every compaction, so clip message text
-			// for the summarizer only, halving down to a floor.
-			let messageMaxChars = capped.text.length;
-			let clipped = capped;
-			while (messageMaxChars > MESSAGE_MIN_CHARS) {
-				messageMaxChars = Math.max(MESSAGE_MIN_CHARS, Math.floor(messageMaxChars / 2));
-				clipped = render(undefined, messageMaxChars);
-				if (price(clipped) <= summaryInputBudget) return clipped;
-			}
-			return clipped;
-		}
-		let fits = TOOL_RESULT_MAX_CHARS;
-		let over = Math.max(whole.text.length, whole.previous.length);
-		while (over - fits > 1) {
-			const cap = Math.floor((fits + over) / 2);
-			if (price(render(cap)) <= summaryInputBudget) fits = cap;
-			else over = cap;
-		}
-		return render(fits);
-	};
-	const represent = (
-		slice: readonly SessionEntry[],
-		rawSlice: readonly SessionEntry[],
-		previousEntries: readonly SessionEntry[],
-		split: boolean,
-	): string => {
-		const buildWith = (text: string, previous: string) =>
-			split
-				? buildTurnPrefixUserText(text, input.instructions, previous, prefixRoom)
-				: buildUserText(text, input.instructions, previous, activeRequest, historyRoom);
-		const serialized = serializeWithinBudget(slice, previousEntries, buildWith);
-		const ordinary = serialized.text;
-		const build = (text: string) => buildWith(text, serialized.previous);
-		const raw = build(ordinary);
-		if (memoryOffer !== null || input.offerMemory === undefined) return raw;
-		const offer = input.offerMemory(rawSlice, ordinary, (refs) =>
-			serializeConversation(
-				slice.filter((entry) => refs.includes(entry.turnId)),
-				serialized.options,
-			),
-		);
-		if (offer) issuedOffers.push(offer);
-		const declined = (reason: string, facts: Record<string, unknown> = {}) => {
-			if (offer) tellOffer(offer, { kind: "declined", reason });
-			observationEvent("offer-declined", { reason, split, entries: slice.length, ...facts });
-			if (observationTracing()) traceObservation("offer-declined", { reason, split, entries: slice.length, ...facts });
-			return raw;
-		};
-		if (!offer) return declined("no-offer");
-		if (!offer.isCurrent()) return declined("not-current");
-		const proposed = build(offer.text);
-		const price = (userText: string) =>
-			estimateAgentContextTokens({ systemPrompt, messages: [buildUserMessage(userText)] });
-		const fits =
-			input.model.contextWindow > 0 && price(proposed) + (maxTokens ?? summaryRoom) + 64 <= input.model.contextWindow;
-		if (!fits) return declined("no-fit", { proposed: price(proposed), window: input.model.contextWindow });
-		const use = { originalInputTokens: price(raw), substitutedInputTokens: price(proposed) };
-		if (use.substitutedInputTokens >= use.originalInputTokens)
-			return declined("no-gain", { proposed: use.substitutedInputTokens, raw: use.originalInputTokens });
-		memoryOffer = offer;
-		declineMemoryOffer = (reason) => {
-			declined(reason, { proposed: use.substitutedInputTokens, raw: use.originalInputTokens });
-		};
-		commitMemoryOffer = () => {
-			offer.onUse?.(use);
-			if (observationTracing())
-				traceObservation("offer-used", {
-					receipt: offer.receipt,
-					...use,
-					retainedBoundary: firstKept?.turnId ?? null,
-				});
-		};
-		return proposed;
-	};
+	const { represent, offersFailed } = createFoldOffers(
+		{
+			input,
+			entries,
+			systemPrompt,
+			skeletons,
+			maxTokens,
+			summaryRoom,
+			historyRoom,
+			prefixRoom,
+			activeRequest,
+			firstKept,
+		},
+		fold,
+	);
 	const historyText =
 		pre.length > 0 || summarizePriorSuffix
 			? represent(
@@ -2056,7 +1855,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		return { ...emptyResult("repeat-no-gain"), summaryDigest };
 	}
 	const summaryParts: string[] = [];
-	let usage: CompactionUsage | undefined;
 	// T4: on the live main route the summary can be asked inside the cached request prefix, as one call that also
 	// covers a split turn. It is priced against the portable texts with memory's substitute already in them.
 	const live = await chooseLivePrefix().catch((error: unknown) => {
@@ -2074,7 +1872,7 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 				live.budget.maxTokens,
 				live.port,
 			);
-			usage = addCompactionUsage(usage, liveSummary.usage);
+			fold.usage = addCompactionUsage(fold.usage, liveSummary.usage);
 			if (liveSummary.text.length === 0)
 				throw tagCompactionFailure(new Error("compaction returned an empty history summary"), "checkpoint_format", "empty");
 			summaryParts.push(checkedHistorySummary(liveSummary.text));
@@ -2096,118 +1894,22 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		}
 	}
 	if (liveCovered) {
-		declineMemoryOffer?.("live-prefix-cheaper");
-		memoryOffer = null;
-	} else commitMemoryOffer?.();
-	// A reply the checkpoint validator refuses is asked for once more with the refusal in the request, on every pass
-	// (CLI-P5). The retry is an ordinary summary call; a failed call (provider, window, cap, stop) is never retried.
-	const checkedSummary = async (
-		userText: string,
-		history: boolean,
-		check: (text: string) => string,
-		call: CompactInput = input,
-	) => {
-		let request = userText;
-		for (let attempt = 0; ; attempt++) {
-			const reply = await runSummaryStream(
-				call,
-				history ? "compaction.history" : "compaction.split",
-				request,
-				systemPrompt,
-				maxTokens,
-			).catch((error: unknown) => {
-				offersFailed();
-				throw error;
-			});
-			usage = addCompactionUsage(usage, reply.usage);
-			try {
-				return check(reply.text);
-			} catch (error) {
-				if (attempt > 0 || compactionFailureOf(error, false).cause !== "checkpoint_format") {
-					offersFailed();
-					throw error;
-				}
-				if (call.signal?.aborted) {
-					// Stopped between a refused reply and its retry: the fold fails here, so its offers hear so (MD10).
-					offersFailed();
-					call.signal.throwIfAborted();
-				}
-				request = checkpointRetryText(userText, error, history);
-			}
-		}
-	};
-	const checkHistory = (text: string): string => {
-		if (text.length === 0)
-			throw tagCompactionFailure(new Error("compaction returned an empty history summary"), "checkpoint_format", "empty");
-		return checkedHistorySummary(text);
-	};
-	const checkPrefix = (text: string): string => {
-		if (text.length === 0)
-			throw tagCompactionFailure(
-				new Error("compaction returned an empty split-turn summary"),
-				"checkpoint_format",
-				"empty",
-			);
-		return `**Turn Context (split turn):**\n\n${text}`;
-	};
-	// MD10: with a second slot free, a split fold's two portable summaries run together. The requests are the serial
-	// ones and the results install history first. A failure cancels the sibling and commits nothing; a sibling that
-	// already completed reported its own call, so it is still charged.
-	let releaseSecondSlot: (() => void) | null = null;
-	if (!liveCovered && historyText !== undefined && prefixText !== undefined) {
-		try {
-			releaseSecondSlot = input.holdSecondSummarySlot?.() ?? null;
-		} catch (error) {
-			offersFailed();
-			throw error;
-		}
-	}
-	if (releaseSecondSlot !== null && historyText !== undefined && prefixText !== undefined) {
-		const sibling = new AbortController();
-		const signal = input.signal ? AbortSignal.any([input.signal, sibling.signal]) : sibling.signal;
-		// Progress is the two streams' sum, so the operator sees one count rather than two alternating.
-		const streamed: Array<{ tokens: number; limit?: number } | undefined> = [undefined, undefined];
-		const call = (index: 0 | 1): CompactInput => ({
-			...input,
-			signal,
-			...(input.onSummaryOutput
-				? {
-						onSummaryOutput: (written: { tokens: number; limit?: number }) => {
-							streamed[index] = written;
-							const limits = streamed.map((part) => part?.limit ?? maxTokens);
-							input.onSummaryOutput?.({
-								tokens: (streamed[0]?.tokens ?? 0) + (streamed[1]?.tokens ?? 0),
-								...(limits[0] !== undefined && limits[1] !== undefined ? { limit: limits[0] + limits[1] } : {}),
-							});
-						},
-					}
-				: {}),
-		});
-		let firstFailure: { error: unknown } | undefined;
-		const cancelSiblingOnFailure = (run: Promise<string>): Promise<string> =>
-			run.catch((error: unknown) => {
-				firstFailure ??= { error };
-				sibling.abort();
-				throw error;
-			});
-		try {
-			// Both settle before the slot is released: a cancelled request may still hold the server until it stops.
-			const parts = await Promise.allSettled([
-				cancelSiblingOnFailure(checkedSummary(historyText, true, checkHistory, call(0))),
-				cancelSiblingOnFailure(checkedSummary(prefixText, false, checkPrefix, call(1))),
-			]);
-			if (firstFailure !== undefined) throw firstFailure.error;
-			for (const part of parts) if (part.status === "fulfilled") summaryParts.push(part.value);
-		} finally {
-			releaseSecondSlot();
-		}
-	} else {
-		if (!liveCovered && historyText !== undefined)
-			summaryParts.push(await checkedSummary(historyText, true, checkHistory));
-		if (!liveCovered && prefixText !== undefined) summaryParts.push(await checkedSummary(prefixText, false, checkPrefix));
-	}
+		fold.declineMemoryOffer?.("live-prefix-cheaper");
+		fold.memoryOffer = null;
+	} else fold.commitMemoryOffer?.();
+	await summarizePortable({
+		input,
+		fold,
+		offersFailed,
+		systemPrompt,
+		maxTokens,
+		liveCovered,
+		historyText,
+		prefixText,
+		summaryParts,
+	});
 
-	if (memoryOffer !== null && !(memoryOffer as MemoryCompactionOffer).isCurrent()) {
+	if (fold.memoryOffer !== null && !(fold.memoryOffer as MemoryCompactionOffer).isCurrent()) {
 		offersFailed();
 		throw new Error("memory offer became stale during compaction");
 	}
@@ -2277,21 +1979,10 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		summaryDigest,
 		...(written.maxTokens !== undefined ? { summaryMaxTokens: written.maxTokens } : {}),
 		...(written.checkpointRoom !== undefined ? { summaryRoomTokens: written.checkpointRoom } : {}),
-		...(memoryOffer !== null ? { memoryReceipt: (memoryOffer as MemoryCompactionOffer).receipt } : {}),
-		...(usage !== undefined ? { usage } : {}),
+		...(fold.memoryOffer !== null ? { memoryReceipt: (fold.memoryOffer as MemoryCompactionOffer).receipt } : {}),
+		...(fold.usage !== undefined ? { usage: fold.usage } : {}),
 		...(skillContext !== undefined ? { skillContext } : {}),
 		...(userContext !== undefined ? { userContext } : {}),
-	};
-}
-
-/** A slice cut before the assistant message that followed it still holds results a model call read. */
-function seenBy(
-	entries: ReadonlyArray<SessionEntry>,
-	slice: ReadonlyArray<SessionEntry>,
-): { assistantFollows: boolean } {
-	const last = slice.length > 0 ? entries.lastIndexOf(slice[slice.length - 1] as SessionEntry) : -1;
-	return {
-		assistantFollows: last >= 0 && entries.slice(last + 1).some((e) => e.kind === "message" && e.role === "assistant"),
 	};
 }
 

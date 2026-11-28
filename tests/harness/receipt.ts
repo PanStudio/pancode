@@ -54,6 +54,7 @@ export function fixtureEnvelope(runId = "run-1"): RunEnvelope {
 		id: runId,
 		agentId: "coder",
 		executionRole: "builder",
+		ledgerLocator: null,
 		task: "run the test suite",
 		targetId: "local",
 		wireModelId: "model-a",
