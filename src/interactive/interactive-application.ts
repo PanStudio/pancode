@@ -15,7 +15,6 @@ import { immediateSequence } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { subscribeExtensionObservations } from "../domains/extensions/bus-observations.js";
-import { extensionOwnerLabel } from "../domains/extensions/owner-label.js";
 import { holdExitSummaryForLauncher } from "../domains/mux/workspace/exit-summary-handoff.js";
 import type { ThinkingLevel } from "../domains/providers/index.js";
 import { TuiAltScreen } from "../engine/tui.js";
@@ -25,13 +24,13 @@ import { createAppExtensions } from "./application/extensions.js";
 import { createAppPresentation } from "./application/presentation.js";
 import { createAppProjection } from "./application/projection.js";
 import type { ApplicationScope } from "./application/scope.js";
+import { createAppSlash } from "./application/slash.js";
 import type { ApplicationController } from "./application-controller.js";
 import { createArcadePhraseScreen } from "./arcade-overlay.js";
 import { warmTranscriptRender } from "./chat-panel.js";
 import { emitCommandNotice } from "./command-fallbacks.js";
-import { appendNotice, appendOperatorAside, OPERATOR_COMMAND_ENTRY } from "./command-output.js";
+import { appendNotice, appendOperatorAside } from "./command-output.js";
 import { presentContextCommands } from "./context-command-presentation.js";
-import { dispatchCouncilThroughRegistry } from "./council-dispatch.js";
 import { createDetachedBatchWake, detachedBatchDecisions } from "./detached-batch-wake.js";
 import { createDispatchSteering } from "./dispatch-steering.js";
 import { createEditorSubmitController, EDITOR_BASH_SHUTDOWN_MS, RESTORED_DRAFT_NOTICE } from "./editor-submit.js";
@@ -42,9 +41,8 @@ import { type DockKeyOrigin, pressFilesKey } from "./interactive-dock-keys.js";
 import { explainProtectedExit } from "./interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "./interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "./interactive-key-actions.js";
-import { appendReloadReport, createInteractiveReload } from "./interactive-reload.js";
 import { createProcessInteractiveShell, getActiveRenderTrace } from "./interactive-shell.js";
-import { createInteractiveSlashRuntime, resolveAvailableThinkingLevels } from "./interactive-slash-runtime.js";
+import { resolveAvailableThinkingLevels } from "./interactive-slash-runtime.js";
 import { createInteractiveSubscriptions } from "./interactive-subscriptions.js";
 import { createInteractiveTickers } from "./interactive-tickers.js";
 import { releaseRegularDock, returnToLiveEdge } from "./layout.js";
@@ -62,7 +60,6 @@ import { settleChatBeforeSessionSwitch } from "./session-switch-settlement.js";
 import { createSessionTranscript } from "./session-transcript.js";
 import { createSteerReceipts } from "./steer-receipts.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
-import { ambientDrawingPlace, hasExtensionDrawing, opensOwnSurface } from "./surfaces/ambient.js";
 import { workersDockHiddenNotice } from "./watch-pane.js";
 import { WORKER_SETTLED_ENTRY } from "./worker-replay.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
@@ -170,7 +167,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		chat: deps.chat,
 		refreshStatus: () => refreshPresentationFooter(),
 	});
-	const { readStructuredEntries, recordSubmittedTurn } = sessionTranscript;
+	const { readStructuredEntries } = sessionTranscript;
 	const exitSummary = createExitSummaryCollector({
 		bus: deps.bus,
 		telemetry: deps.telemetry,
@@ -225,6 +222,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		exitSummary,
 		sessionFile,
 		refreshLiveWorkspaceGit,
+		renderTrace,
+		liveEdge,
 		get refreshPresentationFooter() {
 			return refreshPresentationFooter;
 		},
@@ -277,6 +276,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get showMachineTurn() {
 			return showMachineTurn;
 		},
+		get startNewSession() {
+			return startNewSession;
+		},
 		get watchPane() {
 			return watchPane;
 		},
@@ -308,7 +310,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	} = appExtensions;
 	const appPresentation = createAppPresentation(scope);
 	const {
-		projectTrust,
 		presentation,
 		keybindings,
 		chatPanel,
@@ -318,7 +319,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		footer,
 		notifications,
 		notify,
-		dismissContextBootstrapNotices,
 		announceTaskMemorySeedOffer,
 		editor,
 		dispatchBoard,
@@ -339,8 +339,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const appProjection = createAppProjection(scope);
 	const {
 		eventProjection,
-		toolRegistry,
-		interopSurface,
 		recordFeature,
 		expandSubmitCancellable,
 		cancelSubmitExpansions,
@@ -348,216 +346,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		openArcadeEgg,
 		interactiveRestart,
 	} = appProjection;
-	const slashRuntime = createInteractiveSlashRuntime({
-		recordFeature,
-		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
-		keyboardActions: {
-			menuLabel: (letter) => {
-				const target = keybindings.leaderTargets().find((candidate) => candidate.key === letter);
-				return target
-					? `${keybindings.actionLabel(target.id)} (${keybindings.getLabel(target.id)})`
-					: `Ctrl+G ${letter.toUpperCase()}`;
-			},
-		},
-		...(operatorExtensions ? { operatorExtensions } : {}),
-		...(devSession ? { extensionDev: devSession.command } : {}),
-		...(ambientSurfaces ? { showExtensionCard: (card) => ambientSurfaces.showCard(card) } : {}),
-		showExtensionOutput: (invocation, output, id) => {
-			const generation = operatorExtensions?.entries().find((entry) => entry.id === id)?.generation;
-			const valid = () =>
-				operatorExtensions
-					?.entries()
-					.some((entry) => entry.id === id && entry.state === "ready" && entry.generation === generation) ?? false;
-			if (!valid()) {
-				slashRuntime.context.notice(
-					"warn",
-					`/${invocation}: extension ${id} reloaded before its result arrived, so nothing was shown. Run it again.`,
-				);
-				return;
-			}
-			// An operator who typed the command is owed a visible answer. Surface events
-			// and persistent entries draw the result, but a footer status or band can
-			// change by nothing, or not at all, so the text still reaches the transcript
-			// unless the result opened something of its own.
-			if (output.text && !opensOwnSurface(output))
-				slashRuntime.context.showReference?.({
-					command: invocation,
-					source: extensionOwnerLabel(id),
-					kind: "result",
-					text: output.text,
-				});
-			else if (!output.text && !hasExtensionDrawing(output))
-				slashRuntime.context.notice("info", `/${invocation} ran and returned nothing to show.`);
-			else if (!output.text && !opensOwnSurface(output))
-				slashRuntime.context.notice("info", `/${invocation} ran; its result is in ${ambientDrawingPlace(output)}.`);
-		},
-		io,
-		bus: deps.bus,
-		dispatch: deps.dispatch,
-		...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
-		...(deps.session ? { session: deps.session } : {}),
-		providers: deps.providers,
-		chat: deps.chat,
-		chatPanel: {
-			appendReplayBlock: (...args) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(...args), "slash-output"),
-			appendUser: (text, status) => chatRenderer.mutate(() => chatPanel.appendUser(text, status), "user-submit"),
-		},
-		beforeSemanticSubmit: () => chatRenderer.flush(),
-		returnToLiveEdge: liveEdge,
-		// A `/run` or `/delegate` echo is recorded like the run it starts, so a
-		// resumed session states the command above its card. Best effort, and
-		// never model context.
-		recordOperatorCommand: (text) => {
-			try {
-				sessionTranscript.ensureSessionForLocalEntry();
-				if (!deps.session?.current()) return;
-				deps.session.appendEntry({
-					kind: "custom",
-					customType: OPERATOR_COMMAND_ENTRY,
-					parentTurnId: deps.session.leafId() ?? null,
-					data: { text },
-				});
-			} catch {
-				// Best effort; the live echo already rendered.
-			}
-		},
-		settleVisibleFrame: (reason) => chatRenderer.flushAndCommit(reason),
-		...(deps.resources ? { resources: deps.resources } : {}),
-		...(deps.mcpSubmit
-			? {
-					mcpPromptClaims: (token: string) =>
-						deps.mcpSubmit?.promptCommands().some((row) => `${row.serverId}:${row.name}` === token) === true,
-				}
-			: {}),
-		...(deps.extensions ? { extensions: deps.extensions } : {}),
-		...(deps.reloadExtensions ? { reloadExtensions: deps.reloadExtensions } : {}),
-		...(deps.reloadPlugins ? { reloadPlugins: deps.reloadPlugins } : {}),
-		...(deps.mcpStatuses ? { mcpStatuses: deps.mcpStatuses } : {}),
-		...(interopSurface ? { interop: interopSurface } : {}),
-		...(deps.agents ? { agents: deps.agents } : {}),
-		...(deps.share ? { share: deps.share } : {}),
-		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
-		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		...settingActions,
-		...(deps.onCompact ? { onCompact: deps.onCompact } : {}),
-		...(deps.onRecoverHandoff ? { onRecoverHandoff: deps.onRecoverHandoff } : {}),
-		...(deps.onInit ? { onInit: deps.onInit } : {}),
-		...(deps.onContextClear ? { onContextClear: deps.onContextClear } : {}),
-		...(deps.onContextRefresh ? { onContextRefresh: deps.onContextRefresh } : {}),
-		stateDir: deps.stateDir,
-		shutdown: () => applicationController.shutdown(),
-		reloadClasses: createInteractiveReload(
-			deps.reloadClasses,
-			operatorExtensions,
-			(level, text) => slashRuntime.notice(level, text),
-			(report) => appendReloadReport(report, busNoticeSink),
-			() => openExtensionsOverlayState(),
-			() => projectTrust.reloaded(),
-		),
-		restart: interactiveRestart,
-		openProjectTrust: () => projectTrust.open(),
-		startUpgrade: () => {
-			// Keep package-manager and lifecycle code out of boot. The footer does
-			// no more than point at /upgrade; this graph loads only after the operator
-			// explicitly asks to review it.
-			void import("./interactive-upgrade.js")
-				.then(({ createInteractiveUpgradeFlow }) => {
-					scope.upgradeFlow ??= createInteractiveUpgradeFlow({
-						runningVersion: readPancodeVersion(),
-						openAskUser: (questions, options) => openTransientAskUserOverlayState(questions, options),
-						notify,
-						record: (level, text) => appendNotice(level, text, busNoticeSink),
-						isIdle: () => {
-							const queue = deps.chat.queuedMessages();
-							return (
-								overlayLifecycle.getState() === "closed" &&
-								editor.getText().length === 0 &&
-								!scope.leaderArmed &&
-								!scope.shutdownArmed &&
-								!operatorExtensions?.busy &&
-								!editorSubmit.hasActiveEditorBash() &&
-								!deps.chat.isStreaming() &&
-								deps.chat.turnPreparation().phase === "idle" &&
-								deps.dispatch.snapshot().running.length === 0 &&
-								queue.steer.length + queue.followUp.length === 0
-							);
-						},
-						dismissUpdateHint: () => scope.updateMonitor?.dismiss(),
-						shutdown: () => {
-							void applicationController.shutdown();
-						},
-						signal: updateAbort.signal,
-						cwd: process.cwd(),
-						armDeferredUpdate,
-					});
-					scope.upgradeFlow.start();
-				})
-				.catch((error) =>
-					notify(
-						"error",
-						`Upgrade controls could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
-						"lifecycle:upgrade-load-failed",
-					),
-				);
-		},
-		requestRender: () => tui.requestRender(),
-		refreshFooter: () => footer.refresh(),
-		dismissContextBootstrapNotices,
-		recordSubmittedTurn,
-		readStructuredEntries,
-		expandSubmit: expandSubmitCancellable,
-		...(renderTrace ? { onSubmitPhase: (seq, phase) => renderTrace.recordSubmitPhase(seq, phase) } : {}),
-		openAskUser: (questions, options) => openAskUserOverlayState(questions, options),
-		openTransientAskUser: (questions, options) => openTransientAskUserOverlayState(questions, options),
-		arcadeEgg: openArcadeEgg,
-		openSkillsHub: (request) => openSkillsHubState(request),
-		openUsage: (tab) => openUsageOverlayState(tab),
-		openSideQuestion: (question) => openSideQuestionOverlayState(question),
-		openDraft: (request, count) => openDraftOverlayState(request, count),
-		startHandoff: (goal) => startHandoffState(goal),
-		openReport: (request) => openReportState(request),
-		showReportStatus: () => showReportStatusState(),
-		forgetReport: (id) => forgetReportState(id),
-		startFleetRun: (name, vars, options) => startFleetRunState(name, vars, options),
-		openFleetRuns: () => toggleDispatchBoardOverlay(),
-		...(toolRegistry
-			? {
-					runCouncilDispatch: (args, turnConstraints) => dispatchCouncilThroughRegistry(toolRegistry, args, turnConstraints),
-				}
-			: {}),
-		openContextView: () => openContextViewOverlayState(),
-		openTasks: () => openTasksOverlayState(),
-		openDecisions: () => openDecisionsOverlayState(),
-		openMemory: () => openMemoryOverlayState(),
-		...(deps.seedTaskMemory ? { seedTaskMemory: deps.seedTaskMemory } : {}),
-		openView: (filter) => openViewOverlayState(filter),
-		...(deps.panes ? { panes: deps.panes } : {}),
-		attach: attachController,
-		...(loopJobs ? { jobs: loopJobs.jobs } : {}),
-		openModel: () => openModelOverlayState(),
-		applyModelSession: (ref) => applyModelSessionState(ref),
-		openSettings: (area) => {
-			if (!area) return openSettingsOverlayState();
-			openSettingsOverlayState(area);
-		},
-		openResume: (target) => openResumeOverlayState(target),
-		startNewSession: () => void startNewSession(),
-		openTree: () => openTreeOverlayState(),
-		openRewind: () => openRewindOverlayState(),
-		openMessagePicker: (name) => openMessagePickerOverlayState(name),
-		openHelp: (query) => openHelpOverlayState(query),
-		openExtensions: () => openExtensionsOverlayState(),
-		openInterop: () => openInteropOverlayState(),
-		openContextReset: () => openContextResetOverlayState(),
-		openThinkingLevel: (choices, current, onPick) => openThinkingLevelOverlayState(choices, current, onPick),
-		setEditorText: (text) => editor.setText(text),
-		restoreRefusedDraft: (text) => {
-			if (editor.getText().trim().length === 0) editor.setLiteralText(text);
-		},
-		// What the operator can share is what the operator can see: the panel's
-		// blocks, live or replayed, rather than the reducer's routing table.
-		listWorkerRuns: () => chatPanel.workerStates(),
-	});
+	const slashRuntime = createAppSlash(scope);
 
 	const steerReceipts = createSteerReceipts({
 		bus: deps.bus,
@@ -787,38 +576,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		suspendTerminalAsync,
 		onOperatorParked: () => desktopNotifications.approvalParked(),
 	});
-	const {
-		closeOverlay,
-		openAskUserOverlayState,
-		openTransientAskUserOverlayState,
-		openUsageOverlayState,
-		openSideQuestionOverlayState,
-		openDraftOverlayState,
-		startHandoffState,
-		openReportState,
-		showReportStatusState,
-		forgetReportState,
-		startFleetRunState,
-		openContextViewOverlayState,
-		openContextResetOverlayState,
-		openThinkingLevelOverlayState,
-		openTasksOverlayState,
-		openDecisionsOverlayState,
-		openMemoryOverlayState,
-		openViewOverlayState,
-		openModelOverlayState,
-		applyModelSessionState,
-		openSettingsOverlayState,
-		openResumeOverlayState,
-		openTreeOverlayState,
-		openRewindOverlayState,
-		openMessagePickerOverlayState,
-		openHelpOverlayState,
-		openSkillsHubState,
-		openExtensionsOverlayState,
-		openInteropOverlayState,
-		toggleDispatchBoardOverlay,
-	} = overlayLifecycle;
+	const { closeOverlay, openTransientAskUserOverlayState, openResumeOverlayState, toggleDispatchBoardOverlay } =
+		overlayLifecycle;
 
 	const dispatchSteering = createDispatchSteering({
 		getSelectedRow: () => dispatchBoard.selectedRow(),

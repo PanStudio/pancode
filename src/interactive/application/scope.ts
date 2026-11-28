@@ -17,7 +17,7 @@ import type { EditorSubmitController } from "../editor-submit.js";
 import type { createExitSummaryCollector } from "../exit-summary-collector.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import type { InteractivePresentation } from "../interactive-presentation.js";
-import type { createProcessInteractiveShell } from "../interactive-shell.js";
+import type { createProcessInteractiveShell, getActiveRenderTrace } from "../interactive-shell.js";
 import type { InteractiveSlashRuntime } from "../interactive-slash-runtime.js";
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import type { createSessionFileRecorder } from "../session-file.js";
@@ -47,6 +47,8 @@ export interface ApplicationScope {
 	readonly exitSummary: ReturnType<typeof createExitSummaryCollector>;
 	readonly sessionFile: ReturnType<typeof createSessionFileRecorder> | null;
 	readonly refreshLiveWorkspaceGit: WorkspaceFacts["refreshLiveWorkspaceGit"];
+	readonly renderTrace: ReturnType<typeof getActiveRenderTrace>;
+	readonly liveEdge: () => void;
 	refreshPresentationFooter: () => void;
 
 	/**
@@ -86,6 +88,7 @@ export interface ApplicationScope {
 	readonly editorSubmit: EditorSubmitController;
 	readonly interactiveRestart: (continuation?: string, chain?: number) => void;
 	readonly showMachineTurn: (text: string, origin: string) => void;
+	readonly startNewSession: () => Promise<void>;
 	readonly watchPane: PanesWatchController | null;
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;

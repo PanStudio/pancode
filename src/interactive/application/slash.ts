@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+/**
+ * The interactive application's slash stage: the slash runtime, wired to the overlays, the editor submit
+ * controller and the application controller that later stages build.
+ */
+
+import { readPancodeVersion } from "../../core/package-root.js";
+import { extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
+import { appendNotice, OPERATOR_COMMAND_ENTRY } from "../command-output.js";
+import { dispatchCouncilThroughRegistry } from "../council-dispatch.js";
+import { appendReloadReport, createInteractiveReload } from "../interactive-reload.js";
+import { createInteractiveSlashRuntime } from "../interactive-slash-runtime.js";
+import { ambientDrawingPlace, hasExtensionDrawing, opensOwnSurface } from "../surfaces/ambient.js";
+import type { ApplicationScope } from "./scope.js";
+
+export function createAppSlash(scope: ApplicationScope) {
+	const { deps, tui, sessionTranscript, readStructuredEntries, renderTrace, liveEdge } = scope;
+	const { recordSubmittedTurn } = sessionTranscript;
+	const { updateAbort, armDeferredUpdate, operatorExtensions, devSession, ambientSurfaces } = scope.appExtensions;
+	const {
+		projectTrust,
+		keybindings,
+		chatPanel,
+		footer,
+		notify,
+		dismissContextBootstrapNotices,
+		editor,
+		chatRenderer,
+		io,
+		settingActions,
+		busNoticeSink,
+		loopJobs,
+		attachController,
+	} = scope.appPresentation;
+	const { toolRegistry, interopSurface, recordFeature, expandSubmitCancellable, openArcadeEgg, interactiveRestart } =
+		scope.appProjection;
+	const slashRuntime = createInteractiveSlashRuntime({
+		recordFeature,
+		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
+		keyboardActions: {
+			menuLabel: (letter) => {
+				const target = keybindings.leaderTargets().find((candidate) => candidate.key === letter);
+				return target
+					? `${keybindings.actionLabel(target.id)} (${keybindings.getLabel(target.id)})`
+					: `Ctrl+G ${letter.toUpperCase()}`;
+			},
+		},
+		...(operatorExtensions ? { operatorExtensions } : {}),
+		...(devSession ? { extensionDev: devSession.command } : {}),
+		...(ambientSurfaces ? { showExtensionCard: (card) => ambientSurfaces.showCard(card) } : {}),
+		showExtensionOutput: (invocation, output, id) => {
+			const generation = operatorExtensions?.entries().find((entry) => entry.id === id)?.generation;
+			const valid = () =>
+				operatorExtensions
+					?.entries()
+					.some((entry) => entry.id === id && entry.state === "ready" && entry.generation === generation) ?? false;
+			if (!valid()) {
+				slashRuntime.context.notice(
+					"warn",
+					`/${invocation}: extension ${id} reloaded before its result arrived, so nothing was shown. Run it again.`,
+				);
+				return;
+			}
+			// An operator who typed the command is owed a visible answer. Surface events
+			// and persistent entries draw the result, but a footer status or band can
+			// change by nothing, or not at all, so the text still reaches the transcript
+			// unless the result opened something of its own.
+			if (output.text && !opensOwnSurface(output))
+				slashRuntime.context.showReference?.({
+					command: invocation,
+					source: extensionOwnerLabel(id),
+					kind: "result",
+					text: output.text,
+				});
+			else if (!output.text && !hasExtensionDrawing(output))
+				slashRuntime.context.notice("info", `/${invocation} ran and returned nothing to show.`);
+			else if (!output.text && !opensOwnSurface(output))
+				slashRuntime.context.notice("info", `/${invocation} ran; its result is in ${ambientDrawingPlace(output)}.`);
+		},
+		io,
+		bus: deps.bus,
+		dispatch: deps.dispatch,
+		...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
+		...(deps.session ? { session: deps.session } : {}),
+		providers: deps.providers,
+		chat: deps.chat,
+		chatPanel: {
+			appendReplayBlock: (...args) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(...args), "slash-output"),
+			appendUser: (text, status) => chatRenderer.mutate(() => chatPanel.appendUser(text, status), "user-submit"),
+		},
+		beforeSemanticSubmit: () => chatRenderer.flush(),
+		returnToLiveEdge: liveEdge,
+		// A `/run` or `/delegate` echo is recorded like the run it starts, so a
+		// resumed session states the command above its card. Best effort, and
+		// never model context.
+		recordOperatorCommand: (text) => {
+			try {
+				sessionTranscript.ensureSessionForLocalEntry();
+				if (!deps.session?.current()) return;
+				deps.session.appendEntry({
+					kind: "custom",
+					customType: OPERATOR_COMMAND_ENTRY,
+					parentTurnId: deps.session.leafId() ?? null,
+					data: { text },
+				});
+			} catch {
+				// Best effort; the live echo already rendered.
+			}
+		},
+		settleVisibleFrame: (reason) => chatRenderer.flushAndCommit(reason),
+		...(deps.resources ? { resources: deps.resources } : {}),
+		...(deps.mcpSubmit
+			? {
+					mcpPromptClaims: (token: string) =>
+						deps.mcpSubmit?.promptCommands().some((row) => `${row.serverId}:${row.name}` === token) === true,
+				}
+			: {}),
+		...(deps.extensions ? { extensions: deps.extensions } : {}),
+		...(deps.reloadExtensions ? { reloadExtensions: deps.reloadExtensions } : {}),
+		...(deps.reloadPlugins ? { reloadPlugins: deps.reloadPlugins } : {}),
+		...(deps.mcpStatuses ? { mcpStatuses: deps.mcpStatuses } : {}),
+		...(interopSurface ? { interop: interopSurface } : {}),
+		...(deps.agents ? { agents: deps.agents } : {}),
+		...(deps.share ? { share: deps.share } : {}),
+		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
+		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
+		...settingActions,
+		...(deps.onCompact ? { onCompact: deps.onCompact } : {}),
+		...(deps.onRecoverHandoff ? { onRecoverHandoff: deps.onRecoverHandoff } : {}),
+		...(deps.onInit ? { onInit: deps.onInit } : {}),
+		...(deps.onContextClear ? { onContextClear: deps.onContextClear } : {}),
+		...(deps.onContextRefresh ? { onContextRefresh: deps.onContextRefresh } : {}),
+		stateDir: deps.stateDir,
+		shutdown: () => scope.applicationController.shutdown(),
+		reloadClasses: createInteractiveReload(
+			deps.reloadClasses,
+			operatorExtensions,
+			(level, text) => slashRuntime.notice(level, text),
+			(report) => appendReloadReport(report, busNoticeSink),
+			() => scope.overlayLifecycle.openExtensionsOverlayState(),
+			() => projectTrust.reloaded(),
+		),
+		restart: interactiveRestart,
+		openProjectTrust: () => projectTrust.open(),
+		startUpgrade: () => {
+			// Keep package-manager and lifecycle code out of boot. The footer does
+			// no more than point at /upgrade; this graph loads only after the operator
+			// explicitly asks to review it.
+			void import("../interactive-upgrade.js")
+				.then(({ createInteractiveUpgradeFlow }) => {
+					scope.upgradeFlow ??= createInteractiveUpgradeFlow({
+						runningVersion: readPancodeVersion(),
+						openAskUser: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+						notify,
+						record: (level, text) => appendNotice(level, text, busNoticeSink),
+						isIdle: () => {
+							const queue = deps.chat.queuedMessages();
+							return (
+								scope.overlayLifecycle.getState() === "closed" &&
+								editor.getText().length === 0 &&
+								!scope.leaderArmed &&
+								!scope.shutdownArmed &&
+								!operatorExtensions?.busy &&
+								!scope.editorSubmit.hasActiveEditorBash() &&
+								!deps.chat.isStreaming() &&
+								deps.chat.turnPreparation().phase === "idle" &&
+								deps.dispatch.snapshot().running.length === 0 &&
+								queue.steer.length + queue.followUp.length === 0
+							);
+						},
+						dismissUpdateHint: () => scope.updateMonitor?.dismiss(),
+						shutdown: () => {
+							void scope.applicationController.shutdown();
+						},
+						signal: updateAbort.signal,
+						cwd: process.cwd(),
+						armDeferredUpdate,
+					});
+					scope.upgradeFlow.start();
+				})
+				.catch((error) =>
+					notify(
+						"error",
+						`Upgrade controls could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
+						"lifecycle:upgrade-load-failed",
+					),
+				);
+		},
+		requestRender: () => tui.requestRender(),
+		refreshFooter: () => footer.refresh(),
+		dismissContextBootstrapNotices,
+		recordSubmittedTurn,
+		readStructuredEntries,
+		expandSubmit: expandSubmitCancellable,
+		...(renderTrace ? { onSubmitPhase: (seq, phase) => renderTrace.recordSubmitPhase(seq, phase) } : {}),
+		openAskUser: (questions, options) => scope.overlayLifecycle.openAskUserOverlayState(questions, options),
+		openTransientAskUser: (questions, options) =>
+			scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+		arcadeEgg: openArcadeEgg,
+		openSkillsHub: (request) => scope.overlayLifecycle.openSkillsHubState(request),
+		openUsage: (tab) => scope.overlayLifecycle.openUsageOverlayState(tab),
+		openSideQuestion: (question) => scope.overlayLifecycle.openSideQuestionOverlayState(question),
+		openDraft: (request, count) => scope.overlayLifecycle.openDraftOverlayState(request, count),
+		startHandoff: (goal) => scope.overlayLifecycle.startHandoffState(goal),
+		openReport: (request) => scope.overlayLifecycle.openReportState(request),
+		showReportStatus: () => scope.overlayLifecycle.showReportStatusState(),
+		forgetReport: (id) => scope.overlayLifecycle.forgetReportState(id),
+		startFleetRun: (name, vars, options) => scope.overlayLifecycle.startFleetRunState(name, vars, options),
+		openFleetRuns: () => scope.overlayLifecycle.toggleDispatchBoardOverlay(),
+		...(toolRegistry
+			? {
+					runCouncilDispatch: (args, turnConstraints) => dispatchCouncilThroughRegistry(toolRegistry, args, turnConstraints),
+				}
+			: {}),
+		openContextView: () => scope.overlayLifecycle.openContextViewOverlayState(),
+		openTasks: () => scope.overlayLifecycle.openTasksOverlayState(),
+		openDecisions: () => scope.overlayLifecycle.openDecisionsOverlayState(),
+		openMemory: () => scope.overlayLifecycle.openMemoryOverlayState(),
+		...(deps.seedTaskMemory ? { seedTaskMemory: deps.seedTaskMemory } : {}),
+		openView: (filter) => scope.overlayLifecycle.openViewOverlayState(filter),
+		...(deps.panes ? { panes: deps.panes } : {}),
+		attach: attachController,
+		...(loopJobs ? { jobs: loopJobs.jobs } : {}),
+		openModel: () => scope.overlayLifecycle.openModelOverlayState(),
+		applyModelSession: (ref) => scope.overlayLifecycle.applyModelSessionState(ref),
+		openSettings: (area) => {
+			if (!area) return scope.overlayLifecycle.openSettingsOverlayState();
+			scope.overlayLifecycle.openSettingsOverlayState(area);
+		},
+		openResume: (target) => scope.overlayLifecycle.openResumeOverlayState(target),
+		startNewSession: () => void scope.startNewSession(),
+		openTree: () => scope.overlayLifecycle.openTreeOverlayState(),
+		openRewind: () => scope.overlayLifecycle.openRewindOverlayState(),
+		openMessagePicker: (name) => scope.overlayLifecycle.openMessagePickerOverlayState(name),
+		openHelp: (query) => scope.overlayLifecycle.openHelpOverlayState(query),
+		openExtensions: () => scope.overlayLifecycle.openExtensionsOverlayState(),
+		openInterop: () => scope.overlayLifecycle.openInteropOverlayState(),
+		openContextReset: () => scope.overlayLifecycle.openContextResetOverlayState(),
+		openThinkingLevel: (choices, current, onPick) =>
+			scope.overlayLifecycle.openThinkingLevelOverlayState(choices, current, onPick),
+		setEditorText: (text) => editor.setText(text),
+		restoreRefusedDraft: (text) => {
+			if (editor.getText().trim().length === 0) editor.setLiteralText(text);
+		},
+		// What the operator can share is what the operator can see: the panel's
+		// blocks, live or replayed, rather than the reducer's routing table.
+		listWorkerRuns: () => chatPanel.workerStates(),
+	});
+	return slashRuntime;
+}
