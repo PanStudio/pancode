@@ -1506,6 +1506,31 @@ describe("gateway MCP capabilities", () => {
 		strictEqual(existsSync(scene.markerPath), false);
 	});
 
+	it("reaches an MCP capability through the gateway when the turn admits it by a * glob", async () => {
+		const scene = scenario();
+		ok(trustMcpServer({ cwd: scene.project, configDir: scene.configDir, id: "fake", actionClass: "read" }).ok);
+		const { registry, source } = wire(scene);
+		open.push(source);
+		const scope = { turnConstraints: { allowedTools: [ToolNames.Read, "mcp_fake__*"] } };
+		const listing = payloadOf(
+			await registry.invoke({ tool: ToolNames.Gateway, args: { op: "find", server: "fake", refresh: true } }, scope),
+		);
+		const servers = listing.servers as Array<Record<string, unknown>>;
+		ok((servers.find((server) => server.id === "fake")?.tools as string[]).includes(ECHO));
+		const call = await registry.invoke(
+			{ tool: ToolNames.Gateway, args: { op: "call", capability: ECHO, args: { text: "glob" } } },
+			scope,
+		);
+		if (call.kind !== "ok") throw new Error(JSON.stringify(call));
+		strictEqual(call.result.kind, "ok", JSON.stringify(call.result));
+		const outside = await registry.invoke(
+			{ tool: ToolNames.Gateway, args: { op: "call", capability: ECHO, args: { text: "x" } } },
+			{ turnConstraints: { allowedTools: [ToolNames.Read, "mcp_other__*"] } },
+		);
+		if (outside.kind !== "ok" || outside.result.kind !== "error") throw new Error(JSON.stringify(outside));
+		ok(outside.result.message.includes("not on this run's admitted tool surface"));
+	});
+
 	it("takes the capability's action class from trust: unknown asks in default and runs in yolo", async () => {
 		const scene = scenario();
 		ok(
