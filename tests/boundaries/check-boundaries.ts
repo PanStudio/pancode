@@ -803,7 +803,7 @@ const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
 	["src/domains/mux/socket-client.ts#createMuxClient", 553],
 	["src/domains/providers/extension.ts#createProvidersBundle", 625],
 	["src/domains/resources/hub-validation.ts#validateHubPack", 564],
-	["src/domains/safety/policy-engine.ts#createSafetyPolicyEngine", 1238],
+	["src/domains/safety/policy-engine.ts#createSafetyPolicyEngine", 1084],
 	["src/domains/scheduling/job-controller.ts#createJobController", 979],
 	["src/domains/memory/compaction/compact.ts#compactWithCalls", 738],
 	["src/domains/session/extension.ts#createSessionBundle", 505],
