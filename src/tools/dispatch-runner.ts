@@ -48,6 +48,7 @@ import { REVIEW_SINGLE_TASK_MESSAGE, reviewGateResult, runReviewGated } from "./
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-scout.js";
 import type {
+	DispatchAddToCollectiveExecutionSnapshot,
 	DispatchApplyWinnerExecutionSnapshot,
 	DispatchLandExecutionSnapshot,
 	DispatchToolDeps,
@@ -99,6 +100,90 @@ async function runLandSnapshot(
 	return landing.outcome === "refused"
 		? { kind: "error", message: `dispatch: land ${snapshot.ref}: ${landing.detail}`, details }
 		: { kind: "ok", output: `dispatch land ${landing.branch ?? snapshot.ref}: ${landing.detail}.`, details };
+}
+
+/** `dispatch({ collective, ... })`: add one or more tasks to an open collective via a live R3 graph edit. */
+async function runCollectiveAddSnapshot(
+	deps: RegisteredDispatchToolDeps,
+	snapshot: DispatchAddToCollectiveExecutionSnapshot,
+	options: ToolInvokeOptions | undefined,
+): Promise<ToolResult> {
+	const handle = deps.dispatch.collectives?.get(snapshot.collective) ?? null;
+	if (handle === null) {
+		return {
+			kind: "error",
+			message: `dispatch: collective '${snapshot.collective}' is not open or cannot be edited from this session`,
+		};
+	}
+	const callerSession = options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null;
+	if (handle.ownerSessionId !== null && callerSession !== null && handle.ownerSessionId !== callerSession) {
+		return {
+			kind: "error",
+			message: `dispatch: collective '${snapshot.collective}' belongs to another session; only the owning session can edit its graph`,
+		};
+	}
+	const autonomy = deps.getAutonomy?.() ?? "default";
+	const approval =
+		options?.approval?.actionClass === "dispatch"
+			? { basis: "operator" as const, requestId: options.approval.requestId }
+			: autonomy === "yolo"
+				? { basis: "yolo" as const }
+				: snapshot.readOnly
+					? { basis: "read-only" as const }
+					: undefined;
+	const decisionRefs = activeDecisionRefs(deps.getDecisionBoard?.() ?? []);
+	const additions = snapshot.requests.map((rawRequest, index) => {
+		const stepId = snapshot.stepIds[index] ?? `add-${index + 1}`;
+		const authority = snapshot.authorities[index] ?? "read-only";
+		const contract = snapshot.contracts[index] ?? "code-report";
+		const depsList = snapshot.dependencies[index] ?? [];
+		const request: DispatchRequest = {
+			...structuredClone(rawRequest),
+			...(decisionRefs.length > 0 ? { decisionRefs } : {}),
+		};
+		const scope =
+			authority === "read-only" || authority === "verification" ? ("readonly" as const) : ("workspace" as const);
+		const writes = request.intent?.writeRoots;
+		return {
+			step: {
+				id: stepId,
+				kind: "agent" as const,
+				agentId: request.agentId,
+				executionRole: request.executionRole,
+				scope,
+				expectedResultContract: contract,
+				requestedAuthority: authority,
+				approvedAuthority: approval !== undefined ? authority : null,
+				dependencies: [...depsList],
+				task: request.task,
+				...(writes !== undefined && writes.length > 0 ? { writes: [...writes] } : {}),
+			},
+			request,
+		};
+	});
+	const result = await handle.applyEdit({
+		...(approval === undefined ? {} : { approval }),
+		add: additions,
+		...(snapshot.admitProposal === undefined ? {} : { refs: [snapshot.admitProposal] }),
+	});
+	if (!result.ok) {
+		return { kind: "error", message: `dispatch: ${result.reason}` };
+	}
+	const addedSteps = result.added.map((entry) => entry.stepId);
+	const proposalNote = snapshot.admitProposal === undefined ? "" : ` (admitting proposal ${snapshot.admitProposal})`;
+	return {
+		kind: "ok",
+		output: `added ${addedSteps.length} task(s) [${addedSteps.join(", ")}] to collective ${handle.collectiveId} (entry ${result.entryId})${proposalNote}.`,
+		details: {
+			mode: "collective-add",
+			collective: handle.collectiveId,
+			ledger: handle.ledgerId,
+			entryId: result.entryId,
+			addedSteps,
+			added: result.added,
+			...(snapshot.admitProposal === undefined ? {} : { admitProposal: snapshot.admitProposal }),
+		},
+	};
 }
 
 /** `dispatch list`: the agent roster. */
@@ -237,6 +322,7 @@ export async function runDispatchTool(
 	}
 	if (snapshot?.kind === "apply-winner")
 		return runApplyWinnerSnapshot(deps, admissionState, args, snapshot, options, gateTelemetry);
+	if (snapshot?.kind === "collective-add") return runCollectiveAddSnapshot(deps, snapshot, options);
 	if (snapshot?.kind !== "dispatch") {
 		return { kind: "error", message: "dispatch: trusted execution admission snapshot is unavailable" };
 	}
@@ -491,6 +577,8 @@ export async function runDispatchTool(
 					artifact: resolvedPlan,
 					requests,
 					reservationOwnerId,
+					ownerSessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
+					readOnlyPlan,
 					...(options?.signal === undefined ? {} : { signal: options.signal }),
 					register: (handle, agentId) =>
 						deps.runEvents.registerSingle(handle, agentId, fallbackProgressBus(deps)).completion,
@@ -511,6 +599,8 @@ export async function runDispatchTool(
 					...dispatchDetails(deps, "fleet", outcome.runs),
 					executionPlanHash: executable.hash,
 					skippedSteps: outcome.skipped,
+					...(outcome.collectiveId === undefined ? {} : { collectiveId: outcome.collectiveId }),
+					...(outcome.ledgerId === undefined ? {} : { ledgerId: outcome.ledgerId }),
 				};
 				const failed = outcome.runs.some((run) => run.receipt.exitCode !== 0) || outcome.skipped.length > 0;
 				return failed ? { kind: "error", message: output, details } : { kind: "ok", output, details };
@@ -524,7 +614,10 @@ export async function runDispatchTool(
 
 		if (snapshot.detach) {
 			try {
-				const started = await runDetached(deps, requests, options?.sessionId ?? null);
+				const started = await runDetached(deps, requests, options?.sessionId ?? null, {
+					readOnlyPlan,
+					...(reservationOwnerId === undefined ? {} : { reservationOwnerId }),
+				});
 				if (externalFailures.length === 0 || started.kind !== "ok") return started;
 				// An unapproved outside root drops only its own task; the approved ones run detached.
 				return {

@@ -58,7 +58,7 @@ import {
 	telemetrySessionDirectory,
 } from "../../src/core/telemetry/paths.js";
 import { defaultRunEventJournal } from "../../src/domains/dispatch/run-event-journal.js";
-import { runFeedPath } from "../../src/domains/dispatch/run-feed.js";
+import { flushRunFeed, runFeedPath } from "../../src/domains/dispatch/run-feed.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
 import { observationTracing, traceObservation } from "../../src/domains/memory/observation-events.js";
 import { createTaskMemoryTrace } from "../../src/domains/memory/task-memory-trace.js";
@@ -616,6 +616,7 @@ test("run feed telemetry names every worker frame it keeps and carries feed.json
 			});
 		display.terminal(runId, "succeeded");
 		await journal.close();
+		await flushRunFeed(runId);
 		const journaled = (await readCallJournal(join(directory, runId))).records.flatMap(({ record }) =>
 			record.k === "run.feed_appended"
 				? [[record.data.seq, record.data.body.kind === "event" ? record.data.body.type : record.data.body.kind]]

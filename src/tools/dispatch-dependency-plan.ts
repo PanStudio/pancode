@@ -287,3 +287,141 @@ export function sealDependencyPlan(
 	admission.state.trustedExecutionPlans.set(marked, deepFreeze(structuredClone(prepared.executionPlan)));
 	return marked;
 }
+
+function collectiveAdditionTaskRefs(
+	args: Record<string, unknown>,
+	count: number,
+): { ok: true; refs: DependencyTaskRef[] } | { ok: false; message: string } {
+	const tasks = args.tasks;
+	const refs: DependencyTaskRef[] = [];
+	if (Array.isArray(tasks)) {
+		for (const [index, item] of tasks.entries()) {
+			const rawId = isRecord(item) ? item.id : undefined;
+			const id = typeof rawId === "string" && rawId.trim().length > 0 ? rawId.trim() : `add-${index + 1}`;
+			if (!STEP_ID.test(id)) {
+				return {
+					ok: false,
+					message: `dispatch: added task ${index + 1} needs a valid id of letters, digits, '.', '_' or '-'`,
+				};
+			}
+			if (refs.some((ref) => ref.id === id)) {
+				return { ok: false, message: `dispatch: two added tasks share the id '${id}'` };
+			}
+			const rawDeps = isRecord(item) ? (item.depends_on ?? []) : [];
+			if (!Array.isArray(rawDeps) || rawDeps.some((dep) => typeof dep !== "string")) {
+				return { ok: false, message: `dispatch: task '${id}' depends_on must be an array of task or step ids` };
+			}
+			refs.push({ id, dependsOn: [...new Set(rawDeps as string[])] });
+		}
+		return { ok: true, refs };
+	}
+	for (let index = 0; index < count; index += 1) {
+		const rawId = index === 0 ? args.id : undefined;
+		const id = typeof rawId === "string" && rawId.trim().length > 0 ? rawId.trim() : `add-${index + 1}`;
+		if (!STEP_ID.test(id)) {
+			return {
+				ok: false,
+				message: "dispatch: added task needs a valid id of letters, digits, '.', '_' or '-'",
+			};
+		}
+		const rawDeps = index === 0 ? (args.depends_on ?? []) : [];
+		if (!Array.isArray(rawDeps) || rawDeps.some((dep) => typeof dep !== "string")) {
+			return { ok: false, message: `dispatch: task '${id}' depends_on must be an array of task or step ids` };
+		}
+		refs.push({ id, dependsOn: [...new Set(rawDeps as string[])] });
+	}
+	return { ok: true, refs };
+}
+
+/**
+ * Admit a live R3 addition of tasks to an open collective. Dependencies may refer to tasks already in the collective
+ * (including completed ones) or earlier tasks in this addition; the live collective controller validates the full
+ * resulting graph atomically at execution time.
+ */
+export function admitCollectiveAddition(
+	admission: DependencyPlanAdmission,
+	args: Record<string, unknown>,
+	parsed: { requests: DispatchRequest[]; positions: number[]; rejectedTasks: DispatchRejectedTask[] },
+	collective: string,
+	admitProposal?: string,
+): Record<string, unknown> {
+	try {
+		const refusal = dependencyPlanShapeRefusal(args, parsed.requests, parsed.rejectedTasks);
+		if (refusal !== null) return admission.fail(args, refusal);
+		const refsResult = collectiveAdditionTaskRefs(args, parsed.requests.length);
+		if (!refsResult.ok) return admission.fail(args, refsResult.message);
+		const specs = admission.deps.getAgentSpecs();
+		const yolo = admission.deps.getAutonomy?.() === "yolo";
+		const resolved = parsed.requests.map((request, index) => {
+			const ref = refsResult.refs[(parsed.positions[index] ?? index + 1) - 1];
+			if (ref === undefined) throw new Error("dispatch: collective addition task ids are incomplete");
+			const task = admission.resolveTask(request, "task", index + 1);
+			const resolution = admission.state.taskResolutions.get(task);
+			const spec = specs.find((candidate) => candidate.id === task.agent);
+			if (resolution === undefined) throw new Error(`dispatch: task '${ref.id}' has no resolved route`);
+			const authority = spec === undefined ? null : automationAuthority(spec.capabilityClass);
+			if (spec === undefined || authority === null) {
+				throw new Error(
+					`dispatch: task '${ref.id}' runs '${task.agent}'; a collective step runs a read-only, verification, artifact-write or workspace-edit recipe`,
+				);
+			}
+			return { ref, request, task, resolution, authority, contract: spec.resultContract.kind };
+		});
+		const readOnly = resolved.every(
+			({ authority, request, resolution }) =>
+				(authority === "read-only" || authority === "verification") &&
+				(request.intent?.writeRoots.length ?? 0) === 0 &&
+				resolution.node.kind === "local",
+		);
+		const basis = yolo ? "yolo-policy" : "operator-plan-approval";
+		const artifact: ResolvedDispatchPlanArtifact = {
+			version: 3,
+			topology: "fleet",
+			source: null,
+			maxWorkers: resolved.length,
+			onFailure: "stop",
+			tasks: resolved.map(({ ref, task, authority, contract }, index) => ({
+				...task,
+				stepId: ref.id,
+				dependencies: [...ref.dependsOn],
+				expectedResultContract: contract,
+				authorityGrant: { requested: authority, basis },
+				wave: 0,
+				role: "task" as const,
+				position: index + 1,
+			})),
+			costCeilingUsd: admission.costCeilingUsd(),
+			deadlineMs: timeoutMsArg(args) ?? null,
+		};
+		for (const [index, task] of artifact.tasks.entries()) {
+			const resolution = resolved[index]?.resolution;
+			if (resolution !== undefined) admission.state.taskResolutions.set(task, resolution);
+		}
+		const marked = admission.markReservedPlan(args, artifact);
+		const baseSnapshot = admission.dispatchExecutionSnapshot(marked, {
+			requests: parsed.requests,
+			positions: parsed.positions,
+			mode: "parallel",
+			review: undefined,
+			compete: undefined,
+			council: undefined,
+		});
+		if (baseSnapshot.kind !== "dispatch") {
+			return admission.fail(args, "dispatch: failed to build plan view for collective addition");
+		}
+		return admission.trustExecution(marked, {
+			kind: "collective-add",
+			collective,
+			planView: baseSnapshot.planView,
+			requests: parsed.requests,
+			stepIds: resolved.map(({ ref }) => ref.id),
+			dependencies: resolved.map(({ ref }) => [...ref.dependsOn]),
+			authorities: resolved.map(({ authority }) => authority),
+			contracts: resolved.map(({ contract }) => contract),
+			...(admitProposal === undefined ? {} : { admitProposal }),
+			readOnly,
+		});
+	} catch (error) {
+		return admission.fail(args, error);
+	}
+}

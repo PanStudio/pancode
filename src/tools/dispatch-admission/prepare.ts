@@ -28,6 +28,7 @@ import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispat
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import { councilVoterPersona, type dispatchRequestsFromArgs, stringArg, timeoutMsArg } from "../dispatch-arguments.js";
 import {
+	admitCollectiveAddition,
 	admitDependencyPlan,
 	type DependencyPlanAdmission,
 	dependencyTaskRefs,
@@ -177,6 +178,20 @@ export function prepareStrippedArguments(
 		}
 	} catch (error) {
 		return preparationFailure(args, error);
+	}
+	const collective = stringArg(args, "collective");
+	if (args.collective !== undefined && collective === undefined) {
+		return shapeRejection(args, "dispatch: collective must be a non-empty string");
+	}
+	const admitProposal = stringArg(args, "admit_proposal");
+	if (args.admit_proposal !== undefined && admitProposal === undefined) {
+		return shapeRejection(args, "dispatch: admit_proposal must be a non-empty string");
+	}
+	if (admitProposal !== undefined && collective === undefined) {
+		return shapeRejection(args, "dispatch: admit_proposal requires collective");
+	}
+	if (collective !== undefined) {
+		return admitCollectiveAddition(dependencyPlans, args, parsed, collective, admitProposal);
 	}
 	const dependency = dependencyTaskRefs(args);
 	if (!dependency.ok) return shapeRejection(args, dependency.message);

@@ -520,7 +520,9 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		prepareArguments,
 		describeDispatchPlan(args) {
 			const snapshot = state.trustedExecutionSnapshots.get(args);
-			if (snapshot?.kind === "dispatch" || snapshot?.kind === "playbook") return snapshot.planView;
+			if (snapshot?.kind === "dispatch" || snapshot?.kind === "playbook" || snapshot?.kind === "collective-add") {
+				return snapshot.planView;
+			}
 			const trusted = state.trustedResolvedPlans.get(args);
 			return trusted === undefined
 				? describeDispatchPlan(args)
@@ -532,7 +534,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			// Read from the trusted snapshot only: model-supplied plan fields were
 			// stripped during preparation and can neither add nor hide a check.
 			const snapshot = state.trustedExecutionSnapshots.get(args);
-			if (snapshot?.kind !== "dispatch") return [];
+			if (snapshot?.kind !== "dispatch" && snapshot?.kind !== "collective-add") return [];
 			const calls: HostEffectCall[] = [];
 			const seen = new Set<string>();
 			for (const request of snapshot.requests) {

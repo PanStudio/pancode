@@ -506,3 +506,112 @@ export function spliceExecutionPlan(
 		loops: plan.loops,
 	});
 }
+
+export interface ExecutionPlanGraphEdit {
+	add?: ReadonlyArray<ExecutionPlanAgentStep>;
+	revise?: ReadonlyArray<{
+		id: string;
+		task?: string;
+		dependencies?: ReadonlyArray<string>;
+		writes?: ReadonlyArray<string>;
+		scope?: ExecutionPlanScope;
+		agentId?: string;
+		executionRole?: ExecutionRole;
+		requestedAuthority?: AgentAutomationAuthority;
+		approvedAuthority?: AgentAutomationAuthority | null;
+		expectedResultContract?: ResultContract["kind"];
+		connection?: string;
+		profile?: string;
+	}>;
+	rewire?: ReadonlyArray<{ id: string; dependencies: ReadonlyArray<string> }>;
+	cancel?: ReadonlyArray<string>;
+}
+
+/**
+ * Recompile a running plan with one atomic R3 graph edit (spec 5.2).
+ * Cancelled steps remain in `steps` so existing dependents observe their cancellation and emit `task.skip`;
+ * added, revised, and rewired steps cannot depend on a cancelled step.
+ */
+export function applyGraphEditToExecutionPlan(
+	plan: ExecutionPlan,
+	edit: ExecutionPlanGraphEdit,
+	alreadyCancelled: ReadonlySet<string> = new Set(),
+): ExecutionPlan {
+	const byId = new Map<string, ExecutionPlanStep>(plan.steps.map((step) => [step.id, step]));
+	const touched = new Set<string>();
+	const cancelled = new Set<string>(alreadyCancelled);
+	const editedOrAdded = new Set<string>();
+
+	for (const id of edit.cancel ?? []) {
+		if (!byId.has(id)) throw new Error(`execution plan: unknown step '${id}' in cancel`);
+		if (touched.has(id)) throw new Error(`execution plan: edit targets step '${id}' more than once`);
+		touched.add(id);
+		cancelled.add(id);
+	}
+	for (const change of edit.revise ?? []) {
+		const existing = byId.get(change.id);
+		if (existing === undefined) throw new Error(`execution plan: unknown step '${change.id}' in revise`);
+		if (existing.kind !== "agent") throw new Error(`execution plan: cannot revise code step '${change.id}'`);
+		if (touched.has(change.id)) throw new Error(`execution plan: edit targets step '${change.id}' more than once`);
+		touched.add(change.id);
+		editedOrAdded.add(change.id);
+		const nextWrites = change.writes === undefined ? existing.writes : [...change.writes];
+		const nextScope =
+			change.scope ??
+			(change.writes !== undefined ? (change.writes.length > 0 ? "workspace" : "readonly") : existing.scope);
+		byId.set(change.id, {
+			...existing,
+			...(change.task === undefined ? {} : { task: change.task }),
+			...(change.dependencies === undefined ? {} : { dependencies: [...change.dependencies] }),
+			...(nextWrites === undefined ? {} : { writes: nextWrites }),
+			scope: nextScope,
+			...(change.agentId === undefined ? {} : { agentId: change.agentId }),
+			...(change.executionRole === undefined ? {} : { executionRole: change.executionRole }),
+			...(change.requestedAuthority === undefined ? {} : { requestedAuthority: change.requestedAuthority }),
+			...(change.approvedAuthority === undefined ? {} : { approvedAuthority: change.approvedAuthority }),
+			...(change.expectedResultContract === undefined ? {} : { expectedResultContract: change.expectedResultContract }),
+			...(change.connection === undefined ? {} : { connection: change.connection }),
+			...(change.profile === undefined ? {} : { profile: change.profile }),
+		});
+	}
+	for (const change of edit.rewire ?? []) {
+		const existing = byId.get(change.id);
+		if (existing === undefined) throw new Error(`execution plan: unknown step '${change.id}' in rewire`);
+		if (touched.has(change.id)) throw new Error(`execution plan: edit targets step '${change.id}' more than once`);
+		touched.add(change.id);
+		editedOrAdded.add(change.id);
+		byId.set(change.id, { ...existing, dependencies: [...change.dependencies] });
+	}
+	const enforcesBoundaries = plan.steps.some((step) => step.writes !== undefined);
+	const additions: ExecutionPlanStep[] = [];
+	for (const rawStep of edit.add ?? []) {
+		if (byId.has(rawStep.id)) throw new Error(`execution plan: duplicate step id '${rawStep.id}'`);
+		const step =
+			enforcesBoundaries && rawStep.writes === undefined && rawStep.scope === "readonly"
+				? { ...rawStep, writes: [] }
+				: rawStep;
+		touched.add(step.id);
+		editedOrAdded.add(step.id);
+		byId.set(step.id, step);
+		additions.push(step);
+	}
+	for (const id of editedOrAdded) {
+		const step = byId.get(id);
+		if (step === undefined) continue;
+		const bad = step.dependencies.find((dep) => cancelled.has(dep));
+		if (bad !== undefined) {
+			throw new Error(`execution plan: step '${id}' depends on cancelled step '${bad}'`);
+		}
+	}
+	const orderedSteps: ExecutionPlanStep[] = [...plan.steps.map((step) => byId.get(step.id) ?? step), ...additions];
+	return compileExecutionPlan({
+		topology: plan.topology,
+		rootTask: plan.rootTask,
+		maxWorkers: plan.maxWorkers,
+		...(plan.writers === 1 ? { writers: 1 as const } : {}),
+		...(plan.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
+		onFailure: plan.onFailure,
+		steps: orderedSteps,
+		loops: plan.loops,
+	});
+}

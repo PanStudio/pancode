@@ -13,6 +13,7 @@ import {
 } from "@pancode/store/paths";
 import type { PancodeSettings } from "./config.js";
 import {
+	type DelegationRoleRoute,
 	PROFILE_IDS,
 	STORE_BACKEND_KINDS,
 	type StoreS3Setting,
@@ -135,6 +136,7 @@ export function validateExternalAgent(
 		"toolGovernance",
 		"trustedUnmediated",
 		"projectContext",
+		"roles",
 	]);
 	const id = "id" in value ? expectString(issues, `${path}.id`, value.id) : undefined;
 	const command = "command" in value ? expectString(issues, `${path}.command`, value.command) : undefined;
@@ -195,7 +197,71 @@ export function validateExternalAgent(
 		const parsed = expectStringRecord(issues, `${path}.env`, value.env);
 		if (parsed !== undefined && Object.keys(parsed).length > 0) agent.env = parsed;
 	}
+	if ("roles" in value) {
+		const roles = validateDelegationRoles(issues, `${path}.roles`, value.roles);
+		if (Object.keys(roles).length > 0) agent.roles = roles;
+	}
 	return agent;
+}
+
+/**
+ * A role belongs to at most one peer, and a peer id is never a role: the first
+ * entry that claims a role keeps it and later claims are dropped with an issue.
+ */
+export function dropConflictingDelegationRoles(issues: Issues, entries: ExternalAgent[]): void {
+	const peerIds = new Set(entries.map((entry) => entry.id));
+	const claimed = new Map<string, string>();
+	for (const entry of entries) {
+		if (entry.roles === undefined) continue;
+		for (const role of Object.keys(entry.roles)) {
+			const owner = claimed.get(role);
+			const problem = peerIds.has(role)
+				? `'${role}' is an external agent id, not a role`
+				: owner !== undefined
+					? `role '${role}' is already routed to external agent '${owner}'`
+					: null;
+			if (problem === null) {
+				claimed.set(role, entry.id);
+				continue;
+			}
+			issues.add("integrations.externalAgents.entries", `'${entry.id}' roles.${role}: ${problem}; dropped`);
+			delete entry.roles[role];
+		}
+		if (Object.keys(entry.roles).length === 0) delete entry.roles;
+	}
+}
+
+function validateDelegationRoles(issues: Issues, path: string, value: unknown): Record<string, DelegationRoleRoute> {
+	const roles: Record<string, DelegationRoleRoute> = {};
+	if (!isRecord(value)) {
+		issues.add(path, `expected a map of agent id to {model, thinkingLevel}, got ${describe(value)}`);
+		return roles;
+	}
+	for (const [rawRole, rawRoute] of Object.entries(value)) {
+		const role = rawRole.trim();
+		if (!role || role === "auto") {
+			issues.add(path, `'${rawRole}' is not an agent id`);
+			continue;
+		}
+		const route: DelegationRoleRoute = {};
+		if (rawRoute !== null && !isRecord(rawRoute)) {
+			issues.add(`${path}.${role}`, `expected a map, got ${describe(rawRoute)}`);
+			continue;
+		}
+		if (isRecord(rawRoute)) {
+			issues.unknownKeys(`${path}.${role}`, rawRoute, ["model", "thinkingLevel"]);
+			if ("model" in rawRoute && rawRoute.model !== null) {
+				const parsed = expectString(issues, `${path}.${role}.model`, rawRoute.model);
+				if (parsed !== undefined) route.model = parsed;
+			}
+			if ("thinkingLevel" in rawRoute) {
+				const parsed = expectEnum(issues, `${path}.${role}.thinkingLevel`, rawRoute.thinkingLevel, THINKING_LEVELS);
+				if (parsed !== undefined) route.thinkingLevel = parsed;
+			}
+		}
+		roles[role] = route;
+	}
+	return roles;
 }
 
 export function validateFleetNode(
