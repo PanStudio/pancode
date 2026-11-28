@@ -82,7 +82,7 @@ function trimTrailingSlash(value: string): string {
 	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
-function targetBaseUrl(target: ConnectionDescriptor): string {
+function connectionBaseUrl(target: ConnectionDescriptor): string {
 	return trimTrailingSlash(target.url ?? INCEPTION_BASE_URL);
 }
 
@@ -101,7 +101,7 @@ function authHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<st
 
 async function fetchModels(target: ConnectionDescriptor, ctx: ProbeContext, path: string): Promise<ProbeResult> {
 	const opts = {
-		url: `${targetBaseUrl(target)}${path}`,
+		url: `${connectionBaseUrl(target)}${path}`,
 		timeoutMs: ctx.httpTimeoutMs,
 		headers: authHeaders(target, ctx),
 	} as const;
@@ -250,7 +250,7 @@ const inceptionRuntime: RuntimeDescriptor = {
 		// {input_tokens,output_tokens}} (229 input tokens, 3 output tokens, 320 ms).
 		return postTypedDecisions(
 			{
-				baseUrl: targetBaseUrl(target),
+				baseUrl: connectionBaseUrl(target),
 				headers: authHeaders(target, ctx),
 				model,
 				label: "Inception",
@@ -279,7 +279,7 @@ const inceptionRuntime: RuntimeDescriptor = {
 		};
 		const signal = opts.signal ?? ctx.signal;
 		if (signal) init.signal = signal;
-		const response = await fetch(`${targetBaseUrl(target)}/fim/completions`, init);
+		const response = await fetch(`${connectionBaseUrl(target)}/fim/completions`, init);
 		if (!response.ok || !response.body) {
 			throw new Error(`Inception FIM failed: HTTP ${response.status} ${response.statusText}`);
 		}

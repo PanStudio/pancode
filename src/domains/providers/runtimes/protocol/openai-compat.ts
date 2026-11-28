@@ -15,7 +15,7 @@ import type {
 	RuntimeDescriptor,
 	RuntimeTier,
 } from "../../types/runtime-descriptor.js";
-import { synthLocalModel, targetBaseUrl, targetRootUrl, withAsIs, withV1 } from "../common/local-synth.js";
+import { connectionBaseUrl, connectionRootUrl, synthLocalModel, withAsIs, withV1 } from "../common/local-synth.js";
 import { probeOpenAIModelCatalog, probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
 
 export interface OpenAICompatSpec {
@@ -38,7 +38,7 @@ export interface OpenAICompatSynthesisInput {
 	defaultCapabilities: CapabilityFlags;
 	apiFamily?: RuntimeApiFamily;
 	provider: string;
-	baseUrlForTarget?: (targetUrl: string) => string;
+	baseUrlForConnection?: (targetUrl: string) => string;
 }
 
 export function synthesizeOpenAICompatModel(input: OpenAICompatSynthesisInput): Model<Api> {
@@ -49,20 +49,20 @@ export function synthesizeOpenAICompatModel(input: OpenAICompatSynthesisInput): 
 		defaultCapabilities: input.defaultCapabilities,
 		apiFamily: input.apiFamily ?? "openai-completions",
 		provider: input.provider,
-		baseUrlForTarget: input.baseUrlForTarget ?? withV1,
+		baseUrlForConnection: input.baseUrlForConnection ?? withV1,
 	});
 }
 
 export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescriptor {
 	const apiFamily = spec.apiFamily ?? "openai-completions";
 	const asIs = spec.baseUrlStyle === "asIs";
-	const baseUrlForTarget = asIs ? withAsIs : withV1;
+	const baseUrlForConnection = asIs ? withAsIs : withV1;
 	const healthPath = spec.healthPath ?? "/v1/models";
 	const modelsPath = spec.modelsPath ?? "/v1/models";
 	// The default paths carry their own `/v1`, so they are relative to the server
 	// root and a target naming the `/v1` mount point has to be reduced to it. An
 	// `asIs` spec sends the URL verbatim, so it keeps whatever the user typed.
-	const probeBase = asIs ? targetBaseUrl : targetRootUrl;
+	const probeBase = asIs ? connectionBaseUrl : connectionRootUrl;
 	const headers = (target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({
 		...(ctx.authToken ? { Authorization: `Bearer ${ctx.authToken}` } : {}),
 		...target.auth?.headers,
@@ -128,7 +128,7 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 				defaultCapabilities: spec.defaultCapabilities,
 				apiFamily,
 				provider: spec.provider,
-				baseUrlForTarget,
+				baseUrlForConnection,
 			});
 		},
 	};

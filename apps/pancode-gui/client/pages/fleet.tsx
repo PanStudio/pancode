@@ -60,7 +60,7 @@ function Topologies({
 								{member.label} · {member.agentId}
 							</h4>
 							<p>
-								{member.targetId} / {member.wireModelId}
+								{member.connectionId} / {member.wireModelId}
 							</p>
 							<ul>
 								{member.turns.map((turn) => (
@@ -192,7 +192,7 @@ export function FleetPage({ client }: { client: Client }) {
 	const matchingRuns = sortInspectionRecords(
 		loadedRuns.filter(
 			(run) =>
-				matchesText(q, [run.id, run.agentId, run.task, run.targetId, run.wireModelId]) &&
+				matchesText(q, [run.id, run.agentId, run.task, run.connectionId, run.wireModelId]) &&
 				matchesRunStatus(status, run.endedAt),
 		),
 		sort,
@@ -416,7 +416,7 @@ export function FleetPage({ client }: { client: Client }) {
 							)}
 						</h3>
 						<p className="panel-note">
-							{run.targetId} / {run.wireModelId}
+							{run.connectionId} / {run.wireModelId}
 						</p>
 						{/* The card's status chip reads the status while there is no outcome; such a run has no sealed record yet. */}
 						<p className="panel-note">
@@ -556,7 +556,7 @@ export function FleetDetail({ client, dispatch = false }: { client: Client; disp
 						{run.data.agentId} · {run.data.outcome ?? run.data.status}
 					</h2>
 					<div className="panel-note">
-						{run.data.targetId} / {run.data.wireModelId} ·{" "}
+						{run.data.connectionId} / {run.data.wireModelId} ·{" "}
 						<Explained client={client} label="Run tokens" {...explainable(run.data.telemetry?.tokens)} /> tokens
 					</div>
 					<div className="inspection-jumps">

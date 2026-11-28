@@ -151,7 +151,7 @@ for (const [id, family] of [
 				defaultCapabilities: EMPTY_CAPABILITIES,
 				apiFamily: "openai-completions",
 				provider: runtime,
-				baseUrlForTarget: (url) => `${url}/v1`,
+				baseUrlForConnection: (url) => `${url}/v1`,
 			}) as Model<"openai-completions">;
 			for (const method of ["stream", "streamSimple"] as const) {
 				const stream = openAICompletionsApiProvider[method](

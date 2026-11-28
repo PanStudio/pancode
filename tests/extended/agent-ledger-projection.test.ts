@@ -522,7 +522,7 @@ test("startup recovery ends a dead host's ledger attempts with their settled run
 				agentId: "scout",
 				executionRole: "explorer",
 				task,
-				targetId: "local",
+				connectionId: "local",
 				wireModelId: "model",
 				runtimeId: "openai",
 				runtimeKind: "http",

@@ -37,7 +37,7 @@ function worker(): WorkerEntryState {
 		runId: "run-研究-long-id",
 		origin: "agent",
 		agentId: "scout",
-		runtime: { kind: "pancode", targetId: "blade-gateway", wireModelId: "mini/qwopus3.8-27b-q6" },
+		runtime: { kind: "pancode", connectionId: "blade-gateway", wireModelId: "mini/qwopus3.8-27b-q6" },
 		text: "Useful outcome",
 		droppedLines: 0,
 		tools: ["read", "bash"],

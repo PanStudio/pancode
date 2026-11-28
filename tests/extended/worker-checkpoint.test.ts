@@ -12,7 +12,7 @@ function settledWorker(text: string): WorkerEntryState {
 		runId: "run-1",
 		origin: "agent",
 		agentId: "demo-research-explorer",
-		runtime: { kind: "pancode", targetId: "mock-chat", wireModelId: "mock-model" },
+		runtime: { kind: "pancode", connectionId: "mock-chat", wireModelId: "mock-model" },
 		text,
 		droppedLines: 0,
 		tools: ["read"],

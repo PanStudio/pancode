@@ -84,7 +84,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 					}),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			budget: lifecycle.budgetEnvelope,
-			targetId: lifecycle.target.target.id,
+			connectionId: lifecycle.target.target.id,
 			wireModelId: lifecycle.target.wireModelId,
 			runtimeId: lifecycle.target.runtime.id,
 			runtimeKind: lifecycle.runtimeKind,

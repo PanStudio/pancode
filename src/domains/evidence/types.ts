@@ -55,7 +55,7 @@ export interface RunEvidence {
 		startedAt: string;
 		endedAt: string;
 		agentId: string;
-		targetId: string;
+		connectionId: string;
 		runtimeId: string;
 		wireModelId: string;
 		outcome: string;

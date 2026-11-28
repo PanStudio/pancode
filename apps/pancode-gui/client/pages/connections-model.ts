@@ -6,7 +6,7 @@ import type { Operation } from "../../contracts/operations.js";
 import { terminalOperation } from "../api/operation-request-model.js";
 import type { StatusTone } from "../design/status.js";
 
-type CliConnection = CliConnections["targets"][number];
+type CliConnection = CliConnections["connections"][number];
 
 const ACTION_TITLE: Readonly<Record<string, string>> = {
 	"targets.probe": "Connection check",
@@ -31,9 +31,9 @@ const STATUS_WORD: Readonly<Record<Operation["status"], string>> = {
 export function connectionOperationView(operation: Operation): { heading: string; progress: Operation["progress"] } {
 	const title = ACTION_TITLE[operation.kind] ?? operation.kind.replace("targets.", "Connection ");
 	let outcome = STATUS_WORD[operation.status];
-	if (operation.kind === "targets.probe" && operation.status === "succeeded" && "targets" in operation.result) {
+	if (operation.kind === "targets.probe" && operation.status === "succeeded" && "connections" in operation.result) {
 		const { id, probe } = operation.result;
-		const target = operation.result.targets.targets.find((row) => row.id === id);
+		const target = operation.result.connections.connections.find((row) => row.id === id);
 		outcome =
 			probe?.reason === "component-missing"
 				? "component not installed"

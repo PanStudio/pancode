@@ -392,7 +392,7 @@ export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}
 		telemetry,
 		agentId: run.agentId,
 		model: run.wireModelId,
-		target: run.targetId,
+		target: run.connectionId,
 		node: run.node?.id ?? "local",
 		phase: run.outcome ?? run.status,
 		startedAt: run.startedAt,

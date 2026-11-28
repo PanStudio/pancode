@@ -39,12 +39,12 @@ function trimTrailingSlash(value: string): string {
 	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
-function targetBaseUrl(target: ConnectionDescriptor): string {
+function connectionBaseUrl(target: ConnectionDescriptor): string {
 	return trimTrailingSlash(target.url ?? OPENROUTER_BASE_URL);
 }
 
 function modelsUrl(target: ConnectionDescriptor): string {
-	return `${targetBaseUrl(target)}/models`;
+	return `${connectionBaseUrl(target)}/models`;
 }
 
 function probeHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
@@ -60,7 +60,7 @@ function probeHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<s
  * calling key and refuses one that is invalid or expired.
  */
 async function checkKey(target: ConnectionDescriptor, ctx: ProbeContext, headers: Record<string, string>) {
-	const opts = { url: `${targetBaseUrl(target)}/key`, timeoutMs: ctx.httpTimeoutMs, headers } as const;
+	const opts = { url: `${connectionBaseUrl(target)}/key`, timeoutMs: ctx.httpTimeoutMs, headers } as const;
 	const result = await (ctx.signal ? probeJson({ ...opts, signal: ctx.signal }) : probeJson(opts));
 	if (result.ok || (result.status !== 401 && result.status !== 403)) return null;
 	const out: ProbeResult = {

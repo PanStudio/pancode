@@ -123,7 +123,7 @@ interface CacheCallRoute {
 }
 
 export interface CacheRequestFingerprint {
-	targetId: string;
+	connectionId: string;
 	modelId: string;
 	thinkingLevel: string;
 	toolChoice: string;
@@ -173,7 +173,7 @@ export function buildCacheCallObservation(
 	const prior = previous?.requestFingerprint;
 	const fingerprintCause =
 		prior && requestFingerprint
-			? prior.targetId !== requestFingerprint.targetId || prior.modelId !== requestFingerprint.modelId
+			? prior.connectionId !== requestFingerprint.connectionId || prior.modelId !== requestFingerprint.modelId
 				? "model_changed"
 				: prior.systemPromptHash !== undefined &&
 						requestFingerprint.systemPromptHash !== undefined &&

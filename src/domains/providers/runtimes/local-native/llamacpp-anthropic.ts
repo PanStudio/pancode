@@ -82,7 +82,7 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "anthropic-messages",
 			provider: "llamacpp",
-			baseUrlForTarget: withAsIs,
+			baseUrlForConnection: withAsIs,
 		});
 	},
 };

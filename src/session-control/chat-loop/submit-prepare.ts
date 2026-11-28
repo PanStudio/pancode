@@ -136,12 +136,12 @@ export async function prepareSubmittedTurn(
 		if (entry?.kind === "message") {
 			const payload = entry.payload as {
 				promptCache?: {
-					observation?: { requestFingerprint?: { thinkingLevel?: string; targetId?: string; modelId?: string } };
+					observation?: { requestFingerprint?: { thinkingLevel?: string; connectionId?: string; modelId?: string } };
 				};
 			} | null;
 			const fingerprint = payload?.promptCache?.observation?.requestFingerprint;
-			if (previousModel === undefined && fingerprint?.targetId !== undefined && fingerprint.modelId !== undefined)
-				previousModel = { targetId: fingerprint.targetId, modelId: fingerprint.modelId };
+			if (previousModel === undefined && fingerprint?.connectionId !== undefined && fingerprint.modelId !== undefined)
+				previousModel = { targetId: fingerprint.connectionId, modelId: fingerprint.modelId };
 			previousThinkingLevel ??= fingerprint?.thinkingLevel;
 			if (previousThinkingLevel === undefined) {
 				const meta = deps.session?.current();

@@ -60,7 +60,7 @@ export async function sealCouncilSynthesis(
 		requestOrigin: origin,
 		...asked,
 		task,
-		targetId: input.template.targetId,
+		connectionId: input.template.targetId,
 		wireModelId: input.template.wireModelId,
 		runtimeId: input.template.runtimeId,
 		runtimeKind: input.template.runtimeKind,

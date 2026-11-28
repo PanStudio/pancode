@@ -39,7 +39,7 @@ export const SessionOverviewItem = Type.Object(
 		activity: SessionActivity,
 		title: Type.String({ maxLength: 512 }),
 		model: nullableText,
-		target: nullableText,
+		connection: nullableText,
 		updatedAt: nullableText,
 		turnCount: Type.Integer({ minimum: 0 }),
 		currentTurnId: Type.Union([Id, Type.Null()]),
