@@ -397,8 +397,8 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 				}
 				requestContext = { messages: nativeMessages };
 			}
-			// Pi's SDK adapters report onResponse only for a 2xx answer, so the
-			// status is read at the fetch boundary every adapter routes through.
+			// Pi's Google adapters skip onResponse on 2xx answers, so worker status
+			// and first-byte timing are read at the fetch boundary every HTTP adapter routes through.
 			return streamToolRound(
 				currentModel,
 				{ ...controlled, context: requestContext },

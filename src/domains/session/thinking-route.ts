@@ -3,14 +3,13 @@
 import type { SessionContract } from "./contract.js";
 
 /**
- * Share selection and runtime markers so Codex sees each effort boundary once (#423). The session's first row records
- * `effectiveLevel`, the level the route clamped the selection to, so replay, `sessions` and fork never start the
- * session at a level its route does not support; the selection rides along so repeating it adds no row (bt-37).
+ * Record thinking-level transitions once per effective change (#423). The session's first row records `effectiveLevel`,
+ * the level the route clamped the selection to, so replay, `sessions` and fork never start the session at a level its
+ * route does not support; the selection rides along so repeating it adds no row (bt-37).
  */
 export function appendSessionThinkingLevel(
 	session: SessionContract | undefined,
 	thinkingLevel: string,
-	effectiveEffort: string | undefined,
 	parentTurnId: string | null,
 	effectiveLevel?: string,
 ): void {
@@ -29,7 +28,6 @@ export function appendSessionThinkingLevel(
 		kind: "thinkingLevelChange",
 		parentTurnId,
 		thinkingLevel: clamped ? effectiveLevel : thinkingLevel,
-		...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
 		...(previous === undefined ? { configurationInitial: true } : {}),
 		...(clamped ? { requestedThinkingLevel: thinkingLevel } : {}),
 	});
