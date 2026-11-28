@@ -52,7 +52,6 @@ import {
 } from "../../contracts/interviews.js";
 import { PERMISSION_WITHDRAW_METHOD, type PermissionDecision } from "../../contracts/permissions.js";
 import { SnapshotList, SnapshotOutcome, SnapshotPlan } from "../../contracts/rewind.js";
-import { ACP_MAX_JOBS } from "../../contracts/runtime.js";
 import type { SetConfigOption } from "../../contracts/session-config.js";
 import { applySessionDelta, boundedText, emptySession } from "../../contracts/session-projection.js";
 import { BudgetBlock, MemoryCapture } from "../../contracts/session-telemetry.js";
@@ -107,7 +106,6 @@ import {
 	ACP_HANDOFF_COMMIT_METHOD,
 	ACP_HANDOFF_PREPARE_METHOD,
 	ACP_HUB_RELOAD_METHOD,
-	ACP_JOBS_LIST_METHOD,
 	ACP_MEMORY_CAPTURE_META_KEY,
 	ACP_MEMORY_PROPOSE_METHOD,
 	ACP_NOTICE_META_KEY,
@@ -131,8 +129,6 @@ import {
 	ACP_TURN_META_KEY,
 	ACP_USAGE_META_KEY,
 	AcpConnectionList,
-	type AcpJob,
-	AcpJobList,
 	AcpReadoutsNotification,
 	type AcpAutonomyLevelSchema as AutonomyLevel,
 	AcpSafeSettings as SafeSettings,
@@ -161,10 +157,10 @@ import { AcpClient, acpProblem, record } from "./client.js";
 import { Elicitations } from "./elicitations.js";
 import { EventFault, fleetEvent } from "./fleet-events.js";
 import { Interviews } from "./interviews.js";
-import { JOB_QUIET_MS, jobChangeIsStructural, scheduledTurnPrompt } from "./jobs.js";
 import { Permissions, type PermissionTimers } from "./permissions.js";
 import { projectConfigOptions } from "./session-config.js";
 import { projectSessionOverview, SessionWorkers } from "./session-overview.js";
+import { jobChanged, liveJobs, seedJobs } from "./supervisor/job-projection.js";
 import {
 	admit,
 	begin,
@@ -214,7 +210,7 @@ function boundedTurnCapacity(value: unknown) {
 
 export class Supervisor {
 	readonly children: ChildrenFile;
-	private readonly snapshots = new Map<string, SessionSnapshot>();
+	readonly snapshots = new Map<string, SessionSnapshot>();
 	readonly entries = new Map<string, Entry>();
 	private readonly reapers = new Set<Promise<void>>();
 	private starting = 0;
@@ -294,7 +290,7 @@ export class Supervisor {
 			!entry.drafting &&
 			entry.queueEmpty === true &&
 			entry.client.pending === 0 &&
-			!this.liveJobs(entry.id) &&
+			!liveJobs(this, entry.id) &&
 			!entry.workers?.hasWork &&
 			entry.client.capabilities.loadSession &&
 			!this.configuring.has(entry.id) &&
@@ -675,7 +671,7 @@ export class Supervisor {
 						return;
 					}
 					if (projected.type === "job.changed") {
-						this.jobChanged(owned, projected.job);
+						jobChanged(this, owned, projected.job);
 						return;
 					}
 					if (projected.type === null) {
@@ -741,7 +737,7 @@ export class Supervisor {
 			if (hasQueue(entry)) await this.queue(boundId).catch(() => {});
 			else entry.queueEmpty = true;
 			if (entry.client.capabilities.context?.status === ACP_CONTEXT_STATUS_METHOD) await this.contextStatus(boundId);
-			await this.seedJobs(boundId);
+			await seedJobs(this, boundId);
 			if (entry.client.capabilities.collectives) void this.followCollectives(boundId).catch(() => {});
 			return this.get(boundId);
 		} catch (error) {
@@ -793,79 +789,6 @@ export class Supervisor {
 			});
 		else entry.prompt = run();
 		return { turnId };
-	}
-	/**
-	 * A scheduled main turn streams `session/update` frames with no `session/prompt` around them. The
-	 * engine opens its bracket with `job.changed` carrying `turn`, before the first frame, and closes it
-	 * the same way after the last, so this entry's turn follows that flag. The job itself then enters the
-	 * projection, held back when it only moved a counter or a clock.
-	 */
-	private jobChanged(entry: Entry, job: AcpJob) {
-		if (job.turn && entry.turnId === null && entry.scheduled === undefined && entry.replay === null) {
-			entry.scheduled = job.jobId;
-			entry.activeAt = performance.now();
-			begin(this, entry, scheduledTurnPrompt(job), "live");
-		} else if (!job.turn && entry.scheduled === job.jobId) {
-			finish(this, entry, "end_turn", null, null, new Date().toISOString());
-		}
-		const held = this.snapshots.get(entry.id)?.jobs?.find((row) => row.jobId === job.jobId);
-		const now = performance.now();
-		const due = (entry.jobPublished?.get(job.jobId) ?? Number.NEGATIVE_INFINITY) + JOB_QUIET_MS;
-		if (jobChangeIsStructural(held, job) || now >= due) {
-			entry.jobPending?.delete(job.jobId);
-			this.publishJob(entry, job, now);
-			return;
-		}
-		const pending = entry.jobPending ?? new Map<string, AcpJob>();
-		pending.set(job.jobId, job);
-		entry.jobPending = pending;
-		if (entry.jobTimer === undefined) {
-			entry.jobTimer = setTimeout(() => this.flushJobs(entry), Math.max(1, due - now));
-			entry.jobTimer.unref();
-		}
-	}
-	private publishJob(entry: Entry, job: AcpJob, now: number) {
-		const published = entry.jobPublished ?? new Map<string, number>();
-		entry.jobPublished = published;
-		published.set(job.jobId, now);
-		if (published.size > ACP_MAX_JOBS * 2) published.delete(published.keys().next().value as string);
-		this.publish({ type: "job.changed", payload: { resource: entry.id, revision: this.revision(entry.id), job } });
-	}
-	private flushJobs(entry: Entry) {
-		delete entry.jobTimer;
-		const pending = [...(entry.jobPending?.values() ?? [])];
-		entry.jobPending?.clear();
-		if (entry.closing || !this.snapshots.has(entry.id)) return;
-		const now = performance.now();
-		for (const job of pending) this.publishJob(entry, job, now);
-	}
-	/** The engine's own list after a bind or resume; events carry only what changes after it. Best effort, since the strip is auxiliary. */
-	private async seedJobs(id: string) {
-		const entry = this.entries.get(id);
-		if (entry?.client.capabilities.jobs?.list !== ACP_JOBS_LIST_METHOD) return;
-		try {
-			const list = await this.projected(id, ACP_JOBS_LIST_METHOD, { sessionId: id }, AcpJobList);
-			this.publish({ type: "job.listed", payload: { resource: id, revision: this.revision(id), jobs: list.jobs } });
-		} catch (error) {
-			console.error(
-				`[pancode:gui] session ${id} could not list its jobs: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-	}
-	/** A job that is running, due again or being delivered lives in this child process, which parking would end. */
-	private liveJobs(id: string) {
-		return (
-			this.snapshots
-				.get(id)
-				?.jobs?.some(
-					(job) =>
-						job.state === "active" ||
-						(job.state === "terminal" && !job.complete) ||
-						job.running ||
-						job.turn ||
-						job.cancelRequested,
-				) === true
-		);
 	}
 	/**
 	 * A frame this app cannot read is skipped and the session, its turn and its child go on. The task
@@ -1151,7 +1074,7 @@ export class Supervisor {
 			throw new AppProblem("upstream_acp", STOP_UNCONFIRMED);
 		}
 	}
-	private async projected<S extends TSchema>(
+	async projected<S extends TSchema>(
 		id: string,
 		method: string,
 		params: unknown,
