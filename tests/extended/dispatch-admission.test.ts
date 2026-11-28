@@ -2374,7 +2374,12 @@ describe("dispatch admission boundary", () => {
 							id: "antigravity",
 							command: "agy",
 							args: ["acp"],
-							roles: { reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" }, coder: null, other: {} },
+							roles: {
+								reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" },
+								coder: null,
+								documenter: { model: null, thinkingLevel: null },
+								other: {},
+							},
 						},
 						{ id: "other", command: "mock-acp", roles: { reviewer: {}, tester: { thinkingLevel: "loud", tone: 1 } } },
 					],
@@ -2384,7 +2389,10 @@ describe("dispatch admission boundary", () => {
 		deepStrictEqual(
 			parsed.settings.integrations.externalAgents.entries.map((entry) => [entry.id, entry.roles]),
 			[
-				["antigravity", { reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" }, coder: {} }],
+				[
+					"antigravity",
+					{ reviewer: { model: "gemini-3.8-flash-medium", thinkingLevel: "medium" }, coder: {}, documenter: {} },
+				],
 				["other", { tester: {} }],
 			],
 		);
@@ -2457,7 +2465,16 @@ describe("dispatch admission boundary", () => {
 		const onPeer = { agent: "second-opinion", thinkingLevel: "medium", reviewerPersona: true };
 
 		await withBundle(peerSettings(), async (bundle) => {
-			match(await outcome(bundle, review()), /captured ACP start/u);
+			const callerReq = review();
+			match(await outcome(bundle, callerReq), /captured ACP start/u);
+			// Dispatch must not mutate the caller's request object when applying a role route.
+			strictEqual(callerReq.delegationAgentId, undefined);
+			strictEqual(callerReq.model, undefined);
+			strictEqual(callerReq.thinkingLevel, undefined);
+			// Preview preserves the role's thinkingLevel for ACP delegations.
+			ok(bundle.contract.preview);
+			const preview = await bundle.contract.preview(review());
+			strictEqual(preview.thinkingLevel, "medium");
 			match(await outcome(bundle, review({ model: "gemini-4-hydrogen-low", thinkingLevel: "low" })), /captured/u);
 			// A native connection named in the call keeps the role native.
 			match(await outcome(bundle, review({ connection: "default" })), /captured native start/u);
@@ -2485,6 +2502,25 @@ describe("dispatch admission boundary", () => {
 		await withBundle(bound, async (bundle) => {
 			match(await outcome(bundle, review()), /captured native start/u);
 		});
+		// A base-audience recipe whose capabilityClass is read-only cannot run on an ACP peer even without req.readOnly.
+		const readOnlySettings = peerSettings();
+		const peerEntry = readOnlySettings.integrations.externalAgents.entries[0];
+		ok(peerEntry);
+		readOnlySettings.integrations.externalAgents.entries[0] = { ...peerEntry, roles: { coder: {} } };
+		const roBundle = makeDispatchBundle(dispatchStubContext({ settings: readOnlySettings, agentTools: ["read"] }), {
+			startAcpDelegationRun: () => {
+				throw new Error("read-only recipe must never start an ACP peer");
+			},
+		});
+		await roBundle.extension.start();
+		try {
+			match(
+				await outcome(roBundle, { ...review(), agentId: "coder" }),
+				/ACP delegation agent 'second-opinion' cannot run read-only work/u,
+			);
+		} finally {
+			await roBundle.extension.stop?.();
+		}
 		deepStrictEqual(started, [
 			{ ...onPeer, model: "gemini-3.8-flash-medium" },
 			{ ...onPeer, model: "gemini-4-hydrogen-low", thinkingLevel: "low" },
