@@ -46,6 +46,7 @@ import {
 import { decideFleetLoop, onFleetStepSettled, spliceFleetPlan } from "./fleet-run/settle.js";
 import type {
 	ExecuteFleetRunInput,
+	FleetNoticeKind,
 	FleetRunOutcome,
 	FleetRunStepEvent,
 	FleetRunStepOutcome,
@@ -108,7 +109,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 			? { worktreeRootSetting: input.settings.fleet.worktrees.root }
 			: {}),
 		remoteEligible: (input.settings?.fleet?.nodes?.length ?? 0) > 0,
-		onNotice: (text) => input.onNotice?.(text),
+		onNotice: (text, kind) => input.onNotice?.(text, kind),
 	});
 	let recordWritten = false;
 	let completedClean = false;
@@ -134,7 +135,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 		const kept = keepFleetTaskWorktree(
 			worktree,
 			{ fleetRootId: input.fleetRootId, playbookName: input.playbookName, resumeRootId },
-			(text) => input.onNotice?.(text),
+			(text, kind) => input.onNotice?.(text, kind),
 		);
 		if (kept !== null) input.onWorktreeKept?.(kept);
 	}
@@ -173,7 +174,7 @@ async function executeFleetRunIn(input: ExecuteFleetRunInput, place: FleetRunPla
 		deadlineAt: Date.now() + (input.settings?.fleet ?? DEFAULT_SETTINGS.fleet).limits.runTimeoutMs,
 		...(input.signal !== undefined ? { signal: input.signal } : {}),
 		onQueued: (waitingOn) =>
-			input.onNotice?.(`fleet ${input.fleetRootId} queued behind ${waitingOn}; it starts when that settles`),
+			input.onNotice?.(`fleet ${input.fleetRootId} queued behind ${waitingOn}; it starts when that settles`, "progress"),
 	});
 	let emergencySeal = (): void => {};
 	const unregisterEmergency = input.registerEmergencySeal?.(() => {
@@ -257,7 +258,7 @@ async function runFleetHoldingWorkspace(
 	const decisionRefs = activeDecisionRefs(input.getDecisionBoard?.() ?? []);
 	let livePlan = input.plan;
 	const replayed = input.resume?.replayed ?? new Map<string, ExecutionStepResult>();
-	const notice = (text: string, kind?: "gate" | "write-boundary"): void => input.onNotice?.(text, kind);
+	const notice = (text: string, kind?: FleetNoticeKind): void => input.onNotice?.(text, kind);
 	const fleetRunRecord: FleetRunRecord = {
 		version: 1,
 		id: fleetRootId,

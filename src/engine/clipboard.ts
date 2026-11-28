@@ -101,6 +101,15 @@ function isSsh(): boolean {
 	return Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY);
 }
 
+/** Remote multiplexers and IDE daemons can drop SSH markers; PANCODE_CLIPBOARD_OSC52=1 still emits OSC 52. */
+function forceOsc52(): boolean {
+	return process.env.PANCODE_CLIPBOARD_OSC52 === "1";
+}
+
+function osc52Sequence(text: string): string {
+	return `\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`;
+}
+
 /** `ssh -X` sets DISPLAY=localhost:N, an X server on the operator's own machine. */
 function hasForwardedX11(): boolean {
 	return process.env.DISPLAY?.startsWith("localhost:") === true;
@@ -148,7 +157,7 @@ function resolvePlan(): ClipboardPlan {
 	let missingDisplay: string | undefined;
 	if (process.platform !== "darwin" && process.platform !== "win32") {
 		if (process.env.WAYLAND_DISPLAY) {
-			add("wl-copy", which("wl-copy"), { args: [], timeoutMs: TOOL_TIMEOUT_MS, encode: utf8 });
+			add("wl-copy", which("wl-copy"), { args: ["--type", "text/plain"], timeoutMs: TOOL_TIMEOUT_MS, encode: utf8 });
 		}
 		if (process.env.DISPLAY) {
 			add("xclip", which("xclip"), {
@@ -182,6 +191,8 @@ function runTool(tool: ClipboardTool, text: string): Promise<string | undefined>
 			stdio: ["pipe", "ignore", "ignore"],
 			// Windows tools started from a Linux cwd print a UNC path warning.
 			...(tool.file.startsWith("/mnt/") ? { cwd: path.dirname(tool.file) } : {}),
+			// Detach on POSIX so clipboard daemons leave PanCode's process group and Ctrl+Z does not stop them.
+			detached: process.platform !== "win32",
 			windowsHide: true,
 		});
 		activeChild = child;
@@ -233,7 +244,10 @@ async function copyInOrder(
 	if (!isSsh() && (process.platform === "darwin" || process.platform === "win32")) {
 		const reason = await tryNative(text);
 		if (id !== copySeq) return SUPERSEDED;
-		if (reason === undefined) return true;
+		if (reason === undefined) {
+			if (forceOsc52()) writeOsc52(osc52Sequence(text));
+			return true;
+		}
 		if (reason !== "skip") failures.push(reason);
 	}
 	for (const tool of current.tools) {
@@ -244,14 +258,17 @@ async function copyInOrder(
 		}
 		const reason = await runTool(tool, text);
 		if (id !== copySeq) return SUPERSEDED;
-		if (reason === undefined) return true;
+		if (reason === undefined) {
+			if (forceOsc52()) writeOsc52(osc52Sequence(text));
+			return true;
+		}
 		failures.push(reason);
 	}
 	// A tool may appear or a display come back; resolve again on the next copy.
 	plan = undefined;
-	writeOsc52(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
+	writeOsc52(osc52Sequence(text));
 	// Still not "Copied!" (#437): no terminal acknowledges OSC 52.
-	if (current.terminalOnly) return "Sent to terminal clipboard (OSC 52)";
+	if (current.terminalOnly || (current.tools.length === 0 && forceOsc52())) return "Sent to terminal clipboard (OSC 52)";
 	if (current.missing.length > 0) failures.push(`not found: ${current.missing.join(", ")}`);
 	if (current.missingDisplay !== undefined) failures.push(current.missingDisplay);
 	if (failures.length === 0) failures.push("no clipboard tool");

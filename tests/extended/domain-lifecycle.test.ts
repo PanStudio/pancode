@@ -12,6 +12,7 @@ import {
 	getTerminationCoordinator,
 	resolveShutdownHookBudgetMs,
 	ShutdownBudgetExceeded,
+	terminationSignals,
 } from "../../src/core/termination.js";
 import { MemoryManifest } from "../../src/domains/memory/index.js";
 import { checkDomainContractAccess, checkRecipeIdBranches } from "../boundaries/check-boundaries.js";
@@ -362,4 +363,10 @@ test("F7 MemoryManifest starts after and stops before dispatch and its other dep
 	strictEqual(started.at(-1), "memory");
 	strictEqual(stopped[0], "memory");
 	strictEqual(stopped.indexOf("memory") < stopped.indexOf("dispatch"), true);
+});
+
+test("terminationSignals includes SIGBREAK on Windows only", () => {
+	deepStrictEqual(terminationSignals("win32"), ["SIGTERM", "SIGHUP", "SIGBREAK"]);
+	deepStrictEqual(terminationSignals("linux"), ["SIGTERM", "SIGHUP"]);
+	deepStrictEqual(terminationSignals("darwin"), ["SIGTERM", "SIGHUP"]);
 });

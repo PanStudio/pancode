@@ -45,3 +45,15 @@ test("an unknown current mode disables both rows and is preferred from the newer
 	assert.ok(menu.rows.every((row) => row.disabled && !row.current));
 	assert.equal(currentAutonomy(read, { ...pushed, level: "yolo" }), read);
 });
+
+test("the session's mode is offered as the saved default only when it differs and the engine knows it", () => {
+	const yolo = { level: "yolo" as const, source: "session", modes };
+	assert.equal(autonomyMenu(yolo).saveDefault, undefined, "no readable saved default, no offer");
+	assert.equal(autonomyMenu(yolo, "yolo").saveDefault, undefined);
+	assert.equal(autonomyMenu(yolo, "default").saveDefault, "yolo");
+	assert.equal(autonomyMenu({ ...yolo, level: "default" }, "yolo").saveDefault, "default");
+	assert.equal(autonomyMenu({ ...yolo, unrecognized: "plan" }, "default").saveDefault, undefined);
+	const confirmation = autonomyMenu(yolo, "default").defaultConfirmation;
+	assert.ok(confirmation.startsWith("Start every new session in YOLO? "));
+	assert.ok(confirmation.includes(YOLO));
+});
