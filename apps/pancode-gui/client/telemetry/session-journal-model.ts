@@ -66,6 +66,15 @@ const STATE_VIEW: Record<WhyStoppedDto["state"], { label: string; tone: StatusTo
 	closed: { label: "Closed", tone: "neutral" },
 };
 
+const STOP_REASON_WORDS: Record<NonNullable<WhyStoppedDto["lastTurn"]>["stopReason"], string> = {
+	stop: "answer complete",
+	toolUse: "waiting on a tool call",
+	length: "output limit reached",
+	error: "error",
+	aborted: "canceled",
+	unknown: "reason not recorded",
+};
+
 const humanize = (word: string): string => word.replaceAll("_", " ").replaceAll("-", " ");
 
 const hasPositive = (q: { readonly fact: WhyStoppedDto["spend"]["usd"]["fact"] }): boolean => {
@@ -84,7 +93,7 @@ export function projectWhyStopped(report: WhyStoppedDto): WhyStoppedSummary {
 	const turn = report.lastTurn;
 	const parts: string[] = [];
 	if (turn) {
-		parts.push(`Last turn stopped: ${humanize(turn.stopReason)}`);
+		parts.push(`Last turn stopped: ${STOP_REASON_WORDS[turn.stopReason]}`);
 		if (turn.cause) parts.push(`cause ${humanize(turn.cause)}`);
 		if (turn.noAnswer) parts.push(`no answer (${humanize(turn.noAnswer)})`);
 		if (turn.retries > 0) parts.push(`${turn.retries} ${turn.retries === 1 ? "retry" : "retries"}`);
