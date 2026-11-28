@@ -74,16 +74,43 @@ export function guardEventContext(input: MiddlewareHookInput) {
 	});
 }
 
-export function bumpBoundedCounter(store: Map<string, number>, key: string, limit = LOOP_GUARD_TURN_LIMIT): number {
+export function setBoundedEntry<V>(store: Map<string, V>, key: string, value: V, limit = LOOP_GUARD_TURN_LIMIT): void {
 	if (!store.has(key)) {
 		while (store.size >= limit) {
 			const oldest = store.keys().next().value;
-			if (typeof oldest !== "string") break;
+			if (oldest === undefined) break;
 			store.delete(oldest);
 		}
 	}
+	store.set(key, value);
+}
+
+export function setBoundedLruEntry<V>(
+	store: Map<string, V>,
+	key: string,
+	value: V,
+	limit = LOOP_GUARD_TURN_LIMIT,
+): void {
+	store.delete(key);
+	setBoundedEntry(store, key, value, limit);
+}
+
+export function getOrCreateBoundedMap<V>(
+	store: Map<string, Map<string, V>>,
+	key: string,
+	limit = LOOP_GUARD_TURN_LIMIT,
+): Map<string, V> {
+	let entry = store.get(key);
+	if (entry === undefined) {
+		entry = new Map();
+		setBoundedEntry(store, key, entry, limit);
+	}
+	return entry;
+}
+
+export function bumpBoundedCounter(store: Map<string, number>, key: string, limit = LOOP_GUARD_TURN_LIMIT): number {
 	const next = (store.get(key) ?? 0) + 1;
-	store.set(key, next);
+	setBoundedEntry(store, key, next, limit);
 	return next;
 }
 

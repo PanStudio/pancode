@@ -11,16 +11,28 @@ import { synthesisLockoutDirective } from "../loop-guard-synthesis.js";
 import {
 	bumpBoundedCounter,
 	CONSECUTIVE_IDENTICAL_BLOCK_LIMIT,
+	getOrCreateBoundedMap,
 	guardEventContext,
-	LOOP_GUARD_TURN_LIMIT,
 	LOOP_SYNTHESIS_BACKSTOP_DENIALS,
 	resultCarriesEvidence,
 	SUCCEEDED_FINGERPRINT_LIMIT,
+	setBoundedEntry,
 	WIDE_BATCH_DENIAL_FLOOR,
 } from "./shared.js";
 
+export type LoopGuardLockoutOptions = Pick<
+	CreateLoopGuardRegistrationOptions,
+	| "bus"
+	| "turnBlockBudget"
+	| "sameCallBlockLimit"
+	| "toolCallCap"
+	| "toolCallCeiling"
+	| "turnSynthesisLockout"
+	| "onSynthesisLockout"
+>;
+
 export function createLoopGuardLockout(
-	options: CreateLoopGuardRegistrationOptions,
+	options: LoopGuardLockoutOptions,
 	defaultBudget: number,
 	priorFailureFor: (identity: string) => string | undefined,
 ) {
@@ -96,15 +108,8 @@ export function createLoopGuardLockout(
 		turnKey: string,
 		state: { tool: string; repeatCount: number; blocksThisTurn: number },
 	): void => {
-		if (!lockoutByTurn.has(turnKey)) {
-			while (lockoutByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = lockoutByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				lockoutByTurn.delete(oldest);
-			}
-		}
 		const firstBatch = firstBlockBatchByTurn.get(turnKey);
-		lockoutByTurn.set(turnKey, {
+		setBoundedEntry(lockoutByTurn, turnKey, {
 			...state,
 			denials: 0,
 			...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
@@ -166,39 +171,17 @@ export function createLoopGuardLockout(
 		redundantRepeat = false,
 	): ReadonlyArray<MiddlewareEffect> => {
 		const marker = redundantRepeat ? ({ redundantRepeat: true } as const) : {};
-		if (!lastBlockedCallByTurn.has(turnKey) && lastBlockedCallByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-			const oldest = lastBlockedCallByTurn.keys().next().value;
-			if (oldest !== undefined) lastBlockedCallByTurn.delete(oldest);
-		}
 		const identity = callIdentity(tool, input.toolArgs);
-		lastBlockedCallByTurn.set(turnKey, identity);
+		setBoundedEntry(lastBlockedCallByTurn, turnKey, identity);
 		const previous = identicalBlockStreakByTurn.get(turnKey);
 		const streak = previous?.identity === identity ? previous.count + 1 : 1;
-		if (previous === undefined && identicalBlockStreakByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-			const oldest = identicalBlockStreakByTurn.keys().next().value;
-			if (oldest !== undefined) identicalBlockStreakByTurn.delete(oldest);
-		}
-		identicalBlockStreakByTurn.set(turnKey, { identity, count: streak });
+		setBoundedEntry(identicalBlockStreakByTurn, turnKey, { identity, count: streak });
 		const blocksThisTurn = bumpTurnBlocks(turnKey);
 		if (blocksThisTurn === 1) {
-			if (input.correlationId !== undefined) {
-				if (!firstBlockBatchByTurn.has(turnKey) && firstBlockBatchByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-					const oldest = firstBlockBatchByTurn.keys().next().value;
-					if (oldest !== undefined) firstBlockBatchByTurn.delete(oldest);
-				}
-				firstBlockBatchByTurn.set(turnKey, input.correlationId);
-			} else firstBlockBatchByTurn.delete(turnKey);
+			if (input.correlationId !== undefined) setBoundedEntry(firstBlockBatchByTurn, turnKey, input.correlationId);
+			else firstBlockBatchByTurn.delete(turnKey);
 		}
-		let byIdentity = blocksByIdentityByTurn.get(turnKey);
-		if (byIdentity === undefined) {
-			while (blocksByIdentityByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-				const oldest = blocksByIdentityByTurn.keys().next().value;
-				if (typeof oldest !== "string") break;
-				blocksByIdentityByTurn.delete(oldest);
-			}
-			byIdentity = new Map();
-			blocksByIdentityByTurn.set(turnKey, byIdentity);
-		}
+		const byIdentity = getOrCreateBoundedMap(blocksByIdentityByTurn, turnKey);
 		const sameCallBlocks = bumpBoundedCounter(byIdentity, identity, SUCCEEDED_FINGERPRINT_LIMIT);
 		const reachedBudget =
 			blocksThisTurn >= budget ||
