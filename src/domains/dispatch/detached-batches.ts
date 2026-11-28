@@ -68,8 +68,7 @@ export interface RegisterDetachedBatchInput {
 	runs: ReadonlyArray<DetachedBatchRun>;
 	sessionId: string | null;
 	cwd?: string;
-	board?: LedgerBoardRef;
-	/** Existing collective opened for this dispatch (`peers` or `serialized`); opened here when omitted. */
+	/** Existing collective opened for this dispatch (`peers` or `serialized`); a `serialized` one is opened here when omitted. */
 	collective?: LedgerBoardRef;
 }
 
@@ -176,7 +175,7 @@ function locateDetachedBatch(
 }
 
 export async function registerDetachedBatch(input: RegisterDetachedBatchInput): Promise<DetachedBatchRecord> {
-	let target = input.collective ?? input.board ?? null;
+	let target = input.collective ?? null;
 	if (target === null) {
 		const ledgerId =
 			input.sessionId !== null && input.sessionId.length > 0
@@ -187,7 +186,7 @@ export async function registerDetachedBatch(input: RegisterDetachedBatchInput): 
 			origin: input.runs.length > 1 ? "dispatch detached batch" : "dispatch detached",
 			tasks: input.runs.map((run) => ({ title: run.agentId, brief: run.assignmentId })),
 			policy: {
-				form: input.board !== undefined ? "peers" : "serialized",
+				form: "serialized",
 				audience: "all",
 				carry: "none",
 				failure: "continue",
