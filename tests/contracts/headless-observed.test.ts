@@ -156,6 +156,30 @@ test("a run whose verify call found no check in the workspace is observed as no 
 		writes: 1,
 	});
 	strictEqual(observed.noChecksDeclared, true);
+	// The unresolved verify settles as an error, so persistence records its message as `blockReason`; it is no refusal.
+	const unresolved = {
+		kind: "message",
+		role: "tool_result",
+		timestamp: "t",
+		payload: {
+			toolCallId: "v1",
+			outcome: "error",
+			blockReason: "verify: no check is declared",
+			isError: true,
+			result: { kind: "error", details: { unresolved: true, noChecksDeclared: true } },
+		},
+	};
+	strictEqual(
+		observeHeadlessRun({
+			entries: [...edit, call("v1", "verify", {}), unresolved],
+			start: 0,
+			effects,
+			toolCalls: 2,
+			refused: 0,
+			writes: 1,
+		}).noChecksDeclared,
+		true,
+	);
 	strictEqual(
 		formatHeadlessObservedLine(observed),
 		"pancode run: observed: 2 tool calls, 0 refused · 1 write · no checks declared in the workspace",

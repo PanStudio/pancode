@@ -146,8 +146,6 @@ function resultStanding(payload: Record<string, unknown>): "passed" | "failed" |
 	// A verify call that could not run (refused up front, runner unavailable, or its runner's usage error) judged nothing,
 	// so it settles no outcome, as the run-effects recorder seals it (L10).
 	if (payload.unresolved === true || details?.unresolved === true) return "refused";
-	// A check that ran and came back red also carries its message as a block reason, so only a bare one means refused.
-	if (admission === undefined && typeof payload.blockReason === "string") return "refused";
 	// `check; echo "EXIT=$?"` exits as echo did; the status it printed is the check's own.
 	const exitCode = echoedCheckExit(details) ?? details?.exitCode;
 	const nonZero = typeof exitCode === "number" && exitCode !== 0;
