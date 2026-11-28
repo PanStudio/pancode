@@ -184,11 +184,7 @@ function resolveCollectiveHandle(
 		};
 	}
 	const handle =
-		collectiveArg.length > 0
-			? registry.get(collectiveArg)
-			: runId.length > 0
-				? registry.findByRunId(runId)
-				: null;
+		collectiveArg.length > 0 ? registry.get(collectiveArg) : runId.length > 0 ? registry.findByRunId(runId) : null;
 	if (handle === null) {
 		const target = collectiveArg.length > 0 ? `collective '${collectiveArg}'` : `run '${runId}'`;
 		return {
@@ -267,7 +263,10 @@ async function cancelCollectiveTask(
 		}
 		const base = positiveInt(args.base);
 		if (base === null) {
-			return { kind: "error", message: `steer: collective cancel for '${task}' requires a positive integer base revision` };
+			return {
+				kind: "error",
+				message: `steer: collective cancel for '${task}' requires a positive integer base revision`,
+			};
 		}
 		cancels.push({ stepId: task, baseRev: base });
 	}
@@ -307,7 +306,10 @@ async function reviseCollective(
 	if (!resolved.ok) return resolved.result;
 	const onRunning = parseOnRunning(args.on_running);
 	if (onRunning === null) {
-		return { kind: "error", message: `steer: on_running must be 'refuse' or 'restart'; got '${String(args.on_running)}'` };
+		return {
+			kind: "error",
+			message: `steer: on_running must be 'refuse' or 'restart'; got '${String(args.on_running)}'`,
+		};
 	}
 	const revise: LiveGraphReviseTask[] = [];
 	const rewire: LiveGraphRewireTask[] = [];
@@ -485,7 +487,10 @@ async function admitCollectiveProposal(
 	}
 	const proposal = view.board.proposals.find((candidate) => candidate.id === proposalId);
 	if (proposal === undefined) {
-		return { kind: "error", message: `steer: proposal '${proposalId}' does not exist in ${resolved.handle.collectiveId}` };
+		return {
+			kind: "error",
+			message: `steer: proposal '${proposalId}' does not exist in ${resolved.handle.collectiveId}`,
+		};
 	}
 	if (proposal.status !== "pending") {
 		return { kind: "error", message: `steer: proposal '${proposalId}' is already ${proposal.status}` };
@@ -532,9 +537,7 @@ async function admitCollectiveProposal(
 			request,
 		});
 	}
-	const allReadOnly = additions.every(
-		({ step }) => step.scope === "readonly" && (step.writes?.length ?? 0) === 0,
-	);
+	const allReadOnly = additions.every(({ step }) => step.scope === "readonly" && (step.writes?.length ?? 0) === 0);
 	const approval = editApproval(deps, options, allReadOnly);
 	const result = await resolved.handle.applyEdit({
 		...(approval === undefined ? {} : { approval }),

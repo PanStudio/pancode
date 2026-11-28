@@ -29,7 +29,7 @@ import type { AssignmentId, DispatchAssignment } from "./assignment.js";
 import type { DurableAssignmentRecord } from "./assignment-store.js";
 import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./batch-store.js";
 import type { BreakerState } from "./connection-breaker.js";
-import type { ExecutionRole, DispatchResultSummaryAllowance } from "./execution-role.js";
+import type { DispatchResultSummaryAllowance, ExecutionRole } from "./execution-role.js";
 import type { GrantState } from "./grant-broker.js";
 import type { LiveCollectiveRegistry } from "./live-collectives.js";
 import type { DispatchOwner } from "./ownership.js";

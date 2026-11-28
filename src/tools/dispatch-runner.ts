@@ -141,7 +141,8 @@ async function runCollectiveAddSnapshot(
 			...structuredClone(rawRequest),
 			...(decisionRefs.length > 0 ? { decisionRefs } : {}),
 		};
-		const scope = authority === "read-only" || authority === "verification" ? ("readonly" as const) : ("workspace" as const);
+		const scope =
+			authority === "read-only" || authority === "verification" ? ("readonly" as const) : ("workspace" as const);
 		const writes = request.intent?.writeRoots;
 		return {
 			step: {
@@ -169,8 +170,7 @@ async function runCollectiveAddSnapshot(
 		return { kind: "error", message: `dispatch: ${result.reason}` };
 	}
 	const addedSteps = result.added.map((entry) => entry.stepId);
-	const proposalNote =
-		snapshot.admitProposal === undefined ? "" : ` (admitting proposal ${snapshot.admitProposal})`;
+	const proposalNote = snapshot.admitProposal === undefined ? "" : ` (admitting proposal ${snapshot.admitProposal})`;
 	return {
 		kind: "ok",
 		output: `added ${addedSteps.length} task(s) [${addedSteps.join(", ")}] to collective ${handle.collectiveId} (entry ${result.entryId})${proposalNote}.`,

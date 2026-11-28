@@ -14,7 +14,13 @@ import { AgentLedgerError } from "./store.js";
 export interface ReviseGraphInput {
 	ledger: string;
 	collective: string;
-	add?: ReadonlyArray<{ task?: string; title: string; dependsOn?: ReadonlyArray<string>; writes?: ReadonlyArray<string>; brief: string }>;
+	add?: ReadonlyArray<{
+		task?: string;
+		title: string;
+		dependsOn?: ReadonlyArray<string>;
+		writes?: ReadonlyArray<string>;
+		brief: string;
+	}>;
 	revise?: ReadonlyArray<{
 		task: string;
 		base: number;

@@ -2,9 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { discoverAgentRecipes } from "../../src/domains/agents/registry.js";
-import { normalizeAgentSpec } from "../../src/domains/agents/spec.js";
-import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import {
 	AgentLedger,
 	AgentLedgerError,
@@ -22,6 +19,8 @@ import {
 	visibleEntries,
 	writesWiden,
 } from "../../src/domains/agentives/index.js";
+import { discoverAgentRecipes } from "../../src/domains/agents/registry.js";
+import { normalizeAgentSpec } from "../../src/domains/agents/spec.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../../src/domains/dispatch/execution-plan.js";
 import {
@@ -29,7 +28,11 @@ import {
 	type ExecutionStepResult,
 	executePlan,
 } from "../../src/domains/dispatch/execution-scheduler.js";
-import { createLiveCollectiveRegistry, type LiveCollectiveHandle } from "../../src/domains/dispatch/live-collectives.js";
+import {
+	createLiveCollectiveRegistry,
+	type LiveCollectiveHandle,
+} from "../../src/domains/dispatch/live-collectives.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { createSteerTool } from "../../src/tools/steer.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -37,6 +40,11 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 const DIGEST_A = "a".repeat(64);
 const DIGEST_B = "b".repeat(64);
 const DIGEST_C = "c".repeat(64);
+
+function must<T>(value: T | undefined | null, label = "value"): T {
+	assert.ok(value !== undefined && value !== null, `expected ${label} to be defined`);
+	return value;
+}
 
 function makeStep(
 	id: string,
@@ -86,7 +94,7 @@ function reviseBody(partial: {
 	return {
 		kind: "graph.revise" as const,
 		add: partial.add ?? [],
-		revise: partial.revise ?? [],
+		revise: (partial.revise ?? []).map((item) => ({ ...item, onRunning: item.onRunning ?? ("refuse" as const) })),
 		rewire: partial.rewire ?? [],
 		cancel: partial.cancel ?? [],
 	};
@@ -123,12 +131,7 @@ function deferred<T>() {
 	return { promise, resolve, reject };
 }
 
-function stepResult(
-	stepId: string,
-	output: string,
-	succeeded = true,
-	failureReason?: string,
-): ExecutionStepResult {
+function stepResult(stepId: string, output: string, succeeded = true, failureReason?: string): ExecutionStepResult {
 	return {
 		stepId,
 		assignmentId: `run-${stepId}`,
@@ -188,7 +191,7 @@ describe("R3 kernel graph edit invariants (spec 5.2)", () => {
 				body: joinBody("m1", "a1", "r1"),
 			});
 
-			const view1 = ledger.collective("c1")!;
+			const view1 = must(ledger.collective("c1"), "collective c1");
 			// 1. Live sandbox widening refused even with onRunning: "restart".
 			const widen = checkGraphEdit(
 				view1,
@@ -257,7 +260,7 @@ describe("R3 kernel graph edit invariants (spec 5.2)", () => {
 			assert.ok(missingDep !== null && /t99 does not exist/.test(missingDep));
 
 			// 6. Whole-edit refusal: ledger still has only the 2 initial tasks.
-			assert.equal(ledger.collective("c1")!.tasks.length, 2);
+			assert.equal(ledger.collective("c1")?.tasks.length, 2);
 
 			// 7. Complete t1 -> cancel racing success is refused because t1 is terminal.
 			ledger.record({
@@ -265,7 +268,7 @@ describe("R3 kernel graph edit invariants (spec 5.2)", () => {
 				task: "t1",
 				body: { kind: "attempt.end", member: "m1", attempt: "a1", run: "r1", outcome: "succeeded" },
 			});
-			const cancelSettled = checkGraphEdit(ledger.collective("c1")!, reviseBody({ cancel: ["t1"] }));
+			const cancelSettled = checkGraphEdit(must(ledger.collective("c1")), reviseBody({ cancel: ["t1"] }));
 			assert.ok(cancelSettled !== null && /already|done|settled|terminal/.test(cancelSettled), cancelSettled ?? "");
 
 			// 8. Close refused while t2 is still unsettled (outcome: succeeded).
@@ -288,7 +291,7 @@ describe("R3 kernel graph edit invariants (spec 5.2)", () => {
 				body: { kind: "collective.close", outcome: "succeeded", manifest: DIGEST_A },
 			});
 			const afterClose = checkGraphEdit(
-				ledger.collective("c1")!,
+				must(ledger.collective("c1")),
 				reviseBody({
 					add: [{ task: "t3", def: { title: "too late", dependsOn: [], writes: [], brief: DIGEST_C } }],
 				}),
@@ -362,9 +365,15 @@ describe("R3 kernel graph edit invariants (spec 5.2)", () => {
 			await ledger.flush();
 			const source1 = await readLedgerSource("r3-propose");
 			const m2Visible = visibleEntries(source1, { role: "member", collective: "c1", member: "m2" });
-			assert.equal(m2Visible.some((e) => e.id === goodProp.entry.id), false);
+			assert.equal(
+				m2Visible.some((e) => e.id === goodProp.entry.id),
+				false,
+			);
 			const coordVisible = visibleEntries(source1, { role: "coord" });
-			assert.equal(coordVisible.some((e) => e.id === goodProp.entry.id), true);
+			assert.equal(
+				coordVisible.some((e) => e.id === goodProp.entry.id),
+				true,
+			);
 
 			// End both initial attempts so all tasks are done, yet proposal is STILL pending -> close refused!
 			ledger.record({
@@ -377,8 +386,8 @@ describe("R3 kernel graph edit invariants (spec 5.2)", () => {
 				task: "t2",
 				body: { kind: "attempt.end", member: "m2", attempt: "a2", run: "r2", outcome: "succeeded" },
 			});
-			assert.equal(pendingCollectiveDecisions(ledger.collective("c1")!).length, 1);
-			assert.equal(pendingGraphProposals(ledger.collective("c1")!).length, 1);
+			assert.equal(pendingCollectiveDecisions(must(ledger.collective("c1"))).length, 1);
+			assert.equal(pendingGraphProposals(must(ledger.collective("c1"))).length, 1);
 			assert.throws(
 				() =>
 					ledger.record({
@@ -396,8 +405,8 @@ describe("R3 kernel graph edit invariants (spec 5.2)", () => {
 				reason: "out of scope for this run",
 			});
 			assert.equal(refused.ok, true);
-			assert.equal(pendingGraphProposals(ledger.collective("c1")!).length, 0);
-			assert.equal(unsettledCloseBlockers(ledger.collective("c1")!).length, 0);
+			assert.equal(pendingGraphProposals(must(ledger.collective("c1"))).length, 0);
+			assert.equal(unsettledCloseBlockers(must(ledger.collective("c1"))).length, 0);
 			await ledger.flush();
 			const source2 = await readLedgerSource("r3-propose");
 			const board = renderLedgerBoard(visibleEntries(source2, { role: "coord" }));
@@ -408,7 +417,7 @@ describe("R3 kernel graph edit invariants (spec 5.2)", () => {
 				collective: "c1",
 				body: { kind: "collective.close", outcome: "succeeded", manifest: DIGEST_A },
 			});
-			assert.equal(ledger.collective("c1")!.status, "closed");
+			assert.equal(ledger.collective("c1")?.status, "closed");
 		} finally {
 			scratch.restore();
 		}
@@ -460,8 +469,8 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
-				beginWriteBoundary: () => "snap-1",
-				verifyWriteBoundary: () => ({ ok: true as const }),
+				beginWriteBoundary: async () => "snap-1",
+				verifyWriteBoundary: async (window) => ({ window, violated: false, failedStepIds: [], detail: "ok" }),
 				preflight: (step) => ({ step, costUpperBoundUsd: 0.01, nodeId: "local" }),
 				reserve: () => ({ ownerId: `res-${started.length}` }),
 				async run(step, handoffs) {
@@ -512,7 +521,8 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			const fails = [rev1, rev2].filter((r) => !r.ok);
 			assert.equal(oks.length, 1);
 			assert.equal(fails.length, 1);
-			if (!fails[0]!.ok) assert.match(fails[0]!.reason, /revision 2; the edit was made against revision 1/);
+			const firstFail = must(fails[0]);
+			if (!firstFail.ok) assert.match(firstFail.reason, /revision 2; the edit was made against revision 1/);
 
 			// Scenario 4: Refusal to widen live sandbox of running task `b` (even with onRunning: "restart").
 			const widenRes = await liveHandle.applyEdit({
@@ -568,7 +578,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			// Verify durable ledger fold records the graph revisions and closes cleanly.
 			const source = await readLedgerSource(ledgerId);
 			const state = foldLedger(source.entries);
-			const col = state.collectives[0]!;
+			const col = must(state.collectives[0]);
 			assert.equal(col.status, "closed");
 			const reviseEntries = source.entries.filter((e) => e.body.kind === "graph.revise");
 			assert.equal(reviseEntries.length, 4, "1 initial graph setup + 3 committed live edits (revise c, add e, cancel d)");
@@ -616,8 +626,8 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
-				beginWriteBoundary: () => "snap-2",
-				verifyWriteBoundary: () => ({ ok: true as const }),
+				beginWriteBoundary: async () => "snap-2",
+				verifyWriteBoundary: async (window) => ({ window, violated: false, failedStepIds: [], detail: "ok" }),
 				preflight: (step) => ({ step, costUpperBoundUsd: 0.01, nodeId: "local" }),
 				reserve: () => ({ ownerId: "res-1" }),
 				async run(step) {
@@ -648,7 +658,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			await Promise.all([workerStarted1.promise, cancelStarted.promise]);
 
 			// Revise running `worker` with narrower writes and onRunning: "restart" + cancel `to-cancel` atomically.
-			const editRes = await liveHandle!.applyEdit({
+			const editRes = await must(liveHandle).applyEdit({
 				approval: { basis: "operator" },
 				revise: [
 					{
@@ -693,10 +703,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				rootTask: "tool edges test",
 				maxWorkers: 2,
 				onFailure: "stop",
-				steps: [
-					makeStep("s1", { task: "initial scout" }),
-					makeStep("s2", { dependencies: ["s1"], task: "pending scout" }),
-				],
+				steps: [makeStep("s1", { task: "initial scout" }), makeStep("s2", { dependencies: ["s1"], task: "pending scout" })],
 			});
 
 			const gateS1 = deferred<ExecutionStepResult>();
@@ -704,11 +711,11 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			const s2Prompts: string[] = [];
 			let liveHandle: LiveCollectiveHandle | undefined;
 
-			const stubDispatch: DispatchContract = {
-				owner: () => ({ sessionId: "sess-tools", cwd: scratch.workspace }),
+			const stubDispatch = {
+				owner: () => ({ sessionId: "sess-tools", cwd: scratch.dir }),
 				collectives,
 				costCeilingUsd: () => 5,
-				preview: (req) => ({
+				preview: (req: { agentId: string }) => ({
 					agentId: req.agentId,
 					specFingerprint: "fp",
 					targetId: "local-conn",
@@ -722,16 +729,16 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 					node: { id: "local", kind: "local", host: "localhost" },
 					failover: "none",
 				}),
-				getRun: (runId) =>
+				getRun: (runId: string) =>
 					runId === "run-s1"
-						? ({
+						? {
 								runId: "run-s1",
 								sessionId: "sess-tools",
 								agentId: "scout",
 								status: "running",
-							} as ReturnType<DispatchContract["getRun"]>)
+							}
 						: null,
-				steer(runId, message) {
+				steer(runId: string, message: string) {
 					steered.push({ runId, message });
 				},
 				abort() {},
@@ -742,7 +749,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				dispatch: stubDispatch,
 				getAgentSpecs: () => builtinSpecs,
 				getAutonomy: () => "default",
-				getWorkspaceRoot: () => scratch.workspace,
+				getWorkspaceRoot: () => scratch.dir,
 			});
 			const steerTool = createSteerTool({
 				dispatch: stubDispatch,
@@ -758,8 +765,8 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				onCollectiveOpened(handle) {
 					liveHandle = handle;
 				},
-				beginWriteBoundary: () => "snap-3",
-				verifyWriteBoundary: () => ({ ok: true as const }),
+				beginWriteBoundary: async () => "snap-3",
+				verifyWriteBoundary: async (window) => ({ window, violated: false, failedStepIds: [], detail: "ok" }),
 				preflight: (step) => ({ step, costUpperBoundUsd: 0.01, nodeId: "local" }),
 				reserve: () => ({ ownerId: "res-tools" }),
 				async run(step) {
@@ -786,7 +793,8 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			assert.deepEqual(steered, [{ runId: "run-s1", message: "focus on tests" }]);
 
 			// 2. dispatch({ collective, ... }) adds a read-only task automatically (same read-only rule as initial admission).
-			const preparedAdd = dispatchTool.prepareAdmissionArguments!({
+			const prepareAdmission = must(dispatchTool.prepareAdmissionArguments);
+			const preparedAdd = prepareAdmission({
 				collective: liveHandle.collectiveId,
 				agent: "scout",
 				id: "s3",
@@ -797,7 +805,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			assert.equal(addRes.kind, "ok", addRes.kind === "error" ? addRes.message : "");
 
 			// 3. dispatch({ collective, ... }) adding a writer task WITHOUT approval is refused!
-			const preparedWriter = dispatchTool.prepareAdmissionArguments!({
+			const preparedWriter = prepareAdmission({
 				collective: liveHandle.collectiveId,
 				agent: "coder",
 				id: "w1",
@@ -826,8 +834,8 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			assert.equal(reviseRes.kind, "ok", reviseRes.kind === "error" ? reviseRes.message : "");
 
 			// 5. Member posts graph.propose -> main admits it via steer(action="admit_proposal") -> refs cites proposal!
-			const held = heldLedger(ledgerId)!;
-			const seat = assignSeat(held, { collective: liveHandle.collectiveId, task: "t1" });
+			const held = must(heldLedger(ledgerId));
+			const seat = assignSeat(held, { id: ledgerId, collective: liveHandle.collectiveId, task: "t1" });
 			held.record({
 				collective: liveHandle.collectiveId,
 				task: "t1",
@@ -882,12 +890,10 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 
 			// Verify proposal was accepted by a graph.revise citing it in refs.
 			const source = await readLedgerSource(ledgerId);
-			const col = foldLedger(source.entries).collectives[0]!;
+			const col = must(foldLedger(source.entries).collectives[0]);
 			const accepted = col.board.proposals.find((p) => p.id === prop.entry.id);
 			assert.equal(accepted?.status, "accepted");
-			const citing = source.entries.find(
-				(e) => e.body.kind === "graph.revise" && (e.refs ?? []).includes(prop.entry.id),
-			);
+			const citing = source.entries.find((e) => e.body.kind === "graph.revise" && (e.refs ?? []).includes(prop.entry.id));
 			assert.ok(citing !== undefined, "graph.revise cites admitted proposal in refs");
 		} finally {
 			scratch.restore();

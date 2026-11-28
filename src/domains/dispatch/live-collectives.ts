@@ -132,7 +132,8 @@ export function createLiveCollectiveRegistry(): LiveCollectiveRegistry {
 			const exact = handles.get(id);
 			if (exact !== undefined) return exact;
 			const matches = [...handles.values()].filter(
-				(handle) => handle.collectiveId === id || handle.ledgerId === id || keyOf(handle.ledgerId, handle.collectiveId) === id,
+				(handle) =>
+					handle.collectiveId === id || handle.ledgerId === id || keyOf(handle.ledgerId, handle.collectiveId) === id,
 			);
 			return matches.length === 1 ? (matches[0] ?? null) : null;
 		},

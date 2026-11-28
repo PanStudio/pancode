@@ -456,16 +456,9 @@ function deriveCollective(acc: CollectiveAcc): CollectiveView {
 
 const TERMINAL: ReadonlySet<TaskState> = new Set(["done", "failed", "cancelled", "skipped"]);
 
-/** Pending decisions that prevent a collective from closing normally (spec 5.2). */
+/** Pending R3 decisions (unadmitted proposals, open grants) that prevent a collective from closing normally (spec 5.2). */
 export function pendingCollectiveDecisions(view: CollectiveView): string[] {
 	const blockers: string[] = [];
-	if (view.policy.settle.kind === "winner" && view.policy.settle.confirm === "operator") {
-		for (const verdict of view.verdicts) {
-			if (verdict.outcome === "winner" && verdict.decisions.length === 0) {
-				blockers.push(`verdict ${verdict.id} awaiting decision`);
-			}
-		}
-	}
 	for (const proposal of view.board.proposals) {
 		if (proposal.status === "pending") blockers.push(`proposal ${proposal.id} awaiting admission or refusal`);
 	}
@@ -483,8 +476,16 @@ export function unsettledCloseBlockers(view: CollectiveView): string[] {
 	for (const attempt of view.attempts) {
 		if (attempt.end === undefined) blockers.push(`attempt ${attempt.id} of ${attempt.member} is still open`);
 	}
+	const winnerSettle = view.policy.settle.kind === "winner";
 	for (const task of view.tasks) {
-		if (!TERMINAL.has(task.state)) blockers.push(`task ${task.id} is ${task.state}`);
+		if (TERMINAL.has(task.state)) continue;
+		if (
+			winnerSettle &&
+			view.attempts.some((attempt) => attempt.task === task.id && attempt.rev === task.rev && attempt.end !== undefined)
+		) {
+			continue;
+		}
+		blockers.push(`task ${task.id} is ${task.state}`);
 	}
 	return blockers;
 }
@@ -529,7 +530,11 @@ function collectiveStatus(acc: CollectiveAcc): CollectiveStatus {
 	if (view.told) return "told";
 	if (view.collectedBy !== undefined) return "collected";
 	if (view.close !== undefined) return "closed";
-	const pendingDecisions = pendingCollectiveDecisions(view).length > 0;
+	const awaitingWinnerDecision =
+		view.policy.settle.kind === "winner" &&
+		view.policy.settle.confirm === "operator" &&
+		view.verdicts.some((verdict) => verdict.outcome === "winner" && verdict.decisions.length === 0);
+	const pendingDecisions = awaitingWinnerDecision || pendingCollectiveDecisions(view).length > 0;
 	const settled = view.tasks.length > 0 && view.tasks.every((task) => TERMINAL.has(task.state)) && !pendingDecisions;
 	return acc.stopped || settled ? "settling" : "open";
 }

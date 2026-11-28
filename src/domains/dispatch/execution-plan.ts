@@ -557,7 +557,8 @@ export function applyGraphEditToExecutionPlan(
 		editedOrAdded.add(change.id);
 		const nextWrites = change.writes === undefined ? existing.writes : [...change.writes];
 		const nextScope =
-			change.scope ?? (change.writes !== undefined ? (change.writes.length > 0 ? "workspace" : "readonly") : existing.scope);
+			change.scope ??
+			(change.writes !== undefined ? (change.writes.length > 0 ? "workspace" : "readonly") : existing.scope);
 		byId.set(change.id, {
 			...existing,
 			...(change.task === undefined ? {} : { task: change.task }),
@@ -602,10 +603,7 @@ export function applyGraphEditToExecutionPlan(
 			throw new Error(`execution plan: step '${id}' depends on cancelled step '${bad}'`);
 		}
 	}
-	const orderedSteps: ExecutionPlanStep[] = [
-		...plan.steps.map((step) => byId.get(step.id) ?? step),
-		...additions,
-	];
+	const orderedSteps: ExecutionPlanStep[] = [...plan.steps.map((step) => byId.get(step.id) ?? step), ...additions];
 	return compileExecutionPlan({
 		topology: plan.topology,
 		rootTask: plan.rootTask,

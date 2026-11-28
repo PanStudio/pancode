@@ -612,12 +612,7 @@ export async function executePlan(
 	const earliestPendingWaveIndex = (): number => {
 		for (let index = 0; index < run.plan.waves.length; index += 1) {
 			const wave = run.plan.waves[index] ?? [];
-			if (
-				wave.some(
-					(id) =>
-						!results.has(id) && !skipped.has(id) && !unneeded.has(id) && !editedCancelledSteps.has(id),
-				)
-			) {
+			if (wave.some((id) => !results.has(id) && !skipped.has(id) && !unneeded.has(id) && !editedCancelledSteps.has(id))) {
 				return index;
 			}
 		}
@@ -743,7 +738,11 @@ export async function executePlan(
 										// scheduler cancellation, not a fabricated worker receipt.
 										if (owned.canceled) canceledSteps.add(step.id);
 										const settled = owned.canceled
-											? { ...result, succeeded: false, failureReason: result.failureReason ?? "execution plan cancelled this step" }
+											? {
+													...result,
+													succeeded: false,
+													failureReason: result.failureReason ?? "execution plan cancelled this step",
+												}
 											: result;
 										onSettled(step, settled);
 										if (settled.succeeded) running.delete(step.id);

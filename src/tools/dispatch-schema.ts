@@ -609,8 +609,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		),
 		admit_proposal: Type.Optional(
 			Type.String({
-				description:
-					"Pending graph.propose entry id in the target collective to admit and cite in refs when adding tasks.",
+				description: "Pending graph.propose entry id in the target collective to admit and cite in refs when adding tasks.",
 			}),
 		),
 		id: Type.Optional(

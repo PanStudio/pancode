@@ -11,16 +11,19 @@ export const steerToolSurface = {
 		"Guide or cancel a running native worker by run id, answer a worker's permission request (approve/deny with request_id), or apply R3 live graph edits to an open collective (revise, collective cancel, admit_proposal, refuse_proposal).",
 	parameters: Type.Object({
 		run_id: Type.Optional(Type.String({ description: "Run id from dispatch output or monitor list." })),
-		action: StringEnum(
-			["guide", "cancel", "approve", "deny", "revise", "admit_proposal", "refuse_proposal"],
-			{ description: "What to do." },
+		action: StringEnum(["guide", "cancel", "approve", "deny", "revise", "admit_proposal", "refuse_proposal"], {
+			description: "What to do.",
+		}),
+		message: Type.Optional(
+			Type.String({ description: "action=guide: steering message; action=revise: revised task prompt." }),
 		),
-		message: Type.Optional(Type.String({ description: "action=guide: steering message; action=revise: revised task prompt." })),
 		request_id: Type.Optional(
 			Type.String({ description: "action=approve or deny: the worker permission request id to answer." }),
 		),
 		collective: Type.Optional(
-			Type.String({ description: "Open collective id for live graph edits (revise, cancel, admit_proposal, refuse_proposal)." }),
+			Type.String({
+				description: "Open collective id for live graph edits (revise, cancel, admit_proposal, refuse_proposal).",
+			}),
 		),
 		task: Type.Optional(Type.String({ description: "Target task or step id in the collective for revise or cancel." })),
 		base: Type.Optional(
@@ -50,7 +53,9 @@ export const steerToolSurface = {
 		agent: Type.Optional(
 			Type.String({ description: "Optional agent recipe id override for tasks admitted from a graph.propose." }),
 		),
-		reason: Type.Optional(Type.String({ description: "Reason recorded for revise, cancel, admit_proposal, or refuse_proposal." })),
+		reason: Type.Optional(
+			Type.String({ description: "Reason recorded for revise, cancel, admit_proposal, or refuse_proposal." }),
+		),
 		revise: Type.Optional(
 			Type.Array(
 				Type.Object({

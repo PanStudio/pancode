@@ -22,11 +22,7 @@ import {
 	type ExecutionPlanStep,
 } from "../execution-plan.js";
 import type { ExecutionSchedulerAdapter } from "../execution-scheduler.js";
-import type {
-	LiveCollectiveHandle,
-	LiveGraphEditRequest,
-	LiveGraphEditResult,
-} from "../live-collectives.js";
+import type { LiveCollectiveHandle, LiveGraphEditRequest, LiveGraphEditResult } from "../live-collectives.js";
 
 export interface MutablePlanLedger {
 	readonly ledger: string;
@@ -156,7 +152,8 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			const stepId = resolveStepId(rawId);
 			if (stepId === null) return { ok: false, reason: `${rawId} does not exist` };
 			const taskId = ctx.ledger.taskByStep.get(stepId);
-			if (taskId === undefined) return { ok: false, reason: `${rawId} has no task on collective ${ctx.ledger.collective}` };
+			if (taskId === undefined)
+				return { ok: false, reason: `${rawId} has no task on collective ${ctx.ledger.collective}` };
 			const taskView = view.tasks.find((candidate) => candidate.id === taskId);
 			if (expectedBase !== undefined && taskView !== undefined && taskView.rev !== expectedBase) {
 				return {
@@ -201,8 +198,7 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 				return { ok: false, reason: `task ${stepId} is already settled; cannot revise settled work` };
 			}
 			const onRunning = change.onRunning ?? "refuse";
-			const started =
-				ctx.running.has(stepId) || taskView.state === "running" || taskView.state === "assigned";
+			const started = ctx.running.has(stepId) || taskView.state === "running" || taskView.state === "assigned";
 			const currentWrites = effectiveStepWrites(existingStep);
 			const nextWrites = change.writes === undefined ? [...taskView.def.writes] : [...change.writes];
 			if (started && change.writes !== undefined && writesWiden(currentWrites, change.writes)) {
