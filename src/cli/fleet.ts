@@ -20,12 +20,13 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type PancodeSettings, readSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
 import { sha256Hex } from "../core/hash.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
@@ -998,7 +999,7 @@ async function runFleetDetached(args: ReadonlyArray<string>, options: FleetRunOp
 	// A detached root always resolves its exit by 6.5, so `fleet wait` returns the code a structured run would.
 	if (!options.formatGiven) childArgs.push("--output-format", "json");
 	const logPath = fleetRootLogPath(rootId);
-	mkdirSync(dirname(logPath), { recursive: true });
+	makeDirectorySync(dirname(logPath));
 	const log = openSync(logPath, "a", 0o600);
 	const ended: { code: number | null | undefined; error: Error | null } = { code: undefined, error: null };
 	let child: ReturnType<typeof spawn>;

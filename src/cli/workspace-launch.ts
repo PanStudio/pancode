@@ -24,9 +24,10 @@
  * it never opens a host either.
  */
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { relaunchScript } from "../core/relaunch-script.js";
 import type { BootOptions } from "../entry/boot-options.js";
 
@@ -86,7 +87,7 @@ function recentInstallFailure(stamp: string, version: string, now: number): bool
 
 function writeStamp(stamp: string, version: string): void {
 	try {
-		mkdirSync(dirname(stamp), { recursive: true, mode: 0o700 });
+		makeDirectorySync(dirname(stamp), 0o700);
 		writeFileSync(stamp, `${JSON.stringify({ version, at: Date.now() })}\n`, { mode: 0o600 });
 	} catch {
 		// Without the stamp the next launch says it again.

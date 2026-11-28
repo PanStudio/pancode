@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { makeDirectory } from "../core/make-directory.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { printError, printOk } from "./argv.js";
 import { createComponentSnapshot, diffComponentSnapshots, loadComponentSnapshot } from "./dev/components/index.js";
@@ -108,7 +109,7 @@ export async function runComponentsCommand(args: ReadonlyArray<string>): Promise
 			return 2;
 		}
 		const outPath = resolve(out);
-		await mkdir(dirname(outPath), { recursive: true });
+		await makeDirectory(dirname(outPath));
 		await writeFile(outPath, `${formatSnapshotJson(snapshot)}\n`, "utf8");
 		printOk(`wrote ${outPath}`);
 		return 0;
