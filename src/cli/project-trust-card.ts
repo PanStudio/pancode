@@ -16,7 +16,7 @@ import { describeMissing } from "../domains/install/setup-status.js";
 import { loadUserHooks, type UserHookDeclarationBatch } from "../domains/middleware/hooks.js";
 import { loadProjectSafetyPolicy } from "../domains/safety/project-policy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { credentialMissing } from "./default-target.js";
+import { credentialMissing } from "./default-connection.js";
 import { canSelect, promptSelect, type SelectResult } from "./select.js";
 
 const CARD_SURFACES: ReadonlyArray<ProjectTrustSurface> = ["settings", "safety", "hooks", "extensions", "plugins"];

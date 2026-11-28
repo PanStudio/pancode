@@ -244,7 +244,7 @@ function noteReplay(routes: ReplayRoutes, meta: Map<string, AttemptMeta>, record
 	if (record.k !== "call.settled") return;
 	const structure = record.data.cache.structure;
 	if (!structure) return;
-	const route = `${record.ctx.agent.id}\u0000${modelKey(record.data.target)}`;
+	const route = `${record.ctx.agent.id}\u0000${modelKey(record.data.connection)}`;
 	const previous = routes.sent.get(route);
 	const entries =
 		structure.base === undefined
@@ -883,19 +883,21 @@ export function unreadableAncestors(source: SessionSource): number {
 // ---- selection ----
 
 export const invoked = (attempt: Attempt) => attempt.settled !== null && attempt.settled.disposition !== "never_sent";
-export function modelKey(target: CallSettled["target"]): string {
-	const model = target.reportedModel.kind === "measured" ? target.reportedModel.value : target.requestedModel;
-	return `${target.targetId}/${model}`;
+export function modelKey(connection: CallSettled["connection"]): string {
+	const model =
+		connection.reportedModel.kind === "measured" ? connection.reportedModel.value : connection.requestedModel;
+	return `${connection.connectionId}/${model}`;
 }
 export function runModelKey(run: Run): string {
-	const target = run.fold.aggregate?.target ?? run.attempts[0]?.settled?.target ?? run.attempts[0]?.started.target;
-	return target ? modelKey(target) : "unknown/unknown";
+	const connection =
+		run.fold.aggregate?.connection ?? run.attempts[0]?.settled?.connection ?? run.attempts[0]?.started.connection;
+	return connection ? modelKey(connection) : "unknown/unknown";
 }
 export function runTargetKey(run: Run): string {
 	return (
-		run.fold.aggregate?.target.targetId ??
-		run.attempts[0]?.settled?.target.targetId ??
-		run.attempts[0]?.started.target.targetId ??
+		run.fold.aggregate?.connection.connectionId ??
+		run.attempts[0]?.settled?.connection.connectionId ??
+		run.attempts[0]?.started.connection.connectionId ??
 		"unknown"
 	);
 }
@@ -953,9 +955,9 @@ function attemptInGroup(attempt: Attempt, group: { by: FactGroup; key: string })
 		case "role":
 			return attempt.agent.role === group.key;
 		case "model":
-			return modelKey(settled?.target ?? attempt.started.target) === group.key;
-		case "target":
-			return (settled?.target ?? attempt.started.target).targetId === group.key;
+			return modelKey(settled?.connection ?? attempt.started.connection) === group.key;
+		case "connection":
+			return (settled?.connection ?? attempt.started.connection).connectionId === group.key;
 		case "session":
 			return attempt.ctx?.sessionId === group.key;
 		case "turn":
@@ -978,7 +980,7 @@ function runInGroup(run: Run, group: { by: FactGroup; key: string }): boolean {
 			return group.key === "worker";
 		case "model":
 			return runModelKey(run) === group.key;
-		case "target":
+		case "connection":
 			return runTargetKey(run) === group.key;
 		case "session":
 			return run.sessionId === group.key;
@@ -1012,7 +1014,7 @@ export const runGap = (run: Run) => (run.source.present ? run.gap : 0);
 export const reportsAggregateOnly = (run: Run) => run.fold.source === "aggregate" && run.attempts.length === 0;
 
 function groupedRunParts(run: Run, group: { by: FactGroup; key: string } | undefined): Part[] {
-	if (group && (group.by === "model" || group.by === "target") && run.fold.source === "calls") {
+	if (group && (group.by === "model" || group.by === "connection") && run.fold.source === "calls") {
 		const attempts = run.attempts.filter((attempt) => attemptInGroup(attempt, group));
 		return attempts.length || runGap(run) > 0 ? [{ attempts, gap: runGap(run) }] : [];
 	}
@@ -1676,7 +1678,7 @@ function measure(view: View, ref: ParsedFactRef): Measurement | null {
 			delete wholeRef.group;
 			const denominator = exact(measure(view, wholeRef)?.quantity);
 			// A call can fail over between models; overlapping groups do not partition a pie (#434).
-			const groupParts = ref.group?.by === "model" || ref.group?.by === "target" ? selection.parts : [];
+			const groupParts = ref.group?.by === "model" || ref.group?.by === "connection" ? selection.parts : [];
 			const selectedIds = new Set(
 				groupParts.flatMap((part) => part.attempts ?? part.run?.attempts ?? []).map((attempt) => attempt.started.callId),
 			);
@@ -1943,7 +1945,7 @@ function shareFact(share: ShareParts): Fact<number> | FactSum {
 	};
 }
 
-export const routeOf = (attempt: Attempt) => modelKey(attempt.settled?.target ?? attempt.started.target);
+export const routeOf = (attempt: Attempt) => modelKey(attempt.settled?.connection ?? attempt.started.connection);
 
 /**
  * C-05: per route, the block size its engine resumes a prefix at, learned from at least three cached counts that are

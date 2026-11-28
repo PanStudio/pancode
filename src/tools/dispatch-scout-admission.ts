@@ -175,7 +175,7 @@ export function prepareScoutContinuation(input: {
 				failover: "approved",
 				...(input.authorization === "yolo-policy" && sourceIntent.posture === "manual"
 					? {
-							target: input.source.run.facts.route.targetId,
+							target: input.source.run.facts.route.connectionId,
 							model: input.source.run.facts.route.wireModelId,
 							node: input.source.run.facts.node?.id ?? "local",
 						}

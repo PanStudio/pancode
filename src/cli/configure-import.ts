@@ -16,8 +16,8 @@ import { isRecord } from "../core/type-guards.js";
 import { describeMissing } from "../domains/install/setup-status.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
-import { applyTarget, setOrchestratorPointer, setWorkerDefaultPointer } from "./configure-target.js";
-import { firstMissing } from "./default-target.js";
+import { applyConnection, setOrchestratorPointer, setWorkerDefaultPointer } from "./configure-connection.js";
+import { firstMissing } from "./default-connection.js";
 
 const MAX_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -171,7 +171,7 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 
 /** Apply a planned import in place: the file's targets and its two defaults, nothing else. */
 function applySetupFile(settings: PancodeSettings, file: SetupFile): void {
-	for (const target of file.targets) applyTarget(settings, target);
+	for (const target of file.targets) applyConnection(settings, target);
 	const byId = (id: string) => file.targets.find((target) => target.id === id) as ConnectionDescriptor;
 	if (file.chat) setOrchestratorPointer(settings, byId(file.chat.target), roleModel(file, file.chat));
 	if (file.fleet) setWorkerDefaultPointer(settings, byId(file.fleet.target), roleModel(file, file.fleet));

@@ -113,8 +113,8 @@ export function runEnqueued(source: SessionSource, runId: string): EnqueuedRun |
 		for (const record of journal.records)
 			if (record.k === "run.enqueued" && record.data.runId === runId && record.t >= at) {
 				at = record.t;
-				const { agentId, targetId, wireModelId, node } = record.data;
-				enqueued = { agentId, targetId, wireModelId, node: node ?? null };
+				const { agentId, connectionId, wireModelId, node } = record.data;
+				enqueued = { agentId, targetId: connectionId, wireModelId, node: node ?? null };
 			}
 	return enqueued;
 }

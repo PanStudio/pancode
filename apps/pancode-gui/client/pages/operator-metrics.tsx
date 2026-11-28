@@ -96,7 +96,7 @@ function Share({ value }: { value: Metric | undefined }) {
 }
 
 function ModelMetrics({ client, cost }: { client: Client; cost: readonly CostReportV1[] }) {
-	const [by, setBy] = useState<"model" | "target">("model");
+	const [by, setBy] = useState<"model" | "connection">("model");
 	const [search, setSearch] = useState("");
 	const id = useId();
 	const rows = rankedMetricGroups(
@@ -112,7 +112,7 @@ function ModelMetrics({ client, cost }: { client: Client; cost: readonly CostRep
 					<button type="button" aria-pressed={by === "model"} onClick={() => setBy("model")}>
 						Per model
 					</button>
-					<button type="button" aria-pressed={by === "target"} onClick={() => setBy("target")}>
+					<button type="button" aria-pressed={by === "connection"} onClick={() => setBy("connection")}>
 						Per connection
 					</button>
 				</fieldset>

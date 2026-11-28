@@ -185,13 +185,21 @@ export interface LedgerSeatRef {
 	id: string;
 	collective: string;
 	task: string;
+	/** Pre-assigned member seat (e.g. a contest slot seat `m1`); when omitted, the next free seat is allocated. */
+	member?: string;
+	/** 1-based slot index for a contested task (`competitors` / `slot` audience). */
+	slot?: number;
 }
 
 /** Give an attempt its seat before it spawns. The member id goes into the worker's spec. */
 export function assignSeat(ledger: AgentLedger, ref: LedgerSeatRef): { member: string; attempt: string } {
-	const member = ledger.nextSeat(ref.collective);
+	const member = ref.member ?? ledger.nextSeat(ref.collective);
 	const attempt = `a${(ledger.collective(ref.collective)?.attempts.length ?? 0) + 1}`;
-	ledger.record({ collective: ref.collective, task: ref.task, body: { kind: "task.assign", member, attempt } });
+	ledger.record({
+		collective: ref.collective,
+		task: ref.task,
+		body: { kind: "task.assign", member, attempt, ...(ref.slot === undefined ? {} : { slot: ref.slot }) },
+	});
 	return { member, attempt };
 }
 

@@ -6,6 +6,7 @@ import { canOpenBrowser } from "../core/open-browser.js";
 import { authStoragePath, connectionRequiresAuth, openAuthStorage } from "../domains/providers/auth/index.js";
 import { resolveRuntimeAuthConnection } from "../domains/providers/index.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
+import { describeAuthStatus, LOCAL_APP_RUNTIME_IDS } from "./configure-connection.js";
 import { loginOAuthRuntime } from "./configure-oauth.js";
 import {
 	type Answers,
@@ -14,7 +15,6 @@ import {
 	type Step,
 	type Wizard,
 } from "./configure-onboarding-state.js";
-import { describeAuthStatus, LOCAL_APP_RUNTIME_IDS } from "./configure-target.js";
 import { shortenPath } from "./install-presenter.js";
 import { credentialFileProtection } from "./shared.js";
 

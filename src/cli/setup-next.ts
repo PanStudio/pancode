@@ -38,8 +38,8 @@ export async function nextStepLines(
 		lines.push(`${INDENT}Your settings need a repair first. Run: pancode doctor`);
 		return lines;
 	}
-	const { classifyDefaultTarget, firstMissing } = await import("./default-target.js");
-	if (classifyDefaultTarget(settings).kind === "usable") {
+	const { classifyDefaultConnection, firstMissing } = await import("./default-connection.js");
+	if (classifyDefaultConnection(settings).kind === "usable") {
 		lines.push(
 			`${INDENT}Chat uses ${settings.chat.connection}${settings.chat.model ? ` / ${settings.chat.model}` : ""}.`,
 		);

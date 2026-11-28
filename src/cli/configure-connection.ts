@@ -71,7 +71,7 @@ function trimTrailing(url: string): string {
  * a typo reached the probe and read as a dead server, because `not a url` becomes
  * `http://not a url` and every later failure looks like the network's fault.
  */
-export function targetUrlProblem(input: string): string | null {
+export function connectionUrlProblem(input: string): string | null {
 	const trimmed = input.trim();
 	if (trimmed.length === 0) return null;
 	if (/\s/u.test(trimmed)) return `"${trimmed}" has a space in it; a URL looks like http://host:port`;
@@ -124,7 +124,7 @@ export function requiredUrlGuidance(runtime: Pick<RuntimeDescriptor, "requiredUr
 	return [`Required. For example ${required.example}`, ...(required.detail ? [required.detail] : [])];
 }
 
-export function deriveTargetId(runtimeId: string, existing: ReadonlyArray<ConnectionDescriptor>): string {
+export function deriveConnectionId(runtimeId: string, existing: ReadonlyArray<ConnectionDescriptor>): string {
 	const base = runtimeId;
 	const taken = new Set(existing.map((e) => e.id));
 	if (!taken.has(base)) return base;
@@ -136,7 +136,7 @@ export function deriveTargetId(runtimeId: string, existing: ReadonlyArray<Connec
 }
 
 /** A renamed target can still own the credential under its previous name. */
-export function targetApiKeyRef(targetId: string, targets: ReadonlyArray<ConnectionDescriptor>): string {
+export function connectionApiKeyRef(targetId: string, targets: ReadonlyArray<ConnectionDescriptor>): string {
 	const taken = new Set(targets.filter((target) => target.id !== targetId).map((target) => target.auth?.apiKeyRef));
 	const base = `target:${targetId}`;
 	let ref = base;
@@ -331,7 +331,7 @@ async function runtimeProbeModels(
 	}
 }
 
-export function applyTarget(settings: PancodeSettings, descriptor: ConnectionDescriptor): void {
+export function applyConnection(settings: PancodeSettings, descriptor: ConnectionDescriptor): void {
 	const idx = settings.connections.findIndex((e) => e.id === descriptor.id);
 	const previous = settings.connections[idx];
 	if (previous) {
@@ -612,7 +612,10 @@ export function describeAuthStatus(runtime: RuntimeDescriptor, target?: Connecti
 	return status.source;
 }
 
-export function describeTargetFunding(target: ConnectionDescriptor, definitions: PancodeSettings["funding"]): string {
+export function describeConnectionFunding(
+	target: ConnectionDescriptor,
+	definitions: PancodeSettings["funding"],
+): string {
 	const observation =
 		target.funding !== undefined && definitions[target.funding.pool]?.scheme === "detected"
 			? connectionFundingEvidence(target).observation

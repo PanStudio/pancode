@@ -417,7 +417,7 @@ function sessionReceipt(economy: SessionEconomy, quota: QuotaProviders, now: num
 	const binding = bindingQuotaWindow(
 		linkedQuotaAccounts(quota, {
 			runtimeIds: economy.runtimeIds,
-			targetIds: economy.projection.groups.target.map((group) => group.key),
+			targetIds: economy.projection.groups.connection.map((group) => group.key),
 		}),
 	);
 	return economyReceipt(economy.projection.total, binding === null ? null : bindingWindowPart(binding, now));
@@ -963,7 +963,7 @@ export function openUsageOverlay(
 		if (cached) return cached;
 		const runtimeIds = new Set<string>();
 		for (const record of view.callRecords())
-			if (record.k === "call.started") runtimeIds.add(record.data.target.runtimeId);
+			if (record.k === "call.started") runtimeIds.add(record.data.connection.runtimeId);
 		const economy = { projection: view.economy(), runtimeIds: [...runtimeIds] };
 		economies.set(view, economy);
 		return economy;

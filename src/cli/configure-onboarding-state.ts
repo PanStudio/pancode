@@ -9,10 +9,10 @@ import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import type { SendChatTest } from "./chat-test.js";
+import type { WireModelInventory } from "./configure-connection.js";
+import { buildDescriptor, connectionApiKeyRef } from "./configure-connection.js";
 import type { ConfigureWizardHost } from "./configure-host.js";
 import type { ConfigureCategory } from "./configure-layout.js";
-import type { WireModelInventory } from "./configure-target.js";
-import { buildDescriptor, targetApiKeyRef } from "./configure-target.js";
 import type { DetectedChatRoute } from "./detect-chat-routes.js";
 import type { InstallPresenter } from "./install-presenter.js";
 
@@ -191,7 +191,7 @@ export function draftDescriptor(
 	}
 	const apiKeyRef =
 		answers.credential === "stored"
-			? targetApiKeyRef(answers.targetId ?? runtime.id, readSettings().connections)
+			? connectionApiKeyRef(answers.targetId ?? runtime.id, readSettings().connections)
 			: answers.credential === "keep" && runtime.auth === "api-key"
 				? (answers.existing?.auth?.apiKeyRef ?? runtime.id)
 				: undefined;
