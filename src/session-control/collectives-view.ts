@@ -32,6 +32,7 @@ import {
 	DELTA_PAGE_MAX_BYTES,
 	deltas as kernelDeltas,
 	snapshot as kernelSnapshot,
+	normalizeLedgerId,
 	readAgentLedgerFiles,
 } from "../domains/agentives/index.js";
 import { readCallJournalSync } from "../domains/telemetry/call-journal.js";
@@ -254,7 +255,7 @@ export function readSessionForkAncestors(stateDir: string, sessionId: string): I
 		seen.add(data.parentSessionId);
 		cutoffMs = Math.min(cutoffMs, at);
 		chain.push({
-			ledger: data.parentSessionId,
+			ledger: normalizeLedgerId(data.parentSessionId),
 			cutoffAt: new Date(cutoffMs).toISOString(),
 			parentTurnId: data.parentTurnId,
 		});
@@ -273,7 +274,7 @@ export function resolveSessionCollectivesScope(
 ): CollectivesViewScope {
 	const inherited = readSessionForkAncestors(stateDir, sessionId);
 	return {
-		ledger: sessionId,
+		ledger: normalizeLedgerId(sessionId),
 		reader,
 		...(inherited.length > 0 ? { inherited } : {}),
 	};
@@ -300,16 +301,6 @@ function attachRunLifecycles(
 		}
 	}
 	return count > 0 ? map : undefined;
-}
-
-/** Join live `reduceRunLifecycle` state onto a `ScopedCollectiveView` by attempt run id without mutating it. */
-export function joinCollectiveRunLifecycles(
-	collective: ScopedCollectiveView,
-	lookup: (runId: string) => RunLifecycle | undefined,
-): ScopedCollectiveView {
-	const runLifecycles = attachRunLifecycles(collective, lookup);
-	if (runLifecycles === undefined) return collective;
-	return { ...collective, runLifecycles };
 }
 
 /** Create the session-control collectives view service backed by live sources (when present) and disk files. */
@@ -533,6 +524,9 @@ export function createCollectivesViewFollower(
 			currentCursor = current.cursor;
 			options.onUpdate?.({ kind: "deltas", snapshot: current, entries: accumulated, cursor: currentCursor });
 			return true;
+		}
+		if (changed) {
+			current = { ...current, cursor: currentCursor };
 		}
 		return changed;
 	};
