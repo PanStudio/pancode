@@ -282,6 +282,20 @@ class FakeSession {
 			this.emit("assistant.message", { messageId: "c1", apiCallId: "c1", content: "", toolRequests: [{ toolCallId: "call_streamed", name: "read", arguments: { path: "a.md" } }] });
 			return;
 		}
+		if (prompt.includes("op:large-streamed-call")) {
+			// A long input whose every delta ends in a brace, as a large structured argument streams (Pi #9265).
+			this.emit("assistant.message_start", { messageId: "L1" });
+			const edits = Array.from({ length: 400 }, (_, line) => ({ line }));
+			const input = ['{"edits":[', ...edits.map((edit, index) => (index ? "," : "") + JSON.stringify(edit)), "]}"];
+			// The consumer runs between deltas, as it does on the wire, so each sees the call as that delta left it.
+			for (const inputDelta of input) {
+				this.emit("assistant.tool_call_delta", { toolCallId: "call_large", toolName: "read", inputDelta });
+				await new Promise((resolve) => setImmediate(resolve));
+			}
+			this.usage({ model: "fake-model", apiCallId: "L1", inputTokens: 50, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 1 });
+			this.emit("assistant.message", { messageId: "L1", apiCallId: "L1", content: "", toolRequests: [{ toolCallId: "call_large", name: "read", arguments: { edits } }] });
+			return;
+		}
 		const parallel = /op:parallel-reads:(distinct|same|unstreamed)/.exec(prompt)?.[1];
 		if (parallel) {
 			// Six parallel reads streamed one after another, as gemini on the Copilot target sends them (row 385); each
@@ -2248,6 +2262,49 @@ test("streamed parallel reads of distinct files are not a tool-call flood; the s
 	);
 	deepStrictEqual((await judge("unstreamed")).verdict, { kind: "ok" }, "calls whose input never streamed wait");
 	deepStrictEqual((await judge("same")).verdict, { kind: "flooding", toolName: "read", repeats: 5 });
+});
+
+test("a long streamed tool input shows partial arguments and is parsed once, when it closes (Pi #9265)", async () => {
+	const key = "large-streamed-call";
+	const parse = JSON.parse;
+	let inputParses = 0;
+	JSON.parse = ((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+		if (typeof text === "string" && text.startsWith('{"edits"')) inputParses += 1;
+		return parse(text, reviver);
+	}) as typeof JSON.parse;
+	const deltas: { edits: number; streaming: boolean }[] = [];
+	try {
+		const stream = engineStreamSimple(
+			model,
+			normalizeContext({ tools: [readTool], messages: [user("op:large-streamed-call")] }),
+			{ sessionId: key },
+		);
+		for await (const event of stream) {
+			if (event.type !== "toolcall_delta") continue;
+			const block = event.partial.content[event.contentIndex] as {
+				arguments: { edits?: unknown[] };
+				partialJson?: string;
+			};
+			deltas.push({ edits: block.arguments.edits?.length ?? 0, streaming: typeof block.partialJson === "string" });
+		}
+		strictEqual((await stream.result()).stopReason, "toolUse");
+	} finally {
+		JSON.parse = parse;
+		disposeCopilotConversations(key);
+	}
+	strictEqual(deltas.length, 402);
+	strictEqual(inputParses, 1, "the whole input is parsed once, not at each of its 400 closing braces");
+	strictEqual(
+		deltas.filter((delta) => delta.streaming).length,
+		401,
+		"the mark holds until the delta that closes the input",
+	);
+	deepStrictEqual(deltas.at(-1), { edits: 400, streaming: false });
+	ok((deltas[200]?.edits ?? 0) > 0, "partial arguments show while the input streams");
+	ok(
+		deltas.slice(1).every((delta, index) => delta.edits >= (deltas[index]?.edits ?? 0)),
+		"the partial arguments only grow",
+	);
 });
 
 test("a lost runtime or a closed conversation settles the open step, and the client restarts", async () => {
