@@ -19,7 +19,7 @@ import { supportGroupLabel } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { askYesNo } from "./ask.js";
-import { railPrefix } from "./configure-target.js";
+import { railPrefix } from "./configure-connection.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
@@ -44,7 +44,7 @@ import {
 	resolveCliProviderReference,
 	resolveLogoutReference,
 	withOwnLogin,
-} from "./provider-target.js";
+} from "./provider-connection.js";
 import { promptText } from "./select.js";
 import { credentialWriteFailed, printPlaintextCredentialWarning } from "./shared.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
@@ -133,7 +133,7 @@ function connectableJson(rows: ReadonlyArray<ConnectableProviderRow>): Array<Rec
 		connected: row.login ? row.login.present : row.status?.available === true,
 		source: row.login ? "copilot-login" : row.status?.available ? row.status.source : null,
 		detail: row.login ? row.login.detail : row.status?.available ? (row.status.detail ?? null) : null,
-		targets: row.targetCount,
+		targets: row.connectionCount,
 	}));
 }
 
@@ -186,7 +186,7 @@ function defaultAuthConnection(rows: ReadonlyArray<ConnectableProviderRow>): str
 	if (activeTarget && rows.some((row) => row.entry.runtimeId === activeTarget.runtime)) {
 		return activeTarget.runtime;
 	}
-	const configured = rows.find((row) => row.targetCount > 0);
+	const configured = rows.find((row) => row.connectionCount > 0);
 	if (configured) return configured.entry.runtimeId;
 	return rows[0]?.entry.runtimeId;
 }
@@ -214,7 +214,7 @@ async function promptForLoginConnection(rows: ReadonlyArray<ConnectableProviderR
 					? "copilot login"
 					: "disconnected";
 			process.stdout.write(
-				`    ${String(index + 1).padStart(2)}. ${row.entry.runtimeId.padEnd(22)} ${status.padEnd(18)} connections=${row.targetCount}\n`,
+				`    ${String(index + 1).padStart(2)}. ${row.entry.runtimeId.padEnd(22)} ${status.padEnd(18)} connections=${row.connectionCount}\n`,
 			);
 		}
 		// The picker is where a runtime id copied off `pancode configure --list` gets

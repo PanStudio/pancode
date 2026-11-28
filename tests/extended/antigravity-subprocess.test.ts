@@ -25,7 +25,7 @@ import {
 	modelChoiceRefusal,
 	preferredModelFor,
 	resolveSupportedWireModels,
-} from "../../src/cli/configure-target.js";
+} from "../../src/cli/configure-connection.js";
 import { boundedExternalDiagnostic } from "../../src/core/external-diagnostic.js";
 import type { SafeCommandResult } from "../../src/core/safe-exec.js";
 import {

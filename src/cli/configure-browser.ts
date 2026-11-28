@@ -5,8 +5,8 @@ import { stripVTControlCharacters } from "node:util";
 import { readSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
-import { type ConfigureWizardHost, runHostedTargetWizard } from "./configure-host.js";
-import { classifyDefaultTarget, homeIsReturning } from "./default-target.js";
+import { type ConfigureWizardHost, runHostedConnectionWizard } from "./configure-host.js";
+import { classifyDefaultConnection, homeIsReturning } from "./default-connection.js";
 import { adoptDetectedChatRoute, describeAdoptedRoute } from "./detect-chat-routes.js";
 import type { SelectOptions, SelectResult, TextPromptOptions, TextResult } from "./select.js";
 
@@ -45,7 +45,7 @@ export async function runBrowserConfigure(
 	const host: ConfigureWizardHost = {
 		desktop: true,
 		signal: abort.signal,
-		onTargetSaved: () => {
+		onConnectionSaved: () => {
 			saved = true;
 			send({ kind: "saved", text: "Connection saved." });
 		},
@@ -175,7 +175,7 @@ export async function runBrowserConfigure(
 				// The terminal start gives a returning user the route it finds and lands in chat; so does the app. Only
 				// a saved route counts, because a session-only fallback has nowhere to live in the app.
 				const adopting =
-					!target && !hasChat && returning && classifyDefaultTarget(settings).kind !== "usable"
+					!target && !hasChat && returning && classifyDefaultConnection(settings).kind !== "usable"
 						? adoptDetectedChatRoute(settings).catch(() => null)
 						: Promise.resolve(null);
 				result = adopting.then((adopted) => {
@@ -184,7 +184,7 @@ export async function runBrowserConfigure(
 						send({ kind: "message", text: describeAdoptedRoute(adopted) });
 						return 0;
 					}
-					return runHostedTargetWizard(
+					return runHostedConnectionWizard(
 						host,
 						target ? { mode: "edit", target: structuredClone(target) } : { mode: hasChat ? "add" : "first" },
 					);

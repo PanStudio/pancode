@@ -23,7 +23,7 @@ import { bootAuthStatus } from "../domains/providers/auth/boot-status.js";
  * This stays a cheap credential-presence check. Only an unusable verdict
  * loads route discovery; a configured user never pays for local probes.
  */
-export type DefaultTargetVerdict =
+export type DefaultConnectionVerdict =
 	| { kind: "usable" }
 	| { kind: "no-connection" }
 	| { kind: "no-model"; targetId: string }
@@ -82,7 +82,9 @@ function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 	return { chat: settings.chat, target: facts };
 }
 
-export function classifyDefaultTarget(settings: Readonly<PancodeSettings> = readSettings()): DefaultTargetVerdict {
+export function classifyDefaultConnection(
+	settings: Readonly<PancodeSettings> = readSettings(),
+): DefaultConnectionVerdict {
 	const facts = setupFactsFor(settings);
 	const status = setupStatus(facts);
 	if (status.stage === "choose") return { kind: "no-connection" };
@@ -116,7 +118,7 @@ export function credentialMissing(settings: Readonly<PancodeSettings>, targetId:
 }
 
 /** One sentence naming what is wrong, for the causes target selection can fix. */
-export function describeVerdict(verdict: DefaultTargetVerdict): string {
+export function describeVerdict(verdict: DefaultConnectionVerdict): string {
 	switch (verdict.kind) {
 		case "no-connection":
 			return "No model connection is configured.";
@@ -139,7 +141,7 @@ export function describeVerdict(verdict: DefaultTargetVerdict): string {
  */
 export function describeKeptChatRoute(
 	settings: Readonly<PancodeSettings>,
-	verdict: Extract<DefaultTargetVerdict, { kind: "missing-credential" }>,
+	verdict: Extract<DefaultConnectionVerdict, { kind: "missing-credential" }>,
 ): string {
 	const target = settings.connections.find((entry) => entry.id === verdict.targetId);
 	const model = settings.chat.model ?? target?.defaultModel;
