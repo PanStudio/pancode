@@ -65,13 +65,11 @@ import {
 	isControlLine,
 	isReceiptBearingFrame,
 	parseBulkFrame,
-	parseControlFrame,
 	parseWorkerHookRequest,
 	WORKER_BULK_FRAME_MAX_BYTES,
 	WORKER_HOOK_REQUEST_EVENT,
 	WORKER_STDOUT_FAILURE_MARKER,
 	WORKER_STDOUT_INCOMPLETE_MARKER,
-	type WorkerAdmitFrame,
 	type WorkerAttestation,
 	type WorkerGrantRequestFrame,
 	type WorkerHookRequest,
@@ -81,12 +79,12 @@ import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { HeartbeatStamp } from "./heartbeat.js";
 import { createAttestationGate } from "./worker-channel/attestation.js";
 import { createBulkLane } from "./worker-channel/bulk-lane.js";
+import { createControlLane } from "./worker-channel/control-lane.js";
 import { createLineReader } from "./worker-channel/line-reader.js";
 import type { WorkerChannelScope } from "./worker-channel/scope.js";
 import { createStdinLane } from "./worker-channel/stdin-lane.js";
 import {
 	approvedIdentityForSpec,
-	verifyWorkerAttestation,
 	WORKER_QUARANTINE_MAX_BYTES,
 	WORKER_QUARANTINE_MAX_FRAMES,
 	type WorkerChannelFailure,
@@ -409,14 +407,9 @@ function attachWorkerChannel(
 	};
 	const { send, failChannel, reportStdoutFailure } = createStdinLane(scope);
 	const { queue, events, push, end, overflowBulkLane } = createBulkLane(scope);
-	const {
-		preAnnounce,
-		clearAnnounceDeadline,
-		startAnnounceDeadline,
-		failAttestation,
-		releaseHeldFrames,
-		startAttestationGrace,
-	} = createAttestationGate(scope, push);
+	const gate = createAttestationGate(scope, push);
+	const { preAnnounce, clearAnnounceDeadline, startAnnounceDeadline, failAttestation, startAttestationGrace } = gate;
+	const { handleControlLine } = createControlLane(scope, gate, send);
 
 	let malformedStdoutLines = 0;
 	let stderrTail = Buffer.alloc(0);
@@ -511,64 +504,6 @@ function attachWorkerChannel(
 			return;
 		}
 		push(frame.value, bytes);
-	}
-
-	function handleControlLine(line: string): void {
-		const frame = parseControlFrame(line);
-		if (!frame.ok) {
-			appendStderr(`[worker] rejected control frame: ${frame.reason}\n`);
-			if (!scope.announceAccepted) failAttestation(`Invalid worker attestation: ${frame.reason}`);
-			return;
-		}
-		stampHeartbeat();
-		if (frame.value.kind === "announce") {
-			if (scope.announceAccepted || scope.announceFailed) return;
-			const verdict = verifyWorkerAttestation(frame.value.attestation, approved);
-			if (!verdict.ok) {
-				failAttestation(`Worker attestation rejected: ${verdict.reason}`);
-				return;
-			}
-			scope.announceAccepted = true;
-			clearAnnounceDeadline();
-			scope.attestation = frame.value.attestation;
-			opts?.onAnnounce?.(frame.value.attestation);
-			// The worker holds its model run until this frame names the digest it
-			// attested. A worker the admit cannot reach would only wait out its own
-			// bound, so it is stopped here instead of holding its slot.
-			if (!send({ type: "admit", specDigest: approved.specDigest } satisfies WorkerAdmitFrame)) {
-				forceOwnedKill();
-				return;
-			}
-			releaseHeldFrames();
-			return;
-		}
-		if (frame.value.kind === "ledger_post") {
-			if (!scope.announceAccepted) {
-				// Attribution requires an admitted identity, so a post that arrives
-				// before the announce is accepted is dropped rather than queued.
-				appendStderr("[worker] dropped a ledger post that arrived before attestation was accepted\n");
-				return;
-			}
-			opts?.onLedgerPost?.(frame.value.body, frame.value.flowRestrictions);
-			return;
-		}
-		if (frame.value.kind === "model_loaded") {
-			if (!scope.announceAccepted) {
-				appendStderr("[worker] dropped a model load report that arrived before attestation was accepted\n");
-				return;
-			}
-			opts?.onModelLoaded?.(frame.value.load);
-			return;
-		}
-		if (frame.value.kind === "grant_request") {
-			if (!scope.announceAccepted) {
-				appendStderr("[worker] dropped a grant request that arrived before attestation was accepted\n");
-				return;
-			}
-			opts?.onGrantRequest?.(frame.value.request);
-			return;
-		}
-		opts?.onControl?.({ kind: frame.value.kind });
 	}
 
 	const stdoutReader = createLineReader(
