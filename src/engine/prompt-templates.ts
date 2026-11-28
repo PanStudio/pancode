@@ -26,12 +26,6 @@ export function parseCommandArgs(argsString: string): string[] {
 			} else {
 				current += char;
 			}
-			// An unclosed quote at end of input stays literal; rewind to resume normal parsing.
-			if (inQuote && i === argsString.length - 1) {
-				inQuote = null;
-				current = argsString.charAt(quoteStart);
-				i = quoteStart;
-			}
 		} else if ((char === '"' || char === "'") && !hasToken) {
 			inQuote = char;
 			quoteStart = i;
@@ -45,6 +39,13 @@ export function parseCommandArgs(argsString: string): string[] {
 		} else {
 			current += char;
 			hasToken = true;
+		}
+		// An unclosed quote at end of input (including a quote opened on the last character)
+		// stays literal; rewind to resume normal parsing from the character after it.
+		if (inQuote && i === argsString.length - 1) {
+			inQuote = null;
+			current = argsString.charAt(quoteStart);
+			i = quoteStart;
 		}
 	}
 	if (hasToken) args.push(current);

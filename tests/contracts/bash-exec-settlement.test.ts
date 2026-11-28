@@ -12,11 +12,11 @@ import {
 	createBashOutputProgressController,
 	killLiveCommandGroups,
 	runBashCommand,
-	win32TaskkillSpec,
 } from "../../src/core/bash-exec.js";
 import { bashShellEnvironment, POSIX_BASH, resolveBashShell } from "../../src/core/bash-shell.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
 import { setRunDeadline } from "../../src/core/termination-phase.js";
+import { win32TaskkillSpec } from "../../src/core/win32-taskkill.js";
 import { bashTool } from "../../src/tools/bash.js";
 
 class DeterministicScheduler implements BashProgressScheduler {
@@ -477,14 +477,16 @@ describe("bash timeout diagnostics when shell exits before background pipes clos
 });
 
 describe("Windows process-tree taskkill command (C78)", () => {
-	it("targets System32 taskkill.exe with /T for graceful stop and /T /F for forced kill", () => {
-		deepStrictEqual(win32TaskkillSpec(4321, false, { SystemRoot: "D:\\Win" }), {
-			command: "D:\\Win\\System32\\taskkill.exe",
+	it("targets taskkill.exe with /T for graceful stop and /T /F for forced kill", () => {
+		deepStrictEqual(win32TaskkillSpec(4321, false), {
+			command: "taskkill.exe",
 			args: ["/PID", "4321", "/T"],
+			options: { stdio: "ignore", windowsHide: true },
 		});
-		deepStrictEqual(win32TaskkillSpec(4321, true, {}), {
-			command: "C:\\Windows\\System32\\taskkill.exe",
+		deepStrictEqual(win32TaskkillSpec(4321, true), {
+			command: "taskkill.exe",
 			args: ["/PID", "4321", "/T", "/F"],
+			options: { stdio: "ignore", windowsHide: true },
 		});
 	});
 });

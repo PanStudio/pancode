@@ -705,8 +705,11 @@ async function readTail(handle: FileHandle, request: ReadRequest, plan: ReadPlan
 	if (typeof decoded !== "string") return decoded;
 	let sourceTruncation = truncateTail(decoded, { maxBytes: cap, maxLines: tail });
 	// truncateTail keeps a partial oversized line ahead of trailing blank lines for
-	// stream callers like bash (C76); read's line pagination keeps only the complete
-	// trailing lines when any exist so line numbers and shownCount stay exact.
+	// stream callers like bash (pi #12350). read's line pagination must drop that
+	// partial line before numbering and before the lastLinePartial block below: that
+	// block assumes the final line itself exceeded cap and replaces the whole body
+	// with `[partial line suffix] ` on totalLines, whereas here the trailing blank
+	// lines are complete source lines whose line numbers and shownCount stay exact.
 	const dropPartialLeadingLine = (res: TruncationResult): TruncationResult => {
 		if (!res.lastLinePartial || res.outputLines <= 1) return res;
 		const newline = res.content.indexOf("\n");

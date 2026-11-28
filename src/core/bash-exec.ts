@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { constants as osConstants } from "node:os";
-import { win32 } from "node:path";
 import { performance } from "node:perf_hooks";
 import { StringDecoder } from "node:string_decoder";
 import { holdUnresolvedUserinfo, isSecretArgKey } from "../lib/secrets/redaction.js";
@@ -46,6 +45,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS } from "./tool-env-controls.js";
+import { win32TaskkillSpec } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -608,19 +608,6 @@ function commandCpuSample(rootPid: number, groupId: number, known: Map<number, s
 	return { ticks: total, members: seen.size };
 }
 
-/** Build the trusted System32 `taskkill.exe /PID <pid> /T [/F]` command for terminating a Windows process tree. */
-export function win32TaskkillSpec(
-	pid: number,
-	force: boolean,
-	env: NodeJS.ProcessEnv = process.env,
-): { command: string; args: string[] } {
-	const systemRoot = env.SystemRoot || env.SYSTEMROOT || "C:\\Windows";
-	return {
-		command: win32.join(systemRoot, "System32", "taskkill.exe"),
-		args: ["/PID", String(pid), "/T", ...(force ? ["/F"] : [])],
-	};
-}
-
 /**
  * SIGKILL every command group this process started. A dispatched worker calls it when cancelled: each command runs in
  * its own group, so the parent's kill of the worker's group misses it, and the 5 s escalation timer below dies with
@@ -628,11 +615,6 @@ export function win32TaskkillSpec(
  */
 export function killLiveCommandGroups(): void {
 	for (const pgid of liveCommandGroups) {
-		if (process.platform === "win32") {
-			const { command, args } = win32TaskkillSpec(pgid, true);
-			spawnSync(command, args, { stdio: "ignore", windowsHide: true });
-			continue;
-		}
 		try {
 			process.kill(-pgid, "SIGKILL");
 		} catch {
@@ -783,7 +765,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			return report !== undefined ? { egress: report } : {};
 		};
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);
-		const groupId = child.pid;
+		const groupId = process.platform !== "win32" ? child.pid : undefined;
 		if (groupId !== undefined) liveCommandGroups.add(groupId);
 		const forgetGroup = (): void => {
 			if (groupId !== undefined && !hasOwnedProcesses()) liveCommandGroups.delete(groupId);
@@ -818,8 +800,8 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
 			if (pid && process.platform === "win32" && Number.isSafeInteger(pid) && pid > 0) {
-				const { command, args } = win32TaskkillSpec(pid, signalName === "SIGKILL");
-				const killer = spawn(command, args, { stdio: "ignore", windowsHide: true });
+				const { command, args, options: taskkillOptions } = win32TaskkillSpec(pid, signalName === "SIGKILL");
+				const killer = spawn(command, args, taskkillOptions);
 				killer.once("error", () => {
 					if (!settled && child.exitCode === null) child.kill(signalName);
 				});

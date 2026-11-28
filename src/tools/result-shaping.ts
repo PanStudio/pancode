@@ -679,7 +679,7 @@ export function shapeToolResult(
 	let imageBytes = 0;
 	// Keep bounded read images in session history even on non-vision models so
 	// engine/agent.ts omitImageBlocks projects them per request and switching to
-	// a vision model later sees the original image (Pi #11750 / C138).
+	// a vision model later sees the original image (pi #11750).
 	const retainImages = spec.name === ToolNames.Read || acceptsImageInput({ vision: context?.supportsImages });
 	for (const image of result.images) {
 		const bytes = byteLength(image.data);
