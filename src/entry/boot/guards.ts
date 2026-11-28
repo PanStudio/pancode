@@ -17,12 +17,13 @@ import { createStaleBuildReminderRegistration } from "../../domains/middleware/s
 import { createTaskBoardReminderRegistration } from "../../domains/middleware/task-board-reminder.js";
 import { anthropicQuotaNotice, onAnthropicQuotaChange, watchCopilotStreamQuota } from "../../domains/quota/index.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";
+import { protectedArtifactStateFromSessionEntries } from "../../domains/safety/protected-artifact-history.js";
 import type { ProtectedArtifactState } from "../../domains/safety/protected-artifacts.js";
 import { createProtectedArtifactsRegistration } from "../../domains/safety/protected-artifacts-registration.js";
 import type { SessionContract } from "../../domains/session/contract.js";
 import {
 	appendProtectedArtifactRegistryEvent,
-	protectedArtifactStateForCurrentSession,
+	protectedArtifactEntriesForCurrentSession,
 } from "../../domains/session/protected-artifact-recording.js";
 import { appendSkillActivationRegistryEvent } from "../../domains/session/skill-activation-recording.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
@@ -177,7 +178,9 @@ export function buildBootGuards(input: BootGuardsInput) {
 	let initialProtectionReadError: string | null = null;
 	if (session) {
 		try {
-			initialProtectedArtifactState = protectedArtifactStateForCurrentSession(session);
+			initialProtectedArtifactState = protectedArtifactStateFromSessionEntries(
+				protectedArtifactEntriesForCurrentSession(session),
+			);
 		} catch (error) {
 			initialProtectionReadError = error instanceof Error ? error.message : String(error);
 		}

@@ -1,34 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
-import path from "node:path";
 import type { ExtensionKeyValueHost, KeyValueEntry, KeyValueTable } from "@pancode/sdk/pack";
 import { checkKeyValueLimits, createKeyValueHost } from "@pancode/sdk/pack";
+import type { ExtensionDataPaths } from "../../core/extension-session-files.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 
 type Entry = KeyValueEntry;
 type Table = KeyValueTable;
-
-export interface ExtensionDataPaths {
-	/** The directory the manifest's `store` write root names. */
-	storeDir: string;
-	storeFile: string;
-	/** Null when no session exists, as in `extensions run`; state is then held in memory only. */
-	stateFile: string | null;
-}
-
-export function extensionDataPaths(
-	stateDir: string,
-	extensionId: string,
-	sessionId: string | null,
-): ExtensionDataPaths {
-	const root = path.join(stateDir, "extensions", extensionId);
-	return {
-		storeDir: path.join(root, "files"),
-		storeFile: path.join(root, "store.json"),
-		stateFile: sessionId === null ? null : path.join(root, "sessions", `${encodeURIComponent(sessionId)}.json`),
-	};
-}
 
 function read(file: string): Table {
 	let raw: string;

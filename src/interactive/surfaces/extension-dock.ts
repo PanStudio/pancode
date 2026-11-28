@@ -2,17 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basename } from "node:path";
 import type { View } from "@pancode/sdk/extension";
+import { extensionDockPaths } from "../../core/extension-session-files.js";
 import { onPresentationTierChange } from "../../core/presentation-tier.js";
 import { asciiOnly } from "../../core/terminal-preferences.js";
 import type { PancodeDirs } from "../../core/xdg.js";
 import { pancodeCacheDir, pancodeConfigDir, pancodeDataDir } from "../../core/xdg.js";
 import type { ExtensionDockFrame } from "../../domains/extensions/dock-frame.js";
-import {
-	decodeDockTap,
-	extensionDockPaths,
-	readExtensionDockFrame,
-	writeExtensionDockFrame,
-} from "../../domains/extensions/dock-frame.js";
+import { decodeDockTap, readExtensionDockFrame, writeExtensionDockFrame } from "../../domains/extensions/dock-frame.js";
 import type { MuxContract } from "../../domains/mux/contract.js";
 import { extensionViewerCommand } from "../../domains/mux/viewer-command.js";
 import type { TapFileWatcher } from "../../lib/panes/tap-file.js";
