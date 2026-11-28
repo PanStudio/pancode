@@ -221,6 +221,7 @@ export interface InteractiveSlashRuntimeDeps {
 	applyModelSession?: (ref: PendingModelScope) => void;
 	openSettings: (area?: SettingsAreaId) => void;
 	openFleetRuns?: () => void;
+	openCollectives?: () => void;
 	openResume: (target?: string) => void;
 	startNewSession: () => void;
 	openTree: () => void;

@@ -16,6 +16,7 @@ export type OverlayState =
 	| "closed"
 	| "permission-confirm"
 	| "dispatch-board"
+	| "collectives"
 	| "auth"
 	| "usage"
 	| "context-view"
@@ -114,6 +115,8 @@ export interface DispatchBoardOverlayKeyDeps {
 	 * which is the whole behavior when panes are off or the run is terminal.
 	 */
 	watchSelectedDispatch: () => boolean;
+	/** `c` swaps the board for the Collectives view beside it; absent, the key does nothing here. */
+	openCollectives?: () => void;
 	/**
 	 * `/` closes the board and hands the key to the composer, so a typed command
 	 * runs instead of its Enter opening a row behind a stale steer notice.
@@ -311,6 +314,10 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 		deps.watchSelectedDispatch();
 		return true;
 	}
+	if (deps.openCollectives !== undefined && matchesKey(data, "c")) {
+		deps.openCollectives();
+		return true;
+	}
 	if (deps.startSlashCommand !== undefined && (data === "/" || decodePrintableKey(data) === "/")) {
 		deps.closeOverlay();
 		deps.startSlashCommand(data);
@@ -430,7 +437,8 @@ export function routeOverlayKey(
 		overlayState === "extensions" ||
 		overlayState === "interop" ||
 		overlayState === "project-trust" ||
-		overlayState === "skills-hub"
+		overlayState === "skills-hub" ||
+		overlayState === "collectives"
 	) {
 		return false;
 	}
