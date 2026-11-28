@@ -56,10 +56,14 @@ export interface CollectivesOverlayDeps {
 /** Why the view has nothing to show, when it is not just an empty ledger. */
 type Unavailable = { readonly reason: string };
 
+function collectiveKey(collective: { readonly ledger: string; readonly id: string }): string {
+	return `${collective.ledger}/${collective.id}`;
+}
+
 class CollectivesBody implements Component, RowBudgetedBody {
 	private model: CollectivesModel | null = null;
 	private unavailable: Unavailable | null = null;
-	private selectedId: string | null = null;
+	private selectedKey: string | null = null;
 	private detailOpen = false;
 	private detailTop = 0;
 	private detailPage = 1;
@@ -74,9 +78,9 @@ class CollectivesBody implements Component, RowBudgetedBody {
 	update(model: CollectivesModel): void {
 		this.model = model;
 		this.unavailable = null;
-		const ids = model.rows.map((row) => row.id);
-		if (this.selectedId === null || !ids.includes(this.selectedId)) this.selectedId = ids[0] ?? null;
-		if (this.selectedId === null) this.detailOpen = false;
+		const keys = model.collectives.map(collectiveKey);
+		if (this.selectedKey === null || !keys.includes(this.selectedKey)) this.selectedKey = keys[0] ?? null;
+		if (this.selectedKey === null) this.detailOpen = false;
 	}
 
 	fail(reason: string): void {
@@ -88,20 +92,21 @@ class CollectivesBody implements Component, RowBudgetedBody {
 	}
 
 	private selectedIndex(): number {
-		const rows = this.model?.rows ?? [];
+		const collectives = this.model?.collectives ?? [];
 		return Math.max(
 			0,
-			rows.findIndex((row) => row.id === this.selectedId),
+			collectives.findIndex((collective) => collectiveKey(collective) === this.selectedKey),
 		);
 	}
 
 	private select(delta: -1 | 1): void {
-		const rows = this.model?.rows ?? [];
-		if (rows.length === 0) return;
-		const next = Math.max(0, Math.min(rows.length - 1, this.selectedIndex() + delta));
-		const id = rows[next]?.id ?? null;
-		if (id !== this.selectedId) this.detailTop = 0;
-		this.selectedId = id;
+		const collectives = this.model?.collectives ?? [];
+		if (collectives.length === 0) return;
+		const next = Math.max(0, Math.min(collectives.length - 1, this.selectedIndex() + delta));
+		const target = collectives[next];
+		const key = target === undefined ? null : collectiveKey(target);
+		if (key !== this.selectedKey) this.detailTop = 0;
+		this.selectedKey = key;
 	}
 
 	render(width: number): string[] {
@@ -186,7 +191,7 @@ class CollectivesBody implements Component, RowBudgetedBody {
 		if (matchesKey(data, "up") || matchesKey(data, "k")) this.select(-1);
 		else if (matchesKey(data, "down") || matchesKey(data, "j")) this.select(1);
 		else if (matchesKey(data, "enter") || matchesKey(data, "tab")) {
-			if (this.selectedId === null) return;
+			if (this.selectedKey === null) return;
 			this.detailOpen = !this.detailOpen;
 			this.detailTop = 0;
 		} else if (this.detailOpen && (matchesKey(data, "pageUp") || matchesKey(data, "pageDown"))) {
