@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { resolveFdBinary, resolveRgBinary } from "../../src/tools/executables.js";
-import { findTool } from "../../src/tools/find.js";
+import { buildFdArgs, findTool } from "../../src/tools/find.js";
 import { grepTool } from "../../src/tools/grep.js";
 import { BoundedListingSelection, lsTool } from "../../src/tools/ls.js";
 import {
@@ -369,7 +369,7 @@ test("fd receives native glob semantics and bounds without statting unrelated en
 		return originalLstat(...args);
 	});
 	syncBuiltinESMExports();
-	const nested = ok(await findTool.run({ path: root, pattern: "nested/*.txt" }));
+	const nested = ok(await findTool.run({ path: root, pattern: "**/nested/*.txt" }));
 	assert.match(nested.output, /other\/nested\/a.txt/);
 	const ranges = ok(await findTool.run({ path: root, pattern: "[a-z].txt" }));
 	assert.match(ranges.output, /m.txt/);
@@ -388,7 +388,9 @@ test("fd receives native glob semantics and bounds without statting unrelated en
 	binary("fd", `require('node:fs').writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));`);
 	await findTool.run({ path: root, pattern: "nested/[a-z].txt", limit: 3 });
 	const argv = JSON.parse(fs.readFileSync(argvFile, "utf8")) as string[];
-	assert.ok(argv.includes("**/nested/[a-z].txt"));
+	const escapedRoot = root.replace(/\/+$/, "").replace(/[\\*?[\]{}]/g, "\\$&");
+	assert.ok(argv.includes(`${escapedRoot}/nested/[a-z].txt`), JSON.stringify(argv));
+	assert.ok(argv.includes("--ignore-case"));
 	assert.ok(!argv.includes("--max-results"));
 	assert.ok(argv.includes("--full-path"));
 	fs.unlinkSync(join(bin, "fd"));
@@ -636,4 +638,47 @@ test("grep reports the file lines it showed so a worker can ground a citation in
 	assert.deepEqual(observed(await grepTool.run({ path: root, pattern: "needle", limit: 1 })), { [file]: [2] });
 	assert.equal(observed(await grepTool.run({ path: root, pattern: "needle", mode: "files" })), undefined);
 	assert.equal(observed(await grepTool.run({ path: root, pattern: "absent" })), undefined);
+});
+
+test("find anchors relative path patterns at searchPath, strips leading ./, and ignores parent folder names (C131, C141, C152)", {
+	skip: !installedFd,
+}, async () => {
+	assert.ok(installedFd);
+	const project = join(root, "src", "app");
+	fs.mkdirSync(join(project, "src"), { recursive: true });
+	fs.mkdirSync(join(project, "pkg", "src"), { recursive: true });
+	fs.writeFileSync(join(project, "index.ts"), "root file\n");
+	fs.writeFileSync(join(project, "src", "a.ts"), "direct src\n");
+	fs.writeFileSync(join(project, "pkg", "src", "b.ts"), "nested src\n");
+
+	for (const useNative of [true, false]) {
+		const fdLink = join(bin, "fd");
+		if (useNative) fs.symlinkSync(installedFd, fdLink);
+		else if (fs.existsSync(fdLink)) fs.unlinkSync(fdLink);
+
+		// C131: relative path pattern anchors at searchPath, not deep pkg/src/.
+		const anchored = ok(await findTool.run({ path: project, pattern: "src/*.ts" }));
+		assert.match(anchored.output, /src\/a\.ts/);
+		assert.doesNotMatch(anchored.output, /pkg\/src\/b\.ts/);
+
+		// Explicit **/ matches nested src/ too.
+		const recursive = ok(await findTool.run({ path: project, pattern: "**/src/*.ts" }));
+		assert.match(recursive.output, /src\/a\.ts/);
+		assert.match(recursive.output, /pkg\/src\/b\.ts/);
+
+		// C141: leading ./ is stripped so ./src/*.ts matches src/a.ts.
+		const dotSlash = ok(await findTool.run({ path: project, pattern: "./src/*.ts" }));
+		assert.match(dotSlash.output, /src\/a\.ts/);
+		assert.doesNotMatch(dotSlash.output, /pkg\/src\/b\.ts/);
+
+		// C152: parent directory named "src" above searchPath must not make src/**/*.ts match index.ts.
+		const noParentLeak = ok(await findTool.run({ path: project, pattern: "src/**/*.ts" }));
+		assert.match(noParentLeak.output, /src\/a\.ts/);
+		assert.doesNotMatch(noParentLeak.output, /index\.ts/);
+	}
+
+	// C261: on win32, backslash path separators normalize to forward slashes before anchoring.
+	const winArgs = buildFdArgs("src\\**\\*.ts", "C:\\repo\\app", false, "win32");
+	assert.ok(winArgs.includes("--full-path"));
+	assert.ok(winArgs.includes("C:/repo/app/src/**/*.ts"), JSON.stringify(winArgs));
 });
