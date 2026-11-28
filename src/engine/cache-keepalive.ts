@@ -105,12 +105,12 @@ export function cacheKeepaliveRoute(request: CacheKeepaliveRequest): CacheKeepal
 			if (!isCacheWarmingReplayable(model, options)) return { ok: false, reason: "budget-thinking" };
 			return route(lifetime, 1);
 		case "openai-responses":
+		case "openai-codex-responses":
+			// Both send the replay's maxTokens as max_output_tokens unless the model's compat turns the field off. Codex
+			// accepts it (the 16-token-capped request's unmodified follow-up read 1280 of its 1408 prompt tokens from
+			// cache, 2026-10-30).
 			if ((model as Model<"openai-responses">).compat?.supportsMaxOutputTokens === false)
 				return { ok: false, reason: "output-uncapped" };
-			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
-		case "openai-codex-responses":
-			// Codex accepts max_output_tokens (the 16-token-capped request's unmodified follow-up read 1280 of its
-			// 1408 prompt tokens from cache, 2026-10-30); Pi sends the replay's maxTokens there.
 			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
 		default:
 			return route(lifetime, 1);
