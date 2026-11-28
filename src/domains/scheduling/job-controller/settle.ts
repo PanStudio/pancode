@@ -17,7 +17,25 @@ import type { JobRunResult } from "../job-types.js";
 import { continuationCause, executionTimeoutReason, pollFailed, queueContinuation } from "./continuation.js";
 import { errorText, eventJob, eventJobFailed, type JobRuntime, type LiveExecution } from "./runtime.js";
 
-export function settle(rt: JobRuntime, id: string, execution: LiveExecution, result: JobRunResult): void {
+export type SettleRuntime = Pick<
+	JobRuntime,
+	| "current"
+	| "cleanupBlocked"
+	| "now"
+	| "terminal"
+	| "spanNow"
+	| "abortLive"
+	| "commit"
+	| "dropDelivery"
+	| "failAdmission"
+	| "blockUnresolvedCleanup"
+	| "options"
+	| "retryAt"
+	| "schedule"
+	| "report"
+>;
+
+export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, result: JobRunResult): void {
 	const {
 		current,
 		now,
