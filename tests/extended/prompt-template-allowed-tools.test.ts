@@ -12,9 +12,9 @@ import {
 	turnDelegatesTool,
 	turnScopeGuidance,
 } from "../../src/core/turn-constraints.js";
-import type { ResourcesContract } from "../../src/domains/resources/contract.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
-import { expandSubmitText, submitDisplay } from "../../src/domains/resources/submit-expansion.js";
+import type { HubContract } from "../../src/domains/hub/contract.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { expandSubmitText, submitDisplay } from "../../src/domains/hub/submit-expansion.js";
 
 // A prompt template turn inherited the session's whole tool surface, so a host
 // could not scope one action to the tools it declares (WTF-P records
@@ -32,7 +32,7 @@ test("a template's allowed-tools become the expanded turn's constraint and only 
 		const resources = {
 			parsePendingSkillRequests: (text: string) => ({ text, pendingSkillRequests: [] }),
 			expandPromptTemplate: (text: string) => expandPromptTemplateInput(text, loadPromptTemplates({ roots })),
-		} as unknown as ResourcesContract;
+		} as unknown as HubContract;
 
 		const scoped = await expandSubmitText("/review src", resources, root);
 		assert.equal(scoped.text, "Review src");
@@ -184,7 +184,7 @@ test("a template's delegated-tools become the worker ceiling and never widen the
 		const resources = {
 			parsePendingSkillRequests: (text: string) => ({ text, pendingSkillRequests: [] }),
 			expandPromptTemplate: (text: string) => expandPromptTemplateInput(text, loadPromptTemplates({ roots })),
-		} as unknown as ResourcesContract;
+		} as unknown as HubContract;
 
 		const scoped = await expandSubmitText("/coordinate src", resources, root);
 		const unbounded = narrowTurnConstraints(undefined, scoped.constraints);

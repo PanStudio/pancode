@@ -12,6 +12,16 @@ import { readLifecycleReceipts } from "../../src/core/hub-receipts.js";
 import { INTERNAL_GIT_BASE_OPTIONS } from "../../src/core/internal-git.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { extensionBaseDir, listInstalledExtensions } from "../../src/domains/extensions/index.js";
+import {
+	applyHubAction,
+	type HubRefreshHost,
+	hubImportOutcome,
+	planHubAction,
+	releaseHubAction,
+	retryHubRefresh,
+} from "../../src/domains/hub/hub-actions.js";
+import { readHubInventory } from "../../src/domains/hub/hub-inventory.js";
+import { installSkill } from "../../src/domains/hub/skills/marketplace.js";
 import { applyHubImport, planHubImport } from "../../src/domains/interop/import.js";
 import {
 	disablePlugin,
@@ -24,16 +34,6 @@ import {
 	withPluginScopeLock,
 } from "../../src/domains/plugins/index.js";
 import type { PluginScope } from "../../src/domains/plugins/types.js";
-import {
-	applyHubAction,
-	type HubRefreshHost,
-	hubImportOutcome,
-	planHubAction,
-	releaseHubAction,
-	retryHubRefresh,
-} from "../../src/domains/resources/hub-actions.js";
-import { readHubInventory } from "../../src/domains/resources/hub-inventory.js";
-import { installSkill } from "../../src/domains/resources/skills/marketplace.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { scratchPancodeEnvVars } from "../harness/scratch-env.js";
 

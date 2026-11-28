@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 
 import { isSkillActivation, skillActivationFromToolDetails } from "../../src/core/skill-activation.js";
-import { normalizedSkillHash } from "../../src/domains/resources/skills/content-hash.js";
-import { loadSkills, parsePendingSkillRequests } from "../../src/domains/resources/skills/loader.js";
+import { normalizedSkillHash } from "../../src/domains/hub/skills/content-hash.js";
+import { loadSkills, parsePendingSkillRequests } from "../../src/domains/hub/skills/loader.js";
 import { createPendingSkillToolPolicy } from "../../src/session-control/chat-loop/messages.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";

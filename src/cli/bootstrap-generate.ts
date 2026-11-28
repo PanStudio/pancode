@@ -31,13 +31,13 @@ import { createDispatchDomainModule } from "../domains/dispatch/module.js";
 import { newRunId } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { ExtensionsDomainModule } from "../domains/extensions/module.js";
+import { HubDomainModule } from "../domains/hub/module.js";
+import { loadSkills } from "../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import type { ThinkingLevel } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
-import { ResourcesDomainModule } from "../domains/resources/module.js";
-import { loadSkills } from "../domains/resources/skills/loader.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
 import { SchedulingDomainModule } from "../domains/scheduling/module.js";
 import { SessionDomainModule } from "../domains/session/module.js";
@@ -585,7 +585,7 @@ async function loadBootstrapDispatch(): Promise<{
 		ExtensionsDomainModule,
 		PluginsDomainModule,
 		InteropDomainModule,
-		ResourcesDomainModule,
+		HubDomainModule,
 		// The worker hooks' middleware reads sister-repository compiles that context owns and stops.
 		createContextDomainModule({ noContextFiles: true }),
 		ProvidersDomainModule,

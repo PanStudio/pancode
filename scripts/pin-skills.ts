@@ -27,9 +27,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "yaml";
 import { ALL_TOOL_NAMES, isMcpToolName } from "../src/core/tool-names.js";
-import { splitToolList } from "../src/domains/resources/common-loader.js";
-import { SKILL_BODY_LINE_BUDGET } from "../src/domains/resources/skills/authoring-check.js";
-import { normalizedSkillHash } from "../src/domains/resources/skills/content-hash.js";
+import { splitToolList } from "../src/domains/hub/common-loader.js";
+import { SKILL_BODY_LINE_BUDGET } from "../src/domains/hub/skills/authoring-check.js";
+import { normalizedSkillHash } from "../src/domains/hub/skills/content-hash.js";
 
 /** Top-level frontmatter every published catalog skill must carry (hub/packs/skills/README.md). */
 const REQUIRED_CORE_KEYS = ["name", "description", "version", "license"] as const;

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Pure hub tab metadata; keep this outside the render graph. */
 
-import type { HubCategory } from "../../domains/resources/index.js";
+import type { HubCategory } from "../../domains/hub/index.js";
 
 /** The hub categories in keyboard traversal order. */
 export const HUB_TABS: ReadonlyArray<{ id: HubCategory; label: string }> = [

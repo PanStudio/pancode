@@ -7,7 +7,7 @@
  * either applies or releases it, which is what keeps "cancel wrote nothing" a
  * property of the code rather than a promise in a docstring.
  *
- * Types and functions come from `src/domains/resources` unchanged. The UI adds
+ * Types and functions come from `src/domains/hub` unchanged. The UI adds
  * no lifecycle semantics of its own: no second planner, no fallback writer, and
  * no shape it maintains in parallel with the domain.
  */
@@ -20,7 +20,7 @@ import type {
 	HubRefreshHost,
 	HubRefreshResult,
 	HubRefreshTouch,
-} from "../../domains/resources/index.js";
+} from "../../domains/hub/index.js";
 import {
 	applyHubAction,
 	hubRefreshTouch,
@@ -28,7 +28,7 @@ import {
 	releaseHubAction,
 	retryHubRefresh,
 	syncHubPackBinaries,
-} from "../../domains/resources/index.js";
+} from "../../domains/hub/index.js";
 
 /** What the browser needs from the lifecycle domain, and nothing more. */
 export interface HubActionPort {

@@ -73,7 +73,7 @@ const SESSION_STAGES: ReadonlyArray<readonly [name: string, roots: ReadonlyArray
 			"src/domains/dispatch/index.ts",
 			"src/domains/memory/index.ts",
 			"src/domains/context/index.ts",
-			"src/domains/resources/index.ts",
+			"src/domains/hub/index.ts",
 			"src/domains/safety/index.ts",
 			"src/tools/bootstrap.ts",
 		],
