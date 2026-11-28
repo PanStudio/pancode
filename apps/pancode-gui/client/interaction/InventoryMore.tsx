@@ -10,12 +10,14 @@ export function InventoryMore({
 	label,
 	list,
 	onMore,
+	unfilteredTotal,
 }: {
 	total: number;
 	limit: number;
 	label: string;
 	list: RefObject<HTMLElement | null>;
 	onMore: () => void;
+	unfilteredTotal?: number;
 }) {
 	const frame = useRef<number | null>(null);
 	useEffect(
@@ -24,10 +26,11 @@ export function InventoryMore({
 		},
 		[],
 	);
+	const displayTotal = total === 0 && unfilteredTotal !== undefined ? unfilteredTotal : total;
 	return (
 		<div className="inventory-more">
 			<p role="status">
-				Showing {Math.min(limit, total)} of {total} {label}
+				Showing {Math.min(limit, total)} of {displayTotal} {label}
 			</p>
 			{total > limit ? (
 				<button

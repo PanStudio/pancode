@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+/** The presentation's tickers stage: the footer and workspace refresh tickers, the silence row, and teardown. */
+
+import { performance } from "node:perf_hooks";
+import { motionEnabled } from "../../core/terminal-preferences.js";
+import { dockTop } from "../dock.js";
+import type { PresentationTickerHandle } from "../interactive-presentation.js";
+import { createSilenceTranscriptRow } from "../silence-row.js";
+import { ACTIVITY_STEP_MS } from "../theme/glyphs.js";
+import { modelNickname } from "../theme/labels.js";
+import type { PresentationScope } from "./scope.js";
+
+export function createPresentationTickers(scope: PresentationScope) {
+	const { deps, requestRender } = scope;
+	const { unsubscribeLoops } = scope.loopsStage;
+	const {
+		banner,
+		chatPanel,
+		contextActivityStore,
+		dispatchBoardStore,
+		quotaSummary,
+		refreshLiveWorkspaceGit,
+		statusController,
+		unbindRunReaders,
+	} = scope.panelsStage;
+	const { backgroundCalls, unsubscribeStatusFacts } = scope.factsStage;
+	const { unsubscribeProfile, unsubscribeProjection, unsubscribeTelemetry } = scope.footerStage;
+	const scheduleInterval = deps.scheduleInterval ?? ((callback, intervalMs) => setInterval(callback, intervalMs));
+	const clearScheduledInterval =
+		deps.clearScheduledInterval ??
+		((handle: PresentationTickerHandle): void => clearInterval(handle as ReturnType<typeof setInterval>));
+	// Counters need only second resolution. The composer rail's spinner steps faster while the model, a tool or the
+	// harness is working; a wait on the operator holds a still mark, so it needs no frames at all.
+	const awaitingOperator = (): boolean =>
+		deps.isAwaitingApproval?.() === true || dockTop(deps.tui)?.frame.dockAwaitingInput?.() === true;
+	const workIsMoving = (): boolean => {
+		if (awaitingOperator()) return false;
+		if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle" || scope.localBashStartedAt !== null)
+			return true;
+		const phase = statusController.current().phase;
+		return phase !== "idle" && phase !== "ended" && phase !== "tool_blocked";
+	};
+	const presentationInterval = (): number => (motionEnabled() && workIsMoving() ? ACTIVITY_STEP_MS : 1_000);
+	let tickerInterval = presentationInterval();
+	// A minute of silence on a model call earns a transcript row that outlives the rail's escalation (F8).
+	const silenceRow = createSilenceTranscriptRow({
+		append: (render, isLive) => chatPanel.appendReplayBlock((width) => render(width), isLive),
+		modelName: (status) => modelNickname(status.modelRequest?.modelId ?? deps.getSettings?.().chat?.model),
+	});
+	let lastActivitySecond = -1;
+	const tickPresentation = (): void => {
+		if (scope.tickersStopped) return;
+		const nextInterval = presentationInterval();
+		if (nextInterval !== tickerInterval) {
+			clearScheduledInterval(footerTicker);
+			tickerInterval = nextInterval;
+			footerTicker = scheduleInterval(tickPresentation, tickerInterval);
+			footerTicker.unref?.();
+		}
+		let needsRender = tickerInterval === ACTIVITY_STEP_MS;
+		const second = Math.floor(performance.now() / 1_000);
+		if (second !== lastActivitySecond) {
+			lastActivitySecond = second;
+			silenceRow.observe(statusController.current(), Date.now());
+			const statusActive =
+				!["idle", "ended"].includes(statusController.current().phase) ||
+				scope.localBashStartedAt !== null ||
+				backgroundCalls.active().length > 0 ||
+				dispatchBoardStore.rows().some((row) => row.status === "running");
+			if (deps.chat.isStreaming() || statusActive || scope.loopSnapshot.some((job) => job.nextDueAt !== null)) {
+				// FooterView's timeBucket advances on each second and recomposes with cachedSnapshot without re-reading history budget.
+				needsRender = true;
+			}
+		}
+		if (needsRender) requestRender();
+	};
+	let footerTicker = scheduleInterval(tickPresentation, tickerInterval);
+	footerTicker.unref?.();
+	const workspaceTicker = scheduleInterval(() => {
+		void refreshLiveWorkspaceGit(true);
+		scope.footer.refresh();
+		requestRender();
+	}, 5_000);
+	workspaceTicker.unref?.();
+
+	let beforeStatusDisposed = false;
+	let statusDisposed = false;
+	const stopTickers = (): void => {
+		if (scope.tickersStopped) return;
+		scope.tickersStopped = true;
+		clearScheduledInterval(footerTicker);
+		clearScheduledInterval(workspaceTicker);
+	};
+	const disposeBeforeStatus = (): void => {
+		if (beforeStatusDisposed) return;
+		beforeStatusDisposed = true;
+		// Before the subscriptions go: a project-context refresh already in flight
+		// must not land afterwards and ask a torn-down presentation for a frame.
+		quotaSummary.dispose();
+		banner.dispose();
+		scope.footer.dispose();
+		unsubscribeProfile();
+		unsubscribeProjection();
+		for (const off of unsubscribeTelemetry) off();
+		if (scope.dropCheck) clearTimeout(scope.dropCheck);
+		contextActivityStore.unsubscribe();
+		unsubscribeLoops?.();
+		backgroundCalls.dispose();
+		dispatchBoardStore.unsubscribe();
+		unbindRunReaders?.();
+	};
+	const disposeStatus = (): void => {
+		if (statusDisposed) return;
+		statusDisposed = true;
+		unsubscribeStatusFacts?.();
+		statusController.dispose();
+	};
+	return {
+		disposeBeforeStatus,
+		disposeStatus,
+		stopTickers,
+	};
+}

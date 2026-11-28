@@ -70,6 +70,7 @@ export function coordinatorToolPlacement(name: string): ToolPlacement {
 export const TOOL_PLACEMENT: Readonly<Record<BuiltinToolName, ToolPlacement>> = {
 	[ToolNames.Read]: "direct",
 	[ToolNames.Evidence]: "gateway",
+	[ToolNames.Detail]: "gateway",
 	[ToolNames.Grep]: "direct",
 	[ToolNames.Find]: "direct",
 	[ToolNames.Ls]: "direct",

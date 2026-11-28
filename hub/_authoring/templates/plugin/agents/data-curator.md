@@ -6,7 +6,6 @@ tools:
   required: [read, context]
   optional: [grep, find, ls]
 skills: [dataset-curation]
-audience: custom
 category: science
 capabilityClass: read-only
 latencyClass: balanced
