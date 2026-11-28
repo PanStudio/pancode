@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { link, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { link, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { type StoreLockInfo, type StoreLockState, StoreRefusal } from "./backend/types.js";
+import { makeDirectory } from "./make-directory.js";
 import { storeLocksDir } from "./paths/index.js";
 
 /**
@@ -181,7 +182,7 @@ async function linkedAnyway(temp: string): Promise<boolean> {
 }
 
 async function acquire(file: string, key: string, waitMs: number): Promise<string> {
-	await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+	await makeDirectory(path.dirname(file), 0o700);
 	const token = randomBytes(8).toString("hex");
 	const id = path.basename(file, LOCK_SUFFIX);
 	const boot = bootId();

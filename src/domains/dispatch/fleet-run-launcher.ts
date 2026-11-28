@@ -211,7 +211,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 		const sessionId = deps.sessionId?.() ?? null;
 		const rootId = `fleet-${randomBytes(6).toString("hex")}`;
 		try {
-			writeFleetRootRecord({ rootId, playbook: preview.name, cwd: workspaceRoot });
+			writeFleetRootRecord({ rootId, playbook: preview.name, cwd: workspaceRoot, session: sessionId });
 		} catch (error) {
 			return {
 				status: "refused",

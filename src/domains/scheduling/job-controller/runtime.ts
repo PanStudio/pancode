@@ -16,10 +16,6 @@ export interface LiveExecution {
 }
 export const POLL_MS = 250;
 /**
- * for_ms bounds polling and when a follow-up may start. A follow-up turn already running has its own clock;
- * cancelling it at the deadline stopped the work it was doing and relabelled a met condition as a deadline (#450).
- */
-/**
  * A met condition's follow-up, or the deadline's own wake, that stopped (tool budget, failure) queues its
  * continuation as pending; it is the same follow-up and the deadline must neither drop it and relabel the job
  * nor refuse to start it.
@@ -28,6 +24,10 @@ export const followUpContinuationPending = (job: JobRecord): boolean =>
 	(job.reason === "condition" || job.reason === "deadline") &&
 	job.delivery?.state === "pending" &&
 	job.delivery.continuation !== undefined;
+/**
+ * for_ms bounds polling and when a follow-up may start. A follow-up turn already running has its own clock;
+ * cancelling it at the deadline stopped the work it was doing and relabelled a met condition as a deadline (#450).
+ */
 export const deadlineMayEnd = (job: JobRecord): boolean =>
 	job.delivery?.state !== "running" && !followUpContinuationPending(job);
 // The deadline's own wake starts after it by definition (#450).

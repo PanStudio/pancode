@@ -9,7 +9,6 @@ import { parseRunCliArgs } from "../../src/cli/args.js";
 import { runPancodeRun } from "../../src/cli/run.js";
 import { codexSubprocessPermissionConfig } from "../../src/core/runtimes/external-cli-policy.js";
 import claudeCodeRuntime from "../../src/domains/providers/runtimes/claude/claude-code.js";
-import { buildAgyArgs } from "../../src/engine/antigravity/subprocess-runtime.js";
 import { buildClaudeCodeArgs } from "../../src/engine/claude/subprocess-runtime.js";
 import { buildCodexExecArgs } from "../../src/engine/codex/subprocess-runtime.js";
 import { buildOpenCodeCliArgs } from "../../src/engine/external-cli/opencode.js";
@@ -63,11 +62,6 @@ test("peer launch arguments depend only on the read-only restriction", () => {
 				readOnly ? ["--permission-mode", "plan", "--tools"] : ["--permission-mode", "acceptEdits"],
 			);
 			if (readOnly) equal(claude[mode + 3], "Read,Grep,Glob,LS,WebFetch,WebSearch");
-			const agy = buildAgyArgs(run);
-			deepStrictEqual(
-				agy.slice(0, readOnly ? 3 : 2),
-				readOnly ? ["--mode", "plan", "--sandbox"] : ["--mode", "accept-edits"],
-			);
 			const pi = buildPiCliArgs(run);
 			equal(pi.includes("read,grep,find,ls"), readOnly);
 			if (readOnly) throws(() => buildOpenCodeCliArgs(run), /cannot enforce a read-only run/);

@@ -24,7 +24,28 @@ const BOUNDED_RESULT_SLACK_CHARS = 1_024;
 /** What bounding the latest tool batch came to: it fits, there was nothing to cut, or even the cut floor overflows. */
 export type BoundBatchOutcome = { kind: "fit" } | { kind: "none" } | { kind: "short"; stop: string };
 
-export function createTurnContextFit(shared: TurnContextScope) {
+/** Leading space plus `path` argument of the tool call `toolCallId`, or `""` when absent. */
+function toolCallPathTarget(messages: ReadonlyArray<AgentMessage>, toolCallId: string): string {
+	const call = messages
+		.flatMap((message) => (message.role === "assistant" ? message.content : []))
+		.find((block) => block.type === "toolCall" && block.id === toolCallId);
+	return call?.type === "toolCall" && typeof call.arguments.path === "string" ? ` ${call.arguments.path}` : "";
+}
+
+export function createTurnContextFit(
+	shared: Pick<
+		TurnContextScope,
+		| "deps"
+		| "measuredAnchor"
+		| "observeHistory"
+		| "overflowInputPin"
+		| "pendingPolicyText"
+		| "pendingUserImages"
+		| "reconciledAnchor"
+		| "reconciledHistoryTokens"
+		| "routeTokenRatio"
+	>,
+) {
 	const liveContextEstimate = (
 		agentRuntime: AgentRuntime,
 		pendingUserText?: string,
@@ -123,6 +144,20 @@ export function createTurnContextFit(shared: TurnContextScope) {
 	 * floor over the measured prefix nor the caller's `floor` applies; without
 	 * one it is max(floor, A4).
 	 */
+	const pendingMessages = (pendingUserText?: string): AgentMessage[] => {
+		if (pendingUserText === undefined) return [];
+		const pending: AgentMessage[] = [
+			{
+				role: "user",
+				content: [{ type: "text", text: pendingUserText }, ...shared.pendingUserImages],
+				timestamp: 0,
+			} as AgentMessage,
+		];
+		const policy = shared.pendingPolicyText();
+		if (policy !== null) pending.push({ role: "user", content: policy, timestamp: 0 });
+		return pending;
+	};
+
 	const overflowFitTokens = (
 		agentRuntime: AgentRuntime,
 		pendingUserText?: string,
@@ -131,16 +166,7 @@ export function createTurnContextFit(shared: TurnContextScope) {
 	): number => {
 		const observed = history ?? shared.observeHistory(agentRuntime);
 		const live = liveContextEstimate(agentRuntime, pendingUserText, undefined, observed);
-		const pending: AgentMessage[] = [];
-		if (pendingUserText !== undefined) {
-			pending.push({
-				role: "user",
-				content: [{ type: "text", text: pendingUserText }, ...shared.pendingUserImages],
-				timestamp: 0,
-			} as AgentMessage);
-			const policy = shared.pendingPolicyText();
-			if (policy !== null) pending.push({ role: "user", content: policy, timestamp: 0 });
-		}
+		const pending = pendingMessages(pendingUserText);
 		const anchored = anchoredFitCount(agentRuntime, observed, live, pending);
 		if (anchored !== null) return anchored;
 		const pi = estimateEngineRequestTokens(agentRuntime.agent, [...observed.messages, ...pending]);
@@ -153,16 +179,7 @@ export function createTurnContextFit(shared: TurnContextScope) {
 	 */
 	const fixedRequestTokens = (agentRuntime: AgentRuntime, pendingUserText?: string): number => {
 		const { breakdown } = liveContextEstimate(agentRuntime, pendingUserText, []);
-		const pending: AgentMessage[] = [];
-		if (pendingUserText !== undefined) {
-			pending.push({
-				role: "user",
-				content: [{ type: "text", text: pendingUserText }, ...shared.pendingUserImages],
-				timestamp: 0,
-			} as AgentMessage);
-			const policy = shared.pendingPolicyText();
-			if (policy !== null) pending.push({ role: "user", content: policy, timestamp: 0 });
-		}
+		const pending = pendingMessages(pendingUserText);
 		return Math.max(
 			breakdown.systemPromptTokens + breakdown.toolSchemaTokens + breakdown.pendingUserTokens,
 			estimateEngineRequestTokens(agentRuntime.agent, pending),
@@ -211,10 +228,7 @@ export function createTurnContextFit(shared: TurnContextScope) {
 		}
 		if (largest === null || Math.ceil(largest.chars / 3.5) < tokens + reserve - window)
 			return { tokens, reserve, window, largest: "" };
-		const call = messages
-			.flatMap((message) => (message.role === "assistant" ? message.content : []))
-			.find((block) => block.type === "toolCall" && block.id === largest.id);
-		const target = call?.type === "toolCall" && typeof call.arguments.path === "string" ? ` ${call.arguments.path}` : "";
+		const target = toolCallPathTarget(messages, largest.id);
 		return {
 			tokens,
 			reserve,
@@ -285,11 +299,7 @@ export function createTurnContextFit(shared: TurnContextScope) {
 				);
 				const block = blocks[largest];
 				if (block?.type !== "text") break;
-				const call = messages
-					.flatMap((item) => (item.role === "assistant" ? item.content : []))
-					.find((item) => item.type === "toolCall" && item.id === message.toolCallId);
-				const target =
-					call?.type === "toolCall" && typeof call.arguments.path === "string" ? ` ${call.arguments.path}` : "";
+				const target = toolCallPathTarget(messages, message.toolCallId);
 				const chars = block.text.length;
 				entry = { tool: `${message.toolName}${target}`, block: largest, text: block.text, chars, kept: chars };
 			}

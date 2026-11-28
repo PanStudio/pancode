@@ -43,6 +43,23 @@ function attachFollower(follow: LedgerFollower, ledger: AgentLedger): void {
 	});
 }
 
+/** Subscribe to every host-owned ledger append burst in this process (wakes live view services). */
+export function onHostLedgerAppend(listener: (ledger: string, seq: number) => void): () => void {
+	const follow: LedgerFollower = (id, ledger) => () => {
+		const seq = ledger.source.entries.at(-1)?.seq ?? 0;
+		try {
+			listener(id, seq);
+		} catch {
+			// Listener errors stay isolated from the ledger writer.
+		}
+	};
+	followers.add(follow);
+	for (const ledger of live.values()) attachFollower(follow, ledger);
+	return () => {
+		followers.delete(follow);
+	};
+}
+
 function registryKey(id: string, root: string | undefined): string {
 	return root === undefined ? id : `${root}\n${id}`;
 }
@@ -169,6 +186,8 @@ export interface OpenPeerCollectiveInput {
 	writers?: number;
 	plan?: string;
 	isolation?: "enforced" | "unenforced";
+	root?: BodyOf<"collective.open">["root"];
+	resumes?: BodyOf<"collective.open">["resumes"];
 }
 
 function oneLine(value: string, max: number): string {
@@ -217,6 +236,8 @@ export async function openCollective(input: OpenCollectiveInput): Promise<PeerCo
 			origin: oneLine(input.origin, 200),
 			...(input.plan === undefined ? {} : { plan: input.plan }),
 			isolation: input.isolation ?? "unenforced",
+			...(input.root === undefined ? {} : { root: input.root }),
+			...(input.resumes === undefined ? {} : { resumes: input.resumes }),
 		},
 	});
 	const ids = ledger.nextTaskIds(input.tasks.length);
@@ -386,11 +407,19 @@ function completionManifest(view: CollectiveView): string {
 	);
 }
 
+/** An outcome the closer decides, overriding the one the attempts imply, with why. */
+export type CloseVerdict = Pick<BodyOf<"collective.close">, "outcome"> & { reason: string };
+
 /**
  * Close a collective once its work settled, ending any attempt that never reported as abandoned. Closing an already
  * closed collective is a no-op. The writer is released when it holds no open collective.
  */
-export async function closeCollective(ledgerId: string, collective: string, canceled = false): Promise<void> {
+export async function closeCollective(
+	ledgerId: string,
+	collective: string,
+	canceled = false,
+	verdict?: CloseVerdict,
+): Promise<void> {
 	const ledger = await hostLedger(ledgerId);
 	try {
 		const view = ledger.collective(collective);
@@ -421,7 +450,12 @@ export async function closeCollective(ledgerId: string, collective: string, canc
 		const settled = ledger.collective(collective) ?? view;
 		ledger.record({
 			collective,
-			body: { kind: "collective.close", outcome: closeOutcome(settled, canceled), manifest: completionManifest(settled) },
+			body: {
+				kind: "collective.close",
+				outcome: verdict?.outcome ?? closeOutcome(settled, canceled),
+				manifest: completionManifest(settled),
+				...(verdict === undefined ? {} : { reason: verdict.reason }),
+			},
 		});
 	} finally {
 		await ledger.flush();

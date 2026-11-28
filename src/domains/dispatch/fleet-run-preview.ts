@@ -79,6 +79,8 @@ export interface FleetRunPreviewStep {
 	profile?: string;
 	gate?: { path: string; commandId: string } | { gateId: string; path: string };
 	plan?: { roster: ReadonlyArray<string>; maxTasks: number; proposals: boolean };
+	/** Test-first red-step expectation (K8): host-observed failing checks are this step's deliverable. */
+	expect?: "red";
 	/** A resumed run replays this step's prior sealed result instead of dispatching it. */
 	replayed?: true;
 }
@@ -385,6 +387,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 					...(step.connection !== undefined ? { connection: step.connection } : {}),
 					...(step.profile !== undefined ? { profile: step.profile } : {}),
 					...(step.plan !== undefined ? { plan: { ...step.plan, roster: [...step.plan.roster] } } : {}),
+					...(step.expect !== undefined ? { expect: step.expect } : {}),
 					...(route !== null ? { route } : {}),
 				},
 			];

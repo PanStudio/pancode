@@ -138,8 +138,8 @@ export function createAppStartup(scope: ApplicationScope) {
 		const settings = deps.getSettings?.();
 		if (settings)
 			void import("../startup-background.js")
-				.then(({ prepareWorkerTargets }) =>
-					prepareWorkerTargets({
+				.then(({ prepareWorkerConnections }) =>
+					prepareWorkerConnections({
 						settings,
 						providers: deps.providers,
 						signal: startupAbort.signal,

@@ -80,7 +80,6 @@ export const BUILTIN_RUNTIME_BOOT_MANIFEST: ReadonlyArray<RuntimeBootMetadata> =
 	{ id: "codex-cli", kind: "subprocess", tier: "subscription", auth: "none" },
 	{ id: "opencode-cli", kind: "subprocess", tier: "subscription", auth: "none" },
 	{ id: "pi-cli", kind: "subprocess", tier: "subscription", auth: "none" },
-	{ id: "antigravity-code", kind: "subprocess", tier: "subscription", auth: "none" },
 ];
 
 export function findBuiltinRuntimeBootMetadata(id: string): RuntimeBootMetadata | null {

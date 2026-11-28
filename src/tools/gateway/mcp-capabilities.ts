@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import type { DynamicToolName } from "../../core/tool-names.js";
 import { mcpToolOwner } from "../../domains/mcp/action-classes.js";
 import type {
 	McpCatalogIdentity,
 	McpServerCatalog,
-	McpSurface,
 	McpTeardownOutcome,
-	McpToolDescriptor,
 	McpToolListing,
 	ResolvedMcpServer,
 } from "../../domains/mcp/index.js";
@@ -25,7 +22,6 @@ import { openAuthStorage } from "../../domains/providers/auth/index.js";
 import { mcpRemoteTransportIdentity, mcpTransportIdentity } from "../../domains/safety/information-flow.js";
 import type { StoreBackend } from "../../domains/store/index.js";
 import { contextSkillLoadInput, createMcpSkillActivation, mcpSkillConfirmation } from "../context/mcp-skills.js";
-import type { ToolSpec } from "../tool-spec.js";
 import { errorMessage } from "./mcp-call-results.js";
 import {
 	attachMcpClientServers,
@@ -40,19 +36,12 @@ import {
 	authorityNoteForMcpCapability,
 	discoveryNoteForMcpCapability,
 	entriesForMcpServer,
-	judgeServedSurfaceFor,
 	listingForMcpServer,
 	metadataForMcpCapability,
 	publishMcpCatalog,
-	surfaceOfState,
 	surfaceRefusalFor,
 } from "./mcp-capabilities/catalog-view.js";
-import {
-	discoverMcpServer,
-	installMcpListing,
-	listSkillsFor,
-	startMcpConnection,
-} from "./mcp-capabilities/connection.js";
+import { discoverMcpServer, installMcpListing } from "./mcp-capabilities/connection.js";
 import {
 	closeReport,
 	createMcpDeclarationReloader,
@@ -63,16 +52,13 @@ import {
 	readOnlyLaunchRefusal,
 	resolvedDiagnostics,
 } from "./mcp-capabilities/scope.js";
-import { buildMcpToolSpec } from "./mcp-capabilities/tool-spec.js";
 import type {
 	GatewayMcpServer,
 	McpCapabilitySource,
 	McpCapabilitySourceOptions,
 	McpCloseReport,
 	McpServerListing,
-	McpServerSurfaceListing,
 	McpTeardownReport,
-	OwnedConnection,
 	ServerState,
 } from "./mcp-capability-types.js";
 import { createMcpLaunchPlanner } from "./mcp-launch.js";
@@ -168,13 +154,6 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 	};
 	const attended = options.attended ?? (process.env.PANCODE_INTERACTIVE === "1" && process.stdin.isTTY === true);
 
-	const judgeServedSurface = (declaration: ResolvedMcpServer, served: McpSurface): McpServerSurfaceListing =>
-		judgeServedSurfaceFor(scope, declaration, served);
-
-	const surfaceOf = (state: ServerState): McpServerSurfaceListing | null => surfaceOfState(state);
-
-	const surfaceRefusal = (state: ServerState, name: string): string | null => surfaceRefusalFor(scope, state, name);
-
 	const launchPlacement = (declaration: GatewayMcpServer): { cwd: string; workspaceRoot: string } => {
 		if (options.launchRoot === undefined || declaration.scope !== "project") {
 			return { cwd: declaration.cwd, workspaceRoot: declaration.cwdRoot };
@@ -258,8 +237,6 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 		return state.catalog;
 	};
 
-	const publishCatalog = (state: ServerState): void => publishMcpCatalog(scope, state);
-
 	const launches = createMcpLaunchPlanner(options);
 	const attestedNetwork = (serverId: string): boolean =>
 		options.admitted?.tools.some((entry) => entry.serverId === serverId && entry.network === true) === true;
@@ -267,14 +244,7 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 	const fileTransfersPermitted = (serverId: string): boolean =>
 		options.admitted === undefined || attestedNetwork(serverId);
 
-	const makeSpec = (state: ServerState, tool: McpToolDescriptor, name: DynamicToolName): ToolSpec =>
-		buildMcpToolSpec(scope, state, tool, name);
-
 	const installListing = (state: ServerState, listing: McpToolListing): void => installMcpListing(scope, state, listing);
-
-	const listSkills = (state: ServerState, signal?: AbortSignal): Promise<void> => listSkillsFor(scope, state, signal);
-
-	const startConnection = (state: ServerState): OwnedConnection => startMcpConnection(scope, state);
 
 	const discover = (state: ServerState, signal?: AbortSignal, refresh = false): Promise<void> =>
 		discoverMcpServer(scope, state, signal, refresh);
@@ -295,12 +265,12 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 	const resourceHost: McpResourceHost = {
 		admitted: options.admitted,
 		discover: (state, signal) => discover(state, signal),
-		surfaceRefusal: (state, name) => surfaceRefusal(state, name),
+		surfaceRefusal: (state, name) => surfaceRefusalFor(scope, state, name),
 		launchRefusal: (state, launch) => readOnlyLaunchRefusal(state.declaration, launch?.readOnly),
 		closeClient: (state) => closeClient(state),
 		publish: (state) => {
 			cachedCatalog(state);
-			publishCatalog(state);
+			publishMcpCatalog(scope, state);
 		},
 	};
 
@@ -330,16 +300,8 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 		fileTransfersPermitted,
 		catalogIdentity,
 		cachedCatalog,
-		surfaceOf,
-		surfaceRefusal,
-		judgeServedSurface,
-		publishCatalog,
-		makeSpec,
 		installListing,
-		listSkills,
-		startConnection,
 		discover,
-		listingFor,
 	};
 
 	return {

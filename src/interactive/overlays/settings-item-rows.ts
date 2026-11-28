@@ -140,7 +140,7 @@ export function groupHeader(
 	};
 }
 
-export function targetAddCta(): SettingsCenterItem {
+export function connectionAddCta(): SettingsCenterItem {
 	return {
 		id: "connections.add-cta",
 		label: "Add a connection",
@@ -156,7 +156,7 @@ export function targetAddCta(): SettingsCenterItem {
 	};
 }
 
-export function targetUrlCta(): SettingsCenterItem {
+export function connectionUrlCta(): SettingsCenterItem {
 	return {
 		id: "connections.url-cta",
 		label: "Connect by URL",

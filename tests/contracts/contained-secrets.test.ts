@@ -493,7 +493,7 @@ test("a live-check target's login file reads through the main sandbox, and nothi
 		{ id: "seat", runtime: "copilot-sdk", auth: {} },
 		{ id: "local", runtime: "openai-compat", auth: {} },
 	];
-	const validated = validateSettings({ targets: [], safety: { liveCheckConnections: ["seat"] } });
+	const validated = validateSettings({ connections: [], safety: { liveCheckConnections: ["seat"] } });
 	ok(
 		validated.issues.some((issue) => issue.path === "safety.liveCheckConnections"),
 		JSON.stringify(validated.issues),

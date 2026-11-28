@@ -121,7 +121,7 @@ function renderInputWithDesignCursor(input: Input, width: number): string[] {
 		);
 }
 
-/** A prompt for a secret: what is typed shows as one dot per character, the way the target wizard's key field does. */
+/** A prompt for a secret: what is typed shows as one dot per character, the way the connection wizard's key field does. */
 const MASKED_PROMPT = /\b(?:api key|token|secret|password)\b/iu;
 
 function renderMaskedInput(input: Input, width: number): string[] {

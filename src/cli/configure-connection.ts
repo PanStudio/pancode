@@ -501,17 +501,6 @@ export function probeReadings(probe: ProbeResult): string[] {
 export function probeLines(descriptor: ConnectionDescriptor, probe: ProbeResult): string[] {
 	const latency = probe.latencyMs !== undefined ? ` (${probe.latencyMs}ms)` : "";
 	if (!probe.ok) {
-		if (descriptor.runtime === "antigravity-code") {
-			const next =
-				probe.failureKind === "missing"
-					? "install the official Antigravity CLI and put `agy` on PATH"
-					: probe.failureKind === "authentication"
-						? "run `agy` yourself and complete sign-in; PanCode never reads or manages that session"
-						: probe.failureKind === "unsupported-feature"
-							? "update `agy`; this integration requires its structured JSON model catalog"
-							: "run `agy` directly to inspect setup, then re-run `pancode connections --probe`";
-			return [`probe failed${latency}: ${probe.error ?? "unknown"}`, `  ${next}`];
-		}
 		if (descriptor.runtime === "copilot-sdk") {
 			const next =
 				probe.failureKind === "missing"
@@ -808,9 +797,6 @@ export function inventoryGap(
 	target: { url?: string | undefined },
 	probeError?: string | undefined,
 ): string {
-	if (runtime.externalAgentLoop?.modelCatalog === "live-authoritative") {
-		return "Antigravity returned no live model catalog; run `agy` yourself, complete sign-in, then probe again";
-	}
 	if (!runtimeListsModelsLive(runtime))
 		return `${runtime.id} does not list its models; type the id the provider documents`;
 	const where = target.url ?? runtime.id;

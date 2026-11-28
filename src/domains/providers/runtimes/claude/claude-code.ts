@@ -41,7 +41,6 @@ const claudeCodeRuntime: RuntimeDescriptor = {
 		network: "externally-governed-unobserved",
 		budget: "external-one-shot",
 		generatingRetry: "allowed",
-		modelCatalog: "static",
 	},
 	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeClaudeDelegatedModel({

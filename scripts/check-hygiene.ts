@@ -759,18 +759,40 @@ function checkTierDiscipline(): void {
 
 // ---------------------------------------------------------------------------
 // recursive-mkdir: Node's recursive mkdir before 26.12 (nodejs/node#66340) retries ENOENT without a bound below a
-// dead directory, and the sync form never returns to the event loop. Every recursive create goes through
-// src/core/make-directory.ts; retire this rule with the helper once the Node floor carries the fix.
+// dead directory, and the sync form never returns to the event loop. Every recursive create goes through a bounded
+// make-directory helper; retire this rule with the helpers once the Node floor carries the fix.
 // ---------------------------------------------------------------------------
-const RECURSIVE_MKDIR_HOME = "src/core/make-directory.ts";
+const RECURSIVE_MKDIR_HOMES = new Set([
+	"src/core/make-directory.ts",
+	"packages/store/src/make-directory.ts",
+	"packages/scidata/src/make-directory.ts",
+]);
 const MKDIR_NAMES = new Set(["mkdir", "mkdirSync"]);
 
+function isRecursiveMkdirOption(argument: ts.Expression): boolean {
+	if (!ts.isObjectLiteralExpression(argument)) return false;
+	return argument.properties.some((property) => {
+		if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return false;
+		const key = ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text : undefined;
+		if (key !== "recursive") return false;
+		return !(ts.isPropertyAssignment(property) && property.initializer.kind === ts.SyntaxKind.FalseKeyword);
+	});
+}
+
 function checkRecursiveMkdir(): void {
-	const files = [...typescriptSources(join(root, "src")), ...typescriptSources(join(root, "apps/pancode-gui/server"))];
+	const packageSources = readdirSync(join(root, "packages"), { withFileTypes: true }).flatMap((entry) => {
+		const src = join(root, "packages", entry.name, "src");
+		return entry.isDirectory() && existsSync(src) ? typescriptSources(src) : [];
+	});
+	const files = [
+		...typescriptSources(join(root, "src")),
+		...typescriptSources(join(root, "apps/pancode-gui/server")),
+		...packageSources,
+	];
 	const offenders: string[] = [];
 	for (const file of files) {
 		const path = relative(root, file);
-		if (path === RECURSIVE_MKDIR_HOME) continue;
+		if (RECURSIVE_MKDIR_HOMES.has(path)) continue;
 		const text = readFileSync(file, "utf8");
 		if (!text.includes("mkdir") || !text.includes("recursive")) continue;
 		const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
@@ -782,15 +804,7 @@ function checkRecursiveMkdir(): void {
 					: ts.isPropertyAccessExpression(callee)
 						? callee.name.text
 						: undefined;
-				const recursive = node.arguments.some(
-					(argument) =>
-						ts.isObjectLiteralExpression(argument) &&
-						argument.properties.some(
-							(property) =>
-								property.name !== undefined && ts.isIdentifier(property.name) && property.name.text === "recursive",
-						),
-				);
-				if (name !== undefined && MKDIR_NAMES.has(name) && recursive)
+				if (name !== undefined && MKDIR_NAMES.has(name) && node.arguments.some(isRecursiveMkdirOption))
 					offenders.push(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
 			}
 			ts.forEachChild(node, visit);
@@ -800,7 +814,7 @@ function checkRecursiveMkdir(): void {
 	if (offenders.length > 0)
 		fail(
 			"recursive-mkdir",
-			`a recursive mkdir can spin forever below a dead directory on Node < 26.12; call makeDirectorySync or makeDirectory from ${RECURSIVE_MKDIR_HOME}:\n  ${offenders.join("\n  ")}`,
+			`a recursive mkdir can spin forever below a dead directory on Node < 26.12; call makeDirectorySync or makeDirectory:\n  ${offenders.join("\n  ")}`,
 		);
 }
 

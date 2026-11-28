@@ -8,9 +8,10 @@ import { filterEntriesToActivePath } from "../domains/session/tree/active-path.j
 import type { GitChanges } from "../domains/session/workspace/git-probe.js";
 import { probeGitChangesAsync } from "../domains/session/workspace/git-probe.js";
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
+import { createCollectivesViewService, resolveSessionCollectivesScope } from "../session-control/collectives-view.js";
 import type { UsageTab } from "../session-control/slash-command-types.js";
 import { createDefaultArtifactProviders } from "../session-control/view-artifacts.js";
-import { openCollectivesOverlay } from "./collectives-overlay.js";
+import { COLLECTIVES_POLL_MS, openCollectivesOverlay } from "./collectives-overlay.js";
 import { openContextOverlay } from "./context-overlay.js";
 import { dispatchBoardEscapeEntry, dispatchBoardHintEntries } from "./dispatch-board.js";
 import { recordedRunAnswerLines } from "./fleet-run-history.js";
@@ -277,7 +278,23 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		deps.requestRender();
 	};
-	deps.dispatchBoard.setCollectivesKey?.(true);
+	// `c` is offered once the session has a collective to show. One seen stays, so while there is none the ledger is
+	// read at most once a poll, not on every board frame.
+	let collectivesSeen: { sessionId: string; at: number; found: boolean } | null = null;
+	deps.dispatchBoard.setCollectivesKey(() => {
+		const sessionId = deps.getSessionId?.() ?? null;
+		if (sessionId === null) return false;
+		const now = Date.now();
+		if (
+			collectivesSeen?.sessionId === sessionId &&
+			(collectivesSeen.found || now - collectivesSeen.at < COLLECTIVES_POLL_MS)
+		)
+			return collectivesSeen.found;
+		const scope = resolveSessionCollectivesScope(deps.stateDir, sessionId);
+		const found = createCollectivesViewService().snapshot(scope).collectives.length > 0;
+		collectivesSeen = { sessionId, at: now, found };
+		return found;
+	});
 
 	const dispatchBoardHint = (innerWidth: number): string =>
 		buildResponsiveHint(

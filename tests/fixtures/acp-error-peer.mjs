@@ -141,7 +141,10 @@ function advertisesClientCapability(capabilities) {
  * same and offers options whose names repeat, collide with a suffixed repeat, or are blank. The `sideband*` modes
  * share one store under `$HOME/.gemini/antigravity-cli` (the 1.5.13 `steps` DDL), kept open as agy does: `sideband`
  * records a quota error and a thinking-signature error and answers end_turn, `sideband-max` records the same and
- * answers max_tokens, and `sideband-clean` records only a user step and answers end_turn.
+ * answers max_tokens, `sideband-clean` records only a user step and answers end_turn, `sideband-validation` records
+ * Google's 403 VALIDATION_REQUIRED body, `sideband-api` an API error the turn ended on, and `sideband-recovered` one
+ * agy went on after; each answers end_turn. `refusal` answers refusal with no store. Like 1.5.19 it advertises
+ * `authMethods` and answers `authenticate` with success, or in `no-browser` mode with its no-display error.
  */
 const agyState = { firstPrompt: undefined, steers: 0, answered: false, store: undefined };
 function recordAgySteps(errors) {
@@ -155,7 +158,18 @@ function recordAgySteps(errors) {
 	);
 	const insert = store.prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, 3, ?)");
 	insert.run(14, Buffer.from("user input"));
-	if (errors) {
+	if (errors === "validation")
+		insert.run(
+			17,
+			Buffer.from(
+				'HTTP 403 {\n  "error": {\n    "code": 403,\n    "status": "PERMISSION_DENIED",\n    "details": [\n      {\n        "@type": "type.googleapis.com/google.rpc.ErrorInfo",\n        "reason": "VALIDATION_REQUIRED",\n        "domain": "cloudcode-pa.googleapis.com",\n        "metadata": { "validation_url": "https://accounts.google.com/signin/continue?x=1" }\n      }\n    ]\n  }\n}',
+			),
+		);
+	else if (errors === "api" || errors === "recovered") {
+		insert.run(17, Buffer.from("Error 500, Message: backend hiccup, Status: INTERNAL\ngoroutine 1 [running]:"));
+		insert.run(15, Buffer.from("planner response"));
+		if (errors === "api") insert.run(17, Buffer.from("UNAVAILABLE (code 503): backend down. Resets in 1m30s."));
+	} else if (errors) {
 		insert.run(
 			17,
 			Buffer.from(
@@ -187,8 +201,25 @@ function agy(request) {
 				protocolVersion: 1,
 				agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } },
 				agentInfo: { name: "Antigravity ACP Server", version: process.argv[4] },
+				authMethods: [
+					{ id: "oauth-personal", name: "Log in with Google" },
+					{ id: "gemini-api-key", name: "Gemini API key" },
+				],
 			},
 		});
+	} else if (request.method === "authenticate") {
+		send(
+			scenario === "no-browser"
+				? {
+						jsonrpc: "2.0",
+						id: request.id,
+						error: {
+							code: -32603,
+							message: "No browser is available here (no graphical display is available to open a browser).",
+						},
+					}
+				: { jsonrpc: "2.0", id: request.id, result: {} },
+		);
 	} else if (request.method === "session/new") {
 		send(
 			scenario === "auth"
@@ -279,8 +310,15 @@ function agy(request) {
 							],
 			},
 		});
+		if (scenario === "refusal") send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "refusal" } });
 		if (scenario.startsWith("sideband")) {
-			recordAgySteps(scenario !== "sideband-clean");
+			recordAgySteps(
+				scenario === "sideband-clean"
+					? false
+					: scenario === "sideband" || scenario === "sideband-max"
+						? true
+						: scenario.slice(9),
+			);
 			const stopReason = scenario === "sideband-max" ? "max_tokens" : "end_turn";
 			send({ jsonrpc: "2.0", id: request.id, result: { stopReason } });
 		}

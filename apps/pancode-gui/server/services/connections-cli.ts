@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Value } from "typebox/value";
+import { CliConnections, type ConnectionOperationResult, Routing } from "../../contracts/connections-cli.js";
 import { SettingsOrigin } from "../../contracts/settings.js";
-import { CliTargets, Routing, type TargetOperationResult } from "../../contracts/targets-cli.js";
 import {
-	ACP_TARGET_MODEL_LIMIT,
-	ACP_TARGETS_LIST_METHOD,
-	ACP_TARGETS_PROBE_METHOD,
+	ACP_CONNECTION_MODEL_LIMIT,
+	ACP_CONNECTIONS_LIST_METHOD,
+	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_TRUNCATED_META_KEY,
-	AcpTargetList,
-	AcpTargetProbe,
+	AcpConnectionList,
+	AcpConnectionProbe,
 } from "../../contracts/wire.js";
 import type { AcpClient } from "../acp/client.js";
 import { missingComponentRemedy } from "../acp/error-model.js";
@@ -36,11 +36,11 @@ function items(value: unknown): unknown[] {
 		throw new AppProblem("operation_failed", "PanCode returned an invalid inventory collection.");
 	return value;
 }
-async function readTargets(client: AcpClient): Promise<CliTargets> {
+async function readConnections(client: AcpClient): Promise<CliConnections> {
 	if (!client.capabilities.targets?.list)
 		throw new AppProblem("unsupported", "This PanCode build does not expose connection inventory.");
-	const raw = Value.Clean(AcpTargetList, await client.request(ACP_TARGETS_LIST_METHOD, {}));
-	if (!Value.Check(AcpTargetList, raw))
+	const raw = Value.Clean(AcpConnectionList, await client.request(ACP_CONNECTIONS_LIST_METHOD, {}));
+	if (!Value.Check(AcpConnectionList, raw))
 		throw new AppProblem("upstream_acp", "PanCode returned an invalid connection inventory.");
 	const result = {
 		targets: raw.connections.map((target) => ({
@@ -53,17 +53,17 @@ async function readTargets(client: AcpClient): Promise<CliTargets> {
 			health: target.health ?? "unknown",
 			tier: target.tier ?? "unknown",
 			models: target.models,
-			modelsTruncated: target.modelsTruncated ?? target.models.length >= ACP_TARGET_MODEL_LIMIT,
+			modelsTruncated: target.modelsTruncated ?? target.models.length >= ACP_CONNECTION_MODEL_LIMIT,
 			contextWindow: target.contextWindow ?? null,
 		})),
 		truncated: raw._meta?.[ACP_TRUNCATED_META_KEY] === true,
 	};
-	if (!Value.Check(CliTargets, result))
+	if (!Value.Check(CliConnections, result))
 		throw new AppProblem("upstream_acp", "PanCode returned an invalid connection projection.");
 	return result;
 }
 /** What a probe that did not reach the target means, in the words the connection card uses. */
-const PROBE_FAILURE: Record<NonNullable<AcpTargetProbe["reason"]>, string> = {
+const PROBE_FAILURE: Record<NonNullable<AcpConnectionProbe["reason"]>, string> = {
 	"not-configured": "Connection is not reachable: PanCode has no usable credential for it.",
 	unreachable: "Connection is not reachable: it did not answer the check.",
 	unsupported: "This runtime offers no connection check, so reachability is unknown.",
@@ -71,13 +71,13 @@ const PROBE_FAILURE: Record<NonNullable<AcpTargetProbe["reason"]>, string> = {
 	"component-missing": "Connection cannot run yet: its runtime needs a component that is not installed.",
 };
 /** The probe's sentence for the connection card; a missing component names itself and its install command. */
-function probeFailure(probe: AcpTargetProbe | undefined): string {
+function probeFailure(probe: AcpConnectionProbe | undefined): string {
 	const remedy = probe?.reason === "component-missing" ? missingComponentRemedy(probe.component) : null;
 	return remedy !== null
 		? `Connection cannot run yet: ${remedy}, then check again.`
 		: PROBE_FAILURE[probe?.reason ?? "probe-failed"];
 }
-export class TargetsService {
+export class ConnectionsService {
 	constructor(
 		private readonly runner: CliRunner,
 		private readonly workspaces: WorkspaceService,
@@ -92,7 +92,7 @@ export class TargetsService {
 			: this.supervisor.workspaceControl(workspaceId, read, signal);
 	}
 	async list(workspaceId: string | null, signal?: AbortSignal) {
-		return this.control(workspaceId, readTargets, signal);
+		return this.control(workspaceId, readConnections, signal);
 	}
 	async mutate(workspaceId: string | null, id: string, action: "probe" | "use" | "remove" | "signout", key: string) {
 		const cwd = await this.workspaces.cwd(workspaceId);
@@ -102,7 +102,7 @@ export class TargetsService {
 			key,
 			fingerprint: fingerprint({ workspaceId, id, action }),
 			cancellable: action === "probe",
-			run: async (progress, signal): Promise<TargetOperationResult> => {
+			run: async (progress, signal): Promise<ConnectionOperationResult> => {
 				progress(
 					action === "probe"
 						? "PanCode is probing the selected connection."
@@ -110,8 +110,8 @@ export class TargetsService {
 							? "PanCode is removing the stored credential."
 							: "PanCode is updating user connection settings.",
 				);
-				let probe: AcpTargetProbe | undefined;
-				let probedTargets: CliTargets | undefined;
+				let probe: AcpConnectionProbe | undefined;
+				let probedTargets: CliConnections | undefined;
 				try {
 					if (action === "probe") {
 						const result = await this.control(
@@ -120,12 +120,12 @@ export class TargetsService {
 								if (!client.capabilities.targets?.probe)
 									throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
 								const probe = Value.Clean(
-									AcpTargetProbe,
-									await client.request(ACP_TARGETS_PROBE_METHOD, { connectionId: id }, 60_000),
+									AcpConnectionProbe,
+									await client.request(ACP_CONNECTIONS_PROBE_METHOD, { connectionId: id }, 60_000),
 								);
-								if (!Value.Check(AcpTargetProbe, probe) || probe.connectionId !== id)
+								if (!Value.Check(AcpConnectionProbe, probe) || probe.connectionId !== id)
 									throw new AppProblem("upstream_acp", "PanCode returned an invalid connection probe.");
-								return { probe, targets: await readTargets(client) };
+								return { probe, targets: await readConnections(client) };
 							},
 							signal,
 						);
@@ -143,7 +143,7 @@ export class TargetsService {
 						);
 					throw error;
 				}
-				let targets: CliTargets;
+				let targets: CliConnections;
 				let settings: Awaited<ReturnType<SettingsService["settings"]>> | undefined;
 				try {
 					targets = probedTargets ?? (await this.list(workspaceId));

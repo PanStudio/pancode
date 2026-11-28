@@ -5,10 +5,6 @@
 import type { ProtectedArtifactEntry, ProtectedArtifactEntryArtifact, SessionEntry } from "../session/entries.js";
 import { type ProtectedArtifact, type ProtectedArtifactState, protectArtifact } from "./protected-artifacts.js";
 
-function protectedArtifactFromSessionEntry(entry: ProtectedArtifactEntry): ProtectedArtifact {
-	return protectedArtifactFromSnapshot(entry.artifact);
-}
-
 export function protectedArtifactStateFromSessionEntries(entries: ReadonlyArray<SessionEntry>): ProtectedArtifactState {
 	let state: ProtectedArtifactState = { artifacts: [] };
 	const protectedEntries = entries
@@ -17,7 +13,7 @@ export function protectedArtifactStateFromSessionEntries(entries: ReadonlyArray<
 		.sort(compareProtectedEntryPositions);
 	for (const item of protectedEntries) {
 		if (item.entry.action !== "protect") continue;
-		state = protectArtifact(state, protectedArtifactFromSessionEntry(item.entry));
+		state = protectArtifact(state, protectedArtifactFromSnapshot(item.entry.artifact));
 	}
 	return state;
 }
