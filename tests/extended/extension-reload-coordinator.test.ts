@@ -5,7 +5,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { createExtensionsBundle } from "../../src/domains/extensions/extension.js";
@@ -43,9 +43,19 @@ import {
 import { createQuietHookRuns } from "../../src/entry/extension-runtime-hooks.js";
 import { middlewareOwner } from "../harness/middleware-owner.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-extension-reload-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 const domainContext: DomainContext = { bus: {} as DomainContext["bus"], getContract: () => undefined };
 
 function scratch(): string {
@@ -179,8 +189,6 @@ describe("extension reload coordinator publication", () => {
 	});
 
 	it("records effect-free runtime hook runs as one receipt per turn and each effect on its own (C-33)", async (t) => {
-		const env = await isolatePancodeEnv("pancode-quiet-hook-receipts-");
-		t.after(() => env.restore());
 		const project = scratch();
 		const source = scratch();
 		writeFileSync(

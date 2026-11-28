@@ -18,7 +18,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { buildBwrapInvocation } from "../../src/core/sandbox/bwrap.js";
 import {
@@ -32,6 +32,18 @@ import {
 	resolveMainSandboxPolicy,
 	yoloScriptSandboxState,
 } from "../../src/core/sandbox/main-session.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-yolo-script-sandbox-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function run(file: string, args: string[]): Promise<{ code: number | null; output: string }> {
 	return new Promise((resolve) => {

@@ -454,7 +454,7 @@ export function renderExitSummary(
 	if (snapshot === null) return [];
 	const id = sanitizeCallTargetText(snapshot.sessionId);
 	const resumeCommand = `pancode --resume ${id}`;
-	if (preference === "off") return [`To resume: ${resumeCommand}`];
+	if (preference === "off") return ["To resume:", resumeCommand];
 	const tier = outputStyle;
 	const theme = tty ? pancodeTheme() : null;
 	const cells = Math.max(1, Math.floor(width));
@@ -726,11 +726,14 @@ export function renderExitSummary(
 		return rows;
 	};
 
-	// The command and its id are one thing to copy, so under 72 cells it takes a row of its own, never broken inside.
-	const resumeRows: Row[] =
-		narrow || stacked
-			? [{ label: "resume", value: "" }, ...wrapTextWithAnsi(resumeCommand, room).map((value) => ({ label: "", value }))]
-			: [{ label: pad("resume"), value: resumeCommand }];
+	// The command and its id stand on their own row so triple-click copies a runnable command without a label prefix.
+	const resumeRows: Row[] = [
+		{ label: "resume", value: "" },
+		...(narrow || stacked ? wrapTextWithAnsi(resumeCommand, room) : [resumeCommand]).map((value) => ({
+			label: "",
+			value,
+		})),
+	];
 
 	const left = cap - 1 - resumeRows.length;
 	/** Claims each section in order as it fits what `budget` left, after the sections `placed` already holds. */

@@ -44,7 +44,7 @@ import { readTool } from "../../src/tools/read.js";
 import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { writeTool } from "../../src/tools/write.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
 // The login capture runs once per process, so each case judges its first rg in a fresh process whose login profile
 // exports the ripgrep config variable or leaves it unset.
@@ -85,7 +85,7 @@ describe("rg recognition before the login environment is captured", () => {
 						"process.stdout.write(JSON.stringify([first, judge()]));",
 					].join("\n"),
 				);
-				const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
+				const env: NodeJS.ProcessEnv = { ...process.env, ...scratchPancodeEnvVars(home), HOME: home };
 				delete env.RIPGREP_CONFIG_PATH;
 				const run = spawnSync(process.execPath, ["--import", "tsx", probe], { cwd: root, env, encoding: "utf8" });
 				strictEqual(run.status, 0, run.stderr);
@@ -102,7 +102,12 @@ describe("rg recognition before the login environment is captured", () => {
 
 describe("safety gate boundary", () => {
 	before(async () => {
-		await runBashCommand("true");
+		const warmup = await isolatePancodeEnv("pancode-safety-gates-warmup-");
+		try {
+			await runBashCommand("true");
+		} finally {
+			warmup.restore();
+		}
 	});
 
 	let originalCwd: string;

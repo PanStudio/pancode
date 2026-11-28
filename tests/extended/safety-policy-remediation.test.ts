@@ -5,12 +5,22 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { telemetryCall } from "../harness/telemetry-view.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-safety-remediation-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 const root = mkdtempSync(join(tmpdir(), "s1-policy-"));
 mkdirSync(join(root, ".pancode"));

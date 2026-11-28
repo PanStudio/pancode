@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { PassThrough, Writable } from "node:stream";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 import { AcpProcessError, AcpProtocolError } from "../../src/acp/errors.js";
@@ -16,7 +16,18 @@ import {
 	routeNonJsonRpcStdout,
 	type StdioTransportOptions,
 } from "../../src/acp/transport.js";
-import { makeScratchHome } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-acp-transport-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 for (const scenario of ["drain", "overflow", "initial", "initial-ascii", "write-error", "fast"] as const) {
 	test(`ACP guarded production stdout handles ${scenario}`, async () => {

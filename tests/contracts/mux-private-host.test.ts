@@ -20,7 +20,7 @@ import {
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
 import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
@@ -52,6 +52,18 @@ import {
 } from "../../src/domains/panes/workspace/platform-posix.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
 import { findPinnedProgram } from "../../src/lib/programs/registry.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+before(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-mux-private-host-");
+});
+
+after(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 const SESSION = "pancode-0123456789ab";
 /** The hashed name the short fallbacks carry: the uid and PanCode's state root. */

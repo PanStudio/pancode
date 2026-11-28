@@ -4,7 +4,7 @@ import { ok, rejects, strictEqual } from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { factKnownValue } from "../../src/core/telemetry/known.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { foregroundStreamUsage } from "../../src/domains/providers/endpoint-capacity.js";
@@ -21,6 +21,13 @@ import type { TelemetryContract } from "../../src/domains/telemetry/contract.js"
 import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
 import { createSideRequestAdmission } from "../../src/entry/side-request-admission.js";
 import { runOutOfTurnRound } from "../../src/session-control/side-question.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-system-one-paid-requests-");
+});
 
 /**
  * Every System One request to a priced target passes the host's admission,
@@ -54,6 +61,8 @@ afterEach(async () => {
 	await Promise.all(flushers.splice(0).map((flush) => flush()));
 	mock.restoreAll();
 	for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
+	isolatedEnv?.restore();
+	isolatedEnv = null;
 });
 
 interface Charge {

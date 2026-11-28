@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok } from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { readDispatchScopeNotice } from "../../src/core/dispatch-scope-notice.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { finishRunResult } from "../../src/domains/dispatch/run-settlement.js";
 import { workerMergedNotice } from "../../src/domains/dispatch/workspace-mutation.js";
 import { dispatchBatchSummary, formatDispatchOutput } from "../../src/tools/dispatch-output.js";
 import { fixtureEnvelope, fixtureReceiptDraft, measuredSpend } from "../harness/receipt.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { writeSettledRun } from "../harness/settled-run.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-dispatch-batch-summary-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 function run(
 	id: string,
@@ -95,11 +105,9 @@ test("dispatch batch shows sealed tool calls and provenance-aware cost without i
 });
 
 test("parallel dispatch returns scheduler assignments on a board with no worker posts and keeps a recovered attempt visible", async () => {
-	const { isolatePancodeEnv } = await import("../harness/scratch-env.js");
 	const { runDispatchTool } = await import("../../src/tools/dispatch-runner.js");
 	const { describeDispatchPlan } = await import("../../src/tools/dispatch-plan.js");
-	const env = await isolatePancodeEnv("pancode-settled-board-");
-	try {
+	{
 		const requests = ["Inspect entry points", "Inspect boundaries"].map((task) => ({
 			agentId: "scout",
 			executionRole: "explorer" as const,
@@ -198,8 +206,6 @@ test("parallel dispatch returns scheduler assignments on a board with no worker 
 			detailRuns.map((entry) => entry.runtimeResolution?.wireModelId),
 			["wire-0", "wire-1"],
 		);
-	} finally {
-		env.restore();
 	}
 });
 

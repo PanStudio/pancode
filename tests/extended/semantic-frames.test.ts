@@ -12,13 +12,13 @@ import { extractInbox, SemanticIndex } from "../../src/domains/semantic/index.js
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 test("GIF/video frames carry source provenance through bounded ingestion, embedding and reload", async (t) => {
-	const available = await runCommandVector("ffmpeg", ["-version"], { timeoutMs: 5000 });
-	if (/spawn.*ENOENT/i.test(available.stderr)) {
-		t.skip("ffmpeg is not installed");
-		return;
-	}
 	const isolated = await isolatePancodeEnv("semantic-frames-");
 	try {
+		const available = await runCommandVector("ffmpeg", ["-version"], { timeoutMs: 5000 });
+		if (/spawn.*ENOENT/i.test(available.stderr)) {
+			t.skip("ffmpeg is not installed");
+			return;
+		}
 		const root = join(isolated.dir, "inbox");
 		mkdirSync(root);
 		for (const extension of ["gif", "mp4", "webm", "mov"]) {

@@ -7,8 +7,9 @@ import { chmod, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writ
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../../../tests/harness/scratch-env.js";
 import { backgroundCapability } from "../contracts/launch-capability.js";
 import {
 	background,
@@ -43,6 +44,17 @@ import {
 	windowsArgument,
 } from "../server/launcher/service-model.js";
 import { findLocalServer } from "../server/local-server.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-gui-background-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 import { serverOptions } from "../server/options.js";
 import { autoOpenBrowser, type controlService, serviceCommand } from "../server/process-policy.js";
 

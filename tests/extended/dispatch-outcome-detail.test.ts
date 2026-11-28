@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { resultContractRepairMessages } from "../../src/domains/agents/result-contract-repair.js";
+import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
@@ -58,7 +59,10 @@ async function exhaustedRun(detail: unknown, calls: ReadonlyArray<unknown> = [])
 
 describe("exhausted result contract detail", () => {
 	beforeEach(() => isolateDispatchState());
-	afterEach(() => restoreDispatchState());
+	afterEach(async () => {
+		await stopSisterRepositoryRefreshes();
+		restoreDispatchState();
+	});
 
 	it("seals the worker's reason in the receipt, not only the exit code", async () => {
 		const receipt = await exhaustedRun(REASON);

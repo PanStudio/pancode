@@ -4,7 +4,7 @@ import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/str
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { Value } from "typebox/value";
 import {
 	SKILL_INSTALL_OFFER_OPTION_NEVER,
@@ -31,8 +31,19 @@ import {
 	type SkillOfferRecord,
 } from "../../src/domains/middleware/marketplace-offer.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../src/domains/middleware/types.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-marketplace-offer-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 // Exact S9-offer operator text retained at candidate 7819fe4774b48b68e2129d9b54e888cce634c6aa.
 // Its ledger injected context-handoff despite context-prime's authored trigger.

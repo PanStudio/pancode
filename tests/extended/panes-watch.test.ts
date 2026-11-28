@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "node:test";
+import { afterEach, beforeEach, it } from "node:test";
 import type { OutputStyle } from "../../src/core/defaults.js";
 import { colorDepth } from "../../src/core/terminal-preferences.js";
 import { createMuxRuntime, type MuxPaneOpenFailure } from "../../src/domains/panes/contract.js";
@@ -13,6 +13,18 @@ import { createMuxClient, type MuxClient } from "../../src/domains/panes/socket-
 import { MuxError } from "../../src/domains/panes/types.js";
 import { watchViewerCommand } from "../../src/domains/panes/viewer-command.js";
 import { createWatchPaneController, workersDockHiddenNotice } from "../../src/interactive/watch-pane.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-panes-watch-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function fixture() {
 	const calls: string[] = [];

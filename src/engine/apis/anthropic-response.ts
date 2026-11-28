@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Api, AssistantMessage, AssistantMessageEventStream, Model, StreamOptions } from "@earendil-works/pi-ai";
+import type {
+	Api,
+	AssistantMessage,
+	AssistantMessageEventStream,
+	Model,
+	ProviderResponse,
+	StreamOptions,
+} from "@earendil-works/pi-ai";
 import {
 	appendAssistantMessageDiagnostic,
 	createAssistantMessageEventStream,
@@ -24,8 +31,8 @@ registerSessionResourceCleanup((sessionId) => {
 	else threadReplies.clear();
 });
 
-function retryAfterSeconds(value: string | null): number | null {
-	if (value === null || value.trim().length === 0) return null;
+function retryAfterSeconds(value: string | undefined): number | null {
+	if (value === undefined || value.trim().length === 0) return null;
 	const seconds = Number(value);
 	if (Number.isFinite(seconds)) return Math.max(0, seconds);
 	const date = Date.parse(value);
@@ -41,7 +48,7 @@ function threadRequestOf(body: unknown): "create" | "continue" | "none" {
 	return kind === "create" || kind === "continue" ? kind : "none";
 }
 
-/** Capture failures at fetch because Pi's onResponse only sees successful responses (#423). */
+/** Record every Anthropic response Pi reports, refused and retried ones included (#423), and restart idle threads. */
 export function observeAnthropicResponse<T extends StreamOptions>(
 	model: Model<Api>,
 	options: T | undefined,
@@ -62,6 +69,7 @@ export function observeAnthropicResponse<T extends StreamOptions>(
 	const threadRequests: NonNullable<AnthropicResponseObservation["threadRequests"]> = [];
 	const sessionId = options?.sessionId;
 	const onPayload = options?.onPayload;
+	const onResponse = options?.onResponse;
 	let fullPayload: unknown;
 	const restarts = new Map<string, boolean>();
 	let restarted = false;
@@ -130,19 +138,22 @@ export function observeAnthropicResponse<T extends StreamOptions>(
 			// Only the wire body says whether Pi continued a thread; the payload hook sees the request before that.
 			threadRequests.push(threadRequestOf(init?.body));
 			if (threadRequests.some((kind) => kind !== "none")) observation.threadRequests = threadRequests;
-			const response = await fetchImpl(url, init);
+			return fetchImpl(url, init);
+		},
+		onResponse: async (response: ProviderResponse, responseModel: Model<Api>) => {
+			const { headers } = response;
 			observation.observedAt = new Date().toISOString();
 			observation.status = response.status;
 			observation.attempts++;
-			observation.requestId = response.headers.get("request-id");
-			const organization = response.headers.get("anthropic-organization-id");
+			observation.requestId = headers["request-id"] ?? null;
+			const organization = headers["anthropic-organization-id"];
 			observation.accountScope = organization ? sha256Hex(organization).slice(0, 12) : null;
-			observation.retryAfterSeconds = retryAfterSeconds(response.headers.get("retry-after"));
+			observation.retryAfterSeconds = retryAfterSeconds(headers["retry-after"]);
 			observation.rateLimit = {};
-			for (const [key, value] of response.headers) {
+			for (const [key, value] of Object.entries(headers)) {
 				if (key.startsWith(RATE_LIMIT_PREFIX)) observation.rateLimit[key.slice(RATE_LIMIT_PREFIX.length)] = value;
 			}
-			return response;
+			await onResponse?.(response, responseModel);
 		},
 		onProviderStreamEvent: async (data: unknown, eventModel: Model<Api>) => {
 			if (isRecord(data) && data.type === "message_start" && isRecord(data.message)) {
