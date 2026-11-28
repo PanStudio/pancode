@@ -16,7 +16,6 @@ import { keptTaskWorktreeDetail } from "../../tools/task-worktree-preview.js";
 import { diskWorktreeParent, prepareWorktreeParent, resolveWorktreeRoot } from "../../tools/worktree-root.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
-import { registerAssignment } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import { readWorkerConnections, resolveDispatchConnection } from "./connection-resolution.js";
@@ -337,7 +336,6 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		}
 
 		const assignment = assignments.open(handle.runId, rt.retry.assignmentPolicyFor(handle.effectiveRequest));
-		rt.runs.persistAssignment(registerAssignment(assignment.id), `${assignment.id}:open`);
 		// Attach before any await so a fast-finishing attempt cannot settle the
 		// assignment (and close its stream) before attempt 1's frames are folded.
 		assignments.attachAttempt(assignment.id, handle.events);
