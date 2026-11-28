@@ -90,7 +90,7 @@ export function quotaEntry(record: Extract<TelemetryRecord, { k: "quota.read" }>
 		kind: "quota",
 		at: record.t,
 		provider: record.data.provider,
-		targetId: record.data.targetId,
+		connectionId: record.data.connectionId,
 		source: record.data.source,
 		observedAt: record.data.observedAt,
 		limitReached: record.data.limitReached ?? null,
@@ -480,7 +480,7 @@ export function runTimeline(runId: string, source: JournalSource, options: ReadO
 					decisionHash: record.data.decisionHash,
 					executed: {
 						agentId: record.data.executed.agentId,
-						targetId: record.data.executed.targetId,
+						connectionId: record.data.executed.connectionId,
 						modelId: record.data.executed.modelId,
 						runtimeId: record.data.executed.runtimeId,
 						nodeId: record.data.executed.nodeId,

@@ -8,21 +8,19 @@ import { afterEach, describe, it } from "node:test";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import {
-	contestIsolationOf,
-	openContestBoard,
-	openCouncilBoard,
-	openReviewBoard,
-} from "../../src/domains/agentives/contests.js";
-import {
 	AgentLedger,
 	AgentLedgerError,
 	assignSeat,
 	closeCollective,
+	contestIsolationOf,
 	foldLedger,
 	heldLedger,
 	hostLedger,
 	memberCapabilities,
+	openContestBoard,
+	openCouncilBoard,
 	openPeerCollective,
+	openReviewBoard,
 	readLedgerSource,
 	visibleEntries,
 } from "../../src/domains/agentives/index.js";

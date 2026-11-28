@@ -121,7 +121,7 @@ function routeDecisionOf(decision: RouteDecisionV1 | undefined): RunSettled["rou
 			agentId: executed.agentId,
 			specFingerprint: executed.specFingerprint,
 			executionRole: executed.executionRole,
-			targetId: executed.targetId,
+			connectionId: executed.targetId,
 			modelId: executed.modelId,
 			runtimeId: executed.runtimeId,
 			nodeId: executed.nodeId,
@@ -140,7 +140,7 @@ function routeOf(
 	run: Pick<RunEnvelope, "targetId" | "wireModelId" | "runtimeId" | "runtimeKind">,
 ): RunSettled["route"] {
 	return {
-		targetId: run.targetId,
+		connectionId: run.targetId,
 		wireModelId: run.wireModelId,
 		runtimeId: run.runtimeId,
 		runtimeKind: run.runtimeKind,

@@ -61,7 +61,7 @@ export type TelemetryCallsQuery = Static<typeof TelemetryCallsQuery>;
 export const TelemetryCostQuery = Type.Object(
 	{
 		by: Type.Optional(
-			Type.Union([Type.Literal("role"), Type.Literal("model"), Type.Literal("target"), Type.Literal("turn")]),
+			Type.Union([Type.Literal("role"), Type.Literal("model"), Type.Literal("connection"), Type.Literal("turn")]),
 		),
 	},
 	closed,
@@ -81,7 +81,7 @@ export type TelemetryRequest =
 	| { kind: "metrics"; cwd: string | null }
 	| ({ kind: "session" | "session-metrics" | "cache" | "why-stopped" } & SessionRead)
 	| ({ kind: "calls"; filter: CallFilter } & SessionRead)
-	| ({ kind: "cost"; by: "role" | "model" | "target" | "turn" } & SessionRead)
+	| ({ kind: "cost"; by: "role" | "model" | "connection" | "turn" } & SessionRead)
 	| ({ kind: "timeline"; range: { from: string; to: string } | null } & SessionRead)
 	| { kind: "runs"; limit: number; cursor?: string }
 	| { kind: "run"; runId: string }

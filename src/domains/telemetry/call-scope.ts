@@ -71,8 +71,8 @@ export async function openCallScope(options: CallJournalOptions | undefined, mod
 				? (call.nextAttempt(request) ?? call)
 				: beginCall(
 						{
-							target: {
-								targetId: options.targetId,
+							connection: {
+								connectionId: options.targetId,
 								runtimeId: options.runtimeId,
 								api: model.api,
 								requestedModel: model.id,

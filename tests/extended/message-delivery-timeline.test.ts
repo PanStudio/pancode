@@ -50,8 +50,8 @@ function rig(sessionId: string) {
 	const sendCall = (answered = true): string => {
 		const call = beginCall(
 			{
-				target: {
-					targetId: "t",
+				connection: {
+					connectionId: "t",
 					runtimeId: "r",
 					api: "openai-completions",
 					requestedModel: "m",

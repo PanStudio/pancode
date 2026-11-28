@@ -119,7 +119,7 @@ test("model and target rows split a worker's actual routes, including token fiel
 		journal: { ...source.journal, records: [] },
 		runs: new Map([[runId, { ...source.journal, records: worker }]]),
 	};
-	for (const by of ["model", "target"] as const) {
+	for (const by of ["model", "connection"] as const) {
 		const report = costReport(recorded, by, now);
 		strictEqual(report.groups.length, 2);
 		const alpha = report.groups.find((row) => row.key === (by === "model" ? "alpha/one" : "alpha"));
@@ -568,7 +568,7 @@ test("a session's lifetime tells a clean close, an open owner, an abnormal end a
 							runId: "run-real",
 							agentId: "debugger",
 							requestOrigin: "agent",
-							targetId: "fixture",
+							connectionId: "fixture",
 							wireModelId: "fixture-model",
 							runtimeId: "fixture",
 							runtimeKind: "http",
@@ -692,7 +692,7 @@ test("the timeline and why-stopped carry config, budget and quota records, spend
 				provider: "codex",
 				displayName: "Codex",
 				status: "ok",
-				targetId: "fixture",
+				connectionId: "fixture",
 				source: "stream-event",
 				observedAt: "2026-10-30T00:00:05.000Z",
 				windows: [{ key: "primary", usedPct: { kind: "measured", value: 42, source: "provider" } }],
@@ -1173,7 +1173,7 @@ test("economics fold once: unknown history survives, cuts reconcile, a run's agg
 	const betaRow = economy.groups.model.find((row) => row.key === "fixture/beta");
 	strictEqual(betaRow?.display.extra, "extra unknown");
 	strictEqual(betaRow?.display.apiEquivalent, "API equiv unknown");
-	for (const cut of ["role", "model", "target", "pool"] as const) {
+	for (const cut of ["role", "model", "connection", "pool"] as const) {
 		const rows: ReadonlyArray<EconomyGroup> = economy.groups[cut];
 		strictEqual(
 			rows.reduce((n, row) => n + row.contributions, 0),

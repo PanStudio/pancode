@@ -178,7 +178,7 @@ export type FactMetric = (typeof FACT_METRICS)[number];
 const FACT_GROUPS = [
 	"role",
 	"model",
-	"target",
+	"connection",
 	"session",
 	"turn",
 	"run",
@@ -492,9 +492,9 @@ const CallRowSchema = Type.Object(
 		),
 		startedAt: UtcSchema,
 		settledAt: Type.Union([UtcSchema, Type.Null()]),
-		target: Type.Object(
+		connection: Type.Object(
 			{
-				targetId: ExistingId,
+				connectionId: ExistingId,
 				runtimeId: ExistingId,
 				api: ExistingId,
 				requestedModel: ExistingId,
@@ -648,7 +648,7 @@ export const CostReportSchema = Type.Object(
 			/** A fleet root and the step runs its spend rolls up. */
 			Type.Object({ fleetRootId: ExistingId, runIds: Type.Array(ExistingId) }, closed),
 		]),
-		groupBy: vocabulary(["role", "model", "target", "turn"]),
+		groupBy: vocabulary(["role", "model", "connection", "turn"]),
 		total: Type.Object({ calls: QuantitySchema, tokens: QuantitySchema, usd: QuantitySchema, pricedBy }, closed),
 		groups: Type.Array(costGroup),
 		/**
@@ -804,7 +804,7 @@ const QuotaEntrySchema = Type.Object(
 		kind: Type.Literal("quota"),
 		...at,
 		provider: ExistingId,
-		targetId: ExistingId,
+		connectionId: ExistingId,
 		source: vocabulary(["response-headers", "stream-event", "poll"]),
 		observedAt: UtcSchema,
 		/** Null when the reading did not say. */
@@ -1075,7 +1075,7 @@ const RunTimelineEntrySchema = Type.Union([
 			posture: vocabulary(ROUTING_POSTURES),
 			decisionHash: ExistingId,
 			executed: Type.Object(
-				{ agentId: ExistingId, targetId: ExistingId, modelId: ExistingId, runtimeId: ExistingId, nodeId: ExistingId },
+				{ agentId: ExistingId, connectionId: ExistingId, modelId: ExistingId, runtimeId: ExistingId, nodeId: ExistingId },
 				closed,
 			),
 			/** Whether the policy would have run another route, and whether the route that ran passed every hard filter. */

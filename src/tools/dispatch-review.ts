@@ -6,7 +6,7 @@ import {
 	contestIsolationOf,
 	ledgerOutcomeOf,
 	openReviewBoard,
-} from "../domains/agentives/contests.js";
+} from "../domains/agentives/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { buildEvidencePacket, type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { reviewerGateSeat, withRunRole } from "../domains/dispatch/execution-role.js";

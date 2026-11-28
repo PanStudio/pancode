@@ -93,8 +93,8 @@ describe("session-journal-model", () => {
 				owner: { sessionId: "s1" },
 				startedAt,
 				settledAt: startedAt,
-				target: {
-					targetId: "anthropic",
+				connection: {
+					connectionId: "anthropic",
 					runtimeId: "rt",
 					api: "messages",
 					requestedModel: "claude-sonnet",

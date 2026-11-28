@@ -6,7 +6,15 @@ export type { BoardEntry, BoardOptions, CorroborationState } from "./board.js";
 export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
 export type { MemberCapabilities, MemberCapabilitiesInput } from "./capabilities.js";
 export { memberCapabilities, SUBPROCESS_MEMBER_CAPABILITIES } from "./capabilities.js";
-export { normalizeLedgerId } from "./contests.js";
+export type { ContestBoard, ContestIsolation, CouncilBoard } from "./contests.js";
+export {
+	contestIsolationOf,
+	ledgerOutcomeOf,
+	normalizeLedgerId,
+	openContestBoard,
+	openCouncilBoard,
+	openReviewBoard,
+} from "./contests.js";
 export type { PeerDelivery, PeerDeliveryOptions, PeerRecipient } from "./delivery.js";
 export { createPeerDelivery } from "./delivery.js";
 export type { DirectiveRecorder, DirectiveRecorderOptions } from "./directives.js";

@@ -10,7 +10,7 @@ import {
 	contestIsolationOf,
 	ledgerOutcomeOf,
 	openCouncilBoard,
-} from "../domains/agentives/contests.js";
+} from "../domains/agentives/index.js";
 import {
 	COUNCIL_SEAT_NOT_RUN_ID,
 	COUNCIL_SEAT_NOT_RUN_WORDS,
