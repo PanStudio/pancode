@@ -16,28 +16,30 @@ import type { Fact } from "../../core/telemetry/fact.js";
 import { renderFact } from "../../core/telemetry/render.js";
 import type { JournalFold } from "./folds.js";
 import {
-	type Analysis,
 	type Attempt,
+	header,
+	invoked,
+	type LifecycleRecord,
+	noPricing,
+	own,
+	type PricedBy,
+	type Run,
+	textFact,
+	unobserved,
+	type View,
+} from "./read-model/primitives.js";
+import {
+	type Analysis,
 	analyze,
 	analyzeLineage,
 	analyzeRun,
 	cacheBreaks,
-	header,
-	invoked,
-	type LifecycleRecord,
 	latestContext,
 	latestLifecycleRecord,
-	noPricing,
-	own,
 	type Part,
-	type PricedBy,
 	quantity,
-	type Run,
 	select,
-	textFact,
-	unobserved,
 	unreadableAncestors,
-	type View,
 } from "./read-model.js";
 import { cacheShares, replayMismatch } from "./read-model-cache.js";
 import type { JournalSource, ReadOptions, SessionSource } from "./read-model-sources.js";

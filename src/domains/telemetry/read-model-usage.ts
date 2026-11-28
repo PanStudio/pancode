@@ -8,17 +8,8 @@ import { freeRuleAgreement, sumFactSums, sumFacts } from "../../core/telemetry/p
 import { renderCountSum, renderDurationSum, renderFact, renderUsdSum } from "../../core/telemetry/render.js";
 import { countsAsToolCall } from "../../core/telemetry/tool-schemas.js";
 import { foldDecisions } from "./fact-folds.js";
-import {
-	analyze,
-	attemptFact,
-	localClock,
-	localCount,
-	notApplicable,
-	quantity,
-	selectionOf,
-	unobserved,
-	type View,
-} from "./read-model.js";
+import { localClock, localCount, notApplicable, unobserved, type View } from "./read-model/primitives.js";
+import { analyze, attemptFact, quantity, selectionOf } from "./read-model.js";
 import { cacheReport } from "./read-model-cache.js";
 import { costReport, repoCostReport, repoTokenQuantities } from "./read-model-cost.js";
 import { sessionTelemetry } from "./read-model-reports.js";

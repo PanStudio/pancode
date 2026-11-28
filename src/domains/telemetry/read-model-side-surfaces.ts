@@ -20,7 +20,7 @@ import {
 	foldCalls,
 } from "./folds.js";
 import type { telemetryPromptStructure } from "./objects.js";
-import { unknownSum } from "./read-model.js";
+import { unknownSum } from "./read-model/primitives.js";
 
 /** Session accounting replays only snapshots owned by this session, in journal order (#434). */
 export function contextSnapshots(records: readonly TelemetryRecord[], sessionId: string): ContextSnapshot[] {

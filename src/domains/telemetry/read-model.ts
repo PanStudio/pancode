@@ -11,10 +11,8 @@ import {
 	type ParsedFactRef,
 	parseFactRef,
 	type Quantity,
-	TELEMETRY_DTO_VERSION,
 } from "../../core/telemetry/dto.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
-import type { EvidenceAssessed } from "../../core/telemetry/evidence-schemas.js";
 import type { Fact, FactSum } from "../../core/telemetry/fact.js";
 import {
 	type FreeRule,
@@ -32,14 +30,11 @@ import {
 	renderDurationSum,
 	renderFact,
 	renderShareSum,
-	renderTextFact,
 	renderUsdFact,
 	renderUsdSum,
 } from "../../core/telemetry/render.js";
-import type { RunSettled } from "../../core/telemetry/run-schemas.js";
-import type { CallSettled, CallUsage } from "../../core/telemetry/schemas.js";
+import type { CallUsage } from "../../core/telemetry/schemas.js";
 import { countsAsToolCall } from "../../core/telemetry/tool-schemas.js";
-import { ToolNames } from "../../core/tool-names.js";
 import {
 	addCallTotals,
 	addGroup,
@@ -50,37 +45,42 @@ import {
 	emptyCallTotals,
 	emptyFactSum,
 	type FoldedAttempt,
-	type FoldOptions,
 	foldCalls,
 	foldRunJournal,
 	type JournalFold,
-	TELEMETRY_FOLD_VERSION,
 } from "./folds.js";
+import {
+	type Attempt,
+	BOOKKEEPING_TOOLS,
+	byAttemptId,
+	byStart,
+	counted,
+	type Edit,
+	EPOCH,
+	edit,
+	header,
+	invoked,
+	type LifecycleRecord,
+	localClock,
+	localCount,
+	modelKey,
+	noPricing,
+	notApplicable,
+	POLICY_GAPS,
+	type PricedBy,
+	READ_MODEL_FOLD,
+	type Run,
+	reportsAggregateOnly,
+	routeOf,
+	runConnectionKey,
+	runGap,
+	runModelKey,
+	type ToolSummary,
+	unknownSum,
+	unobserved,
+	type View,
+} from "./read-model/primitives.js";
 import type { JournalSource, ReadOptions, RepoSource, SessionSource } from "./read-model-sources.js";
-
-export interface Attempt extends FoldedAttempt {
-	startedAt: string;
-	settledAt: string | null;
-	ctx: TelemetryContext | null;
-	recordIds: string[];
-	/** The tools the attempt's call asked for, as tool.settled recorded them; null when none is recorded. */
-	tools: ToolSummary | null;
-	/** Where a process's first request on its route departs mid-transcript from the last one journaled there. */
-	replay: string | null;
-}
-/** The tool calls one model call asked for (#434 §12.3, §12.4). */
-interface ToolSummary {
-	calls: number;
-	durationMs: number;
-	/** Every tool was bookkeeping: the round re-read its context for no work on the task. */
-	bookkeepingOnly: boolean;
-}
-
-/**
- * The tools whose rounds the epic counts as bookkeeping: they update the plan or record a decision and do no work on
- * the task, so a round that called only them paid a context re-read for nothing else (#434 §12.4).
- */
-const BOOKKEEPING_TOOLS: ReadonlySet<string> = new Set([ToolNames.Tasks, ToolNames.Decide]);
 
 function noteTool(tools: Map<string, ToolSummary>, record: TelemetryRecord): string | null {
 	if (record.k !== "tool.settled" || record.ctx.callId === undefined || !countsAsToolCall(record.data)) return null;
@@ -91,25 +91,6 @@ function noteTool(tools: Map<string, ToolSummary>, record: TelemetryRecord): str
 		bookkeepingOnly: (prior?.bookkeepingOnly ?? true) && BOOKKEEPING_TOOLS.has(record.data.tool),
 	});
 	return record.ctx.callId;
-}
-export interface Run {
-	runId: string;
-	source: JournalSource;
-	/** The session record that referenced the run, which the run's turn and reference time come from. */
-	reference: TelemetryRecord | null;
-	fold: ReturnType<typeof foldRunJournal>;
-	attempts: Attempt[];
-	byAttempt: Map<string, Attempt>;
-	settled: { at: string; data: RunSettled } | null;
-	assessed: { at: string; data: EvidenceAssessed } | null;
-	firstAt: string | null;
-	lastAt: string | null;
-	sessionId: string | null;
-	/** The parent turn whose session record referenced the run. */
-	turnId: string | null;
-	referencedAt: string | null;
-	/** Unreadable lines or a damaged segment; the fold cannot see what they held. */
-	gap: number;
 }
 export interface Analysis {
 	sessionId: string;
@@ -172,34 +153,6 @@ interface AttemptMeta {
 	replay?: string;
 }
 
-const EPOCH = "1970-01-01T00:00:00.000Z";
-export const notApplicable: Fact<number> = { kind: "absent", reason: "not-applicable" };
-export const unobserved = { kind: "unknown", reason: "not-observed" } as const satisfies Fact<number>;
-export const localClock = (value: number): Fact<number> => ({ kind: "measured", value, source: "local-clock" });
-export const localCount = (value: number): Fact<number> => ({ kind: "measured", value, source: "local-count" });
-const counted = (value: number): FactSum => sumFacts([{ kind: "measured", value, source: "local-count" }]);
-/** One estimate whose producer named no method; a sum marks it `~` without claiming one (R3). */
-export const estimatedSum = (value: number): FactSum => ({
-	measured: 0,
-	estimated: value,
-	unknownCount: 0,
-	absentCount: 0,
-	coverage: { measured: 0, estimated: 1, unknown: 0 },
-});
-/** `count` unknown contributions, built directly: a count read from a forged record must not size an allocation. */
-export const unknownSum = (count: number): FactSum => ({
-	measured: 0,
-	estimated: 0,
-	unknownCount: count,
-	absentCount: 0,
-	coverage: { measured: 0, estimated: 0, unknown: count },
-});
-export const header = (options: ReadOptions) => ({
-	v: TELEMETRY_DTO_VERSION as typeof TELEMETRY_DTO_VERSION,
-	foldVersion: TELEMETRY_FOLD_VERSION,
-	generatedAt: (options.now ?? new Date()).toISOString(),
-});
-
 function noteMeta(meta: Map<string, AttemptMeta>, record: TelemetryRecord): void {
 	if (record.k !== "call.started" && record.k !== "call.settled") return;
 	const entry = meta.get(record.data.attemptId) ?? { ids: new Set<string>() };
@@ -261,17 +214,6 @@ function noteReplay(routes: ReplayRoutes, meta: Map<string, AttemptMeta>, record
 	if (attempt) attempt.replay = `message[${index}]:${entry.slice(0, entry.indexOf(":"))}`;
 }
 
-/** The read model's attempt order, which per-attempt fact sums follow: start time, then attempt id. */
-function byStart(a: Attempt, b: Attempt): number {
-	return a.startedAt === b.startedAt
-		? a.started.attemptId.localeCompare(b.started.attemptId)
-		: a.startedAt < b.startedAt
-			? -1
-			: 1;
-}
-/** {@link foldCalls}'s order, which keeps every reader's floating-point sums identical (#434). */
-const byAttemptId = (a: Attempt, b: Attempt) => a.started.attemptId.localeCompare(b.started.attemptId);
-
 function attemptsOf(records: readonly TelemetryRecord[], attempts: readonly FoldedAttempt[]): Attempt[] {
 	const meta = new Map<string, AttemptMeta>();
 	const tools = new Map<string, ToolSummary>();
@@ -285,9 +227,6 @@ function attemptsOf(records: readonly TelemetryRecord[], attempts: readonly Fold
 }
 
 const unavailable: JournalSource = { present: false, records: [], modes: [], skipped: 0, damaged: 0 };
-/** Every surface reads an interrupted call's estimate where the provider reported nothing (#430). */
-export const READ_MODEL_FOLD: FoldOptions = { interruptedEstimates: true };
-export const POLICY_GAPS: ReadonlySet<string> = new Set(["mode-filtered", "research-cap"]);
 
 /** A run journal reads the same until the live model swaps its source, so each source is folded once. */
 const runAnalyses = new WeakMap<JournalSource, Run>();
@@ -467,8 +406,6 @@ function noteLatestMain(analysis: Analysis, attempt: Attempt): void {
 		analysis.latestMain = attempt;
 }
 
-export type LifecycleRecord = Extract<TelemetryRecord, { k: "session.opened" | "session.resumed" | "session.closed" }>;
-
 function noteSpan(span: Growth["span"], record: TelemetryRecord): void {
 	if (span.first === null || record.t < span.first) span.first = record.t;
 	if (span.last === null || record.t > span.last) span.last = record.t;
@@ -624,46 +561,6 @@ interface Fold<S> {
 	readonly add: (state: S, attempt: Attempt) => void;
 	readonly copy: (state: S) => S;
 }
-/** How an edit moved the end of an ordered list; anything else refolds the list. */
-type Edit = "append" | "replace-last" | "drop-last" | "other";
-
-/** Lower bound: the first index whose item does not sort before `item`. */
-function locate(items: readonly Attempt[], item: Attempt, order: (a: Attempt, b: Attempt) => number): number {
-	let low = 0;
-	let high = items.length;
-	while (low < high) {
-		const mid = (low + high) >>> 1;
-		if (order(items[mid] as Attempt, item) < 0) low = mid + 1;
-		else high = mid;
-	}
-	return low;
-}
-
-function edit(
-	items: Attempt[],
-	order: (a: Attempt, b: Attempt) => number,
-	before: Attempt | undefined,
-	after: Attempt | undefined,
-): Edit {
-	let wasLast = false;
-	if (before) {
-		const at = locate(items, before, order);
-		if (items[at] !== before) {
-			// Not where its key says; fall back to identity so the list never keeps a stale attempt.
-			const index = items.indexOf(before);
-			if (index !== -1) items.splice(index, 1);
-			if (after) items.splice(locate(items, after, order), 0, after);
-			return "other";
-		}
-		wasLast = at === items.length - 1;
-		items.splice(at, 1);
-	}
-	if (!after) return wasLast ? "drop-last" : "other";
-	const at = locate(items, after, order);
-	items.splice(at, 0, after);
-	if (at !== items.length - 1) return "other";
-	return before === undefined ? "append" : wasLast ? "replace-last" : "other";
-}
 
 function refold<S>(fold: Fold<S>, items: readonly Attempt[]): void {
 	const state = fold.empty();
@@ -713,15 +610,6 @@ function copyTotals(totals: CallTotals): CallTotals {
 		usd: copySum(totals.usd),
 	};
 }
-
-export type PricedBy = CallSettled["pricing"]["pricedBy"];
-export const noPricing = (): Record<PricedBy, number> => ({
-	provider: 0,
-	"connection-rates": 0,
-	catalog: 0,
-	free: 0,
-	none: 0,
-});
 
 /**
  * One selection's attempts and their sums, kept current as batches land. The call fold follows attemptId order and
@@ -882,25 +770,6 @@ export function unreadableAncestors(source: SessionSource): number {
 
 // ---- selection ----
 
-export const invoked = (attempt: Attempt) => attempt.settled !== null && attempt.settled.disposition !== "never_sent";
-export function modelKey(connection: CallSettled["connection"]): string {
-	const model =
-		connection.reportedModel.kind === "measured" ? connection.reportedModel.value : connection.requestedModel;
-	return `${connection.connectionId}/${model}`;
-}
-export function runModelKey(run: Run): string {
-	const connection =
-		run.fold.aggregate?.connection ?? run.attempts[0]?.settled?.connection ?? run.attempts[0]?.started.connection;
-	return connection ? modelKey(connection) : "unknown/unknown";
-}
-export function runConnectionKey(run: Run): string {
-	return (
-		run.fold.aggregate?.connection.connectionId ??
-		run.attempts[0]?.settled?.connection.connectionId ??
-		run.attempts[0]?.started.connection.connectionId ??
-		"unknown"
-	);
-}
 /**
  * A cache break re-prefilled what the cache had served past the shared band: more than 1,024 tokens and a tenth of the
  * previous request's prefix, which is what this call read plus what it prefilled again. A server whose usage omits
@@ -1005,13 +874,6 @@ interface Selection {
 	attempt?: Attempt;
 	describe: string;
 }
-
-export type View = { session: SessionSource } | { run: Run } | { repo: RepoSource } | { process: Run };
-/** An absent run journal is already one unknown contribution; a damaged one adds its own. */
-export const runGap = (run: Run) => (run.source.present ? run.gap : 0);
-
-/** A run that reported one aggregate and journaled no call of its own, as an ACP delegation does. */
-export const reportsAggregateOnly = (run: Run) => run.fold.source === "aggregate" && run.attempts.length === 0;
 
 function groupedRunParts(run: Run, group: { by: FactGroup; key: string } | undefined): Part[] {
 	if (group && (group.by === "model" || group.by === "connection") && run.fold.source === "calls") {
@@ -1841,17 +1703,6 @@ export function quantity(view: View, ref: ParsedFactRef): Quantity {
 
 // ---- DTO builders ----
 
-export const own = (sessionId: string, metric: FactMetric, extra: Partial<ParsedFactRef> = {}): ParsedFactRef => ({
-	scope: "own",
-	owner: sessionId,
-	metric,
-	...extra,
-});
-
-export function textFact(fact: Fact<string | boolean | null>) {
-	return { fact, display: renderTextFact(fact) };
-}
-
 const knownCount = (fact: Fact<number> | undefined): number | null =>
 	fact && (fact.kind === "measured" || fact.kind === "estimated") ? fact.value : null;
 
@@ -1944,8 +1795,6 @@ function shareFact(share: ShareParts): Fact<number> | FactSum {
 		coverage: { measured: share.measured, estimated: share.derived, unknown: share.unknown },
 	};
 }
-
-export const routeOf = (attempt: Attempt) => modelKey(attempt.settled?.connection ?? attempt.started.connection);
 
 /**
  * C-05: per route, the block size its engine resumes a prefix at, learned from at least three cached counts that are
