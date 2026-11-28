@@ -151,7 +151,7 @@ export type ConnectionScope = InstallMcpListingScope &
 		| "teardowns"
 	>;
 
-export function startMcpConnection(scope: ConnectionScope, state: ServerState): OwnedConnection {
+function startMcpConnection(scope: ConnectionScope, state: ServerState): OwnedConnection {
 	const { options, elicitationHost } = scope;
 	const controller = new AbortController();
 	const { declaration } = state;

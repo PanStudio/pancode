@@ -105,7 +105,7 @@ export function judgeServedSurfaceFor(
 }
 
 /** The surface a server's listing shows: the live judgement once listed, else the session snapshot's approval. */
-export function surfaceOfState(state: ServerState): McpServerSurfaceListing | null {
+function surfaceOfState(state: ServerState): McpServerSurfaceListing | null {
 	const { declaration } = state;
 	if (declaration.scope === "client" || declaration.trust.status !== "trusted") return null;
 	return (
