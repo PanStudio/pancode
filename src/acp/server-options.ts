@@ -34,6 +34,7 @@ import type { AcpCommandControl } from "./commands.js";
 import type { AcpExtensionsControl, AcpHubReload } from "./extensions.js";
 import type { AcpFleetControl } from "./fleet-run.js";
 import type { AcpAutonomyPosture } from "./readouts.js";
+import type { AcpCollectivesProvider } from "./server-collectives.js";
 import type { AcpJsonRpcPeerTransport } from "./transport.js";
 import type { AcpInitializeResponse } from "./types.js";
 import type { AcpCommandsCapability } from "./types-capabilities.js";
@@ -375,6 +376,11 @@ export interface PancodeAcpServerOptions {
 	 * means worker asks are never forwarded, whatever the client advertises.
 	 */
 	workerPermissions?: { resolve(runId: string, requestId: string, decision: "approve" | "deny"): void };
+	/**
+	 * Read-only collectives views (spec 8, 13 V3). Injected from V1's `session-control/collectives-view`
+	 * so ACP never imports the ledger writer.
+	 */
+	collectives?: AcpCollectivesProvider;
 	/** Resolves the first queued workspace request after every handler is installed. */
 	onReady?: () => void;
 	/** Initial effective next-turn route captured when a session is bound. */
@@ -516,6 +522,8 @@ export interface AcpHandshakeFeatures {
 	handoff?: boolean;
 	/** Whether the fleet preview and run methods answer; absent reads as false. */
 	fleet?: boolean;
+	/** Whether `_pancode/collectives/*` methods answer; absent reads as false. */
+	collectives?: boolean;
 	/** Whether `_pancode/context/ledger` answers; absent reads as false. */
 	contextLedger?: boolean;
 	/** Whether `_pancode/artifacts/list` and `/read` answer; absent reads as false. */
