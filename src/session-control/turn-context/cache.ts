@@ -22,7 +22,7 @@ import { canonicalEndpointKey, modelEndpointKey } from "../../domains/providers/
 import type { PrewarmStats } from "../../domains/session/context-ledger.js";
 import { engineInitialSystemPrompt } from "../../engine/agent.js";
 import { pinnedRequestEffort } from "../../engine/apis/cache-family.js";
-import { cacheLifetimeSeconds } from "../../engine/cache-keepalive.js";
+import { cacheLifetimeMs } from "../../engine/cache-keepalive.js";
 import type {
 	AnthropicResponseObservation,
 	CodexTransportObservation,
@@ -262,7 +262,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 							shared.state.runtime.runtimeResolution.effectiveThinkingLevel,
 						)
 					: undefined;
-			const lifetimeSeconds = model ? cacheLifetimeSeconds(model, undefined) : undefined;
+			const lifetimeMs = model ? cacheLifetimeMs(model, undefined) : undefined;
 			// A server that omits cache reads from its usage but reports cache_n in its timings is judged by those
 			// timings, as the journal judges it, so doctor and /usage count the same breaks (#434).
 			const evaluated = usage.cacheReadField === "omitted" ? uncachedPrefillTokens(backend) : null;
@@ -286,7 +286,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 						}
 					: undefined,
 				{
-					ttlMs: lifetimeSeconds === undefined ? null : lifetimeSeconds * 1000,
+					ttlMs: lifetimeMs ?? null,
 					...(transport
 						? {
 								transport: {
