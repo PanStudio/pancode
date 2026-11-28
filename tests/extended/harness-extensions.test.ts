@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { extensionToolName } from "@pancode/sdk/pack";
 import { stringify as stringifyYaml } from "yaml";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
@@ -22,6 +22,19 @@ import {
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { attestedToolSignature, createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { toolSignatureOf } from "../../src/lib/worker-wire/protocol.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-harness-extensions-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
+
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import { registerHarnessExtensionTools } from "../../src/tools/harness-extensions.js";

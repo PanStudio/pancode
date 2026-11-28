@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import {
 	ACP_COMMAND_RULES,
 	ACP_COMMANDS_CAPABILITY,
@@ -26,6 +26,16 @@ import {
 	updateOutbox,
 } from "../../src/domains/report/index.js";
 import { acpCommandHost as host } from "../harness/acp-fake-transport.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-acp-commands-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 function descriptor(name: string): AcpCommandDescriptor {
 	const found = acpCommandCatalog().commands.find((command) => command.name === name);

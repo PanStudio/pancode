@@ -4,7 +4,7 @@ import { strictEqual } from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import type { TelemetryContext } from "../../src/core/telemetry/context.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
@@ -18,7 +18,17 @@ import type { QuotaProvider, UsageSnapshot } from "../../src/domains/quota/types
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { telemetryProcessId } from "../../src/domains/telemetry/process-journal.js";
 import { createLiveTelemetryModel } from "../../src/domains/telemetry/telemetry-live.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { telemetryCall } from "../harness/telemetry-view.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-quota-poll-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 // Every quota.read the hub journals, per provider.
 const journaled = new Map<string, number>();

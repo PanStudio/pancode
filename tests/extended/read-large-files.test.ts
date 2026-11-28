@@ -32,7 +32,23 @@ import {
 } from "../../src/tools/read.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { truncateTail } from "../../src/tools/truncate.js";
-import { makeScratchHome, type ScratchHome } from "../harness/scratch-env.js";
+import {
+	type IsolatedPancodeEnv,
+	isolatePancodeEnv,
+	makeScratchHome,
+	type ScratchHome,
+} from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-read-large-files-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 interface ReadArgs {
 	offset?: number;

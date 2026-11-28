@@ -4,7 +4,7 @@ import { ok, strictEqual } from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import {
 	composeReportDraft,
 	duplicateOptions,
@@ -16,6 +16,18 @@ import type { TUI } from "../../src/engine/tui.js";
 import type { OverlayTransitions } from "../../src/interactive/overlay-transitions.js";
 import { createReportReview, type openReportReviewOverlay } from "../../src/interactive/overlays/report-review.js";
 import { createReportHost } from "../../src/interactive/report-flow.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-report-review-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 test("report review: Enter never sends, and s on the send step calls the sender once", async () => {
 	const draft = composeReportDraft({

@@ -4,7 +4,7 @@ import { ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { configureGuardrails } from "../../src/core/guardrails.js";
 import { readHubInventory } from "../../src/domains/hub/hub-inventory.js";
@@ -13,6 +13,18 @@ import { createContextTool } from "../../src/tools/context/index.js";
 import { createPancodeHubTool } from "../../src/tools/gateway/pancode-context-tools.js";
 import type { ToolInvokeOptions } from "../../src/tools/registry/contract.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-hub-context-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 /**
  * pancode_hub, the gateway capability that took over context(scope="library"),

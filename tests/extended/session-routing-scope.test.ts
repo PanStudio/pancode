@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { type PancodeSettings, updateSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { loadDomains } from "../../src/core/domain-loader.js";
@@ -23,7 +23,18 @@ import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { restoreResumedSessionRoute, resumedSessionRoute } from "../../src/domains/session/resumed-route.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-session-routing-scope-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function twoTargetSettings(): PancodeSettings {
 	const settings = structuredClone(DEFAULT_SETTINGS);
@@ -353,7 +364,6 @@ test("a thinking change is recorded in the session it took effect in", async () 
 });
 
 test("a live probe exercises the session's chat model, not the one another session saved", async () => {
-	const env = await isolatePancodeEnv("pancode-probe-route-");
 	const registry = getRuntimeRegistry();
 	const previous = registry.list();
 	const probed: string[] = [];
@@ -396,6 +406,5 @@ test("a live probe exercises the session's chat model, not the one another sessi
 	} finally {
 		registry.clear();
 		for (const descriptor of previous) registry.register(descriptor);
-		env.restore();
 	}
 });

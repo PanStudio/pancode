@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import type { PancodeSettings } from "../../src/core/config.js";
 import { HYPOTHESIS_SLATE_SCHEMA, readClaims } from "../../src/domains/claims/index.js";
 import {
@@ -18,7 +18,18 @@ import {
 	createExtensionVerifyService,
 } from "../../src/domains/extensions/services/verify.js";
 import { createExtensionWorktreeService } from "../../src/domains/extensions/services/worktrees.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-ext-verify-service-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function git(cwd: string, ...args: string[]): void {
 	execFileSync("git", ["-C", cwd, ...args], { stdio: "ignore" });
@@ -198,8 +209,6 @@ describe("extension verify service", () => {
 
 describe("extension claims service", () => {
 	it("records a slate's hypotheses, binds them to a run, and tests them with the claim a receipt holds", async (t) => {
-		const env = await isolatePancodeEnv("pancode-ext-claims-");
-		t.after(() => env.restore());
 		const { repo, verify, receipts, cleanup } = project();
 		t.after(cleanup);
 		const claims = createExtensionClaimsService({ extensionId: "research", workspace: repo, sessionId: null, receipts });
@@ -256,8 +265,6 @@ describe("extension claims service", () => {
 	});
 
 	it("refuses an outcome whose receipt it never issued or that names another check", async (t) => {
-		const env = await isolatePancodeEnv("pancode-ext-claims-");
-		t.after(() => env.restore());
 		const { repo, verify, receipts, cleanup } = project();
 		t.after(cleanup);
 		const claims = createExtensionClaimsService({ extensionId: "research", workspace: repo, sessionId: null, receipts });
@@ -270,8 +277,6 @@ describe("extension claims service", () => {
 	});
 
 	it("tests a hypothesis on a measurement's own run, and on a run stopped before judging, never with a claim", async (t) => {
-		const env = await isolatePancodeEnv("pancode-ext-claims-");
-		t.after(() => env.restore());
 		const { repo, verify, receipts, cleanup } = project();
 		t.after(cleanup);
 		const claims = createExtensionClaimsService({ extensionId: "research", workspace: repo, sessionId: null, receipts });
@@ -319,8 +324,6 @@ describe("extension claims service", () => {
 	});
 
 	it("claims a check run in an extension worktree for the project, naming the worktree it ran in", async (t) => {
-		const env = await isolatePancodeEnv("pancode-ext-claims-");
-		t.after(() => env.restore());
 		const { repo, receipts, cleanup } = project();
 		t.after(cleanup);
 		const worktrees = createExtensionWorktreeService({

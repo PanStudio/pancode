@@ -36,54 +36,66 @@ function computeDirectoryFingerprint(dir: string): Record<string, string> {
 }
 
 describe("The hub pack authoring templates", () => {
-	it("both templates load cleanly through native domain loaders", () => {
-		// 1. Skill template
-		const skillRoot = join(TEMPLATES_DIR, "skill");
-		const skillManifest = readPluginManifest(skillRoot);
-		ok(skillManifest.valid, `skill manifest should be valid: ${JSON.stringify(skillManifest.diagnostics)}`);
-		equal(skillManifest.manifest?.pancode.kind, "skill");
-		const loadedSkills = loadSkills({
-			roots: [{ path: skillRoot, scope: "package", rootPath: skillRoot, plugin: true, trusted: true }],
-		});
-		const catalogValidity = skillCatalogValidity(loadedSkills);
-		ok(catalogValidity.ok, `skill catalog should be valid: ${catalogValidity.reason}`);
-		equal(loadedSkills.items.length, 1);
-		equal(loadedSkills.items[0]?.name, "citation-check");
+	it("both templates load cleanly through native domain loaders", async () => {
+		const env = await isolatePancodeEnv("val-templates-load-");
+		try {
+			// 1. Skill template
+			const skillRoot = join(TEMPLATES_DIR, "skill");
+			const skillManifest = readPluginManifest(skillRoot);
+			ok(skillManifest.valid, `skill manifest should be valid: ${JSON.stringify(skillManifest.diagnostics)}`);
+			equal(skillManifest.manifest?.pancode.kind, "skill");
+			const loadedSkills = loadSkills({
+				roots: [{ path: skillRoot, scope: "package", rootPath: skillRoot, plugin: true, trusted: true }],
+			});
+			const catalogValidity = skillCatalogValidity(loadedSkills);
+			ok(catalogValidity.ok, `skill catalog should be valid: ${catalogValidity.reason}`);
+			equal(loadedSkills.items.length, 1);
+			equal(loadedSkills.items[0]?.name, "citation-check");
 
-		// 2. Plugin template (composite)
-		const pluginRoot = join(TEMPLATES_DIR, "plugin");
-		const pluginManifest = readPluginManifest(pluginRoot);
-		ok(pluginManifest.valid, `plugin manifest should be valid: ${JSON.stringify(pluginManifest.diagnostics)}`);
-		equal(pluginManifest.manifest?.pancode.kind, "plugin");
-		const components = pluginManifest.manifest?.pancode.components ?? [];
-		equal(components.length, 4);
-		ok(components.some((c) => c.kind === "resource" && c.id === "guidelines" && c.path === "assets/curation-guide.md"));
-		ok(
-			components.some(
-				(c) => c.kind === "skill" && c.id === "dataset-curation" && c.path === "skills/dataset-curation/SKILL.md",
-			),
-		);
-		ok(components.some((c) => c.kind === "agent" && c.id === "data-curator" && c.path === "agents/data-curator.md"));
-		ok(
-			components.some((c) => c.kind === "prompt" && c.id === "inspect-dataset" && c.path === "prompts/inspect-dataset.md"),
-		);
+			// 2. Plugin template (composite)
+			const pluginRoot = join(TEMPLATES_DIR, "plugin");
+			const pluginManifest = readPluginManifest(pluginRoot);
+			ok(pluginManifest.valid, `plugin manifest should be valid: ${JSON.stringify(pluginManifest.diagnostics)}`);
+			equal(pluginManifest.manifest?.pancode.kind, "plugin");
+			const components = pluginManifest.manifest?.pancode.components ?? [];
+			equal(components.length, 4);
+			ok(components.some((c) => c.kind === "resource" && c.id === "guidelines" && c.path === "assets/curation-guide.md"));
+			ok(
+				components.some(
+					(c) => c.kind === "skill" && c.id === "dataset-curation" && c.path === "skills/dataset-curation/SKILL.md",
+				),
+			);
+			ok(components.some((c) => c.kind === "agent" && c.id === "data-curator" && c.path === "agents/data-curator.md"));
+			ok(
+				components.some(
+					(c) => c.kind === "prompt" && c.id === "inspect-dataset" && c.path === "prompts/inspect-dataset.md",
+				),
+			);
+		} finally {
+			env.restore();
+		}
 	});
 
 	it("both templates pass validateHubPack and pancode hub validate CLI", async () => {
-		for (const kind of TEMPLATE_KINDS) {
-			const templateDir = join(TEMPLATES_DIR, kind);
-			const validation = validateHubPack(templateDir);
-			ok(
-				validation.valid,
-				`template '${kind}' failed validateHubPack: ${JSON.stringify(validation.validation.diagnostics)}`,
-			);
-			ok(validation.manifestValid, `template '${kind}' manifest should be valid`);
-			ok(validation.validation.contentValid, `template '${kind}' content should be valid`);
-			equal(validation.validation.diagnostics.length, 0);
+		const env = await isolatePancodeEnv("val-templates-cli-");
+		try {
+			for (const kind of TEMPLATE_KINDS) {
+				const templateDir = join(TEMPLATES_DIR, kind);
+				const validation = validateHubPack(templateDir);
+				ok(
+					validation.valid,
+					`template '${kind}' failed validateHubPack: ${JSON.stringify(validation.validation.diagnostics)}`,
+				);
+				ok(validation.manifestValid, `template '${kind}' manifest should be valid`);
+				ok(validation.validation.contentValid, `template '${kind}' content should be valid`);
+				equal(validation.validation.diagnostics.length, 0);
 
-			// Check CLI execution
-			const exitCode = await runHubCommand(["validate", templateDir, "--json"]);
-			equal(exitCode, 0, `CLI validation failed for template '${kind}'`);
+				// Check CLI execution
+				const exitCode = await runHubCommand(["validate", templateDir, "--json"]);
+				equal(exitCode, 0, `CLI validation failed for template '${kind}'`);
+			}
+		} finally {
+			env.restore();
 		}
 	});
 
@@ -383,39 +395,44 @@ Check \${pluginRoot}/assets/nonexistent-file.txt
 		}
 	});
 
-	it("every curated pack passes validation", () => {
-		const isDir = (p: string) => statSync(p).isDirectory();
-		const hubDir = join(REPO_ROOT, "hub", "packs");
+	it("every curated pack passes validation", async () => {
+		const env = await isolatePancodeEnv("val-curated-packs-");
+		try {
+			const isDir = (p: string) => statSync(p).isDirectory();
+			const hubDir = join(REPO_ROOT, "hub", "packs");
 
-		const packagePaths: string[] = [
-			...readdirSync(join(hubDir, "plugins"))
-				.map((d) => join(hubDir, "plugins", d))
-				.filter(isDir),
-			...readdirSync(join(hubDir, "skills"))
-				.filter((d) => !d.endsWith(".yaml") && !d.endsWith(".md") && !d.endsWith(".json"))
-				.filter((d) => isDir(join(hubDir, "skills", d)))
-				.flatMap((cat) =>
-					readdirSync(join(hubDir, "skills", cat))
-						.map((d) => join(hubDir, "skills", cat, d))
-						.filter(isDir),
-				),
-		];
+			const packagePaths: string[] = [
+				...readdirSync(join(hubDir, "plugins"))
+					.map((d) => join(hubDir, "plugins", d))
+					.filter(isDir),
+				...readdirSync(join(hubDir, "skills"))
+					.filter((d) => !d.endsWith(".yaml") && !d.endsWith(".md") && !d.endsWith(".json"))
+					.filter((d) => isDir(join(hubDir, "skills", d)))
+					.flatMap((cat) =>
+						readdirSync(join(hubDir, "skills", cat))
+							.map((d) => join(hubDir, "skills", cat, d))
+							.filter(isDir),
+					),
+			];
 
-		ok(packagePaths.length > 0, "hub/packs must hold curated packs");
+			ok(packagePaths.length > 0, "hub/packs must hold curated packs");
 
-		for (const pkgPath of packagePaths) {
-			const res = validateHubPack(pkgPath);
-			ok(
-				res.valid,
-				`curated package at '${pkgPath}' must be valid. Diagnostics: ${JSON.stringify(res.validation.diagnostics)}`,
-			);
-			ok(res.manifestValid, `manifest for '${pkgPath}' must be valid`);
-			ok(res.validation.contentValid, `content for '${pkgPath}' must be valid`);
-			equal(
-				res.validation.diagnostics.length,
-				0,
-				`curated package '${pkgPath}' should have zero diagnostics, got: ${JSON.stringify(res.validation.diagnostics)}`,
-			);
+			for (const pkgPath of packagePaths) {
+				const res = validateHubPack(pkgPath);
+				ok(
+					res.valid,
+					`curated package at '${pkgPath}' must be valid. Diagnostics: ${JSON.stringify(res.validation.diagnostics)}`,
+				);
+				ok(res.manifestValid, `manifest for '${pkgPath}' must be valid`);
+				ok(res.validation.contentValid, `content for '${pkgPath}' must be valid`);
+				equal(
+					res.validation.diagnostics.length,
+					0,
+					`curated package '${pkgPath}' should have zero diagnostics, got: ${JSON.stringify(res.validation.diagnostics)}`,
+				);
+			}
+		} finally {
+			env.restore();
 		}
 	});
 

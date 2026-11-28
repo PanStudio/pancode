@@ -4,7 +4,7 @@ import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/st
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { Type } from "typebox";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -47,9 +47,19 @@ import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 import { writeTool } from "../../src/tools/write.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-skill-tool-surface-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function admissionRuntime(overrides: Partial<InteractiveSlashRuntimeDeps>) {
 	const submitted: Parameters<InteractiveSlashRuntimeDeps["chat"]["submit"]>[] = [];
@@ -557,7 +567,6 @@ describe("skill tool surface lifetime", () => {
 	}
 
 	it("states each surface change once, as a § row live and on resume, and names the armed skills for the footer", async () => {
-		const env = await isolatePancodeEnv("pancode-skill-surface-rows-");
 		const root = scratchRoot();
 		explicitPaths = [writeNarrowingSkill(root, "interview", ["allowed-tools: read, grep"])];
 		const settings = structuredClone(DEFAULT_SETTINGS);
@@ -677,7 +686,6 @@ describe("skill tool surface lifetime", () => {
 			loop.dispose();
 			await loop.whenSettled();
 			await session.close();
-			env.restore();
 		}
 	});
 

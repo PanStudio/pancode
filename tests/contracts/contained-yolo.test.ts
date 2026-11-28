@@ -4,7 +4,7 @@ import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { readSettings, settingsPath } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { initializePancodeHome } from "../../src/core/init.js";
@@ -53,7 +53,16 @@ import { type AgentRuntime, createTurnState } from "../../src/session-control/tu
 import type { PermissionRequiredMeta, RegistryDeps } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-contained-yolo-home-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 const CONFIG: SafetyJudgeConfig = { enabled: true, target: "local", model: "m", environment: [], allow: [], deny: [] };
 const UNRECOGNIZED = "./scripts/sync-assets --all";
@@ -107,10 +116,8 @@ function containedRegistry(
 	return { registry, ran, parks, judged: () => judged };
 }
 
-test("confinement resolves to contained unless unconfined is both chosen and accepted", async (t) => {
-	// A PanCode bash child exports the confinement pin; isolate so the case reads only settings.
-	const home = await isolatePancodeEnv("pancode-yolo-confinement-resolve-");
-	t.after(() => home.restore());
+test("confinement resolves to contained unless unconfined is both chosen and accepted", () => {
+	// A PanCode bash child exports the confinement pin; file-level isolation ensures the case reads only settings.
 	const safety = DEFAULT_SETTINGS.safety;
 	strictEqual(effectiveYoloConfinement(safety), "contained");
 	strictEqual(effectiveYoloConfinement({ ...safety, yoloConfinement: "unconfined" }), "contained");
@@ -272,9 +279,7 @@ test("the unconfined prompt says how an outward command leaves a required sandbo
 	match(unconfined, /--body-file/u);
 });
 
-test("choosing unconfined yolo asks its own card and records the acceptance only on accept", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-unconfined-accept-");
-	t.after(() => home.restore());
+test("choosing unconfined yolo asks its own card and records the acceptance only on accept", async () => {
 	const harness = (answer: string | null) => {
 		let settings = structuredClone(readSettings());
 		settings.safety.autonomy = "yolo";
@@ -320,9 +325,9 @@ test("choosing unconfined yolo asks its own card and records the acceptance only
 	]);
 });
 
-test("a project layer cannot set yolo confinement or its acceptance", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-confinement-project-");
-	t.after(() => home.restore());
+test("a project layer cannot set yolo confinement or its acceptance", () => {
+	const home = isolated;
+	ok(home);
 	const workspace = join(home.dir, "workspace");
 	mkdirSync(join(workspace, ".pancode"), { recursive: true });
 	mkdirSync(join(home.dir, "config"), { recursive: true });
@@ -341,9 +346,7 @@ test("a project layer cannot set yolo confinement or its acceptance", async (t) 
 	deepStrictEqual(paths.sort(), ["safety.yoloConfinement", "safety.yoloUnconfinedAccepted"]);
 });
 
-test("the contained-yolo notice is claimed once in lifecycle state and never rewrites the operator's settings", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-confinement-notice-");
-	t.after(() => home.restore());
+test("the contained-yolo notice is claimed once in lifecycle state and never rewrites the operator's settings", () => {
 	initializePancodeHome();
 	const operator = 'version: 2\nsafety: { sandbox: "off", autonomy: yolo }\n';
 	writeFileSync(settingsPath(), operator);

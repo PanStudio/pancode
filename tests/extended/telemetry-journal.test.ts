@@ -21,7 +21,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { Value } from "typebox/value";
 import { buildStampText, readBuildStamp } from "../../src/core/build-info.js";
 import { canonicalJson } from "../../src/core/canonical-json.js";
@@ -109,7 +109,16 @@ import { retentionPruners } from "../../src/entry/retention-pruners.js";
 import { isReceiptBearingFrame } from "../../src/lib/worker-wire/protocol.js";
 import { checkTelemetryProducer, checkTelemetryWrites } from "../boundaries/check-boundaries.js";
 import { fixtureEnvelope, measuredRunSpend } from "../harness/receipt.js";
-import { isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
+
+let isolated: IsolatedPancodeEnv | undefined;
+beforeEach(async () => {
+	isolated = await isolatePancodeEnv("pancode-telemetry-journal-");
+});
+afterEach(() => {
+	isolated?.restore();
+	isolated = undefined;
+});
 
 const context = { sessionId: "journal-session", agent: { role: "main" as const, id: "journal-session" } };
 const writer = { pancodeVersion: "fixture", piVersion: "fixture" };
@@ -1544,9 +1553,9 @@ test("consent is the operator's, covers a workspace subtree by real path, and re
 	}
 });
 
-test("a project layer may lower telemetry capture but never raise it above user settings (#434)", async (t) => {
-	const home = await isolatePancodeEnv("pancode-telemetry-project-");
-	t.after(() => home.restore());
+test("a project layer may lower telemetry capture but never raise it above user settings (#434)", async () => {
+	const home = isolated;
+	ok(home);
 	const workspace = join(home.dir, "workspace");
 	await mkdir(join(workspace, ".pancode"), { recursive: true });
 	await mkdir(join(home.dir, "config"), { recursive: true });

@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, test } from "node:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
 import { zstdDecompressSync } from "node:zlib";
 import type { Context } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
@@ -51,7 +51,18 @@ import {
 } from "../../src/engine/apis/responses-websocket.js";
 import { engineModels } from "../../src/engine/models.js";
 import type { CodexTransportObservation, EngineModel } from "../../src/engine/types.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-cache-policy-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 registerPancodeApiProviders();
 
@@ -436,8 +447,6 @@ test("main sessions with one pinned head share a Codex cache routing key and kee
 });
 
 test("a main lane claim behind a held admission lock waits a bounded time, then routes on an in-process lane with one host notice per conversation (M-11)", async (t) => {
-	const env = await isolatePancodeEnv("pancode-main-lane-lock-");
-	t.after(() => env.restore());
 	// Another live PanCode process holds the admission lock and does not let go: this host, a live pid that is not ours.
 	const lockPath = `${capacityStateLockPath()}.lock`;
 	mkdirSync(dirname(lockPath), { recursive: true });
@@ -982,8 +991,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	afterEach(() => closeResponsesWebSockets());
 
 	test("a tool round continues on the same socket as a delta and replays the handshake's turn state", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({
 			handshake: { "x-codex-turn-state": "ts-1" },
 			onFrame: (_frame, connection, index) => {
@@ -1037,8 +1044,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	});
 
 	test("the turn after a generate:false warm chains to the warm response with only the new message", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({
 			onFrame: (_frame, connection, index) => {
 				const events =
@@ -1067,8 +1072,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	});
 
 	test("a lost continuation resends the request in full once, and the call succeeds", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({
 			onFrame: (frame, connection, index) => {
 				if (index === 1) {
@@ -1099,8 +1102,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	});
 
 	test("a refused handshake sends the request over SSE and pins the session for the cooldown", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({ rejectUpgrade: true, onFrame: () => {}, sse: textEvents("resp_sse", "via http") });
 		t.after(() => server.close());
 		const model = codexAt(server.url);
@@ -1124,8 +1125,6 @@ describe("Responses WebSocket transport (PV-2, OI-10)", () => {
 	});
 
 	test("a frame too big for the socket goes over SSE without pinning the session", async (t) => {
-		const env = await isolatePancodeEnv("pancode-responses-ws-");
-		t.after(() => env.restore());
 		const server = await backend({
 			onFrame: (_frame, connection) => connection.close(1009),
 			sse: textEvents("resp_sse", "via http"),

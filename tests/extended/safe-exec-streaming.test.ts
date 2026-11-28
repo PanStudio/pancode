@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	createProcessGroupCleanup,
 	createRetainedStreamWindow,
@@ -17,8 +17,19 @@ import {
 } from "../../src/core/safe-exec.js";
 
 import { runVectorTool } from "../../src/tools/safe-exec.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
+let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+beforeEach(async () => {
+	isolatedEnv = await isolatePancodeEnv("pancode-safe-exec-streaming-env-");
+});
+
+afterEach(() => {
+	isolatedEnv?.restore();
+	isolatedEnv = null;
+});
 
 function workspace(): string {
 	const root = mkdtempSync(join(tmpdir(), "pancode-safe-exec-streaming-"));
