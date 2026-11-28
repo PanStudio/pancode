@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import {
 	renderCostRemaining,
 	renderUsdEstimate,
@@ -13,9 +15,6 @@ import {
  */
 
 export type BudgetVerdict = "under" | "at" | "over";
-
-export const SESSION_COST_CEILING_REASON = "budget_ceiling";
-export const SESSION_COST_CEILING_EXIT_CODE = 4;
 
 /** Keep live and replayed ceiling remedies consistent with the durable block (#424). */
 export function suggestedSessionCostCeilingUsd(currentUsd: number, ceilingUsd: number): number {

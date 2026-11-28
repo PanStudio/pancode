@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { visibleWidth } from "../../engine/tui-primitives.js";
@@ -83,13 +81,6 @@ function frameValid(value: unknown): value is ExtensionDockFrame {
 			JSON.stringify({ kind: "press", action: target.action, key: target.key, seq: Number.MAX_SAFE_INTEGER }).length <=
 				512,
 	);
-}
-
-/** Hash session ids so they cannot escape the dock directory; null has its own namespace. */
-export function extensionDockPaths(stateDir: string, sessionId: string | null): { frameFile: string; tapFile: string } {
-	const stem = sha256Hex(JSON.stringify(sessionId));
-	const dir = join(stateDir, "extensions", ".dock");
-	return { frameFile: join(dir, `${stem}.json`), tapFile: join(dir, `${stem}.taps`) };
 }
 
 export function writeExtensionDockFrame(file: string, frame: ExtensionDockFrame): void {

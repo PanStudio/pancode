@@ -4,7 +4,6 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
-import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
@@ -12,18 +11,15 @@ import { PATH_BOUNDARY_MAX_ENTRIES, resolvePathBoundary, writeRootsCover } from 
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
-import { sandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
-import { homeReadList } from "../../core/sandbox/home-read-roots.js";
 import { planHomeReads } from "../../core/sandbox/home-reads.js";
 import { buildSandboxInvocation } from "../../core/sandbox/invocation.js";
-import { type MainSandboxPolicy, mainSandboxPolicy, mainShellContained } from "../../core/sandbox/main-session.js";
+import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { withMountAliases } from "../../core/sandbox/mount-aliases.js";
 import { discoverSecretMasks } from "../../core/sandbox/secret-files.js";
-import type { HomeReadList, SandboxMode } from "../../core/sandbox/types.js";
+import type { HomeReadList } from "../../core/sandbox/types.js";
 import { sandboxLaunchFilters } from "../../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath, settingsFileMasks, workerSandboxMasks } from "../../core/sandbox/worker-process.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import { PLAYBOOK_COMMAND_BASE_ENV } from "../agents/playbook-commands.js";
 import { CODE_STEP_CAPTURE_MAX_BYTES } from "./code-step.js";
 import type { DispatchRequest } from "./contract.js";
@@ -407,40 +403,6 @@ export function hostVerificationRejection(
 	};
 }
 
-/**
- * The sandbox host verification runs a run's declared checks in. A worker
- * may have written the test files and helpers a check executes, so the host
- * runs them where the main session's own bash would: the main-session
- * sandbox rooted at the run's workspace. A task worktree's checks also get
- * the secret masks of the checkout it was cut from, whose untracked secret
- * files the worktree's own scan never sees. `off` runs them bare, as does `auto`
- * on a host with no backend, where the worker itself ran unsandboxed; under
- * `required` a missing backend refuses each check rather than running it bare.
- */
-export function hostVerificationSandbox(
-	settings: Readonly<Pick<PancodeSettings, "safety" | "connections">> | undefined,
-	workspace: string | Pick<NonNullable<DispatchRequest["taskWorktree"]>, "path" | "root">,
-	availability = sandboxAvailability(),
-): MainSandboxPolicy | undefined {
-	const mode: SandboxMode = settings?.safety.sandbox ?? "auto";
-	if (mode === "off" || (mode === "auto" && !mainShellContained(mode, availability))) return undefined;
-	const root = typeof workspace === "string" ? workspace : workspace.path;
-	const source = typeof workspace === "string" || workspace.root === workspace.path ? undefined : workspace.root;
-	const homeReads = settings !== undefined ? homeReadList(settings.safety.homeReads, "main") : undefined;
-	return mainSandboxPolicy({
-		workspace: root,
-		scratchRoots: effectiveScratchRoots(settings?.safety.scratchRoots ?? [], root),
-		...(source !== undefined ? { sourceCheckout: source } : {}),
-		...(settings !== undefined
-			? {
-					env: sandboxEnvPolicy(settings),
-					unixSockets: settings.safety.sandboxUnixSockets,
-				}
-			: {}),
-		...(homeReads !== undefined ? { homeReads } : {}),
-	});
-}
-
 /** What sits at a path, as the mode of its tree entry at a commit names it. */
 function treeEntryKind(mode: string): string {
 	if (mode === "040000" || mode === "160000") return "directory";
@@ -499,7 +461,7 @@ export async function runHostVerification(input: {
 	workerSuccessful: boolean;
 	stateDir?: string;
 	env?: NodeJS.ProcessEnv;
-	/** The sandbox every check runs in; see {@link hostVerificationSandbox}. Absent runs them bare. */
+	/** The sandbox every check runs in; see `hostVerificationSandbox`. Absent runs them bare. */
 	shellSandbox?: MainSandboxPolicy;
 	onDiagnostic?: (error: unknown) => void;
 	/** Reports each check waiting for and taking the verification slot; see {@link withVerificationSlot}. */

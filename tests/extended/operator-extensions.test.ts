@@ -12,13 +12,13 @@ import { stripVTControlCharacters } from "node:util";
 import type { View } from "@pancode/sdk/extension";
 import type { ExtensionRuntimeDeclarationV2 } from "@pancode/sdk/pack";
 import { capabilityEnvelope } from "@pancode/sdk/pack";
+import { extensionDockPaths, pinnedContextFile } from "../../src/core/extension-session-files.js";
 import type { PackActivity } from "../../src/core/pack-activity.js";
 import { bindPackActivitySink, flushPackActivities, recordPackActivity } from "../../src/core/pack-activity.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import type { SandboxAvailability } from "../../src/core/sandbox/types.js";
 import type { DynamicToolName } from "../../src/core/tool-names.js";
 import { loadManifestFromRoot, parseExtensionManifest } from "../../src/domains/extensions/discovery.js";
-import { extensionDockPaths } from "../../src/domains/extensions/dock-frame.js";
 import { envelopeLines } from "../../src/domains/extensions/envelope-review.js";
 import {
 	extensionInvocation,
@@ -26,7 +26,6 @@ import {
 	resolveExtensionCommands,
 } from "../../src/domains/extensions/operator-commands.js";
 import { OperatorExtensions } from "../../src/domains/extensions/operator-extensions.js";
-import { pinnedContextFile } from "../../src/domains/extensions/pinned-context.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { readOnlyRuntimeDeclaration } from "../../src/domains/extensions/runtime-sandbox.js";
 import {

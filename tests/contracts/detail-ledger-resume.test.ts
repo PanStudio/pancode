@@ -30,14 +30,14 @@ afterEach(() => {
 	env.restore();
 });
 
-it("resuming a session whose detail store holds entries makes ledger detail reachable behind the gateway (WTF-P 0.8.3 C3)", async () => {
+it("resuming a session whose detail store holds entries makes detail reachable behind the gateway (WTF-P 0.8.3 C3)", async () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	const context = dispatchStubContext({ settings });
 	const session = createSessionBundle(context).contract;
 	const safety = context.getContract("safety");
 	ok(safety);
-	// A session with no extensions now: no dispatch ledger, no runtime tool, so nothing registered the detail ledger.
+	// A session with no extensions now: no runtime tool, so nothing registered the detail capability.
 	const registry = createRegistry({ safety, autonomy: () => "default" });
 	registry.register(createGatewayTool({ registry }));
 	const loop = createChatLoop({
@@ -59,15 +59,15 @@ it("resuming a session whose detail store holds entries makes ledger detail reac
 		// A session whose store holds nothing gains no capability.
 		loop.resetForSession(null, []);
 		strictEqual(session.current()?.id, plain);
-		strictEqual(registry.get(ToolNames.Ledger), undefined, "a session with no stored detail registers nothing");
+		strictEqual(registry.get(ToolNames.Detail), undefined, "a session with no stored detail registers nothing");
 
 		session.resume(withDetails);
 		loop.resetForSession(null, []);
-		const ledger = registry.get(ToolNames.Ledger);
-		strictEqual(ledger?.placement, "gateway", "behind the gateway, so the session's tool schema set is unchanged");
-		strictEqual(ledger?.metadata?.startupPrompt, false, "and no startup prompt entry");
+		const detailTool = registry.get(ToolNames.Detail);
+		strictEqual(detailTool?.placement, "gateway", "behind the gateway, so the session's tool schema set is unchanged");
+		strictEqual(detailTool?.metadata?.startupPrompt, false, "and no startup prompt entry");
 		const verdict = await registry.invoke(
-			{ tool: ToolNames.Gateway, args: { op: "call", capability: ToolNames.Ledger, args: { action: "detail", ref } } },
+			{ tool: ToolNames.Gateway, args: { op: "call", capability: ToolNames.Detail, args: { ref } } },
 			{ sessionId: withDetails },
 		);
 		ok(verdict.kind === "ok" && verdict.result.kind === "ok", JSON.stringify(verdict));
@@ -76,7 +76,7 @@ it("resuming a session whose detail store holds entries makes ledger detail reac
 		// Switching back keeps the one registration; a later switch never replaces it.
 		session.resume(plain);
 		loop.resetForSession(null, []);
-		strictEqual(registry.get(ToolNames.Ledger), ledger);
+		strictEqual(registry.get(ToolNames.Detail), detailTool);
 	} finally {
 		loop.dispose();
 		await loop.whenSettled();

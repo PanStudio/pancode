@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { forgetExtensionSessionState } from "../../../core/extension-session-files.js";
 import { scheduleProviderCheckpointPrune } from "../../../core/provider-checkpoint.js";
 import { withStateFileLockSync } from "../../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
@@ -13,7 +14,6 @@ import {
 	sessionPaths,
 } from "../../../engine/session.js";
 import { liveSessionOwner } from "../../../lib/heartbeat/live-owner.js";
-import { forgetExtensionSessionState } from "../../extensions/session-state.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import type { SessionMeta } from "../contract.js";
 import type { SessionEntry, SessionInfoEntry } from "../entries.js";
