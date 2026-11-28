@@ -18,6 +18,8 @@ export {
 } from "./contests.js";
 export type { PeerDelivery, PeerDeliveryOptions, PeerRecipient } from "./delivery.js";
 export { createPeerDelivery } from "./delivery.js";
+export type { DetachCollectiveInput } from "./detached.js";
+export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";
 export type { DirectiveRecorder, DirectiveRecorderOptions } from "./directives.js";
 export { createDirectiveRecorder } from "./directives.js";
 export type {
@@ -44,7 +46,6 @@ export type { RefuseProposalResult, ReviseGraphInput, ReviseGraphResult } from "
 export { pendingGraphProposals, refuseGraphProposal, reviseCollectiveGraph } from "./graph-edits.js";
 export type {
 	AttemptEnd,
-	DetachCollectiveInput,
 	GrantFact,
 	LedgerSeat,
 	LedgerSeatRef,
@@ -57,27 +58,16 @@ export type {
 export {
 	assignSeat,
 	closeCollective,
-	collectCollective,
 	collectiveGrants,
-	deleteLedger,
-	detachCollective,
 	endSeat,
-	followMainPeerData,
-	heldLedger,
-	hostLedger,
 	joinSeat,
-	listHostLedgerIds,
 	memberPageSource,
-	onHostLedgerAppend,
 	openCollective,
 	openPeerCollective,
-	readLedgerSource,
 	recordGrant,
-	releaseHostLedger,
-	SESSIONLESS_COLLECTOR,
 	skipTasks,
-	tellCollectiveOwner,
 } from "./host.js";
+
 export type { HostEntryDraft, LedgerAdmission, LedgerIngress } from "./ledger.js";
 export { AgentLedger, LEDGER_COLLECTIVE_MAX_BYTES, LEDGER_INBOX_MAX_BYTES } from "./ledger.js";
 export type { LedgerScan } from "./segment.js";
@@ -86,3 +76,13 @@ export type { LedgerSource, LedgerStoreOptions, LedgerStoreState } from "./store
 export { AgentLedgerError, readAgentLedgerFiles } from "./store.js";
 export type { LedgerCursor, LedgerDeltas, LedgerSnapshot, LedgerViewEntry, WorkerLedgerPage } from "./view.js";
 export { DELTA_PAGE_MAX_BYTES, deltas, snapshot, viewEntry, visibleEntries, workerPage } from "./view.js";
+export {
+	deleteLedger,
+	followMainPeerData,
+	heldLedger,
+	hostLedger,
+	listHostLedgerIds,
+	onHostLedgerAppend,
+	readLedgerSource,
+	releaseHostLedger,
+} from "./writer-registry.js";

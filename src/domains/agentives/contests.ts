@@ -9,8 +9,8 @@
 import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
 import type { CollectiveView } from "./fold.js";
-import { hostLedger, releaseHostLedger } from "./host.js";
 import type { AgentLedger, HostEntryDraft } from "./ledger.js";
+import { hostLedger, releaseHostLedger } from "./writer-registry.js";
 
 export type ContestIsolation = "enforced" | "unenforced";
 export type AttemptOutcome = BodyOf<"attempt.end">["outcome"];

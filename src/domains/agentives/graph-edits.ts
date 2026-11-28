@@ -8,8 +8,8 @@ import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerEntry, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import { checkGraphEdit } from "./admission.js";
 import type { CollectiveView, GraphProposalView } from "./fold.js";
-import { hostLedger } from "./host.js";
 import { AgentLedgerError } from "./store.js";
+import { hostLedger } from "./writer-registry.js";
 
 export interface ReviseGraphInput {
 	ledger: string;
