@@ -14,15 +14,17 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		rank: 2,
 		// Only `share` crosses ACP; bare /fleet and /fleet run stay TUI-only.
 		acp: { subcommands: ["share"], injectsUserTurn: true },
-		description: "Show live fleet runs, share a worker result, or preview and run a playbook",
+		description: "Show live fleet runs or collectives, share a worker result, or preview and run a playbook",
 		group: "Work",
-		kinds: ["fleet", "fleet-run", "share"],
+		kinds: ["fleet", "fleet-run", "fleet-collectives", "share"],
 		subcommandDescriptions: {
+			collectives: "Show the session's collectives beside Fleet Runs",
 			run: "Preview and run a repo-owned playbook",
 			share: "Share a finished worker result with the main agent",
 		},
 		args: {
 			subcommands: {
+				collectives: {},
 				share: { positionals: [{ name: "run-id", required: false }] },
 				run: {
 					flags: [
@@ -42,6 +44,9 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			if (parsed.subcommand === "share") {
 				if (parsed.error) return { kind: "usage-error", command: "fleet", reason: parsed.error };
 				return { kind: "share", ...(parsed.positionals[0] ? { runId: parsed.positionals[0] } : {}) };
+			}
+			if (parsed.subcommand === "collectives") {
+				return parsed.error ? usageError("fleet", parsed.error, "collectives") : { kind: "fleet-collectives" };
 			}
 			if (parsed.subcommand !== "run") {
 				return parsed.error ? { kind: "usage-error", command: "fleet", reason: parsed.error } : { kind: "fleet" };
@@ -79,6 +84,11 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			if (command.kind === "fleet") {
 				if (ctx.openFleetRuns) ctx.openFleetRuns();
 				else ctx.notice("error", "Fleet Runs is not wired in this session");
+				return;
+			}
+			if (command.kind === "fleet-collectives") {
+				if (ctx.openCollectives) ctx.openCollectives();
+				else ctx.notice("error", "Collectives is not wired in this session");
 				return;
 			}
 			if (command.kind !== "fleet-run") return;

@@ -457,7 +457,14 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, GrowableB
 	canWatch(): boolean;
 	/** Say which rows `w` takes to the watch pane; only a session with a pane host has any. */
 	setWatchable(predicate: (row: DispatchBoardRow) => boolean): void;
+	/** Whether `c` swaps the board for the Collectives view beside it. */
+	offersCollectives(): boolean;
+	/** Say whether this host wired the Collectives view, so `c` is offered only where it opens something. */
+	setCollectivesKey(on: boolean): void;
 }
+
+/** Collectives sit beside Fleet Runs; the key leads the list, so a narrow rail drops it to the body before a run key. */
+const COLLECTIVES_KEY: HintEntry = { key: "c", verb: "collectives" };
 
 /**
  * The keys Fleet Runs offers for the selected row, without the way out the frame adds. The rail and the board's own
@@ -465,13 +472,14 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, GrowableB
  */
 export function dispatchBoardHintEntries(
 	board: Pick<DispatchBoardView, "selectedRow" | "detailExpanded" | "canWatch"> &
-		Partial<Pick<DispatchBoardView, "cancelArmed">>,
+		Partial<Pick<DispatchBoardView, "cancelArmed" | "offersCollectives">>,
 ): HintEntry[] {
 	const row = board.selectedRow();
-	if (row === null) return [];
+	const collectives = board.offersCollectives?.() === true ? [COLLECTIVES_KEY] : [];
+	if (row === null) return collectives;
 	if (board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row))
 		return confirmOnceRail("x", "cancel", row.agentId);
-	const entries: HintEntry[] = [{ key: GLYPH.upDown, verb: "select" }];
+	const entries: HintEntry[] = [...collectives, { key: GLYPH.upDown, verb: "select" }];
 	const steerable = isDispatchBoardRowSteerable(row);
 	if (board.detailExpanded()) entries.push({ key: "PgUp/PgDn", verb: "detail", critical: true });
 	if (row.plan === undefined) {
@@ -544,6 +552,7 @@ export function createDispatchBoardView(
 	const detailWindow = { offset: 0 };
 	const detailExpanded = (): boolean => expanded && rows().length > 0;
 	let watchable: (row: DispatchBoardRow) => boolean = () => false;
+	let collectivesKey = false;
 	let bodyRows = 0;
 	let memo: { key: string; lines: string[] } | null = null;
 
@@ -691,6 +700,11 @@ export function createDispatchBoardView(
 		},
 		setWatchable(predicate: (row: DispatchBoardRow) => boolean): void {
 			watchable = predicate;
+			memo = null;
+		},
+		offersCollectives: () => collectivesKey,
+		setCollectivesKey(on: boolean): void {
+			collectivesKey = on;
 			memo = null;
 		},
 		invalidate(): void {
