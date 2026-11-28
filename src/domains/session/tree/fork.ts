@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { inheritPinnedContext } from "../../../core/extension-session-files.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import {
 	readSessionFileEntries,
@@ -7,7 +9,6 @@ import {
 	type SessionTreeNode,
 	sessionPaths,
 } from "../../../engine/session.js";
-import { inheritPinnedContext } from "../../extensions/session-state.js";
 import { seedForkCallJournal } from "../../telemetry/call-journal.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import { HANDOFF_RECOVERY_REQUEST_CUSTOM_TYPE } from "../continuity/operator-request.js";
