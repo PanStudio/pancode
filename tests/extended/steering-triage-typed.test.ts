@@ -18,6 +18,7 @@ import type {
 	EngineRequest,
 	SystemOne,
 } from "../../src/domains/system-one/types.js";
+import { answerOutputCap } from "../../src/engine/apis/output-budget.js";
 import type { AgentMessage } from "../../src/engine/types.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import type { TriageEntry, TriageVerdict } from "../../src/session-control/steering-triage.js";
@@ -27,6 +28,7 @@ import {
 	triageFloor,
 	triageKindFor,
 	triageLabelsFor,
+	triageMaxTokens,
 	triageMayInterrupt,
 } from "../../src/session-control/steering-triage.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -556,4 +558,11 @@ test("a steer triage reads as a stop redirects a headless run to answer it; only
 		loop.dispose();
 		await loop.whenSettled();
 	}
+});
+
+test("a raised triage level gets its reasoning room once, on Responses routes as elsewhere (R04)", () => {
+	const responses = { api: "openai-codex-responses", reasoning: true, maxTokens: 128_000 } as never;
+	strictEqual(answerOutputCap(responses, "medium", triageMaxTokens("openai-codex-responses", "medium")), 600 + 8_192);
+	strictEqual(triageMaxTokens("openai-completions", "medium"), 600 + 8_192);
+	strictEqual(triageMaxTokens("openai-completions", "off"), 600);
 });

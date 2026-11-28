@@ -49,6 +49,7 @@ import {
 	registerEngineFauxProvider,
 } from "./api-registry.js";
 import { sideCallCacheFamilyId } from "./apis/cache-family.js";
+import { answerOutputCap } from "./apis/output-budget.js";
 import type { CopilotQuotaReadOptions } from "./copilot/quota.js";
 import { engineModels } from "./models.js";
 import { deterministicSampling } from "./provider-payload.js";
@@ -249,7 +250,7 @@ async function completeEngineTextAttempt(input: EngineTextCompletionInput): Prom
 				...(sessionId === undefined ? {} : { sessionId }),
 				...(input.transport === undefined ? {} : { transport: input.transport }),
 				...(input.headers === undefined ? {} : { headers: input.headers }),
-				maxTokens: input.maxTokens,
+				maxTokens: answerOutputCap(input.model, input.thinkingLevel, input.maxTokens),
 				signal: input.signal,
 				timeoutMs: input.timeoutMs,
 				...(input.thinkingLevel === "off" ? {} : { reasoning: input.thinkingLevel }),
