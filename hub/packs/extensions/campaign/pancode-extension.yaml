@@ -20,6 +20,8 @@ runtime:
         - { flag: --roster, access: read }
         - { flag: --answers, access: read }
         - { flag: --out, access: write }
+        - { flag: --grader, access: read }
   services:
     runs: { maxTimeoutSeconds: 86400, maxConcurrent: 1, autonomy: [default, yolo], commands: true }
+    verify: true
   permissions: { fs: { read: [], write: [] }, exec: false, net: false }
