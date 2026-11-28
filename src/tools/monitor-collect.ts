@@ -13,7 +13,7 @@ import {
 	renderAgentLedgerSection,
 	runOnBoard,
 } from "../domains/dispatch/agent-ledger.js";
-import type { DurableAssignmentRecord } from "../domains/dispatch/assignment-store.js";
+import type { AssignmentStatus } from "../domains/dispatch/assignment.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { ANSWER_BUDGET_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
@@ -120,7 +120,7 @@ interface CollectRow {
 	runId: string;
 	assignmentId: string | null;
 	attemptRunIds: ReadonlyArray<string>;
-	assignmentStatus: DurableAssignmentRecord["status"] | null;
+	assignmentStatus: AssignmentStatus | null;
 	agentId: string;
 	run: RunEnvelope | null;
 }

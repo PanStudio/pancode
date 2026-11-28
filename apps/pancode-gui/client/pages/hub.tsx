@@ -136,7 +136,8 @@ const purpose: Record<HubCollection, string> = {
 	Skills: "Reusable instructions that guide PanCode through a task.",
 	Prompts: "Saved starting points for conversations and common tasks.",
 	Playbooks: "Saved playbooks the fleet runs, coordinating several steps or specialists.",
-	Extensions: "Installed packs that add executable capabilities. Admission state shows whether PanCode can load them.",
+	Extensions:
+		"Installed extension packs that add executable capabilities. Admission state shows whether PanCode can load them.",
 	Verifiers: "Checks PanCode discovered for this workspace. Viewing this list does not run them.",
 };
 export function HubPage({
