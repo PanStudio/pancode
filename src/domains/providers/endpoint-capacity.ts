@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { canonicalEndpointUrl } from "../../core/endpoint-key.js";
-import type { TargetStatus } from "./contract.js";
+import type { ConnectionStatus } from "./contract.js";
 import {
 	type DiscoveredEndpointSlots,
 	readDiscoveredEndpointSlots,
@@ -197,7 +197,7 @@ export function endpointCapacityFor(
 
 /** Resolve the endpoint bound from configuration, discovery, priors, or the local-native fallback. */
 export function endpointCapacityForStatus(
-	status: TargetStatus,
+	status: ConnectionStatus,
 	priors: EndpointSlotPriors = readDiscoveredEndpointSlots(),
 ): EndpointCapacity | null {
 	return endpointCapacityFor(
@@ -238,7 +238,7 @@ function foldCapacity(capacities: Record<string, EndpointCapacity>, candidate: E
 
 /** Resolve one conservative limit per scheduler, preferring an explicit override. */
 export function endpointCapacitiesForStatuses(
-	statuses: ReadonlyArray<TargetStatus>,
+	statuses: ReadonlyArray<ConnectionStatus>,
 ): Readonly<Record<string, EndpointCapacity>> {
 	const priors = readDiscoveredEndpointSlots();
 	const capacities: Record<string, EndpointCapacity> = {};
@@ -259,7 +259,7 @@ export function endpointCapacitiesForStatuses(
  * at both moments.
  */
 export function resolveEndpointCapacities(input: {
-	statuses: ReadonlyArray<TargetStatus>;
+	statuses: ReadonlyArray<ConnectionStatus>;
 	targets?: ReadonlyArray<ConnectionDescriptor>;
 	runtimeFor?: (runtimeId: string) => EndpointRuntimeIdentity | null | undefined;
 }): Readonly<Record<string, EndpointCapacity>> {
@@ -288,7 +288,7 @@ export function resolveEndpointCapacities(input: {
  * keep.
  */
 export function recordEndpointSlotsFromStatus(
-	status: TargetStatus,
+	status: ConnectionStatus,
 	options?: { nowMs?: number; onError?: (error: unknown) => void },
 ): Promise<void> {
 	const key = canonicalEndpointKey(status.target);

@@ -119,7 +119,7 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
 /**
  * True when an explicit --connection override names a target that is not in
  * effective settings.connections. Include project overlays just as the runtime
- * resolver does (providers.getTarget), so this mirrors its `target-not-found`
+ * resolver does (providers.getConnection), so this mirrors its `target-not-found`
  * verdict without booting the providers domain. Unreadable/invalid settings
  * fall through (returns false) so the normal boot path surfaces that error
  * instead of a misleading "target not found".
@@ -978,7 +978,7 @@ async function runDispatch(
 			writeRunDiagnostic("pancode run: --api-key supplied but no connection resolved; pass --connection <id>\n");
 			return await stopDomains(2);
 		}
-		const target = providers.getTarget(targetId);
+		const target = providers.getConnection(targetId);
 		if (!target) {
 			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${targetId}' not found\n`);
 			return await stopDomains(2);
@@ -989,7 +989,7 @@ async function runDispatch(
 			writeRunDiagnostic(`pancode run: cannot use connection '${target.id}': ${runtimeNotRegistered(target.runtime)}\n`);
 			return await stopDomains(1);
 		}
-		providers.auth.setRuntimeOverrideForTarget(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
 	}
 
 	const noSkills = options.noSkills === true || parsed.noSkills === true;
@@ -1082,7 +1082,7 @@ async function runDispatch(
 		try {
 			const preview = dispatch.preview?.(dispatchReq);
 			// The one previewed route; admission rechecks the route it resolves.
-			const target = preview !== undefined ? runProviders.getTarget(preview.targetId) : null;
+			const target = preview !== undefined ? runProviders.getConnection(preview.targetId) : null;
 			const runtime = target ? runProviders.getRuntime(target.runtime) : null;
 			const refusal =
 				preview !== undefined && target && runtime

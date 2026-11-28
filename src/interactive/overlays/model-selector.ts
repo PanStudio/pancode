@@ -549,7 +549,7 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		() => deps.onClose(),
 		{
 			selected: async (targetId) => {
-				await deps.providers.probeTarget(targetId);
+				await deps.providers.probeConnection(targetId);
 				return build({ reloadCatalog: true });
 			},
 			all: async () => {

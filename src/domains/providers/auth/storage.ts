@@ -708,7 +708,7 @@ export class AuthStorage {
 		};
 	}
 
-	statusForTarget(target: AuthTarget, opts?: { includeFallback?: boolean }): AuthStatus {
+	statusForConnection(target: AuthTarget, opts?: { includeFallback?: boolean }): AuthStatus {
 		const refused = this.refusedFor(target);
 		if (refused) return refused;
 		const args: { targetId?: string; explicitEnvVar?: string; targetEnvVar?: string; includeFallback?: boolean } = {};
@@ -1084,7 +1084,7 @@ export class AuthStorage {
 		};
 	}
 
-	async resolveForTarget(
+	async resolveForConnection(
 		target: AuthTarget,
 		opts?: { includeFallback?: boolean; signal?: AbortSignal; rejectedApiKey?: string; refresh?: false },
 	): Promise<AuthResolution> {

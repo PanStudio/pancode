@@ -16,7 +16,7 @@
  * Pure: no I/O.
  */
 
-import type { TargetHealthStatus } from "./contract.js";
+import type { ConnectionHealthStatus } from "./contract.js";
 
 export type ModelLineage =
 	| "anthropic"
@@ -99,7 +99,7 @@ export interface SecondOpinionCandidate {
 	target: string;
 	model: string;
 	/** Probe health; a `down` or unavailable target is never chosen. */
-	health: TargetHealthStatus;
+	health: ConnectionHealthStatus;
 	available: boolean;
 }
 

@@ -5,7 +5,7 @@ import { readSettings, settingsPath } from "../core/config.js";
 import { resolveSharedSettingsArea } from "../core/settings-areas.js";
 import { openAuthStorage, targetRequiresAuth } from "../domains/providers/auth/index.js";
 import {
-	configuredTargetsForRuntime,
+	configuredConnectionsForRuntime,
 	describeRuntimeModels,
 	listProviderSupportEntries,
 	resolveRuntimeAuthTarget,
@@ -62,7 +62,7 @@ function printRuntimeList(includeHidden: boolean): void {
 		const runtime = getRuntimeRegistry().get(entry.runtimeId);
 		const status =
 			runtime && entry.connectable
-				? auth.statusForTarget(resolveRuntimeAuthTarget(runtime), {
+				? auth.statusForConnection(resolveRuntimeAuthTarget(runtime), {
 						includeFallback: false,
 					})
 				: null;
@@ -83,7 +83,7 @@ function printRuntimeList(includeHidden: boolean): void {
 			runtimeId: entry.runtimeId,
 			label: entry.label,
 			auth: authLabel,
-			targets: configuredTargetsForRuntime(settings, entry.runtimeId).length,
+			targets: configuredConnectionsForRuntime(settings, entry.runtimeId).length,
 			models: describeRuntimeModels(entry, 2),
 		});
 	}

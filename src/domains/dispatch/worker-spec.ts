@@ -55,7 +55,7 @@ import type { normalizeAgentSpec } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import { computeSettingsFingerprint } from "../config/index.js";
 import type { MiddlewareContract } from "../middleware/contract.js";
-import { type RuntimeDescriptor, runtimeTargetSnapshot } from "../providers/index.js";
+import { type RuntimeDescriptor, runtimeConnectionSnapshot } from "../providers/index.js";
 import {
 	compileWorkerFlowPolicy,
 	type FlowRestrictionSet,
@@ -457,7 +457,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// from the merged capability decision made an unanswered tool question
 	// resolve differently in the two processes, and the announcement was then
 	// refused for tool surface drift.
-	const resolutionSnapshot = runtimeTargetSnapshot(input.target.runtimeResolution);
+	const resolutionSnapshot = runtimeConnectionSnapshot(input.target.runtimeResolution);
 	spec.runtimeResolution = {
 		...resolutionSnapshot,
 		capabilities: { ...resolutionSnapshot.capabilities, tools: connectionToolCapability(input.target) },

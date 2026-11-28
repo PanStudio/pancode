@@ -265,7 +265,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 		let refreshed: boolean | undefined;
 		try {
 			const signal = scope.getCurrentAgentSignal();
-			const resolved = await deps.providers.auth.resolveForTarget(
+			const resolved = await deps.providers.auth.resolveForConnection(
 				scope.localRuntime.runtimeResolution.target,
 				scope.localRuntime.runtimeResolution.runtime,
 				signal ? { signal } : undefined,

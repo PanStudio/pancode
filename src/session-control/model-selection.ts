@@ -23,7 +23,7 @@ export function selectModel(
 	apply: (selection: { target: string; model: string; thinkingLevel: ThinkingLevel }) => void,
 	recentLimit?: number,
 ): { target: string; model: string; thinkingLevel: ThinkingLevel } {
-	const descriptor = providers.getTarget(selection.target);
+	const descriptor = providers.getConnection(selection.target);
 	if (!descriptor) throw new Error(`unknown orchestrator connection '${selection.target}'`);
 	const runtime = providers.getRuntime(descriptor.runtime);
 	if (!runtime)

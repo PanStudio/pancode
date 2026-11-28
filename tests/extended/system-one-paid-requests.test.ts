@@ -80,7 +80,7 @@ function ledger(target: ConnectionDescriptor, gate?: (admission: number) => Prom
 		acquireTelemetrySession: journals.acquire,
 	};
 	const admit = createSideRequestAdmission({
-		providers: { getTarget: (id) => (id === target.id ? target : null) },
+		providers: { getConnection: (id) => (id === target.id ? target : null) },
 		scheduling: scheduling as SchedulingContract,
 		telemetry: telemetry as unknown as TelemetryContract,
 		getCeilingUsd: () => 1,

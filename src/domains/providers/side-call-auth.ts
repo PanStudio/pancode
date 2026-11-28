@@ -24,7 +24,7 @@ export async function resolveSideCallAuth(
 	signal?: AbortSignal,
 ): Promise<SideCallAuth> {
 	if (!targetRequiresAuth(target, runtime)) return { apiKey: fallback };
-	const resolved = await auth.resolveForTarget(target, runtime, signal ? { signal } : undefined);
+	const resolved = await auth.resolveForConnection(target, runtime, signal ? { signal } : undefined);
 	// Streaming on with no key would let the engine's env fallback send the refused credential.
 	if (resolved.refused) throw new Error(resolved.detail ?? `credential refused for connection '${target.id}'`);
 	return {
@@ -35,7 +35,7 @@ export async function resolveSideCallAuth(
 					refreshApiKey: async (rejectedApiKey: string) => {
 						signal?.throwIfAborted();
 						try {
-							const refreshed = await auth.resolveForTarget(target, runtime, {
+							const refreshed = await auth.resolveForConnection(target, runtime, {
 								rejectedApiKey,
 								...(signal ? { signal } : {}),
 							});

@@ -5,7 +5,7 @@ import { readPancodeVersion } from "../../core/package-root.js";
 import { runtimeSpeaksResponseSchemaDialect } from "../../core/response-schema.js";
 import { workerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
-import { runtimeTargetSnapshot } from "../providers/index.js";
+import { runtimeConnectionSnapshot } from "../providers/index.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
 import type { RunningAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -259,7 +259,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 					: {}),
 			},
 			reproducibility: collectReproducibility(lifecycle.cwd, safetyMetadata),
-			runtimeResolution: runtimeTargetSnapshot(lifecycle.target.runtimeResolution),
+			runtimeResolution: runtimeConnectionSnapshot(lifecycle.target.runtimeResolution),
 			sessionId: req.ownerSessionId ?? null,
 		};
 	};

@@ -63,7 +63,7 @@ export async function runtimeFixture(cwd: string) {
 		synthesizeModel: () => structuredClone(model),
 	};
 	const providers = {
-		getTarget: () => target,
+		getConnection: () => target,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		list: () => [

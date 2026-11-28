@@ -489,7 +489,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const personaOverride = personaOverrideFor(req, staticCompositionHash);
 		const currentToolSignature = toolSignatureOf(effectiveTools);
 		const auth = targetRequiresAuth(target.target, target.runtime)
-			? await providers.auth.resolveForTarget(target.target, target.runtime)
+			? await providers.auth.resolveForConnection(target.target, target.runtime)
 			: null;
 		const claudeCredential =
 			target.runtime.auth === "claude-cli"

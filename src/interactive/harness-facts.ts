@@ -18,7 +18,12 @@ import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { ContextState } from "../domains/context/index.js";
 import { type Missing, missingFromTargetStatus } from "../domains/install/setup-status.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
-import type { ProvidersContract, RuntimeTier, TargetHealthStatus, TargetStatus } from "../domains/providers/index.js";
+import type {
+	ConnectionHealthStatus,
+	ConnectionStatus,
+	ProvidersContract,
+	RuntimeTier,
+} from "../domains/providers/index.js";
 import { modelResidencyForStatus, resolveModelRuntimeCapabilitiesForProviders } from "../domains/providers/index.js";
 import type { AutonomyStatus } from "../domains/safety/autonomy-window.js";
 import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
@@ -78,7 +83,7 @@ export interface HarnessRouteFacts {
 	readonly runtimeId: string | null;
 	readonly runtimeTier: RuntimeTier | undefined;
 	readonly wireModelId: string | null;
-	readonly targetStatus: TargetStatus | null;
+	readonly targetStatus: ConnectionStatus | null;
 }
 
 export type ResolvedThinkingCapability = NonNullable<
@@ -99,7 +104,7 @@ export interface HarnessRouteReadinessData {
 	readonly targetId: string;
 	readonly available: boolean;
 	readonly reason: string;
-	readonly health: TargetHealthStatus;
+	readonly health: ConnectionHealthStatus;
 	readonly lastStop: TurnSummary["stopReason"] | null;
 	readonly lastFailure?: TurnSummary["failure"];
 	readonly notResident?: boolean;
@@ -349,12 +354,12 @@ export interface HarnessFactsSource {
 function routeTier(
 	providers: ProvidersContract,
 	targetId: string | null | undefined,
-	targetStatus: TargetStatus | null = null,
+	targetStatus: ConnectionStatus | null = null,
 ): RuntimeTier | undefined {
 	if (targetStatus?.runtime?.tier !== undefined) return targetStatus.runtime.tier;
-	if (!targetId || typeof providers.getTarget !== "function" || typeof providers.getRuntime !== "function")
+	if (!targetId || typeof providers.getConnection !== "function" || typeof providers.getRuntime !== "function")
 		return undefined;
-	const target = providers.getTarget(targetId);
+	const target = providers.getConnection(targetId);
 	return target ? providers.getRuntime(target.runtime)?.tier : undefined;
 }
 
@@ -423,7 +428,7 @@ function sameRecord<T extends object>(a: T | null | undefined, b: T | null | und
 	return true;
 }
 
-function sameTargetStatus(a: TargetStatus | null, b: TargetStatus | null): boolean {
+function sameTargetStatus(a: ConnectionStatus | null, b: ConnectionStatus | null): boolean {
 	if (a === b) return true;
 	if (!a || !b) return false;
 	return (
@@ -564,15 +569,15 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		targetId: string | undefined;
 		modelId: string | undefined;
 		asked: string;
-		targetStatus: TargetStatus | null;
-		healthStatus: TargetStatus["health"]["status"] | undefined;
-		discoveredSource: TargetStatus["discoveredModelsSource"] | undefined;
+		targetStatus: ConnectionStatus | null;
+		healthStatus: ConnectionStatus["health"]["status"] | undefined;
+		discoveredSource: ConnectionStatus["discoveredModelsSource"] | undefined;
 		alwaysThinks: boolean;
 		delivered: boolean;
 		value: HarnessThinkingFacts;
 	} | null = null;
 
-	const currentTargetStatus = (settings: Readonly<PancodeSettings> | undefined): TargetStatus | null => {
+	const currentTargetStatus = (settings: Readonly<PancodeSettings> | undefined): ConnectionStatus | null => {
 		const targetId = settings?.chat?.connection;
 		if (!targetId) return null;
 		return producers.providers.list().find((candidate) => candidate.target.id === targetId) ?? null;
@@ -580,7 +585,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 
 	const computeThinking = (
 		settings: Readonly<PancodeSettings> | undefined,
-		targetStatus: TargetStatus | null,
+		targetStatus: ConnectionStatus | null,
 	): HarnessThinkingFacts => {
 		const targetId = settings?.chat?.connection ?? undefined;
 		const modelId = settings?.chat?.model ?? undefined;

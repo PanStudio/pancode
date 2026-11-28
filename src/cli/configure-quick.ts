@@ -64,7 +64,7 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 	let runtime = existing ? registry.get(existing.runtime) : null;
 	let token = key;
 	if (existing && runtime && token === undefined) {
-		const auth = await openAuthStorage().resolveForTarget(resolveAuthTarget(existing, runtime), {
+		const auth = await openAuthStorage().resolveForConnection(resolveAuthTarget(existing, runtime), {
 			includeFallback: false,
 		});
 		token = auth.apiKey;

@@ -7,10 +7,10 @@ import { compactionBudget } from "../../domains/providers/catalog.js";
 import {
 	type ContextWindowDetails,
 	type ContextWindowSource,
-	type ResolvedRuntimeTarget,
+	type ResolvedRuntimeConnection,
 	resolveModelReference,
-	resolveRuntimeTarget,
-	synthesizeTargetModel,
+	resolveRuntimeConnection,
+	synthesizeConnectionModel,
 } from "../../domains/providers/index.js";
 import {
 	DEFAULT_COMPACTION_THRESHOLD,
@@ -23,12 +23,12 @@ import type { CompactionRouteView } from "../turn-context.js";
 import type { TurnContextScope } from "./scope.js";
 
 export function createTurnContextRoute(shared: TurnContextScope) {
-	const resolveTargetWithoutRuntime = (): ResolvedRuntimeTarget | null => {
+	const resolveTargetWithoutRuntime = (): ResolvedRuntimeConnection | null => {
 		const settings = shared.deps.getSettings();
 		const targetId = settings.chat?.connection?.trim();
 		const wireModelId = settings.chat?.model?.trim();
 		if (!targetId || !wireModelId) return null;
-		const resolved = resolveRuntimeTarget(shared.deps.providers, {
+		const resolved = resolveRuntimeConnection(shared.deps.providers, {
 			targetId,
 			wireModelId,
 			requestedThinkingLevel: settings.chat?.thinkingLevel ?? "off",
@@ -154,9 +154,9 @@ export function createTurnContextRoute(shared: TurnContextScope) {
 	): ReturnType<typeof routeCompaction> | null => {
 		const resolved = resolveTargetWithoutRuntime();
 		if (!resolved) return null;
-		let synthesized: ReturnType<typeof synthesizeTargetModel>;
+		let synthesized: ReturnType<typeof synthesizeConnectionModel>;
 		try {
-			synthesized = synthesizeTargetModel(resolved, shared.deps.providers.knowledgeBase);
+			synthesized = synthesizeConnectionModel(resolved, shared.deps.providers.knowledgeBase);
 		} catch {
 			// A read never fails on a preview; the ledger then names the configured threshold.
 			return null;
