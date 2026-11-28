@@ -20,7 +20,7 @@ interface HostDraftFacts {
 	refs?: string[];
 }
 
-const AFTER_CLOSE = new Set<HostBody["kind"]>(["collective.collect", "collective.told"]);
+const AFTER_CLOSE = new Set<HostBody["kind"]>(["collective.detach", "collective.collect", "collective.told"]);
 
 /** The refusal text, or the task and revision the entry binds to. */
 export function checkHostDraft(
