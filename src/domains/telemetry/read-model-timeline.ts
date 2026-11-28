@@ -12,6 +12,7 @@ import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact, FactSum } from "../../core/telemetry/fact.js";
 import { renderCount, renderCountSum, renderFact, renderUsdLimit, renderUsdSum } from "../../core/telemetry/render.js";
 import { countsAsToolCall } from "../../core/telemetry/tool-schemas.js";
+import { type Analysis, analyze, analyzeRun } from "./read-model/analysis.js";
 import {
 	type Attempt,
 	estimatedSum,
@@ -21,7 +22,7 @@ import {
 	localCount,
 	type View,
 } from "./read-model/primitives.js";
-import { type Analysis, analyze, analyzeRun, quantity } from "./read-model.js";
+import { quantity } from "./read-model.js";
 import type { JournalSource, ReadOptions, SessionSource } from "./read-model-sources.js";
 
 export type BudgetEntry = Extract<TimelineEntry, { kind: "budget" }>;

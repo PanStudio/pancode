@@ -19,6 +19,7 @@ import {
 } from "../../core/telemetry/pricing.js";
 import { renderCountSum, renderPricingSum } from "../../core/telemetry/render.js";
 import { type EconomyContribution, type EconomyFoldOptions, foldEconomy } from "./economy-fold.js";
+import { analyze, analyzeRun } from "./read-model/analysis.js";
 import {
 	type Attempt,
 	header,
@@ -31,7 +32,7 @@ import {
 	type View,
 } from "./read-model/primitives.js";
 import type { Part } from "./read-model/selections.js";
-import { analyze, analyzeRun, quantity, select, selectRepo } from "./read-model.js";
+import { quantity, select, selectRepo } from "./read-model.js";
 import { matches, pricedByCounts, runAttemptsMatching, tokenQuantities } from "./read-model-reports.js";
 import type { JournalSource, ReadOptions, RepoSource, SessionSource } from "./read-model-sources.js";
 

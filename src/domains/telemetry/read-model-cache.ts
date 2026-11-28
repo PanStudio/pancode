@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { CacheReportV1, CallRowV1, FactMetric } from "../../core/telemetry/dto.js";
+import { type Analysis, analyze } from "./read-model/analysis.js";
 import {
 	cacheBreaks,
 	cacheState,
@@ -11,7 +12,7 @@ import {
 	promptParts,
 } from "./read-model/cache-state.js";
 import { type Attempt, header, invoked, own, routeOf, textFact, type View } from "./read-model/primitives.js";
-import { type Analysis, analyze, quantity } from "./read-model.js";
+import { quantity } from "./read-model.js";
 import type { ReadOptions, SessionSource } from "./read-model-sources.js";
 
 export function cacheReport(source: SessionSource, options: ReadOptions = {}): CacheReportV1 {

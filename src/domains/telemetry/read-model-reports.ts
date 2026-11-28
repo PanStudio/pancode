@@ -15,6 +15,15 @@ import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import { renderFact } from "../../core/telemetry/render.js";
 import type { JournalFold } from "./folds.js";
+import {
+	type Analysis,
+	analyze,
+	analyzeLineage,
+	analyzeRun,
+	latestContext,
+	latestLifecycleRecord,
+	unreadableAncestors,
+} from "./read-model/analysis.js";
 import { cacheBreaks } from "./read-model/cache-state.js";
 import {
 	type Attempt,
@@ -30,17 +39,7 @@ import {
 	type View,
 } from "./read-model/primitives.js";
 import type { Part } from "./read-model/selections.js";
-import {
-	type Analysis,
-	analyze,
-	analyzeLineage,
-	analyzeRun,
-	latestContext,
-	latestLifecycleRecord,
-	quantity,
-	select,
-	unreadableAncestors,
-} from "./read-model.js";
+import { quantity, select } from "./read-model.js";
 import { cacheShares, replayMismatch } from "./read-model-cache.js";
 import type { JournalSource, ReadOptions, SessionSource } from "./read-model-sources.js";
 
