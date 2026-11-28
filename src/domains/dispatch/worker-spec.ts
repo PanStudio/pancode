@@ -471,7 +471,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		capabilities: { ...resolutionSnapshot.capabilities, tools: connectionToolCapability(input.target) },
 	};
 	if (input.target.modelCapabilities) spec.modelCapabilities = input.target.modelCapabilities;
-	// R52: the worker prices and builds its model from the row main priced this route at; a remote node has no cache.
+	// The worker prices and builds its model from the row main priced this route at; a remote node has no cache.
 	const catalogRow = connectionCatalogRow(input.target.target, input.target.wireModelId);
 	if (catalogRow) spec.catalogRow = catalogRow;
 	// Configured model ids with the role each serves, so the worker's empty

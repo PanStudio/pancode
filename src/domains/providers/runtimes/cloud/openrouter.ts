@@ -98,7 +98,7 @@ function listedChatModel(target: ConnectionDescriptor, id: string): Model<Api> {
 type KeyCatalog = Pick<ProbeResult, "models" | "modelCapabilities" | "modelRates" | "notes">;
 
 /**
- * R52: the chat models this key may use, with the key's limits and prices (`GET /models/user`, through Pi). A key
+ * The chat models this key may use, with the key's limits and prices (`GET /models/user`, through Pi). A key
  * the endpoint rejects, or an endpoint without it (a proxy), keeps the public list silently; any other failure keeps
  * it with one note.
  */
@@ -183,7 +183,7 @@ const openrouterRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	credentialsEnvVar: "OPENROUTER_API_KEY",
 	reportsCallCost: true,
-	// The key's listing carries each model's window and output limit (R52).
+	// The key's listing carries each model's window and output limit.
 	listsModelCapabilities: true,
 	defaultCapabilities,
 	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {

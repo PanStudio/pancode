@@ -49,7 +49,7 @@ export interface ConnectionModelSnapshot {
 	 * target's context tier. `modelCapabilities` holds the writing target's tier; this lets any tier resolve.
 	 */
 	modelContextWindows?: Record<string, CachedContextWindows>;
-	/** The connection's own price and limits per model (R52: OpenRouter `/models/user`), over the public catalog row. */
+	/** The connection's own price and limits per model (OpenRouter `/models/user`), over the public catalog row. */
 	modelRates?: Record<string, CatalogRow>;
 	observedAt: string;
 }

@@ -10,7 +10,7 @@ export interface CatalogRowRates {
 }
 
 /**
- * What a connection's own listing priced one model at, and the limits it published (R52: OpenRouter `/models/user`
+ * What a connection's own listing priced one model at, and the limits it published (OpenRouter `/models/user`
  * for the connection's key). It stands in for the public catalog row of that model on that connection.
  */
 export interface CatalogRow {

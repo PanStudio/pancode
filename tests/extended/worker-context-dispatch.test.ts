@@ -41,7 +41,7 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 		const fixture = await startGatewayThinkingFixture("lm-studio", "local/gemma-4-26b-a4b-it", async () => {
 			parent.push({ role: "user", content: "LATER_PARENT_TURN", timestamp: 2 });
 		});
-		// R52: a connection whose listing prices its models (an OpenRouter key) hands the worker that row in its spec.
+		// A connection whose listing prices its models (an OpenRouter key) hands the worker that row in its spec.
 		const catalogRow = { cost: { input: 3, output: 9, cacheRead: 0, cacheWrite: 0 } };
 		const listingProbe = litellm.probe;
 		ok(listingProbe);

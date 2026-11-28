@@ -101,7 +101,7 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 
 	const kb = getKnowledgeBase();
 	const kbHit = kb.lookup(input.wireModelId, input.runtime.id);
-	// Before the model is built and before any call is priced: both read this row, as main did (R52).
+	// Before the model is built and before any call is priced: both read this row, as main did.
 	pinConnectionCatalogRow(input.connection, input.wireModelId, input.catalogRow);
 	const synthesized = input.runtime.synthesizeModel(input.connection, input.wireModelId, kbHit);
 	const model = applyModelCapabilityPatch(fauxModel ?? synthesized, input.modelCapabilities);

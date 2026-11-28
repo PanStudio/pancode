@@ -182,7 +182,7 @@ interface WorkerSpecFields {
 	wireModelId: string;
 	modelCapabilities?: Partial<CapabilityFlags>;
 	/**
-	 * The connection's own price and limits for `wireModelId` (R52: OpenRouter `/models/user`), which main priced
+	 * The connection's own price and limits for `wireModelId` (OpenRouter `/models/user`), which main priced
 	 * this route at. The worker prices its calls and builds its model from this row, not its own model cache.
 	 */
 	catalogRow?: CatalogRow;

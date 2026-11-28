@@ -192,7 +192,7 @@ export function resolveEffectivePricing(
 	// because those targets declare no price. Proxies such as LiteLLM are protocol
 	// tier and can front paid cloud models, so they stay unknown until priced.
 	if (runtime.tier === "local-native") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "local-native" };
-	// R52: the connection's own listing (OpenRouter `/models/user` for its key) outranks both catalogs.
+	// The connection's own listing (OpenRouter `/models/user` for its key) outranks both catalogs.
 	const ownRow = connectionCatalogRow(target, wireModelId);
 	const catalogModel = ownRow ? undefined : getCatalogModelForRuntime(runtime.id, wireModelId);
 	const cost = ownRow?.cost ?? catalogModel?.cost;

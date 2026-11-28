@@ -20,13 +20,13 @@ export async function personalizeOpenRouterModels(
 	input: OpenRouterKeyCatalogInput,
 ): Promise<ReadonlyArray<Model<Api>>> {
 	const { personalizeOpenRouterCatalog } = await import("@earendil-works/pi-ai/providers/openrouter");
-	// The helper reads only the credential, base URL and signal; it never publishes.
+	// The helper reads only the credential, base URL and signal; this narrowing is never published to Pi's store.
 	const context = {
 		credential: { type: "api_key", key: input.apiKey },
 		baseUrl: input.baseUrl,
 		signal: input.signal,
 		allowNetwork: true,
 		publish: async () => false,
-	} as unknown as RefreshModelsContext;
+	} satisfies RefreshModelsContext;
 	return (await personalizeOpenRouterCatalog(input.models, context)) as ReadonlyArray<Model<Api>>;
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Each connection's own catalog rows (R52), held in memory for the synchronous pricing and model-synthesis paths,
+ * Each connection's own catalog rows, held in memory for the synchronous pricing and model-synthesis paths,
  * which never touch the filesystem. The connection model snapshot fills it whenever it is read or written, so a
  * re-probe (new key, new list) replaces the rows and a snapshot that no longer describes the connection clears them.
  * A lookup also checks the connection's runtime and URL, so an edited connection stops using the old rows at once.

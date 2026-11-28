@@ -50,7 +50,7 @@ export interface WorkerRunInput {
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	modelCapabilities?: Partial<CapabilityFlags>;
-	/** The connection's own price and limits for this model, as main priced the route (R52). */
+	/** The connection's own price and limits for this model, as main priced the route. */
 	catalogRow?: CatalogRow;
 	apiKey?: string;
 	/** Local PanCode credential owner; remote workers receive only the resolved access credential. */

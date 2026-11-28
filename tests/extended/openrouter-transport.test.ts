@@ -187,7 +187,7 @@ describe("OpenRouter catalog transport", () => {
 	}
 });
 
-describe("OpenRouter per-key catalog (R52)", () => {
+describe("OpenRouter per-key catalog", () => {
 	it("lists the key's chat models at the key's limits and prices, and prices main and worker from that one row", async () => {
 		const env = await isolatePancodeEnv("pancode-openrouter-key-catalog-");
 		const realFetch = globalThis.fetch;

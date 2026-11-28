@@ -121,7 +121,7 @@ export interface ProbeResult {
 	/** Each listed model's window on every context tier, for a runtime whose window depends on the target's tier. */
 	modelContextWindows?: Record<string, Partial<Record<CopilotContextTier, number>>>;
 	/**
-	 * The connection's own price and limits per listed model (R52: OpenRouter `/models/user` for the probing key).
+	 * The connection's own price and limits per listed model (OpenRouter `/models/user` for the probing key).
 	 * Recorded in the model snapshot, they rank above the public catalog row for pricing and model synthesis.
 	 */
 	modelRates?: Record<string, CatalogRow>;
