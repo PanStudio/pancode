@@ -1121,7 +1121,7 @@ const STAGE0_SEAMS: ReadonlyArray<Stage0Seam> = [
 	{
 		module: "src/engine/text-wrap.ts",
 		reason:
-			"a pure re-export of wrapTextWithAnsi from pi-tui/dist/utils.js with zero relative imports. Composition roots and CLI signal owners register it with core/termination so shutdown notices wrap identically across every TTY exit path while core stays free of engine imports.",
+			"a pure re-export of pi-tui/dist/utils.js text helpers (wrap, truncate, measure) with zero relative imports. Composition roots and CLI signal owners register wrapTextWithAnsi with core/termination so shutdown notices wrap identically across every TTY exit path while core stays free of engine imports; headless-reachable domains measure text through it without evaluating the pi-tui barrel.",
 	},
 	{
 		module: "src/engine/clipboard.ts",
