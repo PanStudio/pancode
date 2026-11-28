@@ -24,12 +24,12 @@ import {
 	SESSION_FORECAST_LIMIT,
 } from "./bundle-support.js";
 import type { DispatchLifecycleStage } from "./bundle-types.js";
+import type { ResolvedConnection } from "./connection-resolution.js";
 import type { BudgetEconomicsView, DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { agentRoleFactsResolver, withRunRole } from "./execution-role.js";
 import { freshQuotaDenial } from "./quota-denial.js";
 import { candidateForecastLines, type RouteCandidateForecast } from "./route-policy.js";
-import type { ResolvedTarget } from "./target-resolution.js";
 import { meterKnownUsd } from "./worker-event-fold.js";
 
 export function createBudgetGate(rt: DispatchRuntime) {
@@ -251,7 +251,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		pricing: EffectivePricing,
 		settings: EffectiveSettings,
 		prompt: Pick<DispatchLifecycleStage, "systemPrompt" | "dynamicPromptMessages"> & {
-			target?: Pick<ResolvedTarget, "modelCapabilities">;
+			target?: Pick<ResolvedConnection, "modelCapabilities">;
 		},
 		signal?: AbortSignal,
 	): Promise<void> {

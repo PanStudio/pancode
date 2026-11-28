@@ -31,6 +31,13 @@ import {
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { operatorContainedYolo } from "./bundle-support.js";
 import type { DispatchLifecycleStage, PeerPromptComposition } from "./bundle-types.js";
+import {
+	connectionToolCapability,
+	enforceCapabilityGate,
+	type ResolvedConnection,
+	readWorkerConnections,
+	resolveDispatchConnection,
+} from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { type WorkerEnvelope, withStaticHead } from "./envelope.js";
@@ -57,13 +64,6 @@ import {
 	assertRuntimeCanHonorWorkerPermissionMode,
 	runtimeLimitations,
 } from "./runtime-enforceability.js";
-import {
-	enforceCapabilityGate,
-	type ResolvedTarget,
-	readWorkerTargets,
-	resolveDispatchTarget,
-	targetToolCapability,
-} from "./target-resolution.js";
 import { assertTurnConstraintCompatibility } from "./tool-constraints.js";
 import type { RunKind } from "./types.js";
 import {
@@ -144,7 +144,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		pathScope: DispatchPathScope,
 		envelope: WorkerEnvelope,
 		effectiveTools: ReadonlyArray<ToolName>,
-		target: ResolvedTarget,
+		target: ResolvedConnection,
 		settings: EffectiveSettings,
 		mcp: WorkerMcpAttestation | undefined,
 		withheld: ReadonlyArray<WorkerMcpNetworkWithheld>,
@@ -193,9 +193,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
 		publishDispatchPathScope(req, pathScope);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope);
-		const targets = readWorkerTargets(settings);
+		const targets = readWorkerConnections(settings);
 		const resolveTarget = () =>
-			resolveDispatchTarget(
+			resolveDispatchConnection(
 				req,
 				recipe,
 				targets.workerDefault,
@@ -247,7 +247,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			});
 		}
 		assertWorkerContextRequest(req, target.runtime.kind === "http");
-		const identity = (resolved: ResolvedTarget): string =>
+		const identity = (resolved: ResolvedConnection): string =>
 			JSON.stringify([
 				resolved.target.id,
 				resolved.runtime.id,
@@ -347,7 +347,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...(sister !== null ? { projectCustomization: "operator-only" as const } : {}),
 			...(req.turnConstraints ? { turnConstraints: req.turnConstraints } : {}),
 			...(readOnly ? { readOnly: true } : {}),
-			providerSupportsTools: target.runtime.kind === "subprocess" ? null : targetToolCapability(target),
+			providerSupportsTools: target.runtime.kind === "subprocess" ? null : connectionToolCapability(target),
 			toolNames: effectiveTools,
 			toolPromptHints: toolPromptHintsForNames(effectiveTools, hasBoundSkills ? "bound-worker" : "worker"),
 			hasCanonicalContext,
@@ -444,12 +444,12 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				target.runtime.kind === "subprocess"
 					? null
 					: effectiveTools.includes(ToolNames.Read)
-						? targetToolCapability(target)
+						? connectionToolCapability(target)
 						: false,
 			projectExternalReadTools: target.runtime.kind === "subprocess",
 			withheld: envelope.withheld,
 			ledgerToolAvailable:
-				target.runtime.kind === "http" && targetToolCapability(target) && effectiveTools.includes(ToolNames.Ledger),
+				target.runtime.kind === "http" && connectionToolCapability(target) && effectiveTools.includes(ToolNames.Ledger),
 			workspace: readWorkspaceRootFacts(cwd, req.taskWorktree?.root),
 		};
 		const composePrompt = (delivered: PeerInstructions | null): PeerPromptComposition => {

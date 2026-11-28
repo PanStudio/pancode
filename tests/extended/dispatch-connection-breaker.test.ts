@@ -4,12 +4,12 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
-import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import {
-	createTargetBreaker,
+	type ConnectionBreaker,
+	createConnectionBreaker,
 	MAX_TARGET_BREAKER_COOLDOWN_MS,
-	type TargetBreaker,
-} from "../../src/domains/dispatch/target-breaker.js";
+} from "../../src/domains/dispatch/connection-breaker.js";
+import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -17,7 +17,7 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
 
 function harness(options: { cooldownMs?: number; threshold?: number } = {}) {
 	let clock = 1_000;
-	const breaker: TargetBreaker = createTargetBreaker({
+	const breaker: ConnectionBreaker = createConnectionBreaker({
 		monotonicNow: () => clock,
 		cooldownMs: () => options.cooldownMs ?? 15_000,
 		threshold: () => options.threshold ?? 1,
@@ -167,7 +167,7 @@ describe("fleet.retry.breakerThreshold", () => {
 describe("dispatch admission through the target breaker", () => {
 	let scratch: IsolatedPancodeEnv;
 	beforeEach(async () => {
-		scratch = await isolatePancodeEnv("pancode-target-breaker-");
+		scratch = await isolatePancodeEnv("pancode-connection-breaker-");
 	});
 	afterEach(() => scratch.restore());
 

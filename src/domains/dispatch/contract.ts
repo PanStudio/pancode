@@ -27,6 +27,7 @@ import type {
 import type { AssignmentId, DispatchAssignment } from "./assignment.js";
 import type { DurableAssignmentRecord } from "./assignment-store.js";
 import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./batch-store.js";
+import type { BreakerState } from "./connection-breaker.js";
 import type { DispatchResultSummaryAllowance, ExecutionRole } from "./execution-role.js";
 import type { GrantState } from "./grant-broker.js";
 import type { DispatchOwner } from "./ownership.js";
@@ -34,7 +35,6 @@ import type { DispatchReservationRecord, ReservationTopology } from "./reservati
 import type { ApprovedAssignmentRoute } from "./route-approval.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
 import type { RouteCandidateForecast } from "./route-policy.js";
-import type { BreakerState } from "./target-breaker.js";
 import type { DispatchRequestOrigin, RunEnvelope, RunLineage, RunNodeIdentity, RunResult, RunStatus } from "./types.js";
 import type { DispatchFailoverCandidate, JobSpec } from "./validation.js";
 import type { WorkerApprovalWindowView } from "./worker-approval-window.js";

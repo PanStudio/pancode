@@ -57,7 +57,7 @@ const JOINT_ROUTE_HARD_FILTERS = [
 export type JointRouteHardFilter = (typeof JOINT_ROUTE_HARD_FILTERS)[number];
 export type JointRouteHardFilterVerdicts = Readonly<Record<JointRouteHardFilter, string | null>>;
 
-export interface JointTargetDimension {
+export interface JointConnectionDimension {
 	targetId: string;
 	modelId: string;
 	runtimeId: string;
@@ -87,7 +87,7 @@ function routePriorForAgentEvidence(
 		: agent.coldPrior;
 }
 
-export function configuredJointTargets(
+export function configuredJointConnections(
 	configured: ReadonlyArray<{
 		id: string;
 		runtime: string;
@@ -95,9 +95,9 @@ export function configuredJointTargets(
 		defaultModel?: string;
 		wireModels?: ReadonlyArray<string>;
 	}>,
-	fallback: JointTargetDimension,
+	fallback: JointConnectionDimension,
 	endpointIdentity: (url: string | undefined) => string,
-): JointTargetDimension[] {
+): JointConnectionDimension[] {
 	const targets = configured.flatMap((target) =>
 		[...new Set([target.defaultModel, ...(target.wireModels ?? [])])].flatMap((modelId) =>
 			modelId === undefined
@@ -138,9 +138,13 @@ export interface JointRouteResolverInput {
 		evaluations: ReadonlyArray<AgentCandidateEvaluation>;
 	};
 	executedRoute: RouteCandidate;
-	targets: ReadonlyArray<JointTargetDimension>;
+	targets: ReadonlyArray<JointConnectionDimension>;
 	nodes: ReadonlyArray<JointNodeDimension>;
-	project: (agent: JointAgentDimension, target: JointTargetDimension, node: JointNodeDimension) => JointTupleProjection;
+	project: (
+		agent: JointAgentDimension,
+		target: JointConnectionDimension,
+		node: JointNodeDimension,
+	) => JointTupleProjection;
 	intent: RoutingIntent;
 	independenceSubject: RouteCorrelationFacts | null;
 	posture?: RoutingPosture;
@@ -178,7 +182,7 @@ function firstHardRejection(verdicts: JointRouteHardFilterVerdicts): string | nu
 
 function assertProjectionIdentity(
 	agent: JointAgentDimension,
-	target: JointTargetDimension,
+	target: JointConnectionDimension,
 	node: JointNodeDimension,
 	candidate: RouteCandidate,
 ): void {

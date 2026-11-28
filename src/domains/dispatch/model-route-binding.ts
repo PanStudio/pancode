@@ -10,7 +10,7 @@ import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { ProvidersContract } from "../providers/index.js";
 import { targetRequiresAuth } from "../providers/index.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
-import type { ResolvedTarget } from "./target-resolution.js";
+import type { ResolvedConnection } from "./connection-resolution.js";
 import type { WorkerIsolationOptions } from "./worker-spawn.js";
 
 /**
@@ -34,7 +34,7 @@ function unsupported(reason: string): string {
 }
 
 interface IsolationFacts {
-	target: Pick<ResolvedTarget, "target" | "runtime" | "wireModelId">;
+	target: Pick<ResolvedConnection, "target" | "runtime" | "wireModelId">;
 	/** Null or a local node. */
 	localPlacement: boolean;
 	/** The backend the run's sandbox placement resolved, and why its seccomp baseline or network namespace is missing, if either is. */

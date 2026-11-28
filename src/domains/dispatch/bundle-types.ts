@@ -29,6 +29,7 @@ import type { TelemetrySessionOrigin } from "../telemetry/session-journals.js";
 import type { DispatchAdmissionStage } from "./admission-scope.js";
 import type { WorktreeBootRecovery } from "./boot-recovery.js";
 import type { CapabilityMismatch } from "./capability-match.js";
+import type { ResolvedConnection } from "./connection-resolution.js";
 import type { AbortReason, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { WorkerEnvelope } from "./envelope.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
@@ -40,7 +41,6 @@ import type { DispatchPathScope } from "./path-scope.js";
 import type { FleetPlacementPreview } from "./placement.js";
 import type { collectReproducibilityMetadata } from "./reproducibility.js";
 import type { RouteObserver } from "./route-observer.js";
-import type { ResolvedTarget } from "./target-resolution.js";
 import type {
 	DispatchRequestOrigin,
 	RunBriefingProvenance,
@@ -294,7 +294,7 @@ export interface DispatchLifecycleStage {
 	answerBudgetBytes: number;
 	pathScope: DispatchPathScope;
 	admission: DispatchAdmissionStage;
-	target: ResolvedTarget;
+	target: ResolvedConnection;
 	cwd: string;
 	systemPrompt: string;
 	dynamicPromptMessages: ReadonlyArray<WorkerPromptMessage>;

@@ -37,7 +37,7 @@ import { recordedLimitationsFromEntries } from "./write-root-requests.js";
 
 export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: LandedSettlement) {
 	const { context } = rt;
-	const { firstNotice, recordTargetOutcome } = rt.core;
+	const { firstNotice, recordConnectionOutcome } = rt.core;
 	let worktreeReceipt = settling.worktreeReceipt;
 	const {
 		activeRun,
@@ -355,7 +355,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		}
 	}
 	rt.runs.active.delete(envelope.id);
-	recordTargetOutcome(
+	recordConnectionOutcome(
 		envelope.id,
 		lifecycle.target.target.id,
 		lifecycle.target.runtime.id,
