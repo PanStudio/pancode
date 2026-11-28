@@ -7,6 +7,12 @@ import type { Client } from "../api/client.js";
 import { formatClock, formatTime } from "../api/clock.js";
 import { StatusMark } from "../design/status.js";
 import { Explained } from "../telemetry/Explained.js";
+import {
+	CALL_DISPOSITIONS,
+	CALLS_PAGE_LIMIT,
+	projectCalls,
+	projectWhyStopped,
+} from "../telemetry/session-journal-model.js";
 import { TIMELINE_PAGE, timelineKinds, timelinePage, timelineRows } from "../telemetry/timeline-model.js";
 import "./session-board.css";
 import "./pane-inspection.css";
@@ -29,6 +35,8 @@ export const TimelinePanel = memo(function TimelinePanel({
 	const id = useId();
 	const [kind, setKind] = useState("");
 	const [limit, setLimit] = useState(TIMELINE_PAGE);
+	const [callsOpen, setCallsOpen] = useState(false);
+	const [disposition, setDisposition] = useState("");
 	const timeline = useQuery({
 		meta: { errorSurface: "inline" },
 		queryKey: ["telemetry", sessionId, "timeline"],
@@ -46,14 +54,73 @@ export const TimelinePanel = memo(function TimelinePanel({
 		enabled: active,
 		retry: false,
 	});
+	const whyStopped = useQuery({
+		meta: { errorSurface: "inline" },
+		queryKey: ["telemetry", sessionId, "why-stopped"],
+		queryFn: ({ signal }) =>
+			client.call(routes.telemetryWhyStopped, { params: { id: sessionId }, query: {}, body: {} }, undefined, signal),
+		enabled: active,
+		retry: false,
+	});
+	const calls = useQuery({
+		meta: { errorSurface: "inline" },
+		queryKey: ["telemetry", sessionId, "calls", disposition],
+		queryFn: ({ signal }) =>
+			client.call(
+				routes.telemetryCalls,
+				{
+					params: { id: sessionId },
+					query: {
+						limit: CALLS_PAGE_LIMIT,
+						...(disposition ? { dispositions: disposition } : {}),
+					},
+					body: {},
+				},
+				undefined,
+				signal,
+			),
+		enabled: active && callsOpen,
+		retry: false,
+	});
 	const rows = useMemo(
 		() => (timeline.data ? timelineRows(timeline.data.entries, cache.data?.breaks) : []),
 		[timeline.data, cache.data],
 	);
 	const kinds = useMemo(() => timelineKinds(rows), [rows]);
 	const page = useMemo(() => timelinePage(rows, kind, limit), [rows, kind, limit]);
+	const stopSummary = useMemo(() => (whyStopped.data ? projectWhyStopped(whyStopped.data) : null), [whyStopped.data]);
+	const callRows = useMemo(() => (calls.data ? projectCalls(calls.data) : []), [calls.data]);
 	return (
 		<div className="pane-drill drill timeline-panel">
+			{stopSummary ? (
+				<section className="drill__section" aria-labelledby={`${id}-why-stopped`}>
+					<h3 id={`${id}-why-stopped`}>Why it stopped</h3>
+					<p className="timeline-panel__stop">
+						<StatusMark tone={stopSummary.tone} label={stopSummary.stateLabel} /> <span>{stopSummary.headline}</span>
+					</p>
+					{stopSummary.details.length > 0 ? (
+						<dl className="timeline-panel__details">
+							{stopSummary.details.map((detail) => (
+								<div key={detail.label}>
+									<dt>{detail.label}</dt>
+									<dd className="drill__num">
+										<Explained client={client} {...detail} />
+									</dd>
+								</div>
+							))}
+						</dl>
+					) : null}
+					{stopSummary.notes.map((note) => (
+						<p key={note} className="drill__note">
+							{note}
+						</p>
+					))}
+				</section>
+			) : whyStopped.error ? (
+				<p role="alert" className="drill__note">
+					Stop diagnosis unavailable: {whyStopped.error.message}
+				</p>
+			) : null}
 			{timeline.isPending && active ? <p className="pane-empty">Reading the journal…</p> : null}
 			{timeline.error ? (
 				<p role="alert" className="pane-empty">
@@ -143,6 +210,64 @@ export const TimelinePanel = memo(function TimelinePanel({
 					) : null}
 				</section>
 			) : null}
+			<details className="pane-inspection-disclosure" onToggle={(event) => setCallsOpen(event.currentTarget.open)}>
+				<summary id={`${id}-calls`}>
+					Provider calls
+					{calls.data ? ` · ${calls.data.matched} ${calls.data.matched === 1 ? "attempt" : "attempts"}` : ""}
+				</summary>
+				<div className="pane-inspection-filters">
+					<label>
+						Disposition
+						<select value={disposition} onChange={(event) => setDisposition(event.target.value)}>
+							{CALL_DISPOSITIONS.map((option) => (
+								<option key={option.value} value={option.value}>
+									{option.label}
+								</option>
+							))}
+						</select>
+					</label>
+				</div>
+				{calls.isPending && callsOpen ? <p className="pane-empty">Reading provider calls…</p> : null}
+				{calls.error ? (
+					<p role="alert" className="pane-empty">
+						{calls.error.message}{" "}
+						<button type="button" disabled={calls.isFetching} onClick={() => void calls.refetch()}>
+							Retry calls
+						</button>
+					</p>
+				) : null}
+				{calls.data && callRows.length === 0 ? <p className="pane-empty">No provider calls match this filter.</p> : null}
+				{callRows.length > 0 ? (
+					<ol className="drill__rows timeline-panel__rows" aria-label="Provider call attempts, newest first">
+						{callRows.map((row) => (
+							<li key={row.key}>
+								<StatusMark tone={row.tone} label={row.disposition} />
+								<span className="drill__main">
+									<strong className="timeline-panel__title">{row.title}</strong>
+									<dl className="timeline-panel__details">
+										{row.details.map((detail) => (
+											<div key={detail.label}>
+												<dt>{detail.label}</dt>
+												<dd className="drill__num">
+													<Explained
+														client={client}
+														label={`${detail.label}, ${row.title}`}
+														value={detail.value}
+														factRef={detail.factRef}
+													/>
+												</dd>
+											</div>
+										))}
+									</dl>
+								</span>
+								<time className="drill__num timeline-panel__at" dateTime={row.at} title={formatTime(row.at)}>
+									{formatClock(row.at)}
+								</time>
+							</li>
+						))}
+					</ol>
+				) : null}
+			</details>
 		</div>
 	);
 });

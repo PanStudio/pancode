@@ -2,12 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
+import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
 import { THEME_COLORS } from "../design/navigation.js";
 import { AppPreferencesPanel } from "../design/pwa.js";
 import { RetryAlert } from "../design/run-inspection.js";
+import { StatusMark } from "../design/status.js";
 import { Keycaps } from "../interaction/Keycaps.js";
 import { formatKeybinding, KEYBINDINGS } from "../interaction/keybindings.js";
+import { requestReport } from "../report/report-events.js";
 import { useShell } from "../shell/shell-context.js";
 import { settingsDestination } from "../shell/shell-model.js";
 import { setThemeChoice, type ThemeChoice, useTheme } from "../shell/theme.js";
@@ -37,6 +40,20 @@ export function GeneralPage({ client }: { client: Client }) {
 	const selection = useWorkspaceSelection(client);
 	const theme = useTheme();
 	const meta = useQuery(metaQuery(client));
+	const workspaceId = selection.id ?? shell?.activeWorkspaceId ?? null;
+	const reports = useQuery({
+		meta: { errorSurface: "inline" },
+		queryKey: ["problem-reports", workspaceId],
+		queryFn: ({ signal }) =>
+			client.call(
+				routes.problemReports,
+				{ params: { id: workspaceId as string }, query: {}, body: {} },
+				undefined,
+				signal,
+			),
+		enabled: workspaceId !== null,
+		retry: false,
+	});
 	return (
 		<section className="general">
 			<div className="panel-heading">
@@ -127,6 +144,59 @@ export function GeneralPage({ client }: { client: Client }) {
 					<button type="button" onClick={() => shell?.openHelp()}>
 						Open the full reference
 					</button>
+				</div>
+			</section>
+
+			<section className="general__block" aria-labelledby="general-support">
+				<div className="general__label">
+					<h2 id="general-support">Support & problem reports</h2>
+					<p>Saved drafts and sent problem reports for the selected project.</p>
+				</div>
+				<div className="general__control">
+					{workspaceId === null ? (
+						<p>Open a project first to view saved drafts or send a problem report.</p>
+					) : (
+						<>
+							<div className="general__actions">
+								<button type="button" onClick={() => requestReport({})}>
+									Report a problem
+								</button>
+								<button type="button" disabled={reports.isFetching} onClick={() => void reports.refetch()}>
+									{reports.isFetching ? "Refreshing…" : "Refresh reports"}
+								</button>
+							</div>
+							{reports.isPending ? <p role="status">Reading problem reports…</p> : null}
+							{reports.error ? (
+								<RetryAlert retry={() => void reports.refetch()}>
+									Problem reports unavailable: {reports.error.message}
+								</RetryAlert>
+							) : null}
+							{reports.data && reports.data.rows.length === 0 ? (
+								<p>No drafts or sent problem reports recorded for this project yet.</p>
+							) : null}
+							{reports.data && reports.data.rows.length > 0 ? (
+								<ul className="general__reports" aria-label="Problem reports">
+									{reports.data.rows.map((row) => (
+										<li key={row.id}>
+											<StatusMark
+												tone={row.state === "sent" ? "success" : "neutral"}
+												label={row.state === "sent" ? "Sent" : "Draft"}
+											/>
+											<span className="general__report-title">
+												{row.title || `${row.kind} report`}
+												<small> · {row.kind}</small>
+											</span>
+											{row.url && /^https?:\/\//.test(row.url) ? (
+												<a className="general__link" href={row.url} target="_blank" rel="noreferrer">
+													Open report
+												</a>
+											) : null}
+										</li>
+									))}
+								</ul>
+							) : null}
+						</>
+					)}
 				</div>
 			</section>
 
