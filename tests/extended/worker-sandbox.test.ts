@@ -1179,6 +1179,8 @@ test("under bwrap a proxied command reaches only its grants through the bridge a
 			`${node} -e "require('http').createServer((q, s) => s.end('own-body')).listen(4555, '127.0.0.1')" & sleep 1.5`,
 			// The sandbox's own server answers on its loopback directly; the proxy env bypasses only loopback.
 			"curl -sS -m 5 http://localhost:4555/; echo",
+			// The setup's node drops NODE_USE_ENV_PROXY for itself only; the command keeps the launch's value.
+			'echo "env-proxy=$NODE_USE_ENV_PROXY"',
 		].join("\n"),
 		{ cwd: workspace, timeoutMs: 60_000, shellSandbox: policy },
 	);
@@ -1186,6 +1188,7 @@ test("under bwrap a proxied command reaches only its grants through the bridge a
 	assert.match(result.stdout, /granted-body/u);
 	assert.match(result.stdout, /\n403\n/u);
 	assert.match(result.stdout, /own-body/u);
+	assert.match(result.stdout, /env-proxy=1\n/u);
 	assert.equal(result.egress?.setupFailed, false);
 	assert.deepEqual(result.egress?.listeningPorts, [4555]);
 	const note = egressResultNote(result.egress) ?? "";

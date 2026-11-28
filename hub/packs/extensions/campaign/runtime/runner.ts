@@ -171,14 +171,17 @@ export async function gradeEntry(
 		for (const check of declared) {
 			if (signal.aborted) break;
 			const result = await verify.check(check.id, { path: project });
+			// A plain command check carries `exit-code` and its exit code decides, as the verify quality policy reads it.
+			const passed = result.validation === "passed" || (result.validation === "exit-code" && result.exitCode === 0);
 			grade.checks.push({
 				id: check.id,
 				execution: result.execution,
 				validation: result.validation,
 				exitCode: result.exitCode,
 				durationMs: result.durationMs,
+				passed,
 			});
-			if (result.validation === "passed") grade.passed++;
+			if (passed) grade.passed++;
 		}
 	} catch (error) {
 		grade.error = errorText(error);
