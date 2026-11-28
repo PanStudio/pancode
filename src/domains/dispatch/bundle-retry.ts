@@ -72,7 +72,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 	}
 
 	function memberRetryAttempt(run: ActiveRun): number {
-		const root = rt.control.controlRootsByAttempt.get(run.runId) ?? run.runId;
+		const root = rt.control.controlRootOf(run.runId);
 		// #231 gives loop repairs the same retry budget without changing the
 		// published lineage ordinal used by route observations and the ledger.
 		return run.lineage.attempt - (rt.control.controlAttempts.get(root)?.lineage.attempt ?? 0);
@@ -82,7 +82,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 	function retryChainIsLive(run: ActiveRun): boolean {
 		if (
 			run.aborted ||
-			rt.control.canceledControlRoots.has(rt.control.controlRootsByAttempt.get(run.runId) ?? run.lineage.rootRunId)
+			rt.control.canceledControlRoots.has(rt.control.controlRootOf(run.runId, run.lineage.rootRunId))
 		)
 			return false;
 		const reservation = run.req.reservation;
@@ -109,7 +109,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 	): RetryScheduleResult {
 		if (rt.drain.draining) return { scheduled: false };
 		const rootRunId = run.lineage.rootRunId;
-		const controlRoot = rt.control.controlRootsByAttempt.get(run.runId) ?? rootRunId;
+		const controlRoot = rt.control.controlRootOf(run.runId, rootRunId);
 		if (!retryChainIsLive(run)) return { scheduled: false };
 		if (providers.getRuntime(run.runtimeId)?.externalAgentLoop?.generatingRetry === "forbidden") {
 			retryBackoff.delete(controlRoot);
@@ -338,6 +338,58 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		return false;
 	}
 
+	function cancelQueuedRetry(
+		finishedRunId: string,
+		entry: RetryQueueEntry,
+		reason: string,
+		settleAssignment: boolean,
+		emitAborted: boolean,
+	): void {
+		clearTimeout(entry.timer);
+		entry.settleCanceled();
+		retryQueue.delete(finishedRunId);
+		suppressRetrySeat(entry.ledgerSeat, "canceled", reason);
+		if (settleAssignment) {
+			rt.runs.settleAssignmentDurably(asAssignmentId(entry.rootRunId), entry.terminalCandidate, "canceled");
+		}
+		if (emitAborted) {
+			context.bus.emit(
+				"run.aborted",
+				{
+					source: "dispatch_abort",
+					runId: finishedRunId,
+					startedAt: null,
+					elapsedMs: null,
+					reason,
+				},
+				rt.runs.runContext(finishedRunId),
+			);
+		}
+		context.bus.emit("run.progressed", {
+			runId: finishedRunId,
+			agentId: entry.agentId,
+			task: entry.task,
+			event: { type: "retry_canceled", attempt: entry.attempt },
+		});
+	}
+
+	function cancelQueuedRetriesForRoot(rootRunId: string): void {
+		writeRootPark.revoke(
+			(parked) => rt.control.controlRootOf(parked.runId, parked.lineage.rootRunId) === rootRunId,
+			"the run was cancelled",
+		);
+		for (const [finishedRunId, retry] of retryQueue) {
+			if (rt.control.controlRootOf(finishedRunId, retry.rootRunId) !== rootRunId) continue;
+			cancelQueuedRetry(
+				finishedRunId,
+				retry,
+				`scheduled retry ${retry.attempt} cancelled by the operator`,
+				retry.rootRunId === rootRunId,
+				true,
+			);
+		}
+	}
+
 	/**
 	 * Settle every queued retry deterministically before shutdown. A cleared
 	 * retry timer would otherwise leave the assignment (and its attached
@@ -347,18 +399,13 @@ export function createRetryMachine(rt: DispatchRuntime) {
 	function settleQueuedAssignmentsForShutdown(): void {
 		writeRootPark.revoke(() => true, "the owning session is shutting down");
 		for (const [finishedRunId, entry] of retryQueue) {
-			clearTimeout(entry.timer);
-			entry.settleCanceled();
-			suppressRetrySeat(entry.ledgerSeat, "canceled", "the owning session is shutting down");
-			if (assignments.get(entry.rootRunId)?.status === "running") {
-				rt.runs.settleAssignmentDurably(asAssignmentId(entry.rootRunId), entry.terminalCandidate, "canceled");
-			}
-			context.bus.emit("run.progressed", {
-				runId: finishedRunId,
-				agentId: entry.agentId,
-				task: entry.task,
-				event: { type: "retry_canceled", attempt: entry.attempt },
-			});
+			cancelQueuedRetry(
+				finishedRunId,
+				entry,
+				"the owning session is shutting down",
+				assignments.get(entry.rootRunId)?.status === "running",
+				false,
+			);
 		}
 		retryQueue.clear();
 		retryBackoff.clear();
@@ -367,6 +414,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 
 	return {
 		assignmentPolicyFor,
+		cancelQueuedRetriesForRoot,
 		completeAssignmentAttempt,
 		failoverModeFor,
 		memberRetryAttempt,
