@@ -11,6 +11,7 @@ import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import type { RunningDelegation } from "./acp-attempt-state.js";
 import { acpToolActionClass } from "./admission-scope.js";
+import { endAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { awaitEventDrain, LOCAL_RUN_NODE, runSettlementReceiptFields, sealRouteDecision } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -449,6 +450,8 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				runJournal,
 				{ terminal, processExitCode: result.exitCode, frameType: null, usage: callUsage?.snapshot()?.facts },
 			);
+			if (delegation.ledgerSeat !== null)
+				endAttemptSeat(delegation.ledgerSeat, receipt, (receipt.safety?.flowRestrictions?.restrictions.length ?? 0) > 0);
 			await runRegistryRef.persist();
 			if (worktreeReceipt?.applied !== true && req.taskWorktree !== undefined) {
 				try {

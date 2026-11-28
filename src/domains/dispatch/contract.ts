@@ -175,6 +175,11 @@ export interface DispatchRequest extends JobSpec {
 	 */
 	ledger?: LedgerSeatRef;
 	/**
+	 * A seat in a collective whose members do not share a board (sequential, pipeline): its attempts' host facts are
+	 * recorded, and the run gets no board and no ledger tool. Ignored when `ledger` is set.
+	 */
+	seat?: LedgerSeatRef;
+	/**
 	 * Absolute root-assignment deadline, preserved through retries. Every dispatched run gets one from its wall clock
 	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), lowered by an explicit deadline or the call's timeout_ms.
 	 */

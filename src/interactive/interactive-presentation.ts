@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
 import { setPresentationTier } from "../core/presentation-tier.js";
