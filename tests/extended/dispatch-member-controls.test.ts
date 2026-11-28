@@ -11,6 +11,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	closeCollective,
 	foldLedger,
+	normalizeLedgerId,
 	openPeerCollective,
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
@@ -725,10 +726,19 @@ describe("dispatch member controls", () => {
 				const envelope = f.contract.getRun(receipt.runId);
 				ok(envelope);
 			}
-			const stored = f.contract.assignments?.getStored(outcome.rootId);
-			ok(stored);
-			strictEqual(stored.status, "succeeded");
-			for (const receipt of outcome.receipts) ok(stored.attempts.includes(receipt.runId));
+			// The root's verdict is its collective's close; the failed first attempt, its retry and the planner ended on it.
+			const root = foldLedger(readLedgerSource(normalizeLedgerId(outcome.rootId)).entries).collectives.find(
+				(view) => view.policy.root === outcome.rootId,
+			);
+			strictEqual(root?.close?.outcome, "succeeded");
+			deepStrictEqual(
+				root?.attempts.map((attempt) => [attempt.end?.run, attempt.end?.outcome]),
+				[
+					[outcome.receipts[0]?.runId, "failed"],
+					[outcome.receipts[1]?.runId, "succeeded"],
+					[outcome.receipts[3]?.runId, "succeeded"],
+				],
+			);
 		} finally {
 			await f.stop();
 		}

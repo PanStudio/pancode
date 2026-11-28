@@ -26,11 +26,11 @@ import type {
 	WorkerPermitAllowance,
 } from "../safety/worker-permit.js";
 import type { AssignmentId, DispatchAssignment } from "./assignment.js";
-import type { DurableAssignmentRecord } from "./assignment-store.js";
 import type { BreakerState } from "./connection-breaker.js";
 import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./detached-batches.js";
 import type { DispatchResultSummaryAllowance, ExecutionRole } from "./execution-role.js";
 import type { GrantState } from "./grant-broker.js";
+import type { LedgerAssignment } from "./ledger-assignment.js";
 import type { DispatchOwner } from "./ownership.js";
 import type { DispatchReservationRecord, ReservationTopology } from "./reservation-store.js";
 import type { ApprovedAssignmentRoute } from "./route-approval.js";
@@ -665,8 +665,8 @@ export interface DispatchContract {
 	readonly assignments?: {
 		/** Live assignment, including its terminal promise and detailed attempt refs. */
 		get(id: AssignmentId | string): DispatchAssignment | null;
-		/** Durable status/history, available after process restart. */
-		getStored(id: AssignmentId | string): DurableAssignmentRecord | null;
+		/** Status and attempt history from the agent ledger, available after process restart. */
+		getStored(id: AssignmentId | string): LedgerAssignment | null;
 		/**
 		 * Resolve once in-flight assignment writes land, so a detached caller's immediate collect sees the assignment.
 		 */

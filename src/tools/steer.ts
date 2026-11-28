@@ -56,13 +56,6 @@ function foreignRunError(
 			message: `steer: run '${runId}' belongs to ${owningSessionPhrase(ownership, owned.sessionId)}; only the session that dispatched it can steer or cancel it`,
 		};
 	}
-	const holder = assignment?.status === "running" ? assignment.processOwner : undefined;
-	if (holder !== undefined && holder.pid !== process.pid) {
-		return {
-			kind: "error",
-			message: `steer: assignment '${runId}' is running in another PanCode process (pid ${holder.pid}); steer or cancel it from that session`,
-		};
-	}
 	return null;
 }
 

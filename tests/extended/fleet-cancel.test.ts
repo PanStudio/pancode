@@ -3,6 +3,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { runFleetCancel, runFleetStop } from "../../src/cli/fleet-cancel.js";
@@ -19,7 +20,6 @@ import {
 	releaseHostLedger,
 } from "../../src/domains/agentives/index.js";
 import { parsePlaybook } from "../../src/domains/agents/playbook.js";
-import { getStoredAssignment, registerAssignment } from "../../src/domains/dispatch/assignment-store.js";
 import { joinAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
 import {
 	clearRootCancelRequest,
@@ -45,10 +45,11 @@ import type { FleetRunPreview } from "../../src/domains/dispatch/fleet-run-previ
 import type { FleetRunOutcome } from "../../src/domains/dispatch/fleet-run-types.js";
 import { sealOrphanedFleetRoots } from "../../src/domains/dispatch/ledger-recovery.js";
 import { openRunRegistry, readFleetRun, writeFleetRun } from "../../src/domains/dispatch/state.js";
-import type { RunLineage } from "../../src/domains/dispatch/types.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
+import { cwdHash } from "../../src/engine/session.js";
 import { launchSessionId } from "../../src/entry/boot/fleet-runs.js";
+import { liveRecordPath, liveSessionsDir } from "../../src/lib/heartbeat/heartbeat.js";
 import { loadKeptTaskWorktree } from "../../src/tools/task-worktree-claims.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -58,6 +59,16 @@ describe("fleet cancel requests", () => {
 		scratch = await isolatePancodeEnv("pancode-fleet-cancel-");
 	});
 	afterEach(() => scratch.restore());
+
+	/** A session's live record naming `pid` as its owner on this host. */
+	const writeLiveRecord = (id: string, pid: number) => {
+		const now = new Date().toISOString();
+		mkdirSync(liveSessionsDir(), { recursive: true });
+		writeFileSync(
+			liveRecordPath(id),
+			`${JSON.stringify({ schema: 1, id, cwd: scratch.dir, cwdHash: cwdHash(scratch.dir), host: hostname(), pid, birth: null, startedAt: now, at: now, surface: "run", version: "0.0.0", user: "u" })}\n`,
+		);
+	};
 
 	/** Run the command with stdout captured and stderr silenced. */
 	const invoke = async (fn: typeof runFleetCancel, args: string[], options: { settleWaitMs?: number } = {}) => {
@@ -177,9 +188,10 @@ describe("fleet cancel requests", () => {
 			status: "running",
 			lineage: { parentRunId: null, rootRunId: live.id, depth: 0, attempt: 0 },
 		});
+		ledger.update(live.id, { sessionId: "owner-alive" });
 		await ledger.persist();
 		// This process is the live owner, and it never applies the request.
-		await registerAssignment(live.id);
+		writeLiveRecord("owner-alive", process.pid);
 
 		for (let i = 0; i < 2; i++) {
 			const { code, out } = await cancel([done.id, "--json"]);
@@ -459,63 +471,88 @@ describe("fleet cancel requests", () => {
 		ok(notices.includes("fleet fleet-dd0002 changed nothing; removed its task worktree"), notices.join("\n"));
 	});
 
-	// A hosted worker publishes the main run as its lineage root, and a running attempt is not yet among the
-	// assignment's finalized attempts, so the owner lookup must not lean on either.
-	const cases = [
-		{ name: "a direct first attempt", hosted: false, retry: false },
-		{ name: "a hosted first attempt", hosted: true, retry: false },
-		{ name: "a hosted retry", hosted: true, retry: true },
-	] as const;
-	for (const { name, hosted, retry } of cases) {
-		it(`seals ${name} whose assignment owner is gone instead of waiting on a request`, async () => {
+	// The owner is the session that dispatched the run, or for a fleet step the root's owner; neither is an
+	// assignment row, and the ledger attempt ends with the sealed run.
+	for (const fleetStep of [false, true]) {
+		it(`seals a ${fleetStep ? "fleet step" : "session run"} whose owner is gone instead of waiting on a request`, async () => {
 			ensurePancodeState();
 			const ledger = openRunRegistry();
-			const created = () =>
-				ledger.create({
-					agentId: "scout",
-					executionRole: "explorer",
-					task: "orphaned work",
-					targetId: "local",
-					wireModelId: "model",
-					runtimeId: "openai",
-					runtimeKind: "http",
-					sessionId: null,
-					cwd: scratch.dir,
-				});
-			const first = created();
-			const row = retry ? created() : first;
-			const lineage: RunLineage = hosted
-				? { parentRunId: retry ? first.id : "main-run", rootRunId: "main-run", depth: 1, attempt: retry ? 1 : 0 }
-				: { parentRunId: null, rootRunId: row.id, depth: 0, attempt: 0 };
-			ledger.update(row.id, { status: "running", lineage });
-			if (retry) ledger.update(first.id, { status: "failed", outcome: "failed", endedAt: new Date().toISOString() });
-			await ledger.persist();
-			await registerAssignment(first.id);
-			const storePath = join(pancodeStateDir(), "assignments.json");
-			const store = JSON.parse(readFileSync(storePath, "utf8"));
-			store.assignments[0].processOwner.processBirthToken = "owner-that-exited";
-			if (retry) store.assignments[0].attempts = [first.id];
-			writeFileSync(storePath, JSON.stringify(store));
-
-			const written: string[] = [];
-			const write = process.stdout.write;
-			process.stdout.write = ((chunk: string) => {
-				written.push(chunk);
-				return true;
-			}) as typeof process.stdout.write;
-			let code: number;
-			try {
-				code = await runFleetCancel([row.id, "--json"]);
-			} finally {
-				process.stdout.write = write;
+			const row = ledger.create({
+				agentId: "scout",
+				executionRole: "explorer",
+				task: "orphaned work",
+				targetId: "local",
+				wireModelId: "model",
+				runtimeId: "openai",
+				runtimeKind: "http",
+				sessionId: "owner-gone",
+				cwd: scratch.dir,
+			});
+			writeLiveRecord("owner-gone", 99_999_999);
+			const ledgerId = normalizeLedgerId("owner-gone");
+			if (fleetStep) {
+				writeFleetRootRecord({ rootId: "fleet-ee0001", playbook: "demo", cwd: scratch.dir, session: "owner-gone" });
+				const ownerFile = join(pancodeStateDir(), "fleet-runs", "owners", "fleet-ee0001.json");
+				const owned = JSON.parse(readFileSync(ownerFile, "utf8"));
+				owned.owner.bootId = "another-boot";
+				writeFileSync(ownerFile, JSON.stringify(owned));
 			}
-			const report = JSON.parse(written.join(""));
-			strictEqual(code, 0);
-			strictEqual(report.version, 1);
-			strictEqual(report.owner, "gone");
-			strictEqual(report.action, "sealed_orphan");
-			strictEqual(getStoredAssignment(first.id)?.status, "canceled");
+			const opened = await openCollective({
+				ledger: ledgerId,
+				origin: "cancel test",
+				...(fleetStep ? { root: "fleet-ee0001" } : {}),
+				tasks: [{ title: "orphaned work", brief: "orphaned work" }],
+				policy: {
+					form: "serialized",
+					audience: "all",
+					carry: "output",
+					failure: "stop",
+					settle: { kind: "all" },
+					workers: 1,
+				},
+			});
+			const seat = await seatAttempt(
+				{ id: ledgerId, collective: opened.collective, task: opened.tasks[0] as string },
+				false,
+			);
+			ok(seat);
+			ok(
+				joinAttemptSeat(seat, {
+					agent: "scout",
+					role: "explorer",
+					run: row.id,
+					node: "local",
+					route: { target: "local", model: "model" },
+					capabilities: {
+						hostFacts: false,
+						readBoard: false,
+						propose: false,
+						peerData: false,
+						directive: false,
+						abort: false,
+					},
+				}),
+			);
+			await releaseHostLedger(ledgerId);
+			ledger.update(row.id, {
+				status: "running",
+				ledgerLocator: { ledger: ledgerId, collective: opened.collective, member: seat.member },
+			});
+			await ledger.persist();
+
+			const { code, out } = await invoke(runFleetCancel, [row.id, "--json"]);
+			const report = JSON.parse(out);
+			deepStrictEqual(
+				[code, report.version, report.owner, report.ownerPid, report.action],
+				[0, 1, "gone", fleetStep ? process.pid : 99_999_999, "sealed_orphan"],
+			);
 			strictEqual(takeRunCancelRequest(row.id), null);
+			const collective = foldLedger(readLedgerSource(ledgerId).entries).collectives.at(-1);
+			deepStrictEqual(
+				[collective?.attempts[0]?.end?.outcome, collective?.attempts[0]?.end?.run, collective?.close?.outcome],
+				["canceled", row.id, "failed"],
+			);
+			if (fleetStep) strictEqual(readFleetRootRecord("fleet-ee0001")?.state, "sealed");
 		});
 	}
 
