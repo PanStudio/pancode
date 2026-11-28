@@ -96,7 +96,7 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 		writeFileSync(join(fixture, ".env"), "FIXTURE_SECRET=hunter2\n");
 		writeFileSync(
 			join(scratch.root, "roster.yaml"),
-			"roster:\n  - target: mock-chat\n    model: mock-model\n    label: mock\n  - target: absent-target\n    model: nope\n    thinking: low\n",
+			"roster:\n  - connection: mock-chat\n    model: mock-model\n    label: mock\n  - connection: absent-target\n    model: nope\n    thinking: low\n",
 		);
 		writeFileSync(join(scratch.root, "answers.yaml"), "answers:\n  - id: plan-introduction\n    choice: Approve\n");
 	});
@@ -172,8 +172,12 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 			strictEqual(typeof entry.metrics.refusals.toolRefusals, "number");
 			strictEqual(typeof entry.metrics.loopGuardBlocks, "number");
 			strictEqual(typeof entry.wallMs, "number");
-			const saved = JSON.parse(readFileSync(join(entry.dir, "entry.json"), "utf8")) as { label: string; status: string };
-			deepStrictEqual([saved.label, saved.status], [entry.label, entry.status]);
+			const saved = JSON.parse(readFileSync(join(entry.dir, "entry.json"), "utf8")) as {
+				label: string;
+				status: string;
+				connection: string;
+			};
+			deepStrictEqual([saved.label, saved.status, saved.connection], [entry.label, entry.status, entry.connection]);
 			ok(existsSync(join(entry.dir, "project", "README.md")), "each entry works in its own fixture copy");
 			// Under an OS sandbox the pack reads a secret file as masked, and copies it empty.
 			strictEqual(
@@ -210,7 +214,7 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 		strictEqual(reused.status, 2, "a used --out is refused before anything runs");
 
 		// A gate the answers file does not script ends the run as unscripted, and the gate still counts as reached.
-		writeFileSync(join(scratch.root, "only-mock.yaml"), "roster:\n  - target: mock-chat\n    model: mock-model\n");
+		writeFileSync(join(scratch.root, "only-mock.yaml"), "roster:\n  - connection: mock-chat\n    model: mock-model\n");
 		writeFileSync(
 			join(scratch.root, "other-answers.yaml"),
 			"answers:\n  - id: results-acceptance\n    choice: Approve\n",
@@ -236,7 +240,7 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 		strictEqual((JSON.parse(stopped.stdout) as { verdict: { aggregate: string } }).verdict.aggregate, "fail");
 
 		// --exit-code lets the verdict reach the exit code: a roster where no entry completed exits 1 (C19).
-		writeFileSync(join(scratch.root, "only-broken.yaml"), "roster:\n  - target: absent-target\n    model: nope\n");
+		writeFileSync(join(scratch.root, "only-broken.yaml"), "roster:\n  - connection: absent-target\n    model: nope\n");
 		const gated = await cli(
 			[...campaignArgs("only-broken.yaml", "answers.yaml", join(scratch.root, "out3")), "--json", "--exit-code"],
 			{ env: scratch.env, cwd: scratch.root },
@@ -248,7 +252,7 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 	it("--repeat runs the roster once per pass, and each entry keeps its run's completion and verification", async () => {
 		writeFileSync(
 			join(scratch.root, "repeat.yaml"),
-			"roster:\n  - target: mock-chat\n    model: mock-model\n    label: mock\n",
+			"roster:\n  - connection: mock-chat\n    model: mock-model\n    label: mock\n",
 		);
 		const out = join(scratch.root, "out-repeat");
 		const result = await cli(
