@@ -37,6 +37,7 @@ import {
 	repairExtensionInstallRecords,
 } from "../../src/domains/extensions/state.js";
 import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import {
 	createShareArchive,
 	importShareArchive,
@@ -58,7 +59,9 @@ function installTrusted(source: string, project: string, options: { force?: bool
 	const result = installExtension(source, { cwd: project, scope: "project", ...options });
 	trustProjectPackages(project, "extensions");
 	const extension = result.extension
-		? listInstalledExtensions(project, { scope: "project", all: true }).find((entry) => entry.id === result.extension?.id)
+		? listInstalledExtensions(readServedPlugins, project, { scope: "project", all: true }).find(
+				(entry) => entry.id === result.extension?.id,
+			)
 		: undefined;
 	return { ...result, extension };
 }
@@ -212,7 +215,7 @@ describe("harness extension package boundary", () => {
 		linkSync(join(outside, "shared.md"), join(installedRoot, "shared.md"));
 		throws(() => extensionContentDigest(installedRoot), /hard-linked file/u);
 
-		const [entry] = listInstalledExtensions(project, { scope: "project" });
+		const [entry] = listInstalledExtensions(readServedPlugins, project, { scope: "project" });
 		strictEqual(entry?.loadable, false);
 		ok(entry?.diagnostics.some((diagnostic) => diagnostic.message.includes("hard-linked file")));
 	});
@@ -354,7 +357,7 @@ describe("harness extension package boundary", () => {
 		strictEqual(lstatSync(fifoPath).isFIFO(), true);
 		throws(() => extensionContentDigest(installedRoot), /unsupported filesystem entry/u);
 
-		const [entry] = listInstalledExtensions(project, { scope: "project" });
+		const [entry] = listInstalledExtensions(readServedPlugins, project, { scope: "project" });
 		strictEqual(entry?.loadable, false);
 		ok(entry?.diagnostics.some((diagnostic) => diagnostic.message.includes("unsupported filesystem entry")));
 	});
@@ -372,7 +375,7 @@ describe("harness extension package boundary", () => {
 		throws(() => extensionContentDigest(installedRoot), /symbolic link escapes the extension root/u);
 
 		strictEqual(loadManifestFromRoot(installedRoot).valid, true, "the manifest itself is well formed");
-		const [entry] = listInstalledExtensions(project);
+		const [entry] = listInstalledExtensions(readServedPlugins, project);
 		strictEqual(entry?.valid, false);
 		strictEqual(entry?.effective, false);
 		strictEqual(entry?.loadable, false);
@@ -412,7 +415,7 @@ describe("harness extension package boundary", () => {
 		ok(forced.diagnostics.some((diagnostic) => diagnostic.message.includes("escapes the extension root")));
 		const installedRoot = join(project, ".pancode", "extensions", "staged-rollback");
 		strictEqual(readFileSync(join(installedRoot, "marker.txt"), "utf8"), "original\n");
-		const [preserved] = listInstalledExtensions(project, { scope: "project" });
+		const [preserved] = listInstalledExtensions(readServedPlugins, project, { scope: "project" });
 		strictEqual(preserved?.loadable, true);
 		strictEqual(preserved?.provenance?.contentDigest, originalDigest);
 		strictEqual(preserved?.observedContentDigest, originalDigest);
@@ -451,7 +454,7 @@ describe("harness extension package boundary", () => {
 		ok(forced.diagnostics.some((diagnostic) => diagnostic.message.includes("injected state commit failure")));
 		const installedRoot = join(project, ".pancode", "extensions", "state-rollback");
 		strictEqual(readFileSync(join(installedRoot, "marker.txt"), "utf8"), "original\n");
-		const [preserved] = listInstalledExtensions(project, { scope: "project" });
+		const [preserved] = listInstalledExtensions(readServedPlugins, project, { scope: "project" });
 		strictEqual(preserved?.loadable, true);
 		strictEqual(preserved?.provenance?.contentDigest, originalDigest);
 	});
@@ -466,7 +469,7 @@ describe("harness extension package boundary", () => {
 		const installedRoot = join(project, ".pancode", "extensions", "drift-contract");
 		writeFileSync(join(installedRoot, "hooks.yaml"), "# changed after install\n[]\n");
 
-		const [drifted] = listInstalledExtensions(project, { scope: "project" });
+		const [drifted] = listInstalledExtensions(readServedPlugins, project, { scope: "project" });
 		strictEqual(drifted?.valid, false);
 		strictEqual(drifted?.effective, false);
 		strictEqual(drifted?.loadable, false);
@@ -492,7 +495,7 @@ describe("harness extension package boundary", () => {
 
 		const installed = installTrusted(source, project).extension;
 		ok(installed?.loadable);
-		const [record] = listInstalledExtensionRecords(project, { scope: "project", all: true });
+		const [record] = listInstalledExtensionRecords(readServedPlugins, project, { scope: "project", all: true });
 		ok(record?.entry.provenance);
 		strictEqual(record.entry.provenance.id, "captured-provenance");
 		strictEqual(record.entry.provenance.scope, "project");
@@ -512,7 +515,7 @@ describe("harness extension package boundary", () => {
 		const absentProject = scratch();
 		const absentRoot = join(absentProject, ".pancode", "extensions", "absent-state");
 		writeManifest(absentRoot, "absent-state");
-		const [absent] = listInstalledExtensions(absentProject, { scope: "project" });
+		const [absent] = listInstalledExtensions(readServedPlugins, absentProject, { scope: "project" });
 		strictEqual(absent?.loadable, false);
 		ok(absent?.diagnostics.some((diagnostic) => diagnostic.message.includes("install state is absent")));
 
@@ -520,7 +523,7 @@ describe("harness extension package boundary", () => {
 		const corruptBase = join(corruptProject, ".pancode", "extensions");
 		writeManifest(join(corruptBase, "corrupt-state"), "corrupt-state");
 		writeFileSync(join(corruptBase, "state.json"), "{ not-json\n");
-		const [corrupt] = listInstalledExtensions(corruptProject, { scope: "project" });
+		const [corrupt] = listInstalledExtensions(readServedPlugins, corruptProject, { scope: "project" });
 		strictEqual(corrupt?.loadable, false);
 		ok(corrupt?.diagnostics.some((diagnostic) => diagnostic.message.includes("install state is corrupt")));
 	});
@@ -538,7 +541,7 @@ describe("harness extension package boundary", () => {
 		writeFileSync(statePath, JSON.stringify(state));
 		trustProjectPackages(project, "extensions");
 
-		const listed = listInstalledExtensions(project, { scope: "project", all: true });
+		const listed = listInstalledExtensions(readServedPlugins, project, { scope: "project", all: true });
 		strictEqual(listed.find((entry) => entry.id === "kept-record")?.loadable, true);
 		const old = listed.find((entry) => entry.id === "old-record");
 		strictEqual(old?.loadable, false);
@@ -572,7 +575,7 @@ describe("harness extension package boundary", () => {
 		writeFileSync(join(removeRoot, "marker.txt"), "preserve remove bytes\n", "utf8");
 		const corruptState = "{ definitely-not-json\n";
 		writeFileSync(join(removeBase, "state.json"), corruptState, "utf8");
-		listInstalledExtensions(removeProject, { scope: "project" });
+		listInstalledExtensions(readServedPlugins, removeProject, { scope: "project" });
 		strictEqual(readFileSync(join(removeBase, "state.json"), "utf8"), corruptState, "inspection stays read-only");
 
 		const removed = removeExtension("corrupt-remove", { cwd: removeProject, scope: "project" });
@@ -585,7 +588,7 @@ describe("harness extension package boundary", () => {
 			"preserve remove bytes\n",
 		);
 		strictEqual(existsSync(removeRoot), false);
-		deepStrictEqual(listInstalledExtensions(removeProject, { scope: "project" }), []);
+		deepStrictEqual(listInstalledExtensions(readServedPlugins, removeProject, { scope: "project" }), []);
 
 		const reinstallProject = scratch();
 		const reinstallBase = join(reinstallProject, ".pancode", "extensions");
@@ -639,9 +642,9 @@ describe("harness extension package boundary", () => {
 			imported.diagnostics.filter((diagnostic) => diagnostic.type !== "warning"),
 			[],
 		);
-		strictEqual(listInstalledExtensions(destination, { scope: "project" })[0]?.loadable, false);
+		strictEqual(listInstalledExtensions(readServedPlugins, destination, { scope: "project" })[0]?.loadable, false);
 		trustProjectPackages(destination, "extensions");
-		const [installed] = listInstalledExtensions(destination, { scope: "project" });
+		const [installed] = listInstalledExtensions(readServedPlugins, destination, { scope: "project" });
 		strictEqual(installed?.id, "shared-extension");
 		strictEqual(installed?.loadable, true);
 		ok(installed?.provenance?.contentDigest);
@@ -712,7 +715,7 @@ describe("harness extension package boundary", () => {
 			),
 		);
 		trustProjectPackages(destination, "extensions");
-		const [installed] = listInstalledExtensions(destination, { scope: "project" });
+		const [installed] = listInstalledExtensions(readServedPlugins, destination, { scope: "project" });
 		strictEqual(installed?.loadable, true);
 		strictEqual(readFileSync(join(oldRoot, "marker.txt"), "utf8"), "verified archive bytes\n");
 	});

@@ -9,6 +9,7 @@ import { type ExtensionRuntimeHookExecutor, RUNTIME_V2_LIMITS } from "../../src/
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import type { HookReceipt } from "../../src/domains/middleware/index.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import {
 	buildExtensionRuntimeHooks,
 	buildWorkerExtensionHooks,
@@ -50,7 +51,7 @@ async function workerGate(t: TestContext, hook: ExtensionRuntimeHookExecutor["ho
 	const bridge = createExtensionRuntimeHookBridge();
 	bridge.bind({ hook, notify: () => {} });
 	const receipts: HookReceipt[] = [];
-	const packages = listInstalledExtensions(workspace, { all: true });
+	const packages = listInstalledExtensions(readServedPlugins, workspace, { all: true });
 	const hooks = buildExtensionRuntimeHooks(packages, bridge, {
 		generation: 1,
 		recordReceipt: (receipt) => receipts.push(receipt),
