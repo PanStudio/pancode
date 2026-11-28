@@ -15,7 +15,12 @@ import type { BashTranscriptExecution } from "../renderers/tool-execution.js";
 import { renderBashTranscriptExecution } from "../renderers/tool-execution.js";
 import type { EditorSubmitScope } from "./scope.js";
 
-export function createEditorBash(scope: EditorSubmitScope) {
+export function createEditorBash(
+	scope: Pick<
+		EditorSubmitScope,
+		"deps" | "shuttingDown" | "activeEditorBash" | "markEditorBashStop" | "activeEditorBashSettlement"
+	>,
+) {
 	const { deps } = scope;
 	const runEditorBash = (text: string): boolean => {
 		const parsed = parseEditorBashCommand(text);
@@ -161,7 +166,6 @@ export function createEditorBash(scope: EditorSubmitScope) {
 			}
 		})();
 		scope.activeEditorBashSettlement = settlement;
-		void settlement;
 		return true;
 	};
 

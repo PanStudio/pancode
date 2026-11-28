@@ -17,6 +17,7 @@ import {
 	enableExtension,
 	type InstalledExtension,
 	installExtension,
+	listExtensionEntries,
 	listInstalledExtensions,
 	readExtensionInstallRecord,
 	removeExtension,
@@ -361,9 +362,7 @@ async function runOperatorCommand(parsed: Parsed): Promise<number> {
 		process.stderr.write("usage: pancode extensions run <id> <command> [--json] -- [arguments]\n");
 		return 2;
 	}
-	const selected = listInstalledExtensions(readServedPlugins, process.cwd(), { all: true }).find(
-		(entry) => entry.id === id && entry.loadable,
-	);
+	const selected = listExtensionEntries(process.cwd(), { all: true }).find((entry) => entry.id === id && entry.loadable);
 	if (!selected?.runtimeV2?.commands.some((entry) => entry.name === command)) {
 		printError(`extension ${id} has no eligible operator command '${command}'`);
 		return 1;
@@ -383,7 +382,7 @@ interface PackVerb {
 /** The verbs installed, loadable extensions declare; a verb two extensions both claim is left out of both. */
 function installedPackVerbs(workspace: string): { verbs: PackVerb[]; contested: Map<string, string[]> } {
 	const claimed = new Map<string, PackVerb[]>();
-	for (const entry of listInstalledExtensions(readServedPlugins, workspace, { all: true })) {
+	for (const entry of listExtensionEntries(workspace, { all: true })) {
 		if (!entry.loadable || !entry.runtimeV2?.cli) continue;
 		for (const verb of entry.runtimeV2.cli) {
 			const list = claimed.get(verb.verb) ?? [];
@@ -502,7 +501,7 @@ interface AbsentPackVerb {
  * hub index lists it and it is not installed. Null when no extension PanCode knows declares the verb.
  */
 function absentPackVerb(verb: string, workspace: string): AbsentPackVerb | null {
-	const installed = listInstalledExtensions(readServedPlugins, workspace, { all: true }).find((entry) =>
+	const installed = listExtensionEntries(workspace, { all: true }).find((entry) =>
 		entry.runtimeV2?.cli?.some((declared) => declared.verb === verb),
 	);
 	if (installed !== undefined)
@@ -682,7 +681,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 		return 2;
 	}
 	const cwd = process.cwd();
-	const extension = listInstalledExtensions(readServedPlugins, cwd, { all: true }).find(
+	const extension = listExtensionEntries(cwd, { all: true }).find(
 		(entry) => entry.id === id && (parsed.scope ? entry.scope === parsed.scope : entry.effective),
 	);
 	if (!extension || extension.scope === "dev") {
