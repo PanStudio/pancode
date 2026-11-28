@@ -114,7 +114,7 @@ try {
 				outcome: "pass",
 				subjects: [{ runId: "member-two", digest: "b".repeat(64) }],
 				decider: { runId: "member-one", digest: "c".repeat(64) },
-				correlation: { agent: false, target: true, modelFamily: false, runtime: true, node: true, independent: true },
+				correlation: { agent: false, connection: true, modelFamily: false, runtime: true, node: true, independent: true },
 				createdAt: stamp(7),
 			},
 			{ stateDir: state, telemetry: context },

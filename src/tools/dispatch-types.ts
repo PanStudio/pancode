@@ -26,7 +26,7 @@ export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | 
 
 export interface DispatchCouncilMember {
 	label: string;
-	target: string;
+	connection: string;
 	model?: string;
 	thinking?: string;
 	color?: string;
@@ -51,7 +51,7 @@ export interface DispatchReviewSettings {
 	maxCycles: number;
 	node?: string;
 	model?: string;
-	target?: string;
+	connection?: string;
 	/** Immutable per-cycle builder/reviewer pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
@@ -59,8 +59,8 @@ export interface DispatchReviewSettings {
 export interface DispatchCompeteSettings {
 	candidates: number;
 	/** Per-candidate route pins in candidate order, when the call named one per candidate. */
-	candidateRoutes?: ReadonlyArray<{ target?: string; model?: string }>;
-	judge?: { agent?: string; model?: string; target?: string; node?: string };
+	candidateRoutes?: ReadonlyArray<{ connection?: string; model?: string }>;
+	judge?: { agent?: string; model?: string; connection?: string; node?: string };
 	/** Immutable per-candidate and judge pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
@@ -150,10 +150,7 @@ export interface DispatchToolDeps {
 	/** Whether OS sandboxing is active for this session; absent defaults conservatively to `"unenforced"` (D15). */
 	getSandboxIsolation?: () => "enforced" | "unenforced";
 	getCostCeilingUsd?: () => number;
-	/** Settings rosters: a member names its connection as `connection`, the settings key. */
-	getWorkerRosters?: () => Readonly<
-		Record<string, { members: ReadonlyArray<Omit<DispatchCouncilMember, "target"> & { connection: string }> }>
-	>;
+	getWorkerRosters?: () => Readonly<Record<string, { members: ReadonlyArray<DispatchCouncilMember> }>>;
 	/** Which optional schema blocks this session advertises; absent means every block. */
 	getSchemaComposition?: () => DispatchSchemaComposition;
 	/**

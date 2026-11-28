@@ -36,13 +36,11 @@ export function councilSettingsFromArgs(
 	if (rosterName !== undefined) {
 		const roster = deps.getWorkerRosters?.()[rosterName];
 		if (roster === undefined) return { ok: false, message: `council_roster_unknown: ${rosterName}` };
-		// A roster member names its connection and thinking level by their settings
-		// keys; the council member carries them as `target` and `thinking`.
+		// A roster member names its thinking level by its settings key; the council member carries it as `thinking`.
 		members = roster.members.map((member) => {
-			const { thinkingLevel, connection, ...rest } = member as typeof member & { thinkingLevel?: string };
+			const { thinkingLevel, ...rest } = member as typeof member & { thinkingLevel?: string };
 			return {
 				...rest,
-				target: connection,
 				...(rest.thinking === undefined && thinkingLevel ? { thinking: thinkingLevel } : {}),
 			};
 		});
@@ -52,8 +50,8 @@ export function councilSettingsFromArgs(
 		for (const raw of args.members) {
 			if (!isRecord(raw)) return { ok: false, message: "council_members_out_of_range" };
 			const label = stringArg(raw, "label");
-			const target = stringArg(raw, "connection");
-			if (label === undefined || target === undefined || !COUNCIL_LABEL.test(label)) {
+			const connection = stringArg(raw, "connection");
+			if (label === undefined || connection === undefined || !COUNCIL_LABEL.test(label)) {
 				return { ok: false, message: "council_members_out_of_range" };
 			}
 			const model = stringArg(raw, "model");
@@ -61,7 +59,7 @@ export function councilSettingsFromArgs(
 			const agent = stringArg(raw, "agent");
 			members.push({
 				label,
-				target,
+				connection,
 				...(model ? { model } : {}),
 				...(thinking ? { thinking } : {}),
 				...(agent ? { agent } : {}),
@@ -102,7 +100,7 @@ export function councilSettingsFromArgs(
 		? Object.fromEntries(
 				["agent", "model", "connection", "node"].flatMap((key) => {
 					const value = stringArg(args.judge as Record<string, unknown>, key);
-					return value === undefined ? [] : [[key === "connection" ? "target" : key, value]];
+					return value === undefined ? [] : [[key, value]];
 				}),
 			)
 		: undefined;
@@ -139,8 +137,8 @@ export function reviewSettingsFromArgs(
 	if (node) review.node = node;
 	const model = stringArg(record, "model");
 	if (model) review.model = model;
-	const target = stringArg(record, "connection");
-	if (target) review.target = target;
+	const connection = stringArg(record, "connection");
+	if (connection) review.connection = connection;
 	return { ok: true, review };
 }
 
@@ -151,7 +149,7 @@ export function competeSettingsFromArgs(args: Record<string, unknown>):
 			message: string;
 	  } {
 	let candidates = COMPETE_MIN_CANDIDATES;
-	let candidateRoutes: Array<{ target?: string; model?: string }> | undefined;
+	let candidateRoutes: Array<{ connection?: string; model?: string }> | undefined;
 	const candidatesMessage = `dispatch: candidates must be an integer ${COMPETE_MIN_CANDIDATES}..${COMPETE_MAX_CANDIDATES} or a list of ${COMPETE_MIN_CANDIDATES}..${COMPETE_MAX_CANDIDATES} {connection, model} entries`;
 	if (Array.isArray(args.candidates)) {
 		if (args.candidates.length < COMPETE_MIN_CANDIDATES || args.candidates.length > COMPETE_MAX_CANDIDATES) {
@@ -166,10 +164,10 @@ export function competeSettingsFromArgs(args: Record<string, unknown>):
 			) {
 				return { ok: false, message: candidatesMessage };
 			}
-			const target = stringArg(entry, "connection");
+			const connection = stringArg(entry, "connection");
 			const model = stringArg(entry, "model");
 			candidateRoutes.push({
-				...(target !== undefined ? { target } : {}),
+				...(connection !== undefined ? { connection } : {}),
 				...(model !== undefined ? { model } : {}),
 			});
 		}
@@ -190,10 +188,10 @@ export function competeSettingsFromArgs(args: Record<string, unknown>):
 	}
 	const routes = candidateRoutes !== undefined ? { candidateRoutes } : {};
 	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...routes } };
-	const judge: { agent?: string; model?: string; target?: string; node?: string } = {};
+	const judge: NonNullable<DispatchCompeteSettings["judge"]> = {};
 	for (const key of ["agent", "model", "connection", "node"] as const) {
 		const value = stringArg(args.judge, key);
-		if (value !== undefined) judge[key === "connection" ? "target" : key] = value;
+		if (value !== undefined) judge[key] = value;
 	}
 	return { ok: true, compete: { candidates, ...routes, judge } };
 }

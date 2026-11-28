@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,6 +13,7 @@ import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import { telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
 import { capacityDrain, setCapacityDraining } from "../../src/domains/dispatch/capacity-lease.js";
 import { compileExecutionPlan, executionPlanIdentityHash } from "../../src/domains/dispatch/execution-plan.js";
+import { gateRouteCorrelation } from "../../src/domains/dispatch/execution-role.js";
 import type { ExecutionStepResult } from "../../src/domains/dispatch/execution-scheduler.js";
 import { rememberSessionFleetNode } from "../../src/domains/dispatch/fleet-placement-preference.js";
 import {
@@ -281,6 +282,38 @@ describe("fleet lifecycle boundary", () => {
 		const materialized = await materializePendingGateDecision(recoveredHandle);
 		strictEqual(materialized.artifact.integrity.digest, decision.integrity.digest);
 		deepStrictEqual(verifyGateDecisionArtifact(materialized.artifact), { ok: true });
+	});
+
+	it("seals the shared-connection correlation dimension as connection and refuses a target-keyed one", async () => {
+		scratch = await newScratchPancodeHome("pancode-gate-correlation-");
+		const facts = { agentId: "coder", targetId: "local-a", wireModelId: "gpt-6-luna", runtimeId: "pi", nodeId: "local" };
+		const shared = gateRouteCorrelation(facts, { ...facts, agentId: "verifier", wireModelId: "claude-opus-5-5" });
+		strictEqual(shared.connection, true);
+		ok(shared.dimensions.includes("connection"));
+		ok(!shared.dimensions.includes("target"));
+		const { dimensions: _dimensions, ...correlation } = shared;
+		const handle = stagePendingGateDecision(
+			{
+				group: "correlation",
+				topology: "review",
+				cycle: 1,
+				outcome: "pass",
+				subjects: [{ runId: "subject-run", digest: "a".repeat(64) }],
+				decider: { runId: "decider-run", digest: "b".repeat(64) },
+				correlation,
+				createdAt: "2026-09-01T00:00:00.000Z",
+			},
+			{
+				stateDir: join(scratch, "state"),
+				telemetry: { sessionId: null, runId: "correlation", agent: { role: "coordinator", id: "correlation" } },
+			},
+		);
+		const { artifact } = await materializePendingGateDecision(handle);
+		strictEqual(artifact.correlation?.connection, true);
+		deepStrictEqual(verifyGateDecisionArtifact(artifact), { ok: true });
+		const { connection, ...rest } = correlation;
+		const targetKeyed = { ...artifact, correlation: { ...rest, target: connection } } as unknown as typeof artifact;
+		deepStrictEqual(verifyGateDecisionArtifact(targetKeyed), { ok: false, reason: "gate decision correlation invalid" });
 	});
 
 	it("recovers an artifact without its event once, in its staged owner, and retains failed publications", async () => {

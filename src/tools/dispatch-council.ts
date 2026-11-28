@@ -358,7 +358,7 @@ export async function runCouncil(
 									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 								}
 							: {}),
-						connection: member.target,
+						connection: member.connection,
 						...(member.model ? { model: member.model } : {}),
 						...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
 						gate: {
@@ -485,7 +485,7 @@ export async function runCouncil(
 					subjects: finalRuns.map((run) => subjectRef(run.receipt)),
 				},
 				council: { group, label: "synthesis", round: council.rounds },
-				...(council.judge?.target ? { connection: council.judge.target } : {}),
+				...(council.judge?.connection ? { connection: council.judge.connection } : {}),
 				...(council.judge?.model ? { model: council.judge.model } : {}),
 				...(council.judge?.node ? { node: council.judge.node } : {}),
 				...(base.plan ? { plan: base.plan } : {}),

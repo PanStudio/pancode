@@ -78,6 +78,11 @@ import { planFacts, planRouteSources, readDispatchPlan } from "../../src/interac
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import type { WorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
+import {
+	competeSettingsFromArgs,
+	councilSettingsFromArgs,
+	reviewSettingsFromArgs,
+} from "../../src/tools/dispatch-admission/settings.js";
 import { createDispatchAdmissionController } from "../../src/tools/dispatch-admission.js";
 import { dispatchRequestsFromArgs } from "../../src/tools/dispatch-arguments.js";
 import { normalizeDispatchAdmission } from "../../src/tools/dispatch-normalize.js";
@@ -180,6 +185,43 @@ describe("dispatch admission boundary", () => {
 				errors: ["allowedCandidates must be a non-empty array of exact {agentId, connection, model, node} tuples"],
 			},
 		);
+	});
+
+	it("carries council, review and compete routes under the connection key from the call and the settings roster", () => {
+		const deps = {
+			getAgentSpecs: () => [],
+			getWorkerRosters: () => ({
+				pair: {
+					members: [
+						{ label: "east", connection: "mini", model: "gemma", thinkingLevel: "low" },
+						{ label: "west", connection: "cloud" },
+					],
+				},
+			}),
+		} as unknown as DispatchToolDeps;
+		const judge = { agent: "verifier", connection: "cloud", model: "opus" };
+		const rostered = councilSettingsFromArgs({ roster: "pair", synthesis: "judge", judge }, deps);
+		ok(rostered.ok);
+		deepStrictEqual(rostered.council.members, [
+			{ label: "east", connection: "mini", model: "gemma", thinking: "low" },
+			{ label: "west", connection: "cloud" },
+		]);
+		deepStrictEqual(rostered.council.judge, judge);
+		const pair = [
+			{ label: "north", connection: "cloud" },
+			{ label: "south", connection: "mini", model: "gemma" },
+		];
+		const named = councilSettingsFromArgs({ members: pair }, deps);
+		ok(named.ok);
+		deepStrictEqual(named.council.members, pair);
+		const review = reviewSettingsFromArgs({ review: { connection: "cloud" } });
+		ok(review.ok);
+		strictEqual(review.review?.connection, "cloud");
+		const compete = competeSettingsFromArgs({ candidates: [{ connection: "mini" }, { model: "opus" }], judge });
+		ok(compete.ok);
+		deepStrictEqual(compete.compete.candidateRoutes, [{ connection: "mini" }, { model: "opus" }]);
+		deepStrictEqual(compete.compete.judge, judge);
+		ok(!JSON.stringify([rostered, named, review, compete]).includes("target"));
 	});
 
 	it("refuses a harness-origin coder in dispatch and preview and admits shadow Scout to worker creation", async () => {

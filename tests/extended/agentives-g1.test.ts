@@ -1111,8 +1111,8 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 				{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
 				{
 					members: [
-						{ label: "ok", target: "openai-codex", model: "gpt-6-luna" },
-						{ label: "broken", target: "openai-codex", model: "missing-model" },
+						{ label: "ok", connection: "openai-codex", model: "gpt-6-luna" },
+						{ label: "broken", connection: "openai-codex", model: "missing-model" },
 					],
 					rounds: 1,
 					synthesis: "none",
@@ -1138,8 +1138,8 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 				{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
 				{
 					members: [
-						{ label: "a", target: "openai-codex", model: "missing-a" },
-						{ label: "b", target: "openai-codex", model: "missing-b" },
+						{ label: "a", connection: "openai-codex", model: "missing-a" },
+						{ label: "b", connection: "openai-codex", model: "missing-b" },
 					],
 					rounds: 1,
 					synthesis: "none",

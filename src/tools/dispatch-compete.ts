@@ -87,7 +87,7 @@ function competeCorrelation(
 	const any = (field: Exclude<keyof GateDecisionCorrelation, "independent">) => each.some((entry) => entry[field]);
 	return {
 		agent: any("agent"),
-		target: any("target"),
+		connection: any("connection"),
 		modelFamily: any("modelFamily"),
 		runtime: any("runtime"),
 		node: any("node"),
@@ -308,7 +308,7 @@ function buildCompeteJudgeRequest(input: {
 			packet: packetProvenance(judgePacket),
 		},
 		...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
-		...(compete.judge?.target !== undefined ? { connection: compete.judge.target } : {}),
+		...(compete.judge?.connection !== undefined ? { connection: compete.judge.connection } : {}),
 		...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
 		...(base.plan !== undefined ? { plan: base.plan } : {}),
 		...(base.parentToolCallId !== undefined ? { parentToolCallId: base.parentToolCallId } : {}),
