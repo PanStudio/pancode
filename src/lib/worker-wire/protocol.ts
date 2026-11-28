@@ -6,6 +6,8 @@ import { isFlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { sha256Hex } from "../../core/hash.js";
 import { type ModelRunInfo, parseModelRunInfo } from "../../core/model-tier.js";
 import { isRecord } from "../../core/type-guards.js";
+import type { LedgerDelivery } from "./peer-data.js";
+import { parseLedgerDeliveries } from "./peer-data.js";
 /**
  * Worker wire protocol: lanes, bounds, and the attestation frame schema.
  *
@@ -478,6 +480,8 @@ export interface WorkerLedgerDeltaFrame {
 	entries: AgentLedgerWireEntry[];
 	flows: Record<string, FlowRestrictionSet>;
 	acks: LedgerAck[];
+	/** Messages addressed to this attempt, handed over once as peer data at its next turn boundary (spec 5.3). */
+	deliver?: LedgerDelivery[];
 }
 
 /**
@@ -510,6 +514,8 @@ export interface WorkerLedgerPage {
 	cursor: number;
 	entries: AgentLedgerEntry[];
 	acks: LedgerAck[];
+	/** Messages handed to this attempt as peer data; absent when the page carries none. */
+	deliver?: LedgerDelivery[];
 	/** Entries dropped because they were malformed or cited a flow set the page did not carry intact. */
 	dropped: number;
 }
@@ -551,7 +557,8 @@ export function parseLedgerDeltaFrame(value: unknown): WorkerLedgerPage | null {
 		const ack = parseLedgerAck(candidate);
 		if (ack !== null) acks.push(ack);
 	}
-	return { view: value.view, cursor, entries, acks, dropped };
+	const deliver = parseLedgerDeliveries(value.deliver);
+	return { view: value.view, cursor, entries, acks, ...(deliver.length > 0 ? { deliver } : {}), dropped };
 }
 
 /**
@@ -1190,6 +1197,7 @@ const RECEIPT_BEARING_BULK_TYPES = new Set([
 	"pancode_permission_resolved",
 	"pancode_permission_grant_execution",
 	"pancode_steer_received",
+	"pancode_steer_rejected",
 	"pancode_repository_instructions",
 	"pancode_tool_start",
 	"pancode_tool_finish",

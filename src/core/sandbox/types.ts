@@ -365,6 +365,11 @@ export interface SandboxAvailability {
 	 * Absent when no usable binary exists at all.
 	 */
 	found?: string;
+	/**
+	 * True when the sandbox probe timed out under load (`ETIMEDOUT`) even after
+	 * retrying once, rather than proving the backend absent or unsupported.
+	 */
+	timedOut?: true;
 }
 
 export const RESOURCE_LIMIT_KEYS = ["memoryMiB", "tasks", "cpuPercent"] as const;

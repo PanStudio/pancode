@@ -266,7 +266,7 @@ function SessionTrends({
 					<table className="operator-table">
 						<thead>
 							<tr>
-								<th scope="col">Task · first record</th>
+								<th scope="col">Session · first record</th>
 								<th scope="col">Calls</th>
 								<th scope="col">Tokens</th>
 								<th scope="col">USD</th>

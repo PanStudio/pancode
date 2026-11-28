@@ -86,7 +86,7 @@ the repository handbook are enforced by `pnpm run lint`.
 - Strict types: optional properties are spread in, never assigned
   `undefined`; relative imports end in `.js`; type imports use `import type`.
 - Hub edits: bump the version in `SKILL.md` and `plugin.json`, then
-  `pnpm run skills:pin` and `pnpm run hub:pin`.
+  `pnpm run hub:skill:pin` and `pnpm run hub:pin`.
 
 ## Flywheel
 

@@ -60,6 +60,7 @@ import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
 import { emitEvent, exitAfterDrain, onStdoutFailure } from "../lib/worker-wire/ndjson.js";
+import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
 import {
 	endpointIdentityHash,
 	toolSignatureOf,
@@ -293,7 +294,12 @@ async function main(): Promise<number> {
 		...(spec.ledger !== undefined ? { ledger: spec.ledger } : {}),
 		emitControlFrame,
 	});
-	demux.onLedgerDelta((page) => ledgerPort.acceptPage(page));
+	// Messages addressed to this run wait here for its next turn boundary, once each (spec 5.3).
+	const peerData = createPeerDataInbox({ board: "read the rest with the ledger tool, action read" });
+	demux.onLedgerDelta((page) => {
+		ledgerPort.acceptPage(page);
+		if (page.deliver !== undefined) peerData.push(page.deliver);
+	});
 
 	// Each extension hook call waits for the orchestrator's answer on stdin.
 	// The channel closing answers none of them, so each fails by its own policy.
@@ -410,6 +416,7 @@ async function main(): Promise<number> {
 		...(spec.product !== undefined ? { product: spec.product } : {}),
 		...(spec.role !== undefined ? { role: spec.role } : {}),
 		agentLedger: ledgerPort,
+		peerData,
 		...(spec.extensionHooks !== undefined && spec.extensionHooks.length > 0
 			? { extensionHookHost: { hooks: spec.extensionHooks, request: requestHook } }
 			: {}),
@@ -460,7 +467,10 @@ async function main(): Promise<number> {
 			(text) => handle.steer?.(text) ?? false,
 			({ text, sequence }) =>
 				emitEvent({ type: "pancode_steer_received", payload: { chars: text.trim().length, sequence } }),
-			(reason) => process.stderr.write(`[worker] dropped steer: ${reason}\n`),
+			(reason, { sequence }) => {
+				process.stderr.write(`[worker] dropped steer: ${reason}\n`);
+				emitEvent({ type: "pancode_steer_rejected", payload: { sequence, reason: reason.slice(0, 400) } });
+			},
 		),
 	);
 	// Permission-decision lines resolve a parked escalation. Unknown or

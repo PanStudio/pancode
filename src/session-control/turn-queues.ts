@@ -21,6 +21,8 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { HostInsertSource } from "../domains/session/entries.js";
 import type { createEngineAgent } from "../engine/agent.js";
 import type { AgentMessage } from "../engine/types.js";
+import type { LedgerDelivery } from "../lib/worker-wire/peer-data.js";
+import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
 import type { TurnQueuesState } from "./turn-state.js";
 
 type EngineAgent = ReturnType<typeof createEngineAgent>["agent"];
@@ -180,6 +182,13 @@ interface TurnQueues {
 	 * nothing is running or the same text already waits.
 	 */
 	queueHostMessage(text: string, source: HostInsertSource, rule?: string): boolean;
+	/**
+	 * Messages agents addressed to main on the agent ledger (spec 5.3). They wait on the host lane and reach the
+	 * running turn as one labelled peer-data block per boundary, at most 2 KiB, with the rest counted; each entry at
+	 * most once. Nothing is accepted while no run is going, so they never start a turn: they stay on the board.
+	 * Returns how many were offered to the lane, 0 when none was.
+	 */
+	queuePeerData(deliveries: readonly LedgerDelivery[]): number;
 	/** The host messages waiting for this boundary, in queue order; taking them empties the lane. */
 	takeHostMessages(): QueuedHostMessage[];
 	/** Copies of the entries still in PanCode's hands, in delivery order. */
@@ -278,8 +287,10 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	let flushNext = false;
 	// Host messages waiting for the next tool-batch boundary.
 	const hostQueue: QueuedHostMessage[] = [];
+	const peerData = createPeerDataInbox({ board: "read the rest with the ledger tool, action read" });
 	const dropHost = (): void => {
 		hostQueue.length = 0;
+		peerData.clear();
 	};
 
 	const emitQueueUpdate = (): void => {
@@ -403,7 +414,16 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			hostQueue.push({ text, source, ...(rule !== undefined ? { rule } : {}) });
 			return true;
 		},
-		takeHostMessages: () => hostQueue.splice(0, hostQueue.length),
+		queuePeerData(deliveries) {
+			if (deliveries.length === 0 || !state.streaming || !state.runtime) return 0;
+			peerData.push(deliveries);
+			return deliveries.length;
+		},
+		takeHostMessages: () => {
+			const block = peerData.take();
+			if (block !== null) hostQueue.push({ text: block, source: "peer-data" });
+			return hostQueue.splice(0, hostQueue.length);
+		},
 		queuedMessages(): QueuedMessagesSnapshot {
 			return {
 				steer: queue.filter((entry) => entry.kind === "steer").map((entry) => entry.text),
