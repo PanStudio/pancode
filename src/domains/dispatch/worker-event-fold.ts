@@ -7,7 +7,7 @@
  */
 
 import { readCallFailure } from "../../core/call-failure.js";
-import { gatewayRoutingObservationFromRecord } from "../../core/gateway-routing.js";
+import { modelRoutingObservationFromRecord } from "../../core/model-router-routing.js";
 import { differingResponseModelId, responseModelIdObservationFromRecord } from "../../core/response-model-id.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { type RunSpendSums, spendSumsOf } from "../../core/telemetry/pricing.js";
@@ -79,7 +79,7 @@ function upstreamResponse(
 ): RunResultUpstreamResponse {
 	// The row states the call's usage the way its call.settled does, one fact per field (#434).
 	const usage = callSettlementFromMessage(message, "none").usage;
-	const gatewayRouting = gatewayRoutingObservationFromRecord(message);
+	const gatewayRouting = modelRoutingObservationFromRecord(message);
 	return {
 		...(usageScope === "call" ? { callIndex } : {}),
 		...(usage ? { usage } : {}),

@@ -4,8 +4,8 @@
 import { relative } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { PROJECT_PRELOAD_MODES, type ProjectPreloadMode } from "../../core/telemetry/session-vocabulary.js";
-import type { ProjectPromptContext } from "../context/contract.js";
-import { renderProjectContextFragment } from "../context/pancode-md.js";
+import type { ProjectPromptContext } from "./contract.js";
+import { renderProjectContextFragment } from "./pancode-md.js";
 import { safePrefixOffsets, sourceLineCount } from "./preload-prefix.js";
 
 /**

@@ -11,8 +11,7 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import type { ContextActivityPayload } from "../../core/telemetry/live-events.js";
-import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
-import { loadMemoryRecordsSync } from "../memory/index.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { describeValidationContract, loadValidationContract } from "../safety/index.js";
 import { createSemanticBackgroundRefresh } from "../semantic/background.js";
 import { readSessionEntriesForId } from "../session/archive-readers.js";
@@ -118,9 +117,9 @@ async function ensureCodewikiFresh(cwd: string): Promise<boolean> {
 
 const CONTEXT_STATE_CACHE_TTL_MS = 1500;
 
-function memoryCount(): number {
+function readMemoryCount(memoryCount: () => number): number {
 	try {
-		return loadMemoryRecordsSync(pancodeDataDir()).length;
+		return memoryCount();
 	} catch {
 		return 0;
 	}
@@ -134,7 +133,7 @@ function resolvePancodeMdState(cwd: string): ContextState["pancodeMd"] {
 	return readHandbookFreshness(cwd).attention > 0 ? "stale" : "ok";
 }
 
-function createContextStateReader(): {
+function createContextStateReader(memoryCount: () => number): {
 	read(cwd?: string): ContextState;
 	invalidate(cwd?: string): void;
 } {
@@ -142,7 +141,7 @@ function createContextStateReader(): {
 	return {
 		read(cwd = process.cwd()): ContextState {
 			if (cached && cached.cwd === cwd && Date.now() - cached.at < CONTEXT_STATE_CACHE_TTL_MS) return cached.state;
-			const state: ContextState = { pancodeMd: resolvePancodeMdState(cwd), memoryCount: memoryCount() };
+			const state: ContextState = { pancodeMd: resolvePancodeMdState(cwd), memoryCount: readMemoryCount(memoryCount) };
 			// Stamp after the work: a computation slower than the TTL must still cache.
 			cached = { cwd, at: Date.now(), state };
 			return state;
@@ -165,13 +164,15 @@ export interface StartupHintHost {
 }
 
 export interface ContextBundleOptions {
+	/** How many records the operator's memory store holds; a read that throws counts as none. */
+	memoryCount: () => number;
 	noContextFiles?: boolean;
 	startupHintHost?: StartupHintHost;
 }
 
 function collectStartupHints(
 	cwd: string,
-	options: ContextBundleOptions = {},
+	options: ContextBundleOptions,
 	pancode = loadProjectPancodeMd(cwd),
 ): StartupHint[] {
 	const { initCommand, suggest } = options.startupHintHost ?? { initCommand: "/context init", suggest: true };
@@ -236,12 +237,12 @@ function collectStartupHints(
 
 export function createContextBundle(
 	_context: DomainContext,
-	options: ContextBundleOptions = {},
+	options: ContextBundleOptions,
 ): DomainBundle<ContextContract> {
 	let lastCwd = process.cwd();
 	let stopping = false;
 	let startupHints: StartupHint[] = [];
-	const contextState = createContextStateReader();
+	const contextState = createContextStateReader(options.memoryCount);
 	const semanticBackground = createSemanticBackgroundRefresh(() => _context.getContract("config")?.get());
 	const onStart = (): void => {
 		lastCwd = process.cwd();

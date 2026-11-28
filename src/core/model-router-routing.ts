@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Durable routing facts reported by an AI gateway for one upstream response.
+ * Durable routing facts reported by a model router for one upstream response.
  *
- * The gateway is authoritative for the physical deployment that served an
+ * The router is authoritative for the physical deployment that served an
  * alias. PanCode deliberately records only the host portion of an upstream API
  * base: LiteLLM deployments may embed paths, query credentials, or user-info
  * in the configured URL, none of which belongs in a session or sealed receipt.
  */
-interface LiteLLMGatewayRoutingObservation {
+interface LiteLLMRoutingObservation {
 	gateway: "litellm";
 	callId?: string;
 	modelGroup?: string;
@@ -22,7 +22,7 @@ interface LiteLLMGatewayRoutingObservation {
 	version?: string;
 }
 
-export type GatewayRoutingObservation = LiteLLMGatewayRoutingObservation;
+export type ModelRoutingObservation = LiteLLMRoutingObservation;
 
 /**
  * Preserve the provider's diagnostic while making PanCode's failure policy
@@ -75,7 +75,7 @@ export function headlessRouteFailureText(message: string): string | null {
 			const text = jsonMessage(parsed);
 			if (text !== undefined) provider = `${body.slice(0, jsonStart)}${text}`.trim();
 		} catch {
-			// Not a JSON body; the provider text is printed as the gateway sent it.
+			// Not a JSON body; the provider text is printed as the router sent it.
 		}
 	}
 	return (
@@ -133,7 +133,7 @@ function storedApiBaseHost(value: unknown): string | undefined {
 }
 
 /** Read LiteLLM's response headers without retaining sensitive API-base data. */
-export function liteLLMGatewayRoutingFromHeaders(headers: HeaderReader): GatewayRoutingObservation | null {
+export function liteLLMRoutingFromHeaders(headers: HeaderReader): ModelRoutingObservation | null {
 	const callId = nonEmptyString(headers.get("x-litellm-call-id"));
 	const modelGroup = nonEmptyString(headers.get("x-litellm-model-group"));
 	const modelName = nonEmptyString(headers.get("x-litellm-model-name"));
@@ -144,7 +144,7 @@ export function liteLLMGatewayRoutingFromHeaders(headers: HeaderReader): Gateway
 	const overheadMs = nonnegativeNumber(headers.get("x-litellm-overhead-duration-ms"));
 	const responseDurationMs = nonnegativeNumber(headers.get("x-litellm-response-duration-ms"));
 	const version = nonEmptyString(headers.get("x-litellm-version"));
-	const observation: GatewayRoutingObservation = {
+	const observation: ModelRoutingObservation = {
 		gateway: "litellm",
 		...(callId !== undefined ? { callId } : {}),
 		...(modelGroup !== undefined ? { modelGroup } : {}),
@@ -161,9 +161,9 @@ export function liteLLMGatewayRoutingFromHeaders(headers: HeaderReader): Gateway
 }
 
 /** Parse a live message, persisted session row, or receipt response defensively. */
-export function gatewayRoutingObservationFromRecord(
+export function modelRoutingObservationFromRecord(
 	record: Readonly<Record<string, unknown>>,
-): GatewayRoutingObservation | null {
+): ModelRoutingObservation | null {
 	const value = record.gatewayRouting;
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
 	const raw = value as Record<string, unknown>;
@@ -178,7 +178,7 @@ export function gatewayRoutingObservationFromRecord(
 	const overheadMs = nonnegativeNumber(raw.overheadMs);
 	const responseDurationMs = nonnegativeNumber(raw.responseDurationMs);
 	const version = nonEmptyString(raw.version);
-	const observation: GatewayRoutingObservation = {
+	const observation: ModelRoutingObservation = {
 		gateway: "litellm",
 		...(callId !== undefined ? { callId } : {}),
 		...(modelGroup !== undefined ? { modelGroup } : {}),
@@ -195,7 +195,7 @@ export function gatewayRoutingObservationFromRecord(
 }
 
 /** Compact human projection for receipts and operator notices. */
-export function gatewayRoutingObservationLabel(observation: GatewayRoutingObservation): string {
+export function modelRoutingObservationLabel(observation: ModelRoutingObservation): string {
 	const route = [observation.modelGroup, observation.modelName].filter(Boolean).join("->");
 	const destination = [route, observation.apiBaseHost ? `@${observation.apiBaseHost}` : ""].filter(Boolean).join("");
 	const parts = [

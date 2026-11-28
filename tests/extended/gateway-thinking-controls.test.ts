@@ -197,10 +197,10 @@ test("actual gateway probe to engine stream disables reasoning while retaining g
 				deepStrictEqual(request?.allowed_openai_params, ["reasoning_effort"]);
 				strictEqual(model.provider, "litellm");
 				strictEqual(
-					(model as unknown as { pancode: { runtimeId: string; gateway: boolean } }).pancode.runtimeId,
+					(model as unknown as { pancode: { runtimeId: string; modelRouter: boolean } }).pancode.runtimeId,
 					"litellm",
 				);
-				strictEqual((model as unknown as { pancode: { gateway: boolean } }).pancode.gateway, true);
+				strictEqual((model as unknown as { pancode: { modelRouter: boolean } }).pancode.modelRouter, true);
 			}
 			ok(
 				fixture.paths.every((path) =>

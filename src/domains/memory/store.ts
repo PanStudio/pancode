@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
+import { pancodeDataDir } from "../../core/xdg.js";
 import {
 	AGENT_NOTE_EVIDENCE_PREFIX,
 	MEMORY_VERSION,
@@ -114,6 +115,11 @@ export async function loadMemoryStore(dataDir: string): Promise<ParsedMemoryStor
  */
 export function loadMemoryRecordsSync(dataDir: string): MemoryRecord[] {
 	return readParsedStoreSync(dataDir).records;
+}
+
+/** How many records the operator's store holds, as context reports it. */
+export function memoryRecordCount(): number {
+	return loadMemoryRecordsSync(pancodeDataDir()).length;
 }
 
 function readParsedStoreSync(dataDir: string): ParsedMemoryStore {

@@ -14,7 +14,7 @@ import {
 	type SessionPromptInputs,
 	type WorkerPromptInputs,
 } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 

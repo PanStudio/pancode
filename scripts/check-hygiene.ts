@@ -30,8 +30,8 @@ import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS } from "../src/core/defaults.js";
 import { resolvePackageRoot } from "../src/core/package-root.js";
 import { ALL_TOOL_NAMES } from "../src/core/tool-names.js";
-import { loadFragments } from "../src/domains/prompts/fragment-loader.js";
-import { renderRowConditions, type SessionFacts } from "../src/domains/prompts/preconditions.js";
+import { loadFragments } from "../src/lib/fragments/fragment-loader.js";
+import { renderRowConditions, type SessionFacts } from "../src/lib/fragments/preconditions.js";
 import { listDocsCorpus, slugify } from "../src/tools/context/docs-engine.js";
 import { isPackagedPath } from "./package-files.js";
 import { readmeInstallVersion } from "./release-version-policy.mjs";
@@ -359,6 +359,15 @@ async function checkThirdPartyNotices(): Promise<void> {
 async function checkLicenseHeaders(): Promise<void> {
 	const result = await runProcess("node", ["scripts/license-headers.mjs", "--check"], {});
 	if (result.status !== 0) fail("license-headers", result.output.trim());
+}
+
+// ---------------------------------------------------------------------------
+// runtime-registration: the committed src/domains/extensions/runtime-registration.mjs
+// is what scripts/build-runtime-registration.ts generates from the sdk source.
+// ---------------------------------------------------------------------------
+async function checkRuntimeRegistration(): Promise<void> {
+	const drift = (await import("./build-runtime-registration.js")).runtimeRegistrationDrift();
+	if (drift !== null) fail("runtime-registration", drift);
 }
 
 // ---------------------------------------------------------------------------
@@ -1635,6 +1644,7 @@ const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["hub-pin", checkHubPin],
 	["third-party-notices", checkThirdPartyNotices],
 	["license-headers", checkLicenseHeaders],
+	["runtime-registration", checkRuntimeRegistration],
 	["site-docs-snapshot", checkSiteDocsSnapshot],
 	["readme-install-block", checkReadmeInstallBlock],
 	["documentation-links", checkDocumentationLinks],

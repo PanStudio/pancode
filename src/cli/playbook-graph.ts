@@ -6,6 +6,7 @@ import {
 	executionPlanIsolationText,
 	executionPlanStepScope,
 } from "../domains/dispatch/execution-plan.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import type { FleetRunPreviewInput, FleetRunPreviewRoute } from "../domains/dispatch/fleet-run-preview.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { inspectPlaybook } from "./playbook-preflight.js";
@@ -96,7 +97,8 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		{ PluginsDomainModule },
 		{ InteropDomainModule },
 		{ HubDomainModule },
-		{ ContextDomainModule },
+		{ createContextDomainModule },
+		{ memoryRecordCount },
 		{ ProvidersDomainModule },
 		{ SafetyDomainModule },
 		{ createPromptsDomainModule },
@@ -118,6 +120,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		import("../domains/interop/module.js"),
 		import("../domains/hub/module.js"),
 		import("../domains/context/module.js"),
+		import("../domains/memory/index.js"),
 		import("../domains/providers/module.js"),
 		import("../domains/safety/module.js"),
 		import("../domains/prompts/module.js"),
@@ -140,10 +143,10 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,
-		ContextDomainModule,
+		createContextDomainModule({ memoryCount: memoryRecordCount }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		createAgentsDomainModule({ loadSkills }),
 		workerHooks.middlewareModule,
 		createTelemetryDomainModule(),

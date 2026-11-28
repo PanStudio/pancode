@@ -32,13 +32,6 @@ import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import type { CallSettled } from "../../src/core/telemetry/schemas.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
-	assignExtensionServiceModel,
-	createExtensionHostServices,
-	type ExtensionHostServicesDeps,
-	type ExtensionServiceBinding,
-	type ExtensionServiceHost,
-} from "../../src/domains/extensions/host-services.js";
-import {
 	type ExtensionCommandRow,
 	extensionInvocation,
 	resolveExtensionAliases,
@@ -67,6 +60,7 @@ import {
 	listInstalledExtensions,
 	removeExtension,
 } from "../../src/domains/extensions/state.js";
+import type { ExtensionServiceBinding, ExtensionServiceHost } from "../../src/domains/extensions/types.js";
 import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/panes/contract.js";
 import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
@@ -84,6 +78,11 @@ import { settleExtensionKeys } from "../../src/interactive/surfaces/extension-pa
 import { createDockKeyGate } from "../../src/lib/panes/dock-keys.js";
 import { currentProgramPlatform } from "../../src/lib/programs/index.js";
 import { resolveExtensionLine } from "../../src/session-control/extension-line.js";
+import {
+	assignExtensionServiceModel,
+	createExtensionHostServices,
+	type ExtensionHostServicesDeps,
+} from "../../src/tools/extension-host-services.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 type Faux = ReturnType<typeof registerEngineFauxProvider>;
