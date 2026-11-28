@@ -205,7 +205,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		restorePeerOverlay();
 		prefixLeader?.release();
 		await closeRunJournal();
-		await launch.fail(error);
+		launch.fail();
 		throw error;
 	}
 	if (!heldFollower) timing.workerSpawnedAt = new Date(now()).toISOString();

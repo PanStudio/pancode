@@ -20,7 +20,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Compile } from "typebox/compile";
@@ -129,6 +129,21 @@ export function newRunId(): string {
 
 function runsPath(): string {
 	return join(pancodeStateDir(), "runs.json");
+}
+
+/**
+ * Wake `listener` when any process replaces runs.json. The directory is watched because each persist renames a new
+ * file into place; a watch that fails wakes once, leaving the caller its own timeout.
+ */
+export function subscribeRunRegistry(listener: () => void): () => void {
+	const watcher = watch(pancodeStateDir(), { persistent: false }, (_event, filename) => {
+		if (filename === null || filename === "runs.json") listener();
+	});
+	watcher.on("error", () => {
+		watcher.close();
+		listener();
+	});
+	return () => watcher.close();
 }
 
 export function fleetRunPath(runId: string): string {

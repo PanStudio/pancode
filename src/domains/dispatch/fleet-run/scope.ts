@@ -86,7 +86,6 @@ export interface FleetRunScope {
 	readonly decisionRefs: ReadonlyArray<string>;
 	readonly dispatch: DispatchContract;
 	readonly events: FleetEventJournal;
-	readonly fileStepAttempt: (terminalRunId: string) => Promise<unknown>;
 	readonly fleetRootId: string;
 	readonly fleetRunRecord: FleetRunRecord;
 	independentReviewFresh: boolean;
