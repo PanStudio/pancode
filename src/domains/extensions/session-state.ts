@@ -9,59 +9,15 @@
  * removes what sessions deleted without that seam left behind.
  */
 
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { safeResourceBackupPath, safeResourceWrite } from "../../core/safe-resource-write.js";
+import {
+	extensionDockPaths,
+	forgetExtensionSessionState,
+	pinnedContextFile,
+	sessionWorkspacesDir,
+} from "../../core/extension-session-files.js";
 import { recordedSessionIds, sessionRecorded } from "../../engine/session.js";
-import { extensionDockPaths } from "./dock-frame.js";
-import { pinnedContextFile } from "./pinned-context.js";
-import { extensionDataPaths } from "./runtime-state.js";
-import { sessionWorkspaceFile, sessionWorkspacesDir } from "./workspace-session.js";
-
-/**
- * Give a forked session the parent's current pinned blocks: they are the
- * extensions' state for this line of work, and the fork's copied transcript
- * still shows them. Best effort; a fork never fails over its pins.
- */
-export function inheritPinnedContext(stateDir: string, parentSessionId: string, childSessionId: string): void {
-	try {
-		const source = pinnedContextFile(stateDir, parentSessionId);
-		if (!existsSync(source)) return;
-		safeResourceWrite(pinnedContextFile(stateDir, childSessionId), readFileSync(source, "utf8"));
-	} catch {
-		// The fork starts without pins, as it did before; the next hook that pins sets them again.
-	}
-}
-
-/** Remove what extensions kept for a deleted session. Best effort; the session is already gone. */
-export function forgetExtensionSessionState(stateDir: string, sessionId: string): void {
-	const dock = extensionDockPaths(stateDir, sessionId);
-	const files = [
-		pinnedContextFile(stateDir, sessionId),
-		dock.frameFile,
-		dock.tapFile,
-		sessionWorkspaceFile(stateDir, sessionId),
-	];
-	let extensionIds: string[] = [];
-	try {
-		extensionIds = readdirSync(path.join(stateDir, "extensions"), { withFileTypes: true })
-			.filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-			.map((entry) => entry.name);
-	} catch {
-		// No extension has written state yet.
-	}
-	for (const extensionId of extensionIds) {
-		const stateFile = extensionDataPaths(stateDir, extensionId, sessionId).stateFile;
-		if (stateFile !== null) files.push(stateFile, safeResourceBackupPath(stateFile));
-	}
-	for (const file of files) {
-		try {
-			rmSync(file, { force: true });
-		} catch {
-			// An undeletable file stays; it is never read for another session.
-		}
-	}
-}
 
 /** A file named for a session: `<encoded session id>.json`, or the backup a write keeps beside it. */
 const SESSION_FILE = /^(.+)\.json(?:\.bak)?$/u;
