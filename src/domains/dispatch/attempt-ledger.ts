@@ -208,7 +208,7 @@ export function failAttemptSeat(
 	else endAttemptSeat(seat, { outcome: canceled === true ? "canceled" : "failed", outcomeDetail: detail }, true);
 }
 
-const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
+export const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
 
 /**
  * Record how the attempt ended, citing the settlement: the digest of the journaled run.settled record. The preview is

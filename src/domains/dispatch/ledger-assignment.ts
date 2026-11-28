@@ -6,7 +6,7 @@
  * held for its launch is an attempt on that task with no run yet, so the chain stays running until its last attempt
  * ends, whether a run ended it or nothing ever ran.
  */
-import { type AttemptView, type CollectiveView, foldLedger, heldLedger, readLedgerSource } from "../agentives/index.js";
+import { type AttemptView, type CollectiveView, readCollective } from "../agentives/index.js";
 import type { AssignmentStatus } from "./assignment.js";
 import { assignmentStatusForOutcome } from "./outcome.js";
 import type { RunLedgerLocator } from "./types.js";
@@ -22,9 +22,7 @@ export interface LedgerAssignment {
 
 /** The collective a run's locator names, from this process's held ledger or else the ledger on disk. */
 export function ledgerCollective(locator: RunLedgerLocator): CollectiveView | undefined {
-	const held = heldLedger(locator.ledger);
-	if (held !== undefined) return held.collective(locator.collective);
-	return foldLedger(readLedgerSource(locator.ledger).entries).collectives.find((view) => view.id === locator.collective);
+	return readCollective(locator.ledger, locator.collective);
 }
 
 function endedStatus(end: NonNullable<AttemptView["end"]>): AssignmentStatus {
