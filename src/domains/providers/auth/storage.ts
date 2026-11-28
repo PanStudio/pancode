@@ -3,12 +3,12 @@
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
-	projectChosenTargetUrl,
-	projectTargetKeyVariable,
-	redeclaredTargetSentence,
-	redeclaredUserTarget,
+	projectChosenConnectionUrl,
+	projectConnectionKeyVariable,
+	redeclaredConnectionSentence,
+	redeclaredUserConnection,
 	unsetKeyVariableSentence,
-} from "../../../core/project-target-urls.js";
+} from "../../../core/project-connection-urls.js";
 import { rememberResolvedSecret } from "../../../core/sandbox/env-scrub.js";
 import { telemetryHub } from "../../../core/telemetry/hub.js";
 import type { AuthRefreshOutcome } from "../../../core/telemetry/session-vocabulary.js";
@@ -345,13 +345,13 @@ export function resolveAuthConnection(target: ConnectionDescriptor, runtime: Run
 	if (explicitEnvVar) authConnection.explicitEnvVar = explicitEnvVar;
 	const targetEnvVar = target.auth?.apiKeyRef?.trim() ? undefined : targetKeyEnvVar?.trim();
 	if (targetEnvVar) authConnection.targetEnvVar = targetEnvVar;
-	const redeclared = redeclaredUserTarget(target, runtime.auth);
+	const redeclared = redeclaredUserConnection(target, runtime.auth);
 	if (redeclared !== null) {
-		authConnection.credentialRefusal = redeclaredTargetSentence(target.id, redeclared.file, redeclared.signIn);
+		authConnection.credentialRefusal = redeclaredConnectionSentence(target.id, redeclared.file, redeclared.signIn);
 		return authConnection;
 	}
-	const projectUrl = projectChosenTargetUrl(target, connectionRequiresAuth(target, runtime));
-	const projectKey = projectUrl && targetEnvVar !== undefined ? projectTargetKeyVariable(target) : null;
+	const projectUrl = projectChosenConnectionUrl(target, connectionRequiresAuth(target, runtime));
+	const projectKey = projectUrl && targetEnvVar !== undefined ? projectConnectionKeyVariable(target) : null;
 	if (projectKey !== null && projectKey === targetEnvVar) {
 		authConnection.projectKeyEnvVar = projectKey;
 	} else if (projectUrl) {
@@ -375,7 +375,7 @@ export function connectionRequiresAuth(target: ConnectionDescriptor, runtime: Ru
 	if (runtime.auth !== "api-key") return false;
 	if (target.auth?.apiKeyEnvVar || target.auth?.apiKeyRef || target.auth?.oauthProfile) return true;
 	// A project's redeclaration of a credentialed user target still needs that credential; it is refused, not skipped.
-	if (redeclaredUserTarget(target, runtime.auth) !== null) return true;
+	if (redeclaredUserConnection(target, runtime.auth) !== null) return true;
 	return runtime.tier === "cloud" || Boolean(runtime.credentialsEnvVar);
 }
 

@@ -17,12 +17,12 @@ const projectKeyVariables = new Map<string, string>();
  * Where a project's targets list came from, carried on each entry of the effective settings snapshot that list
  * supplied. A symbol key survives the spreads that copy a target and stays out of JSON, validation and saved files.
  */
-const PROJECT_TARGET_ORIGIN = Symbol("pancode.projectTargetOrigin");
+const PROJECT_CONNECTION_ORIGIN = Symbol("pancode.projectConnectionOrigin");
 /** The origin of an entry the user's own settings supplied. */
-const USER_TARGET = "user";
+const USER_CONNECTION = "user";
 
 /** The project settings file whose `connections` list supplied an entry, and what the user's own entry for that id named. */
-interface ProjectTargetOrigin {
+interface ProjectConnectionOrigin {
 	file: string;
 	/** "stored": the user's entry names `auth.apiKeyRef` or `auth.oauthProfile`; "key-variable": only `auth.apiKeyEnvVar`. */
 	userCredential?: "stored" | "key-variable";
@@ -87,7 +87,7 @@ export const REDECLARED_TARGET_FIX_LEAD = "Remove connections from that file";
  * null when the entry reached auth without its origin. An OAuth runtime ignores a key variable and a project cannot
  * name a stored sign-in, so its only fix is the file's targets list.
  */
-export function redeclaredTargetSentence(targetId: string, projectFile: string | null, signIn = false): string {
+export function redeclaredConnectionSentence(targetId: string, projectFile: string | null, signIn = false): string {
 	const where = projectFile ?? "a project settings file";
 	return signIn
 		? `Connection ${targetId} is redeclared in ${where}; the stored credential your user settings name for it attaches only to the connection there. ${REDECLARED_TARGET_FIX_LEAD}; a project cannot name a stored sign-in.`
@@ -95,7 +95,7 @@ export function redeclaredTargetSentence(targetId: string, projectFile: string |
 }
 
 /** Record the targets list a project layer supplied, for the URL rules below. */
-export function noteProjectTargets(
+export function noteProjectConnections(
 	targets: ReadonlyArray<{ id: string; url?: string; auth?: { apiKeyEnvVar?: string } }>,
 ): void {
 	for (const target of targets) {
@@ -110,37 +110,41 @@ export function noteProjectTargets(
 }
 
 /** Mark an entry of the effective snapshot as supplied by a project's targets list. */
-export function markProjectTarget(
+export function markProjectConnection(
 	target: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } },
-	origin: ProjectTargetOrigin,
+	origin: ProjectConnectionOrigin,
 ): void {
-	(target as Record<symbol, unknown>)[PROJECT_TARGET_ORIGIN] = origin;
+	(target as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] = origin;
 	if (origin.userCredential !== undefined) redeclaredEntries.add(redeclaredKey(target, origin.userCredential));
 }
 
 /** Mark entries of a snapshot as the user's own, so a copy that lost its origin is never confused with them. */
-export function markUserTargets(targets: ReadonlyArray<object>): void {
+export function markUserConnections(targets: ReadonlyArray<object>): void {
 	for (const target of targets) markUser(target);
 }
 
 // Hidden from equality and serialization, so settings compare and save as before; spread copies drop it and fail closed.
 function markUser(target: object): void {
-	Object.defineProperty(target, PROJECT_TARGET_ORIGIN, { value: USER_TARGET, configurable: true, writable: true });
+	Object.defineProperty(target, PROJECT_CONNECTION_ORIGIN, {
+		value: USER_CONNECTION,
+		configurable: true,
+		writable: true,
+	});
 }
 
-/** The origin `markProjectTarget` gave this entry, else null. */
-export function projectTargetOrigin(target: object): ProjectTargetOrigin | null {
-	const origin = (target as Record<symbol, unknown>)[PROJECT_TARGET_ORIGIN];
-	return typeof origin === "object" && origin !== null ? (origin as ProjectTargetOrigin) : null;
+/** The origin `markProjectConnection` gave this entry, else null. */
+export function projectConnectionOrigin(target: object): ProjectConnectionOrigin | null {
+	const origin = (target as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN];
+	return typeof origin === "object" && origin !== null ? (origin as ProjectConnectionOrigin) : null;
 }
 
 /** Copy the layer origins of `from`'s targets onto a structured clone of them, matched by position and id. */
-export function keepTargetOrigins(from: ReadonlyArray<{ id: string }>, to: ReadonlyArray<{ id: string }>): void {
+export function keepConnectionOrigins(from: ReadonlyArray<{ id: string }>, to: ReadonlyArray<{ id: string }>): void {
 	for (const [index, target] of to.entries()) {
 		const source = from[index];
-		const origin = source?.id === target.id ? (source as Record<symbol, unknown>)[PROJECT_TARGET_ORIGIN] : undefined;
-		if (origin === USER_TARGET) markUser(target);
-		else if (origin !== undefined) (target as Record<symbol, unknown>)[PROJECT_TARGET_ORIGIN] = origin;
+		const origin = source?.id === target.id ? (source as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] : undefined;
+		if (origin === USER_CONNECTION) markUser(target);
+		else if (origin !== undefined) (target as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] = origin;
 	}
 }
 
@@ -149,7 +153,7 @@ export function keepTargetOrigins(from: ReadonlyArray<{ id: string }>, to: Reado
  * read, the refusal: the project file (null when the entry lost its origin) and whether the runtime signs in (OAuth).
  * Else null. An API-key runtime accepts the project's own key variable instead; an OAuth runtime reads none.
  */
-export function redeclaredUserTarget(
+export function redeclaredUserConnection(
 	target: { id: string; url?: string; auth?: { apiKeyEnvVar?: string; apiKeyRef?: string; oauthProfile?: string } },
 	runtimeAuth: string,
 ): { file: string | null; signIn: boolean } | null {
@@ -161,8 +165,8 @@ export function redeclaredUserTarget(
 	if (!signIn && variable !== undefined && isProjectKeyVariableName(variable)) return null;
 	const refuses = (credential: "stored" | "key-variable" | undefined) =>
 		credential === "stored" || (credential === "key-variable" && !signIn);
-	if ((target as Record<symbol, unknown>)[PROJECT_TARGET_ORIGIN] === USER_TARGET) return null;
-	const origin = projectTargetOrigin(target);
+	if ((target as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] === USER_CONNECTION) return null;
+	const origin = projectConnectionOrigin(target);
 	if (origin !== null) return refuses(origin.userCredential) ? { file: origin.file, signIn } : null;
 	const seen = (["stored", "key-variable"] as const).some(
 		(credential) => refuses(credential) && redeclaredEntries.has(redeclaredKey(target, credential)),
@@ -174,7 +178,7 @@ export function redeclaredUserTarget(
  * The variable a trusted project named for this target's URL, when the target still names it: the one credential
  * PanCode sends to an address a project chose, because the trust card said "sends $NAME to <url>". Else null.
  */
-export function projectTargetKeyVariable(target: {
+export function projectConnectionKeyVariable(target: {
 	id: string;
 	url?: string;
 	auth?: { apiKeyEnvVar?: string };
@@ -190,7 +194,10 @@ export function projectTargetKeyVariable(target: {
  * credential must not follow it, else null. Only a loopback URL for a target
  * that sends no credential is exempt.
  */
-export function projectChosenTargetUrl(target: { id: string; url?: string }, sendsCredential: boolean): string | null {
+export function projectChosenConnectionUrl(
+	target: { id: string; url?: string },
+	sendsCredential: boolean,
+): string | null {
 	const url = target.url?.trim();
 	if (!url || !projectTargets.has(entryKey(target.id, url))) return null;
 	return sendsCredential || !isLoopbackUrl(url) ? url : null;

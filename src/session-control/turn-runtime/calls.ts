@@ -9,7 +9,7 @@
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import { classifyCallFailure } from "../../core/call-failure.js";
 import { rememberMessageCalls } from "../../core/message-accounting.js";
-import { projectTargetOrigin } from "../../core/project-target-urls.js";
+import { projectConnectionOrigin } from "../../core/project-connection-urls.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import type { FailureCause } from "../../core/telemetry/enums.js";
@@ -42,7 +42,7 @@ const SHUTDOWN_STOP_REASON = "[PanCode] stopped the request because PanCode shut
  */
 function noCredentialRemedy(target: object, runtimeAuth: string): { keyless?: true; projectFile?: string } {
 	if (runtimeAuth !== "api-key") return { keyless: true };
-	const file = projectTargetOrigin(target)?.file;
+	const file = projectConnectionOrigin(target)?.file;
 	return file !== undefined ? { projectFile: file } : {};
 }
 
