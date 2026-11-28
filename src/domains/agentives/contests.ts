@@ -54,7 +54,7 @@ function clampPaths(paths: readonly string[] | undefined): string[] {
 }
 
 /** Map a session or group identifier to a safe agent ledger id (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`). */
-function normalizeLedgerId(raw: string): string {
+export function normalizeLedgerId(raw: string): string {
 	const cleaned = raw.replace(INVALID_LEDGER_CHARS, "-").replace(/^-+/, "");
 	const prefixed = /^[A-Za-z0-9]/.test(cleaned) ? cleaned : `g-${cleaned}`;
 	return prefixed.slice(0, 128) || "g-default";
