@@ -6,7 +6,7 @@
  *
  * The surface is organized in eight planes; each plane is one policy unit
  * (action class, size posture, details schema, concurrency rule):
- *   OBSERVE      evidence, read, grep, find, ls, count, code_nav, context, credential_present, pancode_docs, pancode_hub, data, vision, memory_recall
+ *   OBSERVE      evidence, detail, read, grep, find, ls, count, code_nav, context, credential_present, pancode_docs, pancode_hub, data, vision, memory_recall
  *   MUTATE       write, edit
  *   EXECUTE      bash, git, verify, run_script, browser
  *   ORCHESTRATE  dispatch, monitor, steer, tasks, ledger, panes, limitation, finish, decide, consult, memory_note
@@ -23,6 +23,7 @@ export const ToolNames = {
 	// OBSERVE
 	Read: "read",
 	Evidence: "evidence",
+	Detail: "detail",
 	Grep: "grep",
 	Find: "find",
 	Ls: "ls",

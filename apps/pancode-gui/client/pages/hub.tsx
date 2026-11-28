@@ -10,6 +10,8 @@ import { PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState, PANELS } from "../design/panel-model.js";
 import { RetryAlert } from "../design/run-inspection.js";
 import { StatusMark } from "../design/status.js";
+import { InventoryMore } from "../interaction/InventoryMore.js";
+import { useInventoryWindow } from "../interaction/use-inventory-window.js";
 import { useRevealCurrent } from "../interaction/use-reveal-current.js";
 import { liveSearchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import { HubCatalog } from "./hub-catalog.js";
@@ -161,9 +163,9 @@ export function HubPage({
 	const filter = compact ? localDiscovery.q : (search.get("q") ?? "");
 	const tabId = useId();
 	const collectionBar = useRevealCurrent<HTMLDivElement>(active);
-	const [limit, setLimit] = useState(40);
+	const list = useRef<HTMLDivElement>(null);
+	const page = useInventoryWindow(`${id ?? ""}:${active}:${filter}`);
 	const searchBox = useSearchDraft(filter, (query) => {
-		setLimit(40);
 		if (compact) {
 			setLocalDiscovery((current) => ({ ...current, q: query }));
 			return;
@@ -235,7 +237,6 @@ export function HubPage({
 	const tabs = useRef(new Map<HubCollection, HTMLButtonElement>());
 	const activate = (name: HubCollection) => {
 		discover(name, "");
-		setLimit(40);
 	};
 	const onTabKey = (event: KeyboardEvent) => {
 		const next = tabAfterKey(HUB_COLLECTIONS, active, event.key);
@@ -348,8 +349,8 @@ export function HubPage({
 						{visible.length} of {entries[active].length} {active.toLowerCase()} · {context.inventory}
 					</p>
 				)}
-				<div className="hub-resources" data-searching={filter ? "" : undefined}>
-					{visible.slice(0, limit).map((row) => (
+				<div className="hub-resources" ref={list} data-searching={filter ? "" : undefined}>
+					{visible.slice(0, page.limit).map((row) => (
 						<article className="hub-resource" key={row.id}>
 							<div className="hub-resource__identity">
 								<h3>{row.name}</h3>
@@ -369,10 +370,14 @@ export function HubPage({
 						</article>
 					))}
 				</div>
-				{visible.length > limit && (
-					<button type="button" onClick={() => setLimit(limit + 40)}>
-						Show more {active.toLowerCase()}
-					</button>
+				{active !== "Catalog" && visible.length > 0 && (
+					<InventoryMore
+						total={visible.length}
+						limit={page.limit}
+						label={active.toLowerCase()}
+						list={list}
+						onMore={page.more}
+					/>
 				)}
 				{!!inventory.data?.diagnostics.length && (
 					<details className="trace-panel">

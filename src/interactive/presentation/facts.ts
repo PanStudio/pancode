@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+/**
+ * The presentation's facts stage: background calls, notifications, the operator's local shell state, the harness
+ * facts source and its status bump, the transient Fleet band and the context progress rail.
+ */
+
+import type { NotificationLevel } from "../../core/views/notice-words.js";
+import { createBackgroundCallTracker } from "../background-calls.js";
+import { createContextProgressRail } from "../context-activity.js";
+import { admissionHint } from "../context-operation-view.js";
+import { dockTop } from "../dock.js";
+import type { FleetBand } from "../footer/fleet-band.js";
+import { createFleetBand } from "../footer/fleet-band.js";
+import type { Notification } from "../footer/notifications.js";
+import { routeAppliedNoticeKey } from "../footer/notifications.js";
+import { createHarnessFactsSource } from "../harness-facts.js";
+import type { PresentationScope } from "./scope.js";
+
+export function createPresentationFacts(scope: PresentationScope) {
+	const { deps, factories, getCwd, requestRender } = scope;
+	const {
+		contextActivityStore,
+		currentLiveThroughput,
+		currentToolCounts,
+		dispatchBoardStore,
+		getExtensionStats,
+		getLiveWorkspaceSnapshot,
+		keybindings,
+		quotaSummary,
+		reasoningRoutes,
+		routeKey,
+		statusController,
+		thinkingNotesDelivered,
+	} = scope.panelsStage;
+	const backgroundCalls = createBackgroundCallTracker(deps.bus, () => {
+		scope.footer?.refresh();
+		requestRender();
+	});
+	/** A notice about the session's route stops the moment the route moves on, or the fault it reported clears. */
+	const routeNoticeStands = (notice: Notification): boolean => {
+		if (!notice.key?.startsWith("route-applied:")) return true;
+		const route = deps.getSettings?.().chat;
+		if (notice.key !== routeAppliedNoticeKey(route?.connection, route?.model)) return false;
+		if (notice.level !== "warning") return true;
+		return deps.providers.list().find((status) => status.target.id === route?.connection)?.health.status === "down";
+	};
+	const notifications = factories.createNotificationCenter({
+		onChange: () => {
+			scope.footer?.refresh();
+			requestRender();
+		},
+		stillTrue: routeNoticeStands,
+	});
+	const notify = (level: NotificationLevel, text: string, key?: string, ttlMs?: number): void => {
+		notifications.add({ level, text, ...(key ? { key } : {}), ...(ttlMs === undefined ? {} : { ttlMs }) });
+	};
+	const dismissContextBootstrapNotices = (): void => {
+		for (const notice of notifications.list()) {
+			if (
+				/^(?:pancode|pancode): (No PanCode(?:-CODER)?\.md detected|malformed PanCode(?:-CODER)?\.md ignored|Imported agent context changed)/.test(
+					notice.text,
+				)
+			) {
+				notifications.dismiss(notice.id);
+			}
+		}
+	};
+	const announceTaskMemorySeedOffer = (): void => {
+		const offer = deps.getTaskMemorySeedOffer?.() ?? null;
+		if (!offer || offer.count === 0) return;
+		notify(
+			"info",
+			`task memory: ${offer.count} handoff entr${offer.count === 1 ? "y" : "ies"} available from ${offer.source}; run /memory seed to import`,
+			"memory:seed-offer",
+		);
+	};
+
+	const currentAgentStatus = () => {
+		const status = statusController.current();
+		if (scope.localBashStartedAt === null || (status.phase !== "idle" && status.phase !== "ended")) return status;
+		return {
+			...status,
+			phase: scope.localBashCancelledAt === null ? ("tool_running" as const) : ("cancelling" as const),
+			since: scope.localBashStartedAt,
+			lastMeaningfulAt: Math.max(status.lastMeaningfulAt, scope.localBashStartedAt),
+			toolStartedAt: scope.localBashStartedAt,
+			activeTools: [],
+			...(scope.localBashCancelledAt === null ? {} : { cancelRequestedAt: scope.localBashCancelledAt }),
+			tool: {
+				toolName: "bash",
+				toolPreview: "local shell",
+				startedAt: scope.localBashStartedAt,
+				operatorShell: true,
+				...(scope.localBashCommand === null ? {} : { toolSubject: scope.localBashCommand }),
+			},
+		};
+	};
+	const harnessFacts = createHarnessFactsSource({
+		providers: deps.providers,
+		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
+		getAgentStatus: currentAgentStatus,
+		isStreaming: () => deps.chat.isStreaming(),
+		getTurnPreparation: () => deps.chat.turnPreparation(),
+		getContextUsage: () => deps.chat.contextUsage(),
+		getContextLedger: () => deps.chat.contextLedger(),
+		...(deps.getContextState
+			? { getContextState: () => deps.getContextState?.(getCwd()) ?? { pancodeMd: "none", memoryCount: 0 } }
+			: {}),
+		getContextActivity: () => contextActivityStore.current(),
+		getDispatchRows: () => dispatchBoardStore.rows(),
+		getLiveDispatchRows: () => dispatchBoardStore.liveRows?.() ?? dispatchBoardStore.activeRows(),
+		// A failure an earlier PanCode recorded is history for /fleet, never a live alarm in the band (fleet finding 14).
+		getSettledWorkerRows: () => dispatchBoardStore.sessionWorkerRows?.() ?? [],
+		getLoops: () => scope.loopSnapshot,
+		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
+		...(deps.getLocalCapacity ? { getLocalCapacity: deps.getLocalCapacity } : {}),
+		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
+		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
+		getTokenThroughput: () => (scope.liveGeneration ? currentLiveThroughput() : null),
+		getQuotaSnapshots: () => {
+			quotaSummary.peekSnapshots();
+			return deps.telemetry.read?.quota().providers ?? [];
+		},
+		getToolCounts: currentToolCounts,
+		getWorkspaceSnapshot: getLiveWorkspaceSnapshot,
+		getSessionInfo: () => {
+			const meta = deps.session?.current();
+			return {
+				id: meta?.id ?? deps.getSessionId?.() ?? null,
+				name: meta?.name ?? null,
+				turns: deps.sessionTranscript.liveSessionTurns(),
+			};
+		},
+		getLastTurnSummary: () => scope.lastTurnSummary,
+		getLastShell: () => scope.lastShell,
+		getLastCompactionStop: () => scope.lastCompactionStop,
+		getExtensionStats,
+		...(deps.getLifecycleHint ? { getLifecycleHint: deps.getLifecycleHint } : {}),
+		...(deps.getConnections ? { getConnections: deps.getConnections } : {}),
+		...(deps.getTaskMemoryStatus ? { getTaskMemoryStatus: deps.getTaskMemoryStatus } : {}),
+		getNotifications: () => notifications.list(),
+		getEndedNotifications: () => notifications.ended(),
+		getBackgroundCalls: () => backgroundCalls.active(),
+		...(deps.getLeaderArmed ? { getLeaderArmed: deps.getLeaderArmed } : {}),
+		...(deps.getShutdownArmed ? { getShutdownArmed: deps.getShutdownArmed } : {}),
+		getActiveEggs: () => deps.chat?.activeEggs?.() ?? [],
+		getActiveSkillSurface: () => deps.chat?.activeSkillSurface?.() ?? [],
+		getAutonomyStatus: () => deps.chat?.autonomyStatus?.() ?? null,
+		hasReasoningRoute: (targetId, modelId) => reasoningRoutes.has(routeKey(targetId, modelId)),
+		hasDeliveredThinkingNote: (targetId, modelId, level) =>
+			thinkingNotesDelivered.has(`${routeKey(targetId, modelId)}#${level}`),
+		getDismissKeyLabel: () => keybindings.actionLabel("pancode.notifications.dismiss"),
+	});
+	scope.bumpFacts = () => harnessFacts.bump();
+	// Only bump scope.footer facts when scope.footer-visible status fields change; steady-state text_delta
+	// updates only advance `lastMeaningfulAt` (read directly by `silenceRow`) and must not force
+	// `facts.snapshot()` / `#historyBudget` recomputation during streaming.
+	let lastBumpedStatus = statusController.current();
+	const unsubscribeStatusFacts = statusController.subscribe?.((next) => {
+		const prev = lastBumpedStatus;
+		if (
+			prev.phase === next.phase &&
+			prev.since === next.since &&
+			prev.watchdogTier === next.watchdogTier &&
+			prev.phaseSince === next.phaseSince &&
+			prev.toolStartedAt === next.toolStartedAt &&
+			prev.cancelRequestedAt === next.cancelRequestedAt &&
+			prev.preparingToolCall === next.preparingToolCall &&
+			prev.writingCallAsText === next.writingCallAsText &&
+			prev.tool?.toolName === next.tool?.toolName &&
+			prev.tool?.toolSubject === next.tool?.toolSubject &&
+			prev.tool?.judging === next.tool?.judging &&
+			prev.tool?.operatorShell === next.tool?.operatorShell &&
+			prev.retry === next.retry &&
+			prev.summary === next.summary &&
+			prev.modelRequest === next.modelRequest &&
+			(prev.activeTools?.length ?? 0) === (next.activeTools?.length ?? 0) &&
+			(prev.activeTools ?? []).every((item, idx) => item === next.activeTools?.[idx])
+		) {
+			return;
+		}
+		lastBumpedStatus = next;
+		harnessFacts.bump();
+	});
+	const fleetBand: FleetBand = createFleetBand({
+		facts: harnessFacts,
+		isDeckOpen: () => scope.footer?.isExpanded() === true,
+		isDockOpen: () =>
+			dockTop(deps.tui) !== null || (deps.getOverlayState !== undefined && deps.getOverlayState() !== "closed"),
+		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
+		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
+		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
+		...(deps.now ? { now: deps.now } : {}),
+	});
+	scope.fleetBandRef = fleetBand;
+	const contextProgress = createContextProgressRail(
+		() => contextActivityStore.current(),
+		(activity) =>
+			admissionHint(activity, {
+				streaming: deps.chat.isStreaming(),
+				preparation: deps.chat.turnPreparation().phase,
+			}),
+	);
+	return {
+		announceTaskMemorySeedOffer,
+		backgroundCalls,
+		contextProgress,
+		currentAgentStatus,
+		dismissContextBootstrapNotices,
+		fleetBand,
+		harnessFacts,
+		notifications,
+		notify,
+		unsubscribeStatusFacts,
+	};
+}

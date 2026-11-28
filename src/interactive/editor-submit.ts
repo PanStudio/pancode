@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { runBashCommand } from "../core/bash-exec.js";
-import { combineLiveBashOutput } from "../core/bash-exec.js";
 import { type ExternalEditResult, editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
-import { combineSafeOutput } from "../core/safe-exec.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { SessionContract, SessionEntry } from "../domains/session/index.js";
-import { runOperatorShellLine } from "../domains/session/operator-shell.js";
 import type { ChatLoop, QueuedChatMessage } from "../session-control/chat-loop.js";
 import type { RunIo, SlashCommand, SlashCommandDispatchResult } from "../session-control/slash-command-types.js";
 import { parseSlashCommand } from "../session-control/slash-commands.js";
@@ -21,9 +18,11 @@ import {
 	resolveSteerTarget,
 	steerDraftToken,
 } from "./editor-steer.js";
+import { createEditorBash } from "./editor-submit/bash.js";
+import { createEditorInterrupt } from "./editor-submit/interrupt.js";
+import type { EditorSubmitScope } from "./editor-submit/scope.js";
 import type { ShellSettlement } from "./footer/widgets.js";
 import type { ChatDraft } from "./interactive-slash-runtime.js";
-import { type BashTranscriptExecution, renderBashTranscriptExecution } from "./renderers/tool-execution.js";
 
 export const RESTORED_DRAFT_NOTICE = "Back in the composer, not sent. A / or ! command first keeps it aside.";
 
@@ -191,159 +190,27 @@ type EditorSteerSubmission = "accepted" | "rejected";
 
 /** Owns editor submission and the one local bash process attached to it. */
 export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubmitController {
-	let shuttingDown = false;
-	let activeEditorBash: AbortController | null = null;
-	/** Marks the running line's stop request, so its card says the stop went out while the process still runs (HS18). */
-	let markEditorBashStop: (() => void) | null = null;
-	let activeEditorBashSettlement: Promise<void> | null = null;
-
-	const runEditorBash = (text: string): boolean => {
-		const parsed = parseEditorBashCommand(text);
-		if (!parsed) return false;
-		if (shuttingDown) return true;
-		if (deps.chat.isStreaming()) {
-			deps.io.stderr("[bash] response in progress. Press Esc to cancel the active run before running a local command.\n");
-			return true;
-		}
-		if (activeEditorBash) {
-			deps.io.stderr("[bash] command already running. Press Esc to cancel it first.\n");
-			return true;
-		}
-		const abort = new AbortController();
-		activeEditorBash = abort;
-		deps.recordFeature?.("!");
-		let parentTurnId: string | null = null;
-		try {
-			deps.sessionTranscript.ensureSessionForLocalEntry();
-			parentTurnId = deps.session?.leafId() ?? null;
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			deps.io.stderr(`[bash] session setup failed: ${msg}\n`);
-			activeEditorBash = null;
-			return true;
-		}
-		deps.returnToLiveEdge?.();
-		const startedAt = performance.now();
-		const execution: BashTranscriptExecution = {
-			command: parsed.command,
-			output: "",
-			running: true,
-			totalBytes: 0,
-			excludeFromContext: parsed.excludeFromContext,
-		};
-		let stopRequestedAt: number | null = null;
-		markEditorBashStop = () => {
-			stopRequestedAt ??= performance.now();
-		};
-		deps.chatPanel.appendReplayBlock(
-			(width, detail, unbounded) =>
-				renderBashTranscriptExecution(
-					{
-						...execution,
-						...(execution.running ? { elapsedMs: Math.max(0, performance.now() - startedAt) } : {}),
-						...(execution.running && stopRequestedAt !== null
-							? { stopWaitMs: Math.max(0, performance.now() - stopRequestedAt) }
-							: {}),
-					},
-					width,
-					undefined,
-					{ detail, ...(unbounded ? { unbounded } : {}) },
-				),
-			() => execution.running,
-		);
-		deps.ui.requestRender();
-
-		deps.onLocalBashRunning?.(true, parsed.command);
-		let settlement!: Promise<void>;
-		settlement = (async () => {
-			try {
-				const {
-					result,
-					entry: input,
-					unlabeled,
-				} = await runOperatorShellLine({
-					command: parsed.command,
-					cwd: deps.getCwd?.() ?? process.cwd(),
-					excludeFromContext: parsed.excludeFromContext,
-					parentTurnId,
-					signal: abort.signal,
-					onUpdate: (progress) => {
-						execution.output = combineLiveBashOutput(progress);
-						execution.totalBytes = progress.outputBytes;
-						deps.ui.requestRender();
-					},
-					...(deps.labelOperatorCommand ? { label: deps.labelOperatorCommand } : {}),
-					...(deps.runBash ? { runBash: deps.runBash } : {}),
-				});
-				if (unlabeled !== null) deps.io.stderr(`[bash] output kept out of context: ${unlabeled}\n`);
-				if (deps.session?.current()) deps.beforeShellEntryRecorded?.();
-				const entry = deps.session?.current()
-					? deps.session.appendEntry(input)
-					: ({
-							...input,
-							turnId: "local-bash-preview",
-							timestamp: deps.nowIso?.() ?? new Date().toISOString(),
-						} as SessionEntry);
-				if (entry.kind === "bashExecution") {
-					deps.onLocalEntry?.(entry);
-					execution.output = entry.output;
-					execution.running = false;
-					if (stopRequestedAt !== null) execution.stopWaitMs = Math.max(0, performance.now() - stopRequestedAt);
-					execution.exitCode = entry.exitCode;
-					execution.cancelled = entry.cancelled;
-					execution.truncated = entry.truncated;
-					execution.fullOutputPath = entry.fullOutputPath;
-					// The record is masked, so a credential it hides changes its size. Only a capped run has bytes the card cannot show.
-					execution.totalBytes = entry.truncated
-						? Math.max(execution.totalBytes ?? 0, Buffer.byteLength(combineSafeOutput(result), "utf8"))
-						: Buffer.byteLength(entry.output, "utf8");
-				}
-				// `parentTurnId` was the leaf when the command started and stays the
-				// entry's anchor. The chat leaf is a different question: a prompt
-				// may have landed while the command ran, so restore the leaf the
-				// session has now, not the one captured then. Restoring the stale
-				// one would wedge every later submit on a parent that is no longer
-				// the leaf. The refresh resets the chat loop, which aborts a live
-				// turn, so a turn that started during the line finishes first.
-				const refresh = () => deps.sessionTranscript.refreshChatContextFromSession(deps.session?.leafId() ?? parentTurnId);
-				if (!deps.chat.isStreaming()) refresh();
-				else
-					void (async () => {
-						// A macrotask between checks: a stream not owned by a submit
-						// would otherwise spin on an already settled promise.
-						while (deps.chat.isStreaming()) {
-							await deps.chat.whenSettled();
-							await new Promise((resolve) => setTimeout(resolve, 50));
-						}
-						if (!shuttingDown) refresh();
-					})().catch((err) => {
-						deps.io.stderr(`[bash] context refresh failed: ${err instanceof Error ? err.message : String(err)}\n`);
-					});
-			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
-				execution.running = false;
-				execution.error = msg;
-				deps.io.stderr(`[bash] ${msg}\n`);
-			} finally {
-				deps.onLocalBashRunning?.(false, parsed.command, {
-					command: parsed.command,
-					exitCode: typeof execution.exitCode === "number" ? execution.exitCode : null,
-					cancelled: execution.cancelled === true,
-					killed: execution.cancelled === true && /^\[command terminated by SIGKILL\]$/mu.test(execution.output),
-					error: execution.error !== undefined,
-				});
-				if (activeEditorBash === abort) {
-					activeEditorBash = null;
-					markEditorBashStop = null;
-				}
-				if (activeEditorBashSettlement === settlement) activeEditorBashSettlement = null;
-				deps.ui.requestRender();
-			}
-		})();
-		activeEditorBashSettlement = settlement;
-		void settlement;
-		return true;
+	const scope: EditorSubmitScope = {
+		deps,
+		shuttingDown: false,
+		activeEditorBash: null,
+		markEditorBashStop: null,
+		activeEditorBashSettlement: null,
+		get setLiteralText() {
+			return setLiteralText;
+		},
+		get pendingDrafts() {
+			return pendingDrafts;
+		},
+		get captureDraft() {
+			return captureDraft;
+		},
+		get submitEditorText() {
+			return submitEditorText;
+		},
 	};
+
+	const { runEditorBash } = createEditorBash(scope);
 
 	const setLiteralText = (text: string): void => {
 		if (deps.editor.setLiteralText) deps.editor.setLiteralText(text);
@@ -504,7 +371,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		// An @ mention of a path, not an @agent steer: the token has a / or a dot.
 		if (/(?:^|\s)@[\w~-]*[./][\w./-]+/u.test(literalText)) deps.recordFeature?.("@");
 		if (parseEditorBashCommand(text)) {
-			if (!deps.chat.isStreaming() && !activeEditorBash) {
+			if (!deps.chat.isStreaming() && !scope.activeEditorBash) {
 				deps.editor.addToHistory(literalText);
 				deps.editor.setText("");
 			} else {
@@ -605,14 +472,14 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		const literalText = unguardPastedEditorOperator(text);
 		const trimmed = literalText.trim();
 		if (trimmed.length === 0) return;
-		if (shuttingDown) throw new Error("editor is shutting down");
+		if (scope.shuttingDown) throw new Error("editor is shutting down");
 		signal?.throwIfAborted();
 		deps.collapseLaunchpadBeforeSubmit?.();
 		if (parseEditorBashCommand(text)) {
 			while (deps.chat.isStreaming()) await awaitWithAbort(deps.chat.whenSettled(), signal);
-			while (activeEditorBashSettlement) await awaitWithAbort(activeEditorBashSettlement, signal);
+			while (scope.activeEditorBashSettlement) await awaitWithAbort(scope.activeEditorBashSettlement, signal);
 			signal?.throwIfAborted();
-			if (shuttingDown) throw new Error("editor is shutting down");
+			if (scope.shuttingDown) throw new Error("editor is shutting down");
 			deps.editor.addToHistory(literalText);
 			runEditorBash(text);
 			deps.ui.requestRender();
@@ -644,181 +511,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		deps.ui.requestRender();
 	};
 
-	/**
-	 * A slash command is not chat text. Queued or sent as an interrupt it would
-	 * reach the model as a literal "/new" and never run, so while a run is active
-	 * it is refused with a notice and the draft stays in the editor (flywheel p7/A2).
-	 */
-	const refuseBusyCommand = (text: string, via: string): boolean => {
-		const kind = parseSlashCommand(text).kind;
-		if (kind === "unknown" || kind === "empty" || kind === "unknown-command") return false;
-		deps.notify(
-			"warning",
-			`${text.split(/\s+/u)[0]} is a command, so ${via} cannot hold it for after the run; press Enter to run it now, which cancels the active run`,
-			"command:busy",
-		);
-		return true;
-	};
-
-	/** A `/name` send-now line that expanded to nothing, with what Enter would have said about it. */
-	const unresolvedSlashCommand = (text: string, submitted: EditorSubmitExpansion): string | null => {
-		const command = parseSlashCommand(text);
-		if (command.kind !== "unknown-command" || submitted.template !== undefined || submitted.mcpPrompt !== undefined)
-			return null;
-		return (
-			submitted.promptRefusal ??
-			`/${command.token} is not a prompt template, so a send-now cannot send it; press Enter to run it as a command`
-		);
-	};
-
-	const interruptFromEditor = (explicitText?: string, entry?: QueuedChatMessage): void => {
-		const streaming = deps.chat.isStreaming();
-		const snapshot = captureDraft();
-		let text = (explicitText ?? deps.editor.getTextForSubmit()).trim();
-		let flushed = entry;
-		const flushQueue = text.length === 0;
-		if (flushQueue) {
-			// An empty draft with a queue means "send the queue now", running or held
-			// after a stop (#447): the first entry becomes the fresh prompt and the
-			// rest ride the engine's opening poll, so all of them reach the first
-			// model call of the new run, each as its own user message.
-			// A peer's queued prompt is not the operator's to send as their own.
-			const first = deps.chat.queueEntries().find((queued) => queued.origin === undefined);
-			if (!first) return;
-			const refusal = deps.chat.interruptRefusal();
-			if (refusal !== null) {
-				deps.notify("warning", `send now refused: ${refusal}`, "steer:refused");
-				return;
-			}
-			text = first.text;
-			flushed = first;
-		}
-		if (streaming && refuseBusyCommand(text, "a send-now")) return;
-		if (!streaming && !flushed) {
-			deps.editor.setText("");
-			submitEditorText(text);
-			deps.ui.requestRender();
-			return;
-		}
-		if (pendingDrafts.has(snapshot.key)) return;
-		pendingDrafts.add(snapshot.key);
-		void (async () => {
-			// A flushed entry was expanded when it was queued; its display and the
-			// paths it inlined travel with it instead of being expanded again.
-			if (
-				!flushed &&
-				(deps.arcadeEgg?.(unguardPastedEditorOperator(text)) ||
-					(await deps.chat.discoverOperatorEgg?.(unguardPastedEditorOperator(text), deps.askEgg)))
-			) {
-				if (snapshot.owns()) setLiteralText("");
-				return;
-			}
-			const submitted: EditorSubmitExpansion = flushed
-				? {
-						text,
-						images: [],
-						...(flushed.display ? { display: flushed.display } : {}),
-						...(flushed.referencedPaths ? { workingContextPaths: flushed.referencedPaths } : {}),
-						...(flushed.constraints ? { constraints: flushed.constraints } : {}),
-					}
-				: await deps.expandSubmit(unguardPastedEditorOperator(text));
-			if (submitted.images.length > 0) {
-				deps.io.stderr("[interrupt] image references cannot be sent while a response is streaming\n");
-				return;
-			}
-			// Enter answers a `/name` that runs nothing with a notice and keeps the
-			// draft; a send-now must not hand the same literal line to the model, where
-			// an extension hook would read it as the command it names (WTF-P, 2026-11-15).
-			const unresolved = !flushed ? unresolvedSlashCommand(text, submitted) : null;
-			if (unresolved !== null) {
-				deps.notify("warning", unresolved, "command:busy");
-				deps.ui.requestRender();
-				return;
-			}
-			if (!flushed) deps.editor.addToHistory(text);
-			// The queue stays queued: a send-now does not undo what the operator
-			// already asked for. Held through the cancel, it lands at the new run's
-			// first slot (or with its first model call, for a flush).
-			// A queued entry sent from the navigator leaves the composer alone: a draft there is other work.
-			let cleared: ReturnType<typeof captureDraft> | undefined;
-			if (!flushed && snapshot.owns()) {
-				setLiteralText("");
-				cleared = captureDraft();
-			}
-			deps.ui.requestRender();
-			// Put the draft back only into the editor this send-now emptied; a
-			// draft the operator started since is theirs.
-			const restoreDraft = (): void => {
-				if (cleared?.owns() && !flushed) setLiteralText(text);
-				deps.ui.requestRender();
-			};
-			// A constrained submission while a turn is live is refused by the chat
-			// loop rather than queued; the operator keeps the draft and sees no
-			// queued notice for it.
-			let refused = false;
-			const paths = submitted.workingContextPaths ?? [];
-			const skillRequests = submitted.pendingSkillRequests ?? [];
-			const common = {
-				...(submitted.display ? { display: submitted.display } : {}),
-				...(paths.length > 0 ? { workingContextPaths: paths } : {}),
-				...(skillRequests.length > 0 ? { pendingSkillRequests: skillRequests } : {}),
-				...(submitted.constraints ? { constraints: submitted.constraints } : {}),
-				onRefused: () => {
-					refused = true;
-				},
-			};
-			// A tool call in flight is the one case where "now" has a cost the
-			// operator may not want to pay: ask whether to stop it or to wait for
-			// it. A refused interrupt never reaches the tool, so it is not asked.
-			if (deps.chat.interruptRefusal() === null && deps.chat.runningToolCalls() > 0 && deps.askSendNow) {
-				const choice = await deps.askSendNow(deps.chat.runningToolCalls());
-				if (choice === "cancelled") {
-					restoreDraft();
-					return;
-				}
-				if (choice === "wait") {
-					// The choice promises the head of the queue, whichever slot a queued entry was in.
-					const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
-					if (flushed && taken === null) return;
-					deps.beforeSemanticBoundary?.("send-now-wait");
-					await deps.chat.submit(submitted.text, { ...common, queueFront: true, ...(taken ? { queued: taken } : {}) });
-					if (refused) restoreDraft();
-					else
-						deps.notify(
-							"info",
-							"queued ahead of everything else; it lands as soon as the running tool returns",
-							"steer:wait",
-						);
-					return;
-				}
-			}
-			// An interrupt is a fresh prompt, so it carries what the idle path
-			// carries: the launchpad collapse, the submitted-turn count, and the
-			// expansion's working-context paths and pending skill requests. Only
-			// images stay behind, rejected above, as they are for a follow-up.
-			// Taken only now: until here an entry the operator kept stays where it was,
-			// and from here the chat loop returns it if the prompt never starts (#447).
-			const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
-			if (flushed && taken === null) return;
-			deps.collapseLaunchpadBeforeSubmit?.();
-			deps.sessionTranscript.recordSubmittedTurn();
-			deps.beforeSemanticBoundary?.("interrupt-submit");
-			await deps.chat.submit(submitted.text, {
-				steering: "interrupt",
-				...common,
-				...(taken ? { queued: taken, flushQueue } : {}),
-			});
-			if (refused) restoreDraft();
-			await deps.settleVisibleFrame?.("interrupt-submit-return");
-		})()
-			.catch((err) => {
-				// A cancelled attachment read sent nothing and left the draft in the editor.
-				if (err instanceof Error && err.name === "AbortError") return;
-				const msg = err instanceof Error ? err.message : String(err);
-				deps.io.stderr(`[interrupt] ${msg}\n`);
-			})
-			.finally(() => pendingDrafts.delete(snapshot.key));
-	};
+	const { interruptFromEditor } = createEditorInterrupt(scope);
 
 	const restoreQueuedFollowUpsToEditor = (): void => {
 		const restored = deps.chat.clearQueuedFollowUps();
@@ -843,17 +536,17 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		admitCapturedText,
 		interruptFromEditor,
 		restoreQueuedFollowUpsToEditor,
-		hasActiveEditorBash: () => activeEditorBash !== null,
+		hasActiveEditorBash: () => scope.activeEditorBash !== null,
 		shutdownEditorBash: async () => {
-			shuttingDown = true;
-			activeEditorBash?.abort();
-			await activeEditorBashSettlement;
+			scope.shuttingDown = true;
+			scope.activeEditorBash?.abort();
+			await scope.activeEditorBashSettlement;
 		},
 		cancelActiveEditorBash: () => {
-			if (!activeEditorBash) return false;
+			if (!scope.activeEditorBash) return false;
 			deps.onLocalBashCancelling?.();
-			markEditorBashStop?.();
-			activeEditorBash.abort();
+			scope.markEditorBashStop?.();
+			scope.activeEditorBash.abort();
 			return true;
 		},
 	};

@@ -4,17 +4,30 @@ import { type CliCommand, commandPlan } from "../cli-commands.js";
 import { runPancodeCommand, stopPancodeCommand } from "../process-policy.js";
 import { AppProblem } from "./problem.js";
 
-/** Closed-set classifier for `pancode arena|research` exit 2 when its pack is absent, disabled, or failed to load. */
+/** Structured classifier for `pancode arena|research --json` exit 2 when its pack is absent, disabled, or failed to load. */
 export function packProblem(pack: "arena" | "research", stderr: string): AppProblem | null {
+	const line = stderr.trim().split("\n")[0]?.trim();
+	if (!line?.startsWith("{")) return null;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(line);
+	} catch {
+		return null;
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+	const error = (parsed as { error?: unknown }).error;
+	if (!error || typeof error !== "object" || Array.isArray(error)) return null;
+	const { code, pack: errorPack, status } = error as { code?: unknown; pack?: unknown; status?: unknown };
+	if (code !== "pack-absent" || errorPack !== pack) return null;
 	const named = `The ${pack} extension (extension:${pack})`;
-	if (stderr.includes(`pancode ${pack}: extension:${pack} is not installed;`))
+	if (status === "not-installed")
 		return new AppProblem(
 			"unsupported",
 			`${named} is not installed. Run pancode hub install extension:${pack} to install it.`,
 		);
-	if (stderr.includes(`pancode ${pack}: extension:${pack} is disabled;`))
+	if (status === "disabled")
 		return new AppProblem("unsupported", `${named} is disabled. Run pancode extensions enable ${pack} to enable it.`);
-	if (stderr.includes(`pancode ${pack}: extension:${pack} is installed but does not load;`))
+	if (status === "load-failed")
 		return new AppProblem(
 			"unsupported",
 			`${named} is installed but did not load. Run pancode extensions list to see why.`,

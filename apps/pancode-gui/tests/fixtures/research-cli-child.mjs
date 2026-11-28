@@ -32,7 +32,7 @@ else if (action === "status") {
 	const goal = argv[argv.indexOf("--goal") + 1];
 	if (goal === "pack absent") {
 		process.stderr.write(
-			"pancode research: extension:research is not installed; pancode hub install extension:research installs it\n",
+			`${JSON.stringify({ error: { code: "pack-absent", pack: "research", status: "not-installed" } })}\n`,
 		);
 		process.exit(2);
 	}

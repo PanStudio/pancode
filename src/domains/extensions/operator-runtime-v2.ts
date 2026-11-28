@@ -20,6 +20,7 @@ import type {
 } from "@pancode/sdk/extension";
 import type { ExtensionKeyValueHost, OutputOrigin } from "@pancode/sdk/pack";
 import { RUNTIME_LIMITS, RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
+import { extensionDataPaths } from "../../core/extension-session-files.js";
 import { recordPackActivity } from "../../core/pack-activity.js";
 import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
 import { layeredConfineList, layeredSandboxMode } from "../../core/settings-layers.js";
@@ -39,7 +40,7 @@ import { extensionOwnerLabel } from "./owner-label.js";
 import type { ResolvedPathGrant } from "./path-grants.js";
 import { ExtensionRequestTimeout, ExtensionRuntimeProcessV2, type RuntimeProcessState } from "./runtime-process-v2.js";
 import type { ExtensionSandboxReport } from "./runtime-sandbox.js";
-import { createExtensionKeyValueHost, extensionDataPaths } from "./runtime-state.js";
+import { createExtensionKeyValueHost } from "./runtime-state.js";
 import { type ExtensionGlobWatch, watchExtensionGlobs } from "./runtime-watch.js";
 import {
 	confinedPaneArgv,

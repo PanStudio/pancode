@@ -230,12 +230,15 @@ export function MissionControl({ client }: { client: Client }) {
 							/>
 						))}
 					</div>
-					{items && shown.length ? (
-						<InventoryMore total={shown.length} limit={page.limit} label="open sessions" list={list} onMore={page.more} />
-					) : items?.length ? (
-						<div className="inventory-more">
-							<p role="status">Showing 0 of {items.length} open sessions</p>
-						</div>
+					{items && (shown.length > 0 || items.length > 0) ? (
+						<InventoryMore
+							total={shown.length}
+							unfilteredTotal={items.length}
+							limit={page.limit}
+							label="open sessions"
+							list={list}
+							onMore={page.more}
+						/>
 					) : null}
 					{items && shown.length === 0 ? (
 						<InventoryEmpty

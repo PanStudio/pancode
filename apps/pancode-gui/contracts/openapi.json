@@ -12217,8 +12217,15 @@
 														]
 													},
 													"state": {
-														"type": "string",
-														"maxLength": 256
+														"anyOf": [
+															{
+																"type": "string",
+																"maxLength": 256
+															},
+															{
+																"type": "null"
+															}
+														]
 													}
 												},
 												"additionalProperties": false
@@ -12916,8 +12923,15 @@
 														]
 													},
 													"state": {
-														"type": "string",
-														"maxLength": 256
+														"anyOf": [
+															{
+																"type": "string",
+																"maxLength": 256
+															},
+															{
+																"type": "null"
+															}
+														]
 													}
 												},
 												"additionalProperties": false

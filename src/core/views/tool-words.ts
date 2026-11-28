@@ -157,11 +157,11 @@ export const TOOL_SUBJECTS = {
 	pancode_docs: (args) => joinDefined("PanCode docs", quoted(argText(args, "query"))),
 	pancode_hub: (args) => joinDefined("hub", argText(args, "ref") ?? quoted(argText(args, "query"))),
 	evidence: (args) => joinDefined("evidence", argText(args, "mode"), argText(args, "runId")),
+	detail: (args) => joinDefined("detail", argText(args, "ref")),
 	ledger: (args, context) => {
 		const path = pathArg(args, "path", context, null);
 		const line = typeof args.line === "number" ? args.line : null;
-		const subject =
-			argText(args, "target") ?? argText(args, "ref") ?? (path === null || line === null ? path : `${path}:${line}`);
+		const subject = argText(args, "target") ?? (path === null || line === null ? path : `${path}:${line}`);
 		return joinDefined("ledger", argText(args, "action"), argText(args, "kind"), subject);
 	},
 	artifact: (args, context) => {
