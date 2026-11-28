@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { resolvePancodeDirs, stateRootRemoved } from "../../core/xdg.js";
@@ -129,7 +130,7 @@ export function createRecordingJournal(
 		if (stateRootRemoved()) throw new Error("state root removed");
 		assertRecordingDirectory(root, capture.manifest.runId);
 		const path = join(root, recordingReference(capture.manifest.runId).manifestPath);
-		mkdirSync(join(root, "runs", capture.manifest.runId), { recursive: true, mode: 0o700 });
+		makeDirectorySync(join(root, "runs", capture.manifest.runId), 0o700);
 		safeResourceWrite(path, `${JSON.stringify(capture.manifest)}\n`, { mode: 0o600 });
 	};
 	const fail = (capture: Capture, error: unknown): void => {
