@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Detached-batch views and collection facts over the agent ledger (agentives D2, spec §§5.6, 10 R14/R15, 13).
+ *
+ * Detached batches live solely in `<state>/agentives/<ledgerId>/` as `collective.detach`, `collective.close`,
+ * `collective.collect`, and `collective.told`. Each fact is counted once by the fold:
+ *   - `collective.detach`: marks a collective (detached from start or backgrounded mid-flight) as a detached batch.
+ *   - `collective.close`: the work finished.
+ *   - `collective.collect`: a session collected it first (possibly a fork; first collector wins).
+ *   - `collective.told`: the owning session learned that another session collected it first.
+ *
+ * Reads scan agent ledgers through the barrel (`src/domains/agentives/index.ts`); callers filter ownership via
+ * `ownership.ts` before surfacing or collecting.
+ */
+
+import { randomBytes } from "node:crypto";
+import type { CollectiveView } from "../agentives/index.js";
+import {
+	collectCollective,
+	detachCollective,
+	foldLedger,
+	listHostLedgerIds,
+	normalizeLedgerId,
+	openCollective,
+	readLedgerSource,
+	SESSIONLESS_COLLECTOR,
+	tellCollectiveOwner,
+} from "../agentives/index.js";
+import type { LedgerBoardRef } from "./agent-ledger.js";
+
+export interface DetachedBatchRun {
+	/** First attempt id. */
+	runId: string;
+	/** Logical assignment id (the root run id). */
+	assignmentId: string;
+	agentId: string;
+}
+
+export interface DetachedBatchRecord {
+	id: string;
+	runs: DetachedBatchRun[];
+	sessionId: string | null;
+	/**
+	 * Workspace the batch was dispatched from. A batch with no session id is attributed to its project by this field
+	 * (see ownership.ts).
+	 */
+	cwd?: string;
+	createdAt: string;
+	/** ISO timestamp when the batch's results were collected; null while open. */
+	collectedAt: string | null;
+	/** Session that first collected the batch, when the collector named one. */
+	collectedBy?: string;
+	/**
+	 * When the dispatching session learned that another session (a fork of it) collected the batch, so it is told once
+	 * rather than every turn.
+	 */
+	ownerToldAt?: string;
+	/**
+	 * The collective these concurrent runs coordinated on, when the batch had more than one (`peers` form). Collection
+	 * can happen in a later process, which reads the board from here; the collective itself closes when its runs settle.
+	 */
+	board?: LedgerBoardRef;
+}
+
+export interface RegisterDetachedBatchInput {
+	batchId: string;
+	runs: ReadonlyArray<DetachedBatchRun>;
+	sessionId: string | null;
+	cwd?: string;
+	board?: LedgerBoardRef;
+	/** Existing collective opened for this dispatch (`peers` or `serialized`); opened here when omitted. */
+	collective?: LedgerBoardRef;
+}
+
+const COLLECTIVE_BATCH_ID = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(c[1-9][0-9]*)$/;
+
+function collectiveBatchId(ledger: string, collective: string): string {
+	return `${ledger}/${collective}`;
+}
+
+function parseCollectiveBatchId(batchId: string): LedgerBoardRef | null {
+	const match = COLLECTIVE_BATCH_ID.exec(batchId);
+	if (match === null || match[1] === undefined || match[2] === undefined) return null;
+	return { ledger: match[1], collective: match[2] };
+}
+
+function projectRuns(view: CollectiveView): DetachedBatchRun[] {
+	if (view.detached?.runs !== undefined) {
+		return view.detached.runs.map((run) => ({
+			runId: run.runId,
+			assignmentId: run.assignmentId,
+			agentId: run.agentId,
+		}));
+	}
+	const memberById = new Map(view.members.map((member) => [member.id, member]));
+	const taskById = new Map(view.tasks.map((task) => [task.id, task]));
+	const seenTasks = new Set<string>();
+	const runs: DetachedBatchRun[] = [];
+	for (const attempt of view.attempts) {
+		if (attempt.run === undefined) continue;
+		if (attempt.task !== undefined) {
+			if (seenTasks.has(attempt.task)) continue;
+			seenTasks.add(attempt.task);
+		}
+		const agentId =
+			memberById.get(attempt.member)?.join?.agent ??
+			(attempt.task !== undefined ? taskById.get(attempt.task)?.def.title : undefined) ??
+			"unknown";
+		runs.push({ runId: attempt.run, assignmentId: attempt.run, agentId });
+	}
+	return runs;
+}
+
+function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedBatchRecord | null {
+	const detached = view.detached;
+	if (detached === undefined) return null;
+	const collectedBy =
+		view.collectedBy !== undefined && view.collectedBy !== SESSIONLESS_COLLECTOR ? view.collectedBy : undefined;
+	return {
+		id: detached.batchId ?? collectiveBatchId(ledgerId, view.id),
+		runs: projectRuns(view),
+		sessionId: detached.session ?? null,
+		...(detached.cwd !== undefined ? { cwd: detached.cwd } : {}),
+		createdAt: detached.at,
+		collectedAt: view.collectedAt ?? null,
+		...(collectedBy !== undefined ? { collectedBy } : {}),
+		...(view.toldAt !== undefined ? { ownerToldAt: view.toldAt } : {}),
+		...(view.policy.form === "peers" ? { board: { ledger: ledgerId, collective: view.id } } : {}),
+	};
+}
+
+function readLedgerDetachedBatches(ledgerId: string): Array<{ collective: string; record: DetachedBatchRecord }> {
+	let source: ReturnType<typeof readLedgerSource>;
+	try {
+		source = readLedgerSource(ledgerId);
+	} catch {
+		return [];
+	}
+	if (source.entries.length === 0) return [];
+	const folded = foldLedger(source.entries);
+	const out: Array<{ collective: string; record: DetachedBatchRecord }> = [];
+	for (const view of folded.collectives) {
+		const record = projectDetachedBatch(ledgerId, view);
+		if (record !== null) out.push({ collective: view.id, record });
+	}
+	return out;
+}
+
+function locateDetachedBatch(
+	batchId: string,
+): { ledger: string; collective: string; record: DetachedBatchRecord } | null {
+	const parsed = parseCollectiveBatchId(batchId);
+	if (parsed !== null) {
+		const direct = readLedgerDetachedBatches(parsed.ledger).find((entry) => entry.collective === parsed.collective);
+		if (direct !== undefined) return { ledger: parsed.ledger, ...direct };
+	}
+	for (const ledgerId of listHostLedgerIds()) {
+		const match = readLedgerDetachedBatches(ledgerId).find((entry) => entry.record.id === batchId);
+		if (match !== undefined) return { ledger: ledgerId, ...match };
+	}
+	return null;
+}
+
+export async function registerDetachedBatch(input: RegisterDetachedBatchInput): Promise<DetachedBatchRecord> {
+	let target = input.collective ?? input.board ?? null;
+	if (target === null) {
+		const ledgerId =
+			input.sessionId !== null && input.sessionId.length > 0
+				? normalizeLedgerId(input.sessionId)
+				: `ledger-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+		const opened = await openCollective({
+			ledger: ledgerId,
+			origin: input.runs.length > 1 ? "dispatch detached batch" : "dispatch detached",
+			tasks: input.runs.map((run) => ({ title: run.agentId, brief: run.assignmentId })),
+			policy: {
+				form: input.board !== undefined ? "peers" : "serialized",
+				audience: "all",
+				carry: "none",
+				failure: "continue",
+				settle: { kind: "all" },
+				workers: Math.max(1, input.runs.length),
+			},
+		});
+		target = { ledger: opened.ledger, collective: opened.collective };
+	}
+	const view = await detachCollective(target.ledger, target.collective, {
+		batchId: input.batchId,
+		...(input.sessionId !== null && input.sessionId.length > 0 ? { session: input.sessionId } : {}),
+		...(input.cwd !== undefined && input.cwd.length > 0 ? { cwd: input.cwd } : {}),
+		runs: input.runs.map((run) => ({
+			runId: run.runId,
+			assignmentId: run.assignmentId,
+			agentId: run.agentId,
+		})),
+	});
+	const record = view === undefined ? null : projectDetachedBatch(target.ledger, view);
+	if (record === null) {
+		throw new Error(`failed to record detached batch '${input.batchId}' on ledger ${target.ledger}/${target.collective}`);
+	}
+	return record;
+}
+
+export function listDetachedBatches(opts?: { includeCollected?: boolean }): ReadonlyArray<DetachedBatchRecord> {
+	const batches: DetachedBatchRecord[] = [];
+	for (const ledgerId of listHostLedgerIds()) {
+		for (const { record } of readLedgerDetachedBatches(ledgerId)) {
+			if (opts?.includeCollected === true || record.collectedAt === null) batches.push(record);
+		}
+	}
+	batches.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+	return batches;
+}
+
+export function getDetachedBatch(batchId: string): DetachedBatchRecord | null {
+	return locateDetachedBatch(batchId)?.record ?? null;
+}
+
+/**
+ * Idempotent: an already-collected batch keeps its original collection time and collector. A later collect by the
+ * dispatching session itself counts as that session having learned who collected it first (`collective.told`).
+ */
+export async function markDetachedBatchCollected(
+	batchId: string,
+	collectorSessionId?: string | null,
+): Promise<DetachedBatchRecord | null> {
+	const located = locateDetachedBatch(batchId);
+	if (located === null) return null;
+	const view = await collectCollective(located.ledger, located.collective, collectorSessionId);
+	return view === undefined ? null : projectDetachedBatch(located.ledger, view);
+}
+
+/** Records `collective.told` once the dispatching session learned another session collected the batch. */
+export async function markDetachedBatchOwnerTold(batchId: string): Promise<void> {
+	const located = locateDetachedBatch(batchId);
+	if (located === null) return;
+	await tellCollectiveOwner(located.ledger, located.collective);
+}

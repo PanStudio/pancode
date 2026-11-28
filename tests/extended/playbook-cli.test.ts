@@ -19,11 +19,17 @@ import { fileURLToPath } from "node:url";
 import { runPlaybookGraph } from "../../src/cli/playbook-graph.js";
 import { runPlaybookValidate } from "../../src/cli/playbook-validate.js";
 import { updateSettings } from "../../src/core/config.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { parsePlaybook } from "../../src/domains/agents/playbook.js";
+import { agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
 import { expectRedFailure } from "../../src/domains/dispatch/fleet-gate.js";
+import { fleetRunCard, fleetRunCardText } from "../../src/domains/dispatch/fleet-run-card.js";
+import { compileFleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
 import { grade } from "../../src/domains/dispatch/grading.js";
+import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { BUILDER_GRADE, cleanGradeFacts } from "../harness/grade-facts.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -483,5 +489,49 @@ describe("playbook CLI variables", () => {
 		strictEqual(expectRedFailure("compromised"), null);
 		strictEqual(expectRedFailure("verified"), "expected_red_not_observed");
 		strictEqual(expectRedFailure(undefined), "expected_red_not_observed");
+
+		const redBranch = {
+			assurance: "compromised" as const,
+			contract: null,
+			output: null,
+			branch: "pancode/task/red-step",
+			failedChecks: ["node --test"],
+		};
+		match(mergeWithheldDetail(redBranch) ?? "", /merge withheld:/u);
+		strictEqual(mergeWithheldDetail({ ...redBranch, expectedRed: true }), null);
+		match(
+			mergeWithheldDetail({
+				...redBranch,
+				expectedRed: true,
+				removedTests: ["tests/a.test.ts: it('existing')"],
+			}) ?? "",
+			/removes existing test cases/u,
+		);
+
+		const agents = dispatchStubContext({ settings: DEFAULT_SETTINGS }).getContract("agents");
+		strictEqual(agents !== null, true);
+		const preview = compileFleetRunPreview({
+			workspaceRoot: root,
+			name: valid.name,
+			vars: {},
+			getAgentSpec: (id) => agents?.getSpec(id) ?? null,
+			roleFacts: agentRoleFactsResolver((id) => agents?.getSpec(id) ?? null),
+			resolveRoute: () => ({
+				targetId: "conn-a",
+				wireModelId: "model-a",
+				nodeId: "local",
+			}),
+			load: () => ({
+				commands: null,
+				playbook: valid,
+			}),
+		});
+		strictEqual(preview.ok, true, preview.ok ? "" : preview.diagnostics.join("; "));
+		if (preview.ok) {
+			strictEqual(preview.preview.waves[0]?.steps[0]?.expect, "red");
+			const card = fleetRunCard(preview.preview);
+			strictEqual(card.waves[0]?.steps[0]?.expect, "red");
+			match(fleetRunCardText(card), /expect red/u);
+		}
 	});
 });

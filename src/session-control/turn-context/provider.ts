@@ -27,7 +27,26 @@ import type { AgentRuntime } from "../turn-state.js";
 import { continuationContextUpdate, oversizedResultStop, toolResultTail } from "./helpers.js";
 import type { TurnContextScope } from "./scope.js";
 
-export function createTurnContextProvider(shared: TurnContextScope) {
+export function createTurnContextProvider(
+	shared: Pick<
+		TurnContextScope,
+		| "activeEntries"
+		| "anchoredInputTokens"
+		| "boundBatchToFit"
+		| "deps"
+		| "liveContextEstimate"
+		| "navigationEpoch"
+		| "observeHistory"
+		| "overflowFitTokens"
+		| "overflowStop"
+		| "refreshAgentMessagesFromSession"
+		| "refreshLiveBudget"
+		| "routeCompaction"
+		| "runAutoCompact"
+		| "state"
+		| "thinkingUsesConfigurationUpdate"
+	>,
+) {
 	const bindProviderCompaction = (runtime: AgentRuntime): void => {
 		setEngineProviderCompactionPolicy(
 			runtime.agent,

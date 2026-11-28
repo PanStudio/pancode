@@ -18,7 +18,19 @@ import { compactionFailureReason } from "./submit-fit.js";
  * compaction already running refuses the next one.
  */
 export function createChatLoopContextCommands(
-	loop: ChatLoopScope,
+	loop: Pick<
+		ChatLoopScope,
+		| "context"
+		| "continuity"
+		| "deps"
+		| "emit"
+		| "endPreparationCompaction"
+		| "enterPreparation"
+		| "leavePreparation"
+		| "prepareCompactionPaint"
+		| "setTurnPreparation"
+		| "turnRuntime"
+	>,
 	state: ChatLoopContextCommandsState,
 ): Pick<ChatLoop, "recoverHandoff" | "compact"> {
 	const {

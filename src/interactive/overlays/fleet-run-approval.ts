@@ -159,7 +159,11 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 		step.plan === undefined
 			? ""
 			: `${sep()}roster ${step.plan.roster.join(", ")}${sep()}maxTasks ${step.plan.maxTasks}${step.plan.proposals ? `${sep()}proposals` : ""}`;
-	return [{ label: "route", value: `${route}${node}${declaredRoute}${gate}${dynamicPlan}`, tone: "muted" }, scope];
+	const expect = step.expect === undefined ? "" : `${sep()}expect ${step.expect}`;
+	return [
+		{ label: "route", value: `${route}${node}${declaredRoute}${gate}${dynamicPlan}${expect}`, tone: "muted" },
+		scope,
+	];
 }
 
 export function formatBudgetLine(preview: FleetRunPreview): string {
