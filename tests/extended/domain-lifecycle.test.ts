@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,9 +10,11 @@ import { type DomainContext, loadDomains, type NamedDomainModule } from "../../s
 import { safeResourceWrite } from "../../src/core/safe-resource-write.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import {
+	flushStdout,
 	getTerminationCoordinator,
 	resolveShutdownHookBudgetMs,
 	ShutdownBudgetExceeded,
+	TerminationCoordinator,
 } from "../../src/core/termination.js";
 import { MemoryManifest } from "../../src/domains/memory/index.js";
 import { checkDomainContractAccess, checkRecipeIdBranches } from "../boundaries/check-boundaries.js";
@@ -362,4 +365,46 @@ test("F7 MemoryManifest starts after and stops before dispatch and its other dep
 	strictEqual(started.at(-1), "memory");
 	strictEqual(stopped[0], "memory");
 	strictEqual(stopped.indexOf("memory") < stopped.indexOf("dispatch"), true);
+});
+
+test("shutdown flushes piped stdout before process.exit and tolerates stalled or broken pipes (C165)", async (t) => {
+	const order: string[] = [];
+	const origWrite = process.stdout.write.bind(process.stdout);
+	t.mock.method(process.stdout, "write", ((chunk: unknown, ...rest: unknown[]) => {
+		const cb = typeof rest[0] === "function" ? (rest[0] as (err?: Error | null) => void) : undefined;
+		if (chunk === "" && cb) {
+			setTimeout(() => {
+				order.push("stdout-flushed");
+				cb(null);
+			}, 15);
+			return true;
+		}
+		return origWrite(chunk as string, ...(rest as []));
+	}) as typeof process.stdout.write);
+	t.mock.method(process, "exit", (_code?: string | number | null): never => {
+		order.push("exit");
+		return undefined as never;
+	});
+
+	const coordinator = new TerminationCoordinator();
+	await coordinator.shutdown(0);
+	deepStrictEqual(order, ["stdout-flushed", "exit"]);
+
+	// A stalled stream resolves on the timeout ceiling without wedging shutdown.
+	const stalled = Object.assign(new EventEmitter(), {
+		write: () => false,
+	});
+	await flushStdout(stalled, 15);
+
+	// A broken pipe invoking callback with EPIPE and emitting error on the next tick does not crash.
+	const broken = Object.assign(new EventEmitter(), {
+		write: (_chunk: string, cb?: (err?: Error | null) => void) => {
+			const epipe = Object.assign(new Error("EPIPE"), { code: "EPIPE" });
+			cb?.(epipe);
+			setImmediate(() => broken.emit("error", epipe));
+			return false;
+		},
+	});
+	await flushStdout(broken, 50);
+	await new Promise((resolve) => setImmediate(resolve));
 });
