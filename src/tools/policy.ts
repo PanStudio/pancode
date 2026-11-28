@@ -37,6 +37,7 @@ interface PlaneExpectation {
 /** One row per registered tool: plane, action class, and concurrency rule. */
 export const TOOL_PLANES: Readonly<Record<BuiltinToolName, PlaneExpectation>> = {
 	[ToolNames.Evidence]: { plane: "observe", actionClass: "read", executionMode: "sequential" },
+	[ToolNames.Detail]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
 	[ToolNames.Read]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
 	[ToolNames.Grep]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
 	[ToolNames.Find]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
@@ -160,6 +161,10 @@ const PANES_BOUND_TOOLS = new Set<ToolName>([ToolNames.Panes]);
  */
 const LEDGER_BOUND_TOOLS = new Set<ToolName>([ToolNames.Ledger]);
 /**
+ * Registered lazily behind the gateway when a session serves extension runtime tools or resumes with stored details.
+ */
+const DETAIL_BOUND_TOOLS = new Set<ToolName>([ToolNames.Detail]);
+/**
  * Registered only on the session registry, and only when the `consult`
  * decision site is bound at startup. Unbound, the registry is exactly what it
  * was before the tool existed.
@@ -202,7 +207,8 @@ export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
 		MEMORY_NOTE_BOUND_TOOLS.has(name) ||
 		REPORT_BOUND_TOOLS.has(name) ||
 		FINISH_BOUND_TOOLS.has(name) ||
-		BROWSER_BOUND_TOOLS.has(name)
+		BROWSER_BOUND_TOOLS.has(name) ||
+		DETAIL_BOUND_TOOLS.has(name)
 	);
 }
 /**
@@ -303,6 +309,7 @@ export function validateBuiltinToolPolicy(
 		if (FINISH_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (BROWSER_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (SELF_REPO_BOUND_TOOLS.has(tool)) required.delete(tool);
+		if (DETAIL_BOUND_TOOLS.has(tool)) required.delete(tool);
 	}
 	for (const tool of required) {
 		if (!registered.has(tool)) errors.push(`builtin tool ${tool} is not registered`);
