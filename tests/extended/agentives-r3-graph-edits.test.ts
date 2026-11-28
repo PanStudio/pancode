@@ -535,6 +535,12 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 			assert.equal(fails.length, 1);
 			const firstFail = must(fails[0]);
 			if (!firstFail.ok) assert.match(firstFail.reason, /revision 2; the edit was made against revision 1/);
+			const staleCancel = await liveHandle.applyEdit({
+				approval: { basis: "operator" },
+				cancel: [{ stepId: "c", baseRev: 1 }],
+			});
+			assert.equal(staleCancel.ok, false);
+			if (!staleCancel.ok) assert.match(staleCancel.reason, /revision 2; the edit was made against revision 1/);
 
 			// Scenario 4: Refusal to widen live sandbox of running task `b` (even with onRunning: "restart").
 			const widenRes = await liveHandle.applyEdit({
@@ -557,7 +563,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				cancel: ["a"],
 			});
 			assert.equal(cancelLost.ok, false);
-			if (!cancelLost.ok) assert.match(cancelLost.reason, /already settled/);
+			if (!cancelLost.ok) assert.match(cancelLost.reason, /^task a already settled; cannot cancel$/);
 
 			// Scenario 3b (cancel wins race): cancel running `d` -> aborts run-d without stopping `b`, `c`, or `e`!
 			const cancelWon = await liveHandle.applyEdit({

@@ -149,15 +149,15 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			if (expectedBase !== undefined && taskView !== undefined && taskView.rev !== expectedBase) {
 				return {
 					ok: false,
-					reason: `stale base rev ${expectedBase} for task ${taskId} (current rev ${taskView.rev})`,
+					reason: `task ${taskId} is at revision ${taskView.rev}; the edit was made against revision ${expectedBase}`,
 				};
 			}
-			if (ctx.results.has(stepId) && !ctx.restartingSteps.has(stepId)) {
-				return { ok: false, reason: `task ${stepId} already settled; cancel lost the race` };
-			}
-			if (ctx.skipped.has(stepId) || ctx.unneeded.has(stepId) || ctx.editedCancelledSteps.has(stepId)) {
-				return { ok: false, reason: `task ${stepId} already settled; cannot cancel` };
-			}
+			const settled =
+				(ctx.results.has(stepId) && !ctx.restartingSteps.has(stepId)) ||
+				ctx.skipped.has(stepId) ||
+				ctx.unneeded.has(stepId) ||
+				ctx.editedCancelledSteps.has(stepId);
+			if (settled) return { ok: false, reason: `task ${stepId} already settled; cannot cancel` };
 			resolvedCancel.push({ stepId, taskId });
 		}
 
