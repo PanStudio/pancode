@@ -527,7 +527,7 @@ const NO_ROW_LIST: readonly string[] = [];
 /** Minimum rows before a staging chunk seals into an immutable settled chunk, bounding piece count on long replies. */
 const SETTLED_CHUNK_MIN_ROWS = 128;
 
-function isBlankRow(line: string): boolean {
+export function isBlankRow(line: string): boolean {
 	return line.length === 0 || stripTerminalSequences(line).trim().length === 0;
 }
 

@@ -30,7 +30,7 @@ import {
 	SECONDARY,
 	USER_BAR,
 } from "./chat-ink.js";
-import { continuationMark, renderTextSegmentLines, renderTextSegmentParts } from "./chat-markdown.js";
+import { continuationMark, isBlankRow, renderTextSegmentLines, renderTextSegmentParts } from "./chat-markdown.js";
 import {
 	REASON_RAIL,
 	renderSettledThinkingMarker,
@@ -351,6 +351,66 @@ interface TurnBlock {
 }
 
 /**
+ * Trim each block's blank edges, skip empty blocks, and insert `GAP_ROW` between
+ * adjacent blocks except consecutive body-less tool rows. A chunked block
+ * contributes its settled chunks followed by its tail lines, so both flat joins
+ * and the live split path share one implementation of spacing and edge trimming.
+ */
+function collectTurnBlockParts(
+	blocks: readonly TurnBlock[],
+	after?: Pick<TurnBlock, "kind" | "body">,
+	trackPieces = false,
+): { parts: (readonly string[])[]; pieces: RowPiece[] } {
+	const parts: (readonly string[])[] = [];
+	const pieces: RowPiece[] = [];
+	// Rows joined to follow rows already joined, such as a live turn's settled head, open with the gap after `after`.
+	let previous: Pick<TurnBlock, "kind" | "body"> | undefined = after;
+	for (const block of blocks) {
+		// Markdown can open or close a block on an empty row; the gap between
+		// blocks is decided here, so a block's own blank edges would double it.
+		const sources: readonly (readonly string[])[] =
+			block.chunks === undefined ? [block.lines] : [...block.chunks, block.lines];
+		let firstSource = 0;
+		let firstRow = 0;
+		while (firstSource < sources.length) {
+			const rows = sources[firstSource] as readonly string[];
+			while (firstRow < rows.length && isBlankRow(rows[firstRow] ?? "")) firstRow += 1;
+			if (firstRow < rows.length) break;
+			firstSource += 1;
+			firstRow = 0;
+		}
+		if (firstSource === sources.length) continue;
+		let lastSource = sources.length - 1;
+		let lastRow = (sources[lastSource] as readonly string[]).length;
+		while (lastSource >= firstSource) {
+			const rows = sources[lastSource] as readonly string[];
+			const floor = lastSource === firstSource ? firstRow : 0;
+			while (lastRow > floor && isBlankRow(rows[lastRow - 1] ?? "")) lastRow -= 1;
+			if (lastRow > floor) break;
+			lastSource -= 1;
+			lastRow = lastSource >= firstSource ? (sources[lastSource] as readonly string[]).length : 0;
+		}
+		if (previous !== undefined) {
+			const stacked = previous.kind === "tool" && block.kind === "tool" && !previous.body && !block.body;
+			if (!stacked) {
+				parts.push(GAP_ROW);
+				if (trackPieces) pieces.push({ rows: GAP_ROW, start: 0, end: 1 });
+			}
+		}
+		for (let sourceIndex = firstSource; sourceIndex <= lastSource; sourceIndex += 1) {
+			const rows = sources[sourceIndex] as readonly string[];
+			const start = sourceIndex === firstSource ? firstRow : 0;
+			const end = sourceIndex === lastSource ? lastRow : rows.length;
+			if (start === end) continue;
+			parts.push(start === 0 && end === rows.length ? rows : rows.slice(start, end));
+			if (trackPieces) pieces.push({ rows, start, end });
+		}
+		previous = block;
+	}
+	return { parts, pieces };
+}
+
+/**
  * Blocks of different kinds are separated by one blank row, so the agent's
  * words, its reasoning, and the actions between them never run together.
  * Consecutive body-less actions stack as a single run, the way a list of reads
@@ -363,30 +423,7 @@ function joinTurnBlocks(
 	memo?: JoinedRows,
 	after?: Pick<TurnBlock, "kind" | "body">,
 ): string[] {
-	const parts: (readonly string[])[] = [];
-	const pieces: RowPiece[] = [];
-	// Rows joined to follow rows already joined, such as a live turn's settled head, open with the gap after `after`.
-	let previous: Pick<TurnBlock, "kind" | "body"> | undefined = after;
-	for (const block of blocks) {
-		// Markdown can open or close a block on an empty row; the gap between
-		// blocks is decided here, so a block's own blank edges would double it.
-		const lines = block.lines;
-		let start = 0;
-		let end = lines.length;
-		while (start < end && isBlankRow(lines[start] ?? "")) start += 1;
-		while (end > start && isBlankRow(lines[end - 1] ?? "")) end -= 1;
-		if (start === end) continue;
-		if (previous !== undefined) {
-			const stacked = previous.kind === "tool" && block.kind === "tool" && !previous.body && !block.body;
-			if (!stacked) {
-				parts.push(GAP_ROW);
-				pieces.push({ rows: GAP_ROW, start: 0, end: 1 });
-			}
-		}
-		parts.push(start === 0 && end === lines.length ? lines : lines.slice(start, end));
-		pieces.push({ rows: lines, start, end });
-		previous = block;
-	}
+	const { parts, pieces } = collectTurnBlockParts(blocks, after, memo !== undefined);
 	// One native concat: a streaming answer's block is the whole reply, and a row-by-row copy of it showed in
 	// the frame time (#428). The result is a new array, which callers may keep, except for a streaming turn of one
 	// whole prose block: its rows are returned as they are, since copying a reply's rows cost more than the rest of the
@@ -408,10 +445,6 @@ const joinedTurns = new WeakMap<object, JoinedRows>();
 
 export const GAP_ROW: readonly string[] = [""];
 const NO_ROW_LIST: readonly string[] = [];
-
-function isBlankRow(line: string): boolean {
-	return stripTerminalSequences(line).trim().length === 0;
-}
 
 /**
  * Where a worker card sits in a group of cards: `continues` when it follows a
@@ -677,6 +710,20 @@ export function renderEntryLines(
 		lastMarker = { kind: "thinking", lines: [renderSettledThinkingMarker(UNMEASURED_REASONING, width)] };
 		blocks.push(lastMarker);
 	};
+	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
+		if (split !== undefined && entry.pending && !target.finalized) {
+			const parts = renderTextSegmentParts(target, proseWidth, bareFences, copyMarks);
+			if (parts.chunks.length === 0 && parts.tail.length === 0) return null;
+			if (parts.chunks.length === 0) {
+				return { kind: "prose", lines: hangSegmentLines(target, parts.tail, PANCODE_PREFIX(), copyMarks) };
+			}
+			const hung = hangSegmentParts(target, parts, PANCODE_PREFIX(), copyMarks);
+			return { kind: "prose", chunks: hung.chunks, lines: hung.tail };
+		}
+		const rendered = renderTextSegmentLines(target, proseWidth, bareFences, copyMarks);
+		if (rendered.length === 0) return null;
+		return { kind: "prose", lines: hangSegmentLines(target, rendered, PANCODE_PREFIX(), copyMarks) };
+	};
 	for (let segIndex = start; segIndex < entry.segments.length; segIndex += 1) {
 		const seg = entry.segments[segIndex];
 		if (seg === undefined) continue;
@@ -801,23 +848,6 @@ export function renderEntryLines(
 			// Kept only while nothing else carries output, which a later segment can change.
 			headable = false;
 		}
-		const pushLiveProse = (target: TextSegment): boolean => {
-			if (split !== undefined && entry.pending && !target.finalized) {
-				const parts = renderTextSegmentParts(target, proseWidth, bareFences, copyMarks);
-				if (parts.chunks.length === 0 && parts.tail.length === 0) return false;
-				if (parts.chunks.length === 0) {
-					blocks.push({ kind: "prose", lines: hangSegmentLines(target, parts.tail, PANCODE_PREFIX(), copyMarks) });
-				} else {
-					const hung = hangSegmentParts(target, parts, PANCODE_PREFIX(), copyMarks);
-					blocks.push({ kind: "prose", chunks: hung.chunks, lines: hung.tail });
-				}
-				return true;
-			}
-			const rendered = renderTextSegmentLines(target, proseWidth, bareFences, copyMarks);
-			if (rendered.length === 0) return false;
-			blocks.push({ kind: "prose", lines: hangSegmentLines(target, rendered, PANCODE_PREFIX(), copyMarks) });
-			return true;
-		};
 		// A skill suggestion is advice for the operator, not the answer: it reads
 		// `§ suggests /skill <name>` as its own row, ahead of the answer wherever
 		// the model put it.
@@ -829,7 +859,8 @@ export function renderEntryLines(
 				lines: markActionLead(renderSkillSuggestionRow(skillSplit.suggestion, width), copyMarks),
 				body: false,
 			});
-			pushLiveProse(skillSplit.answer);
+			const answerBlock = buildProseBlock(skillSplit.answer);
+			if (answerBlock !== null) blocks.push(answerBlock);
 			if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex };
 			continue;
 		}
@@ -847,22 +878,10 @@ export function renderEntryLines(
 			continue;
 		}
 		if (seg.kind === "text") {
-			if (split !== undefined && entry.pending && !seg.finalized) {
-				const parts = renderTextSegmentParts(seg, proseWidth, bareFences, copyMarks);
-				if (parts.chunks.length === 0 && parts.tail.length === 0) continue;
-				flushReasoning("words");
-				if (parts.chunks.length === 0) {
-					blocks.push({ kind: "prose", lines: hangSegmentLines(seg, parts.tail, PANCODE_PREFIX(), copyMarks) });
-				} else {
-					const hung = hangSegmentParts(seg, parts, PANCODE_PREFIX(), copyMarks);
-					blocks.push({ kind: "prose", chunks: hung.chunks, lines: hung.tail });
-				}
-			} else {
-				const rendered = renderTextSegmentLines(seg, proseWidth, bareFences, copyMarks);
-				if (rendered.length === 0) continue;
-				flushReasoning("words");
-				blocks.push({ kind: "prose", lines: hangSegmentLines(seg, rendered, PANCODE_PREFIX(), copyMarks) });
-			}
+			const block = buildProseBlock(seg);
+			if (block === null) continue;
+			flushReasoning("words");
+			blocks.push(block);
 		} else {
 			let rendered = renderErrorSegmentLines(seg, proseWidth, unboundedToolBodies);
 			if (!unboundedToolBodies) {
@@ -912,49 +931,12 @@ export function renderEntryLines(
 	}
 	if (split !== undefined) {
 		const tailBlocks = head !== undefined ? blocks.slice(1) : blocks;
-		let lastChunked = -1;
-		for (let index = tailBlocks.length - 1; index >= 0; index -= 1) {
-			if (tailBlocks[index]?.chunks !== undefined) {
-				lastChunked = index;
-				break;
-			}
-		}
-		if (lastChunked >= 0) {
-			const heads: (readonly string[])[] = [];
-			let previous: Pick<TurnBlock, "kind" | "body"> | undefined;
-			if (head !== undefined) {
-				heads.push(head.rows);
-				previous = head.last;
-			}
-			for (let index = 0; index <= lastChunked; index += 1) {
-				const block = tailBlocks[index] as TurnBlock;
-				if (block.chunks !== undefined) {
-					if (previous !== undefined) heads.push(GAP_ROW);
-					for (const chunk of block.chunks) heads.push(chunk);
-					if (index < lastChunked && block.lines.length > 0) heads.push(block.lines);
-					previous = block;
-					continue;
-				}
-				const lines = block.lines;
-				let trimStart = 0;
-				let trimEnd = lines.length;
-				while (trimStart < trimEnd && isBlankRow(lines[trimStart] ?? "")) trimStart += 1;
-				while (trimEnd > trimStart && isBlankRow(lines[trimEnd - 1] ?? "")) trimEnd -= 1;
-				if (trimStart === trimEnd) continue;
-				if (previous !== undefined) {
-					const stacked = previous.kind === "tool" && block.kind === "tool" && !previous.body && !block.body;
-					if (!stacked) heads.push(GAP_ROW);
-				}
-				heads.push(trimStart === 0 && trimEnd === lines.length ? lines : lines.slice(trimStart, trimEnd));
-				previous = block;
-			}
+		if (tailBlocks.some((block) => block.chunks !== undefined)) {
+			const { parts } = collectTurnBlockParts(tailBlocks, head?.last);
+			const heads: (readonly string[])[] = head !== undefined ? [head.rows] : [];
+			for (const part of parts) heads.push(part);
 			split.heads = heads;
-			const lastBlock = tailBlocks[lastChunked] as TurnBlock;
-			if (lastChunked === tailBlocks.length - 1) return lastBlock.lines;
-			const afterRows = joinTurnBlocks(tailBlocks.slice(lastChunked + 1), undefined, previous);
-			if (lastBlock.lines.length === 0) return afterRows;
-			if (afterRows.length === 0) return lastBlock.lines;
-			return lastBlock.lines.concat(afterRows);
+			return [];
 		}
 		if (head !== undefined) {
 			split.heads = [head.rows];
