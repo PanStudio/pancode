@@ -2,7 +2,8 @@ import type { ExtensionRunDigest } from "pancode/sdk/extension";
 
 /**
  * 2: entries repeat (`repetition`), and each carries the run's `completion` and `verification` from its run_end.
- * 3: each entry carries its hidden `grade` (`--grader`) and the `context` facts folded from its session journals.
+ * 3: each entry carries its hidden `grade` (`--grader`), the `context` facts folded from its session journals, and the
+ * campaign's `arm`.
  */
 export const CAMPAIGN_SCHEMA_VERSION = 3;
 
@@ -107,6 +108,8 @@ export interface CampaignContextFacts {
 
 export interface CampaignEntryResult {
 	schemaVersion: number;
+	/** The campaign's `--arm`; null without one. */
+	arm: string | null;
 	/** The entry's roster position, from 0. */
 	index: number;
 	/** Which pass over the roster this run is, from 0. */
@@ -146,6 +149,8 @@ export interface CampaignResult {
 	autonomy: CampaignAutonomy;
 	/** The `--grader` directory; null without one. */
 	grader: string | null;
+	/** The `--arm` label naming the configuration this campaign ran under; null without one. */
+	arm: string | null;
 	startedAt: string;
 	completedAt: string;
 	canceled: boolean;
@@ -170,6 +175,11 @@ export interface CampaignInput {
 	probe: CampaignProbe | null;
 	/** Hidden files and a `.pancode/verifiers.yaml`, copied over each entry's project after its run and judged there. */
 	grader: string | null;
+	/**
+	 * A label for the configuration the whole campaign ran under (an ablation arm), echoed into every entry and the
+	 * summary; the arm itself lives in the settings of the home the campaign was started from.
+	 */
+	arm: string | null;
 }
 
 /** A digest with nothing in it: an entry whose run never started, or whose digest could not be read. */
