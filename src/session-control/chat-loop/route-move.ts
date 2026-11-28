@@ -11,7 +11,7 @@ import type { ChatLoopScope } from "./scope.js";
  * provider cache, and the move of a request still waiting on its first output.
  */
 export function createChatLoopRouteMove(
-	loop: ChatLoopScope,
+	loop: Pick<ChatLoopScope, "recovery" | "routeFit" | "routeMoveWait" | "turnRuntime">,
 	state: ChatLoopRouteMoveState,
 ): Pick<ChatLoop, "routeMoveFit" | "routeLeavesCache" | "moveWaitingRequest"> {
 	const { recovery, routeFit, routeMoveWait, turnRuntime } = loop;

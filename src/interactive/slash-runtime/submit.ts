@@ -27,7 +27,7 @@ function typedSkillLine(sub: InteractiveSlashSubmitExpansion, typed: string): In
 	return { ...sub, display: { text: typed.trim() } };
 }
 
-export function createSlashSubmit(scope: SlashRuntimeScope) {
+export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" | "context">) {
 	const { deps, cwd } = scope;
 	let submitSequence = 0;
 	/** One expanded operator turn into the chat loop: record it, paint it, submit it. */

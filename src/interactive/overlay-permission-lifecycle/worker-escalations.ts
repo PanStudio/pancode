@@ -16,12 +16,12 @@ import { markPermissionRequestSurfaced, type PermissionLifecycleScope, type Work
 /** Worker tools whose effect runs as a child the worker's exec seams spawn under its OS sandbox. */
 const WORKER_SANDBOXED_TOOLS: ReadonlySet<string> = new Set([ToolNames.Bash, ToolNames.RunScript, ToolNames.Verify]);
 
-function isLiveWorkerEscalationRequest(payload: PermissionRequestedPayload): boolean {
-	if (typeof payload.requestId !== "string" || payload.escalation !== true) return false;
+function liveWorkerEscalationRunId(payload: PermissionRequestedPayload): string | null {
+	if (typeof payload.requestId !== "string" || payload.escalation !== true) return null;
 	const origin = typeof payload.origin === "string" ? payload.origin : undefined;
-	if (!origin?.startsWith("worker:")) return false;
-	const runId = typeof payload.requestedBy === "string" ? payload.requestedBy : origin?.slice("worker:".length);
-	return typeof runId === "string" && runId.length > 0;
+	if (!origin?.startsWith("worker:")) return null;
+	const runId = typeof payload.requestedBy === "string" ? payload.requestedBy : origin.slice("worker:".length);
+	return runId.length > 0 ? runId : null;
 }
 
 /**
@@ -42,11 +42,9 @@ function workerConsequenceLines(value: unknown): string[] {
 }
 
 function workerEscalationEntry(payload: PermissionRequestedPayload, autonomy: string): WorkerEscalationEntry | null {
-	if (!isLiveWorkerEscalationRequest(payload) || typeof payload.requestId !== "string") return null;
+	const runId = liveWorkerEscalationRunId(payload);
+	if (runId === null || typeof payload.requestId !== "string") return null;
 	const consequence = workerConsequenceLines(payload.consequence);
-	const origin = typeof payload.origin === "string" ? payload.origin : undefined;
-	const runId = typeof payload.requestedBy === "string" ? payload.requestedBy : origin?.slice("worker:".length);
-	if (!runId) return null;
 	return {
 		runId,
 		requestId: payload.requestId,
@@ -117,7 +115,9 @@ export interface WorkerEscalations {
 	dispose(): void;
 }
 
-export function createWorkerEscalations(scope: PermissionLifecycleScope): WorkerEscalations {
+export function createWorkerEscalations(
+	scope: Pick<PermissionLifecycleScope, "deps" | "state" | "cardShown">,
+): WorkerEscalations {
 	const { deps, state, cardShown } = scope;
 	const workerQueue: WorkerEscalationEntry[] = [];
 	/** Worker escalations already surfaced, so one request parks the operator once. */

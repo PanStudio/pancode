@@ -23,7 +23,7 @@ export const NO_HOOK_RESULT = {
 };
 
 /** Runs the middleware hooks of the turn, reporting a failure that escaped the runtime. */
-export function createHookRunners(scope: TurnMiddlewareScope) {
+export function createHookRunners(scope: Pick<TurnMiddlewareScope, "deps">) {
 	const { deps } = scope;
 
 	// Per-registration throws are already isolated inside the runtime; anything escaping it is a runtime bug that
