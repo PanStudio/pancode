@@ -621,7 +621,7 @@ export function signalProcessGroup(
 		try {
 			killFn(-pgid, "SIGSTOP");
 		} catch {
-			// Group may already be gone or unstopppable; still attempt the target signal below.
+			// Group may already be gone or unstoppable; still attempt the target signal below.
 		}
 		try {
 			killFn(-pgid, signalName);
