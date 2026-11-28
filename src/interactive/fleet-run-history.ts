@@ -3,7 +3,7 @@
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
-import { openLedger } from "../domains/dispatch/state.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope, RunStatus } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus } from "../domains/evidence/trust-projection.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
@@ -122,7 +122,7 @@ function* durableWorkerRunRows(
 	rows: DispatchBoardRow[],
 ): Generator<void, void> {
 	const ownership = dispatchOwnership({ sessionId: null, cwd, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}) });
-	const settled = openLedger()
+	const settled = openRunRegistry()
 		.list()
 		.filter((run) => run.endedAt !== null && SETTLED_STATUS[run.status] !== undefined)
 		.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));

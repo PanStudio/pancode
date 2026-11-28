@@ -19,7 +19,7 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 		finalPromise,
 		finalizing,
 		launch,
-		ledgerRef,
+		runRegistryRef,
 		req,
 		runningRowPersisted,
 		timing,
@@ -40,7 +40,7 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 			await rt.runs.failFinalization(
 				finalizing,
 				{
-					ledger: ledgerRef,
+					ledger: runRegistryRef,
 					envelope,
 					runJournal: attempt.runJournal,
 					terminal: attempt.resolvedTerminal,

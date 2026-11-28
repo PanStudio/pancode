@@ -18,7 +18,7 @@ import { councilTopologies } from "./council-topology.js";
 import { gateTopology } from "./gate-topology.js";
 import { runEvidenceOf } from "./run-result-facts.js";
 import type { FleetRunRecord } from "./state.js";
-import { openLedger, readFleetRun } from "./state.js";
+import { openRunRegistry, readFleetRun } from "./state.js";
 
 /** Bound identity records before their domain readers open them; telemetry stays in its own run scopes (#434). */
 function containedRecord(root: string, ...parts: string[]): boolean {
@@ -37,7 +37,7 @@ export function readDispatchHistory() {
 	}
 	if (!containedRecord(state, "runs.json"))
 		throw new Error("The dispatch ledger is outside its storage boundary or exceeds 8 MiB.");
-	return { rows: [...openLedger().list()], present: true };
+	return { rows: [...openRunRegistry().list()], present: true };
 }
 
 export function readFleetHistoryRoot(id: string): FleetRunRecord | null {
