@@ -391,14 +391,24 @@ describe("run_script: honest failure outcomes", () => {
 
 	it("reports a cancelled run as aborted with its logs written", async () => {
 		const root = workspace();
+		const ready = join(root, "ready");
 		const relative = script(
 			root,
 			"wait.js",
-			'process.stdout.write("waiting\\n"); setInterval(() => process.stdout.write("tick\\n"), 50);',
+			`process.stdout.write("waiting\\n", () => require("node:fs").writeFileSync(${JSON.stringify(ready)}, ""));` +
+				' setInterval(() => process.stdout.write("tick\\n"), 50);',
 		);
+		// Cancel once the script has written, not on a fixed timer: a loaded host can take longer than any fixed delay to start node.
 		const controller = new AbortController();
-		setTimeout(() => controller.abort(), 200);
+		const deadline = Date.now() + 10_000;
+		const poll = setInterval(() => {
+			if (existsSync(ready) || Date.now() > deadline) {
+				clearInterval(poll);
+				controller.abort();
+			}
+		}, 10);
 		const result = await tool(root).run({ interpreter: "node", script: relative }, { signal: controller.signal });
+		clearInterval(poll);
 		strictEqual(result.kind, "error");
 		if (result.kind !== "error") return;
 		match(result.message, /^run_script aborted: /u);
