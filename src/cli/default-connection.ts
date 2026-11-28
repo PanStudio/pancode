@@ -10,8 +10,8 @@ import { resolvePancodeDirs } from "../core/xdg.js";
 import {
 	describeMissing,
 	type Missing,
+	type SetupConnectionFacts,
 	type SetupFacts,
-	type SetupTargetFacts,
 	setupStatus,
 } from "../domains/install/setup-status.js";
 import { bootAuthStatus } from "../domains/providers/auth/boot-status.js";
@@ -58,7 +58,7 @@ function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 	const target = targetId ? settings.connections.find((entry) => entry.id === targetId) : undefined;
 	if (!target) return { chat: settings.chat };
 	const runtime = findBuiltinRuntimeBootMetadata(target.runtime);
-	const facts: SetupTargetFacts = {
+	const facts: SetupConnectionFacts = {
 		id: target.id,
 		runtime: target.runtime,
 		...(target.url !== undefined ? { url: target.url } : {}),

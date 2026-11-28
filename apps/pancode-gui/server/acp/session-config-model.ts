@@ -5,7 +5,7 @@ import { Value } from "typebox/value";
 import { ConfigOption, type SessionConfig } from "../../contracts/session-config.js";
 import { ACP_NOTICE_META_KEY, ACP_THINKING_LEVELS_META_KEY } from "../../contracts/wire.js";
 
-const UnselectedTarget = Type.Object(
+const UnselectedConnection = Type.Object(
 	{ ...ConfigOption.properties, id: Type.Literal("connection"), currentValue: Type.Null() },
 	{ additionalProperties: false },
 );
@@ -43,7 +43,7 @@ export function projectSessionConfigOptions(raw: unknown): SessionConfig["option
 		// GUI-03: ACP reports an unconfigured target as null. Its absence stays in SessionConfig.target;
 		// omitting this unselected control must not discard the model or thinking controls beside it.
 		if (row.id === "connection" && row.currentValue === null) {
-			if (!Value.Check(UnselectedTarget, Value.Clean(UnselectedTarget, structuredClone(row)))) return null;
+			if (!Value.Check(UnselectedConnection, Value.Clean(UnselectedConnection, structuredClone(row)))) return null;
 			continue;
 		}
 		const projected = Value.Clean(ConfigOption, liftPancodeMeta(row));

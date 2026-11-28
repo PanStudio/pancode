@@ -440,7 +440,7 @@ describe("claude-sdk: the pancode tool bridge", () => {
 
 		const frames: WorkerControlFrame[] = [];
 		const port = createWorkerAgentLedgerPort({
-			ledger: { id: "x1-bridge", collective: "c1", task: "t1", view: "all" },
+			ledger: { id: "x1-bridge", collective: "c1", member: "m1", task: "t1", view: "all" },
 			emitControlFrame: (frame) => {
 				frames.push(frame);
 				if (frame.kind === "ledger_propose") {

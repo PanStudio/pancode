@@ -10,7 +10,7 @@
  * reader records them; auth resolution reads them. Entries accumulate per
  * process, so a host reading several workspaces never forgets one it has seen.
  */
-const projectTargets = new Set<string>();
+const projectConnections = new Set<string>();
 /** The key variable a trusted project named for one of its own target URLs (`auth.apiKeyEnvVar`). */
 const projectKeyVariables = new Map<string, string>();
 /**
@@ -80,7 +80,7 @@ export function isLoopbackUrl(url: string): boolean {
 }
 
 /** How every redeclared-target refusal's fix begins; doctor keys on it to drop its generic `pancode configure` hint. */
-export const REDECLARED_TARGET_FIX_LEAD = "Remove connections from that file";
+export const REDECLARED_CONNECTION_FIX_LEAD = "Remove connections from that file";
 
 /**
  * Why a target a project redeclared gets none of the credential the user's own entry for it names. `projectFile` is
@@ -90,8 +90,8 @@ export const REDECLARED_TARGET_FIX_LEAD = "Remove connections from that file";
 export function redeclaredConnectionSentence(targetId: string, projectFile: string | null, signIn = false): string {
 	const where = projectFile ?? "a project settings file";
 	return signIn
-		? `Connection ${targetId} is redeclared in ${where}; the stored credential your user settings name for it attaches only to the connection there. ${REDECLARED_TARGET_FIX_LEAD}; a project cannot name a stored sign-in.`
-		: `Connection ${targetId} is redeclared in ${where}; stored credentials attach only to connections in your user settings. ${REDECLARED_TARGET_FIX_LEAD}, or give the connection auth.apiKeyEnvVar there.`;
+		? `Connection ${targetId} is redeclared in ${where}; the stored credential your user settings name for it attaches only to the connection there. ${REDECLARED_CONNECTION_FIX_LEAD}; a project cannot name a stored sign-in.`
+		: `Connection ${targetId} is redeclared in ${where}; stored credentials attach only to connections in your user settings. ${REDECLARED_CONNECTION_FIX_LEAD}, or give the connection auth.apiKeyEnvVar there.`;
 }
 
 /** Record the targets list a project layer supplied, for the URL rules below. */
@@ -101,7 +101,7 @@ export function noteProjectConnections(
 	for (const target of targets) {
 		const url = target.url?.trim();
 		if (!url) continue;
-		projectTargets.add(entryKey(target.id, url));
+		projectConnections.add(entryKey(target.id, url));
 		const variable = target.auth?.apiKeyEnvVar?.trim();
 		if (variable !== undefined && isProjectKeyVariableName(variable))
 			projectKeyVariables.set(entryKey(target.id, url), variable);
@@ -199,6 +199,6 @@ export function projectChosenConnectionUrl(
 	sendsCredential: boolean,
 ): string | null {
 	const url = target.url?.trim();
-	if (!url || !projectTargets.has(entryKey(target.id, url))) return null;
+	if (!url || !projectConnections.has(entryKey(target.id, url))) return null;
 	return sendsCredential || !isLoopbackUrl(url) ? url : null;
 }

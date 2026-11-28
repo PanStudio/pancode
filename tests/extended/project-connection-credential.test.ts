@@ -11,7 +11,7 @@ import { classifyCallFailure } from "../../src/core/call-failure.js";
 import { redeclaredConnectionSentence } from "../../src/core/project-connection-urls.js";
 import { applySessionRouting, seedSessionRouting } from "../../src/core/session-routing.js";
 import {
-	PROJECT_TARGETS_REPLACE_USER_TARGETS,
+	PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS,
 	readLayeredSettings,
 	readStrictLayeredSettings,
 } from "../../src/core/settings-layers.js";
@@ -158,7 +158,7 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
 
 	const layered = readLayeredSettings(workspace);
-	const replaced = layered.issues.filter((issue) => issue.message === PROJECT_TARGETS_REPLACE_USER_TARGETS);
+	const replaced = layered.issues.filter((issue) => issue.message === PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS);
 	strictEqual(replaced.length, 1);
 	strictEqual(replaced[0]?.origin, "project.local");
 	const target = layered.settings.connections.find((entry) => entry.id === "litellm");

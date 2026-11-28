@@ -62,7 +62,7 @@ const AUTONOMY_DEFAULT_MIN_COLS = 96;
 /** Below this width, shell commands drop the `bash ` prefix so the command stays whole. */
 const COMMAND_SPACIOUS_COLS = 104;
 /** From this width, Row 1 keeps the `<target> · ` prefix and elided `~/…/` or `<parent>/<dir>` cwd. */
-const ROUTE_TARGET_MIN_COLS = 112;
+const ROUTE_CONNECTION_MIN_COLS = 112;
 /** Minimum alert text cells kept before right-aligned `+N` / dismiss keys ride along (copy.md §11). */
 const ALERT_MIN_CELLS_WIDE = 36;
 const ALERT_MIN_CELLS_MID = 28;
@@ -297,7 +297,7 @@ export function renderPhaseSegment(
 		case "dispatching": {
 			const live = workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
 			const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
-			const word = width >= ROUTE_TARGET_MIN_COLS ? `waiting for ${count}` : count;
+			const word = width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count;
 			return withClock(spin, word, { shortSubject: count });
 		}
 		case "waiting_model":
@@ -315,7 +315,7 @@ export function renderPhaseSegment(
 			if (name === ToolNames.Dispatch) {
 				const live = workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
 				const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
-				const word = width >= ROUTE_TARGET_MIN_COLS ? `waiting for ${count}` : count;
+				const word = width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count;
 				return withClock(spin, word, { shortSubject: count });
 			}
 			if (tool?.judging === true) return withClock(spin, "checking permission", { shortSubject: "checking" });
@@ -508,7 +508,7 @@ function renderStatusBar(
 		return parts.join(rightSep);
 	};
 
-	const cwdStyle = width >= ROUTE_TARGET_MIN_COLS ? (isCompact ? "parent" : "full") : "base";
+	const cwdStyle = width >= ROUTE_CONNECTION_MIN_COLS ? (isCompact ? "parent" : "full") : "base";
 	const cwdList = pathForms(clean(state.workspace.cwd), cwdStyle);
 	const branch = renderBranchSegment(theme, state);
 	const dropCwdFirst = width < 80 && branch !== "" && (isCompact || busy);
@@ -533,7 +533,7 @@ function renderStatusBar(
 		return `${identity}${railSep}${phase}`;
 	};
 
-	const includeTarget = !isCompact && width >= ROUTE_TARGET_MIN_COLS;
+	const includeTarget = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
 	// Try progressive shedding plans until left + gap(2) + right <= innerWidth.
 	type Plan = {
 		target: boolean;
@@ -775,7 +775,7 @@ function renderSlimAnchorBar(
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const railSep = theme.fg("separator", ` ${GLYPH.rail} `);
 	const mark = brandMark(theme);
-	const cwdList = pathForms(clean(state.workspace.cwd), width >= ROUTE_TARGET_MIN_COLS ? "full" : "base");
+	const cwdList = pathForms(clean(state.workspace.cwd), width >= ROUTE_CONNECTION_MIN_COLS ? "full" : "base");
 	const branch = renderBranchSegment(theme, state);
 	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
 	const fold = theme.fg("keyboardHint", `${deckKey} fold`);

@@ -2453,6 +2453,81 @@ describe("Pi TUI compatibility", () => {
 		}
 	});
 
+	it("invalidates fullscreen bottomAnchored cache when a pooled document slot is reused after tall frames", () => {
+		const terminal = new RenderingTerminal();
+		terminal.columns = 80;
+		terminal.rows = 24;
+		const tui = new TuiAltScreen(terminal);
+		let chatRows = ["FIRST SHORT TURN"];
+		const chat = {
+			render: () => chatRows,
+			invalidate() {},
+		};
+		let scrollView: ScrollView | undefined;
+		const root = buildLayout(
+			{
+				banner: new Text("BANNER", 0, 0),
+				chat,
+				editor: new Text("editor", 0, 0),
+				footer: new Text("footer", 0, 0),
+			},
+			{
+				mode: "fullscreen",
+				onTranscript: (view) => {
+					scrollView = view;
+				},
+			},
+		);
+		tui.setLayoutRoot(root);
+		tui.start();
+		try {
+			// Frame 1 (slot 1): short doc -> bottomAnchored caches padded copy keyed on slot 1.
+			tui.renderNow(true);
+			ok(scrollView !== undefined);
+			const doc = scrollView.children[0];
+			ok(doc !== undefined);
+			const firstScreen = scrollView.render(80).join("\n");
+			ok(firstScreen.includes("FIRST SHORT TURN"), "initial short turn renders");
+
+			// Frames 2 & 3 (slots 2 and 0): two tall frames (>= viewport) take bottomAnchored's early return.
+			chatRows = Array.from({ length: 40 }, (_, i) => `tall-a-${i}`);
+			tui.renderNow(true);
+			chatRows = Array.from({ length: 42 }, (_, i) => `tall-b-${i}`);
+			tui.renderNow(true);
+
+			// Frame 4 (back on slot 1): short doc again (like /clear) must NOT serve slot 1's stale cached rows.
+			chatRows = [];
+			tui.renderNow(true);
+			const clearedScreen = scrollView.render(80).join("\n");
+			strictEqual(
+				clearedScreen.includes("FIRST SHORT TURN"),
+				false,
+				"cleared screen must not render stale padded rows from 3 changes back",
+			);
+			ok(clearedScreen.includes("BANNER"), "cleared screen renders the banner");
+
+			// Idle re-render keeps the exact memoized array identity on the document child.
+			const idle1 = doc.render(80);
+			const idle2 = doc.render(80);
+			strictEqual(idle1, idle2, "idle frames preserve bottomAnchored array memoization");
+
+			// Repeat with a new short turn landing on the same slot after another 3-change cycle.
+			chatRows = ["SECOND SHORT TURN"];
+			tui.renderNow(true);
+			chatRows = Array.from({ length: 40 }, (_, i) => `tall-c-${i}`);
+			tui.renderNow(true);
+			chatRows = Array.from({ length: 41 }, (_, i) => `tall-d-${i}`);
+			tui.renderNow(true);
+			chatRows = ["THIRD SHORT TURN"];
+			tui.renderNow(true);
+			const thirdScreen = scrollView.render(80).join("\n");
+			strictEqual(thirdScreen.includes("SECOND SHORT TURN"), false, "new short turn must not show stale rows");
+			ok(thirdScreen.includes("THIRD SHORT TURN"), "new short turn renders its current content");
+		} finally {
+			tui.stop();
+		}
+	});
+
 	it("returns a scrolled-up fullscreen transcript to its live edge when the operator submits", async () => {
 		const terminal = new RenderingTerminal();
 		const tui = new TuiAltScreen(terminal);
