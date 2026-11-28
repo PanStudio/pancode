@@ -14,11 +14,7 @@ export interface DetailMemo {
 	lines: readonly string[];
 }
 
-/**
- * Live state view for list-overlay detail pane rendering. All four fields
- * (`detailMemo`, `detailScrollOffset`, `detailPage`, `detailHeadText`) are written
- * directly through to `ListOverlayView`.
- */
+/** The ListOverlayView members the detail pane reads and writes. */
 export interface ListOverlayDetailState {
 	detailMemo: DetailMemo | null;
 	detailScrollOffset: number;

@@ -47,11 +47,7 @@ export interface SelectionReserve {
 	rows: number;
 }
 
-/**
- * Live state view for list-overlay row filtering and list rendering. Mutable fields
- * (`filterMemo`, `selectionReserve`, `listScrollOffset`, `listPage`, `detailMemo`)
- * write directly through to `ListOverlayView`.
- */
+/** The ListOverlayView members row filtering and list rendering read and write. */
 export interface ListOverlayRowsState {
 	readonly options: {
 		readonly exactMatchesOnly?: boolean;
@@ -130,10 +126,6 @@ function metaWidth(items: ReadonlyArray<ListOverlayItem>): number {
 	}
 	return widest;
 }
-
-// Local aliases so `renderList` can keep its `const leadWidth` / `const metaWidth` bindings without TDZ shadowing.
-const measureLeadWidth = leadWidth;
-const measureMetaWidth = metaWidth;
 
 /**
  * A row's label. A plain two-column row paints its lead in the option role
@@ -330,12 +322,12 @@ export function renderList(
 			lines.push(padLine(`  ${wrapped}${cut ? ` ${GLYPH.ellipsis}` : ""}`, width));
 		}
 	} else {
-		const leadWidth = measureLeadWidth(width - 2, filteredItems);
-		const metaWidth = measureMetaWidth(filteredItems);
+		const lead = leadWidth(width - 2, filteredItems);
+		const metaColumn = metaWidth(filteredItems);
 		// With no detail pane, a two-column row the width cuts is stated whole under the list for the focused
 		// row. The rows are reserved whenever any row is cut, so moving the cursor never resizes the window.
 		let focus =
-			focusLine && listMaxLines >= FOCUS_LINE_MIN_LIST_ROWS && anyRowCut(width - 2, filteredItems, leadWidth)
+			focusLine && listMaxLines >= FOCUS_LINE_MIN_LIST_ROWS && anyRowCut(width - 2, filteredItems, lead)
 				? focusLineRows(width, filteredItems[ctx.selectedIndex])
 				: [];
 		// With no pane the tier states the selection under the list, whether or not the width cut its text: the focus
@@ -387,9 +379,9 @@ export function renderList(
 				lines.push(
 					...selectionRow(pancodeTheme(), {
 						focused: isSelected,
-						label: rowLabel(item, isSelected, width - 2, leadWidth),
+						label: rowLabel(item, isSelected, width - 2, lead),
 						...(meta !== undefined && meta.length > 0 ? { meta } : {}),
-						...(item.cells !== undefined && metaWidth > 0 ? { metaWidth } : {}),
+						...(item.cells !== undefined && metaColumn > 0 ? { metaWidth: metaColumn } : {}),
 						width,
 					}),
 				);

@@ -37,10 +37,10 @@ import {
 	wrapLabeledValue,
 } from "../ask-user-model.js";
 import {
-	moveKey as askUserMoveKey,
 	keysOnScreen,
 	ledgerEntries,
 	MOVE_KEY,
+	moveKey,
 	OTHER_POINTER_ALL_KEYS,
 	OTHER_ROW_ALL_KEYS_MIN_WIDTH,
 	renderKeyLegend,
@@ -56,10 +56,7 @@ const COMPACT_BODY_ROWS = 12;
 
 const OTHER_CAPTION = `Other${SEP}recorded exactly as typed`;
 
-/**
- * Live state view for ask-user body layout. Mutable fields (`optionDetailRows`, `controlWindowed`,
- * `questionOverflows`, `questionTotalRows`, `questionRegionRows`) write directly through to the view.
- */
+/** The AskUserOverlayView members body layout reads and writes. */
 interface AskUserBodyLayoutState {
 	readonly phase: "waiting" | "asking" | "closed";
 	readonly index: number;
@@ -174,8 +171,8 @@ function composeBody(
 	const legend = fit.legend ? renderKeyLegend(ctx, width, fit.headers ? 2 : 1) : [];
 	// A key neither the rail nor the legend could keep is named where it acts.
 	const named = keysOnScreen(ctx, legend);
-	const moveKey = askUserMoveKey(ctx);
-	const pointToMove = moveKey !== null && !named.includes(moveKey);
+	const move = moveKey(ctx);
+	const pointToMove = move !== null && !named.includes(move);
 	const otherPointer = named.includes("[t]")
 		? null
 		: !named.includes("[n]") && !named.includes("[?]") && width >= OTHER_ROW_ALL_KEYS_MIN_WIDTH
@@ -199,7 +196,7 @@ function composeBody(
 					ctx,
 					question,
 					width,
-					pointToMove ? moveKey : null,
+					pointToMove ? move : null,
 					!named.includes("[a]") && ctx.currentState()?.mode !== "text",
 				),
 				...countdown,

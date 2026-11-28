@@ -13,7 +13,7 @@ const PANE_REMINDERS = new Set(["PgUp/PgDn"]);
 /** Keys the chrome may already show by their glyph alone: the compact tab bar ends in ←→. */
 const NAVIGATION_KEYS = new Set<string>([GLYPH.leftRight, GLYPH.upDown]);
 
-/** Live state view for list-overlay footer hints and overflow key rows. */
+/** The ListOverlayView members footer hints and overflow key rows read and write. */
 export interface ListOverlayHintState {
 	readonly options: {
 		readonly explicitSearch?: boolean;

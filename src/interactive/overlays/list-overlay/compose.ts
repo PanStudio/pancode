@@ -9,7 +9,7 @@ import type { ListOverlayTab } from "../list-overlay-model.js";
 import { type ListOverlayDetailState, padLine, renderDetail } from "./detail-pane.js";
 import { droppedKeys, hintEntries, keyRows, type ListOverlayHintState } from "./hints.js";
 import {
-	filteredItems as filterListItems,
+	filteredItems,
 	type ListOverlayRowsState,
 	renderedRowsFor,
 	renderList,
@@ -24,12 +24,7 @@ export interface RenderMemo {
 	lines: string[];
 }
 
-/**
- * Live state view for list-overlay frame composition. Mutable fields
- * (`detailKeyPending`, `detailPaneDrawn`, `detailPaneSplit`, `detailTakeover`,
- * `detailHeadText`, `renderMemo`, `input.focused`, plus the detail/row state
- * fields) write directly through to `ListOverlayView`.
- */
+/** The ListOverlayView members frame composition reads and writes. */
 interface ListOverlayComposeState extends ListOverlayDetailState, ListOverlayRowsState, ListOverlayHintState {
 	readonly options: ListOverlayRowsState["options"] &
 		ListOverlayHintState["options"] & {
@@ -90,14 +85,14 @@ function renderTabBar(
 export function render(ctx: ListOverlayComposeState, width: number): string[] {
 	// Any frame has caught up with the presses, a memoized one too.
 	ctx.detailKeyPending = false;
-	const filteredItems = filterListItems(ctx);
+	const filtered = filteredItems(ctx);
 	const status = ctx.options.status?.(width);
 
-	if (ctx.selectedIndex >= filteredItems.length) {
-		ctx.selectIndex(Math.max(0, filteredItems.length - 1));
+	if (ctx.selectedIndex >= filtered.length) {
+		ctx.selectIndex(Math.max(0, filtered.length - 1));
 	}
 
-	const selectedItem = filteredItems[ctx.selectedIndex];
+	const selectedItem = filtered[ctx.selectedIndex];
 	const hasDetail = !!selectedItem?.detail;
 	// The tier decides how much of the selection shows beside the list: compact keeps the list and its status row,
 	// standard draws the side pane where it fits, and detailed also stacks the pane when the side one does not fit.
@@ -154,7 +149,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 
 	// Every list is docked now and the dock's rows are the budget, so a list
 	// fills them rather than stopping at the twelve rows a floating box kept.
-	const renderedRows = renderedRowsFor(filteredItems);
+	const renderedRows = renderedRowsFor(filtered);
 	const paneWanted = hasDetail && (isSplit || ctx.showDetail || paneByTier);
 
 	interface Layout {
@@ -192,7 +187,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				// pane's first word never touch the rule between them.
 				const detailWidth = Math.max(32, Math.floor(width * 0.45)) - 1;
 				const listWidth = width - detailWidth - 3;
-				const listLines = renderList(ctx, listWidth, avail, filteredItems, renderedRows);
+				const listLines = renderList(ctx, listWidth, avail, filtered, renderedRows);
 				const detailLines = renderDetail(ctx, detailWidth, avail, selectedItem);
 				const rows = Math.min(avail, Math.max(listLines.length, detailLines.length));
 				const separator = theme.fg("border", GLYPH.rail);
@@ -215,7 +210,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				if (detailCeiling >= STACKED_DETAIL_MIN_ROWS) {
 					const detailLines = renderDetail(ctx, width, detailCeiling, selectedItem);
 					const listMaxLines = Math.max(listFloor, avail - 1 - detailLines.length);
-					lines.push(...renderList(ctx, width, listMaxLines, filteredItems, renderedRows));
+					lines.push(...renderList(ctx, width, listMaxLines, filtered, renderedRows));
 					lines.push(...keyLines);
 					lines.push(rule(theme, width));
 					lines.push(...detailLines);
@@ -235,7 +230,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				}
 			}
 			ctx.detailHeadText = "";
-			lines.push(...renderList(ctx, width, avail, filteredItems, renderedRows, true));
+			lines.push(...renderList(ctx, width, avail, filtered, renderedRows, true));
 			lines.push(...keyLines);
 			return { lines, headText: "", drawn: false, takeover: false, paneRows: 0 };
 		};
