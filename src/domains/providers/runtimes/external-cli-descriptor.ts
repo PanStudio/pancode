@@ -6,6 +6,7 @@ import { runCommandVector } from "../../../core/safe-exec.js";
 import type { Api, Model } from "../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../catalog.js";
 import type { CapabilityFlags } from "../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../types/knowledge-base.js";
 import type {
 	ProbeContext,
@@ -13,7 +14,6 @@ import type {
 	RepositoryInstructionFiles,
 	RuntimeDescriptor,
 } from "../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../types/target-descriptor.js";
 
 const opaqueCliCapabilities: CapabilityFlags = {
 	chat: true,
@@ -40,14 +40,14 @@ export interface CliRuntimeRecipe {
 	/** The CLI's read-only mode is an OS sandbox (see RuntimeDescriptor.readOnlySandbox). */
 	readOnlySandbox?: "os";
 	repositoryInstructions?: RepositoryInstructionFiles;
-	probe?: (target: TargetDescriptor, ctx: ProbeContext) => Promise<ProbeResult>;
+	probe?: (target: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult>;
 }
 
 /** Small PanCode descriptor factory; each CLI still owns its parser and authority mapping. */
 export function createExternalCliRuntime(recipe: CliRuntimeRecipe): RuntimeDescriptor {
 	const probe =
 		recipe.probe ??
-		(async (_target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> => {
+		(async (_target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> => {
 			const cwd = process.cwd();
 			const result = await runCommandVector(recipe.binaryName, ["--version"], {
 				cwd,
@@ -97,7 +97,7 @@ export function createExternalCliRuntime(recipe: CliRuntimeRecipe): RuntimeDescr
 			modelCatalog: "static",
 		},
 		probe,
-		synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 			return synthesizeCatalogBackedModel({
 				target,
 				wireModelId,

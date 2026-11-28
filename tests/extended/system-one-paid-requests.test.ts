@@ -10,7 +10,7 @@ import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { foregroundStreamUsage } from "../../src/domains/providers/endpoint-capacity.js";
 import typesafeJevRuntime from "../../src/domains/providers/runtimes/cloud/typesafe-jev.js";
 import llamacppRuntime from "../../src/domains/providers/runtimes/local-native/llamacpp.js";
-import type { TargetDescriptor } from "../../src/domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { SchedulingContract } from "../../src/domains/scheduling/contract.js";
 import { usageCallsFromJournal } from "../../src/domains/session/journal-usage.js";
 import { createLlmEngine } from "../../src/domains/system-one/engines/llm.js";
@@ -44,7 +44,7 @@ const EXPECTED_COST_USD = (40 * PRICING.input + 5 * PRICING.output + 60 * PRICIN
 const COST_TOLERANCE_USD = 1e-12;
 const SCHEMA_REJECTION = { error: { message: "response_format json_schema is not supported by this server" } };
 
-function paidTarget(runtime: string, url?: string): TargetDescriptor {
+function paidTarget(runtime: string, url?: string): ConnectionDescriptor {
 	return { id: "paid", runtime, ...(url !== undefined ? { url } : {}), defaultModel: "m", pricing: PRICING };
 }
 
@@ -62,7 +62,7 @@ interface Charge {
 }
 
 /** The host admission over a target priced at {@link PRICING}; `gate` runs inside each paid admission, numbered from 1. */
-function ledger(target: TargetDescriptor, gate?: (admission: number) => Promise<void>) {
+function ledger(target: ConnectionDescriptor, gate?: (admission: number) => Promise<void>) {
 	const stateDir = mkdtempSync(join(tmpdir(), "pancode-system-one-paid-"));
 	directories.push(stateDir);
 	let admitted = 0;

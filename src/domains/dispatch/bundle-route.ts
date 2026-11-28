@@ -20,14 +20,15 @@ import { agentRouteCandidates } from "./agent-candidates.js";
 import { materializeAgentPlanSelection } from "./agent-plan-adapter.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { budgetExemptRoute, PREVIEW_FORECAST_LIMIT } from "./bundle-support.js";
+import { capabilityInfoForModel } from "./connection-resolution.js";
 import type { DispatchContract, DispatchPlanTaskResolution, DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { dispatchResultContract, routeCorrelationFactsForRun, withAttemptRole } from "./execution-role.js";
 import { routeFactVerdict } from "./fleet-preflight.js";
 import { adaptJointRouteInput } from "./joint-route-adapter.js";
 import {
+	configuredJointConnections,
 	configuredJointNodes,
-	configuredJointTargets,
 	type JointRouteResolverInput,
 	resolveJointRoute,
 } from "./joint-route-resolver.js";
@@ -45,13 +46,12 @@ import {
 import type { RouteObservationHandle } from "./route-observer.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import { fleetRootTelemetryContext } from "./run-telemetry.js";
-import { capabilityInfoForModel } from "./target-resolution.js";
 import type { RunNodeIdentity } from "./types.js";
 import type { DispatchFailoverCandidate } from "./validation.js";
 
 export function createRouteSelection(rt: DispatchRuntime) {
 	const { options } = rt;
-	const { agents, getEffectiveSettings, now, providers, routeObserver, scheduling, targetCooldownReason } = rt.core;
+	const { agents, getEffectiveSettings, now, providers, routeObserver, scheduling, connectionCooldownReason } = rt.core;
 
 	function jointRouteInput(
 		req: DispatchRequest,
@@ -90,7 +90,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			runtimeId: resolution.runtimeId,
 			endpointIdentityHash: resolution.endpointIdentityHash,
 		};
-		const targets = configuredJointTargets(
+		const targets = configuredJointConnections(
 			fixedDelegation ? [] : (settings?.connections ?? []),
 			fallbackTarget,
 			endpointIdentityHash,
@@ -120,7 +120,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			independenceSubject: subject === null || subject === undefined ? null : routeCorrelationFactsForRun(subject),
 			settingsFingerprint,
 			readiness: routeObserver.readinessWindow(),
-			cooldown: (target) => targetCooldownReason(target.targetId, target.runtimeId, target.modelId),
+			cooldown: (target) => connectionCooldownReason(target.targetId, target.runtimeId, target.modelId),
 			facts: (target, node) =>
 				routeFactVerdict(
 					{

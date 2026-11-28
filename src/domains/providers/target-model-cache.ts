@@ -17,8 +17,12 @@ import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
 import { type CapabilityFlags, THINKING_LEVELS, type ThinkingLevel } from "./types/capability-flags.js";
+import {
+	type ConnectionDescriptor,
+	type CopilotContextTier,
+	copilotContextTierOf,
+} from "./types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
-import { type CopilotContextTier, copilotContextTierOf, type TargetDescriptor } from "./types/target-descriptor.js";
 
 export const TARGET_MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 const TARGET_MODEL_CACHE_VERSION = 1;
@@ -199,7 +203,7 @@ function parseSnapshot(value: unknown): TargetModelSnapshot | null {
  */
 function projectToReaderTier(
 	snapshot: TargetModelSnapshot,
-	target: Pick<TargetDescriptor, "runtime" | "contextTier">,
+	target: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
 ): TargetModelSnapshot {
 	const capabilities = snapshot.modelCapabilities;
 	const windows = snapshot.modelContextWindows;
@@ -217,7 +221,7 @@ function projectToReaderTier(
 
 /** Read a fresh snapshot only when it still describes this target identity. */
 export function readTargetModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	options: TargetModelCacheOptions = {},
 ): TargetModelSnapshot | null {
 	const path = targetModelSnapshotPath(target.id, options.cacheDir);
@@ -239,7 +243,7 @@ export function readTargetModelSnapshot(
 
 /** Best-effort atomic replacement of one target's disposable probe snapshot. */
 export function recordTargetModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	models: ReadonlyArray<string>,
 	options: Pick<
 		TargetModelCacheOptions,
@@ -288,7 +292,7 @@ export function recordTargetModelSnapshot(
  * records nothing, and a partial rewrite would drop the capabilities a later process needs to answer from it.
  */
 export function recordProbedModelSnapshot(
-	target: Pick<TargetDescriptor, "id" | "runtime" | "url"> & Partial<Pick<TargetDescriptor, "contextTier">>,
+	target: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
 	probe: ProbeResult,
 ): void {

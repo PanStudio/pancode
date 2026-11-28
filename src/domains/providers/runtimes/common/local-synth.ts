@@ -4,10 +4,10 @@ import type { AnthropicMessagesCompat, Api, Model, OpenAICompletionsCompat } fro
 
 import { hintCapabilities, mergeCapabilities } from "../../capabilities.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import { extractLocalModelQuirks, type LocalModelQuirks } from "../../types/local-model-quirks.js";
 import type { RuntimeApiFamily } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 
 export type LocalModelLifecycle = "user-managed" | "pancode-managed";
 
@@ -25,15 +25,15 @@ export interface PancodeLocalModelMetadata {
 		family?: string;
 		quirks?: LocalModelQuirks;
 		chatTemplateKwargsUnsupported?: boolean;
-		lmstudio?: TargetDescriptor["lmstudio"];
-		litellm?: TargetDescriptor["litellm"];
-		ollama?: TargetDescriptor["ollama"];
-		cache?: TargetDescriptor["cache"];
+		lmstudio?: ConnectionDescriptor["lmstudio"];
+		litellm?: ConnectionDescriptor["litellm"];
+		ollama?: ConnectionDescriptor["ollama"];
+		cache?: ConnectionDescriptor["cache"];
 	};
 }
 
 export interface LocalSynthesisInput {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -156,7 +156,7 @@ function stripRedundantV1(url: string): string {
 export const withV1 = (url: string): string => `${stripRedundantV1(stripTrailingSlash(url))}/v1`;
 export const withAsIs = (url: string): string => stripTrailingSlash(url);
 
-export function targetBaseUrl(target: TargetDescriptor): string | null {
+export function targetBaseUrl(target: ConnectionDescriptor): string | null {
 	return target.url ? stripTrailingSlash(target.url) : null;
 }
 
@@ -169,6 +169,6 @@ export function targetBaseUrl(target: TargetDescriptor): string | null {
  * and nothing else, which is why the health check passed and every other read
  * silently returned nothing.
  */
-export function targetRootUrl(target: TargetDescriptor): string | null {
+export function targetRootUrl(target: ConnectionDescriptor): string | null {
 	return target.url ? stripRedundantV1(stripTrailingSlash(target.url)) : null;
 }

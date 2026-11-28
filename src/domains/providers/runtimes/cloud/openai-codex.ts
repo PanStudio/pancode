@@ -7,9 +7,9 @@ import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 
 const defaultCapabilities: CapabilityFlags = {
 	chat: true,
@@ -154,7 +154,7 @@ export interface CodexWindowReaderOptions {
  */
 export function createCodexServingWindowReader(
 	options: CodexWindowReaderOptions = {},
-): (target: TargetDescriptor, ctx: ProbeContext) => Promise<ProbeResult> {
+): (target: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult> {
 	const now = options.now ?? (() => performance.now());
 	const reuseMs = options.reuseMs ?? MODELS_REUSE_MS;
 	const reusable = new Map<string, { at: number; result: ProbeResult }>();
@@ -197,7 +197,7 @@ const openaiCodexRuntime: RuntimeDescriptor = {
 	defaultModel: "gpt-6-luna",
 	defaultCapabilities,
 	probeServingWindows: createCodexServingWindowReader(),
-	synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const model = synthesizeCatalogBackedModel({
 			target,
 			wireModelId,

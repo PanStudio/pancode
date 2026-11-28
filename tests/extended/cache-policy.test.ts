@@ -26,8 +26,8 @@ import openai from "../../src/domains/providers/runtimes/cloud/openai.js";
 import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex.js";
 import llamacpp from "../../src/domains/providers/runtimes/local-native/llamacpp.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
+import type { ConnectionCacheSettings } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
-import type { TargetCacheSettings } from "../../src/domains/providers/types/target-descriptor.js";
 import {
 	compactEngineCodex,
 	createEngineAgent,
@@ -58,8 +58,8 @@ registerPancodeApiProviders();
 async function request(
 	runtime: RuntimeDescriptor,
 	id: string,
-	retention?: TargetCacheSettings["retention"],
-	callRetention?: TargetCacheSettings["retention"],
+	retention?: ConnectionCacheSettings["retention"],
+	callRetention?: ConnectionCacheSettings["retention"],
 	send: typeof streamSimple = streamSimple,
 ) {
 	const model = runtime.synthesizeModel(

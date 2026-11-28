@@ -59,7 +59,8 @@ import type {
 import type { SpawnedWorkerResult } from "./worker-spawn.js";
 
 export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDelegation) {
-	const { collectReproducibility, getProtectedArtifactState, recordTargetOutcome, recordingJournal, safety } = rt.core;
+	const { collectReproducibility, getProtectedArtifactState, recordConnectionOutcome, recordingJournal, safety } =
+		rt.core;
 	const { context } = rt;
 	const {
 		acp,
@@ -460,7 +461,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				}
 			}
 			rt.runs.active.delete(envelope.id);
-			recordTargetOutcome(envelope.id, targetId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
+			recordConnectionOutcome(envelope.id, targetId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
 			delegation.targetOutcomeRecorded = true;
 			rt.runs.accumulateFinalizedTotals(receipt);
 			// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.

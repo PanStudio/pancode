@@ -4,6 +4,7 @@ import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../..
 import type { Api, Model } from "../../../../engine/types.js";
 import { probeOpenAICompatReasoning } from "../../probe/reasoning.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
+import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type {
 	ProbeContext,
@@ -14,7 +15,6 @@ import type {
 	RuntimeDescriptor,
 	RuntimeTier,
 } from "../../types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../../types/target-descriptor.js";
 import { synthLocalModel, targetBaseUrl, targetRootUrl, withAsIs, withV1 } from "../common/local-synth.js";
 import { probeOpenAIModelCatalog, probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
 
@@ -32,7 +32,7 @@ export interface OpenAICompatSpec {
 }
 
 export interface OpenAICompatSynthesisInput {
-	target: TargetDescriptor;
+	target: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -63,7 +63,7 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 	// root and a target naming the `/v1` mount point has to be reduced to it. An
 	// `asIs` spec sends the URL verbatim, so it keeps whatever the user typed.
 	const probeBase = asIs ? targetBaseUrl : targetRootUrl;
-	const headers = (target: TargetDescriptor, ctx: ProbeContext): Record<string, string> => ({
+	const headers = (target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({
 		...(ctx.authToken ? { Authorization: `Bearer ${ctx.authToken}` } : {}),
 		...target.auth?.headers,
 	});
@@ -75,7 +75,7 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 		apiFamily,
 		auth: spec.auth,
 		defaultCapabilities: spec.defaultCapabilities,
-		async probe(target: TargetDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 			const base = probeBase(target);
 			if (!base) return { ok: false, error: "connection has no url" };
 			const health = await probeUrl(`${base}${healthPath}`, ctx, "GET", headers(target, ctx));
@@ -95,12 +95,16 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 			}
 			return result;
 		},
-		async probeModels(target: TargetDescriptor, ctx: ProbeContext): Promise<string[]> {
+		async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 			const base = probeBase(target);
 			if (!base) return [];
 			return probeOpenAIModels(base, ctx, modelsPath, headers(target, ctx));
 		},
-		async probeReasoning(target: TargetDescriptor, modelId: string, ctx: ProbeContext): Promise<ReasoningProbeResult> {
+		async probeReasoning(
+			target: ConnectionDescriptor,
+			modelId: string,
+			ctx: ProbeContext,
+		): Promise<ReasoningProbeResult> {
 			const base = probeBase(target);
 			if (!base) return { reasoning: false, latencyMs: 0, error: "connection has no url" };
 			const apiKeyEnv = target.auth?.apiKeyEnvVar;
@@ -116,7 +120,7 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 			if (ctx.signal) probeOpts.signal = ctx.signal;
 			return probeOpenAICompatReasoning(probeOpts);
 		},
-		synthesizeModel(target: TargetDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 			return synthesizeOpenAICompatModel({
 				target,
 				wireModelId,

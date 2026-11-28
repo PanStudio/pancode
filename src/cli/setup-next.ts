@@ -9,11 +9,11 @@ import { readSettings } from "../core/config.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { describeMissing } from "../domains/install/setup-status.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 
 const INDENT = "       ";
 
-function foundName(candidate: Candidate<TargetDescriptor>): string {
+function foundName(candidate: Candidate<ConnectionDescriptor>): string {
 	switch (candidate.source) {
 		case "env-key":
 			return candidate.label;

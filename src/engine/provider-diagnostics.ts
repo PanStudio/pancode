@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Api, AssistantMessageEventStream, Model, StreamOptions } from "@earendil-works/pi-ai";
-import type { TargetCacheSettings } from "../domains/providers/types/target-descriptor.js";
+import type { ConnectionCacheSettings } from "../domains/providers/types/connection-descriptor.js";
 import type { PinnedPromptPrefix } from "./apis/anthropic-system-split.js";
 import { splitAnthropicSystem } from "./apis/anthropic-system-split.js";
 import { splitCodexInstructions } from "./apis/codex-instructions-split.js";
@@ -26,7 +26,7 @@ function explicitPromptCacheMode(model: Model<Api>): boolean {
  */
 export type ProviderCallScope = "main" | "side";
 
-type PancodeCacheMetadata = { pancode?: { cache?: TargetCacheSettings; mainThreadCacheRetention?: "long" } };
+type PancodeCacheMetadata = { pancode?: { cache?: ConnectionCacheSettings; mainThreadCacheRetention?: "long" } };
 
 /**
  * The cache retention a request takes once the request, the target, the Anthropic environment override and the

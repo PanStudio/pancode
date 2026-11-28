@@ -38,8 +38,8 @@ import { trackCallFetch } from "../core/call-failure.js";
 import type { SideCallAuth } from "../core/oauth-retry.js";
 import { rememberOAuthCallFailure, withOAuthRefresh } from "../core/oauth-retry.js";
 import { normalizeTokenUsage } from "../core/token-split.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeContext } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import {
 	completeEngineSimple,
 	engineMainStreamSimple,
@@ -62,7 +62,7 @@ export { hasAssistantGenerationDelta } from "./generation-delta.js";
 export { StringEnum };
 
 /** #416: keep optional Claude discovery behind the existing provider engine seam. */
-export async function listClaudeSdkModels(target: TargetDescriptor, ctx: ProbeContext) {
+export async function listClaudeSdkModels(target: ConnectionDescriptor, ctx: ProbeContext) {
 	const listing = await import("./claude/sdk-models.js");
 	return listing.listClaudeSdkModels(target, ctx);
 }

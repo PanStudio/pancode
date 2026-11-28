@@ -34,8 +34,8 @@ import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
 import { greetLmStudio } from "../domains/providers/runtimes/common/lmstudio-http.js";
+import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import type { TargetDescriptor } from "../domains/providers/types/target-descriptor.js";
 import { registerPancodeOAuthProviders } from "../engine/oauth.js";
 import { printError, printOk } from "./argv.js";
 import { ask, askYesNo } from "./ask.js";
@@ -90,7 +90,7 @@ export function ensureRegistryPopulated(): void {
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 }
 
-function printSummary(settings: PancodeSettings, descriptor: TargetDescriptor, probe: ProbeResult | null): void {
+function printSummary(settings: PancodeSettings, descriptor: ConnectionDescriptor, probe: ProbeResult | null): void {
 	process.stdout.write(`\nsaved connection ${descriptor.id} (runtime=${descriptor.runtime})\n`);
 	if (descriptor.url) process.stdout.write(`  url        ${descriptor.url}\n`);
 	if (descriptor.defaultModel) process.stdout.write(`  model      ${descriptor.defaultModel}\n`);
@@ -244,7 +244,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			: undefined;
 	const oauthProfile =
 		runtime.auth === "oauth" ? (existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id) : undefined;
-	const seed: TargetDescriptor = {
+	const seed: ConnectionDescriptor = {
 		...existing,
 		...buildDescriptor(runtime, args.id, {
 			...(url !== undefined ? { url } : {}),
@@ -287,7 +287,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	}
 	if (!validateResolvedModel(runtime, seed, model, args.force, inventory)) return 2;
 	if (!validateContextWindowOverride(runtime, model, args.contextWindow, args.force)) return 2;
-	const descriptor: TargetDescriptor = {
+	const descriptor: ConnectionDescriptor = {
 		...existing,
 		...buildDescriptor(runtime, args.id, {
 			...(url !== undefined ? { url } : {}),
@@ -815,7 +815,7 @@ export async function runTargetSetupInteractive(
 		...(existing?.litellm ? { litellm: existing.litellm } : {}),
 		...(existing?.ollama ? { ollama: existing.ollama } : {}),
 	});
-	const descriptor: TargetDescriptor = {
+	const descriptor: ConnectionDescriptor = {
 		...existing,
 		...configured,
 		capabilities: { ...existing?.capabilities, ...configured.capabilities },
