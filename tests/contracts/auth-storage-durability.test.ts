@@ -22,7 +22,7 @@ import {
 	AuthStorage,
 	type AuthStorageBackend,
 	AuthStorageDamagedError,
-	resolveRuntimeAuthTarget,
+	resolveRuntimeAuthConnection,
 } from "../../src/domains/providers/auth/storage.js";
 import anthropicRuntime from "../../src/domains/providers/runtimes/cloud/anthropic.js";
 import subscriptionRuntime from "../../src/domains/providers/runtimes/cloud/anthropic-max.js";
@@ -72,8 +72,8 @@ describe("contracts/auth storage durability", () => {
 
 	it("keeps subscription and API-key logins separate and refuses the wrong credential kind", async () => {
 		const storage = open();
-		const subscription = resolveRuntimeAuthTarget(subscriptionRuntime);
-		const api = resolveRuntimeAuthTarget(anthropicRuntime);
+		const subscription = resolveRuntimeAuthConnection(subscriptionRuntime);
+		const api = resolveRuntimeAuthConnection(anthropicRuntime);
 		strictEqual(subscription.providerId, "anthropic-max");
 		strictEqual(api.providerId, "anthropic");
 		storage.set(subscription.providerId, {

@@ -13,7 +13,7 @@ import { validateStoreProjectId } from "@pancode/store/paths";
 import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE, type ThinkingLevel } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
-import { markUserTargets } from "./project-target-urls.js";
+import { markUserConnections } from "./project-connection-urls.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { readSettingsDocument } from "./settings-document.js";
 import {
@@ -130,7 +130,7 @@ export function validateSettingsFile(): SettingsValidationResult {
 	const parsed = read.document;
 	// An empty file parses as null; it holds no settings, so it reads as an empty map.
 	const result = validateSettings(parsed ?? {});
-	markUserTargets(result.settings.connections);
+	markUserConnections(result.settings.connections);
 	const projectIdIssue = userStoreProjectIdIssue(parsed);
 	if (projectIdIssue === null) return result;
 	delete result.settings.store.projectId;
@@ -367,7 +367,7 @@ export function updateSettings(mutate: SettingsMutator, options: SettingsUpdateO
  * updateSettings) and the settings overlay's Fleet and Targets rows (on the
  * effective view, committed per leaf). Registry-backed eligibility checks stay with the caller.
  */
-export interface UseTargetOptions {
+export interface UseConnectionOptions {
 	model?: string;
 	orchestratorModel?: string;
 	workerModel?: string;
@@ -375,7 +375,7 @@ export interface UseTargetOptions {
 	backgroundModel?: string;
 }
 
-export type TargetSelectionRole = "chat" | "fleet" | "memory";
+export type ConnectionSelectionRole = "chat" | "fleet" | "memory";
 
 /**
  * A role flag scopes `connections use` to the roles it names, and `--model` is only
@@ -384,7 +384,7 @@ export type TargetSelectionRole = "chat" | "fleet" | "memory";
  * call is refused instead. `connections use blade --model X --fleet-connection Y
  * --fleet-model Z` changed fleet alone and left chat where it was.
  */
-export function unusedSharedModelReason(targetId: string, options: UseTargetOptions): string | null {
+export function unusedSharedModelReason(targetId: string, options: UseConnectionOptions): string | null {
 	if (options.model === undefined) return null;
 	const scoped =
 		options.orchestratorModel !== undefined ||
@@ -406,17 +406,17 @@ export function unusedSharedModelReason(targetId: string, options: UseTargetOpti
 	return `--model '${options.model}' would not be used: ${flags.join(" and ")} select${flags.length === 1 ? "s" : ""} only the roles named, and none of them falls back to --model. To set the chat model, pass --orchestrator-model '${options.model}', or drop the role flags to set chat and fleet together.`;
 }
 
-/** Thrown by {@link useTargetInSettings} when an option would be silently ignored. */
-export class TargetUseRefusal extends Error {}
+/** Thrown by {@link useConnectionInSettings} when an option would be silently ignored. */
+export class ConnectionUseRefusal extends Error {}
 
 /** Select only explicitly named roles; without role options retain chat/fleet selection. */
-export function useTargetInSettings(
+export function useConnectionInSettings(
 	settings: PancodeSettings,
 	targetId: string,
-	options: UseTargetOptions = {},
-): { workerTargetId: string; roles: TargetSelectionRole[]; changedRoles: TargetSelectionRole[] } | null {
+	options: UseConnectionOptions = {},
+): { workerTargetId: string; roles: ConnectionSelectionRole[]; changedRoles: ConnectionSelectionRole[] } | null {
 	const refusal = unusedSharedModelReason(targetId, options);
-	if (refusal !== null) throw new TargetUseRefusal(refusal);
+	if (refusal !== null) throw new ConnectionUseRefusal(refusal);
 	const target = settings.connections.find((entry) => entry.id === targetId);
 	if (!target) return null;
 	// A worker target of its own is the split topology; its model defaults to that node's own default.
@@ -430,11 +430,11 @@ export function useTargetInSettings(
 		options.workerModel !== undefined ||
 		options.workerTargetId !== undefined ||
 		options.backgroundModel !== undefined;
-	const roles: TargetSelectionRole[] = [];
+	const roles: ConnectionSelectionRole[] = [];
 	if (!scoped || options.orchestratorModel !== undefined) roles.push("chat");
 	if (!scoped || options.workerModel !== undefined || options.workerTargetId !== undefined) roles.push("fleet");
 	if (options.backgroundModel !== undefined) roles.push("memory");
-	const changedRoles: TargetSelectionRole[] = [];
+	const changedRoles: ConnectionSelectionRole[] = [];
 	const sharedModel = options.model ?? target.defaultModel ?? null;
 	for (const role of roles) {
 		const current = role === "chat" ? settings.chat : role === "fleet" ? settings.fleet.default : settings.context.memory;
@@ -453,7 +453,7 @@ export function useTargetInSettings(
 }
 
 /** Drop a target and every routing field, profile, and scope entry that named it. */
-export function removeTargetFromSettings(settings: PancodeSettings, id: string): boolean {
+export function removeConnectionFromSettings(settings: PancodeSettings, id: string): boolean {
 	if (!settings.connections.some((entry) => entry.id === id)) return false;
 	settings.connections = settings.connections.filter((entry) => entry.id !== id);
 	if (settings.chat.connection === id) {

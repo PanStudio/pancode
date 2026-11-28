@@ -45,9 +45,9 @@ const THINKING_FORMATS = [
 const STRUCTURED_OUTPUTS = ["json-schema", "gbnf", "xgrammar", "none"] as const;
 export const TOOL_GOVERNANCE = ["pancode-policy", "agent-managed", "deny-all"] as const;
 
-type TargetCapabilities = NonNullable<PancodeSettings["connections"][number]["capabilities"]>;
+type ConnectionCapabilities = NonNullable<PancodeSettings["connections"][number]["capabilities"]>;
 
-function validateCapabilities(issues: Issues, path: string, value: unknown): TargetCapabilities | undefined {
+function validateCapabilities(issues: Issues, path: string, value: unknown): ConnectionCapabilities | undefined {
 	if (!isRecord(value)) {
 		issues.add(path, `expected a map, got ${describe(value)}`);
 		return undefined;
@@ -67,7 +67,7 @@ function validateCapabilities(issues: Issues, path: string, value: unknown): Tar
 		"contextWindow",
 		"maxTokens",
 	]);
-	const out: TargetCapabilities = {};
+	const out: ConnectionCapabilities = {};
 	for (const key of BOOLEAN_CAPABILITY_KEYS) {
 		if (key in value) {
 			const v = expectBoolean(issues, `${path}.${key}`, value[key]);
@@ -460,7 +460,7 @@ function validateFundingBinding(
 	return binding;
 }
 
-export function validateTarget(
+export function validateConnection(
 	issues: Issues,
 	path: string,
 	value: unknown,

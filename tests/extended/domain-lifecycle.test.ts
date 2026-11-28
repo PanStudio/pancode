@@ -13,6 +13,7 @@ import {
 	resolveShutdownHookBudgetMs,
 	ShutdownBudgetExceeded,
 } from "../../src/core/termination.js";
+import { MemoryManifest } from "../../src/domains/memory/index.js";
 import { checkDomainContractAccess, checkRecipeIdBranches } from "../boundaries/check-boundaries.js";
 
 /** These fixtures name their own domains, so they type the loader by their own map. */
@@ -319,4 +320,46 @@ test("rule18 refuses a recipe-id branch outside the agents domain and keeps it i
 	);
 	deepStrictEqual(checkRecipeIdBranches("src/domains/agents/spec.ts", planted), []);
 	deepStrictEqual(checkRecipeIdBranches("src/x.ts", 'agentId === "auto"; role === "reviewer";\n'), []);
+});
+
+test("F7 MemoryManifest starts after and stops before dispatch and its other dependencies", async () => {
+	const started: string[] = [];
+	const stopped: string[] = [];
+	const modules: DomainModule[] = [
+		{
+			manifest: MemoryManifest,
+			createExtension: () => ({
+				contract: {},
+				extension: {
+					start() {
+						started.push(MemoryManifest.name);
+					},
+					stop() {
+						stopped.push(MemoryManifest.name);
+					},
+				},
+			}),
+		},
+		...MemoryManifest.dependsOn.map(
+			(name): DomainModule => ({
+				manifest: { name, dependsOn: [] },
+				createExtension: () => ({
+					contract: {},
+					extension: {
+						start() {
+							started.push(name);
+						},
+						stop() {
+							stopped.push(name);
+						},
+					},
+				}),
+			}),
+		),
+	];
+	const loaded = await loadDomains<FixtureMap>(modules);
+	await loaded.stop();
+	strictEqual(started.at(-1), "memory");
+	strictEqual(stopped[0], "memory");
+	strictEqual(stopped.indexOf("memory") < stopped.indexOf("dispatch"), true);
 });

@@ -301,7 +301,7 @@ export function foldEconomy(
 		total,
 		fees,
 		cash: { currencies, unknownCount, display: renderCash(currencies, unknownCount) },
-		groups: { role: cut("role"), model: cut("model"), target: cut("target"), pool },
+		groups: { role: cut("role"), model: cut("model"), connection: cut("target"), pool },
 		references: [...references.values()].sort((a, b) => a.referenceRowId.localeCompare(b.referenceRowId)),
 		sources: {
 			attempts: contributions.filter(({ ref }) => ref.kind === "attempt").length,

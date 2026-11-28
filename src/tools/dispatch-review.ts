@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TelemetryContext } from "../core/telemetry/context.js";
-import { ledgerOutcomeOf, openReviewBoard } from "../domains/agentives/contests.js";
+import {
+	type ContestIsolation,
+	contestIsolationOf,
+	ledgerOutcomeOf,
+	openReviewBoard,
+} from "../domains/agentives/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { buildEvidencePacket, type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { reviewerGateSeat, withRunRole } from "../domains/dispatch/execution-role.js";
@@ -67,8 +72,11 @@ export const REVIEW_SINGLE_TASK_MESSAGE =
 interface GateRunOutcome {
 	runs: CompletedRun[];
 	decisions: Array<{ artifact: GateDecisionArtifact; path: string }>;
+	group: string;
 	verdict: "pass" | "fail" | null;
 	cycles: number;
+	isolation: ContestIsolation;
+	board?: string | null;
 	/** Set when the gate ended without a pass/fail verdict and needs the operator. */
 	needsDecision?: string;
 }
@@ -92,18 +100,41 @@ export async function runReviewGated(
 	sessionId?: string | null,
 ): Promise<GateRunOutcome> {
 	const group = newGateGroupId("review");
+	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
 	const board = await openReviewBoard({
 		ledgerId: sessionId ?? base.ownerSessionId ?? group,
 		origin: `review:${group}`,
 		cycles: review.maxCycles,
-		isolation: deps.getSandboxIsolation?.() ?? "unenforced",
+		isolation: configuredIsolation,
 		title: base.task,
 		brief: base.task,
 		writes: base.intent?.writeRoots,
 	});
 	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
 	const runs: CompletedRun[] = [];
+	const builderRuns: CompletedRun[] = [];
 	const decisions: Array<{ artifact: GateDecisionArtifact; path: string }> = [];
+	const effectiveIsolation = (): ContestIsolation => {
+		const observed = contestIsolationOf(builderRuns.map((run) => ({ sandbox: run.receipt.safety?.sandbox })));
+		return deps.getSandboxIsolation
+			? configuredIsolation === "enforced" && observed === "enforced"
+				? "enforced"
+				: "unenforced"
+			: observed;
+	};
+	const finishGate = (verdict: GateRunOutcome["verdict"], cycles: number, needsDecision?: string): GateRunOutcome => {
+		const isolation = effectiveIsolation();
+		return {
+			runs,
+			decisions,
+			group,
+			verdict,
+			cycles,
+			isolation,
+			board: board?.renderBoard(isolation) ?? null,
+			...(needsDecision !== undefined ? { needsDecision } : {}),
+		};
+	};
 	const recordDecision = async (
 		draft: GateDecisionDraft,
 		pending?: PendingGateDecisionHandle,
@@ -201,6 +232,7 @@ export async function runReviewGated(
 					review.resolvedTasks?.find((task) => task.role === "builder" && task.position === cycle),
 				),
 			);
+			builderRuns.push(builder);
 			if (board !== null && cycleAttempt !== null) {
 				board.joinBuilder(cycleAttempt, {
 					run: builder.receipt.runId,
@@ -231,13 +263,11 @@ export async function runReviewGated(
 					decision: recorded.artifact.id,
 					packet: builderEvidencePacket(deps, builder).digest,
 				});
-				return {
-					runs,
-					decisions,
-					verdict: null,
-					cycles: cycle,
-					needsDecision: `builder run ${builder.receipt.runId} ended ${pipelineFailureReason(builder.receipt)} in cycle ${cycle}`,
-				};
+				return finishGate(
+					null,
+					cycle,
+					`builder run ${builder.receipt.runId} ended ${pipelineFailureReason(builder.receipt)} in cycle ${cycle}`,
+				);
 			}
 			const packet = builderEvidencePacket(deps, builder);
 			const seat = reviewerGateSeat(review.reviewer, deps.getAgentSpecs());
@@ -320,16 +350,13 @@ export async function runReviewGated(
 					decision: recorded.artifact.id,
 					packet: packet.digest,
 				});
-				return {
-					runs,
-					decisions,
-					verdict: null,
-					cycles: cycle,
-					needsDecision:
-						uncited !== null
-							? `review gate exhausted in cycle ${cycle}: reviewer run ${reviewer.receipt.runId} ${uncited}`
-							: `reviewer run ${reviewer.receipt.runId} ended ${pipelineFailureReason(reviewer.receipt)} in cycle ${cycle}`,
-				};
+				return finishGate(
+					null,
+					cycle,
+					uncited !== null
+						? `review gate exhausted in cycle ${cycle}: reviewer run ${reviewer.receipt.runId} ${uncited}`
+						: `reviewer run ${reviewer.receipt.runId} ended ${pipelineFailureReason(reviewer.receipt)} in cycle ${cycle}`,
+				);
 			}
 			const decided = decideReviewGate({
 				group,
@@ -352,13 +379,7 @@ export async function runReviewGated(
 			});
 			if (decided.findings === null) {
 				boardCloseOutcome = decided.verdict === "pass" ? "succeeded" : "failed";
-				return {
-					runs,
-					decisions,
-					verdict: decided.verdict,
-					cycles: cycle,
-					...(decided.needsDecision !== null ? { needsDecision: decided.needsDecision } : {}),
-				};
+				return finishGate(decided.verdict, cycle, decided.needsDecision ?? undefined);
 			}
 			findings = { reviewer, text: decided.findings };
 		}
@@ -388,8 +409,11 @@ export async function reviewGateResult(
 	const details: ToolResultDetails = {
 		...dispatchDetails(deps, "review", outcome.runs),
 		gate: {
+			group: outcome.group,
 			verdict: outcome.verdict,
 			cycles: outcome.cycles,
+			isolation: outcome.isolation,
+			...(outcome.board ? { board: outcome.board } : {}),
 			decisions: outcome.decisions.map(({ artifact, path }) => ({
 				id: artifact.id,
 				outcome: artifact.outcome,
@@ -399,15 +423,25 @@ export async function reviewGateResult(
 			...(outcome.needsDecision !== undefined ? { needsDecision: outcome.needsDecision } : {}),
 		},
 	};
+	const isolationNotice =
+		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
 	if (outcome.verdict === "pass") {
-		return { kind: "ok", output: `review gate passed after ${outcome.cycles} cycle(s)\n\n${body}`, details };
+		return {
+			kind: "ok",
+			output: `review gate passed after ${outcome.cycles} cycle(s)${isolationNotice}\n\n${body}`,
+			details,
+		};
 	}
 	if (outcome.verdict === "fail") {
-		return { kind: "error", message: `dispatch: review gate failed (reviewer verdict fail)\n\n${body}`, details };
+		return {
+			kind: "error",
+			message: `dispatch: review gate failed (reviewer verdict fail)${isolationNotice}\n\n${body}`,
+			details,
+		};
 	}
 	return {
 		kind: "error",
-		message: `dispatch: review gate needs an operator decision: ${outcome.needsDecision ?? "no verdict"}\n\n${body}`,
+		message: `dispatch: review gate needs an operator decision: ${outcome.needsDecision ?? "no verdict"}${isolationNotice}\n\n${body}`,
 		details,
 	};
 }

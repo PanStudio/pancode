@@ -3,12 +3,12 @@
 import { stdin as input, stdout as output } from "node:process";
 import { readSettings, settingsPath } from "../core/config.js";
 import { resolveSharedSettingsArea } from "../core/settings-areas.js";
-import { openAuthStorage, targetRequiresAuth } from "../domains/providers/auth/index.js";
+import { connectionRequiresAuth, openAuthStorage } from "../domains/providers/auth/index.js";
 import {
 	configuredConnectionsForRuntime,
 	describeRuntimeModels,
 	listProviderSupportEntries,
-	resolveRuntimeAuthTarget,
+	resolveRuntimeAuthConnection,
 	supportGroupLabel,
 } from "../domains/providers/index.js";
 import { closestRuntimeId, getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -16,6 +16,13 @@ import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descr
 import { printError, printNote } from "./argv.js";
 import { ask } from "./ask.js";
 import { HELP, type ParsedArgs, parseSetupArgs } from "./configure-args.js";
+import { contextTierProblem, railPrefix } from "./configure-connection.js";
+import {
+	ensureRegistryPopulated,
+	pickRuntimeViaCategory,
+	runConnectionSetupInteractive,
+	runNonInteractive,
+} from "./configure-connection-setup.js";
 import { editSettings } from "./configure-editor.js";
 import { runConfigureImport } from "./configure-import.js";
 import { runInteropReview } from "./configure-interop.js";
@@ -24,13 +31,6 @@ import { canRunOnboarding, runOnboardingWizard } from "./configure-onboarding.js
 import { ConfigureNavigation, ConfigurePrompts } from "./configure-prompts.js";
 import { runQuickConnect } from "./configure-quick.js";
 import { type ConfigureStreams, SECTIONS, type SectionIo, type SectionSpec } from "./configure-sections.js";
-import { contextTierProblem, railPrefix } from "./configure-target.js";
-import {
-	ensureRegistryPopulated,
-	pickRuntimeViaCategory,
-	runNonInteractive,
-	runTargetSetupInteractive,
-} from "./configure-target-setup.js";
 import { createInstallPresenter, type InstallPresenter, shortenPath } from "./install-presenter.js";
 import { canSelect, promptSelect } from "./select.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
@@ -62,7 +62,7 @@ function printRuntimeList(includeHidden: boolean): void {
 		const runtime = getRuntimeRegistry().get(entry.runtimeId);
 		const status =
 			runtime && entry.connectable
-				? auth.statusForConnection(resolveRuntimeAuthTarget(runtime), {
+				? auth.statusForConnection(resolveRuntimeAuthConnection(runtime), {
 						includeFallback: false,
 					})
 				: null;
@@ -74,7 +74,7 @@ function printRuntimeList(includeHidden: boolean): void {
 				: runtime?.auth === "api-key"
 					? status?.available
 						? "credential"
-						: targetRequiresAuth({ id: entry.runtimeId, runtime: entry.runtimeId }, runtime)
+						: connectionRequiresAuth({ id: entry.runtimeId, runtime: entry.runtimeId }, runtime)
 							? "needs-key"
 							: "key-optional"
 					: (runtime?.externalLogin ?? runtime?.auth ?? "none");
@@ -332,7 +332,7 @@ async function runInteractive(
 				runtime: preselectedRuntime,
 				verify: defaults.verify !== false,
 			});
-		return await runTargetSetupInteractive(rl, preselectedRuntime, defaults);
+		return await runConnectionSetupInteractive(rl, preselectedRuntime, defaults);
 	}
 
 	if (defaults.section !== undefined) {
@@ -362,7 +362,7 @@ async function runInteractive(
 		// Dumb terminals retain the numbered setup path.
 		const runtime = await pickRuntimeViaCategory(rl);
 		if (!runtime) return firstRunCancelled();
-		return await runTargetSetupInteractive(rl, runtime, defaults);
+		return await runConnectionSetupInteractive(rl, runtime, defaults);
 	}
 
 	await runConfigSectionsMenu(rl, streams, "quit", defaults.verify !== false);

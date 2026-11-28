@@ -55,7 +55,7 @@ test("a step journals the resolved route, call references and its owning context
 		const row = records[0];
 		ok(row?.kind === "memory.step_decided");
 		deepStrictEqual(row.ctx, { sessionId: "original", agent: { role: "memory", id: "original" } });
-		deepStrictEqual(row.data.route, route);
+		deepStrictEqual(row.data.route, { connectionId: route.targetId, modelId: route.modelId });
 		deepStrictEqual(row.data.calls, [{ callId: call.callId, attemptId: call.attemptId }]);
 		strictEqual(validPayload(row.kind, row.data), true);
 	} finally {
@@ -118,8 +118,8 @@ test("linked memory spend follows late journal settlements and deduplicates repe
 			{
 				roundKind: "tools-removed",
 				toolChoice: "none",
-				target: {
-					targetId: "target",
+				connection: {
+					connectionId: "target",
 					runtimeId: "runtime",
 					api: "fixture",
 					requestedModel: "model",
@@ -168,8 +168,8 @@ test("the side-share governor admits three free calls, then refuses automatic ca
 	const sessionId = "share";
 	const memoryContext = { sessionId, agent: { role: "memory" as const, id: sessionId } };
 	const mainContext = { sessionId, agent: { role: "main" as const, id: sessionId } };
-	const target = {
-		targetId: "copilot",
+	const connection = {
+		connectionId: "copilot",
 		runtimeId: "copilot-sdk",
 		api: "fixture",
 		requestedModel: "gpt-0x",
@@ -181,7 +181,7 @@ test("the side-share governor admits three free calls, then refuses automatic ca
 		writer: { pancodeVersion: "fixture", piVersion: "fixture" },
 	});
 	const begin = (context: typeof memoryContext | typeof mainContext, purpose?: "memory.lesson") =>
-		beginCall({ roundKind: "tools-removed", toolChoice: "none", target, ...(purpose ? { purpose } : {}) }, context);
+		beginCall({ roundKind: "tools-removed", toolChoice: "none", connection, ...(purpose ? { purpose } : {}) }, context);
 	// Every call bills like a 0x Copilot model: premium units measured, and zero.
 	const settle = (
 		call: { settle: ReturnType<typeof begin>["settle"] },

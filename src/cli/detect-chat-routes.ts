@@ -7,7 +7,7 @@ import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
 import type { Candidate } from "../domains/install/setup-status.js";
-import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../domains/providers/auth/index.js";
+import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { offeredAsChatModel } from "../domains/providers/index.js";
@@ -17,14 +17,14 @@ import { buildProviderSupportEntry } from "../domains/providers/support.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import {
-	applyTarget,
+	applyConnection,
 	buildDescriptor,
 	DEFAULT_PORTS,
 	defaultUrlFor,
-	deriveTargetId,
+	deriveConnectionId,
 	preferredModelFor,
 	setOrchestratorPointer,
-} from "./configure-target.js";
+} from "./configure-connection.js";
 
 export interface DetectedChatRoute {
 	source: string;
@@ -150,8 +150,8 @@ export async function detectChatRoutes(
 		// A copilot-sdk target holds no key of its own: it rides the Copilot sign-in, which headless keeps closed.
 		if (headless && runtime.id === "copilot-sdk") continue;
 		if (
-			targetRequiresAuth(target, runtime) &&
-			!auth.statusForConnection(resolveAuthTarget(target, runtime), { includeFallback: false }).available
+			connectionRequiresAuth(target, runtime) &&
+			!auth.statusForConnection(resolveAuthConnection(target, runtime), { includeFallback: false }).available
 		)
 			continue;
 		const model = target.defaultModel ?? curatedModel(runtime);
@@ -161,7 +161,7 @@ export async function detectChatRoutes(
 		const env = runtime.credentialsEnvVar;
 		const model = curatedModel(runtime);
 		if (runtime.auth !== "api-key" || !env || !process.env[env]?.trim() || runtime.requiredUrl) continue;
-		const target = buildDescriptor(runtime, deriveTargetId(runtime.id, settings.connections), {
+		const target = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), {
 			...(model ? { model } : {}),
 			apiKeyEnv: env,
 		});
@@ -173,7 +173,7 @@ export async function detectChatRoutes(
 		const model = curatedModel(runtime);
 		if (!credential || runtime.requiredUrl || (runtime.auth !== "api-key" && runtime.auth !== "oauth")) continue;
 		if ((credential.type === "oauth") !== (runtime.auth === "oauth")) continue;
-		const target = buildDescriptor(runtime, deriveTargetId(runtime.id, settings.connections), {
+		const target = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), {
 			...(model ? { model } : {}),
 			...(credential.type === "oauth" ? { oauthProfile: provider } : { apiKeyRef: provider }),
 		});
@@ -190,7 +190,9 @@ export async function detectChatRoutes(
 	if (copilot && !settings.connections.some((target) => target.runtime === copilot.id)) {
 		const login = await detectCopilotLogin(3_000);
 		if (login) {
-			const target = buildDescriptor(copilot, deriveTargetId(copilot.id, settings.connections), { model: login.model });
+			const target = buildDescriptor(copilot, deriveConnectionId(copilot.id, settings.connections), {
+				model: login.model,
+			});
 			routes.push({
 				source: `copilot login (${login.account.login})`,
 				runtime: copilot,
@@ -213,7 +215,7 @@ export async function detectChatRoutes(
 		const runtime =
 			sharing.length > 1 ? (sharing.find((entry) => entry.id === "openai-compat") ?? sharing[0]) : sharing[0];
 		if (!runtime || !model) continue;
-		const target = buildDescriptor(runtime, deriveTargetId(runtime.id, settings.connections), { url, model });
+		const target = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), { url, model });
 		routes.push({ source: url, runtime, target, model });
 	}
 	return routes;
@@ -272,7 +274,7 @@ export function useDetectedChatRoute(
 	route: DetectedChatRoute & { model: string },
 ): { settings: PancodeSettings; persisted: boolean } {
 	const apply = (draft: PancodeSettings) => {
-		applyTarget(draft, route.target);
+		applyConnection(draft, route.target);
 		setOrchestratorPointer(draft, route.target, route.model);
 	};
 	let persisted = false;
@@ -449,7 +451,7 @@ export async function headlessChatRoute(
 	const chosenModel = model ?? route.model;
 	if (!chosenModel) return { kind: "needs-model", route };
 	const session = structuredClone(settings) as PancodeSettings;
-	applyTarget(session, route.target);
+	applyConnection(session, route.target);
 	setOrchestratorPointer(session, route.target, chosenModel);
 	return { kind: "one", route: { ...route, model: chosenModel }, settings: session };
 }

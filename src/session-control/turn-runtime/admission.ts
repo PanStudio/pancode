@@ -13,7 +13,7 @@ import type { BudgetAlertPayload } from "../../core/telemetry/live-events.js";
 import { pricesCalls } from "../../core/telemetry/pricing.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { observationTracing, traceObservation } from "../../domains/memory/observation-events.js";
-import { targetRequiresAuth } from "../../domains/providers/index.js";
+import { connectionRequiresAuth } from "../../domains/providers/index.js";
 import {
 	SessionCostCeilingError,
 	sessionCeilingReached,
@@ -255,7 +255,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 		// Pi converts the conversation between turn_start and this call; that is the transform stage (#434).
 		const call = scope.modelCall;
 		call?.stage("transform", "end");
-		scope.placeholderKeySent = !targetRequiresAuth(
+		scope.placeholderKeySent = !connectionRequiresAuth(
 			scope.localRuntime.runtimeResolution.target,
 			scope.localRuntime.runtimeResolution.runtime,
 		);

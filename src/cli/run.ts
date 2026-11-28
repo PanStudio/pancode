@@ -9,7 +9,7 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { keepTargetOrigins } from "../core/project-target-urls.js";
+import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
 import { readStrictLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
@@ -31,7 +31,7 @@ import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { FileReferenceError, readFileArgsAsync } from "../tools/file-references.js";
 import { isToolProfileName } from "../tools/profiles.js";
 import { dispatchOnlyFlagConflict, type RunCliArgs, requestedRunLimits, sandboxRequiredRefusal } from "./args.js";
-import { classifyDefaultTarget } from "./default-target.js";
+import { classifyDefaultConnection } from "./default-connection.js";
 import { buildInitialMessage, readPipedStdin } from "./initial-message.js";
 import { writeFrame } from "./modes/jsonl.js";
 import type { RunJsonAdmissionRefusedFrame, RunJsonAgentFrame } from "./modes/run-json-schema.js";
@@ -123,7 +123,7 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
  * fall through (returns false) so the normal boot path surfaces that error
  * instead of a misleading "target not found".
  */
-export function explicitTargetMissing(targetId: string): boolean {
+export function explicitConnectionMissing(targetId: string): boolean {
 	try {
 		return !readStrictLayeredSettings(process.cwd()).settings.connections.some((target) => target.id === targetId);
 	} catch {
@@ -153,7 +153,7 @@ export async function borrowHeadlessRoute(
 	}
 	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
 	if (projectTargets) return null;
-	if (classifyDefaultTarget(settings).kind !== "no-connection") return null;
+	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
 	if (targetId !== undefined && settings.connections.some((target) => target.id === targetId)) return null;
 	const { headlessChatRoute } = await import("./detect-chat-routes.js");
 	const found = await headlessChatRoute(settings, targetId, {
@@ -644,7 +644,8 @@ async function executeRunCommand(
 					if (borrowed === null && parsed.target === undefined) {
 						let unconfigured = false;
 						try {
-							unconfigured = classifyDefaultTarget(readStrictLayeredSettings(process.cwd()).settings).kind === "no-connection";
+							unconfigured =
+								classifyDefaultConnection(readStrictLayeredSettings(process.cwd()).settings).kind === "no-connection";
 						} catch {
 							// Unreadable settings keep the boot path's own diagnostic.
 						}
@@ -656,7 +657,7 @@ async function executeRunCommand(
 							return 2;
 						}
 					}
-					if (borrowed === null && parsed.target !== undefined && explicitTargetMissing(parsed.target)) {
+					if (borrowed === null && parsed.target !== undefined && explicitConnectionMissing(parsed.target)) {
 						writeRunDiagnostic(`pancode run: connection '${parsed.target}' not found in settings.connections\n`);
 						return 2;
 					}
@@ -943,7 +944,7 @@ async function runDispatch(
 	// throw site.
 	configureRunEventJournal(baseSettings.fleet.history.journal);
 	effectiveSettings = structuredClone(baseSettings);
-	keepTargetOrigins(baseSettings.connections, effectiveSettings.connections);
+	keepConnectionOrigins(baseSettings.connections, effectiveSettings.connections);
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
 	// the clone to default so a settings-file yolo cannot reach it either.

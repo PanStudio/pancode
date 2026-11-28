@@ -4,17 +4,17 @@ import {
 	bindAgentProfileInSettings,
 	type PancodeSettings,
 	readSettings,
-	removeTargetFromSettings,
+	removeConnectionFromSettings,
 	settingsPath,
 	updateSettings,
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
 import {
-	applyTargetCredentialPlan,
+	applyConnectionCredentialPlan,
+	connectionRequiresAuth,
 	openAuthStorage,
-	planTargetCredentialRemoval,
-	targetRequiresAuth,
+	planConnectionCredentialRemoval,
 } from "../domains/providers/auth/index.js";
 import { prepareCopilotSdk } from "../domains/providers/copilot-setup.js";
 import {
@@ -24,10 +24,10 @@ import {
 	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
 	type ProviderSupportEntry,
+	recordConnectionCheck,
 	recordProbedModelSnapshot,
-	recordTargetCheck,
-	resolveAuthTarget,
-	resolveRuntimeAuthTarget,
+	resolveAuthConnection,
+	resolveRuntimeAuthConnection,
 	supportGroupLabel,
 } from "../domains/providers/index.js";
 import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint.js";
@@ -40,24 +40,17 @@ import { registerPancodeOAuthProviders } from "../engine/oauth.js";
 import { printError, printOk } from "./argv.js";
 import { ask, askYesNo } from "./ask.js";
 import type { ParsedArgs } from "./configure-args.js";
-import { runInteropReview } from "./configure-interop.js";
 import {
-	type ConfigureCategory,
-	formatCategoryMenu,
-	formatRuntimeMenu,
-	matchCategoryChoice,
-} from "./configure-layout.js";
-import { loginOAuthRuntime } from "./configure-oauth.js";
-import type { ConfigurePrompts } from "./configure-prompts.js";
-import {
+	applyConnection,
 	applyContextTier,
-	applyTarget,
 	assertOrchestratorReplacementEligible,
 	buildDescriptor,
 	chatPickerModels,
+	connectionApiKeyRef,
+	connectionUrlProblem,
 	contextTierProblem,
 	defaultUrlFor,
-	deriveTargetId,
+	deriveConnectionId,
 	describeAuthStatus,
 	inventoryNote,
 	normalizeUrl,
@@ -73,13 +66,20 @@ import {
 	setOrchestratorPointer,
 	setWorkerDefaultPointer,
 	setWorkerProfilePointer,
-	targetApiKeyRef,
-	targetUrlProblem,
 	validateContextWindowOverride,
 	validateResolvedModel,
 	type WireModelInventory,
 	warnUndiscoveredContextWindow,
-} from "./configure-target.js";
+} from "./configure-connection.js";
+import { runInteropReview } from "./configure-interop.js";
+import {
+	type ConfigureCategory,
+	formatCategoryMenu,
+	formatRuntimeMenu,
+	matchCategoryChoice,
+} from "./configure-layout.js";
+import { loginOAuthRuntime } from "./configure-oauth.js";
+import type { ConfigurePrompts } from "./configure-prompts.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { credentialFileProtection, credentialWriteFailed, printPlaintextCredentialWarning } from "./shared.js";
 import { terminalColumns } from "./text-layout.js";
@@ -199,7 +199,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		printError(`connection ${args.id} already exists with runtime ${existing.runtime}`);
 		return 2;
 	}
-	const argsUrlProblem = args.url ? targetUrlProblem(args.url) : null;
+	const argsUrlProblem = args.url ? connectionUrlProblem(args.url) : null;
 	if (argsUrlProblem !== null) {
 		printError(`--url: ${argsUrlProblem}`);
 		return 2;
@@ -232,14 +232,14 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		}
 	}
 	const authStatus = auth.statusForConnection(
-		existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime),
+		existing ? resolveAuthConnection(existing, runtime) : resolveRuntimeAuthConnection(runtime),
 		{ includeFallback: false },
 	);
 	const apiKeyEnv = args.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar;
 	const apiKeyRef =
 		runtime.auth === "api-key" && (args.apiKey || existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key")
 			? args.apiKey
-				? targetApiKeyRef(args.id, settings.connections)
+				? connectionApiKeyRef(args.id, settings.connections)
 				: (existing?.auth?.apiKeyRef ?? runtime.id)
 			: undefined;
 	const oauthProfile =
@@ -349,7 +349,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			);
 			return 1;
 		}
-		recordTargetCheck(descriptor, descriptor.defaultModel, outcome.latencyMs);
+		recordConnectionCheck(descriptor, descriptor.defaultModel, outcome.latencyMs);
 		process.stdout.write(
 			`Testing ${args.id} / ${descriptor.defaultModel} ... answered in ${(outcome.latencyMs / 1000).toFixed(1)} s.\n`,
 		);
@@ -367,7 +367,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	}
 	const setWorkerDefault = args.setWorkerDefault || (args.workerProfile === undefined && args.workerModel !== undefined);
 	const applyConfiguration = (target: PancodeSettings): void => {
-		applyTarget(target, descriptor);
+		applyConnection(target, descriptor);
 		if (setOrchestrator)
 			setOrchestratorPointer(target, descriptor, args.orchestratorModel ?? descriptor.defaultModel ?? null);
 		if (setBackground) setBackgroundPointer(target, descriptor, args.backgroundModel ?? descriptor.defaultModel ?? null);
@@ -393,9 +393,12 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	printSummary(settings, descriptor, probe);
 	if (
 		runtime.auth === "oauth" &&
-		!auth.statusForConnection(existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime), {
-			includeFallback: false,
-		}).available
+		!auth.statusForConnection(
+			existing ? resolveAuthConnection(existing, runtime) : resolveRuntimeAuthConnection(runtime),
+			{
+				includeFallback: false,
+			},
+		).available
 	) {
 		process.stdout.write(
 			`note: authenticate ${runtime.id} with \`pancode auth login ${runtime.id}\` before using this connection\n`,
@@ -524,7 +527,7 @@ async function maybeSteerToNativeRuntime(
 	return native;
 }
 
-export async function runTargetSetupInteractive(
+export async function runConnectionSetupInteractive(
 	rl: ConfigurePrompts,
 	runtime: RuntimeDescriptor,
 	defaults: ParsedArgs,
@@ -579,7 +582,7 @@ export async function runTargetSetupInteractive(
 	if (support.modelHints.length > 0) {
 		process.stdout.write(`Known models: ${describeRuntimeModels(support, 4)}\n`);
 	}
-	const suggestedId = defaults.id ?? existing?.id ?? deriveTargetId(runtime.id, settings.connections);
+	const suggestedId = defaults.id ?? existing?.id ?? deriveConnectionId(runtime.id, settings.connections);
 	const idInput = await ask(rl, "Connection id", suggestedId);
 	if (idInput === null || idInput.length === 0) {
 		printError("connection id is required");
@@ -594,7 +597,8 @@ export async function runTargetSetupInteractive(
 		for (;;) {
 			const urlInput = await ask(rl, runtime.requiredUrl.label, defaults.url ?? existing?.url);
 			if (urlInput === null) return 0;
-			const problem = urlInput.length > 0 ? targetUrlProblem(urlInput) : `the ${runtime.requiredUrl.label} is required.`;
+			const problem =
+				urlInput.length > 0 ? connectionUrlProblem(urlInput) : `the ${runtime.requiredUrl.label} is required.`;
 			if (problem === null) {
 				url = normalizeUrl(urlInput, runtime.id);
 				break;
@@ -609,7 +613,7 @@ export async function runTargetSetupInteractive(
 			urlDefault,
 		);
 		if (urlInput === null) return 0;
-		const problem = urlInput.length > 0 ? targetUrlProblem(urlInput) : null;
+		const problem = urlInput.length > 0 ? connectionUrlProblem(urlInput) : null;
 		if (problem !== null) {
 			printError(problem);
 			return 2;
@@ -643,7 +647,7 @@ export async function runTargetSetupInteractive(
 	let oauthProfile: string | undefined =
 		runtime.auth === "oauth" ? (existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id) : undefined;
 	const authStatus = auth.statusForConnection(
-		existing ? resolveAuthTarget(existing, runtime) : resolveRuntimeAuthTarget(runtime),
+		existing ? resolveAuthConnection(existing, runtime) : resolveRuntimeAuthConnection(runtime),
 		{ includeFallback: false },
 	);
 	if (runtime.auth === "api-key") {
@@ -651,7 +655,7 @@ export async function runTargetSetupInteractive(
 		// needs no key at all defaults to skip instead: a local llama.cpp server
 		// wants no credential, and offering `env` sent the user to an unexplained
 		// `Env var name:` with nothing correct to type into it.
-		const needsCredential = targetRequiresAuth({ id: targetId, runtime: runtime.id }, runtime);
+		const needsCredential = connectionRequiresAuth({ id: targetId, runtime: runtime.id }, runtime);
 		const defaultSource =
 			existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key"
 				? "keep"
@@ -673,7 +677,7 @@ export async function runTargetSetupInteractive(
 			);
 			if (literal !== null && literal.length > 0) {
 				apiKeyLiteral = literal;
-				apiKeyRef = targetApiKeyRef(targetId, settings.connections);
+				apiKeyRef = connectionApiKeyRef(targetId, settings.connections);
 			}
 		} else if (normalized === "env") {
 			const envDefault = defaults.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar ?? runtime.credentialsEnvVar ?? "";
@@ -905,7 +909,7 @@ export async function runTargetSetupInteractive(
 	}
 
 	const applyWizardChoice = (target: PancodeSettings): void => {
-		applyTarget(target, descriptor);
+		applyConnection(target, descriptor);
 		if (setOrchestrator) setOrchestratorPointer(target, descriptor, orchestratorModel);
 		if (setBackground) setBackgroundPointer(target, descriptor, backgroundModel);
 		if (setWorkerDefault) setWorkerDefaultPointer(target, descriptor, workerModel);
@@ -919,20 +923,20 @@ export async function runTargetSetupInteractive(
 	return 0;
 }
 
-export function runTargetRemove(id: string): number {
+export function runConnectionRemove(id: string): number {
 	const removed = readSettings().connections.find((e) => e.id === id);
 	if (!removed) {
 		printError(`no connection with id ${id}`);
 		return 1;
 	}
 	updateSettings((settings) => {
-		removeTargetFromSettings(settings, id);
+		removeConnectionFromSettings(settings, id);
 	});
 	// Once the target is gone no command can name the key it owned, so it goes now.
 	ensureRegistryPopulated();
 	const auth = openAuthStorage();
-	const credential = applyTargetCredentialPlan(
-		planTargetCredentialRemoval(removed, readSettings().connections, getRuntimeRegistry().list()),
+	const credential = applyConnectionCredentialPlan(
+		planConnectionCredentialRemoval(removed, readSettings().connections, getRuntimeRegistry().list()),
 		{
 			isStored: (key) => auth.get(key) !== undefined,
 			remove: (key) => auth.remove(key),
@@ -943,7 +947,7 @@ export function runTargetRemove(id: string): number {
 	return 0;
 }
 
-export function runTargetRename(oldId: string, newId: string): number {
+export function runConnectionRename(oldId: string, newId: string): number {
 	if (oldId === newId) {
 		printError("old and new id are identical");
 		return 2;

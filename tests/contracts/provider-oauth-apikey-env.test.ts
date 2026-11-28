@@ -3,7 +3,11 @@
 import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { InMemoryAuthStorageBackend } from "../../src/domains/providers/auth/backend-memory.js";
-import { AuthStorage, type RuntimeAuthMetadata, resolveAuthTarget } from "../../src/domains/providers/auth/storage.js";
+import {
+	AuthStorage,
+	type RuntimeAuthMetadata,
+	resolveAuthConnection,
+} from "../../src/domains/providers/auth/storage.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 
 // A target's own key variable outranks a stored login, so on an OAuth target it would hand an API key to a
@@ -15,18 +19,18 @@ test("an OAuth target that also names apiKeyEnvVar resolves through its OAuth lo
 		runtime: "openai-codex",
 		auth: { apiKeyEnvVar: "CODEX_KEY" },
 	} as unknown as ConnectionDescriptor;
-	const authTarget = resolveAuthTarget(target, runtime);
-	strictEqual(authTarget.targetEnvVar, undefined);
-	strictEqual(authTarget.explicitEnvVar, undefined);
-	strictEqual(authTarget.providerId, "openai-codex");
+	const authConnection = resolveAuthConnection(target, runtime);
+	strictEqual(authConnection.targetEnvVar, undefined);
+	strictEqual(authConnection.explicitEnvVar, undefined);
+	strictEqual(authConnection.providerId, "openai-codex");
 });
 
 test("an api-key target keeps its apiKeyEnvVar", () => {
 	const runtime: RuntimeAuthMetadata = { id: "openai", tier: "cloud", auth: "api-key" };
 	const target = { id: "o", runtime: "openai", auth: { apiKeyEnvVar: "MY_KEY" } } as unknown as ConnectionDescriptor;
-	const authTarget = resolveAuthTarget(target, runtime);
-	strictEqual(authTarget.targetEnvVar, "MY_KEY");
-	strictEqual(authTarget.explicitEnvVar, "MY_KEY");
+	const authConnection = resolveAuthConnection(target, runtime);
+	strictEqual(authConnection.targetEnvVar, "MY_KEY");
+	strictEqual(authConnection.explicitEnvVar, "MY_KEY");
 });
 
 // The desktop app's service cannot see the shell, so setup may store a copy of a target's key variable. Every
@@ -34,7 +38,7 @@ test("an api-key target keeps its apiKeyEnvVar", () => {
 test("a key stored for the desktop app is its variable's own, for two targets on one runtime", async () => {
 	const runtime: RuntimeAuthMetadata = { id: "openai-compat", tier: "cloud", auth: "api-key" };
 	const target = (id: string, envVar?: string) =>
-		resolveAuthTarget(
+		resolveAuthConnection(
 			{
 				id,
 				runtime: "openai-compat",

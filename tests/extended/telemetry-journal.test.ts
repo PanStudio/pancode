@@ -165,7 +165,13 @@ test("worker forwarding preserves identity and source clocks with bounded deferr
 	try {
 		const call = beginCall(
 			{
-				target: { targetId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
+				connection: {
+					connectionId: "test",
+					runtimeId: "test",
+					api: "test",
+					requestedModel: "test",
+					reportedModel: unknown,
+				},
 				roundKind: "normal",
 				toolChoice: "auto",
 			},
@@ -281,7 +287,7 @@ test("overlapping work retains its original session and releases ownership only 
 		deepStrictEqual(await reopened.storeRequestObjects?.({ tools: { invalid: Number.NaN } }), {});
 		const request = beginCall(
 			{
-				target: { targetId: "t", runtimeId: "r", api: "a", requestedModel: "m", reportedModel: unknown },
+				connection: { connectionId: "t", runtimeId: "r", api: "a", requestedModel: "m", reportedModel: unknown },
 				roundKind: "normal",
 				toolChoice: "auto",
 				objects,
@@ -319,7 +325,7 @@ test("parent replay resolves aggregate-only run references and replaces a partia
 		scope: "run",
 		revision,
 		coverage: "complete",
-		target: { targetId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
+		connection: { connectionId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
 		usage: {
 			input: none,
 			output: none,
@@ -537,8 +543,8 @@ test("a standalone run shares one envelope writer for calls and bounded display 
 		display.append(run.runId, { at: new Date().toISOString(), type: "late-display" });
 		const call = beginCall(
 			{
-				target: {
-					targetId: "fixture",
+				connection: {
+					connectionId: "fixture",
 					runtimeId: "fixture",
 					api: "fixture",
 					requestedModel: "fixture",
@@ -642,7 +648,13 @@ test("journal owns a session, flushes call attempts once, and keeps retries link
 		await rejects(openCallJournal({ directory: sessionDirectory, context, writer }), /timed out/);
 		const call = beginCall(
 			{
-				target: { targetId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
+				connection: {
+					connectionId: "test",
+					runtimeId: "test",
+					api: "test",
+					requestedModel: "test",
+					reportedModel: unknown,
+				},
 				roundKind: "normal",
 				toolChoice: "auto",
 			},
@@ -763,7 +775,13 @@ test("journal overflow and invalid records produce gaps, rotation preserves reco
 		strictEqual(journal.health().invalid, 1);
 		const call = beginCall(
 			{
-				target: { targetId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
+				connection: {
+					connectionId: "test",
+					runtimeId: "test",
+					api: "test",
+					requestedModel: "test",
+					reportedModel: unknown,
+				},
 				roundKind: "normal",
 				toolChoice: "auto",
 			},
@@ -1212,7 +1230,7 @@ test("prune removes only idle, unreferenced telemetry past retention and says ex
 			{
 				...{ callId: newCallId(), attemptId: newAttemptId(), attempt: 0 },
 				objects: { toolSchemas: structure },
-				target: { targetId: "t", runtimeId: "r", api: "a", requestedModel: "m", reportedModel: unknown },
+				connection: { connectionId: "t", runtimeId: "r", api: "a", requestedModel: "m", reportedModel: unknown },
 				roundKind: "normal",
 				toolChoice: "auto",
 			},
@@ -1611,7 +1629,13 @@ test("the call fold deduplicates forks and retries, preserves unknown coverage a
 		callId: newCallId(),
 		attemptId: newAttemptId(),
 		attempt: 0,
-		target: { targetId: "target", runtimeId: "fixture", api: "fixture", requestedModel: "model", reportedModel: unknown },
+		connection: {
+			connectionId: "target",
+			runtimeId: "fixture",
+			api: "fixture",
+			requestedModel: "model",
+			reportedModel: unknown,
+		},
 		roundKind: "normal",
 		toolChoice: "auto",
 	});
@@ -1683,7 +1707,7 @@ test("the call fold deduplicates forks and retries, preserves unknown coverage a
 		scope: "peer-session",
 		revision: 1,
 		coverage: "complete",
-		target: first.target,
+		connection: first.connection,
 		usage: {
 			input: one(measured(80)),
 			output: one(measured(20)),
@@ -1810,7 +1834,13 @@ test("a run's live meter folds each record once and always equals the full fold 
 		callId,
 		attemptId: newAttemptId(),
 		attempt,
-		target: { targetId: "target", runtimeId: "fixture", api: "fixture", requestedModel: "model", reportedModel: unknown },
+		connection: {
+			connectionId: "target",
+			runtimeId: "fixture",
+			api: "fixture",
+			requestedModel: "model",
+			reportedModel: unknown,
+		},
 		roundKind: "normal",
 		toolChoice: "auto",
 	});
@@ -1902,8 +1932,8 @@ test("fork lineage resolves the inherited prefix without copying facts or double
 				stages: { settle: 1 },
 				roundKind: "normal",
 				toolChoice: "auto",
-				target: {
-					targetId: "fixture",
+				connection: {
+					connectionId: "fixture",
 					runtimeId: "fixture",
 					api: "fixture",
 					requestedModel: "model",
@@ -2085,7 +2115,7 @@ test("a crash-orphaned main call counts only when its user turn is on the active
 	const owner = { ...context, turnId: "user-1" };
 	const call = beginCall(
 		{
-			target: { targetId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
+			connection: { connectionId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
 			roundKind: "normal",
 			toolChoice: "auto",
 		},
@@ -2099,9 +2129,9 @@ test("a crash-orphaned main call counts only when its user turn is on the active
 	ok(facts);
 	const scope = { ...owner, callId: facts.callId, attemptId: facts.attemptId };
 	const clock = { t: new Date().toISOString(), mono: 1 };
-	const { callId, attemptId, attempt, target, roundKind, toolChoice } = facts;
+	const { callId, attemptId, attempt, connection, roundKind, toolChoice } = facts;
 	const rows = [
-		makeTelemetryRecord("call.started", { callId, attemptId, attempt, target, roundKind, toolChoice }, scope, clock),
+		makeTelemetryRecord("call.started", { callId, attemptId, attempt, connection, roundKind, toolChoice }, scope, clock),
 		makeTelemetryRecord("call.settled", facts, scope, clock),
 	];
 	const user = (turnId: string): SessionEntry => ({
@@ -2132,7 +2162,7 @@ test("usage report discovers a standalone run journal that has no session and no
 		scope: "run",
 		revision: 0,
 		coverage: "complete",
-		target: { targetId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
+		connection: { connectionId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
 		usage: {
 			input: none,
 			output: none,
@@ -2208,7 +2238,7 @@ test("a project's usage window counts its task worktrees' runs and sessions (R2-
 		scope: "run",
 		revision: 0,
 		coverage: "complete",
-		target: { targetId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
+		connection: { connectionId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
 		usage: { input: none, output: none, cacheRead: none, cacheWrite: none, cacheWrite1h: none, reasoning: none },
 		totalTokens: sumFacts([{ kind: "measured", value: 5, source: "provider" }]),
 		apiCalls: none,

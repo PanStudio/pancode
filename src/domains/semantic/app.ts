@@ -15,7 +15,7 @@ import { pancodeCacheDir, pancodeDataDir, pancodeStateDir } from "../../core/xdg
 import { readRunRecording } from "../dispatch/index.js";
 import { inspectRunEvidence, type RunEvidence } from "../evidence/index.js";
 import { canonicalMemoryRepositoryIdentity, loadMemoryRecordsSync } from "../memory/index.js";
-import { openAuthStorage, resolveAuthTarget } from "../providers/auth/index.js";
+import { openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import {
 	createEmbeddingService,
 	EMBEDDING_AUDIO_MIME_TYPES,
@@ -106,7 +106,7 @@ async function openSemanticRoute(options: SemanticAppOptions) {
 	});
 	let authToken: string | undefined;
 	if (!options.offline && (target.auth?.apiKeyRef || target.auth?.apiKeyEnvVar || target.auth?.oauthProfile)) {
-		const auth = await openAuthStorage().resolveForConnection(resolveAuthTarget(target, runtime));
+		const auth = await openAuthStorage().resolveForConnection(resolveAuthConnection(target, runtime));
 		if (!auth.available || !auth.apiKey)
 			throw new Error(`Semantic connection authentication unavailable: ${auth.detail ?? target.id}`);
 		authToken = auth.apiKey;

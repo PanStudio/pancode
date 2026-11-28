@@ -21,7 +21,7 @@ import { AcpRequestError } from "../../src/acp/errors.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
 import { runAuthCommand } from "../../src/cli/auth.js";
-import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli/configure-target.js";
+import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli/configure-connection.js";
 import { isCopilotRefusal } from "../../src/core/copilot-refusal.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createHostPolicyMessage } from "../../src/core/host-policy-message.js";
@@ -34,6 +34,10 @@ import { prepareWorkerModelListing } from "../../src/domains/dispatch/worker-mod
 import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { createBackgroundMemoryModelClient } from "../../src/domains/memory/background-route.js";
 import { prepareListedModelCapabilities } from "../../src/domains/providers/background-model-metadata.js";
+import {
+	readConnectionModelSnapshot,
+	recordConnectionModelSnapshot,
+} from "../../src/domains/providers/connection-model-cache.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { copilotAuthState, detectCopilotLogin, prepareCopilotSdk } from "../../src/domains/providers/copilot-setup.js";
 import { endpointCapacityFor, registerForegroundStream } from "../../src/domains/providers/endpoint-capacity.js";
@@ -42,7 +46,6 @@ import { createProvidersBundle } from "../../src/domains/providers/extension.js"
 import { resolveModelRuntimeCapabilitiesForModel } from "../../src/domains/providers/model-runtime-capabilities.js";
 import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
-import { readTargetModelSnapshot, recordTargetModelSnapshot } from "../../src/domains/providers/target-model-cache.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { ProbeContext } from "../../src/domains/providers/types/runtime-descriptor.js";
 import { quotaDenial } from "../../src/domains/quota/pool-reading.js";
@@ -823,11 +826,11 @@ test("a seat call started before its runtime connects settles at the listing rea
 		id: "seat-billed",
 		billing: { tokenPrices: { inputPrice: 100, outputPrice: 800, batchSize: 1_000_000 } },
 	});
-	const target = { targetId: "seat", runtimeId: "copilot-sdk", api: undefined, requestedModel: "seat-billed" };
+	const connection = { connectionId: "seat", runtimeId: "copilot-sdk", api: undefined, requestedModel: "seat-billed" };
 	const measured = (value: number) => ({ kind: "measured", value, source: "provider" }) as const;
 	try {
 		await copilotSdkRestartIdle();
-		noteCallStarted({ attemptId: "attempt-seat", target } as unknown as CallStarted);
+		noteCallStarted({ attemptId: "attempt-seat", connection } as unknown as CallStarted);
 		await listCopilotSdkModels();
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		const settled = stampCallEconomics(
@@ -845,7 +848,7 @@ test("a seat call started before its runtime connects settles at the listing rea
 					reasoning: measured(0),
 				},
 				pricing: { usd: { kind: "unknown", reason: "not-observed" }, pricedBy: "none" },
-				target: { ...target, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
+				connection: { ...connection, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
 			} as unknown as CallSettled,
 			Date.now(),
 		);
@@ -892,17 +895,17 @@ test("a later process reads each context tier's window from the cached listing, 
 		}
 		// The status fallback reads the snapshot itself, and sees the reader's tier, not the writer's.
 		const readBack = (tier: "default" | "long_context") =>
-			readTargetModelSnapshot({ id: "copilot-tier-long_context", runtime: "copilot-sdk", contextTier: tier })
+			readConnectionModelSnapshot({ id: "copilot-tier-long_context", runtime: "copilot-sdk", contextTier: tier })
 				?.modelCapabilities?.tiered?.contextWindow;
 		deepStrictEqual([readBack("default"), readBack("long_context")], [200_000, 1_000_000]);
 		// A snapshot written before per-tier windows were kept does not say which tier wrote its one window: here a
 		// long-context writer's. No tier trusts it: the first reader lists afresh and rewrites it with both tiers.
 		const id = "copilot-tier-legacy";
-		recordTargetModelSnapshot({ id, runtime: "copilot-sdk" }, ["tiered"], {
+		recordConnectionModelSnapshot({ id, runtime: "copilot-sdk" }, ["tiered"], {
 			modelCapabilities: { tiered: { contextWindow: 1_000_000 } },
 		});
 		strictEqual(
-			readTargetModelSnapshot({ id, runtime: "copilot-sdk" })?.modelCapabilities?.tiered?.contextWindow,
+			readConnectionModelSnapshot({ id, runtime: "copilot-sdk" })?.modelCapabilities?.tiered?.contextWindow,
 			undefined,
 		);
 		for (const [tier, source] of [
@@ -924,7 +927,7 @@ test("configure checks a Copilot model against a live listing when a cached one 
 	strictEqual((await copilotSdkRuntime.probe(target, {} as ProbeContext)).modelsSource, "cache");
 	const inventory = await resolveSupportedWireModels(copilotSdkRuntime, target);
 	strictEqual(inventory.source, "probe");
-	ok(readTargetModelSnapshot(target)?.modelContextWindows?.["fake-model"]);
+	ok(readConnectionModelSnapshot(target)?.modelContextWindows?.["fake-model"]);
 	const written: string[] = [];
 	const stderr = mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
 		written.push(String(chunk));
@@ -1119,7 +1122,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 	const set = (configId: string, value: string) =>
 		call("session/set_config_option", { sessionId: "acp-copilot", configId, value });
 	try {
-		strictEqual(readTargetModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(target), null);
 		await call("initialize", { protocolVersion: 1 });
 		const opened = await call("session/new", { cwd, mcpServers: [] });
 		const choices = option(opened, "model").options;
@@ -1132,7 +1135,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 			"medium",
 			"high",
 		]);
-		deepStrictEqual(readTargetModelSnapshot(target)?.modelCapabilities?.["three-levels"]?.reasoningLevels, [
+		deepStrictEqual(readConnectionModelSnapshot(target)?.modelCapabilities?.["three-levels"]?.reasoningLevels, [
 			"low",
 			"medium",
 			"high",
@@ -1197,7 +1200,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 	};
 	const bundles: Array<Awaited<ReturnType<typeof freshProcess>>> = [];
 	try {
-		strictEqual(readTargetModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(target), null);
 		const cold = await freshProcess();
 		bundles.push(cold);
 		strictEqual(resolve(cold.contract, "dispatch").capabilities.reasoning, false, "nothing listed yet");
@@ -1257,7 +1260,7 @@ test("a cold Copilot worker lists before its route is chosen, so an id the listi
 	);
 	await dispatch.extension.start();
 	try {
-		strictEqual(readTargetModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(target), null);
 		// Cold, the only candidate is the default, so `row357-b` stays as typed; the listing makes it `row357-b.5`.
 		await rejects(
 			dispatch.contract.dispatch({
@@ -1771,7 +1774,7 @@ test("a side call leaves one spare session, and the next side call of its config
 		const served = { kind: "measured", value: "fake-model", source: "provider" };
 		for (const call of [one, two]) {
 			deepStrictEqual(call?.billing, seat);
-			deepStrictEqual(call?.target.reportedModel, served);
+			deepStrictEqual(call?.connection.reportedModel, served);
 		}
 		deepStrictEqual(transport(two), {
 			kind: "subprocess",

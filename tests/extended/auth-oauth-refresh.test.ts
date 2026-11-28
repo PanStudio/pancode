@@ -22,7 +22,7 @@ import type { WorkerTelemetryFrame } from "../../src/core/telemetry/forwarder.js
 import type { PendingTelemetry } from "../../src/core/telemetry/producer.js";
 import { registerProcessTelemetrySink, registerTelemetrySink } from "../../src/core/telemetry/producer.js";
 import { FileAuthStorageBackend } from "../../src/domains/providers/auth/backend-file.js";
-import { AuthStorage, resolveAuthTarget } from "../../src/domains/providers/auth/storage.js";
+import { AuthStorage, resolveAuthConnection } from "../../src/domains/providers/auth/storage.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { resolveSideCallAuth } from "../../src/domains/providers/side-call-auth.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
@@ -158,7 +158,7 @@ describe("contracts/auth OAuth refresh", () => {
 		// The same delegation the providers extension gives the auth contract.
 		const auth = {
 			resolveForConnection: (target, runtime, options) =>
-				storage.resolveForConnection(resolveAuthTarget(target, runtime), { includeFallback: false, ...options }),
+				storage.resolveForConnection(resolveAuthConnection(target, runtime), { includeFallback: false, ...options }),
 		} as Pick<ProvidersContract["auth"], "resolveForConnection"> as ProvidersContract["auth"];
 		const sideAuth = await resolveSideCallAuth(
 			auth,
@@ -245,7 +245,7 @@ describe("contracts/auth OAuth refresh", () => {
 		const telemetry = createWorkerCallTelemetry(
 			{ sessionId: null, runId: "auth-retry", agent: { role: "worker", id: "auth-retry" } },
 			{
-				targetId: "fixture",
+				connectionId: "fixture",
 				runtimeId: "fixture",
 				api: base.api,
 				requestedModel: base.model,

@@ -25,12 +25,12 @@ import {
 	modelChoiceRefusal,
 	preferredModelFor,
 	resolveSupportedWireModels,
-} from "../../src/cli/configure-target.js";
+} from "../../src/cli/configure-connection.js";
 import { boundedExternalDiagnostic } from "../../src/core/external-diagnostic.js";
 import type { SafeCommandResult } from "../../src/core/safe-exec.js";
 import {
 	listKnownModelsForRuntime,
-	recordTargetModelSnapshot,
+	recordConnectionModelSnapshot,
 	runtimeListsModelsLive,
 } from "../../src/domains/providers/index.js";
 import antigravityCodeRuntime, {
@@ -396,7 +396,7 @@ describe("Antigravity external subprocess contract", () => {
 			equal(runtimeListsModelsLive(runtime), false, `${runtime.id} has no live model listing`);
 			const target = { id: runtime.id, runtime: runtime.id };
 			// No live answer was ever cached for these, so a snapshot cannot outrank the catalog.
-			recordTargetModelSnapshot(target, ["stale-id"]);
+			recordConnectionModelSnapshot(target, ["stale-id"]);
 			const inventory = await resolveSupportedWireModels(runtime, target);
 			equal(inventory.source, "catalog", runtime.id);
 			equal(inventoryNote(runtime, inventory), `provider catalog; ${runtime.id} does not list its models live`);

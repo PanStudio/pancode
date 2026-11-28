@@ -15,7 +15,7 @@ import chalk from "chalk";
 
 import type { PancodeSettings } from "../core/config.js";
 import { resolveFundingBinding } from "../core/funding-config.js";
-import { openAuthStorage, resolveAuthTarget, targetRequiresAuth } from "../domains/providers/auth/index.js";
+import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
 import { credentialsPresent } from "../domains/providers/credentials.js";
 import { connectionFundingEvidence, FUNDING_SIGNAL_LABELS } from "../domains/providers/funding-evidence.js";
@@ -23,10 +23,10 @@ import {
 	isOrchestratorEligibleRuntime,
 	listKnownModelsForRuntime,
 	type ProviderSupportEntry,
-	readTargetModelSnapshot,
+	readConnectionModelSnapshot,
+	recordConnectionModelSnapshot,
 	recordProbedModelSnapshot,
-	recordTargetModelSnapshot,
-	resolveRuntimeAuthTarget,
+	resolveRuntimeAuthConnection,
 	runtimeListsModelsLive,
 	unverifiedModelListNote,
 } from "../domains/providers/index.js";
@@ -71,7 +71,7 @@ function trimTrailing(url: string): string {
  * a typo reached the probe and read as a dead server, because `not a url` becomes
  * `http://not a url` and every later failure looks like the network's fault.
  */
-export function targetUrlProblem(input: string): string | null {
+export function connectionUrlProblem(input: string): string | null {
 	const trimmed = input.trim();
 	if (trimmed.length === 0) return null;
 	if (/\s/u.test(trimmed)) return `"${trimmed}" has a space in it; a URL looks like http://host:port`;
@@ -124,7 +124,7 @@ export function requiredUrlGuidance(runtime: Pick<RuntimeDescriptor, "requiredUr
 	return [`Required. For example ${required.example}`, ...(required.detail ? [required.detail] : [])];
 }
 
-export function deriveTargetId(runtimeId: string, existing: ReadonlyArray<ConnectionDescriptor>): string {
+export function deriveConnectionId(runtimeId: string, existing: ReadonlyArray<ConnectionDescriptor>): string {
 	const base = runtimeId;
 	const taken = new Set(existing.map((e) => e.id));
 	if (!taken.has(base)) return base;
@@ -136,7 +136,7 @@ export function deriveTargetId(runtimeId: string, existing: ReadonlyArray<Connec
 }
 
 /** A renamed target can still own the credential under its previous name. */
-export function targetApiKeyRef(targetId: string, targets: ReadonlyArray<ConnectionDescriptor>): string {
+export function connectionApiKeyRef(targetId: string, targets: ReadonlyArray<ConnectionDescriptor>): string {
 	const taken = new Set(targets.filter((target) => target.id !== targetId).map((target) => target.auth?.apiKeyRef));
 	const base = `target:${targetId}`;
 	let ref = base;
@@ -151,16 +151,16 @@ async function buildProbeContext(runtime?: RuntimeDescriptor, target?: Connectio
 	};
 	if (!runtime || !target) return probeCtx;
 	const auth = openAuthStorage();
-	const authTarget = resolveAuthTarget(target, runtime);
+	const authConnection = resolveAuthConnection(target, runtime);
 	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
-	if (auth.statusForConnection(authTarget, { includeFallback: false }).refused) {
+	if (auth.statusForConnection(authConnection, { includeFallback: false }).refused) {
 		probeCtx.credentialsPresent = new Set();
 		probeCtx.credentialRefused = true;
 		return probeCtx;
 	}
-	if (!targetRequiresAuth(target, runtime)) return probeCtx;
+	if (!connectionRequiresAuth(target, runtime)) return probeCtx;
 	try {
-		const resolution = await auth.resolveForConnection(authTarget, {
+		const resolution = await auth.resolveForConnection(authConnection, {
 			includeFallback: false,
 		});
 		if (resolution.apiKey) probeCtx.authToken = resolution.apiKey;
@@ -331,7 +331,7 @@ async function runtimeProbeModels(
 	}
 }
 
-export function applyTarget(settings: PancodeSettings, descriptor: ConnectionDescriptor): void {
+export function applyConnection(settings: PancodeSettings, descriptor: ConnectionDescriptor): void {
 	const idx = settings.connections.findIndex((e) => e.id === descriptor.id);
 	const previous = settings.connections[idx];
 	if (previous) {
@@ -599,7 +599,7 @@ export function applyContextTier(descriptor: ConnectionDescriptor, tier: Copilot
 
 export function describeAuthStatus(runtime: RuntimeDescriptor, target?: ConnectionDescriptor): string {
 	const status = openAuthStorage().statusForConnection(
-		target ? resolveAuthTarget(target, runtime) : resolveRuntimeAuthTarget(runtime),
+		target ? resolveAuthConnection(target, runtime) : resolveRuntimeAuthConnection(runtime),
 		{ includeFallback: false },
 	);
 	// This describes a credential, not a network state. It is printed before the
@@ -612,7 +612,10 @@ export function describeAuthStatus(runtime: RuntimeDescriptor, target?: Connecti
 	return status.source;
 }
 
-export function describeTargetFunding(target: ConnectionDescriptor, definitions: PancodeSettings["funding"]): string {
+export function describeConnectionFunding(
+	target: ConnectionDescriptor,
+	definitions: PancodeSettings["funding"],
+): string {
 	const observation =
 		target.funding !== undefined && definitions[target.funding.pool]?.scheme === "detected"
 			? connectionFundingEvidence(target).observation
@@ -722,14 +725,14 @@ export async function resolveSupportedWireModels(
 		probeError = probe?.error ?? (probe?.ok ? "the provider listed no models" : undefined);
 		const discovered = await runtimeProbeModels(runtime, target, authToken);
 		if (discovered.length > 0) {
-			recordTargetModelSnapshot(target, discovered);
+			recordConnectionModelSnapshot(target, discovered);
 			return { models: discovered, source: "probe" };
 		}
 	}
 	const known = listKnownModelsForRuntime(runtime.id);
 	// A runtime that cannot list live never cached a live answer, so its catalog outranks the cache.
 	if (!listsLive && known.length > 0) return { models: known, source: "catalog" };
-	const cached = readTargetModelSnapshot(target);
+	const cached = readConnectionModelSnapshot(target);
 	if (cached && cached.models.length > 0) {
 		return {
 			models: [...cached.models],
@@ -740,7 +743,7 @@ export async function resolveSupportedWireModels(
 	}
 	if (known.length > 0) return { models: known, source: "catalog", ...(probeError ? { probeError } : {}) };
 	if (existing?.wireModels && existing.wireModels.length > 0) {
-		recordTargetModelSnapshot(target, existing.wireModels);
+		recordConnectionModelSnapshot(target, existing.wireModels);
 		return { models: [...existing.wireModels], source: "existing", ...(probeError ? { probeError } : {}) };
 	}
 	return { models: [], source: "none", ...(probeError ? { probeError } : {}) };

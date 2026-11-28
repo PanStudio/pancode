@@ -7,11 +7,11 @@ import type { InteropProposal } from "../../domains/interop/index.js";
 import {
 	type CapabilityFlags,
 	type ConnectionStatus,
+	connectionRequiresAuth,
 	isConnectionEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	type ProvidersContract,
 	resolveModelRuntimeCapabilitiesForProviders,
-	targetRequiresAuth,
 } from "../../domains/providers/index.js";
 import type { Component } from "../../engine/tui.js";
 import { getKeybindings, Input, matchesKey, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -568,7 +568,7 @@ export function targetActionsSubmenu(
 			target !== undefined &&
 			runtime !== null &&
 			runtime.auth === "api-key" &&
-			targetRequiresAuth(target, runtime) &&
+			connectionRequiresAuth(target, runtime) &&
 			providers?.auth?.statusForConnection?.(target, runtime).source === "stored-api-key";
 		const keyRefused = storedKey && status?.health.credentialRefused === true;
 		const items = [
