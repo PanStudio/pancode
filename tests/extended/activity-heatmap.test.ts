@@ -29,7 +29,7 @@ test("workspace activity rejects invalid instants and fits every supported width
 });
 
 test("usage Activity preserves unpriced, estimated and measured session cost from the read model", () => {
-	const call = (usd: number | null, pricedBy?: "free" | "catalog" | "target-rates") =>
+	const call = (usd: number | null, pricedBy?: "free" | "catalog" | "connection-rates") =>
 		telemetryCall("usage-session", { usage: { input: 100, output: 10 }, usd, ...(pricedBy ? { pricedBy } : {}) });
 	const cases: Array<{ calls: ReturnType<typeof call>; expected: RegExp; unpriced?: boolean }> = [
 		{ calls: [], expected: /session\s+0 tokens/, unpriced: true },

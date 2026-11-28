@@ -155,7 +155,7 @@ test("a run's spend by model keeps each group's server words and reference, and 
 		calls: figure("1", "calls"),
 		tokens: figure("240", "total"),
 		usd: figure("$0.0024", "usd"),
-		pricedBy: { provider: 0, "target-rates": 1, catalog: 0, free: 0, none: 0 },
+		pricedBy: { provider: 0, "connection-rates": 1, catalog: 0, free: 0, none: 0 },
 		audience: null,
 	});
 	const report = { groups: [group("local/qwen/coder"), group("fallback-only")] } as unknown as Parameters<

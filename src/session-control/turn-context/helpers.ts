@@ -33,7 +33,7 @@ const CONTEXT_WINDOW_SOURCES: ReadonlySet<string> = new Set<ContextWindowSource>
 	"catalog",
 	"probe",
 	"loaded",
-	"target-override",
+	"connection-override",
 	"model-hint",
 	"descriptor-default",
 	"unknown",

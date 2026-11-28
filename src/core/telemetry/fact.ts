@@ -6,7 +6,7 @@ import { vocabulary } from "./enums.js";
 
 export const EstimateMethod = vocabulary([
 	"chars/4",
-	"target-rates",
+	"connection-rates",
 	"catalog",
 	"prompt-side-only",
 	"shared-account-window-delta",

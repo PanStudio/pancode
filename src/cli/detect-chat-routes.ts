@@ -221,7 +221,7 @@ export async function detectChatRoutes(
 
 /** A broken saved chat choice remains the user's choice; the fallback lives in the boot snapshot. */
 const CANDIDATE_RANK: Record<Candidate["source"], number> = {
-	"configured-target": 0,
+	"configured-connection": 0,
 	project: 1,
 	"stored-login": 2,
 	"env-key": 3,
@@ -229,7 +229,7 @@ const CANDIDATE_RANK: Record<Candidate["source"], number> = {
 };
 
 function candidateSource(route: DetectedChatRoute): Candidate["source"] {
-	if (route.source.startsWith("settings (")) return "configured-target";
+	if (route.source.startsWith("settings (")) return "configured-connection";
 	if (route.source === route.runtime.credentialsEnvVar) return "env-key";
 	if (route.target.url !== undefined && route.source === route.target.url) return "local-server";
 	return "stored-login";

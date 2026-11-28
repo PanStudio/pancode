@@ -132,7 +132,7 @@ export function telemetryCall(sessionId: string, options: TelemetryCallOptions =
 		value === null
 			? { kind: "unknown", reason: "provider-omitted" }
 			: { kind: "measured", value: value ?? 0, source: "provider" };
-	const pricedBy = options.pricedBy ?? (options.usd === null ? "none" : "target-rates");
+	const pricedBy = options.pricedBy ?? (options.usd === null ? "none" : "connection-rates");
 	const usd: Fact<number> =
 		options.usd === null
 			? { kind: "unknown", reason: "provider-omitted" }

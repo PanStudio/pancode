@@ -58,7 +58,7 @@ function contextWindowProvenanceLabel(source: ContextLedger["contextWindowSource
 			return "loaded";
 		case "probe":
 			return "probed";
-		case "target-override":
+		case "connection-override":
 			return "configured";
 		case "catalog":
 			return "catalog estimate";

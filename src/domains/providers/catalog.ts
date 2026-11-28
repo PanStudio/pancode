@@ -181,7 +181,7 @@ export function resolveEffectivePricing(
 		};
 		return Object.values(rates).every((rate) => rate === 0)
 			? { rates, pricedBy: "free", freeRule: "zero-rates" }
-			: { rates, pricedBy: "target-rates" };
+			: { rates, pricedBy: "connection-rates" };
 	}
 	if (target.pricing === "free") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "declared" };
 	// A runtime that is local by kind (LM Studio, llama.cpp, Ollama, vLLM, SGLang,

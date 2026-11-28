@@ -216,7 +216,7 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 		const notApplicable = { kind: "absent", reason: "not-applicable" };
 		deepStrictEqual(sent.cache.firstDivergentSection, notApplicable);
 		deepStrictEqual(sent.cache.rePrefilledTokens, counted(0));
-		deepStrictEqual(sent.cache.bill, { usd: counted(0), pricedBy: "target-rates" });
+		deepStrictEqual(sent.cache.bill, { usd: counted(0), pricedBy: "connection-rates" });
 		const value = (fact: { kind: string; value?: unknown } | undefined) =>
 			fact?.kind === "measured" ? Number(fact.value) : NaN;
 		const previousPrompt = value(sent.usage?.input) + value(sent.usage?.cacheRead) + value(sent.usage?.cacheWrite);
@@ -232,7 +232,7 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 			bill?.usd.kind === "measured" && Math.abs(bill.usd.value - (rePrefilled * 0.9) / 1e6) < 1e-15,
 			JSON.stringify(bill),
 		);
-		strictEqual(bill.pricedBy, "target-rates");
+		strictEqual(bill.pricedBy, "connection-rates");
 		ok(recompiled.cache.expectedColdReasons.includes("prompt_recompiled"), JSON.stringify(recompiled.cache));
 		strictEqual(recompiled.cache.verdict, "hot");
 		deepStrictEqual(refused.cache.rePrefilledTokens, notApplicable);
@@ -305,7 +305,7 @@ it("a side call times its admission gate as its admission stage and names the ce
 				role: "btw",
 				targetId: "side-target",
 				runtimeId: "fixture",
-				pricedBy: "target-rates",
+				pricedBy: "connection-rates",
 			},
 			model,
 			messages: [],
@@ -440,7 +440,7 @@ it("a side call whose session writer cannot open settles no call id, so its spen
 				role: "btw",
 				targetId: "side-target",
 				runtimeId: "fixture",
-				pricedBy: "target-rates",
+				pricedBy: "connection-rates",
 			},
 			model,
 			messages: [],

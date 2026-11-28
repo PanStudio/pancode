@@ -670,7 +670,10 @@ test("journal owns a session, flushes call attempts once, and keeps retries link
 				pancodeExternal: { tokenUsage: "provider-reported" },
 			},
 		};
-		const liveFacts = retry.settle(callSettlementFromMessage(message, "target-rates"), reportedModelFromMessage(message));
+		const liveFacts = retry.settle(
+			callSettlementFromMessage(message, "connection-rates"),
+			reportedModelFromMessage(message),
+		);
 		ok(liveFacts);
 		strictEqual(journal.health().queueDepth, 4);
 		await journal.flush();
@@ -1613,7 +1616,7 @@ test("the call fold deduplicates forks and retries, preserves unknown coverage a
 		toolChoice: "auto",
 	});
 	const first = started();
-	const settle = (start: CallStarted, message: unknown, pricing: "target-rates" | "none" = "none") =>
+	const settle = (start: CallStarted, message: unknown, pricing: "connection-rates" | "none" = "none") =>
 		makeTelemetryRecord(
 			"call.settled",
 			{ ...start, ...callSettlementFromMessage(message, pricing), stages: { settle: 1 } },
@@ -1626,7 +1629,7 @@ test("the call fold deduplicates forks and retries, preserves unknown coverage a
 			stopReason: "stop",
 			usage: { input: 10, output: 4, cacheRead: 6, cacheWrite: 2, cacheWrite1h: 1, reasoning: 2, cost: { total: 0.125 } },
 		},
-		"target-rates",
+		"connection-rates",
 	);
 	const zero = settle(
 		{ ...first, attemptId: newAttemptId(), attempt: 1 },
@@ -1781,7 +1784,7 @@ test("the call fold deduplicates forks and retries, preserves unknown coverage a
 			...priced.data,
 			pricing: {
 				...priced.data.pricing,
-				usd: { kind: "estimated" as const, value: 100, method: "target-rates" as const },
+				usd: { kind: "estimated" as const, value: 100, method: "connection-rates" as const },
 			},
 		},
 	};
@@ -1812,7 +1815,7 @@ test("a run's live meter folds each record once and always equals the full fold 
 		toolChoice: "auto",
 	});
 	const callContext = (started: CallStarted) => ({ ...run, callId: started.callId, attemptId: started.attemptId });
-	const settle = (started: CallStarted, message: unknown, pricing: "target-rates" | "none" = "none") =>
+	const settle = (started: CallStarted, message: unknown, pricing: "connection-rates" | "none" = "none") =>
 		makeTelemetryRecord(
 			"call.settled",
 			{ ...started, ...callSettlementFromMessage(message, pricing), stages: { settle: 1 } },
@@ -1826,12 +1829,12 @@ test("a run's live meter folds each record once and always equals the full fold 
 	const first = start();
 	const retry = start(1, first.callId);
 	const open = start();
-	const priced = settle(first, usage(10, 0.1), "target-rates");
+	const priced = settle(first, usage(10, 0.1), "connection-rates");
 	const records = [
 		makeTelemetryRecord("call.started", first, callContext(first), clock),
 		priced,
 		makeTelemetryRecord("call.started", retry, callContext(retry), clock),
-		settle(retry, usage(7, 0.3), "target-rates"),
+		settle(retry, usage(7, 0.3), "connection-rates"),
 		priced,
 		{ ...priced, id: makeTelemetryRecord("session.opened", {}, run, clock).id },
 		settle(start(), { stopReason: "aborted", callInvoked: false }),

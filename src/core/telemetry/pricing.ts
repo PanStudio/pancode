@@ -61,7 +61,7 @@ export function pricingBasisFields(pricing: PricingBasisSource): PricingBasis {
 
 /** True when a target's rates put a number on a call, so its spend can be projected before it runs. */
 export function pricesCalls(pricedBy: PricedBy): boolean {
-	return pricedBy === "target-rates" || pricedBy === "catalog" || pricedBy === "provider";
+	return pricedBy === "connection-rates" || pricedBy === "catalog" || pricedBy === "provider";
 }
 
 /** Each fact one contribution; unknown and absent facts are counted, never summed as zero (#434). */

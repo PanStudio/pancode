@@ -46,7 +46,7 @@ export type ContextWindowSource =
 	| "catalog"
 	| "probe"
 	| "loaded"
-	| "target-override"
+	| "connection-override"
 	| "model-hint"
 	| "descriptor-default"
 	| "unknown";
@@ -430,7 +430,7 @@ export function resolveRuntimeTarget(
 	if (!targetId) {
 		return {
 			ok: false,
-			diagnostics: [diagnostic("error", "target-not-configured", "no connection is configured")],
+			diagnostics: [diagnostic("error", "connection-not-configured", "no connection is configured")],
 		};
 	}
 
@@ -438,7 +438,9 @@ export function resolveRuntimeTarget(
 	if (!target) {
 		return {
 			ok: false,
-			diagnostics: [diagnostic("error", "target-not-found", `connection '${targetId}' not found in settings.connections`)],
+			diagnostics: [
+				diagnostic("error", "connection-not-found", `connection '${targetId}' not found in settings.connections`),
+			],
 		};
 	}
 
@@ -456,7 +458,7 @@ export function resolveRuntimeTarget(
 			diagnostics: [
 				diagnostic(
 					"error",
-					"runtime-target-unsupported",
+					"runtime-connection-unsupported",
 					`connection '${targetId}' uses runtime '${runtime.id}' (${runtime.kind}); PanCode cannot drive this runtime as a connection`,
 				),
 			],
@@ -835,11 +837,11 @@ function resolveMaxOutputTokensField(
 		positiveWindow(getCatalogModelForRuntime(runtime.id, modelId)?.maxTokens);
 	if (live !== undefined) {
 		return configured !== undefined && configured < live
-			? { value: configured, source: "target-override", kind: "request-choice", observedAt: null }
+			? { value: configured, source: "connection-override", kind: "request-choice", observedAt: null }
 			: { value: live, source: "probe", kind: "serving-limit", observedAt };
 	}
 	if (configured !== undefined) {
-		return { value: configured, source: "target-override", kind: "request-choice", observedAt: null };
+		return { value: configured, source: "connection-override", kind: "request-choice", observedAt: null };
 	}
 	if (modelMaximum !== undefined) {
 		return { value: modelMaximum, source: "catalog", kind: "model-maximum", observedAt: null };
@@ -911,7 +913,7 @@ export function resolveContextWindowDetails(
 		// server will reload the model at, so a smaller loaded window is about to
 		// stop being true. A smaller override or model maximum still caps it.
 		effective = Math.min(requestedWindow, overrideWindow ?? requestedWindow, probeWindow ?? requestedWindow);
-		source = probeWindow === effective && effective < requestedWindow ? "probe" : "target-override";
+		source = probeWindow === effective && effective < requestedWindow ? "probe" : "connection-override";
 		kind = source === "probe" ? "serving-limit" : "request-choice";
 	} else if (loadedWindow !== undefined && (overrideWindow === undefined || loadedWindow <= overrideWindow)) {
 		effective = loadedWindow;
@@ -921,7 +923,7 @@ export function resolveContextWindowDetails(
 		// A declaration cannot enlarge an observed server limit, including a
 		// conservative limit retained after resident-state discovery failed.
 		effective = Math.min(overrideWindow, probeWindow ?? overrideWindow);
-		source = probeWindow !== undefined && probeWindow < overrideWindow ? "probe" : "target-override";
+		source = probeWindow !== undefined && probeWindow < overrideWindow ? "probe" : "connection-override";
 		kind = source === "probe" ? "serving-limit" : "request-choice";
 	} else if (probeWindow !== undefined) {
 		effective = coldCap(probeWindow);
@@ -949,7 +951,7 @@ export function resolveContextWindowDetails(
 	const overrideMaxContextTokens = runOverrides().maxContextTokens;
 	if (overrideMaxContextTokens !== undefined && (effective === 0 || overrideMaxContextTokens < effective)) {
 		effective = overrideMaxContextTokens;
-		source = "target-override";
+		source = "connection-override";
 		kind = "request-choice";
 	}
 	const provenanceNotice =

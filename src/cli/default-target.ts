@@ -25,7 +25,7 @@ import { bootAuthStatus } from "../domains/providers/auth/boot-status.js";
  */
 export type DefaultTargetVerdict =
 	| { kind: "usable" }
-	| { kind: "no-target" }
+	| { kind: "no-connection" }
 	| { kind: "no-model"; targetId: string }
 	| { kind: "ineligible-runtime"; targetId: string; runtime: string }
 	| { kind: "missing-credential"; targetId: string; store: string };
@@ -85,7 +85,7 @@ function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 export function classifyDefaultTarget(settings: Readonly<PancodeSettings> = readSettings()): DefaultTargetVerdict {
 	const facts = setupFactsFor(settings);
 	const status = setupStatus(facts);
-	if (status.stage === "choose") return { kind: "no-target" };
+	if (status.stage === "choose") return { kind: "no-connection" };
 	if (status.stage === "ready") return { kind: "usable" };
 	const first = status.missing[0];
 	switch (first?.kind) {
@@ -118,7 +118,7 @@ export function credentialMissing(settings: Readonly<PancodeSettings>, targetId:
 /** One sentence naming what is wrong, for the causes target selection can fix. */
 export function describeVerdict(verdict: DefaultTargetVerdict): string {
 	switch (verdict.kind) {
-		case "no-target":
+		case "no-connection":
 			return "No model connection is configured.";
 		case "ineligible-runtime":
 			return describeMissing({ kind: "runtime", target: verdict.targetId, runtime: verdict.runtime }).sentence;

@@ -27,7 +27,7 @@ const quantity = (display: string, measured: number, unknownCount = 0, known = t
 	display,
 	ref: "repo:all-30d#total",
 });
-const pricedBy = { provider: 0, "target-rates": 2, catalog: 0, free: 0, none: 0 };
+const pricedBy = { provider: 0, "connection-rates": 2, catalog: 0, free: 0, none: 0 };
 const tokens = {
 	name: "telemetry-tokens",
 	values: {
@@ -128,7 +128,7 @@ test("the headline reads the read model's window totals and names an unpriced re
 });
 
 test("an all-free window says it was recorded as free and leaves which rule to the engine's amount", () => {
-	const free = { provider: 0, "target-rates": 0, catalog: 0, free: 3, none: 0 };
+	const free = { provider: 0, "connection-rates": 0, catalog: 0, free: 3, none: 0 };
 	const view = usageView(
 		report([cost("role", { ...exactTotal, usd: quantity("$0.00 free (declared)", 0), pricedBy: free })]),
 	);
