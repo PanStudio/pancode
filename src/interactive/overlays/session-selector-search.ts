@@ -1,33 +1,84 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionMeta } from "../../domains/session/contract.js";
-import { fuzzyFilter } from "../../engine/tui.js";
+import { fuzzyMatch } from "../../engine/tui.js";
 
 /**
- * Compose the searchable text for a session. Includes every field a user
- * might recall: the id (for the rare "I remember the prefix" recall),
- * timestamps, cwd, target/model pair, and any display name or turn labels
- * discovered from sessionInfo entries.
+ * Match tiers, best first. Each token is scored by the best field it matches;
+ * tiers dominate fuzzy scores so an exact hit anywhere beats a scattered
+ * subsequence in a short field.
  */
-function getSessionSearchText(meta: SessionMeta): string {
-	const target = meta.connection ?? "";
-	const model = meta.model ?? "";
-	const cwd = meta.cwd ?? "";
-	const created = meta.createdAt ?? "";
-	const ended = meta.endedAt ?? "";
-	const lastActivity = meta.lastActivityAt ?? "";
+const TIER_NAME = 0;
+const TIER_TEXT = 1;
+const TIER_FUZZY = 2;
+const TIER_WEIGHT = 1_000_000;
+
+function tierScore(tier: number, score = 0): number {
+	return tier * TIER_WEIGHT + score;
+}
+
+function matchLiteralToken(meta: SessionMeta, lowerToken: string, rawToken: string): number | undefined {
 	const name = meta.name ?? "";
-	const labels = meta.labels?.join(" ") ?? "";
-	const preview = meta.firstMessagePreview ?? "";
-	return `${meta.id} ${created} ${ended} ${lastActivity} ${target}/${model} ${cwd} ${name} ${labels} ${preview}`;
+	if (name.toLowerCase().includes(lowerToken)) return tierScore(TIER_NAME, fuzzyMatch(rawToken, name).score);
+	if (meta.id.toLowerCase().includes(lowerToken)) return tierScore(TIER_TEXT);
+	if ((meta.firstMessagePreview ?? "").toLowerCase().includes(lowerToken)) return tierScore(TIER_TEXT);
+	if ((meta.cwd ?? "").toLowerCase().includes(lowerToken)) return tierScore(TIER_TEXT);
+	if (meta.labels?.some((label) => label.toLowerCase().includes(lowerToken))) return tierScore(TIER_TEXT);
+	const route = `${meta.connection ?? ""}/${meta.model ?? ""}`.toLowerCase();
+	if (route.includes(lowerToken)) return tierScore(TIER_TEXT);
+	if (
+		(meta.createdAt ?? "").toLowerCase().includes(lowerToken) ||
+		(meta.endedAt ?? "").toLowerCase().includes(lowerToken) ||
+		(meta.lastActivityAt ?? "").toLowerCase().includes(lowerToken)
+	) {
+		return tierScore(TIER_TEXT);
+	}
+	return undefined;
 }
 
 /**
- * Filter sessions by a fuzzy query, preserving the input order when the
- * query is empty. Tokenized: each whitespace-separated token must match.
- * Backed by pi-tui's fuzzy matcher so behavior tracks the rest of the TUI.
+ * Match one token against each session field separately so tokens never bridge
+ * field boundaries. Ids, timestamps and message previews match by exact
+ * substring only so scattered characters in UUIDs or prompts are not noise;
+ * name, cwd and labels also allow fuzzy matching.
+ */
+function matchToken(meta: SessionMeta, token: string): number | undefined {
+	const literal = matchLiteralToken(meta, token.toLowerCase(), token);
+	if (literal !== undefined) return literal;
+
+	let best: number | undefined;
+	const fuzzyFields = [meta.name ?? "", meta.cwd ?? "", ...(meta.labels ?? [])];
+	for (const field of fuzzyFields) {
+		if (!field) continue;
+		const matched = fuzzyMatch(token, field);
+		if (matched.matches && (best === undefined || matched.score < best)) best = matched.score;
+	}
+	return best === undefined ? undefined : tierScore(TIER_FUZZY, best);
+}
+
+/**
+ * Filter sessions by a tokenized query, preserving the input order when the
+ * query is empty. Every whitespace-separated token must match at least one
+ * field; results are ranked by best tier then fuzzy score.
  */
 export function filterSessions(sessions: ReadonlyArray<SessionMeta>, query: string): SessionMeta[] {
-	if (!query.trim()) return [...sessions];
-	return fuzzyFilter([...sessions], query, getSessionSearchText);
+	const tokens = query.trim().split(/\s+/u).filter(Boolean);
+	if (tokens.length === 0) return [...sessions];
+
+	const matches: Array<{ session: SessionMeta; score: number }> = [];
+	for (const session of sessions) {
+		let totalScore = 0;
+		let allMatch = true;
+		for (const token of tokens) {
+			const score = matchToken(session, token);
+			if (score === undefined) {
+				allMatch = false;
+				break;
+			}
+			totalScore += score;
+		}
+		if (allMatch) matches.push({ session, score: totalScore });
+	}
+	matches.sort((a, b) => a.score - b.score);
+	return matches.map((entry) => entry.session);
 }
