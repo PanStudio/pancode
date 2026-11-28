@@ -94,6 +94,18 @@ export const Event = Type.Union([
 		payload: Type.Object({ resource: Id, update: TelemetryUpdate }, { additionalProperties: false }),
 	}),
 	/**
+	 * Coalesced wake notice from `_pancode/collectives/updated` (spec 8, 13 V3): invalidation only,
+	 * naming the session, ledger, and latest seq so the client pulls deltas or resyncs.
+	 */
+	Type.Object({
+		...base,
+		type: Type.Literal("collectives.updated"),
+		payload: Type.Object(
+			{ resource: Id, ledger: Type.String({ maxLength: 256 }), seq: Type.Integer({ minimum: 0 }) },
+			{ additionalProperties: false },
+		),
+	}),
+	/**
 	 * Control of a session moved. `previous` names the client that lost it to a take-over, so that window
 	 * can say so; a null controller means nobody holds it.
 	 */

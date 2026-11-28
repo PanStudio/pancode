@@ -118,7 +118,9 @@ describe("coordinator discovery and dependency composition", () => {
 			const described = payloadOf(
 				resultOf(await registry.invoke({ tool: ToolNames.Gateway, args: { op: "describe", capability: "dispatch" } })),
 			);
-			deepStrictEqual(described.parameters, wire, "describe shows the attached direct schema");
+			const canonical = (described.parameters as { properties: Record<string, unknown> }).properties;
+			for (const field of Object.keys(wire.properties)) ok(field in canonical, `describe keeps attached ${field}`);
+			ok("candidates" in canonical, "describe shows the canonical schema the attached one compacts");
 			await rejects(wireDispatch.execute("malformed", { candidates: "many" }), /candidates/u);
 			const worker = resolveAgentTools({ registry: createWorkerToolRegistry() });
 			for (const name of ["bash", "grep", "context", "verify"]) ok(worker.some((tool) => tool.name === name));

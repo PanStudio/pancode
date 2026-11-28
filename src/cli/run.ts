@@ -863,8 +863,8 @@ async function runDispatch(
 	const { ConfigDomainModule } = await import("../domains/config/module.js");
 	const { createContextDomainModule } = await import("../domains/context/module.js");
 	const { agentRoleFactsResolver, withRunRole } = await import("../domains/dispatch/execution-role.js");
-	const { renderFleetInventory } = await import("../domains/dispatch/fleet-inventory.js");
 	const { createDispatchDomainModule } = await import("../domains/dispatch/module.js");
+	const { renderFleetInventory } = await import("../domains/dispatch/fleet-inventory.js");
 	const { configureRunEventJournal } = await import("../domains/dispatch/run-event-journal.js");
 	const { WORKER_PROCESS_CLEANUP_BOUND_MS } = await import("../domains/dispatch/worker-spawn.js");
 	const { createExtensionsDomainModule } = await import("../domains/extensions/module.js");

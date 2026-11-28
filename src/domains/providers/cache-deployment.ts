@@ -186,7 +186,7 @@ export async function observeCacheDeployment(
 		if (!Array.isArray(slots) || slots.length === 0 || slots.some((slot) => record(slot).is_processing !== false)) {
 			return { ...observation, reason: "endpoint-busy-or-unknown" };
 		}
-		if (router) return { ...observation, reason: "gateway-cache-transport-unverified" };
+		if (modelRouter) return { ...observation, reason: "gateway-cache-transport-unverified" };
 		return { ...observation, requestControls: ["cache_prompt"], warm: "bounded", reason: "loaded-idle-deployment" };
 	} catch {
 		return { ...observation, reason: options.signal?.aborted ? "superseded" : "deployment-unavailable" };

@@ -11,6 +11,7 @@ import { useCopy } from "../render/Markdown.js";
 import { requestReport } from "../report/report-events.js";
 import { failedRunReport } from "../report/report-model.js";
 import { useSessionWorkers } from "../shell/sessions.js";
+import { SessionCollectivesSection } from "./CollectivesPanel.js";
 import { steeringAffordances } from "./composer-model.js";
 import { FleetRunPanel } from "./FleetRunPanel.js";
 import { RunSteer, type RunSteering } from "./FleetStrip.js";
@@ -300,6 +301,11 @@ export const WorkerGraph = memo(function WorkerGraph({
 					</ol>
 				</section>
 			) : null}
+			<SessionCollectivesSection
+				client={client}
+				sessionId={session.id}
+				enabled={!open || capabilities.data?.collectives !== undefined}
+			/>
 			<FleetRunPanel
 				client={client}
 				sessionId={session.id}

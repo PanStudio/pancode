@@ -24,7 +24,7 @@ Usage:
                                          names; shows each address and asks once
   pancode configure --list            list connection runtimes (user-facing only)
   pancode configure --list --all      list every registered runtime including aliases
-  pancode configure --id <targetId> [flags] --runtime <runtimeId>
+  pancode configure --id <connectionId> [flags] --runtime <runtimeId>
   pancode configure --help, -h        show this message
 
 In the interactive menus: arrow keys move, enter opens, escape goes back, q
@@ -32,7 +32,7 @@ quits. Where the terminal cannot support that, the same menus are numbered and
 answered by typing a number, b for back, or q to quit.
 
 Non-interactive flags:
-  --id <targetId>                  connection id to register (required when non-interactive)
+  --id <connectionId>              connection id to register (required when non-interactive)
   --runtime <runtimeId>            runtime to use when registering non-interactively
   --url <url>                      connection base URL (http(s):// or ws://)
   --model <wireModelId>            default model id for this connection

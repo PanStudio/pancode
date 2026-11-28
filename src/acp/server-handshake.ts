@@ -62,6 +62,11 @@ import {
 	ACP_BRANCHES_META_KEY,
 	ACP_CEILING_FIELDS,
 	ACP_CEILING_META_KEY,
+	ACP_COLLECTIVES_DELTAS_METHOD,
+	ACP_COLLECTIVES_FOLLOW_METHOD,
+	ACP_COLLECTIVES_META_KEY,
+	ACP_COLLECTIVES_SNAPSHOT_METHOD,
+	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 	ACP_COMMANDS_INVOKE_METHOD,
 	ACP_COMMANDS_META_KEY,
 	ACP_DECISION_META_KEY,
@@ -629,6 +634,17 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 										// Terminal dispatch frames carry `_meta[ACP_RUN_RESULT_META_KEY]` (#ACP-02).
 										runResultFacts: true,
 										resume: true,
+									},
+								}
+							: {}),
+						...(features.collectives
+							? {
+									[ACP_COLLECTIVES_META_KEY]: {
+										version: 1,
+										snapshot: ACP_COLLECTIVES_SNAPSHOT_METHOD,
+										deltas: ACP_COLLECTIVES_DELTAS_METHOD,
+										follow: ACP_COLLECTIVES_FOLLOW_METHOD,
+										notification: ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 									},
 								}
 							: {}),

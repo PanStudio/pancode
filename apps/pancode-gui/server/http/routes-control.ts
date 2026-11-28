@@ -18,6 +18,7 @@ const viewerPaths = [
 	/^view$/,
 	/^artifacts\/read$/,
 	/^fleet\/preview$/,
+	/^collectives\/deltas$/,
 	/^connections\/[^/]+\/probe$/,
 	/^load$/,
 	/^control$/,
