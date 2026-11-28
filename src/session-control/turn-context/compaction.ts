@@ -58,6 +58,22 @@ const EMPTY_SUMMARY = {
 /** The summarizer streams a delta every few milliseconds; the rail needs a few redraws a second. */
 const SUMMARY_PROGRESS_INTERVAL_MS = 250;
 
+/** The reduction lifecycle one turn context runs at a time: its operation card, facts and fold decision. */
+type CompactionLifecycle = {
+	supersededAttemptKey: string | null;
+	autoCompactRouteKey: string;
+	compactionOperation: ReturnType<typeof createContextOperation> | null;
+	compactionLifecycleStarted: boolean;
+	compactionLifecycleTrigger: CompactionTrigger;
+	compactionFacts: ContextOperationFact[];
+	compactionTokens: { before: number; after: number; basis: "runtime-estimate" } | undefined;
+	compactionNotice: string | undefined;
+	compactionConclusion: string;
+	compactionActivityPhase: ContextActivityPhase;
+	reductionInFlight: Promise<boolean> | null;
+	foldDecision: FoldDecision | null;
+};
+
 /**
  * Context compaction for one turn context: the reduction lifecycle and its activity card, the context fold, the
  * automatic compaction (`performAutoCompact`, `runAutoCompact`) and the step checkpoint.
@@ -90,40 +106,44 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		syncCodexConfiguration,
 	} = shared;
 
-	/** The last request S0 found nothing to commit in; the same request is not read again. */
-	let supersededAttemptKey: string | null = null;
-	// The chat and summarizer route the failures above were counted on: another route clears them.
-	let autoCompactRouteKey = "";
-
-	let compactionOperation: ReturnType<typeof createContextOperation> | null = null;
-	let compactionLifecycleStarted = false;
-	let compactionLifecycleTrigger: CompactionTrigger = "auto";
-	let compactionFacts: ContextOperationFact[] = [];
-	let compactionTokens: { before: number; after: number; basis: "runtime-estimate" } | undefined;
-	/** The summary line a completed compaction raised, persisted on its operation so a resumed card states it. */
-	let compactionNotice: string | undefined;
-	let compactionConclusion = "Context compaction finished";
-	let compactionActivityPhase: ContextActivityPhase = "compact";
+	const compaction: CompactionLifecycle = {
+		/** The last request S0 found nothing to commit in; the same request is not read again. */
+		supersededAttemptKey: null,
+		// The chat and summarizer route the failures above were counted on: another route clears them.
+		autoCompactRouteKey: "",
+		compactionOperation: null,
+		compactionLifecycleStarted: false,
+		compactionLifecycleTrigger: "auto",
+		compactionFacts: [],
+		compactionTokens: undefined,
+		/** The summary line a completed compaction raised, persisted on its operation so a resumed card states it. */
+		compactionNotice: undefined,
+		compactionConclusion: "Context compaction finished",
+		compactionActivityPhase: "compact",
+		reductionInFlight: null,
+		/** The running reduction's fold decision, closed once the reduction settles. */
+		foldDecision: null,
+	};
 	const emitCompactionActivity = (
 		status: ContextActivityStatus,
 		message: string,
 		phase: ContextActivityPhase = status === "completed"
 			? "done"
 			: status === "failed"
-				? compactionActivityPhase
+				? compaction.compactionActivityPhase
 				: "compact",
 		measure?: { current?: number; total?: number; unit: "tokens" },
 	): void => {
-		if (status === "started" && !compactionLifecycleStarted) {
-			compactionLifecycleStarted = true;
-			deps.bus?.emit("compaction.started", { trigger: compactionLifecycleTrigger, at: Date.now() });
+		if (status === "started" && !compaction.compactionLifecycleStarted) {
+			compaction.compactionLifecycleStarted = true;
+			deps.bus?.emit("compaction.started", { trigger: compaction.compactionLifecycleTrigger, at: Date.now() });
 		}
-		compactionActivityPhase = phase;
+		compaction.compactionActivityPhase = phase;
 		if (status === "completed" || status === "failed") {
-			compactionConclusion = message;
+			compaction.compactionConclusion = message;
 			return;
 		}
-		compactionOperation?.progress({
+		compaction.compactionOperation?.progress({
 			phase,
 			status,
 			message,
@@ -170,9 +190,13 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		compactionFailureMessage,
 		noteStructuralEviction: (planned) => {
 			const count = planned.items.length;
-			compactionFacts.push({ kind: "omitted", unit: "observations", count });
+			compaction.compactionFacts.push({ kind: "omitted", unit: "observations", count });
 			emitCompactionActivity("completed", `${count} working-set ${count === 1 ? "item" : "items"} evicted`);
-			compactionTokens = { before: planned.tokensBefore, after: planned.tokensAfter, basis: "runtime-estimate" };
+			compaction.compactionTokens = {
+				before: planned.tokensBefore,
+				after: planned.tokensAfter,
+				basis: "runtime-estimate",
+			};
 		},
 		recompilePosturePrompt: async (runtime) => {
 			if (!shared.postureGeneration) return;
@@ -239,8 +263,8 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 			agentRuntime.wireModelId,
 			cfg?.model ?? null,
 		]);
-		if (routeKey !== autoCompactRouteKey) {
-			autoCompactRouteKey = routeKey;
+		if (routeKey !== compaction.autoCompactRouteKey) {
+			compaction.autoCompactRouteKey = routeKey;
 			shared.autoCompactFailures = 0;
 			shared.summaryRearm = null;
 		}
@@ -268,7 +292,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 					agentRuntime,
 					sessionId: originSession,
 				});
-				foldDecision = openedDecision;
+				compaction.foldDecision = openedDecision;
 			}
 			return openedDecision;
 		};
@@ -312,7 +336,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 				[[...view.evicted.keys()], view.evictionEvents, view.lastEvictionTurnId, view.recalls],
 				observeHistory(agentRuntime).digest(),
 			]);
-			if (key === supersededAttemptKey) return settle();
+			if (key === compaction.supersededAttemptKey) return settle();
 			const stage = contextFold.runEvictionStage({
 				...foldInput(session, current),
 				...stageRoute,
@@ -320,7 +344,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 				structural: false,
 				superseded: true,
 			});
-			if (!stage.committed) supersededAttemptKey = key;
+			if (!stage.committed) compaction.supersededAttemptKey = key;
 			return settle();
 		};
 		if (!force && !autoEnabled) return supersededOnly(null);
@@ -445,14 +469,14 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 			shared.noUsefulCutBasisKey = liveBudgetInput(pendingUserText).reductionBasisKey;
 		};
 
-		compactionLifecycleTrigger = trigger;
+		compaction.compactionLifecycleTrigger = trigger;
 		const operationCwd = process.cwd();
-		compactionFacts = [];
-		compactionTokens = undefined;
-		compactionNotice = undefined;
-		compactionConclusion = "No useful reduction available";
+		compaction.compactionFacts = [];
+		compaction.compactionTokens = undefined;
+		compaction.compactionNotice = undefined;
+		compaction.compactionConclusion = "No useful reduction available";
 		let recordOutcome = true;
-		compactionOperation = createContextOperation(
+		compaction.compactionOperation = createContextOperation(
 			{
 				kind: "compaction",
 				sessionId: originSession ?? null,
@@ -477,7 +501,10 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 					});
 			},
 		);
-		compactionOperation.start("compact", `${compactionOperation.operation.reason}; preparing context`);
+		compaction.compactionOperation.start(
+			"compact",
+			`${compaction.compactionOperation.operation.reason}; preparing context`,
+		);
 		// Give the host a render opportunity before route discovery or the reducer awaits.
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		signal?.throwIfAborted();
@@ -502,7 +529,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 					superseded: supersededApplies,
 				});
 				if (stage.acted) preSummaryStageActed = true;
-				else if (stage.committed) compactionConclusion = "superseded tool results evicted";
+				else if (stage.committed) compaction.compactionConclusion = "superseded tool results evicted";
 				if (stage.fit) return true;
 				evictionSkipNotice = stage.skipNotice;
 			}
@@ -514,13 +541,13 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		if (hold !== null) {
 			decision.stage({ stage: "llm_summary", outcome: "held", reason: hold });
 			if (!preSummaryStageActed) {
-				compactionConclusion =
+				compaction.compactionConclusion =
 					shared.autoCompactFailures >= AUTO_COMPACT_FAILURE_LIMIT
 						? "automatic summaries paused after repeated failures"
 						: "summary held until context grows past the last summary";
 				// A held checkpoint that freed nothing settles the rail but writes no session entry;
 				// otherwise every checkpoint while paused or inside the band appends an "unchanged" record.
-				if (compactionFacts.length === 0) recordOutcome = false;
+				if (compaction.compactionFacts.length === 0) recordOutcome = false;
 			}
 			return preSummaryStageActed;
 		}
@@ -643,19 +670,20 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		// An unchanged or summary-less settle still names the measured context
 		// and the specific reason nothing was reduced (#422).
 		const settleWithoutSummary = (reason: string | null): void => {
-			if (reason !== null) compactionConclusion = preSummaryStageActed ? `${compactionConclusion}; ${reason}` : reason;
+			if (reason !== null)
+				compaction.compactionConclusion = preSummaryStageActed ? `${compaction.compactionConclusion}; ${reason}` : reason;
 			// An eviction earlier in this pass reported its own figures, and a settle without a summary changed nothing after it.
-			compactionTokens ??= {
+			compaction.compactionTokens ??= {
 				before: footerTokensBefore,
 				after: liveContextEstimate(agentRuntime, pendingUserText).tokens,
 				basis: "runtime-estimate",
 			};
-			decision.measure(compactionTokens.after);
+			decision.measure(compaction.compactionTokens.after);
 		};
 		// Like a held checkpoint, a pass that made no call and changed nothing writes no session entry: a
 		// `session compact` that reports `compacted: false` leaves the ledger as it was (CLI audit 10).
 		const skipUnpaidNoChangeRecord = (): void => {
-			if (!preSummaryStageActed && compactionFacts.length === 0) recordOutcome = false;
+			if (!preSummaryStageActed && compaction.compactionFacts.length === 0) recordOutcome = false;
 		};
 		const countAutomaticFailure = (): void => {
 			if (!force && ++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
@@ -910,53 +938,54 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		decision.committed({ tokensBefore, tokensAfter });
 		// The card states the notice's count in conversation messages; ledger entries also hold tool-call rows and
 		// bookkeeping, so an entry count disagreed with the notice beside it.
-		compactionFacts.push({ kind: "summarized", unit: "messages", count: result.conversationMessagesSummarized });
-		compactionTokens = { before: tokensBefore, after: tokensAfter, basis: "runtime-estimate" };
+		compaction.compactionFacts.push({
+			kind: "summarized",
+			unit: "messages",
+			count: result.conversationMessagesSummarized,
+		});
+		compaction.compactionTokens = { before: tokensBefore, after: tokensAfter, basis: "runtime-estimate" };
 		emitCompactionActivity("completed", "context compaction complete");
 		shared.autoCompactFailures = 0;
 		shared.noGainSummaryDigest = null;
 		shared.summaryRearm = { tokensAfter, band: rearmBand(result.summary.length) };
 
-		compactionNotice = renderCompactionSummaryLine({
+		compaction.compactionNotice = renderCompactionSummaryLine({
 			messagesSummarized: result.conversationMessagesSummarized,
 			summaryChars: result.summary.length,
 			tokensBefore,
 			tokensAfter,
 			isSplitTurn: result.isSplitTurn,
 		});
-		deps.emitNotice(compactionNotice, "info", CONTEXT_STATUS_NOTICE_KEY);
+		deps.emitNotice(compaction.compactionNotice, "info", CONTEXT_STATUS_NOTICE_KEY);
 		// The requireFit summary cleared what the fold could not: the next main request pins the same A4 count.
 		if (requiredFit) pinOverflowFit(agentRuntime, pendingUserText);
 		refreshLiveBudget(pendingUserText);
 		return true;
 	};
 
-	let reductionInFlight: Promise<boolean> | null = null;
-	/** The running reduction's fold decision, closed once the reduction settles. */
-	let foldDecision: FoldDecision | null = null;
 	const runAutoCompact: TurnContext["runAutoCompact"] = (...args) => {
-		if (reductionInFlight) {
+		if (compaction.reductionInFlight) {
 			if (args[7]) return Promise.reject(new Error("Another context reduction is already in progress."));
-			return reductionInFlight;
+			return compaction.reductionInFlight;
 		}
 		const controller = new AbortController();
 		shared.compactionController = controller;
 		const operationArgs: Parameters<TurnContext["runAutoCompact"]> = [...args];
 		operationArgs[6] = args[6] ? AbortSignal.any([args[6], controller.signal]) : controller.signal;
 		shared.lastCompactionCardSettled = false;
-		foldDecision = null;
+		compaction.foldDecision = null;
 		shared.reductionPendingText = args[4];
 		const operation = performAutoCompact(...operationArgs)
 			.then(
 				(changed) => {
-					const outcome = changed || compactionFacts.length > 0 ? "completed" : "unchanged";
-					compactionOperation?.finish(outcome, compactionConclusion, {
-						facts: compactionFacts,
-						...(compactionTokens ? { tokens: compactionTokens } : {}),
-						...(compactionNotice !== undefined ? { notice: compactionNotice } : {}),
+					const outcome = changed || compaction.compactionFacts.length > 0 ? "completed" : "unchanged";
+					compaction.compactionOperation?.finish(outcome, compaction.compactionConclusion, {
+						facts: compaction.compactionFacts,
+						...(compaction.compactionTokens ? { tokens: compaction.compactionTokens } : {}),
+						...(compaction.compactionNotice !== undefined ? { notice: compaction.compactionNotice } : {}),
 					});
-					if (compactionLifecycleStarted)
-						deps.bus?.emit("compaction.ended", { trigger: compactionLifecycleTrigger, at: Date.now(), outcome });
+					if (compaction.compactionLifecycleStarted)
+						deps.bus?.emit("compaction.ended", { trigger: compaction.compactionLifecycleTrigger, at: Date.now(), outcome });
 					return changed;
 				},
 				(error: unknown) => {
@@ -968,32 +997,32 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 					const at = view?.inputTokens != null ? ` at ${formatCount(view.inputTokens)} tokens` : " as it was";
 					const conclusion =
 						outcome === "cancelled"
-							? compactionFacts.length === 0
+							? compaction.compactionFacts.length === 0
 								? `nothing saved; context still${at.replace(/^ at/u, "")}`
 								: "cancelled before the summary was saved"
 							: compactionFailureMessage(error);
-					shared.lastCompactionCardSettled = compactionOperation !== null && outcome === "cancelled";
-					compactionOperation?.finish(outcome, conclusion, {
-						facts: compactionFacts,
-						...(compactionTokens ? { tokens: compactionTokens } : {}),
+					shared.lastCompactionCardSettled = compaction.compactionOperation !== null && outcome === "cancelled";
+					compaction.compactionOperation?.finish(outcome, conclusion, {
+						facts: compaction.compactionFacts,
+						...(compaction.compactionTokens ? { tokens: compaction.compactionTokens } : {}),
 					});
-					if (compactionLifecycleStarted)
-						deps.bus?.emit("compaction.ended", { trigger: compactionLifecycleTrigger, at: Date.now(), outcome });
+					if (compaction.compactionLifecycleStarted)
+						deps.bus?.emit("compaction.ended", { trigger: compaction.compactionLifecycleTrigger, at: Date.now(), outcome });
 					throw error;
 				},
 			)
 			.finally(() => {
 				shared.reductionPendingText = undefined;
-				foldDecision?.close();
-				foldDecision = null;
-				compactionOperation = null;
-				compactionLifecycleStarted = false;
+				compaction.foldDecision?.close();
+				compaction.foldDecision = null;
+				compaction.compactionOperation = null;
+				compaction.compactionLifecycleStarted = false;
 				if (shared.compactionController === controller) shared.compactionController = null;
 			});
-		reductionInFlight = operation;
+		compaction.reductionInFlight = operation;
 		void operation
 			.finally(() => {
-				if (reductionInFlight === operation) reductionInFlight = null;
+				if (compaction.reductionInFlight === operation) compaction.reductionInFlight = null;
 			})
 			.catch(() => {});
 		return operation;
@@ -1012,7 +1041,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 	 * its restoration rides this turn's tail.
 	 */
 	const runStepCheckpoint: TurnContext["runStepCheckpoint"] = async (agentRuntime, lead, pendingSkillPolicy) => {
-		if (reductionInFlight !== null || !deps.readSessionEntries || !deps.session?.current()) return false;
+		if (compaction.reductionInFlight !== null || !deps.readSessionEntries || !deps.session?.current()) return false;
 		const sessionId = deps.session.current()?.id;
 		const active = activeEntries();
 		const visible = compactionCut(active).visible;
