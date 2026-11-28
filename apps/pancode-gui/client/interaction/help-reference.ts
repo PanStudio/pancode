@@ -92,9 +92,13 @@ const VIEW_ENTRIES: readonly HelpEntry[] = Object.values(VIEW_GUIDE).map((view) 
 	meaning: view.meaning,
 }));
 
-/** Keys handled by one control rather than the binding table: the message box and the task name. */
+/** Keys handled by one control rather than the binding table: the message box and the session name. */
 export const COMPOSER_NOTES: readonly { term: string; action: string; where: string }[] = [
-	{ term: "Esc, Esc", action: "Cancel the running turn", where: "Message box · press twice while a turn runs" },
+	{
+		term: "Esc, Esc",
+		action: "Cancel the running turn",
+		where: "Message box · press twice while a turn runs (single Esc in the terminal)",
+	},
 	{ term: "Up / Down", action: "Recall sent messages", where: "Message box · Up with the caret at the start" },
 	{ term: "F2", action: "Rename the session", where: "Session name in the header focused" },
 ];
@@ -158,14 +162,14 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
 			"Autonomy controls when PanCode asks before acting. The current session keeps its reported level; a settings change applies to the next session.",
 		entries: [
 			{
-				term: "default",
+				term: "Default",
 				meaning:
 					"Edits and commands inside this workspace go ahead. Commands run in a sandbox when this computer has one and your settings leave it on, and count as riskier without one. Riskier calls go to an automatic safety check, which runs them, refuses them or asks you, or straight to you when that check is off. Decisions only you can make ask you directly.",
 			},
 			{
-				term: "yolo",
+				term: "YOLO",
 				meaning:
-					"No approval card waits for you. In contained yolo, the usual choice, commands and the automatic safety check work as they do in default, and anything that would ask you is refused back to PanCode instead. Unconfined yolo, which only your own settings can choose, skips the safety check and runs commands without a sandbox unless your settings require one. Either way PanCode's built-in blocks, your own safety rules and the run's limits still apply, and questions PanCode asks still reach you. The autonomy menu says what this computer's sandbox and safety check do.",
+					"No approval card waits for you. In contained YOLO, the usual choice, commands and the automatic safety check work as they do in Default, and anything that would ask you is refused back to PanCode instead. Unconfined YOLO, which only your own settings can choose, skips the safety check and runs commands without a sandbox unless your settings require one. Either way PanCode's built-in blocks, your own safety rules and the run's limits still apply, and questions PanCode asks still reach you. The autonomy menu says what this computer's sandbox and safety check do.",
 			},
 		],
 	},
@@ -243,6 +247,11 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
 			{
 				term: "/help",
 				meaning: "In the terminal, /help lists PanCode commands. Here it opens this reference.",
+			},
+			{
+				term: "Esc",
+				meaning:
+					"In the terminal, a single Esc stops the running turn. On the desktop, press Esc twice in the message box.",
 			},
 		],
 	},

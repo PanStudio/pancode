@@ -62,7 +62,7 @@ const STATE_VIEW: Record<WhyStoppedDto["state"], { label: string; tone: StatusTo
 	"no-turns": { label: "No turns", tone: "neutral" },
 	"turn-completed": { label: "Completed", tone: "success" },
 	"turn-failed": { label: "Failed", tone: "fail" },
-	"turn-cancelled": { label: "Cancelled", tone: "warn" },
+	"turn-cancelled": { label: "Canceled", tone: "warn" },
 	closed: { label: "Closed", tone: "neutral" },
 };
 

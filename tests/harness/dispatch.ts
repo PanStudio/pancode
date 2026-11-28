@@ -23,6 +23,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import { createDispatchBundle } from "../../src/domains/dispatch/extension.js";
+import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import type { RunEnvelope, RunResult, RunResultReproducibility } from "../../src/domains/dispatch/types.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
@@ -54,7 +55,7 @@ export function makeDispatchBundle(
 	ctx: Parameters<typeof createDispatchBundle>[0],
 	options: Parameters<typeof createDispatchBundle>[1] = {},
 ): ReturnType<typeof createDispatchBundle> {
-	const bundle = createPromptsBundle(ctx);
+	const bundle = createPromptsBundle(ctx, { fleetInventory: renderFleetInventory });
 	// start() loads the fragment table before it returns; it has no await.
 	void bundle.extension.start();
 	const production = bundle.contract;

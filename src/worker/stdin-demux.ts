@@ -146,14 +146,15 @@ interface WorkerSteerMessage {
 /**
  * Preserve stdin order while a runtime accepts guidance asynchronously.
  * `pancode_steer_received` echoes the parent-assigned sequence, so an
- * acknowledgement closes out one exact receipt entry. Ordering still matters
+ * acknowledgement closes out one exact receipt entry; a refusal names the same
+ * sequence, so the host records that directive as rejected. Ordering still matters
  * for the runtime itself: a later steer must never reach it ahead of an earlier
  * pending one, or the guidance arrives out of the order the operator sent it.
  */
 export function createOrderedSteerHandler(
 	deliver: (text: string) => boolean | Promise<boolean>,
 	onAccepted: (steer: WorkerSteerMessage) => void,
-	onRejected: (reason: string) => void,
+	onRejected: (reason: string, steer: WorkerSteerMessage) => void,
 ): (steer: WorkerSteerMessage) => Promise<void> {
 	let tail = Promise.resolve();
 	return (steer: WorkerSteerMessage): Promise<void> => {
@@ -167,7 +168,7 @@ export function createOrderedSteerHandler(
 			}
 			if (rejection !== null) {
 				try {
-					onRejected(rejection);
+					onRejected(rejection, steer);
 				} catch {
 					// Diagnostics cannot be allowed to poison subsequent delivery.
 				}

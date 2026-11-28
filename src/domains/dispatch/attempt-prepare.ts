@@ -10,6 +10,7 @@ import type {
 	WorkerModelLoad,
 } from "../../lib/worker-wire/protocol.js";
 import { restoreTaskWorktreeOverlay } from "../../tools/task-worktree-overlay.js";
+import { createDirectiveRecorder } from "../agentives/index.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
 import { mergeFlowRestrictions } from "../safety/information-flow.js";
 import { type LedgerProposalAnswer, proposeFromSeat, seatAttempt } from "./attempt-ledger.js";
@@ -94,6 +95,10 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		const routeBinding = modelRoute?.binding;
 		attempt.ledgerSeat = req.ledger === undefined ? null : await seatAttempt(req.ledger);
 		const ledgerMember = attempt.ledgerSeat?.member;
+		if (attempt.ledgerSeat !== null) {
+			const { ledger, ref, member } = attempt.ledgerSeat;
+			attempt.directives = createDirectiveRecorder({ ledger, collective: ref.collective, member });
+		}
 		buildSpec = () =>
 			buildDispatchWorkerSpec(
 				{

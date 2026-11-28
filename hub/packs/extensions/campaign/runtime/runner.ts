@@ -220,7 +220,7 @@ async function runEntry(
 		const started = Date.now();
 		const { id } = await runs.start({
 			prompt: input.prompt,
-			target: entry.target,
+			connection: entry.target,
 			model: entry.model,
 			...(entry.thinking !== null ? { thinking: entry.thinking } : {}),
 			cwd: { path: project },

@@ -13,7 +13,6 @@ import type {
 } from "@pancode/sdk/extension";
 import type { UnixSocketMode } from "../../core/sandbox/types.js";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
-import type { ExtensionServiceHost } from "./host-services.js";
 import type { ExtensionCommandRow, PromptRef } from "./operator-commands.js";
 import {
 	type ExtensionHookOutcome,
@@ -24,6 +23,7 @@ import {
 } from "./operator-runtime-v2.js";
 import type { ExtensionKeyClaims } from "./services/keys.js";
 import type { ExtensionSurfaceModel } from "./surface-model.js";
+import type { ExtensionServiceHost } from "./types.js";
 
 export type OperatorExtensionsOptions = Pick<
 	OperatorRuntimeV2Options,

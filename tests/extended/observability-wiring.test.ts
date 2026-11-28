@@ -15,7 +15,7 @@ import {
 	createChatTurnUsage,
 	createTurnObservations,
 	subscribeExtensionObservations,
-} from "../../src/domains/extensions/bus-observations.js";
+} from "../../src/tools/extension-observations.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "pancode-telemetry-wiring-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -59,7 +59,7 @@ describe("turn observations", () => {
 			},
 			costUsd: null,
 			model: "m",
-			target: "t",
+			connection: "t",
 		});
 		equal(end?.event === "turn_end" ? end.outcome : null, "aborted");
 		usage.observe({ type: "agent_start" });

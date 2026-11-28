@@ -653,7 +653,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 			</Suspense>
 			{/* The right sidebar, the left rail's mirror in the same chrome. Pages portal into its body. */}
 			{docked && pageAside && authed ? (
-				<aside className="wb-aside" aria-label="This task and project" inert={layered} hidden={!asideExpanded}>
+				<aside className="wb-aside" aria-label="This session and project" inert={layered} hidden={!asideExpanded}>
 					<Splitter spec={RIGHT_SIDEBAR} edge="start" label="Resize right sidebar" host=".wb" onCollapse={toggleAside} />
 					<div className="wb-aside__slot" ref={setAsideSlot} />
 				</aside>

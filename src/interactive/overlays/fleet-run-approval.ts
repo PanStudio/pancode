@@ -146,8 +146,8 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 			: formatTargetLabel(step.route.targetId, step.route.wireModelId, { abbreviate: false });
 	const node = step.route === undefined ? "" : `${sep()}node ${step.route.nodeId}`;
 	const declaredRoute =
-		step.target !== undefined
-			? `${sep()}connection ${step.target}`
+		step.connection !== undefined
+			? `${sep()}connection ${step.connection}`
 			: step.profile !== undefined
 				? `${sep()}profile ${step.profile}`
 				: "";

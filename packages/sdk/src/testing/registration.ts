@@ -22,15 +22,30 @@ const MAX_INTERVIEWS = 16;
 const MAX_DISPOSERS = 8;
 const FREE_NAME = /^[a-z][a-z0-9_.-]{0,63}$/;
 
-/** The registration rules PanCode's runtime child applies, for a host that runs the factory in process. */
-export function createRuntimeRegistration(declaration: ExtensionRuntimeDeclarationV2): RuntimeRegistration {
-	const commands: RuntimeRegistration["commands"] = new Map();
-	const observers: RuntimeRegistration["observers"] = new Map();
-	const hooks: RuntimeRegistration["hooks"] = new Map();
-	const tools: RuntimeRegistration["tools"] = new Map();
-	const actions: RuntimeRegistration["actions"] = new Map();
-	const interviews: RuntimeRegistration["interviews"] = new Map();
-	const disposers: RuntimeRegistration["disposers"] = [];
+/** The handler tables a registration fills; a host that keeps its own passes them in. */
+export type RuntimeRegistrationTables = Pick<
+	RuntimeRegistration,
+	"commands" | "observers" | "hooks" | "tools" | "actions" | "interviews"
+>;
+
+/**
+ * The registration rules PanCode's runtime child applies, for a host that runs the factory in process.
+ * PanCode's child loads this module as src/domains/extensions/runtime-registration.mjs, which the build
+ * generates from this file.
+ */
+export function createRuntimeRegistration(
+	declaration: ExtensionRuntimeDeclarationV2,
+	tables: RuntimeRegistrationTables = {
+		commands: new Map(),
+		observers: new Map(),
+		hooks: new Map(),
+		tools: new Map(),
+		actions: new Map(),
+		interviews: new Map(),
+	},
+	disposers: RuntimeRegistration["disposers"] = [],
+): RuntimeRegistration {
+	const { commands, observers, hooks, tools, actions, interviews } = tables;
 	let registering = true;
 	const declared = {
 		commands: declaration.commands.map((command) => command.name),
@@ -90,6 +105,9 @@ export function createRuntimeRegistration(declaration: ExtensionRuntimeDeclarati
 			for (const workspace of declaration.workspaces)
 				for (const binding of workspace.keys ?? [])
 					if (!actions.has(binding.action)) throw new Error(`workspace key names an unregistered action: ${binding.action}`);
+			for (const binding of declaration.keys ?? [])
+				if (!actions.has(binding.action))
+					throw new Error(`key ${binding.key} names an unregistered action: ${binding.action}`);
 		},
 	};
 }

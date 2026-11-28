@@ -55,7 +55,7 @@ function SystemTabs() {
 			<NavLink end to="/system">
 				System health
 			</NavLink>
-			<NavLink to="/system/interop">Other coding agents</NavLink>
+			<NavLink to="/system/interop">External coding agents</NavLink>
 		</nav>
 	);
 }

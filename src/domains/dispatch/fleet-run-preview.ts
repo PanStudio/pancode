@@ -75,7 +75,7 @@ export interface FleetRunPreviewStep {
 	writes: ReadonlyArray<string> | undefined;
 	/** Loop membership for a node a bounded loop unrolled to. */
 	loop?: { loopId: string; role: "check" | "repair"; attempt: number };
-	target?: string;
+	connection?: string;
 	profile?: string;
 	gate?: { path: string; commandId: string } | { gateId: string; path: string };
 	plan?: { roster: ReadonlyArray<string>; maxTasks: number; proposals: boolean };
@@ -142,7 +142,7 @@ export interface FleetRunPreviewInput {
 		/** The compiled step task; a route preview validates the request it would send, and an empty task is refused. */
 		task: string;
 		scope: "readonly" | "workspace";
-		target?: string;
+		connection?: string;
 		profile?: string;
 		ledger?: DispatchRequest["ledger"];
 	}) => FleetRunPreviewRoute | null;
@@ -263,7 +263,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 					task: step.task,
 					scope: step.scope,
 					...(ledger !== undefined ? { ledger } : {}),
-					...(step.target !== undefined ? { target: step.target } : {}),
+					...(step.connection !== undefined ? { connection: step.connection } : {}),
 					...(step.profile !== undefined ? { profile: step.profile } : {}),
 				});
 				if (route !== null) routes.set(step.id, route);
@@ -382,7 +382,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 					...base,
 					kind: "agent" as const,
 					agentId: step.agentId,
-					...(step.target !== undefined ? { target: step.target } : {}),
+					...(step.connection !== undefined ? { connection: step.connection } : {}),
 					...(step.profile !== undefined ? { profile: step.profile } : {}),
 					...(step.plan !== undefined ? { plan: { ...step.plan, roster: [...step.plan.roster] } } : {}),
 					...(route !== null ? { route } : {}),
@@ -456,7 +456,7 @@ export function fleetRouteResolver(
 				...(step.ledger !== undefined ? { ledger: step.ledger } : {}),
 				...(turnConstraints !== undefined ? { turnConstraints } : {}),
 				...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-				...(step.target !== undefined ? { target: step.target } : {}),
+				...(step.connection !== undefined ? { target: step.connection } : {}),
 				...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 			},
 			roleFacts,

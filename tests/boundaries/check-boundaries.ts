@@ -792,11 +792,7 @@ const FUNCTION_LINE_CEILING = 500;
  * by where it sits: `<iife>`, `<withLock callback>` for an argument to `withLock(...)`, else `<anonymous>`; a name
  * repeated in one file takes `[2]`, `[3]` in source order.
  */
-const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([
-	["src/engine/loop-guard.ts#createLoopGuardRegistration", 1422],
-	["src/tools/gateway/index.ts#createGatewayTool", 857],
-	["src/tools/gateway/mcp-capabilities.ts#createMcpCapabilitySource", 1673],
-]);
+const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([]);
 
 function memberNameText(name: ts.PropertyName | ts.BindingName, tree: ts.SourceFile): string {
 	return ts.isIdentifier(name) ||

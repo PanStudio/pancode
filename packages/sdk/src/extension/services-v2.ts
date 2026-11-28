@@ -14,8 +14,8 @@ export type ExtensionWorkPlace = "workspace" | { worktree: string; sub?: string 
 
 export interface ExtensionRunRequest {
 	prompt: string;
-	/** With `model`, or neither: then `run` resolves the operator's default target and model as a headless run would. */
-	target?: string;
+	/** With `model`, or neither: then `run` resolves the operator's default connection and model as a headless run would. */
+	connection?: string;
 	model?: string;
 	thinking?: string;
 	/** Defaults to the workspace. */

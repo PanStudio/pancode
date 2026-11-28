@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "66d8484b93766b8f8c26caa94187b8425cd00ccd7284a13831d7e19033f28cba",
+		"sha256": "7733057874f9a1df690c93ba934510dfe3ef7430420a8a6f22bf147e02520478",
 		"rows": 48,
 		"revoked": 0
 	},
@@ -18,7 +18,7 @@
 			"source": {
 				"path": "hub/packs/extensions/arena"
 			},
-			"sha256": "41079852225ff939ac0fb5ca6cf9f8175e1425b282ba472e08f571d8c43ec548",
+			"sha256": "4afa88c379881b8d54c8858498ce0bff0e959bf60a599c34d456f94d61ba1e9f",
 			"install": "pancode hub install extension:arena"
 		},
 		{
@@ -33,7 +33,7 @@
 			"source": {
 				"path": "hub/packs/extensions/campaign"
 			},
-			"sha256": "d9e5d2b7eaa11a269e069eb967f30bed0a1e5c098e080325df7c6799a51eadef",
+			"sha256": "74854e69eb25a4a0bb2af4b3edaa9f8cc612de4e0dd2a839c6473d3fc66e851b",
 			"install": "pancode hub install extension:campaign"
 		},
 		{
@@ -78,7 +78,7 @@
 			"source": {
 				"path": "hub/packs/extensions/research"
 			},
-			"sha256": "87275c4d3e61be3655be7d09428b652646116eef5050d6728e6a5040e34de345",
+			"sha256": "e5caa7912e6a8569c2bc3f03afc72e3f0ead925a4d3926b0fb10fca2488b18b5",
 			"install": "pancode hub install extension:research"
 		},
 		{
@@ -403,7 +403,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/extension-authoring"
 			},
-			"sha256": "cea3391c2b6e438b9dde66e272783513c208114df09abc7aad76700d8fb69d7d",
+			"sha256": "4a8ae7203d8e0d3165a4a4113137fd1a68f0784b8ad2e274a9efa6005526c653",
 			"install": "pancode hub install skill:extension-authoring"
 		},
 		{
@@ -478,7 +478,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "49f59dfc1db0fcf26617722b716ecb5be5eef7270f7b089fa0b518ffd0f8b35d",
+			"sha256": "1a6da4fe2f5d5e0b1093cae3e5dd4dd63943f68ee06f7baf88e38168009a387f",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{
@@ -493,7 +493,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-test"
 			},
-			"sha256": "30072f40e0dc3b2b5326d5a7efaa8a2f4772e1353499b0c3837a37483450a2de",
+			"sha256": "4f33af07ec1139716be4c1e732f8ea225cdce930faff21af0e14612cbb52c77a",
 			"install": "pancode hub install skill:pancode-test"
 		},
 		{

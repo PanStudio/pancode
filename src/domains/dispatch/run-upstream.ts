@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { gatewayRoutingObservationFromRecord, gatewayRoutingObservationLabel } from "../../core/gateway-routing.js";
+import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
 import { responseModelIdObservationFromRecord } from "../../core/response-model-id.js";
 import { callLevelUpstreamResponses, type RunResult } from "./types.js";
 
@@ -33,16 +33,16 @@ export function callReportedModelLabel(reported: ReadonlyArray<string | null>): 
 	return `${RESPONSE_MODEL_ID_PREFIX}${countedLabels(labels).join(",")}`;
 }
 
-/** Human projection of the gateway routes a run's calls took, each distinct route once. */
-export function runGatewayRoutingLabel(result: Pick<RunResult, "upstreamResponses">): string | null {
+/** Human projection of the model-router routes a run's calls took, each distinct route once. */
+export function runModelRoutingLabel(result: Pick<RunResult, "upstreamResponses">): string | null {
 	const observations = callLevelUpstreamResponses(result.upstreamResponses ?? [])
-		.map((response) => gatewayRoutingObservationFromRecord(response as unknown as Record<string, unknown>))
+		.map((response) => modelRoutingObservationFromRecord(response as unknown as Record<string, unknown>))
 		.filter((observation) => observation !== null);
 	if (observations.length === 0) return null;
 	const routes = new Map<string, { count: number; overheadMs?: { min: number; max: number } }>();
 	for (const observation of observations) {
 		const { overheadMs, ...route } = observation;
-		const label = gatewayRoutingObservationLabel(route);
+		const label = modelRoutingObservationLabel(route);
 		const group = routes.get(label) ?? { count: 0 };
 		group.count += 1;
 		if (overheadMs !== undefined) {

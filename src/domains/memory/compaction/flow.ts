@@ -23,7 +23,6 @@ import {
 	applyModelCapabilityPatch,
 	endpointCapacitiesForStatuses,
 	endpointCapacityFor,
-	gatewayEndpointKey,
 	LOCAL_API_KEY_FALLBACK,
 	modelEndpointKey,
 	prepareBackgroundModelMetadata,
@@ -33,6 +32,7 @@ import {
 	resolveModelReference,
 	resolveRuntimeTarget,
 	resolveSideCallAuth,
+	routerEndpointKey,
 	targetRequiresAuth,
 } from "../../providers/index.js";
 import type { SchedulingContract } from "../../scheduling/contract.js";
@@ -203,7 +203,7 @@ async function resolveCompactionModel(
 			runtime: route.runtime,
 			discoveredSlots: status.probeCapabilities?.parallelSlots,
 		}) ??
-		(endpointKey === null ? undefined : endpointCapacitiesForStatuses(providers.list())[gatewayEndpointKey(endpointKey)]);
+		(endpointKey === null ? undefined : endpointCapacitiesForStatuses(providers.list())[routerEndpointKey(endpointKey)]);
 	return {
 		model,
 		...pricingBasisFields(route),

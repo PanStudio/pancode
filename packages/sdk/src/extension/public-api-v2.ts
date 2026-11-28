@@ -81,7 +81,7 @@ export interface ExtensionUsage {
 	cacheWriteTokens: FactSum;
 	costUsd: FactSum | null;
 	model: string | null;
-	target: string | null;
+	connection: string | null;
 }
 
 /**
@@ -231,7 +231,7 @@ export interface ExtensionContinuationToolCall {
 
 /**
  * The model a hook's call or turn runs on, present on every hook event from
- * PanCode 0.8.4: `id` (wire model id), `target`, `contextWindow` (effective
+ * PanCode 0.8.4: `id` (wire model id), `connection`, `contextWindow` (effective
  * tokens, null when unknown), `thinkingLevel` (what requests carry),
  * `promptCaching` (false only when the route turns caching off) and `tier`
  * (`small`, `standard` or `frontier`; the operator's `models.<id>.tier` or

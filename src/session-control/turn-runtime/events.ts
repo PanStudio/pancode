@@ -10,8 +10,8 @@ import { performance } from "node:perf_hooks";
 import { replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
-import { gatewayRoutingObservationFromRecord, gatewayRoutingObservationLabel } from "../../core/gateway-routing.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
+import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -259,14 +259,14 @@ export function createAgentEventHandler(
 					targetId: scope.localRuntime.targetId,
 				},
 			});
-			const gatewayRouting = gatewayRoutingObservationFromRecord(
+			const gatewayRouting = modelRoutingObservationFromRecord(
 				enrichedEvent.message as unknown as Record<string, unknown>,
 			);
 			if (
 				gatewayRouting !== null &&
 				((gatewayRouting.attemptedFallbacks ?? 0) > 0 || (gatewayRouting.attemptedRetries ?? 0) > 0)
 			) {
-				deps.emitNotice(`[PanCode] ${gatewayRoutingObservationLabel(gatewayRouting)}`, "info", HOST_STATUS_NOTICE_KEY);
+				deps.emitNotice(`[PanCode] ${modelRoutingObservationLabel(gatewayRouting)}`, "info", HOST_STATUS_NOTICE_KEY);
 			}
 			// The estimate goes to the call's settlement, where the read model folds it; it never rides on the message,
 			// so no reader sums it beside the provider's usage (#423, #430, #434).

@@ -74,7 +74,7 @@ export const AcpSafeSettings = Type.Object(
 );
 export type AcpSafeSettings = Static<typeof AcpSafeSettings>;
 
-/** One configured target in `_pancode/targets/list`. */
+/** One configured connection in `_pancode/connections/list`. */
 export const AcpTarget = Type.Object(
 	{
 		id: Type.String({ maxLength: ACP_MAX_TARGET_ID_BYTES }),
@@ -102,20 +102,20 @@ export const AcpTarget = Type.Object(
 	closed,
 );
 export type AcpTarget = Static<typeof AcpTarget>;
-/** The result of `_pancode/targets/list`. `_meta["pancode/truncated"]` marks a list cut at the line budget. */
+/** The result of `_pancode/connections/list`. `_meta["pancode/truncated"]` marks a list cut at the line budget. */
 export const AcpTargetList = Type.Object(
 	{
-		targets: Type.Array(AcpTarget, { maxItems: ACP_MAX_TARGETS }),
+		connections: Type.Array(AcpTarget, { maxItems: ACP_MAX_TARGETS }),
 		_meta: Type.Optional(Type.Object({ [ACP_TRUNCATED_META_KEY]: Type.Optional(Type.Boolean()) }, closed)),
 	},
 	closed,
 );
 export type AcpTargetList = Static<typeof AcpTargetList>;
 
-/** The result of `_pancode/targets/probe`. */
+/** The result of `_pancode/connections/probe`. */
 export const AcpTargetProbe = Type.Object(
 	{
-		targetId: Type.String({ maxLength: ACP_MAX_TARGET_ID_BYTES }),
+		connectionId: Type.String({ maxLength: ACP_MAX_TARGET_ID_BYTES }),
 		healthy: Type.Boolean(),
 		latencyMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
 		reason: Type.Union([

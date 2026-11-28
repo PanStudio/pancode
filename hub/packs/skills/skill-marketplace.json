@@ -1,5 +1,5 @@
 {
-	"generatedBy": "pnpm run skills:pin",
+	"generatedBy": "pnpm run hub:skill:pin",
 	"skills": [
 		{
 			"name": "ast-grep",

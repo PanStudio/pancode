@@ -40,7 +40,7 @@ import { unobservedRunUsageFacts } from "./run-call-usage.js";
 import { labelledRunHashes, undeclaredRunHashes } from "./run-hashes.js";
 import { receiptEnvelopeSummary } from "./run-receipt-summary.js";
 import type { RunTelemetryJournal } from "./run-telemetry.js";
-import { runGatewayRoutingLabel, runResponseModelIdObservationLabel } from "./run-upstream.js";
+import { runModelRoutingLabel, runResponseModelIdObservationLabel } from "./run-upstream.js";
 import type { RunRegistry } from "./state.js";
 import type {
 	RunEnvelope,
@@ -406,7 +406,7 @@ export function settleFinishedRun(
 			context: contextOf(receipt),
 			upstream: {
 				responseModelIds: diagnostic(runResponseModelIdObservationLabel(receipt)),
-				gatewayRoutes: diagnostic(runGatewayRoutingLabel(receipt)),
+				gatewayRoutes: diagnostic(runModelRoutingLabel(receipt)),
 			},
 			blockedAttempts: settledBlockedAttempts(receipt.safety?.blockedAttempts ?? []),
 			...(receipt.safety?.guardBlockedAttempts?.length

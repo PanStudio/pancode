@@ -83,8 +83,8 @@ export function defaultModelTier(facts: ModelTierFacts): ModelTier {
 export interface ModelRunInfo {
 	/** Wire model id. */
 	id: string;
-	/** Target id the model is served through. */
-	target: string;
+	/** Connection id the model is served through. */
+	connection: string;
 	/** Effective context window in tokens, or null when nothing reported one. */
 	contextWindow: number | null;
 	/** The thinking level the requests actually carry after the model's limits. */
@@ -105,7 +105,7 @@ interface ModelRunFacts {
 function modelRunInfo(facts: ModelRunFacts, contextWindow: number): ModelRunInfo {
 	return {
 		id: facts.wireModelId,
-		target: facts.targetId,
+		connection: facts.targetId,
 		contextWindow: contextWindow > 0 ? contextWindow : null,
 		thinkingLevel: facts.effectiveThinkingLevel,
 		promptCaching: facts.promptCaching ?? true,
@@ -144,9 +144,9 @@ export function snapshotModelInfo(snapshot: ModelRunFacts & { capabilities: { co
 export function parseModelRunInfo(value: unknown): ModelRunInfo | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const record = value as Record<string, unknown>;
-	const { id, target, contextWindow, thinkingLevel, promptCaching, tier } = record;
+	const { id, connection, contextWindow, thinkingLevel, promptCaching, tier } = record;
 	if (typeof id !== "string" || id.length === 0 || id.length > 512) return null;
-	if (typeof target !== "string" || target.length === 0 || target.length > 512) return null;
+	if (typeof connection !== "string" || connection.length === 0 || connection.length > 512) return null;
 	if (
 		contextWindow !== null &&
 		(typeof contextWindow !== "number" || !Number.isFinite(contextWindow) || contextWindow <= 0)
@@ -155,5 +155,5 @@ export function parseModelRunInfo(value: unknown): ModelRunInfo | null {
 	if (typeof thinkingLevel !== "string" || !(THINKING_LEVELS as ReadonlyArray<string>).includes(thinkingLevel))
 		return null;
 	if (typeof promptCaching !== "boolean" || !isModelTier(tier)) return null;
-	return { id, target, contextWindow, thinkingLevel: thinkingLevel as ThinkingLevel, promptCaching, tier };
+	return { id, connection, contextWindow, thinkingLevel: thinkingLevel as ThinkingLevel, promptCaching, tier };
 }

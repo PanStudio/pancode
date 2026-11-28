@@ -3,7 +3,7 @@
 import { match } from "node:assert/strict";
 import { test } from "node:test";
 import { compile } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 
 test("no-edit convention scope reaches yolo prompts with mutation tools available", () => {
 	const prompt = compile(loadFragments(), {

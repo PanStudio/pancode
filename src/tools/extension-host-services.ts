@@ -6,22 +6,24 @@
  * serves one host; each call names the extension, session and workspace it runs for.
  */
 import { readFile } from "node:fs/promises";
-import type {
-	ExtensionCompletion,
-	ExtensionCompletionRequest,
-	ExtensionEmbeddingRequest,
-} from "@pancode/sdk/extension";
-import type { ExtensionBlobRequest, ExtensionRuntimeDeclarationV2 } from "@pancode/sdk/pack";
+import type { ExtensionCompletion, ExtensionCompletionRequest } from "@pancode/sdk/extension";
+import type { ExtensionBlobRequest } from "@pancode/sdk/pack";
 import { RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
-import { samplerTemperature } from "../../core/sampler-support.js";
-import { validateBlobName, validateTagName } from "../../core/store-paths.js";
-import type { TelemetryContext } from "../../core/telemetry/context.js";
-import { pricingBasisFields } from "../../core/telemetry/pricing.js";
-import type { CallMessageObserver, TelemetryCall } from "../../core/telemetry/producer.js";
-import { beginCall, processTelemetryContext } from "../../core/telemetry/producer.js";
-import { completeEngineText } from "../../engine/ai.js";
-import { resolveEffectivePricing } from "../providers/catalog.js";
-import type { EmbeddingResponse } from "../providers/embedding/types.js";
+import { samplerTemperature } from "../core/sampler-support.js";
+import { validateBlobName, validateTagName } from "../core/store-paths.js";
+import type { TelemetryContext } from "../core/telemetry/context.js";
+import { pricingBasisFields } from "../core/telemetry/pricing.js";
+import type { CallMessageObserver, TelemetryCall } from "../core/telemetry/producer.js";
+import { beginCall, processTelemetryContext } from "../core/telemetry/producer.js";
+import { assignExtensionModel, readExtensionInstallRecord } from "../domains/extensions/state.js";
+import type {
+	ExtensionListOptions,
+	ExtensionModelAssignment,
+	ExtensionMutationResult,
+	ExtensionServiceBinding,
+	ExtensionServiceHost,
+} from "../domains/extensions/types.js";
+import { resolveEffectivePricing } from "../domains/providers/catalog.js";
 import {
 	applyModelCapabilityPatch,
 	modelEndpointKey,
@@ -29,41 +31,18 @@ import {
 	type ResolvedRuntimeTarget,
 	refineRuntimeTargetWithModelHints,
 	resolveRuntimeTarget,
-} from "../providers/index.js";
-import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../providers/side-call-auth.js";
-import type { SessionContract } from "../session/contract.js";
-import type { StoreBackend } from "../store/index.js";
-import { openStoreBackend } from "../store/index.js";
-import { callSettlementFromMessage, reportedModelFromMessage, sideCallShutdownCause } from "../telemetry/call-facts.js";
-import type { TelemetryContract } from "../telemetry/contract.js";
-import { assignExtensionModel, readExtensionInstallRecord } from "./state.js";
-import type {
-	ExtensionListOptions,
-	ExtensionLoadScope,
-	ExtensionModelAssignment,
-	ExtensionMutationResult,
-} from "./types.js";
-
-/** What one runtime's calls run for. */
-export interface ExtensionServiceBinding {
-	extensionId: string;
-	scope: ExtensionLoadScope;
-	sessionId: string | null;
-	workspace: string;
-	declaration: ExtensionRuntimeDeclarationV2;
-	/** Read at each call: a session may turn read-only while a runtime is up. */
-	readOnly: () => boolean;
-}
-
-export interface ExtensionServiceHost {
-	embed?(request: ExtensionEmbeddingRequest, signal: AbortSignal, workspace: string): Promise<EmbeddingResponse>;
-	complete?(
-		binding: ExtensionServiceBinding,
-		request: ExtensionCompletionRequest,
-		signal: AbortSignal,
-	): Promise<ExtensionCompletion>;
-	blobs?(binding: ExtensionServiceBinding, request: ExtensionBlobRequest, signal: AbortSignal): Promise<unknown>;
-}
+} from "../domains/providers/index.js";
+import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../domains/providers/side-call-auth.js";
+import type { SessionContract } from "../domains/session/contract.js";
+import type { StoreBackend } from "../domains/store/index.js";
+import { openStoreBackend } from "../domains/store/index.js";
+import {
+	callSettlementFromMessage,
+	reportedModelFromMessage,
+	sideCallShutdownCause,
+} from "../domains/telemetry/call-facts.js";
+import type { TelemetryContract } from "../domains/telemetry/contract.js";
+import { completeEngineText } from "../engine/ai.js";
 
 export interface ExtensionHostServicesDeps {
 	/** Absent in a host with no model routes: completions then refuse. A function loads them on first use. */
@@ -145,7 +124,7 @@ function resolveModelRoute(
  */
 export function assignExtensionServiceModel(
 	providers: ProvidersContract,
-	input: { id: string; target: string; model: string; sessionTokens?: number; declared?: number },
+	input: { id: string; connection: string; model: string; sessionTokens?: number; declared?: number },
 	options: ExtensionListOptions = {},
 ): ExtensionMutationResult & { endpoint?: string } {
 	if (input.sessionTokens !== undefined && input.declared !== undefined && input.sessionTokens > input.declared)
@@ -160,7 +139,7 @@ export function assignExtensionServiceModel(
 	let endpoint: string;
 	let model: string;
 	try {
-		const resolved = resolveModelRoute(providers, input.target, input.model);
+		const resolved = resolveModelRoute(providers, input.connection, input.model);
 		endpoint = resolved.endpoint;
 		model = resolved.route.wireModelId;
 	} catch (error) {
@@ -169,7 +148,7 @@ export function assignExtensionServiceModel(
 	const result = assignExtensionModel(
 		input.id,
 		{
-			target: input.target,
+			connection: input.connection,
 			model,
 			endpoint,
 			...(input.sessionTokens !== undefined ? { sessionTokens: input.sessionTokens } : {}),
@@ -303,12 +282,12 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			if (!pick || pick === KEEP_UNAVAILABLE) return undefined;
 			const slash = pick.indexOf("/");
 			if (slash <= 0 || slash === pick.length - 1) throw new Error(`"${pick}" is not <connection>/<model>`);
-			const target = pick.slice(0, slash);
+			const connection = pick.slice(0, slash);
 			const model = pick.slice(slash + 1);
 			if (binding.scope === "dev") {
-				const resolved = resolveModelRoute(loaded, target, model);
+				const resolved = resolveModelRoute(loaded, connection, model);
 				const record = {
-					target,
+					connection,
 					model: resolved.route.wireModelId,
 					endpoint: resolved.endpoint,
 					assignedAt: new Date().toISOString(),
@@ -318,7 +297,7 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			}
 			const assigned = assignExtensionServiceModel(
 				loaded,
-				{ id: binding.extensionId, target, model },
+				{ id: binding.extensionId, connection, model },
 				{ cwd: binding.workspace, scope: binding.scope },
 			);
 			const error = assigned.diagnostics.find((entry) => entry.type === "error");
@@ -382,16 +361,16 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			};
 			let resolved: ReturnType<typeof resolveModelRoute>;
 			try {
-				resolved = resolveModelRoute(loaded, assigned.target, assigned.model);
+				resolved = resolveModelRoute(loaded, assigned.connection, assigned.model);
 			} catch (error) {
 				throw refuse(
-					`${assigned.target}/${assigned.model} no longer resolves (${error instanceof Error ? error.message : String(error)})`,
+					`${assigned.connection}/${assigned.model} no longer resolves (${error instanceof Error ? error.message : String(error)})`,
 				);
 			}
 			const { route, endpoint } = resolved;
 			if (route.wireModelId !== assigned.model || endpoint !== assigned.endpoint)
 				throw refuse(
-					`${assigned.target}/${assigned.model} now resolves to ${endpoint} (${route.wireModelId}), not the ${assigned.endpoint} the operator approved`,
+					`${assigned.connection}/${assigned.model} now resolves to ${endpoint} (${route.wireModelId}), not the ${assigned.endpoint} the operator approved`,
 				);
 			const kbHit = loaded.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
 			const model = route.runtime.synthesizeModel(route.target, route.wireModelId, kbHit);
@@ -524,7 +503,7 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 		embed:
 			deps.embed ??
 			(async (request, signal, workspace) => {
-				const { embedForExtension } = await import("../semantic/index.js");
+				const { embedForExtension } = await import("../domains/semantic/index.js");
 				return embedForExtension({ projectRoot: workspace }, request, signal);
 			}),
 		complete,

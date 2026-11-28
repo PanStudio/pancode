@@ -1202,7 +1202,7 @@ function formatNotes(status: TargetStatus): string {
 	if (diagnostic) parts.push(diagnostic);
 	const endpoint = endpointCapacityForStatus(status);
 	if (endpoint) parts.push(`slots ${endpoint.limit}`);
-	if (status.target.gateway) parts.push("gateway");
+	if (status.target.modelRouter) parts.push("model router");
 	if (status.runtime?.auth === "oauth") parts.push("oauth");
 	if (status.runtime?.auth === "claude-cli") parts.push("claude-cli");
 	if (status.capabilities.contextWindow > 0) parts.push(formatContextWindow(status));

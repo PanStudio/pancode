@@ -92,6 +92,11 @@ export interface WorkerRunInput {
 	 * alongside concurrent peers. The ledger tool is registered either way.
 	 */
 	agentLedger?: AgentLedgerPort;
+	/**
+	 * Messages peers addressed to this run (spec 5.3): one labelled block taken at each turn boundary of the running
+	 * loop, or null when none waits. Never a steer and never a wake.
+	 */
+	peerData?: { take(): string | null };
 	/** Workspace root the result contract resolves relative paths against. */
 	cwd?: string;
 	/** Tool ids the worker is allowed to expose for this run. */

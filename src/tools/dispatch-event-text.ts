@@ -9,6 +9,6 @@ export function assistantTextFromEvent(event: unknown): string {
 
 export {
 	responseModelIdWords,
-	runGatewayRoutingLabel,
+	runModelRoutingLabel,
 	runResponseModelIdObservationLabel,
 } from "../domains/dispatch/run-upstream.js";

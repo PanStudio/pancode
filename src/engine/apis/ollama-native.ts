@@ -69,7 +69,7 @@ interface PancodeRuntimeMetadata {
 		runtimeId: string;
 		/** Present only when settings set the target lifecycle explicitly. */
 		lifecycle?: "user-managed" | "pancode-managed";
-		gateway?: boolean;
+		modelRouter?: boolean;
 		family?: string;
 		quirks?: LocalModelQuirks;
 		ollama?: { numCtx?: number };
