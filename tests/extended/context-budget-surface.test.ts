@@ -480,7 +480,6 @@ describe("native budget inspection through the registered context tool", () => {
 			network: "externally-governed-unobserved",
 			budget: "external-one-shot",
 			generatingRetry: "forbidden",
-			modelCatalog: "static",
 		};
 		strictEqual((await inspect(f.registry)).payload.status, "unsupported");
 		f.state.runtime = null;

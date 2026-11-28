@@ -48,13 +48,6 @@ export function runtimeLimitations(runtimeKind: RunKind, runtimeId: string): str
 			"Pi CLI owns its tools; PanCode can select a built-in read-only allowlist, but cannot mediate individual calls or confine edits to declared write roots",
 		];
 	}
-	if (runtimeKind === "subprocess" && runtimeId === "antigravity-code") {
-		return [
-			"Antigravity CLI owns its internal tools, network activity, prompts, and approvals; PanCode observes only structured stream output and does not provide per-tool mediation or complete tool telemetry",
-			"Antigravity resumes a conversation only when the caller supplies its id explicitly",
-			"Antigravity runs are one-shot and never retried automatically",
-		];
-	}
 	// HTTP/native runtimes run through pi-agent-core, which PanCode observes and
 	// controls directly, so there are no runtime-imposed dispatch limitations.
 	return [];
@@ -111,7 +104,7 @@ export function assertRuntimeCanHonorWorkerPermissionMode(
 
 /**
  * Fail closed when writeRoots are requested on a runtime that cannot enforce
- * them. Subprocess runtimes (claude-code, antigravity) run their own tool loop
+ * them. Subprocess runtimes (claude-code, codex-cli) run their own tool loop
  * without PanCode per-tool mediation, so a write-root confinement they cannot
  * honor is refused at admission rather than silently ignored. Mirrors
  * assertToolProfileEnforceable. Native (http) and claude-sdk runtimes mediate

@@ -78,22 +78,19 @@ it("folds two credentials that report the same account, keeping the labelled one
 it("keeps genuinely different accounts apart", () => {
 	const claude = snapshot("claude-code", "Claude Code", ANTHROPIC_WINDOWS);
 	const codex = snapshot("codex", "Codex", [window("weekly", "Weekly", 76)]);
-	const antigravity = snapshot("antigravity", "Antigravity", [
-		window("session", "5h", 0),
-		window("weekly", "Weekly", 73),
-	]);
+	const copilot = snapshot("copilot", "Copilot", [window("session", "5h", 0), window("weekly", "Weekly", 73)]);
 
-	assert.equal(foldDuplicateAccounts([claude, codex, antigravity]).length, 3);
+	assert.equal(foldDuplicateAccounts([claude, codex, copilot]).length, 3);
 });
 
 it("builds a compact footer segment, showing 5h only where a provider reports one", () => {
 	const segment = footerQuotaSegment([
 		snapshot("claude-code", "Claude Code", ANTHROPIC_WINDOWS, { plan: "Max" }),
 		snapshot("codex", "Codex", [window("weekly", "Weekly", 76)]),
-		snapshot("antigravity", "Antigravity", [window("session", "5h", 0), window("weekly", "Weekly", 73)]),
+		snapshot("copilot", "Copilot", [window("session", "5h", 0), window("weekly", "Weekly", 73)]),
 	]);
 
-	assert.equal(segment, "Claude 5h 6% used/wk 9% used · Codex wk 76% used · Antigravity 5h 0% used/wk 73% used");
+	assert.equal(segment, "Claude 5h 6% used/wk 9% used · Codex wk 76% used · Copilot 5h 0% used/wk 73% used");
 });
 
 it("falls back to the busiest window when a provider names neither session nor weekly", () => {

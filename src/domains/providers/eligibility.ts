@@ -15,8 +15,7 @@ export function isConnectionEligibleRuntime(runtime: RuntimeDescriptor): boolean
 		runtime.id === "claude-code" ||
 		runtime.id === "codex-cli" ||
 		runtime.id === "opencode-cli" ||
-		runtime.id === "pi-cli" ||
-		runtime.id === "antigravity-code"
+		runtime.id === "pi-cli"
 	);
 }
 
