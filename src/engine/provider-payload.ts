@@ -519,7 +519,8 @@ export function firstToolRoundAttempt(
 }
 
 /**
- * Retry only a rejected routing parameter before output, with one auto attempt (#426). On a route where "none" is
+ * Retry only a rejected routing parameter before output, with one auto attempt (#426); a rejected named completions
+ * choice first retries with its narrowed fallback, which takes that auto attempt if refused too. On a route where "none" is
  * known to re-render, a text-only round first asks with "auto" beside the lockout directive, which keeps the cached
  * prefix; a reply that calls a tool anyway is discarded and the round is sent again with "none".
  */
@@ -564,6 +565,42 @@ export function streamToolRound(
 		if (event.type === "error") Object.assign(event.error, { toolRounds: records });
 		return event;
 	};
+	/**
+	 * The request to send after a refusal of this request's routing parameter before any output, or undefined when the
+	 * event is not such a refusal or the request already asked with auto. A refused named choice moves to its narrowed
+	 * fallback and is remembered for the route; any other refused choice is remembered and retried with auto.
+	 */
+	const refusedRetry = (event: AssistantMessageEvent, request: ControlledRequest): ControlledRequest | undefined => {
+		if (event.type !== "error") return undefined;
+		const message = event.error.errorMessage ?? "";
+		const choice = request.options?.toolChoice;
+		// Pi serializes some HTTP 400s as bare parameter errors. Match that
+		// spelling as well, but never retry auth/rate/server failures (#426).
+		const status = /\b[45]\d\d\b/u.exec(message)?.[0];
+		const rejected =
+			/tool[_ ]choice/iu.test(message) &&
+			(status === "400" ||
+				(status === undefined &&
+					/unsupported parameter|not supported|invalid.*tool_choice|must be specified with.*tools|not found in.*tools.*parameter/iu.test(
+						message,
+					)));
+		if (!rejected || choice === undefined || choice === "auto") return undefined;
+		try {
+			observeRetry?.(event.error);
+		} catch {
+			/* Telemetry cannot change provider retry behavior (#434). */
+		}
+		const reason = (message.split("\n\n")[0] ?? message).slice(0, 512);
+		const fallback = request.fallback;
+		if (fallback !== undefined) rememberNamedChoiceRejection(model, connectionId, reason);
+		else rejectedChoices.set(choiceKey(model, connectionId, choice === "none" ? "none" : "forced"), reason);
+		const retry: ControlledRequest =
+			fallback !== undefined
+				? { ...fallback, ...(request.toolRounds ? { toolRounds: request.toolRounds } : {}) }
+				: { ...request, options: { ...request.options, toolChoice: "auto" } };
+		records.push({ ...initial, choice: retry.options?.toolChoice ?? null, attempt: 1, downgradeReason: reason });
+		return retry;
+	};
 	void (async () => {
 		let source: AssistantMessageEventStream | undefined;
 		try {
@@ -585,52 +622,31 @@ export function streamToolRound(
 				}
 				records.push({ ...initial, attempt: 1 });
 			}
+			let request = controlled;
 			source = observed(controlled);
-			let held: AssistantMessageEvent[] | null = [];
-			for await (const event of source) {
-				if (held !== null && event.type === "start") {
-					held.push(annotate(event));
-					continue;
-				}
-				const message = event.type === "error" ? (event.error.errorMessage ?? "") : "";
-				const choice = controlled.options?.toolChoice;
-				// Pi serializes some HTTP 400s as bare parameter errors. Match that
-				// spelling as well, but never retry auth/rate/server failures (#426).
-				const status = /\b[45]\d\d\b/u.exec(message)?.[0];
-				const rejected =
-					/tool[_ ]choice/iu.test(message) &&
-					(status === "400" ||
-						(status === undefined &&
-							/unsupported parameter|not supported|invalid.*tool_choice|must be specified with.*tools|not found in.*tools.*parameter/iu.test(
-								message,
-							)));
-				if (held !== null && rejected && choice !== undefined && choice !== "auto") {
-					try {
-						if (event.type === "error") observeRetry?.(event.error);
-					} catch {
-						/* Telemetry cannot change provider retry behavior (#434). */
+			// A refused named choice retries with its narrowed fallback, which may be refused in turn and retry with auto.
+			for (;;) {
+				let retry: ControlledRequest | undefined;
+				let held: AssistantMessageEvent[] | null = [];
+				for await (const event of source) {
+					if (held !== null && event.type === "start") {
+						held.push(annotate(event));
+						continue;
 					}
-					const reason = (message.split("\n\n")[0] ?? message).slice(0, 512);
-					const fallback = controlled.fallback;
-					if (fallback !== undefined) rememberNamedChoiceRejection(model, connectionId, reason);
-					else rejectedChoices.set(choiceKey(model, connectionId, choice === "none" ? "none" : "forced"), reason);
-					const retry: ControlledRequest =
-						fallback !== undefined
-							? { ...fallback, ...(controlled.toolRounds ? { toolRounds: controlled.toolRounds } : {}) }
-							: { ...controlled, options: { ...controlled.options, toolChoice: "auto" } };
-					const retryChoice = retry.options?.toolChoice ?? null;
-					records.push({ ...initial, choice: retryChoice, attempt: 1, downgradeReason: reason });
-					source = invoke(retry);
-					for await (const retryEvent of source) output.push(annotate(retryEvent));
+					retry = held === null ? undefined : refusedRetry(event, request);
+					if (retry !== undefined) break;
+					if (held !== null) for (const pending of held) output.push(pending);
+					held = null;
+					output.push(annotate(event));
+				}
+				if (retry === undefined) {
+					if (held !== null) for (const pending of held) output.push(pending);
 					output.end(Object.assign(await source.result(), { toolRounds: records }));
 					return;
 				}
-				if (held !== null) for (const pending of held) output.push(pending);
-				held = null;
-				output.push(annotate(event));
+				request = retry;
+				source = invoke(retry);
 			}
-			if (held !== null) for (const pending of held) output.push(pending);
-			output.end(Object.assign(await source.result(), { toolRounds: records }));
 		} catch (error) {
 			// A thrown delegate must settle the stream too, including the retry;
 			// preserve the provider fault instead of leaving the agent waiting (#426).

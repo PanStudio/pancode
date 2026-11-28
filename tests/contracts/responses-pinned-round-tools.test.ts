@@ -236,3 +236,61 @@ test("completions: a terminal handoff names its tool over the full list and narr
 	);
 	deepStrictEqual(JSON.parse(stdout), ["required", ["extension_desk__next_step"], rejection, true]);
 });
+
+test("completions: a pinned round refused in both the object and the required form still answers on auto", async (t) => {
+	const env = await isolatePancodeEnv("pancode-completions-double-refusal-");
+	t.after(() => env.restore());
+	const model = catalog("openrouter", "google/gemini-2.5-flash");
+	const connectionId = "completions-double-refusal";
+	const refusals = [
+		"400 Invalid tool_choice type: 'object'. Supported string values: none, auto",
+		"400 Invalid tool_choice 'required'. Supported string values: none, auto",
+	];
+	const sent: unknown[] = [];
+	const controlled = applyToolRounds(model, context(model), { apiKey: "fixture" }, [pinned], connectionId);
+	const result = await streamToolRound(
+		model,
+		controlled,
+		(request) => {
+			sent.push(request.options?.toolChoice);
+			const refusal = refusals[sent.length - 1];
+			const events = createAssistantMessageEventStream();
+			const message = {
+				role: "assistant" as const,
+				content: [],
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				usage: { ...usage, cost: zeroCost },
+				stopReason: refusal === undefined ? ("stop" as const) : ("error" as const),
+				...(refusal === undefined ? {} : { errorMessage: refusal }),
+				timestamp: 4,
+			};
+			events.push({ type: "start", partial: { ...message, stopReason: "stop" as const } });
+			events.push(
+				message.stopReason === "error"
+					? { type: "error", reason: "error", error: message }
+					: { type: "done", reason: "stop", message },
+			);
+			events.end(message);
+			return events;
+		},
+		connectionId,
+	).result();
+	strictEqual(result.stopReason, "stop");
+	deepStrictEqual(sent, [{ type: "function", function: { name: "extension_desk__next_step" } }, "required", "auto"]);
+	deepStrictEqual(
+		(result as { toolRounds?: Array<{ choice: unknown; attempt: number }> }).toolRounds?.map((round) => [
+			round.choice,
+			round.attempt,
+		]),
+		[
+			[{ type: "function", function: { name: "extension_desk__next_step" } }, 0],
+			["required", 1],
+			["auto", 1],
+		],
+	);
+	// Both refusals are remembered, so the next pinned round on the route asks with auto at once.
+	const after = await wire(model, [pinned], "fixture", connectionId);
+	strictEqual(after.body.tool_choice, "auto");
+});
