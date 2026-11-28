@@ -100,7 +100,10 @@ function cardImages(result: unknown): CardImage[] {
  * Rows drawing one image at most `width` columns wide, or none when the terminal draws no images. The `/view`
  * overlay uses it for a screenshot artifact.
  */
-export function inlineImageRows(image: ToolResultImage & { key: string; filename?: string }, width: number): string[] {
+export function inlineImageRows(
+	image: ToolResultImage & { key: string; filename?: string },
+	width: number,
+): readonly string[] {
 	if (getCapabilities().images === null) return [];
 	return cached(image).render(Math.max(4, Math.min(MAX_IMAGE_COLUMNS, width)));
 }

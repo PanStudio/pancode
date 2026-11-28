@@ -15,7 +15,7 @@ import { renderToolSubline } from "../../src/interactive/renderers/tool-subline.
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import { footerState as state } from "../harness/footer-fixture.js";
 
-const plain = (rows: string[]) => rows.map(stripTerminalSequences).join("\n");
+const plain = (rows: readonly string[]) => rows.map(stripTerminalSequences).join("\n");
 /** The dashboard is one fixed glance panel; it never scrolls, so one render holds every row it shows. */
 function page(snapshot: FooterDashboardRenderState, width: number, rows: number): string[] {
 	return dashboardPageViewport(snapshot, width, rows, "Alt+U");
