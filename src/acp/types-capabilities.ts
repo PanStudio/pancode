@@ -53,7 +53,7 @@ import { ACP_READOUTS_META_KEY } from "./types-readouts.js";
 /** `agentCapabilities._meta["pancode/settings"]`. */
 export const AcpSettingsCapability = Type.Object({ get_safe: Type.Boolean(), patch_safe: Type.Boolean() }, closed);
 export type AcpSettingsCapability = Static<typeof AcpSettingsCapability>;
-/** `agentCapabilities._meta["pancode/targets"]`. */
+/** `agentCapabilities._meta["pancode/connections"]`. */
 export const AcpTargetsCapability = Type.Object({ list: Type.Boolean(), probe: Type.Boolean() }, closed);
 export type AcpTargetsCapability = Static<typeof AcpTargetsCapability>;
 export const AcpSteeringCapability = Type.Object(
