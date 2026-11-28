@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type CatalogRow, parseCatalogRow } from "../../../../core/catalog-row.js";
-import { personalizeOpenRouterModels } from "../../../../engine/openrouter-catalog.js";
+import { personalizeOpenRouterModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 
 import { getCatalogModelForRuntime, synthesizeCatalogBackedModel } from "../../catalog.js";
