@@ -497,7 +497,7 @@ function deriveCollective(acc: CollectiveAcc): CollectiveView {
 	return acc.view;
 }
 
-const TERMINAL: ReadonlySet<TaskState> = new Set(["done", "failed", "cancelled", "skipped"]);
+export const TERMINAL: ReadonlySet<TaskState> = new Set(["done", "failed", "cancelled", "skipped"]);
 
 /** Pending R3 decisions (unadmitted proposals, open grants) that prevent a collective from closing normally (spec 5.2). */
 export function pendingCollectiveDecisions(view: CollectiveView): string[] {
@@ -506,9 +506,7 @@ export function pendingCollectiveDecisions(view: CollectiveView): string[] {
 		if (proposal.status === "pending") blockers.push(`proposal ${proposal.id} awaiting admission or refusal`);
 	}
 	for (const grant of view.grants) {
-		if (grant.state === "pending" || grant.state === "authorized") {
-			blockers.push(`grant ${grant.request} is ${grant.state}`);
-		}
+		if (grantOpen(grant)) blockers.push(`grant ${grant.request} is ${grant.state}`);
 	}
 	return blockers;
 }

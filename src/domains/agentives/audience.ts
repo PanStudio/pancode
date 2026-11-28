@@ -6,12 +6,13 @@
  * `visibleTo`, and so does every `refs` and `to` check on a proposal.
  */
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import type {
-	AudiencePolicy,
-	LedgerAudience,
-	LedgerAuthor,
-	LedgerBody,
-	LedgerEntry,
+import {
+	type AudiencePolicy,
+	isProposedKind,
+	type LedgerAudience,
+	type LedgerAuthor,
+	type LedgerBody,
+	type LedgerEntry,
 } from "../../lib/worker-wire/agentives.js";
 
 /**
@@ -85,10 +86,8 @@ function soleSeat(to: readonly string[] | undefined): string | null {
 	return seats.length === 1 ? (seats[0] as string) : null;
 }
 
-const PROPOSED = new Set<LedgerBody["kind"]>(["claim", "release", "message", "finding", "review", "graph.propose"]);
-
 function isHostKind(body: LedgerBody): boolean {
-	return !PROPOSED.has(body.kind);
+	return !isProposedKind(body.kind);
 }
 
 /** Whether an attempt end keeps its preview: only where every member already sees every result. */

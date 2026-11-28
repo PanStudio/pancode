@@ -6,7 +6,7 @@
  */
 import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerEntry, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
-import { checkGraphEdit } from "./admission.js";
+import { checkGraphEdit, missing } from "./admission.js";
 import type { CollectiveView, GraphProposalView } from "./fold.js";
 import { AgentLedgerError } from "./store.js";
 import { hostLedger } from "./writer-registry.js";
@@ -52,7 +52,7 @@ function briefDigest(brief: string): string {
 export async function reviseCollectiveGraph(input: ReviseGraphInput): Promise<ReviseGraphResult> {
 	const ledger = await hostLedger(input.ledger);
 	const view = ledger.collective(input.collective);
-	if (view === undefined) return { ok: false, reason: `${input.collective} does not exist` };
+	if (view === undefined) return { ok: false, reason: missing(input.collective) };
 	const rawAdd = input.add ?? [];
 	const needIds = rawAdd.filter((item) => item.task === undefined).length;
 	const freshIds = needIds > 0 ? ledger.nextTaskIds(needIds) : [];
@@ -127,10 +127,10 @@ export async function refuseGraphProposal(input: {
 	if (reason.length === 0) return { ok: false, reason: "refusing a graph.propose requires a non-empty reason" };
 	const ledger = await hostLedger(input.ledger);
 	const view = ledger.collective(input.collective);
-	if (view === undefined) return { ok: false, reason: `${input.collective} does not exist` };
+	if (view === undefined) return { ok: false, reason: missing(input.collective) };
 	if (view.close !== undefined) return { ok: false, reason: `collective ${input.collective} is closed` };
 	const proposal = view.board.proposals.find((candidate) => candidate.id === input.proposalId);
-	if (proposal === undefined) return { ok: false, reason: `${input.proposalId} does not exist` };
+	if (proposal === undefined) return { ok: false, reason: missing(input.proposalId) };
 	if (proposal.status !== "pending") {
 		return { ok: false, reason: `proposal ${input.proposalId} is already ${proposal.status}` };
 	}
