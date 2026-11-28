@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { HubEntryKind } from "../domains/resources/index.js";
+import type { HubEntryKind } from "../domains/hub/index.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
 import { createOverlayAuthLifecycle } from "./overlay-auth-lifecycle.js";

@@ -8,6 +8,14 @@ export function gateBaselineFailure(passed: boolean): "gate_not_discriminating" 
 	return passed ? "gate_not_discriminating" : null;
 }
 
+/**
+ * The red half of a test-first step (`expect: red`): its grade passed only a check the host observed failing, so a
+ * run that is not compromised proved no red, and handing on a test that already passes states nothing.
+ */
+export function expectRedFailure(assurance: string | undefined): "expected_red_not_observed" | null {
+	return assurance === "compromised" ? null : "expected_red_not_observed";
+}
+
 export function gateFailureLines(output: string): string {
 	const lines = output
 		.split("\n")

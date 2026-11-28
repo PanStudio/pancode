@@ -18,10 +18,11 @@
  * Replaces the parallel-writer conflict, the checkout writer lease and the fleet workspace lock.
  */
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import {
@@ -396,7 +397,7 @@ function tryJoin(input: JoinInput, checkout: string, path: string): JoinAttempt 
 			},
 		};
 	}
-	mkdirSync(dirname(path), { recursive: true });
+	makeDirectorySync(dirname(path));
 	const ownerPid = input.pid ?? process.pid;
 	const token = input.processBirthToken ?? processBirthToken(ownerPid);
 	if (token === null) throw new Error("dispatch: cannot establish the writer set owner's process birth token");

@@ -25,24 +25,24 @@ import { roleHex } from "../../src/core/theme-roles.js";
 import { tokenHex } from "../../src/core/theme-token-hex.js";
 import { parseTomlDocument } from "../../src/core/toml.js";
 import { PANCODE_APP_KEYBINDINGS } from "../../src/domains/config/keybindings.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/mux/contract.js";
+import type { MuxContract, MuxOpenUtilityPaneRequest } from "../../src/domains/panes/contract.js";
 import {
 	PANES_PRESET_IDS,
 	PANES_PRESETS,
 	type PanesYaziController,
 	resolvePanesPresetId,
-} from "../../src/domains/mux/operations.js";
-import type { MuxPaneRecord } from "../../src/domains/mux/types.js";
-import { renderPosixShellShim } from "../../src/domains/mux/workspace/platform-posix.js";
-import { createYaziEventStream } from "../../src/domains/mux/yazi/event-stream.js";
-import { renderYaziKeymap } from "../../src/domains/mux/yazi/profile.js";
+} from "../../src/domains/panes/operations.js";
+import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
+import { renderPosixShellShim } from "../../src/domains/panes/workspace/platform-posix.js";
+import { createYaziEventStream } from "../../src/domains/panes/yazi/event-stream.js";
+import { renderYaziKeymap } from "../../src/domains/panes/yazi/profile.js";
 import {
 	createYaziSession,
 	sweepStaleTransportFiles,
 	YAZI_STALE_TRANSPORT_MS,
 	type YaziSessionOptions,
-} from "../../src/domains/mux/yazi/session.js";
-import { renderHerdrThemeBlock, renderYaziTheme } from "../../src/domains/mux/yazi/theme.js";
+} from "../../src/domains/panes/yazi/session.js";
+import { renderHerdrThemeBlock, renderYaziTheme } from "../../src/domains/panes/yazi/theme.js";
 import { classify } from "../../src/domains/safety/action-classifier.js";
 import { GLOBAL_ACTION_ORDER } from "../../src/interactive/application-controller.js";
 import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
@@ -663,7 +663,7 @@ describe("contracts/files pane session transport", () => {
 			strictEqual(env.chooser?.PANCODE_YAZI_PICK_TOKEN, undefined);
 			ok(env.companion?.PANCODE_YAZI_PICK_TOKEN);
 			const plugin = readFileSync(
-				new URL("../../src/domains/mux/yazi/assets/plugins/pancode-enter.yazi/main.lua", import.meta.url),
+				new URL("../../src/domains/panes/yazi/assets/plugins/pancode-enter.yazi/main.lua", import.meta.url),
 				"utf8",
 			);
 			match(

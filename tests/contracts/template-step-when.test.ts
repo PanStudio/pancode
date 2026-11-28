@@ -10,12 +10,12 @@ import { TURN_CONTINUATION_CAP } from "../../src/core/job-types.js";
 import type { ModelTier } from "../../src/core/model-tier.js";
 import type { ToolName } from "../../src/core/tool-names.js";
 import { type TurnConstraints, turnScopeGuidance } from "../../src/core/turn-constraints.js";
+import type { HubContract } from "../../src/domains/hub/contract.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
+import { expandSubmitText } from "../../src/domains/hub/submit-expansion.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareContract } from "../../src/domains/middleware/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
-import type { ResourcesContract } from "../../src/domains/resources/contract.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/resources/prompts/loader.js";
-import { expandSubmitText } from "../../src/domains/resources/submit-expansion.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
@@ -370,7 +370,7 @@ describe("template turnPolicy when", () => {
 			const resources = {
 				parsePendingSkillRequests: (text: string) => ({ text, pendingSkillRequests: [] }),
 				expandPromptTemplate: (text: string) => expandPromptTemplateInput(text, loaded),
-			} as unknown as ResourcesContract;
+			} as unknown as HubContract;
 			const expansion = await expandSubmitText("/advance", resources, scratch.dir);
 			deepStrictEqual(expansion.constraints?.turnPolicy?.when, ["small", "uncached"]);
 		} finally {

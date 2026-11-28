@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { HubActionPlan, HubOperation } from "../../domains/hub/index.js";
+import { hubImportOutcome, hubRefreshTouch } from "../../domains/hub/index.js";
 import type { HubImportPlan } from "../../domains/interop/index.js";
 import { applyHubImport, planHubImport, releaseHubImport } from "../../domains/interop/index.js";
-import type { HubActionPlan, HubOperation } from "../../domains/resources/index.js";
-import { hubImportOutcome, hubRefreshTouch } from "../../domains/resources/index.js";
 import { stripTerminalSequences, type TUI } from "../../engine/tui.js";
 import type { NoticeLevel } from "../command-output.js";
 import { fitUnits, keyCap, pancodeTheme } from "../theme/index.js";

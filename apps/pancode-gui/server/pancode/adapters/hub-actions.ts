@@ -8,7 +8,7 @@ import {
 	type HubActionRequest,
 	planHubAction,
 	releaseHubAction,
-} from "../../../../../src/domains/resources/hub-actions.js";
+} from "../../../../../src/domains/hub/hub-actions.js";
 import { AppProblem } from "../../services/problem.js";
 
 export type HubActionAdapterRequest = Pick<

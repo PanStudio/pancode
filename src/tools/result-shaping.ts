@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { readdir, rm, rmdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { sha256Hex } from "../core/hash.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -246,7 +247,7 @@ export function writeToolOffload(
 		const bytes = byteLength(text);
 		const dir = toolOffloadDir(context?.sessionId);
 		const path = join(dir, `${digest}.txt`);
-		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		makeDirectorySync(dir, 0o700);
 		writeFileSync(path, offloadBody(text, bytes, maxBytes), { encoding: "utf8", mode: 0o600 });
 		return path;
 	} catch {

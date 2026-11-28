@@ -36,7 +36,6 @@ export function createSessionLedgerTool(dispatch: DispatchContract, flow?: Regis
 						id,
 						{
 							runId: `main:${owner.sessionId ?? process.pid}`,
-							assignmentId: id,
 							agentId: "main",
 							nodeId: hostname(),
 							...(carried ? { flowRestrictions: carried } : {}),
@@ -45,7 +44,7 @@ export function createSessionLedgerTool(dispatch: DispatchContract, flow?: Regis
 					);
 					if (!result.ok) return { ok: false, reason: result.reason };
 					publishAgentLedgerEntry(id, result.entry);
-					return { ok: true };
+					return { ok: true, id: result.entry.id };
 				},
 			};
 		},

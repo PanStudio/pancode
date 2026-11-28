@@ -34,7 +34,6 @@ import {
 	fstatSync,
 	linkSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readSync,
 	renameSync,
@@ -44,6 +43,7 @@ import {
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 
@@ -406,7 +406,7 @@ export function openPeerInbox(
 	const staging = join(root, `.staging-${id}`);
 	const dir = join(root, id);
 	for (const part of ["requests", "claimed", "receipts"]) {
-		mkdirSync(join(staging, part), { recursive: true, mode: 0o700 });
+		makeDirectorySync(join(staging, part), 0o700);
 	}
 	const record: PeerInboxOwner = { version: 1, ...owner, birthToken: processBirthToken(owner.pid) };
 	safeResourceWrite(join(staging, "owner.json"), `${JSON.stringify(record)}\n`, { mode: 0o600 });

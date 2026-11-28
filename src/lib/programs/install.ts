@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { type ArchiveEntry, readTarGzEntries, readZipEntries } from "./archive.js";
@@ -185,7 +186,7 @@ export async function installPinnedProgram(
 	const binaries: string[] = [];
 	const documents: string[] = [];
 	try {
-		mkdirSync(staging, { recursive: true });
+		makeDirectorySync(staging);
 		for (const [name, memberPath] of Object.entries(download.binaryMembers)) {
 			const member = members.get(memberPath);
 			if (member === undefined) continue;
@@ -205,7 +206,7 @@ export async function installPinnedProgram(
 			const member = members.get(memberPath);
 			if (member === undefined) continue;
 			const target = join(staging, memberPath);
-			mkdirSync(dirname(target), { recursive: true });
+			makeDirectorySync(dirname(target));
 			writeFileSync(target, member.data, { mode: 0o755 });
 		}
 		for (const [name, bytes] of documentBytes) {

@@ -7,15 +7,15 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { stringify } from "yaml";
-import { readPluginCatalog } from "../../src/domains/plugins/catalog.js";
-import { disablePlugin, installPlugin, removePlugin } from "../../src/domains/plugins/index.js";
 import {
 	classifyHubOrigin,
 	type HubComponent,
 	inspectHubCopy,
 	parseHubResourceKey,
 	readHubInventory,
-} from "../../src/domains/resources/hub-inventory.js";
+} from "../../src/domains/hub/hub-inventory.js";
+import { readPluginCatalog } from "../../src/domains/plugins/catalog.js";
+import { disablePlugin, installPlugin, removePlugin } from "../../src/domains/plugins/index.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 

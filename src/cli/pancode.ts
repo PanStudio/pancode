@@ -129,7 +129,7 @@ export async function runPancodeCommand(
 		// every clean path passes through. Registered before the first early return (a refused
 		// home, a declined folder, an unusable route), or the launcher stays attached to the pane's shell.
 		const { captureFailureForLauncher, clearWorkspaceExit, hostedInWorkspace, markWorkspaceExit } = await import(
-			"../domains/mux/workspace/exit-marker.js"
+			"../domains/panes/workspace/exit-marker.js"
 		);
 		if (hostedInWorkspace()) {
 			clearWorkspaceExit();

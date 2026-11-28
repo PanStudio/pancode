@@ -9,23 +9,36 @@ import type {
 	AgentLedgerEntry,
 	AgentLedgerPort,
 	WorkerControlFrame,
+	WorkerLedgerPage,
 } from "../../src/lib/worker-wire/protocol.js";
+import { LEDGER_PROPOSALS_PER_ATTEMPT } from "../../src/lib/worker-wire/protocol.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
-import { createWorkerAgentLedgerPort, WORKER_AGENT_LEDGER_POST_CAP } from "../../src/worker/ledger-mirror.js";
+import { createWorkerAgentLedgerPort } from "../../src/worker/ledger-mirror.js";
 
 /**
  * The ledger tool through a worker registry bound to the real worker-side
- * port. The orchestrator is the only stand-in: posts land as control frames in
- * an array, and the board it would push back arrives through acceptDelta.
+ * port. The orchestrator is the only stand-in: proposals land as control
+ * frames in an array and are acked at once with an entry id, and the board it
+ * would page back arrives through acceptPage.
  */
 
-function workerLedger(ledger: { id: string; sequence: number } | null = { id: "ledger-1", sequence: 0 }) {
+function workerLedger(ledger: { id: string; view: "all" } | null = { id: "ledger-1", view: "all" }) {
 	const frames: WorkerControlFrame[] = [];
+	const cursors: number[] = [];
+	let cursor = 0;
+	const page = (fields: Partial<WorkerLedgerPage>): WorkerLedgerPage => {
+		cursor += 1;
+		return { view: "all", cursor, entries: [], acks: [], dropped: 0, ...fields };
+	};
 	const port = createWorkerAgentLedgerPort({
 		...(ledger ? { ledger } : {}),
-		emitControlFrame: (frame) => frames.push(frame),
+		emitControlFrame: (frame) => {
+			if (frame.kind === "ledger_cursor") cursors.push(frame.cursor);
+			else frames.push(frame);
+			if (frame.kind === "ledger_propose") port.acceptPage(page({ acks: [{ p: frame.p, id: `e${frame.p}` }] }));
+		},
 	});
-	return { frames, port, call: registryCall(port) };
+	return { frames, cursors, port, page, call: registryCall(port) };
 }
 
 function registryCall(port?: AgentLedgerPort) {
@@ -51,7 +64,6 @@ function entry(sequence: number, agentId: string, body: AgentLedgerBody): AgentL
 		sequence,
 		at: `2026-09-22T00:00:0${sequence}.000Z`,
 		runId: `run-${agentId}`,
-		assignmentId: `assign-${agentId}`,
 		agentId,
 		nodeId: "local",
 		body,
@@ -64,13 +76,13 @@ function errorMessage(result: ToolResult): string {
 }
 
 describe("ledger tool", () => {
-	it("posts typed entries as control frames and repairs weak-model argument shapes first", async () => {
+	it("proposes typed entries as control frames, repairs weak-model argument shapes first, and reports the acked id", async () => {
 		const f = workerLedger();
 		const claimed = await f.call({ action: "post", kind: "claim", scope: '["src/tools", "tests"]', intent: "add tests" });
 		strictEqual(claimed.kind, "ok", JSON.stringify(claimed));
 		if (claimed.kind === "ok") {
-			deepStrictEqual(claimed.details, { action: "post", kind: "claim", ledger: true });
-			ok(claimed.output.startsWith("submitted a claim; admission is confirmed"), claimed.output);
+			deepStrictEqual(claimed.details, { action: "post", kind: "claim", id: "e1", ledger: true });
+			ok(claimed.output.startsWith("posted a claim as e1"), claimed.output);
 		}
 		const reviewed = await f.call({ action: "post", kind: "review", target: 3, passed: false, evidence: "reran it" });
 		strictEqual(reviewed.kind, "ok", JSON.stringify(reviewed));
@@ -81,11 +93,31 @@ describe("ledger tool", () => {
 			"ok",
 		);
 		deepStrictEqual(f.frames, [
-			{ kind: "ledger_post", body: { kind: "claim", scope: ["src/tools", "tests"], intent: "add tests" } },
-			{ kind: "ledger_post", body: { kind: "review", target: "e3", passed: false, evidence: "reran it" } },
-			{ kind: "ledger_post", body: { kind: "finding", claim: "cap is 20", path: "src/x.ts", line: 4 } },
-			{ kind: "ledger_post", body: { kind: "message", to: "main", text: "Ready for review", replyTo: "e3" } },
+			{ kind: "ledger_propose", p: 1, body: { kind: "claim", scope: ["src/tools", "tests"], intent: "add tests" } },
+			{ kind: "ledger_propose", p: 2, body: { kind: "review", target: "e3", passed: false, evidence: "reran it" } },
+			{ kind: "ledger_propose", p: 3, body: { kind: "finding", claim: "cap is 20", path: "src/x.ts", line: 4 } },
+			{ kind: "ledger_propose", p: 4, body: { kind: "message", to: "main", text: "Ready for review", replyTo: "e3" } },
 		]);
+		deepStrictEqual(f.cursors, [1, 2, 3, 4], "every applied page returns its credit");
+	});
+
+	it("answers a proposal with the refusal the orchestrator acked", async () => {
+		const frames: WorkerControlFrame[] = [];
+		const port = createWorkerAgentLedgerPort({
+			ledger: { id: "ledger-1", view: "all" },
+			emitControlFrame: (frame) => {
+				frames.push(frame);
+				if (frame.kind === "ledger_propose")
+					port.acceptPage({
+						view: "all",
+						cursor: 1,
+						entries: [],
+						acks: [{ p: frame.p, refusal: "ledger-full" }],
+						dropped: 0,
+					});
+			},
+		});
+		match(errorMessage(await registryCall(port)({ action: "post", kind: "finding", claim: "x" })), /ledger is full/);
 	});
 
 	it("reads the pushed board with its watermark and narrows it by kind and sequence", async () => {
@@ -94,12 +126,18 @@ describe("ledger tool", () => {
 		strictEqual(empty.kind, "ok");
 		if (empty.kind === "ok")
 			match(empty.output, /No peer contributions yet\.\n\nboard as of sequence 0 \(open; delivered snapshot\)/);
-		f.port.acceptDelta([
-			entry(1, "scout", { kind: "claim", scope: ["src/parser"], intent: "rewrite the tokenizer" }),
-			entry(2, "reviewer", { kind: "finding", claim: "tokenizer drops tabs", path: "src/parser/lex.ts", line: 12 }),
-		]);
-		// A replayed delta is deduped by sequence rather than listed twice.
-		f.port.acceptDelta([entry(2, "reviewer", { kind: "finding", claim: "tokenizer drops tabs" })]);
+		f.port.acceptPage(
+			f.page({
+				entries: [
+					entry(1, "scout", { kind: "claim", scope: ["src/parser"], intent: "rewrite the tokenizer" }),
+					entry(2, "reviewer", { kind: "finding", claim: "tokenizer drops tabs", path: "src/parser/lex.ts", line: 12 }),
+				],
+			}),
+		);
+		// A replayed entry is deduped by sequence rather than listed twice.
+		f.port.acceptPage(f.page({ entries: [entry(2, "reviewer", { kind: "finding", claim: "tokenizer drops tabs" })] }));
+		// A page for another view returns its credit but never reaches the mirror.
+		f.port.acceptPage(f.page({ view: "other", entries: [entry(3, "spy", { kind: "finding", claim: "leaked view" })] }));
 		const board = await f.call({ action: "read" });
 		strictEqual(board.kind, "ok");
 		if (board.kind !== "ok") return;
@@ -112,7 +150,9 @@ describe("ledger tool", () => {
 		const since = await f.call({ action: "read", since: 1 });
 		ok(since.kind === "ok" && !since.output.includes("rewrite the tokenizer"), JSON.stringify(since));
 		ok(since.kind === "ok" && since.output.includes("tokenizer drops tabs"), JSON.stringify(since));
+		ok(!board.output.includes("leaked view"), board.output);
 		strictEqual(f.frames.length, 0, "reads never post");
+		deepStrictEqual(f.cursors, [1, 2, 3]);
 	});
 
 	it("refuses each malformed post by naming the field, and posts nothing", async () => {
@@ -141,16 +181,33 @@ describe("ledger tool", () => {
 		deepStrictEqual(f.frames, []);
 	});
 
-	it("stops at the per-run post cap with a refusal the model can act on", async () => {
+	it("stops at the per-attempt proposal budget with a refusal the model can act on", async () => {
 		const f = workerLedger();
-		for (let i = 0; i < WORKER_AGENT_LEDGER_POST_CAP; i += 1) {
+		for (let i = 0; i < LEDGER_PROPOSALS_PER_ATTEMPT; i += 1) {
 			strictEqual((await f.call({ action: "post", kind: "finding", claim: `observation ${i}` })).kind, "ok");
 		}
 		match(
 			errorMessage(await f.call({ action: "post", kind: "finding", claim: "one too many" })),
 			/used all 20 of its ledger posts/,
 		);
-		strictEqual(f.frames.length, WORKER_AGENT_LEDGER_POST_CAP);
+		strictEqual(f.frames.length, LEDGER_PROPOSALS_PER_ATTEMPT);
+	});
+
+	it("resolves a proposal pending at channel close as outcome unknown, and refuses later ones as unsent", async () => {
+		const frames: WorkerControlFrame[] = [];
+		const port = createWorkerAgentLedgerPort({
+			ledger: { id: "ledger-1", view: "all" },
+			emitControlFrame: (frame) => frames.push(frame),
+		});
+		const pending = port.post({ kind: "finding", claim: "in flight" });
+		strictEqual(frames.length, 1, "the proposal is on the wire before the channel closes");
+		port.channelClosed();
+		deepStrictEqual(await pending, { ok: false, reason: "outcome-unknown" });
+		match(
+			errorMessage(await registryCall(port)({ action: "post", kind: "finding", claim: "after" })),
+			/channel is closed; the entry was not posted/,
+		);
+		strictEqual(frames.length, 1, "nothing is proposed after the channel closed");
 	});
 
 	it("answers without a board when the run has no peers, whether or not a port is bound", async () => {

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { readdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import type { InternalGitOperation, InternalGitPolicy } from "../../core/internal-git.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import {
 	createGitHooksFingerprinter,
@@ -209,10 +210,10 @@ function realOrResolved(entry: string): string {
 /** Impure: `dir`, created and emptied, or null when it cannot be. */
 function emptyDirectory(dir: string): string | null {
 	try {
-		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		makeDirectorySync(dir, 0o700);
 		if (readdirSync(dir).length > 0) {
 			rmSync(dir, { recursive: true, force: true });
-			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			makeDirectorySync(dir, 0o700);
 		}
 		return dir;
 	} catch {

@@ -5,7 +5,7 @@ import path from "node:path";
 import { canonicalJson } from "../core/canonical-json.js";
 import type { WorkerRecall } from "../domains/context/worker/recall.js";
 import type { BudgetEconomicsPort } from "../domains/dispatch/contract.js";
-import type { McpAttestedSkill } from "../domains/resources/skills/mcp-source.js";
+import type { McpAttestedSkill } from "../domains/hub/skills/mcp-source.js";
 
 /**
  * Worker-subprocess tool construction.

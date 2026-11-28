@@ -6,7 +6,6 @@ import {
 	cpSync,
 	existsSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readdirSync,
 	realpathSync,
@@ -16,6 +15,7 @@ import {
 import path from "node:path";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { derivedPublisher, publisherCollision, readPublisher } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
@@ -159,7 +159,7 @@ export class PluginWriterRefusal extends Error {
 function acquireScopeLock(scope: PluginScope, cwd: string): () => void {
 	assertManagedBase(PLUGIN_STATE, scope, cwd);
 	if (scope === "user") pancodeConfigDir();
-	mkdirSync(pluginBaseDir(scope, cwd), { recursive: true });
+	makeDirectorySync(pluginBaseDir(scope, cwd));
 	const lock = path.join(pluginBaseDir(scope, cwd), ".mutation.lock");
 	let fd: number;
 	try {

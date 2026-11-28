@@ -132,7 +132,7 @@
    fade and the pinned strip above, so the card shows from its eyebrow and not only its buttons. */
 .approval-card--anchored,
 .approval-card--anchored .approval-card__actions button {
-	scroll-margin-block: var(--space-12) var(--space-6);
+	scroll-margin-block: var(--space-7) var(--space-5);
 }
 /* Escalation is a state, not a timeout, so it changes the card's own boundary rather than only a
    word in the eyebrow. */
@@ -166,7 +166,7 @@
 	font-size: var(--text-exact);
 }
 .approval-chip {
-	padding: 2px var(--space-2);
+	padding: var(--space-1) var(--space-2);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
 	color: var(--ink-muted);
@@ -385,7 +385,7 @@
 }
 .fleet-run__task {
 	display: grid;
-	gap: 2px;
+	gap: var(--space-1);
 	overflow-wrap: anywhere;
 }
 .fleet-run__note {
@@ -446,7 +446,7 @@
    live edge, so it sits closer to the last turn than one turn does to the next. */
 .live-workers {
 	min-width: 0;
-	margin-top: calc(-1 * var(--space-6));
+	margin-top: calc(-1 * var(--space-5));
 }
 /* Loops sit under the workers when both are live; alone they take the workers' place at the live edge. */
 .live-workers + .live-jobs {

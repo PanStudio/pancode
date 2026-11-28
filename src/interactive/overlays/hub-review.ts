@@ -18,7 +18,6 @@
 import { homedir } from "node:os";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines } from "../../domains/extensions/envelope-review.js";
-import type { HubImportApplyResult, HubImportPlan } from "../../domains/interop/index.js";
 import {
 	describeHubPair,
 	type HubActionPlan,
@@ -28,7 +27,8 @@ import {
 	type HubStepOutcome,
 	type HubStepReview,
 	type HubStepVerification,
-} from "../../domains/resources/index.js";
+} from "../../domains/hub/index.js";
+import type { HubImportApplyResult, HubImportPlan } from "../../domains/interop/index.js";
 import {
 	type Component,
 	isKeyRelease,

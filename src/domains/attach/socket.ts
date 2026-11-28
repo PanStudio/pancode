@@ -12,9 +12,10 @@
  * removed when the host stops admitting, leaves the session, or exits.
  */
 
-import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, rmSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { liveSessionsDir } from "../../lib/heartbeat/heartbeat.js";
 import type { AttachChannel, AttachConnection, AttachTransport } from "./host.js";
@@ -40,7 +41,7 @@ function socketPathProblem(path: string): string | null {
 
 /** Make the live directory owner-only, refusing one that another account owns. */
 function ownerOnlyDir(dir: string): void {
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	makeDirectorySync(dir, 0o700);
 	const stat = lstatSync(dir);
 	if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
 	const uid = process.getuid?.();

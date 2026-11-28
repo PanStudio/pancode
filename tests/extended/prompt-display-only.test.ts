@@ -11,7 +11,7 @@ import {
 	loadPromptTemplates,
 	type PromptTemplateList,
 	promptTemplateDisplayText,
-} from "../../src/domains/resources/prompts/loader.js";
+} from "../../src/domains/hub/prompts/loader.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { renderReferenceCard } from "../../src/interactive/renderers/reference-card.js";
 import {

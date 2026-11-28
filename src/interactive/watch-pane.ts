@@ -33,9 +33,9 @@ import { onPresentationTierChange, presentationTier } from "../core/presentation
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { asciiOnly, colorDepth } from "../core/terminal-preferences.js";
 import { type PancodeDirs, pancodeCacheDir, pancodeConfigDir, pancodeDataDir, pancodeStateDir } from "../core/xdg.js";
-import type { MuxContract, MuxPaneOpenFailure, MuxPaneRecord, MuxPaneRef } from "../domains/mux/index.js";
-import type { PanesWatchController, PanesWatchResult, PanesWorkersResult } from "../domains/mux/operations.js";
-import { watchViewerCommand } from "../domains/mux/viewer-command.js";
+import type { MuxContract, MuxPaneOpenFailure, MuxPaneRecord, MuxPaneRef } from "../domains/panes/index.js";
+import type { PanesWatchController, PanesWatchResult, PanesWorkersResult } from "../domains/panes/operations.js";
+import { watchViewerCommand } from "../domains/panes/viewer-command.js";
 import { type TapFileWatcher, watchTapFile } from "../lib/panes/tap-file.js";
 
 /**

@@ -111,6 +111,8 @@ export interface DispatchRequest extends JobSpec {
 	contextSeed?: WorkerContextSeed;
 	/** Coordinator-owned result contract override for a fleet plan step. */
 	resultContractOverride?: ResultContract;
+	/** A fleet test-first step (playbook `expect: red`): a check the host observed failing is its deliverable. */
+	expect?: "red";
 	/** Inline-summary allowance for a mutation-report worker, range-checked at the tool boundary. */
 	resultSummary?: DispatchResultSummaryAllowance;
 	/** Orchestrator-prepared task worktree state. Model arguments cannot author it. */
@@ -167,7 +169,7 @@ export interface DispatchRequest extends JobSpec {
 	/** Resolver-authored active decision for this approved recovery attempt. */
 	routeAttemptDecision?: ApprovedAssignmentRoute["decision"];
 	/** The agent ledger concurrent peers coordinate on; absent, the ledger tool is stripped from the run. */
-	ledger?: { id: string; sequence: number };
+	ledger?: { id: string };
 	/**
 	 * Absolute root-assignment deadline, preserved through retries. Every dispatched run gets one from its wall clock
 	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), lowered by an explicit deadline or the call's timeout_ms.

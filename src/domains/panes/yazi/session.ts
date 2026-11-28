@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { makeDirectorySync } from "../../../core/make-directory.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { pancodeCacheDir } from "../../../core/xdg.js";
@@ -179,7 +180,7 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 	const cacheDir = options.cacheDir ?? pancodeCacheDir();
 	const sessionId = options.sessionId ?? randomUUID();
 	const sessionsDir = join(cacheDir, "yazi", "sessions");
-	mkdirSync(sessionsDir, { recursive: true });
+	makeDirectorySync(sessionsDir);
 	sweepStaleTransportFiles(sessionsDir);
 	const managedProfile =
 		options.profileMode === "managed"

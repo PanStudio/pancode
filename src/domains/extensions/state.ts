@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { cpSync, existsSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionDiagnostic } from "@pancode/sdk/pack";
 import { capabilityEnvelope, envelopeDigest as envelopeDigestOf } from "@pancode/sdk/pack";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { derivedPublisher, publisherCollision } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
@@ -260,7 +261,7 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 	try {
 		// A writer creates the user config root as PanCode owns it (mode 0700) before its first write beneath it.
 		if (scope === "user") pancodeConfigDir();
-		mkdirSync(parent, { recursive: true });
+		makeDirectorySync(parent);
 		cpSync(source, stagingRoot, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
 		const stagedCandidate = loadManifestFromRoot(stagingRoot);
 		if (!stagedCandidate.valid || !stagedCandidate.manifest) {

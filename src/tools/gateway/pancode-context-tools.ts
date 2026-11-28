@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ToolNames } from "../../core/tool-names.js";
-import type { LoadSkillsInput } from "../../domains/resources/index.js";
+import type { LoadSkillsInput } from "../../domains/hub/index.js";
 import { runDocsScope } from "../context/index.js";
 import {
 	commitObservationReservation,

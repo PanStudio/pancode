@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { withModelSkillActivation } from "../../src/core/skill-activation.js";
-import { skillAuthoringDiagnostics, skillVerification } from "../../src/domains/resources/skills/authoring-check.js";
+import { skillAuthoringDiagnostics, skillVerification } from "../../src/domains/hub/skills/authoring-check.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 

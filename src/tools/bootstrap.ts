@@ -12,7 +12,7 @@ import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.
 import { FLEET_PLACEMENT_HEADER, rememberSessionFleetNode } from "../domains/dispatch/fleet-placement-preference.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import { DEFAULT_KILL_GRACE_MS, DEFAULT_TEARDOWN_BOUND_MS, type McpElicitationHost } from "../domains/mcp/index.js";
-import type { PanesOperations } from "../domains/mux/operations.js";
+import type { PanesOperations } from "../domains/panes/operations.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { BrowserTool } from "./browser/index.js";

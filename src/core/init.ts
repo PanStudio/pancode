@@ -6,10 +6,11 @@
  * defaults when absent. Idempotent.
  */
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDevVersion } from "./build-info.js";
 import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "./defaults.js";
+import { makeDirectorySync } from "./make-directory.js";
 import { readPancodeVersion } from "./package-root.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -126,7 +127,7 @@ export function initializePancodeHome(): InitReport {
 
 	for (const dir of [configDir, dataDir, stateDir, cacheDir]) {
 		if (!existsSync(dir)) {
-			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			makeDirectorySync(dir, 0o700);
 			created.push(dir);
 		}
 	}
@@ -140,7 +141,7 @@ export function initializePancodeHome(): InitReport {
 		for (const sub of subs) {
 			const full = join(root, sub);
 			if (!existsSync(full)) {
-				mkdirSync(full, { recursive: true, mode: 0o700 });
+				makeDirectorySync(full, 0o700);
 				created.push(full);
 			}
 		}

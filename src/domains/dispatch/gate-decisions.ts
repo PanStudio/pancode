@@ -13,11 +13,12 @@
 
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, rmSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import { sha256Hex } from "../../core/hash.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { listStateDirectorySync, readStateFileSync } from "../../core/state-boundary.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { TelemetryContextSchema, telemetryContext } from "../../core/telemetry/context.js";
@@ -701,7 +702,7 @@ function persistGateDecisionArtifact(
 	const verification = verifyGateDecisionArtifact(artifact);
 	if (!verification.ok) throw new Error(verification.reason);
 	const directory = gateDecisionsDirectory(stateDir);
-	mkdirSync(directory, { recursive: true });
+	makeDirectorySync(directory);
 	const path = decisionArtifactPath(artifact.id, stateDir);
 	if (existsSync(path)) {
 		const existing = readVerifiedArtifact(stateDir, path);
@@ -929,7 +930,7 @@ function persistPendingGateDecision(
 	const verification = verifyPendingGateDecisionRecord(record);
 	if (!verification.ok) throw new Error(verification.reason);
 	const path = pendingDecisionPath(record.id, stateDir);
-	mkdirSync(dirname(path), { recursive: true });
+	makeDirectorySync(dirname(path));
 	if (!allowReplace && existsSync(path)) throw new Error(`pending gate decision collision: ${record.id}`);
 	atomicWrite(path, JSON.stringify(record, null, 2));
 	return pendingHandle(record, stateDir);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The receiving end of the peer prompt inbox (src/domains/mux/peer-inbox.ts).
+ * The receiving end of the peer prompt inbox (src/domains/panes/peer-inbox.ts).
  *
  * A prompt that arrives here becomes a user turn through the same two doors
  * the operator's own text uses: `chat.submit` when nothing is running, the
@@ -28,8 +28,8 @@ import { readdirSync, watch } from "node:fs";
 import { join } from "node:path";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentStatusChangedPayload } from "../core/telemetry/live-events.js";
-import type { MuxContract } from "../domains/mux/index.js";
-import type { PeerReceipt, PeerRefusal } from "../domains/mux/peer-inbox.js";
+import type { MuxContract } from "../domains/panes/index.js";
+import type { PeerReceipt, PeerRefusal } from "../domains/panes/peer-inbox.js";
 import {
 	claimPeerRequest,
 	closePeerInbox,
@@ -38,8 +38,8 @@ import {
 	parsePeerPromptRequest,
 	sweepDeadPeerInboxes,
 	writePeerReceipt,
-} from "../domains/mux/peer-inbox.js";
-import type { MuxLog } from "../domains/mux/types.js";
+} from "../domains/panes/peer-inbox.js";
+import type { MuxLog } from "../domains/panes/types.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 
 /** Backstop for filesystems that deliver no change events; the watcher is the fast path. */
