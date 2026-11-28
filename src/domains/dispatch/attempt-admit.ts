@@ -64,7 +64,7 @@ export function openAttemptAdmission(
 	const timing: RunPhaseMarks = { requestedAt };
 	const settings = getEffectiveSettings();
 	const peerRoute = acpDelegationRoute(req, settings);
-	if (peerRoute !== null) Object.assign(req, peerRoute);
+	if (peerRoute !== null) req = { ...req, ...peerRoute };
 
 	const validation = routeValidationProjection(req);
 	const validated = validateJobSpec(validation.jobSpec);
