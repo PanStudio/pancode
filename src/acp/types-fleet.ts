@@ -159,7 +159,7 @@ export type AcpFleetStep = {
 	route?: { targetId: string; model: string; nodeId: string; endpoint?: { label: string; limit: number } };
 	loop?: { loopId: string; role: "check" | "repair"; attempt: number };
 	gate?: { path: string };
-	target?: string;
+	connection?: string;
 	profile?: string;
 	/** A resumed run replays this step's prior sealed result instead of dispatching it. */
 	replayed?: true;
@@ -224,7 +224,7 @@ const wireFleetRunStep = Type.Object(
 			),
 		),
 		gate: Type.Optional(Type.Object({ path: wireFleetRunText }, closed)),
-		target: Type.Optional(wireFleetRunText),
+		connection: Type.Optional(wireFleetRunText),
 		profile: Type.Optional(wireFleetRunText),
 		replayed: Type.Optional(Type.Literal(true)),
 	},

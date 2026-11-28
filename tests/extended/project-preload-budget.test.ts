@@ -6,7 +6,7 @@ import type { AdoptionScanResult } from "../../src/domains/context/adoption.js";
 import { buildBootstrapPrompt } from "../../src/domains/context/bootstrap-prompt.js";
 import type { ProjectPromptContext } from "../../src/domains/context/contract.js";
 import { renderProjectContextFragment } from "../../src/domains/context/pancode-md.js";
-import { selectProjectPreload } from "../../src/domains/prompts/preload.js";
+import { selectProjectPreload } from "../../src/domains/context/preload.js";
 
 // A handbook written to the 200-line guideline, with lines as dense as a real
 // one (the repository's own handbook averages about 125 UTF-16 units per line).

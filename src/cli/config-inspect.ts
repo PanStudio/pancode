@@ -29,6 +29,7 @@ import { loadOperatorProfile, renderOperatorProfile } from "../domains/context/o
 // C-3: domain barrels also load execution and indexing code. Keep inspection
 // on the readers so source clients do not wait for that unrelated module graph.
 import { loadProjectPancodeMd } from "../domains/context/pancode-md.js";
+import { selectProjectPreload } from "../domains/context/preload.js";
 import { loadProjectRules } from "../domains/context/project-rules.js";
 import { extensionSnapshotFor } from "../domains/extensions/snapshot-access.js";
 import { listInstalledExtensions } from "../domains/extensions/state.js";
@@ -36,7 +37,6 @@ import { defaultScopedResourceRoots } from "../domains/hub/common-loader.js";
 import { loadMemoryRecordsSync, memoryStorePath } from "../domains/memory/store.js";
 import { loadUserHooks } from "../domains/middleware/hooks.js";
 import { readHookSources } from "../domains/middleware/hooks-io.js";
-import { selectProjectPreload } from "../domains/prompts/preload.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import { ceilChars } from "../domains/session/context-accounting.js";
 import { HOOK_RUN_WINDOW_DAYS, workspaceHookRuns } from "../domains/telemetry/hook-runs.js";

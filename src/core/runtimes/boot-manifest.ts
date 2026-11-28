@@ -10,7 +10,12 @@
  * silently drift.
  */
 
-import type { DecisionAlias, RuntimeAuth, RuntimeKind, RuntimeTier } from "../types/runtime-descriptor.js";
+import type {
+	DecisionAlias,
+	RuntimeAuth,
+	RuntimeKind,
+	RuntimeTier,
+} from "../../domains/providers/types/runtime-descriptor.js";
 import { TYPESAFE_DEFAULT_MODEL } from "./typesafe-model.js";
 
 export interface RuntimeBootMetadata {

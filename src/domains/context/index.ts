@@ -57,6 +57,7 @@ export {
 	loadProjectPancodeMd,
 	serializePancodeMd,
 } from "./pancode-md.js";
+export { type ProjectPreloadClass, selectProjectPreload } from "./preload.js";
 export {
 	loadProjectRules,
 	type ProjectRulesLoad,

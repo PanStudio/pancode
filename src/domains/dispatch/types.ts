@@ -14,7 +14,7 @@ import type { RunVerdict } from "./grading.js";
  * no class methods, no engine refs.
  */
 
-import type { GatewayRoutingObservation } from "../../core/gateway-routing.js";
+import type { ModelRoutingObservation } from "../../core/model-router-routing.js";
 import type { ResponseModelIdObservation } from "../../core/response-model-id.js";
 import type { RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
 import type { WorkerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
@@ -860,7 +860,7 @@ export interface RunResultUpstreamResponse {
 	differingResponseModelId: string | null;
 	providerResponseId: string | null;
 	/** Physical route and proxy attempts reported by LiteLLM, when this call used that gateway. */
-	gatewayRouting?: GatewayRoutingObservation;
+	gatewayRouting?: ModelRoutingObservation;
 	/** How the call ended as the engine reported it; absent where no runtime reports it. */
 	stopReason?: CallStopReason;
 	/** The engine's error text for an `error` or `aborted` call, clipped to 512 characters. */

@@ -943,7 +943,7 @@ async function handle(frame) {
 										...(ROUTE
 											? {
 													"pancode/settings": { get_safe: true, patch_safe: true },
-													"pancode/targets": { list: true, probe: true },
+													"pancode/connections": { list: true, probe: true },
 												}
 											: {}),
 										...(COMMANDS
@@ -1940,9 +1940,9 @@ async function handle(frame) {
 			case "_pancode/settings/get_safe":
 				result = { settings, editable, privateCredential: "must-be-stripped" };
 				break;
-			case "_pancode/targets/list":
+			case "_pancode/connections/list":
 				result = {
-					targets: [
+					connections: [
 						{
 							id: "fixture",
 							runtime: "openai-compatible",
@@ -1980,8 +1980,8 @@ async function handle(frame) {
 					_meta: { "pancode/truncated": true },
 				};
 				break;
-			case "_pancode/targets/probe":
-				result = { targetId: frame.params.targetId, healthy: true, latencyMs: 5, reason: null };
+			case "_pancode/connections/probe":
+				result = { connectionId: frame.params.connectionId, healthy: true, latencyMs: 5, reason: null };
 				break;
 			case "session/set_config_option": {
 				const option = configOptions().find((row) => row.id === frame.params.configId);

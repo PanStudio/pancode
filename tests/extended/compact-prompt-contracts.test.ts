@@ -7,8 +7,8 @@ import { sha256Hex } from "../../src/core/hash.js";
 import { ALL_TOOL_NAMES, type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import type { TurnConstraints } from "../../src/core/turn-constraints.js";
 import { type CompiledSessionPrompt, compile, compileWorker } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 
 const table = loadFragments();

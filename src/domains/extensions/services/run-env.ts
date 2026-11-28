@@ -18,9 +18,9 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CLAUDE_AUTH_ENV } from "../../../core/claude-environment.js";
+import { findBuiltinRuntimeBootMetadata } from "../../../core/runtimes/boot-manifest.js";
+import { referencedOpenCodeCredentials } from "../../../core/runtimes/external-cli-policy.js";
 import { findEngineEnvKeys } from "../../../engine/env-api-keys.js";
-import { findBuiltinRuntimeBootMetadata } from "../../providers/runtimes/boot-manifest.js";
-import { referencedOpenCodeCredentials } from "../../providers/runtimes/external-cli-policy.js";
 
 export interface RunEnvPolicy {
 	targets: ReadonlyArray<{

@@ -11,7 +11,7 @@ import { hydrateHarnessProfile } from "../../core/harness-profile.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { immediateSequence } from "../../core/timers.js";
-import { subscribeExtensionObservations } from "../../domains/extensions/bus-observations.js";
+import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
 import { projectShadowNotice } from "../project-shadow-notice.js";

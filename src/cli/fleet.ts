@@ -45,7 +45,7 @@ import {
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { bindPlaybookTask, playbookTaskRefusal } from "../domains/agents/playbook-task.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
-import { ContextDomainModule } from "../domains/context/module.js";
+import { createContextDomainModule } from "../domains/context/module.js";
 import { clearRootCancelRequest, readRootCancelRequest } from "../domains/dispatch/cancel-requests.js";
 import { capacityDrain, fleetAdmissionRefusal, setCapacityDraining } from "../domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
@@ -63,6 +63,7 @@ import {
 	fleetRunFailedMessage,
 	fleetStepFailureReason,
 } from "../domains/dispatch/fleet-end-document.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { compileFleetExecutionPlan } from "../domains/dispatch/fleet-plan.js";
 import {
 	type FleetRootRecord,
@@ -92,6 +93,7 @@ import { HubDomainModule } from "../domains/hub/module.js";
 import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { InteropDomainModule } from "../domains/interop/module.js";
+import { memoryRecordCount } from "../domains/memory/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { foregroundStreamUsage } from "../domains/providers/index.js";
@@ -437,10 +439,10 @@ async function runFleetTracked(
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,
-		ContextDomainModule,
+		createContextDomainModule({ memoryCount: memoryRecordCount }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		createAgentsDomainModule({ loadSkills }),
 		workerHooks.middlewareModule,
 		createTelemetryDomainModule({ retention: retentionPruners }),
@@ -568,7 +570,7 @@ async function runFleetTracked(
 					executionRole: step.executionRole,
 					task: step.task,
 					...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-					...(step.target !== undefined ? { target: step.target } : {}),
+					...(step.connection !== undefined ? { target: step.connection } : {}),
 					...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
 				};
 				const endpoint = dispatch.preview(request).endpoint;

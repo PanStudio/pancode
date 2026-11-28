@@ -31,13 +31,13 @@ import {
 } from "./configure-onboarding-state.js";
 import {
 	deriveTargetId,
-	gatewayUrlGuidance,
 	isUntrustedCertificate,
 	normalizeUrl,
 	offeredUrlFor,
 	PROTOCOL_COMPAT_RUNTIME_IDS,
 	plainConnectionProblem,
 	probeReadings,
+	requiredUrlGuidance,
 	runtimeProbe,
 	runtimesForCategory,
 	targetUrlProblem,
@@ -482,7 +482,7 @@ export const URL_STEP: Step = {
 		const runtime = answers.runtime;
 		if (!runtime) return "back";
 		const local = supportFor(runtime).group === "local-http";
-		const gateway = runtime.gatewayUrl;
+		const required = runtime.requiredUrl;
 		const offered = serverPath ? undefined : offeredUrlFor(runtime);
 		const found = serverPath ? answers.offered.filter((route) => route.kind === "local-server") : [];
 		const recheck = answers.recheckUrl === true && !wizard.goingBack && answers.url !== undefined;
@@ -493,9 +493,11 @@ export const URL_STEP: Step = {
 					heading: [
 						"",
 						chalk.bold(
-							serverPath ? "What is the server's address?" : (gateway?.label ?? (local ? "Where is the server?" : "Base URL")),
+							serverPath
+								? "What is the server's address?"
+								: (required?.label ?? (local ? "Where is the server?" : "Base URL")),
 						),
-						...(serverPath ? [] : gatewayUrlGuidance(runtime).map((line) => chalk.dim(line))),
+						...(serverPath ? [] : requiredUrlGuidance(runtime).map((line) => chalk.dim(line))),
 						...found.map((route) => chalk.dim(`found: ${route.target.url ?? route.source} (${route.runtime.displayName})`)),
 					],
 					// An offered address is a placeholder, so a typed one replaces it instead of being appended to it.
@@ -506,7 +508,7 @@ export const URL_STEP: Step = {
 								? { initial: offered }
 								: { placeholder: offered }
 							: {}),
-					hint: gateway
+					hint: required
 						? "paste the whole URL, scheme and path included"
 						: "host:port is enough; PanCode fills in the scheme and the port it knows",
 					railPrefix: wizard.rail,
@@ -514,8 +516,8 @@ export const URL_STEP: Step = {
 					clearOnExit: true,
 					validate: (value) =>
 						value.length === 0
-							? gateway
-								? `the ${gateway.label} is required`
+							? required
+								? `the ${required.label} is required`
 								: "a URL is required for this runtime"
 							: targetUrlProblem(value),
 					input: wizard.input,

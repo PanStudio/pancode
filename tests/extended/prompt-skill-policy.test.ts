@@ -18,11 +18,11 @@ import {
 	skillsReminderMessage,
 } from "../../src/domains/middleware/skills-reminder.js";
 import { compile, compileWorker } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import { createLocalStoreBackend } from "../../src/domains/store/backends/local.js";
 import { workspaceCapabilitySignals, workspaceStoreTags } from "../../src/domains/store/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { AUTONOMY_LEVELS, type AutonomyLevel, modelMayActivateSkills } from "../../src/lib/autonomy/autonomy.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { mainPromptCacheIdentity } from "../../src/session-control/prompt-cache-identity.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { createContextTool } from "../../src/tools/context/index.js";

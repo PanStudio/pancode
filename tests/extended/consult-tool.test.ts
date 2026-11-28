@@ -19,7 +19,6 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { surfaceSpecPlacement } from "../../src/core/tool-surface.js";
 import { compile } from "../../src/domains/prompts/compiler.js";
-import { loadFragments } from "../../src/domains/prompts/fragment-loader.js";
 import type {
 	DecisionEngine,
 	EngineReply,
@@ -31,6 +30,7 @@ import { engineCapabilities, PROFILES } from "../../src/domains/system-one/profi
 import { createRunner, type DecisionFlowCheck, type RunnerRoute } from "../../src/domains/system-one/runner.js";
 import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { gatewayPromptHint } from "../../src/tools/builtin-tool-catalog.js";

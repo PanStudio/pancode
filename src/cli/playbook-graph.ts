@@ -6,6 +6,7 @@ import {
 	executionPlanIsolationText,
 	executionPlanStepScope,
 } from "../domains/dispatch/execution-plan.js";
+import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import type { FleetRunPreviewInput, FleetRunPreviewRoute } from "../domains/dispatch/fleet-run-preview.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { inspectPlaybook } from "./playbook-preflight.js";
@@ -39,7 +40,7 @@ function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteRes
 			agentId: step.agentId,
 			task: step.task,
 			scope: step.scope,
-			...(step.target !== undefined ? { target: step.target } : {}),
+			...(step.connection !== undefined ? { connection: step.connection } : {}),
 			...(step.profile !== undefined ? { profile: step.profile } : {}),
 		});
 		if (route === null) return { unresolved: "no dispatch route preview in this process" };
@@ -73,7 +74,7 @@ function projectedStep(
 		...(step.kind === "agent" && step.plan !== undefined
 			? { plan: { roster: [...step.plan.roster], maxTasks: step.plan.maxTasks, proposals: step.plan.proposals } }
 			: {}),
-		...(step.kind === "agent" && step.target !== undefined ? { target: step.target } : {}),
+		...(step.kind === "agent" && step.connection !== undefined ? { connection: step.connection } : {}),
 		...(step.kind === "agent" && step.profile !== undefined ? { profile: step.profile } : {}),
 		...(step.kind === "agent" && step.expect === "red" ? { expect: "red" } : {}),
 		...(route !== null ? { route } : {}),
@@ -96,7 +97,8 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		{ PluginsDomainModule },
 		{ InteropDomainModule },
 		{ HubDomainModule },
-		{ ContextDomainModule },
+		{ createContextDomainModule },
+		{ memoryRecordCount },
 		{ ProvidersDomainModule },
 		{ SafetyDomainModule },
 		{ createPromptsDomainModule },
@@ -118,6 +120,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		import("../domains/interop/module.js"),
 		import("../domains/hub/module.js"),
 		import("../domains/context/module.js"),
+		import("../domains/memory/index.js"),
 		import("../domains/providers/module.js"),
 		import("../domains/safety/module.js"),
 		import("../domains/prompts/module.js"),
@@ -140,10 +143,10 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		PluginsDomainModule,
 		InteropDomainModule,
 		HubDomainModule,
-		ContextDomainModule,
+		createContextDomainModule({ memoryCount: memoryRecordCount }),
 		ProvidersDomainModule,
 		SafetyDomainModule,
-		createPromptsDomainModule({ noContextFiles: true }),
+		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
 		createAgentsDomainModule({ loadSkills }),
 		workerHooks.middlewareModule,
 		createTelemetryDomainModule(),
@@ -232,8 +235,8 @@ export function runPlaybookGraph(args: ReadonlyArray<string>, resolveRoute?: Pla
 							? ` roster=${JSON.stringify(plan.roster)} maxTasks=${plan.maxTasks}${plan.proposals ? " proposals" : ""}`
 							: "";
 				const route =
-					step.target !== undefined
-						? ` connection=${step.target}`
+					step.connection !== undefined
+						? ` connection=${step.connection}`
 						: step.profile !== undefined
 							? ` profile=${step.profile}`
 							: "";

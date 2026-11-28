@@ -12,13 +12,14 @@ import { createAgentsDomainModule } from "../../domains/agents/module.js";
 import { ConfigDomainModule, createConfigDomainModule } from "../../domains/config/module.js";
 import { createContextDomainModule } from "../../domains/context/module.js";
 import type { WorktreeBootRecovery } from "../../domains/dispatch/boot-recovery.js";
+import { renderFleetInventory } from "../../domains/dispatch/fleet-inventory.js";
 import { createDispatchDomainModule } from "../../domains/dispatch/module.js";
 import { ExtensionsDomainModule } from "../../domains/extensions/module.js";
 import { createHubDomainModule } from "../../domains/hub/module.js";
 import { loadSkills } from "../../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
-import { MemoryRuntime } from "../../domains/memory/index.js";
+import { MemoryManifest, MemoryRuntime, memoryRecordCount } from "../../domains/memory/index.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
 import { createMiddlewareDomain } from "../../domains/middleware/module.js";
 import { PluginsDomainModule } from "../../domains/plugins/module.js";
@@ -158,6 +159,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				}),
 			}),
 			createContextDomainModule({
+				memoryCount: memoryRecordCount,
 				noContextFiles: options.noContextFiles === true,
 				startupHintHost: {
 					// ACP advertises `context`, so clients can send the same slash form as the TUI.
@@ -173,13 +175,14 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			createProvidersDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
 			SafetyDomainModule,
 			createPromptsDomainModule({
+				fleetInventory: renderFleetInventory,
 				noContextFiles: options.noContextFiles === true,
 				noSkills: options.noSkills === true || options.headless?.noSkills === true,
 			}),
 			createAgentsDomainModule({ loadSkills }),
 			middlewareDomain.module,
 			{
-				manifest: { name: "memory", dependsOn: [] },
+				manifest: MemoryManifest,
 				createExtension: () => ({
 					contract: memoryOwner.contract,
 					extension: { start: () => {}, stop: () => memoryOwner.dispose() },

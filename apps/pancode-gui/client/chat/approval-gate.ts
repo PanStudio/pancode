@@ -16,7 +16,7 @@ export function approvalQueue(permissions: readonly Permission[]) {
  * a reject is an answer the agent receives, an expiry or a cancellation is not.
  */
 export const RESOLUTION_SUMMARY: Readonly<Record<string, string>> = {
-	allowed: "Allowed once by the operator.",
+	allowed: "Approved once by the operator.",
 	rejected: "Denied by the operator. PanCode was told no.",
 	cancelled: "Withdrawn when the turn ended. PanCode was not told no.",
 	expired: "Nobody answered. The turn was canceled; PanCode was not told no.",
