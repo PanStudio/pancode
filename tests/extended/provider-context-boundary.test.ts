@@ -2,21 +2,24 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
-
+import openRouterRuntime from "../../src/domains/providers/runtimes/cloud/openrouter.js";
 import { serializeConversation } from "../../src/domains/session/compaction/branch-summary.js";
 import { estimateTokens } from "../../src/domains/session/compaction/tokens.js";
 import type { BashExecutionEntry } from "../../src/domains/session/entries.js";
+import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import {
 	engineRetryDelayMs,
 	isEngineContextOverflow,
 	isEngineRetryableAssistantError,
 	streamSimple,
 } from "../../src/engine/ai.js";
+import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
 import { findEngineEnvKeys, getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
 import type { AgentMessage, EngineModel } from "../../src/engine/types.js";
 import {
 	assistantSessionPayload,
 	estimatedUsageForInterruptedTurn,
+	terminalFailureFromAssistantMessage,
 } from "../../src/session-control/chat-loop/messages.js";
 import { buildReplayAgentMessagesFromTurns } from "../../src/session-control/session-replay-messages.js";
 
@@ -230,4 +233,37 @@ it("persisted assistant usage distinguishes unsent calls from measured zero (#43
 	}
 	const reported = { ...base, stopReason: "stop", usage: { ...usage, callInvoked: true, usageObserved: true } };
 	deepStrictEqual(assistantSessionPayload(reported as unknown as AgentMessage, null).usage, reported.usage);
+});
+
+it("persists OpenRouter's native finish reason behind a reasoning-only stop (R19)", async () => {
+	const model = openRouterRuntime.synthesizeModel(
+		{ id: "openrouter", runtime: "openrouter", defaultModel: "google/gemini-3-pro" },
+		"google/gemini-3-pro",
+		null,
+	) as unknown as Parameters<typeof openAICompletionsApiProvider.streamSimple>[0];
+	const chunk = (choice: Record<string, unknown>) =>
+		`data: ${JSON.stringify({ id: "gen-1", model: "google/gemini-3-pro", choices: [{ index: 0, ...choice }] })}\n\n`;
+	const body = [
+		chunk({ delta: { role: "assistant", reasoning: "thinking it over" } }),
+		chunk({ delta: {}, finish_reason: "stop", native_finish_reason: "MALFORMED_RESPONSE" }),
+		"data: [DONE]\n\n",
+	].join("");
+	let message: AgentMessage | undefined;
+	for await (const event of openAICompletionsApiProvider.streamSimple(
+		model,
+		{ messages: [{ role: "user", content: "hello", timestamp: 0 }] } as never,
+		{
+			apiKey: "test-key",
+			fetch: async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
+		},
+	)) {
+		if (event.type === "done") message = event.message as AgentMessage;
+		if (event.type === "error") message = event.error as AgentMessage;
+	}
+	const failure = terminalFailureFromAssistantMessage(message);
+	ok(message && failure, "a reasoning-only MALFORMED_RESPONSE stop ends as a failure");
+	const payload = assistantSessionPayload(message, failure);
+	strictEqual(payload.rawStopReason, "stop.MALFORMED_RESPONSE");
+	strictEqual(payload.stopReason, "error");
+	strictEqual(callSettlementFromMessage(message, "connection-rates").stop.detail, "stop.MALFORMED_RESPONSE");
 });
