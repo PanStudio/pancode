@@ -11,7 +11,7 @@ import type { SessionSnapshot } from "../../contracts/sessions.js";
 import { ApiProblem, type Client } from "../api/client.js";
 import { sessionQuery } from "../api/session-query.js";
 import { announce } from "../interaction/announcer.js";
-import { modelAfterTargetChange, modelRefusalChoices, modelSelectionRefusal } from "../pages/model-picker-model.js";
+import { modelAfterConnectionChange, modelRefusalChoices, modelSelectionRefusal } from "../pages/model-picker-model.js";
 import type { RouteDraft } from "./route-picker-model.js";
 import {
 	catalogNote,
@@ -71,8 +71,8 @@ export function RouteForm({
 	const thinkingLevels = modelThinkingLevels(
 		config,
 		requested?.model ?? "",
-		targets.data?.targets.find((row) => row.id === requested?.target)?.thinkingLevels,
-		requested?.target === (config?.target ?? ""),
+		targets.data?.connections.find((row) => row.id === requested?.target)?.thinkingLevels,
+		requested?.target === (config?.connection ?? ""),
 	);
 	const draft = draftWithSupportedThinking(requested, thinkingLevels);
 	const chosenTarget = draft?.target ?? "";
@@ -93,7 +93,7 @@ export function RouteForm({
 		staleTime: 5 * 60_000,
 		retry: false,
 	});
-	const catalogFor = (target: string) => targets.data?.targets.find((row) => row.id === target)?.models ?? null;
+	const catalogFor = (target: string) => targets.data?.connections.find((row) => row.id === target)?.models ?? null;
 	const models = chosenTarget === "" ? null : catalogFor(chosenTarget);
 	const [recoveryRequired, setRecoveryRequired] = useState(false);
 	const refresh = useMutation({
@@ -170,7 +170,7 @@ export function RouteForm({
 		answeredAt: catalogCheck.dataUpdatedAt,
 		error: catalogCheck.error?.message ?? null,
 	});
-	const choices = routePickerChoices(config, draft, targets.data?.targets);
+	const choices = routePickerChoices(config, draft, targets.data?.connections);
 	const thinkingNote = thinkingControlNote(config, draft, thinkingLevels);
 	const refusal = modelSelectionRefusal(save.error instanceof ApiProblem ? save.error.problem : null);
 	const recoveryModels = modelRefusalChoices(refusal, draft.target);
@@ -187,7 +187,7 @@ export function RouteForm({
 					disabled={locked || !choices.targetEditable}
 					onChange={(event) => {
 						const target = event.target.value;
-						edit({ target, model: modelAfterTargetChange(draft.model, target === "" ? null : catalogFor(target)) });
+						edit({ target, model: modelAfterConnectionChange(draft.model, target === "" ? null : catalogFor(target)) });
 					}}
 				>
 					{choices.targets.map((row) => (
@@ -258,11 +258,11 @@ export function RouteForm({
 						<>
 							<p>
 								PanCode refused {refusal.requestedModel ?? "the requested model"} for{" "}
-								{refusal.targetId ?? "the reported connection"}.
+								{refusal.connectionId ?? "the reported connection"}.
 							</p>
 							{recoveryModels.length > 0 ? (
 								<label htmlFor={recoveryId}>
-									Available models for {refusal.targetId}
+									Available models for {refusal.connectionId}
 									<select id={recoveryId} value="" disabled={locked} onChange={(event) => edit({ model: event.target.value })}>
 										<option value="" disabled>
 											Choose a replacement…

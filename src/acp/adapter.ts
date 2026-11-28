@@ -44,7 +44,7 @@ import type {
 	AcpUsageMeta,
 } from "./types.js";
 import { ACP_USAGE_META_KEY, AcpUsageMetaSchema } from "./types.js";
-import type { AcpDelegationFailureCode, AcpDelegationResult, AcpPostSettle } from "./types-fleet.js";
+import type { AcpDelegationFailureCode, AcpDelegationResult, AcpPostSettle, AcpUsageLimit } from "./types-fleet.js";
 import {
 	ACP_UPSTREAM_V1,
 	AcpV1LoadSessionResponseSchema,
@@ -157,6 +157,11 @@ function acpCapabilitiesForSteering(steers: boolean): BodyOf<"member.join">["cap
  */
 export function acpDelegationCapabilities(agent: DelegationAgentConfig): BodyOf<"member.join">["capabilities"] {
 	return acpCapabilitiesForSteering(isAntigravityAcp(agent));
+}
+
+/** Whether this peer is consumer Antigravity (`agy acp`), for the dispatch-side interactive-only refusal. */
+export function isConsumerAntigravityPeer(agent: DelegationAgentConfig): boolean {
+	return isAntigravityAcp(agent);
 }
 
 class AsyncEventQueue<T> implements AsyncIterableIterator<T> {
@@ -340,6 +345,45 @@ interface LaunchedAcpTransport {
 	agy: AntigravityShims | null;
 }
 
+/**
+ * Admit agy's initialize answer, then sign in with agy's own Google login when it offers one: agy answers from its
+ * stored login, and without one names the login command.
+ */
+async function admitAgy(
+	agy: AntigravityShims | null,
+	initialized: AcpInitializeResponse,
+	transport: ReturnType<typeof createStdioTransport>,
+	timeoutMs: number,
+): Promise<void> {
+	agy?.admit(initialized);
+	const params = agy?.authenticate() ?? null;
+	if (params === null) return;
+	await transport.request<unknown>("authenticate", params, timeoutMs).catch((error: unknown) => {
+		throw agy?.authFailure(error) ?? error;
+	});
+}
+
+/**
+ * What agy's store makes of a turn that ended with `ended` and no failure of its own: it fails only an end_turn or,
+ * for quota, a refusal; any other end stands. agy maps only the provider's QUOTA_EXHAUSTED to refusal, so a refusal
+ * is the usage limit even when the store said nothing. An API error counts only on end_turn.
+ */
+function agyStoreFailure(
+	agy: AntigravityShims | null,
+	sideband: ReturnType<AntigravityShims["sideband"]>,
+	ended: string | undefined,
+): { message?: string; usageLimit?: AcpUsageLimit; failureCode?: "acp_account_verification_required" } {
+	const refused = agy !== null && ended === "refusal";
+	if (ended !== "end_turn" && !refused) return {};
+	const { validationRequired } = sideband;
+	const usageLimit =
+		sideband.usageLimit ?? (refused && validationRequired === undefined ? agy?.refusalLimit() : undefined);
+	if (usageLimit !== undefined) return { message: usageLimit.message, usageLimit };
+	if (validationRequired !== undefined)
+		return { message: validationRequired.message, failureCode: "acp_account_verification_required" };
+	return ended === "end_turn" && sideband.apiError !== undefined ? { message: sideband.apiError.message } : {};
+}
+
 function launchAcpTransport(input: AcpDelegationRunInput): LaunchedAcpTransport {
 	const transportOptions: StdioTransportOptions = { cwd: input.agent.cwd ?? input.cwd };
 	if (input.environment) transportOptions.env = input.environment;
@@ -377,6 +421,7 @@ function launchAcpTransport(input: AcpDelegationRunInput): LaunchedAcpTransport 
 				launchArgs: antigravity.args,
 				toolGovernance: input.agent.toolGovernance ?? "pancode-policy",
 				profileDir: antigravity.profileDir,
+				entryEnv: Object.keys(input.agent.env ?? {}),
 			})
 		: null;
 	if (agy) Object.assign(transportOptions, agy.transportHooks);
@@ -959,7 +1004,8 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 			if (initialized.protocolVersion !== undefined && initialized.protocolVersion !== 1) {
 				throw new Error(`ACP protocol version ${initialized.protocolVersion} is not supported`);
 			}
-			agy?.admit(initialized);
+			await admitAgy(agy, initialized, transport, connectTimeoutMs);
+			requireActive();
 			const sessionNew = agy?.sessionNew(input.cwd, input.systemPrompt) ?? {
 				params: { cwd: input.cwd, mcpServers: [] },
 				systemPromptSent: false,
@@ -1060,12 +1106,10 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 				recordUsage(promptResponse?.usage ?? promptResponse?.tokenUsage, "run", "complete", selectedModelId);
 			}
 			const peerFailure = authFailure ?? mapper.reportedFailure();
-			// The quota fails only a turn agy closed as end_turn with no failure of its own; any other end stands.
-			const usageLimit =
-				peerFailure === null && promptResponse?.stopReason === "end_turn" ? sideband.usageLimit : undefined;
+			const store = agyStoreFailure(agy, sideband, peerFailure === null ? promptResponse?.stopReason : undefined);
 			const reportedFailure =
 				peerFailure ??
-				usageLimit?.message ??
+				store.message ??
 				(typeof promptResponse?.stopReason === "string" && promptResponse.stopReason.length > 0
 					? null
 					: "ACP prompt response missing stopReason");
@@ -1088,7 +1132,8 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 					? { failureMessage: reportedFailure ?? `ACP stopReason=${stopReason}` }
 					: {}),
 				...(authFailure !== null && reportedFailure === authFailure ? { failureCode: "acp_auth_required" as const } : {}),
-				...(usageLimit !== undefined ? { usageLimit } : {}),
+				...(store.failureCode !== undefined ? { failureCode: store.failureCode } : {}),
+				...(store.usageLimit !== undefined ? { usageLimit: store.usageLimit } : {}),
 				delegation: {
 					acpSessionId: sessionId,
 					opened,

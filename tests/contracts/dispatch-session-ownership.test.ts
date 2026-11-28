@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { getDetachedBatch } from "../../src/domains/dispatch/batch-store.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import { getDetachedBatch } from "../../src/domains/dispatch/detached-batches.js";
 import {
 	gateDecisionsDirectory,
 	preparePendingGateDecisionRecovery,
@@ -36,7 +36,7 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
  * Two PanCode sessions on one machine share one state dir. Each is modelled here
  * as its own dispatch bundle over the same isolated state root, which is
  * exactly what two processes are: separate in-memory ledgers over one
- * runs.json, batches.json, receipts/, and gate journal. The only stand-in is
+ * runs.json, agentives/, receipts/, and gate journal. The only stand-in is
  * the worker process.
  */
 
@@ -709,7 +709,7 @@ describe("dispatch ownership rules", () => {
 				createdAt: "2026-09-23T00:00:00Z",
 				endedAt: null,
 				model: null,
-				target: null,
+				connection: null,
 				pancodeVersion: "0.5.4",
 				piMonoVersion: "fixture",
 				platform: "linux",

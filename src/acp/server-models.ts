@@ -28,23 +28,23 @@ import {
 import type { AcpSafeSettingsSnapshot, PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import {
+	ACP_CONNECTION_MODEL_LIMIT,
+	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_MODEL_ID_BYTES,
-	ACP_MAX_TARGET_ID_BYTES,
 	ACP_MODELS_META_KEY,
 	ACP_NOTICE_META_KEY,
-	ACP_TARGET_MODEL_LIMIT,
 	ACP_THINKING_LEVELS_META_KEY,
 	ACP_TRUNCATED_META_KEY,
 } from "./types.js";
-import type { AcpSafeSettings, AcpTarget } from "./types-settings.js";
+import type { AcpConnection, AcpSafeSettings } from "./types-settings.js";
 import { ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
 
 export const ACP_THINKING_LEVEL_SET = new Set<ThinkingLevel>(THINKING_LEVELS);
 // The frozen client reader ceiling is 256 KiB per JSON-RPC line. Reserve
 // 16 KiB for the response envelope/request id and keep this result a stable
 // prefix of whole targets/model ids.
-export const ACP_MAX_TARGET_LIST_RESULT_BYTES = 240 * 1024;
-export const ACP_EMPTY_TRUNCATED_TARGET_LIST_BYTES = utf8Bytes(
+export const ACP_MAX_CONNECTION_LIST_RESULT_BYTES = 240 * 1024;
+export const ACP_EMPTY_TRUNCATED_CONNECTION_LIST_BYTES = utf8Bytes(
 	JSON.stringify({ connections: [], _meta: { [ACP_TRUNCATED_META_KEY]: true } }),
 );
 // Session summaries share the same JSON-RPC line ceiling. Keep a
@@ -104,7 +104,7 @@ export function safeSettingsProjection(snapshot: AcpSafeSettingsSnapshot): AcpSa
 	return {
 		settings: {
 			chat: {
-				connection: safeConfiguredIdentifier(snapshot.target, ACP_MAX_TARGET_ID_BYTES),
+				connection: safeConfiguredIdentifier(snapshot.target, ACP_MAX_CONNECTION_ID_BYTES),
 				model: safeConfiguredIdentifier(snapshot.model, ACP_MAX_MODEL_ID_BYTES),
 				thinkingLevel,
 			},
@@ -114,11 +114,11 @@ export function safeSettingsProjection(snapshot: AcpSafeSettingsSnapshot): AcpSa
 	};
 }
 
-function safeTargetModels(status: ReturnType<ProvidersContract["list"]>[number]): string[] {
-	return targetModelCandidates(status).slice(0, ACP_TARGET_MODEL_LIMIT);
+function safeConnectionModels(status: ReturnType<ProvidersContract["list"]>[number]): string[] {
+	return connectionModelCandidates(status).slice(0, ACP_CONNECTION_MODEL_LIMIT);
 }
 
-export function targetModelCandidates(status: ReturnType<ProvidersContract["list"]>[number]): string[] {
+export function connectionModelCandidates(status: ReturnType<ProvidersContract["list"]>[number]): string[] {
 	const candidates = [
 		status.target.defaultModel,
 		...(status.target.wireModels ?? []),
@@ -153,10 +153,10 @@ export function modelNotDeclared(
 			code: "invalid_params",
 			modelSelection: {
 				code: "model_not_declared",
-				targetId: target === null ? null : modelSelectionErrorText(target, ACP_MAX_TARGET_ID_BYTES),
+				connectionId: target === null ? null : modelSelectionErrorText(target, ACP_MAX_CONNECTION_ID_BYTES),
 				requestedModel: model === undefined ? null : modelSelectionErrorText(model, ACP_MAX_MODEL_ID_BYTES),
 				availableModels: models
-					.slice(0, ACP_TARGET_MODEL_LIMIT)
+					.slice(0, ACP_CONNECTION_MODEL_LIMIT)
 					.map((choice) => modelSelectionErrorText(choice, ACP_MAX_MODEL_ID_BYTES)),
 				remedy:
 					"Add the requested model to connections[].wireModels for this connection in settings.yaml, then restart the ACP session.",
@@ -165,12 +165,12 @@ export function modelNotDeclared(
 	);
 }
 
-export type AcpSafeTargetProjection = AcpTarget;
+export type AcpSafeConnectionProjection = AcpConnection;
 
-export function safeTargetProjection(
+export function safeConnectionProjection(
 	status: ReturnType<ProvidersContract["list"]>[number],
-): AcpSafeTargetProjection | null {
-	const id = safeStoredIdentifier(status.target.id, ACP_MAX_TARGET_ID_BYTES);
+): AcpSafeConnectionProjection | null {
+	const id = safeStoredIdentifier(status.target.id, ACP_MAX_CONNECTION_ID_BYTES);
 	const runtime = safeStoredIdentifier(status.target.runtime, 64);
 	if (id === null || runtime === null) return null;
 	let url: string | null = null;
@@ -188,8 +188,8 @@ export function safeTargetProjection(
 			/* Invalid configured endpoints disclose no raw credentials. */
 		}
 	}
-	const allModels = targetModelCandidates(status);
-	const models = allModels.slice(0, ACP_TARGET_MODEL_LIMIT);
+	const allModels = connectionModelCandidates(status);
+	const models = allModels.slice(0, ACP_CONNECTION_MODEL_LIMIT);
 	const window = status.capabilities?.contextWindow;
 	return {
 		id,
@@ -273,9 +273,9 @@ const sessionModelChoices = (
 	current: string,
 ): string[] => {
 	const status = options.providers?.list().find((item) => item.target.id === session.target);
-	const models = status === undefined ? [] : safeTargetModels(status);
+	const models = status === undefined ? [] : safeConnectionModels(status);
 	if (!models.includes(current)) models.unshift(current);
-	return models.slice(0, ACP_TARGET_MODEL_LIMIT);
+	return models.slice(0, ACP_CONNECTION_MODEL_LIMIT);
 };
 
 export const configOptions = (

@@ -30,7 +30,7 @@ import { reconcileFirstSession, useFirstSession } from "./use-first-session.js";
 import "../chat/composer-box.css";
 import "./home.css";
 import { metaQuery, workspacesQuery } from "../api/queries.js";
-import { setupLink, useSetupStatus } from "./target-onboarding.js";
+import { setupLink, useSetupStatus } from "./connection-onboarding.js";
 
 const TASK_STARTERS = [
 	{
@@ -254,13 +254,13 @@ export function Home({ client }: { client: Client }) {
 		listed: list.length,
 		missing: missingWorkspace,
 	});
-	const summary = setup.data?.targetId
+	const summary = setup.data?.connectionId
 		? ready
-			? `${setup.data.targetId} · ${setup.data.model ?? "Model not reported"}`
+			? `${setup.data.connectionId} · ${setup.data.model ?? "Model not reported"}`
 			: // The status sentence usually names the target already ("openai-codex has no key…"); naming it twice reads as an echo.
-				setup.data.message.includes(setup.data.targetId)
+				setup.data.message.includes(setup.data.connectionId)
 				? setup.data.message
-				: `${setup.data.targetId}: ${setup.data.message}`
+				: `${setup.data.connectionId}: ${setup.data.message}`
 		: ready
 			? null
 			: (setup.data?.message ?? null);
@@ -277,7 +277,7 @@ export function Home({ client }: { client: Client }) {
 						<Onboarding
 							ready={ready}
 							summary={summary}
-							targetId={setup.data?.targetId ?? undefined}
+							targetId={setup.data?.connectionId ?? undefined}
 							hasWorkspace={!!workspace}
 							onOpenWorkspace={() => shell?.openWorkspace()}
 						/>
@@ -389,7 +389,7 @@ export function Home({ client }: { client: Client }) {
 							<Icon name="models" />
 							<span>
 								{ready ? (
-									`${setup.data?.model ?? setup.data?.targetId ?? "Connected model"}${setup.data?.thinkingLevel ? ` · Thinking ${setup.data.thinkingLevel}` : ""}`
+									`${setup.data?.model ?? setup.data?.connectionId ?? "Connected model"}${setup.data?.thinkingLevel ? ` · Thinking ${setup.data.thinkingLevel}` : ""}`
 								) : setup.isPending ? (
 									<>
 										<span className="newtask__skeleton" aria-hidden="true" />

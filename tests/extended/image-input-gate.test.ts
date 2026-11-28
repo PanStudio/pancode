@@ -33,7 +33,7 @@ describe("image input capability gate", () => {
 	});
 
 	it("a delegated text-only transport cannot advertise direct image blocks", () => {
-		for (const runtimeId of ["claude-code", "claude-sdk", "antigravity-code", "codex-cli", "pi-cli", "opencode-cli"]) {
+		for (const runtimeId of ["claude-code", "claude-sdk", "codex-cli", "pi-cli", "opencode-cli"]) {
 			strictEqual(acceptsImageInput({ runtimeId, vision: true }), false, runtimeId);
 		}
 	});

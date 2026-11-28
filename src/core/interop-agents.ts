@@ -221,7 +221,6 @@ export const INTEROP_AGENT_KINDS: ReadonlyArray<InteropAgentKind> = [
 			args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
 		},
 		versionProbe: false,
-		headlessRuntimeId: "antigravity-code",
 	},
 	{
 		id: "pi",

@@ -14,8 +14,10 @@ import {
 	closeCollective,
 	contestIsolationOf,
 	foldLedger,
+	followMainPeerData,
 	heldLedger,
 	hostLedger,
+	joinSeat,
 	memberCapabilities,
 	openContestBoard,
 	openCouncilBoard,
@@ -32,6 +34,7 @@ import {
 	seatAttempt,
 } from "../../src/domains/dispatch/attempt-ledger.js";
 import { pancodeControlPaths } from "../../src/lib/secrets/secret-paths.js";
+import type { LedgerDelivery } from "../../src/lib/worker-wire/peer-data.js";
 import { competeResult } from "../../src/tools/dispatch-compete.js";
 import { councilResult, runCouncil } from "../../src/tools/dispatch-council.js";
 import { reviewGateResult } from "../../src/tools/dispatch-review.js";
@@ -1190,6 +1193,77 @@ describe("G1 contests on the session ledger", () => {
 			assert.equal(collectives.length, 2);
 			assert.ok(collectives.every((collective) => collective.close !== undefined));
 		} finally {
+			env.restore();
+		}
+	});
+});
+
+describe("G1 peer data for main", () => {
+	it("hands main each message addressed to it on the current session's ledger once, across a writer reopen", async () => {
+		const env = await isolatePancodeEnv("pancode-g1-main-peer-");
+		const seated = async (ledgerId: string, run: string) => {
+			const peers = await openPeerCollective({
+				ledger: ledgerId,
+				origin: "dispatch",
+				tasks: [{ title: "scout", brief: "Inspect" }],
+			});
+			const ledger = await hostLedger(ledgerId);
+			const seat = assignSeat(ledger, { id: ledgerId, collective: peers.collective, task: peers.tasks[0] ?? "" });
+			const { kind: _kind, ...join } = joinDraft(seat.member, seat.attempt, run);
+			const ingress = joinSeat(ledger, peers.collective, join);
+			return {
+				collective: peers.collective,
+				post: (text: string, to?: string[]) => {
+					const posted = ledger.propose(ingress, {
+						collective: peers.collective,
+						...(to === undefined ? {} : { to }),
+						body: { kind: "message", text },
+					});
+					assert.equal(posted.ok, true, text);
+				},
+			};
+		};
+		const pushed: LedgerDelivery[][] = [];
+		let current: string | null = "s-main";
+		let detach = () => {};
+		try {
+			const first = await seated("s-main", "run-1");
+			first.post("before the follow", ["main"]);
+			const other = await seated("s-other", "run-9");
+			detach = followMainPeerData(
+				() => current,
+				(deliveries) => {
+					pushed.push(deliveries);
+				},
+			);
+			first.post("for main", ["main"]);
+			first.post("for everyone");
+			other.post("another session's main", ["main"]);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			assert.deepEqual(
+				pushed.map((batch) => batch.map((delivery) => [delivery.from, delivery.run, delivery.text])),
+				[[["m1", "run-1", "for main"]]],
+			);
+
+			await closeCollective("s-main", first.collective);
+			const second = await seated("s-main", "run-2");
+			second.post("after the reopen", ["main"]);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			current = null;
+			second.post("no session", ["main"]);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			current = "s-main";
+			detach();
+			second.post("after the detach", ["main"]);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			assert.deepEqual(
+				pushed.flat().map((delivery) => delivery.text),
+				["for main", "after the reopen"],
+			);
+			await closeCollective("s-main", second.collective);
+			await closeCollective("s-other", other.collective);
+		} finally {
+			detach();
 			env.restore();
 		}
 	});

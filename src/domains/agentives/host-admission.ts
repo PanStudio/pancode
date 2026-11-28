@@ -6,7 +6,7 @@
  */
 import type { HostBody, LedgerEntry } from "../../lib/worker-wire/agentives.js";
 import { checkGraphEdit, missing } from "./admission.js";
-import type { CollectiveView } from "./fold.js";
+import { type CollectiveView, pendingCollectiveDecisions, unsettledCloseBlockers } from "./fold.js";
 
 export interface HostStamp {
 	task?: string;
@@ -20,7 +20,7 @@ interface HostDraftFacts {
 	refs?: string[];
 }
 
-const AFTER_CLOSE = new Set<HostBody["kind"]>(["collective.collect", "collective.told"]);
+const AFTER_CLOSE = new Set<HostBody["kind"]>(["collective.detach", "collective.collect", "collective.told"]);
 
 /** The refusal text, or the task and revision the entry binds to. */
 export function checkHostDraft(
@@ -34,7 +34,7 @@ export function checkHostDraft(
 	if (view.close !== undefined && !AFTER_CLOSE.has(draft.body.kind)) return `collective ${view.id} is closed`;
 	const cited = draft.refs?.[0] === undefined ? undefined : lookup(draft.refs[0]);
 	const ref = cited?.collective === view.id ? cited : undefined;
-	return checkKind(view, draft, ref);
+	return checkKind(view, draft, ref, lookup);
 }
 
 function hasSeat(view: CollectiveView, seat: string): boolean {
@@ -56,11 +56,21 @@ function attemptStamp(view: CollectiveView, attempt: string, member: string): st
 	};
 }
 
-function checkKind(view: CollectiveView, draft: HostDraftFacts, ref: LedgerEntry | undefined): string | HostStamp {
+function checkKind(
+	view: CollectiveView,
+	draft: HostDraftFacts,
+	ref: LedgerEntry | undefined,
+	lookup: (id: string) => LedgerEntry | undefined,
+): string | HostStamp {
 	const body = draft.body;
 	switch (body.kind) {
-		case "graph.revise":
+		case "graph.revise": {
+			const refProblem = checkGraphReviseRefs(view, draft.refs, lookup);
+			if (refProblem !== null) return refProblem;
 			return checkGraphEdit(view, body) ?? {};
+		}
+		case "collective.close":
+			return checkClose(view, body);
 		case "task.assign":
 			return checkAssign(view, draft.task, body.attempt);
 		case "task.skip":
@@ -121,6 +131,45 @@ function checkBarrier(view: CollectiveView, body: Extract<HostBody, { kind: "rou
 		if (!hasSeat(view, item.member)) return missing(item.member);
 		if (seen.has(item.member)) return `duplicate seat ${item.member} in round.barrier`;
 		seen.add(item.member);
+	}
+	return {};
+}
+
+function checkGraphReviseRefs(
+	view: CollectiveView,
+	refs: readonly string[] | undefined,
+	lookup: (id: string) => LedgerEntry | undefined,
+): string | null {
+	for (const id of refs ?? []) {
+		const target = lookup(id);
+		if (target === undefined || target.collective !== view.id) return missing(id);
+		if (target.body.kind === "graph.propose") {
+			const proposal = view.board.proposals.find((candidate) => candidate.id === id);
+			if (proposal !== undefined && proposal.status !== "pending") {
+				return `proposal ${id} is already ${proposal.status}`;
+			}
+		}
+	}
+	return null;
+}
+
+function checkClose(view: CollectiveView, body: Extract<HostBody, { kind: "collective.close" }>): string | HostStamp {
+	if (body.outcome === "canceled") return {};
+	const pending = pendingCollectiveDecisions(view);
+	if (pending.length > 0) {
+		return `collective ${view.id} cannot close while decisions remain pending: ${pending.join("; ")}`;
+	}
+	const openAttempts = view.attempts
+		.filter((attempt) => attempt.end === undefined)
+		.map((attempt) => `attempt ${attempt.id} of ${attempt.member}`);
+	if (openAttempts.length > 0) {
+		return `collective ${view.id} cannot close while attempts remain open: ${openAttempts.join(", ")}`;
+	}
+	if (body.outcome === "succeeded") {
+		const blockers = unsettledCloseBlockers(view);
+		if (blockers.length > 0) {
+			return `collective ${view.id} cannot close succeeded while work remains unsettled: ${blockers.join("; ")}`;
+		}
 	}
 	return {};
 }

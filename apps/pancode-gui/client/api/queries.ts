@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { CliConnections, ConnectionOperationResult } from "../../contracts/connections-cli.js";
 import type { Operation } from "../../contracts/operations.js";
 import { routes } from "../../contracts/runtime-routes.js";
-import type { CliTargets, TargetOperationResult } from "../../contracts/targets-cli.js";
 import { type Client, emptyInput } from "./client.js";
 
 export function useOperation(client: Client, id: string | null) {
@@ -122,7 +122,7 @@ export function sessionTreeQuery(client: Client, id: string, settledTurns: numbe
 }
 
 /** A project's connections layered on the user's; no project (null or "") is the user's own list. */
-export function targetsQuery(client: Client, workspaceId: string | null) {
+export function connectionsQuery(client: Client, workspaceId: string | null) {
 	return queryOptions({
 		queryKey: ["targets", workspaceId ?? ""],
 		queryFn: () =>
@@ -132,14 +132,14 @@ export function targetsQuery(client: Client, workspaceId: string | null) {
 	});
 }
 
-function isTargetOperationResult(
+function isConnectionOperationResult(
 	result: Extract<Operation, { status: "succeeded" }>["result"],
-): result is TargetOperationResult {
-	return "kind" in result && result.kind === "targets";
+): result is ConnectionOperationResult {
+	return "kind" in result && result.kind === "connections";
 }
 
 /** Extracts the refreshed target list from a settled target operation, if it carried one. */
-export function targetsOperationResult(operation: Operation | undefined): CliTargets | null {
+export function connectionsOperationResult(operation: Operation | undefined): CliConnections | null {
 	if (operation?.status !== "succeeded") return null;
-	return isTargetOperationResult(operation.result) ? operation.result.targets : null;
+	return isConnectionOperationResult(operation.result) ? operation.result.connections : null;
 }

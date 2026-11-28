@@ -45,10 +45,26 @@ import {
 	storeReferenceEffects,
 	storeReferencesRefusal,
 } from "../mcp-store-references.js";
+import { surfaceRefusalFor } from "./catalog-view.js";
 import { actionClassFor, type McpCapabilityScope, objectiveOf, quoted, toolFilePresentation } from "./scope.js";
 
+export type BuildMcpToolSpecScope = Pick<
+	McpCapabilityScope,
+	| "options"
+	| "trustOptions"
+	| "attended"
+	| "launches"
+	| "launchPlacement"
+	| "storeBackend"
+	| "fileTransfersPermitted"
+	| "failWith"
+	| "closeClient"
+	| "discover"
+	| "installListing"
+>;
+
 export function buildMcpToolSpec(
-	scope: McpCapabilityScope,
+	scope: BuildMcpToolSpecScope,
 	state: ServerState,
 	tool: McpToolDescriptor,
 	name: DynamicToolName,
@@ -160,7 +176,7 @@ export function buildMcpToolSpec(
 					message: `${name}: live tool metadata changed; describe the capability and retry under its current schema and authority`,
 				});
 			}
-			const unapproved = scope.surfaceRefusal(state, name);
+			const unapproved = surfaceRefusalFor(scope, state, name);
 			if (unapproved !== null) {
 				return { kind: "error", message: unapproved, details: { refusal: { kind: "mcp_surface_unapproved" } } };
 			}
@@ -256,7 +272,7 @@ export function buildMcpToolSpec(
 					...(progress !== null ? { onProgress: progress.onProgress } : {}),
 					onHeaderMismatchRelist(listing) {
 						scope.installListing(state, listing);
-						const unapprovedAfter = scope.surfaceRefusal(state, name);
+						const unapprovedAfter = surfaceRefusalFor(scope, state, name);
 						if (unapprovedAfter !== null) {
 							headerMismatchResult = {
 								kind: "error",

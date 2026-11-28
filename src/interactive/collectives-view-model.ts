@@ -56,7 +56,7 @@ export interface CollectivesModel {
 }
 
 /** One line of at most `max` characters, whitespace collapsed. */
-export function boundedText(value: string, max: number = TEXT_MAX): string {
+function boundedText(value: string, max: number = TEXT_MAX): string {
 	const flat = value.replace(/\s+/gu, " ").trim();
 	return flat.length <= max ? flat : `${flat.slice(0, Math.max(0, max - 1))}${GLYPH.ellipsis}`;
 }

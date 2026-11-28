@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { ACP_TARGET_MODEL_LIMIT } from "../../contracts/runtime.js";
+import { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
 
-export { ACP_TARGET_MODEL_LIMIT, MODEL_TARGET_PATHS } from "../../contracts/runtime.js";
+export { ACP_CONNECTION_MODEL_LIMIT, MODEL_CONNECTION_PATHS } from "../../contracts/runtime.js";
 // The model picker's decisions: which ids a target offers, how the saved value sits among them, and
 // which setting names the target a model field belongs to. Pure, so node:test covers it.
 
@@ -17,7 +17,7 @@ export interface ModelOption {
 /** Older servers omit this detail; a generic failure must never invent recovery choices. */
 export function modelSelectionRefusal(problem: unknown): {
 	code: "model_not_declared";
-	targetId: string | null;
+	connectionId: string | null;
 	requestedModel: string | null;
 	availableModels: string[];
 	remedy: string;
@@ -28,8 +28,8 @@ export function modelSelectionRefusal(problem: unknown): {
 	if (
 		!("code" in detail) ||
 		detail.code !== "model_not_declared" ||
-		!("targetId" in detail) ||
-		!(detail.targetId === null || (typeof detail.targetId === "string" && detail.targetId.length <= 128)) ||
+		!("connectionId" in detail) ||
+		!(detail.connectionId === null || (typeof detail.connectionId === "string" && detail.connectionId.length <= 128)) ||
 		!("requestedModel" in detail) ||
 		!(
 			detail.requestedModel === null ||
@@ -37,7 +37,7 @@ export function modelSelectionRefusal(problem: unknown): {
 		) ||
 		!("availableModels" in detail) ||
 		!Array.isArray(detail.availableModels) ||
-		detail.availableModels.length > ACP_TARGET_MODEL_LIMIT ||
+		detail.availableModels.length > ACP_CONNECTION_MODEL_LIMIT ||
 		!detail.availableModels.every(
 			(value): value is string => typeof value === "string" && value.length > 0 && value.length <= 256,
 		) ||
@@ -48,7 +48,7 @@ export function modelSelectionRefusal(problem: unknown): {
 		return null;
 	return {
 		code: detail.code,
-		targetId: detail.targetId,
+		connectionId: detail.connectionId,
 		requestedModel: detail.requestedModel,
 		availableModels: [...new Set(detail.availableModels)],
 		remedy: detail.remedy,
@@ -57,7 +57,7 @@ export function modelSelectionRefusal(problem: unknown): {
 
 /** A refusal's replacements belong only to the exact connection that refused the request. */
 export function modelRefusalChoices(refusal: ReturnType<typeof modelSelectionRefusal>, target: string): string[] {
-	return refusal?.targetId === target ? refusal.availableModels : [];
+	return refusal?.connectionId === target ? refusal.availableModels : [];
 }
 
 /**
@@ -87,11 +87,11 @@ export function modelOptions(
 }
 
 /** True when the catalog is as long as the wire allows, so a model the operator wants may be cut. */
-export const catalogMayBeCut = (models: readonly string[], limit = ACP_TARGET_MODEL_LIMIT): boolean =>
+export const catalogMayBeCut = (models: readonly string[], limit = ACP_CONNECTION_MODEL_LIMIT): boolean =>
 	models.length >= limit;
 
 /** After a target change, keep the model only if the new target lists it; otherwise use its default. */
-export function modelAfterTargetChange(model: string, models: readonly string[] | null): string {
+export function modelAfterConnectionChange(model: string, models: readonly string[] | null): string {
 	return model !== "" && models !== null && models.includes(model) ? model : "";
 }
 

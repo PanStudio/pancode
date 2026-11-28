@@ -94,7 +94,6 @@ export function createExternalCliRuntime(recipe: CliRuntimeRecipe): RuntimeDescr
 			network: "externally-governed-unobserved",
 			budget: "external-one-shot",
 			generatingRetry: "forbidden",
-			modelCatalog: "static",
 		},
 		probe,
 		synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {

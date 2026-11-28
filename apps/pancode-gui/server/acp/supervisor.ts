@@ -29,6 +29,7 @@ import {
 	CollectivesUpdateNotification,
 } from "../../contracts/collectives.js";
 import { Id } from "../../contracts/common.js";
+import { ConnectionProbe, SessionConnections } from "../../contracts/connections.js";
 import { WireContextLedger } from "../../contracts/context-ledger.js";
 import { ContextOperationStatus } from "../../contracts/context-work.js";
 import {
@@ -80,7 +81,6 @@ import {
 	type SteerRequest,
 	SteerResult,
 } from "../../contracts/steering.js";
-import { SessionTargets, TargetProbe } from "../../contracts/targets.js";
 import { TelemetryQuota, TelemetryUpdate } from "../../contracts/telemetry.js";
 import { isTranscriptNoticeKey, TRANSCRIPT_NOTICE_KIND } from "../../contracts/transcript-notice.js";
 import { SessionUsage } from "../../contracts/usage.js";
@@ -100,6 +100,8 @@ import {
 	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 	ACP_COMMANDS_INVOKE_METHOD,
 	ACP_COMMANDS_LIST_METHOD,
+	ACP_CONNECTIONS_LIST_METHOD,
+	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_CONTEXT_LEDGER_METHOD,
 	ACP_DECISION_SUPERSEDE_METHOD,
 	ACP_DISPATCH_STEER_METHOD,
@@ -131,16 +133,14 @@ import {
 	ACP_SESSION_TREE_METHOD,
 	ACP_SETTINGS_GET_SAFE_METHOD,
 	ACP_SETTINGS_PATCH_SAFE_METHOD,
-	ACP_TARGETS_LIST_METHOD,
-	ACP_TARGETS_PROBE_METHOD,
 	ACP_TELEMETRY_UPDATE_NOTIFICATION,
 	ACP_TRUNCATED_META_KEY,
 	ACP_TURN_META_KEY,
 	ACP_USAGE_META_KEY,
+	AcpConnectionList,
 	type AcpJob,
 	AcpJobList,
 	AcpReadoutsNotification,
-	AcpTargetList,
 	type AcpAutonomyLevelSchema as AutonomyLevel,
 	AcpSafeSettings as SafeSettings,
 } from "../../contracts/wire.js";
@@ -1070,11 +1070,11 @@ export class Supervisor {
 		if (update.sessionUpdate === "config_option_update") {
 			const options = projectConfigOptions(update.configOptions);
 			if (options === undefined) throw new AppProblem("upstream_acp", "PanCode omitted session configuration.");
-			const target = record(meta[ACP_SESSION_META_KEY]).connection;
+			const connection = record(meta[ACP_SESSION_META_KEY]).connection;
 			const config = {
 				...entry.client.config,
 				options,
-				...(target === null || (typeof target === "string" && target.length <= 128) ? { target } : {}),
+				...(connection === null || (typeof connection === "string" && connection.length <= 128) ? { connection } : {}),
 			};
 			entry.client.config = config;
 			this.publish({
@@ -1311,23 +1311,23 @@ export class Supervisor {
 	}
 	async targets(id: string) {
 		const client = this.active(id).client;
-		if (!client.capabilities.targets?.list)
+		if (!client.capabilities.connections?.list)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection inventory.");
-		const raw = Value.Clean(AcpTargetList, await client.request(ACP_TARGETS_LIST_METHOD, {}));
-		if (!Value.Check(AcpTargetList, raw))
+		const raw = Value.Clean(AcpConnectionList, await client.request(ACP_CONNECTIONS_LIST_METHOD, {}));
+		if (!Value.Check(AcpConnectionList, raw))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
-		const projected = Value.Clean(SessionTargets, {
-			targets: raw.connections,
+		const projected = Value.Clean(SessionConnections, {
+			connections: raw.connections,
 			truncated: record(raw._meta)[ACP_TRUNCATED_META_KEY] === true,
 		});
-		if (!Value.Check(SessionTargets, projected))
+		if (!Value.Check(SessionConnections, projected))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
 		return projected;
 	}
 	probe(id: string, targetId: string) {
-		if (!this.active(id).client.capabilities.targets?.probe)
+		if (!this.active(id).client.capabilities.connections?.probe)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection probes.");
-		return this.projected(id, ACP_TARGETS_PROBE_METHOD, { connectionId: targetId }, TargetProbe);
+		return this.projected(id, ACP_CONNECTIONS_PROBE_METHOD, { connectionId: targetId }, ConnectionProbe);
 	}
 	async autonomy(id: string, level?: Static<typeof AutonomyLevel>) {
 		const autonomy = await this.active(id).client.autonomy(id, level);

@@ -45,6 +45,7 @@ export const RUN_OUTCOME_CODES = [
 	"assurance_compromised",
 	"information_flow_blocked",
 	"acp_auth_required",
+	"acp_account_verification_required",
 	"acp_model_unavailable",
 	"acp_thinking_unavailable",
 	"acp_transport_error",

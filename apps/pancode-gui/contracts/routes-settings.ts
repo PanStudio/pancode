@@ -2,14 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { Empty, Id } from "./common.js";
+import { CliConnections, Routing } from "./connections-cli.js";
 import { Accepted } from "./operations.js";
 import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 import { ConfigGraph, SettingsReport } from "./settings.js";
 import { SettingsControls, SettingWrite, SettingWritten } from "./settings-controls.js";
-import { CliTargets, Routing } from "./targets-cli.js";
 
-const targetParams = Type.Object({ connectionId: Id }, { additionalProperties: false });
+const connectionParams = Type.Object({ connectionId: Id }, { additionalProperties: false });
 /** Settings are the user layer alone until a workspace is named; then that project's layers apply too. */
 const settingsScope = Type.Object({ workspace: Type.Optional(Id) }, { additionalProperties: false });
 /** Targets, routing, settings and the config graph. */
@@ -17,7 +17,7 @@ export const settingsRoutes = {
 	targetsList: defineRoute({
 		...get,
 		params: operationParams,
-		response: CliTargets,
+		response: CliConnections,
 		summary: "Configured connections through the canonical CLI",
 		...runtimeRoutes.targetsList,
 	}),
@@ -58,7 +58,7 @@ export const settingsRoutes = {
 	}),
 	userTargetsList: defineRoute({
 		...get,
-		response: CliTargets,
+		response: CliConnections,
 		summary: "The user's configured connections with no workspace open",
 		...runtimeRoutes.userTargetsList,
 	}),
@@ -70,28 +70,28 @@ export const settingsRoutes = {
 	}),
 	userTargetsProbe: defineRoute({
 		...post,
-		params: targetParams,
+		params: connectionParams,
 		response: Accepted,
 		summary: "Probe a user-level connection with no workspace open",
 		...runtimeRoutes.userTargetsProbe,
 	}),
 	userTargetsUse: defineRoute({
 		...post,
-		params: targetParams,
+		params: connectionParams,
 		response: Accepted,
 		summary: "Use a connection for chat and fleet with no workspace open",
 		...runtimeRoutes.userTargetsUse,
 	}),
 	userTargetsRemove: defineRoute({
 		...post,
-		params: targetParams,
+		params: connectionParams,
 		response: Accepted,
 		summary: "Remove a user-level connection with no workspace open",
 		...runtimeRoutes.userTargetsRemove,
 	}),
 	userTargetsSignOut: defineRoute({
 		...post,
-		params: targetParams,
+		params: connectionParams,
 		response: Accepted,
 		summary: "Remove the stored credential for a connection with no workspace open",
 		...runtimeRoutes.userTargetsSignOut,

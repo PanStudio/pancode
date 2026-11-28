@@ -496,7 +496,7 @@ function parseUnknownableNumber(lines: ReadonlyArray<string>, prefix: string, sc
  * it as a negative would let one flaky probe permanently condemn a route.
  */
 /** Credentials are sent over stdin; neither argv nor persisted facts contains them. */
-const TARGET_PROBE_SCRIPT = String.raw`
+const CONNECTION_PROBE_SCRIPT = String.raw`
 const fs = require('node:fs');
 (async () => {
  const targets = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -535,11 +535,15 @@ async function probeConnections(
 	checkedAt: string,
 ): Promise<NodeConnectionFact[]> {
 	if (targets.length === 0) return [];
-	const result = await runCommandVector(sshBinary, buildSshArgs(node, `node -e ${shellQuote(TARGET_PROBE_SCRIPT)}`), {
-		input: JSON.stringify(targets),
-		timeoutMs: 15_000,
-		maxOutputBytes: 128_000,
-	});
+	const result = await runCommandVector(
+		sshBinary,
+		buildSshArgs(node, `node -e ${shellQuote(CONNECTION_PROBE_SCRIPT)}`),
+		{
+			input: JSON.stringify(targets),
+			timeoutMs: 15_000,
+			maxOutputBytes: 128_000,
+		},
+	);
 	let observations: Array<{
 		id: string;
 		reachable: FactState;

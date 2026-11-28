@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { CliConnections } from "../../contracts/connections-cli.js";
 import type { Operation } from "../../contracts/operations.js";
-import type { CliTargets } from "../../contracts/targets-cli.js";
 import { terminalOperation } from "../api/operation-request-model.js";
 import type { StatusTone } from "../design/status.js";
 
-type CliTarget = CliTargets["targets"][number];
+type CliConnection = CliConnections["connections"][number];
 
 const ACTION_TITLE: Readonly<Record<string, string>> = {
 	"targets.probe": "Connection check",
@@ -30,9 +31,9 @@ const STATUS_WORD: Readonly<Record<Operation["status"], string>> = {
 export function connectionOperationView(operation: Operation): { heading: string; progress: Operation["progress"] } {
 	const title = ACTION_TITLE[operation.kind] ?? operation.kind.replace("targets.", "Connection ");
 	let outcome = STATUS_WORD[operation.status];
-	if (operation.kind === "targets.probe" && operation.status === "succeeded" && "targets" in operation.result) {
+	if (operation.kind === "targets.probe" && operation.status === "succeeded" && "connections" in operation.result) {
 		const { id, probe } = operation.result;
-		const target = operation.result.targets.targets.find((row) => row.id === id);
+		const target = operation.result.connections.connections.find((row) => row.id === id);
 		outcome =
 			probe?.reason === "component-missing"
 				? "component not installed"
@@ -49,7 +50,7 @@ export function connectionOperationView(operation: Operation): { heading: string
 }
 
 /** A connection's availability mark; an unknown health says so rather than guessing from the flag. */
-export function targetAvailability(target: Pick<CliTarget, "health" | "available">): {
+export function connectionAvailability(target: Pick<CliConnection, "health" | "available">): {
 	tone: StatusTone;
 	label: string;
 } {
@@ -57,6 +58,6 @@ export function targetAvailability(target: Pick<CliTarget, "health" | "available
 	return target.available ? { tone: "success", label: "Available" } : { tone: "warn", label: "Unavailable" };
 }
 
-export function targetEndpoint(target: Pick<CliTarget, "url" | "builtIn">): string {
+export function connectionEndpoint(target: Pick<CliConnection, "url" | "builtIn">): string {
 	return target.url ?? (target.builtIn ? "Built-in endpoint" : "Endpoint not reported");
 }

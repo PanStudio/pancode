@@ -6,28 +6,28 @@ import { Link } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
 import { RequestRecovery, useOperationRequest } from "../api/operation-request.js";
-import { freshMeta, targetsOperationResult, targetsQuery } from "../api/queries.js";
+import { connectionsOperationResult, connectionsQuery, freshMeta } from "../api/queries.js";
 import { humanizeKey, reportedCount } from "../design/facts-model.js";
 import { Boundary, PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState, PANELS } from "../design/panel-model.js";
 import { StatusMark } from "../design/status.js";
 import { useRevealCurrent } from "../interaction/use-reveal-current.js";
+import { ConnectionSetup } from "./connection-onboarding.js";
+import { connectionAvailability, connectionEndpoint, connectionOperationView } from "./connections-model.js";
 import { capabilityLabels } from "./model-picker-model.js";
 import { ConfigurationTabs } from "./settings.js";
-import { ConnectionSetup } from "./target-onboarding.js";
-import { connectionOperationView, targetAvailability, targetEndpoint } from "./targets-model.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 
-type TargetAction = "probe" | "use" | "signout" | "remove";
+type ConnectionAction = "probe" | "use" | "signout" | "remove";
 /** Each connection action, inside a project and with none open. */
-const TARGET_ACTION_ROUTES = {
+const CONNECTION_ACTION_ROUTES = {
 	probe: [routes.targetsProbe, routes.userTargetsProbe],
 	use: [routes.targetsUse, routes.userTargetsUse],
 	signout: [routes.targetsSignOut, routes.userTargetsSignOut],
 	remove: [routes.targetsRemove, routes.userTargetsRemove],
 } as const;
 
-export function TargetsPage({ client, view }: { client: Client; view: "targets" | "routing" }) {
+export function ConnectionsPage({ client, view }: { client: Client; view: "targets" | "routing" }) {
 	const queries = useQueryClient();
 	const [routingView, setRoutingView] = useState("profiles");
 	const routingBar = useRevealCurrent<HTMLElement>(routingView);
@@ -36,7 +36,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 	// With no project open the page shows the user's own connections; a project layers its overrides on them.
 	const resolved = !selection.workspaces.isPending && !selection.missing;
 	const targets = useQuery({
-		...targetsQuery(client, id),
+		...connectionsQuery(client, id),
 		meta: { errorSurface: "inline" },
 		enabled: resolved && view === "targets",
 	});
@@ -48,7 +48,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 		enabled: resolved && view === "routing",
 	});
 	const tracking = useOperationRequest(client, "targets", (request) => {
-		const [scoped, user] = TARGET_ACTION_ROUTES[request.action as TargetAction];
+		const [scoped, user] = CONNECTION_ACTION_ROUTES[request.action as ConnectionAction];
 		const targetId = request.resourceId;
 		return request.workspaceId
 			? client.call(
@@ -79,9 +79,9 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 		},
 	});
 	useEffect(() => {
-		const updated = targetsOperationResult(operation.data);
+		const updated = connectionsOperationResult(operation.data);
 		if (!updated || !request?.settled || tracking.epochChanged) return;
-		queries.setQueryData(targetsQuery(client, request.workspaceId).queryKey, updated);
+		queries.setQueryData(connectionsQuery(client, request.workspaceId).queryKey, updated);
 		for (const key of ["routing", "settings-report", "config-graph", "settings-controls"])
 			void queries.invalidateQueries({ queryKey: [key] });
 	}, [client, operation.data, request, tracking.epochChanged, queries]);
@@ -108,7 +108,7 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 						</div>
 					)}
 					{targets.data?.truncated && <PanelEmpty>{emptyState.bounded("connections", "Later")}</PanelEmpty>}
-					{targets.data && !targets.data.targets.length && (
+					{targets.data && !targets.data.connections.length && (
 						<PanelEmpty>No model connection is configured yet. Add a connection to start a conversation.</PanelEmpty>
 					)}
 					<ConnectionSetup />
@@ -140,17 +140,17 @@ export function TargetsPage({ client, view }: { client: Client; view: "targets" 
 						</section>
 					)}
 					<div className="config-entries">
-						{targets.data?.targets.map((target) => (
+						{targets.data?.connections.map((target) => (
 							<article className="trace-panel connection-card" key={target.id} aria-label={target.id}>
 								<h2>{target.id}</h2>
 								<p>
 									{target.runtime} · {target.tier}
 								</p>
 								<p className="panel-marks">
-									<StatusMark {...targetAvailability(target)} />
+									<StatusMark {...connectionAvailability(target)} />
 									<span>Health {humanizeKey(target.health).toLowerCase()}</span>
 								</p>
-								<p className="config-path">{targetEndpoint(target)}</p>
+								<p className="config-path">{connectionEndpoint(target)}</p>
 								<dl className="connection-card__model">
 									<dt>Default model</dt>
 									<dd>{target.defaultModel ?? "Not reported"}</dd>

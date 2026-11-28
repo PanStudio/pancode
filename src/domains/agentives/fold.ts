@@ -42,6 +42,8 @@ export interface AttemptView {
 	rev?: number;
 	slot?: number;
 	run?: string;
+	/** The id the attempt was queued under before its run existed. */
+	alias?: string;
 	joined: boolean;
 	end?: Omit<BodyOf<"attempt.end">, "kind" | "member" | "attempt"> & { entry: string };
 }
@@ -85,6 +87,9 @@ export interface MessageView extends Posted {
 }
 export interface GraphProposalView extends Posted {
 	tasks: BodyOf<"graph.propose">["tasks"];
+	status: "pending" | "accepted" | "refused";
+	resolvedBy?: string;
+	reason?: string;
 }
 
 export interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
@@ -106,12 +111,20 @@ export interface StopView {
 	target: string;
 	reason: string;
 }
+export interface DetachedCollectiveView {
+	at: string;
+	batchId?: string;
+	session?: string;
+	cwd?: string;
+	runs?: Array<{ runId: string; assignmentId: string; agentId: string }>;
+}
 
 export interface CollectiveView {
 	id: string;
 	status: CollectiveStatus;
 	policy: Omit<CollectiveOpenBody, "kind">;
 	opened: string;
+	openedAt?: string;
 	tasks: TaskView[];
 	members: MemberView[];
 	attempts: AttemptView[];
@@ -129,9 +142,12 @@ export interface CollectiveView {
 	directives: DirectiveView[];
 	grants: GrantView[];
 	stops: StopView[];
+	detached?: DetachedCollectiveView;
 	close?: Omit<BodyOf<"collective.close">, "kind">;
 	collectedBy?: string;
+	collectedAt?: string;
 	told: boolean;
+	toldAt?: string;
 }
 
 export interface AgentivesState {
@@ -151,6 +167,7 @@ interface CollectiveAcc {
 	members: Map<string, MemberView>;
 	attempts: Map<string, AttemptView>;
 	claims: Map<string, ClaimView>;
+	proposals: Map<string, GraphProposalView>;
 	verdicts: Map<string, VerdictView>;
 	directives: Map<string, DirectiveView>;
 	grants: Map<string, GrantView>;
@@ -199,11 +216,19 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 	"collective.close": (acc, { body: { kind: _, ...close } }) => {
 		acc.view.close ??= close;
 	},
-	"collective.collect": (acc, entry) => {
-		acc.view.collectedBy ??= entry.body.session;
+	"collective.detach": (acc, entry) => {
+		const { kind: _, ...fields } = entry.body;
+		acc.view.detached ??= { at: entry.at, ...fields };
 	},
-	"collective.told": (acc) => {
+	"collective.collect": (acc, entry) => {
+		if (acc.view.collectedBy === undefined) {
+			acc.view.collectedBy = entry.body.session;
+			acc.view.collectedAt = entry.at;
+		}
+	},
+	"collective.told": (acc, entry) => {
 		acc.view.told = true;
+		acc.view.toldAt ??= entry.at;
 	},
 	claim: (acc, entry) => {
 		const claim: ClaimView = { ...posted(entry), scope: entry.body.scope, intent: entry.body.intent, active: true };
@@ -228,10 +253,21 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 	},
 	review: (acc, entry) => {
 		const { passed, evidence } = entry.body;
-		acc.view.board.reviews.push({ ...posted(entry), target: entry.refs?.[0] ?? "", passed, evidence });
+		const target = entry.refs?.[0] ?? "";
+		acc.view.board.reviews.push({ ...posted(entry), target, passed, evidence });
+		if (entry.author.principal !== "member" && !passed) {
+			const proposal = acc.proposals.get(target);
+			if (proposal !== undefined && proposal.status === "pending") {
+				proposal.status = "refused";
+				proposal.resolvedBy = entry.id;
+				proposal.reason = evidence;
+			}
+		}
 	},
 	"graph.propose": (acc, entry) => {
-		acc.view.board.proposals.push({ ...posted(entry), tasks: entry.body.tasks });
+		const proposal: GraphProposalView = { ...posted(entry), tasks: entry.body.tasks, status: "pending" };
+		acc.proposals.set(entry.id, proposal);
+		acc.view.board.proposals.push(proposal);
 	},
 };
 
@@ -239,7 +275,8 @@ function posted(entry: Pick<LedgerEntry, "id" | "author" | "at" | "task">): Post
 	return { id: entry.id, author: entry.author, at: entry.at, ...(entry.task === undefined ? {} : { task: entry.task }) };
 }
 
-function reviseGraph(acc: CollectiveAcc, { body }: { body: BodyOf<"graph.revise"> }): void {
+function reviseGraph(acc: CollectiveAcc, entry: LedgerEntry & { body: BodyOf<"graph.revise"> }): void {
+	const { body } = entry;
 	for (const { task, def } of body.add) {
 		const view: TaskView = { id: task, rev: 1, def, state: "pending", attempts: [] };
 		acc.tasks.set(task, { view, cancelled: false, settled: null });
@@ -260,6 +297,13 @@ function reviseGraph(acc: CollectiveAcc, { body }: { body: BodyOf<"graph.revise"
 	for (const task of body.cancel) {
 		const current = acc.tasks.get(task);
 		if (current !== undefined) current.cancelled = true;
+	}
+	for (const ref of entry.refs ?? []) {
+		const proposal = acc.proposals.get(ref);
+		if (proposal !== undefined && proposal.status === "pending") {
+			proposal.status = "accepted";
+			proposal.resolvedBy = entry.id;
+		}
 	}
 }
 
@@ -308,6 +352,7 @@ function joinMember(acc: CollectiveAcc, { body }: { body: BodyOf<"member.join"> 
 	const attempt = attemptOf(acc, attemptId, member);
 	attempt.joined = true;
 	attempt.run = join.run;
+	if (join.alias !== undefined) attempt.alias = join.alias;
 	seat(acc, member).join = join;
 }
 
@@ -354,6 +399,7 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 			status: "open",
 			policy,
 			opened: entry.id,
+			openedAt: entry.at,
 			tasks: [],
 			members: [],
 			attempts: [],
@@ -370,6 +416,7 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 		members: new Map(),
 		attempts: new Map(),
 		claims: new Map(),
+		proposals: new Map(),
 		verdicts: new Map(),
 		directives: new Map(),
 		grants: new Map(),
@@ -432,6 +479,40 @@ function deriveCollective(acc: CollectiveAcc): CollectiveView {
 
 const TERMINAL: ReadonlySet<TaskState> = new Set(["done", "failed", "cancelled", "skipped"]);
 
+/** Pending R3 decisions (unadmitted proposals, open grants) that prevent a collective from closing normally (spec 5.2). */
+export function pendingCollectiveDecisions(view: CollectiveView): string[] {
+	const blockers: string[] = [];
+	for (const proposal of view.board.proposals) {
+		if (proposal.status === "pending") blockers.push(`proposal ${proposal.id} awaiting admission or refusal`);
+	}
+	for (const grant of view.grants) {
+		if (grant.state === "pending" || grant.state === "authorized") {
+			blockers.push(`grant ${grant.request} is ${grant.state}`);
+		}
+	}
+	return blockers;
+}
+
+/** Reasons the collective has not yet settled every admitted task and pending decision (spec 5.2). */
+export function unsettledCloseBlockers(view: CollectiveView): string[] {
+	const blockers = pendingCollectiveDecisions(view);
+	for (const attempt of view.attempts) {
+		if (attempt.end === undefined) blockers.push(`attempt ${attempt.id} of ${attempt.member} is still open`);
+	}
+	const winnerSettle = view.policy.settle.kind === "winner";
+	for (const task of view.tasks) {
+		if (TERMINAL.has(task.state)) continue;
+		if (
+			winnerSettle &&
+			view.attempts.some((attempt) => attempt.task === task.id && attempt.rev === task.rev && attempt.end !== undefined)
+		) {
+			continue;
+		}
+		blockers.push(`task ${task.id} is ${task.state}`);
+	}
+	return blockers;
+}
+
 /** `memo` holds each task's state once derived, and null while deriving it, so a dependency cycle reads as pending. */
 function taskState(acc: CollectiveAcc, task: TaskAcc, memo: Map<string, TaskState | null>): TaskState {
 	const known = memo.get(task.view.id);
@@ -472,10 +553,11 @@ function collectiveStatus(acc: CollectiveAcc): CollectiveStatus {
 	if (view.told) return "told";
 	if (view.collectedBy !== undefined) return "collected";
 	if (view.close !== undefined) return "closed";
-	const awaitingConfirm =
+	const awaitingWinnerDecision =
 		view.policy.settle.kind === "winner" &&
 		view.policy.settle.confirm === "operator" &&
 		view.verdicts.some((verdict) => verdict.outcome === "winner" && verdict.decisions.length === 0);
-	const settled = view.tasks.length > 0 && view.tasks.every((task) => TERMINAL.has(task.state)) && !awaitingConfirm;
+	const pendingDecisions = awaitingWinnerDecision || pendingCollectiveDecisions(view).length > 0;
+	const settled = view.tasks.length > 0 && view.tasks.every((task) => TERMINAL.has(task.state)) && !pendingDecisions;
 	return acc.stopped || settled ? "settling" : "open";
 }

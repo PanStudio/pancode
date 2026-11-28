@@ -27,10 +27,11 @@ import type {
 } from "../safety/worker-permit.js";
 import type { AssignmentId, DispatchAssignment } from "./assignment.js";
 import type { DurableAssignmentRecord } from "./assignment-store.js";
-import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./batch-store.js";
 import type { BreakerState } from "./connection-breaker.js";
+import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./detached-batches.js";
 import type { DispatchResultSummaryAllowance, ExecutionRole } from "./execution-role.js";
 import type { GrantState } from "./grant-broker.js";
+import type { LiveCollectiveRegistry } from "./live-collectives.js";
 import type { DispatchOwner } from "./ownership.js";
 import type { DispatchReservationRecord, ReservationTopology } from "./reservation-store.js";
 import type { ApprovedAssignmentRoute } from "./route-approval.js";
@@ -179,6 +180,11 @@ export interface DispatchRequest extends JobSpec {
 	 * recorded, and the run gets no board and no ledger tool. Ignored when `ledger` is set.
 	 */
 	seat?: LedgerSeatRef;
+	/**
+	 * A retry's attempt, assigned on the seat's collective when the retry was scheduled. The launch takes it while it is
+	 * unended instead of assigning a new one.
+	 */
+	heldAttempt?: { member: string; attempt: string };
 	/**
 	 * Absolute root-assignment deadline, preserved through retries. Every dispatched run gets one from its wall clock
 	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), lowered by an explicit deadline or the call's timeout_ms.
@@ -415,7 +421,7 @@ export interface AbortReason {
 }
 
 /**
- * Detached-batch grouping and collection state, persisted in `batches.json` so a barrier collect works after session
+ * Detached-batch grouping and collection state, projected from the agent ledger so a barrier collect works after session
  * exit and completion nudges stay suppressed once a batch is collected.
  */
 export interface DetachedBatchesContract {
@@ -573,6 +579,8 @@ export interface DispatchContract {
 	 * operator saw.
 	 */
 	routeCandidates?(req: DispatchRequest): ReadonlyArray<DispatchFailoverCandidate>;
+	/** Live open collectives driven by `executePlan`, for R3 safe-point graph edits. */
+	readonly collectives?: LiveCollectiveRegistry;
 	/** Durable transactional reservations prepared before a plan can be approved. */
 	readonly reservations?: {
 		prepare(input: {

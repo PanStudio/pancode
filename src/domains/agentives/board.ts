@@ -15,7 +15,7 @@ import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
 export const LEDGER_BOARD_MAX_CHARS = 4000;
 
 /** The fields the board reads; a view entry, a wire entry and a stored entry all have them. */
-export type BoardEntry = Pick<LedgerEntry, "id" | "seq" | "author" | "body" | "refs" | "to" | "collective">;
+export type BoardEntry = Pick<LedgerEntry, "id" | "seq" | "author" | "body" | "refs" | "to" | "collective" | "task">;
 
 export interface BoardOptions {
 	maxChars?: number;
@@ -25,6 +25,11 @@ export interface BoardOptions {
 	runFindings?: ReadonlyArray<string>;
 	/** `answeredKey(run, claim)` of findings the run record already reports, so the board does not repeat them. */
 	answered?: ReadonlySet<string>;
+	/**
+	 * The reader's seat (`m2`) or `main`, and every entry it can see, however the board was filtered: the board then
+	 * opens with the seats the reader can address, its own marked.
+	 */
+	roster?: { self: string; entries: ReadonlyArray<BoardEntry> };
 }
 
 export type CorroborationState = "corroborated" | "uncorroborated" | "ungrounded lead";
@@ -108,6 +113,26 @@ function released(entries: ReadonlyArray<BoardEntry>): Set<string> {
 	return claims;
 }
 
+function proposalStates(entries: ReadonlyArray<BoardEntry>): Map<string, string> {
+	const states = new Map<string, string>();
+	for (const entry of entries) {
+		if (entry.body.kind === "graph.propose") states.set(entry.id, "pending");
+	}
+	for (const entry of entries) {
+		if (entry.body.kind === "graph.revise") {
+			for (const ref of entry.refs ?? []) {
+				if (states.get(ref) === "pending") states.set(ref, `accepted by ${entry.id}`);
+			}
+		} else if (entry.body.kind === "review" && !entry.body.passed && entry.author.principal !== "member") {
+			const target = entry.refs?.[0];
+			if (target !== undefined && states.get(target) === "pending") {
+				states.set(target, `refused: ${oneLine(entry.body.evidence)}`);
+			}
+		}
+	}
+	return states;
+}
+
 /** Live claims by other authors whose scope overlaps this claim's. */
 function overlaps(entry: BoardEntry, entries: ReadonlyArray<BoardEntry>, gone: ReadonlySet<string>): string[] {
 	if (entry.body.kind !== "claim") return [];
@@ -134,6 +159,7 @@ interface RenderContext {
 	states: ReadonlyMap<string, CorroborationState>;
 	disputed: ReadonlySet<string>;
 	released: ReadonlySet<string>;
+	proposals: ReadonlyMap<string, string>;
 	all: ReadonlyArray<BoardEntry>;
 }
 
@@ -143,6 +169,8 @@ function marks(entry: BoardEntry, context: RenderContext): string {
 	if (state !== undefined) list.push(state);
 	if (context.disputed.has(entry.id)) list.push("disputed");
 	if (context.released.has(entry.id)) list.push("released");
+	const proposalState = context.proposals.get(entry.id);
+	if (proposalState !== undefined) list.push(proposalState);
 	return list.length > 0 ? ` [${list.join(", ")}]` : "";
 }
 
@@ -166,7 +194,7 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 		case "review":
 			return `${entry.id} review${addressed(entry)} ${body.passed ? "passed" : "failed"}: ${oneLine(body.evidence)}${marks(entry, context)}`;
 		case "graph.propose":
-			return `${entry.id} proposes ${body.tasks.length} task${body.tasks.length === 1 ? "" : "s"}: ${body.tasks.map((task) => oneLine(task.title)).join("; ")}`;
+			return `${entry.id} proposes ${body.tasks.length} task${body.tasks.length === 1 ? "" : "s"}: ${body.tasks.map((task) => oneLine(task.title)).join("; ")}${marks(entry, context)}`;
 		case "attempt.end":
 			return `${entry.id} final report (${body.outcome}${body.run === undefined ? "" : `, run ${body.run}`}): ${body.preview === undefined ? "no preview; the run record has the full report" : oneLine(body.preview)}`;
 		default:
@@ -195,7 +223,13 @@ function headingKey(entry: BoardEntry): string {
 }
 
 function renderGroups(entries: ReadonlyArray<BoardEntry>, all: ReadonlyArray<BoardEntry>): string {
-	const context: RenderContext = { states: corroboration(all), disputed: disputed(all), released: released(all), all };
+	const context: RenderContext = {
+		states: corroboration(all),
+		disputed: disputed(all),
+		released: released(all),
+		proposals: proposalStates(all),
+		all,
+	};
 	const joins = new Map<string, BoardEntry>();
 	for (const entry of all)
 		if (entry.body.kind === "member.join") joins.set(`${entry.collective}/${entry.body.member}`, entry);
@@ -246,8 +280,27 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	);
 	const assignments = options.assignments ?? [];
 	const findings = [...(options.runFindings ?? [])];
+	const seats = new Map<string, string>();
+	if (options.roster !== undefined) {
+		const titles = new Map<string, string>();
+		for (const entry of [...options.roster.entries].sort((left, right) => left.seq - right.seq)) {
+			const { body } = entry;
+			if (body.kind === "graph.revise") {
+				for (const { task, def } of [...body.add, ...body.revise]) titles.set(`${entry.collective}/${task}`, def.title);
+			} else if (body.kind === "task.assign") {
+				const title = entry.task === undefined ? undefined : titles.get(`${entry.collective}/${entry.task}`);
+				seats.set(body.member, oneLine(title ?? seats.get(body.member) ?? body.member));
+			} else if (body.kind === "member.join" && seats.get(body.member) === body.member) {
+				seats.set(body.member, oneLine(body.agent));
+			}
+		}
+	}
+	const named = [...seats].map(([seat, name]) =>
+		[seat, ...(name === seat ? [] : [name]), ...(seat === options.roster?.self ? ["(you)"] : [])].join(" "),
+	);
 	for (;;) {
 		const text = [
+			...(named.length > 0 ? [`Seats: ${named.join(", ")}`] : []),
 			...(assignments.length > 0 ? ["Assignments:", ...assignments] : []),
 			...(findings.length > 0 ? ["Findings (from run record):", ...findings] : []),
 			...(visible.length > 0

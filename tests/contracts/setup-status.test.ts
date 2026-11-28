@@ -13,7 +13,7 @@ import {
 	describeMissing,
 	type Missing,
 	missingFromFailedCall,
-	type SetupTargetFacts,
+	type SetupConnectionFacts,
 	setupStatus,
 } from "../../src/domains/install/setup-status.js";
 import type { AgentMessage } from "../../src/engine/types.js";
@@ -21,10 +21,10 @@ import { providerFailureAdvice } from "../../src/interactive/renderers/provider-
 import { nameMissingCredentialRemedy } from "../../src/session-control/chat-loop/messages.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
-const base: SetupTargetFacts = { id: "t", runtime: "openai", defaultModel: "m", drivesChat: true };
+const base: SetupConnectionFacts = { id: "t", runtime: "openai", defaultModel: "m", drivesChat: true };
 
 test("setupStatus: the three stages and every missing kind", () => {
-	const kinds = (facts: Partial<SetupTargetFacts>, withModel = true) => {
+	const kinds = (facts: Partial<SetupConnectionFacts>, withModel = true) => {
 		const { defaultModel: _model, ...modelless } = base;
 		const status = setupStatus({ chat: { connection: "t" }, target: { ...(withModel ? base : modelless), ...facts } });
 		return status.stage === "needs" ? status.missing.map((item) => item.kind) : status.stage;
@@ -73,7 +73,7 @@ test("every surface prints the setup status's sentence for a missing credential 
 	nameMissingCredentialRemedy(credentialMessage);
 	const credentialSurfaces = {
 		failedPrompt: providerFailureAdvice(
-			{ targetId: "oa", stage: "auth", errorClass: "missing_credential" },
+			{ connectionId: "oa", stage: "auth", errorClass: "missing_credential" },
 			"No API key for provider: openai",
 		),
 		run: assistantError(credentialMessage),
@@ -102,7 +102,7 @@ test("every surface prints the setup status's sentence for a missing credential 
 	});
 	process.env.OPENAI_API_KEY = "fake";
 	const route = {
-		targetId: "oa",
+		connectionId: "oa",
 		url: "http://127.0.0.1:9",
 		stage: "transport",
 		errorClass: "network_error",

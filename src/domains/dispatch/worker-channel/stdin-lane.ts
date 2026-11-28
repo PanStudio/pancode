@@ -32,7 +32,12 @@ export interface StdinLane {
 	onIdle(listener: () => void): void;
 }
 
-export function createStdinLane(scope: WorkerChannelScope): StdinLane {
+export type StdinLaneScope = Pick<
+	WorkerChannelScope,
+	"child" | "opts" | "isAlive" | "leaderExit" | "closed" | "settled" | "abortStarted" | "channelFailure"
+>;
+
+export function createStdinLane(scope: StdinLaneScope): StdinLane {
 	const { child, opts, isAlive } = scope;
 
 	/**

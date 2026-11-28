@@ -50,18 +50,22 @@ function fixture(
 	let reservations = 0;
 	let visible = 0;
 	const notices: string[] = [];
-	const observeDeployment = async () => ({
-		observedAt: Date.now(),
-		backend: "llamacpp" as const,
-		model: "fixture",
-		build: "fixture",
-		epoch: null,
-		endpoint: target.url,
-		requestControls: ["cache_prompt" as const],
-		warm: "bounded" as const,
-		administration: "unsupported" as const,
-		reason: "fixture",
-	});
+	const observeOptions: Array<{ routerApiKey?: string } | undefined> = [];
+	const observeDeployment = async (_target: unknown, _model: string, observed?: { routerApiKey?: string }) => {
+		observeOptions.push(observed);
+		return {
+			observedAt: Date.now(),
+			backend: "llamacpp" as const,
+			model: "fixture",
+			build: "fixture",
+			epoch: null,
+			endpoint: target.url,
+			requestControls: ["cache_prompt" as const],
+			warm: "bounded" as const,
+			administration: "unsupported" as const,
+			reason: "fixture",
+		};
+	};
 	const warm = createTurnPrewarm({
 		state: createTurnState("off"),
 		getSettings: () => settings,
@@ -103,7 +107,7 @@ function fixture(
 				started();
 			}),
 	});
-	return { warm, rounds, roundStarted, notices, counts: () => ({ reservations, visible }) };
+	return { warm, rounds, roundStarted, notices, observeOptions, counts: () => ({ reservations, visible }) };
 }
 
 const completed: PrewarmRoundResult = {
@@ -122,7 +126,7 @@ test("prewarm on a local target that binds no cache.deployment says so once inst
 			ran: false,
 			reason: "deployment",
 			detail: "deployment-unbound",
-			unbound: { targetId: "local", backend: "llamacpp" },
+			unbound: { connectionId: "local", backend: "llamacpp" },
 		});
 		f.warm.schedule("resume");
 		await f.warm.settled();
@@ -178,6 +182,19 @@ test("detached warming retains ownership and collapses repeated triggers to one 
 		strictEqual(f.rounds.length, 1, "cooldown also bounds repeated work after the detached round");
 		deepStrictEqual(await f.warm.settled(), { ran: false, reason: "cooldown" });
 		deepStrictEqual(f.counts(), { reservations: 0, visible: 0 });
+	} finally {
+		f.warm.dispose();
+	}
+});
+
+test("prewarm observes the deployment with the connection's API key as the model router key", async () => {
+	const f = fixture();
+	try {
+		f.warm.schedule("session-start");
+		await f.roundStarted;
+		deepStrictEqual([...new Set(f.observeOptions.map((observed) => observed?.routerApiKey))], ["fixture"]);
+		f.rounds[0]?.finish(completed);
+		await f.warm.settled();
 	} finally {
 		f.warm.dispose();
 	}

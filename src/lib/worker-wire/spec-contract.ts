@@ -381,7 +381,7 @@ const TOOL_PROFILE_NAMES = [
 	"council-read-only",
 ] as const satisfies ReadonlyArray<ToolProfileName>;
 const WORKER_PRODUCTS = ["orientation"] as const satisfies ReadonlyArray<AgentProduct>;
-const TARGET_LIFECYCLES = ["user-managed", "pancode-managed"] as const;
+const CONNECTION_LIFECYCLES = ["user-managed", "pancode-managed"] as const;
 const RESIDENCY_ROLES = [
 	"chat",
 	"memory",
@@ -526,7 +526,7 @@ function validateProtectedModels(value: unknown): void {
  * two spellings literally would reject every dispatch to such a target. An alias
  * is the same runtime, so it passes.
  */
-function validateTarget(value: unknown, runtimeId: string, runtimeAliases: ReadonlyArray<string>): void {
+function validateWireConnection(value: unknown, runtimeId: string, runtimeAliases: ReadonlyArray<string>): void {
 	const target = readRecord(value, "WorkerSpec.target");
 	const targetId = readString(target.id, "WorkerSpec.target.id");
 	const targetRuntime = readString(target.runtime, "WorkerSpec.target.runtime");
@@ -541,9 +541,9 @@ function validateTarget(value: unknown, runtimeId: string, runtimeAliases: Reado
 	readOptionalStringArray(target, "wireModels", "WorkerSpec.target");
 	readOptionalBoolean(target, "modelRouter", "WorkerSpec.target");
 	readOptionalBoolean(target, "trustedUnmediated", "WorkerSpec.target");
-	readOptionalEnum(target, "lifecycle", "WorkerSpec.target", TARGET_LIFECYCLES);
-	if (target.auth !== undefined) validateTargetAuth(target.auth);
-	if (target.pricing !== undefined) validateTargetPricing(target.pricing);
+	readOptionalEnum(target, "lifecycle", "WorkerSpec.target", CONNECTION_LIFECYCLES);
+	if (target.auth !== undefined) validateWireConnectionAuth(target.auth);
+	if (target.pricing !== undefined) validateWireConnectionPricing(target.pricing);
 	if (target.cache !== undefined) {
 		const cache = readRecord(target.cache, "WorkerSpec.target.cache");
 		readOptionalEnum(cache, "retention", "WorkerSpec.target.cache", ["none", "short", "long"] as const);
@@ -581,7 +581,7 @@ function validateTarget(value: unknown, runtimeId: string, runtimeAliases: Reado
 	if (target.capabilities !== undefined) validateCapabilityPatch(target.capabilities, "WorkerSpec.target.capabilities");
 }
 
-function validateTargetAuth(value: unknown): void {
+function validateWireConnectionAuth(value: unknown): void {
 	const auth = readRecord(value, "WorkerSpec.target.auth");
 	readOptionalString(auth, "apiKeyEnvVar", "WorkerSpec.target.auth");
 	readOptionalString(auth, "apiKeyRef", "WorkerSpec.target.auth");
@@ -593,7 +593,7 @@ function validateTargetAuth(value: unknown): void {
 	}
 }
 
-function validateTargetPricing(value: unknown): void {
+function validateWireConnectionPricing(value: unknown): void {
 	if (value === "free") return;
 	const pricing = readRecord(value, "WorkerSpec.target.pricing");
 	const input = pricing.input;
@@ -1414,7 +1414,7 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	readOptionalString(spec, "dynamicHash", "WorkerSpec");
 	readString(spec.agentId, "WorkerSpec.agentId");
 	readString(spec.task, "WorkerSpec.task");
-	validateTarget(spec.target, runtimeId, runtimeAliases);
+	validateWireConnection(spec.target, runtimeId, runtimeAliases);
 	readString(spec.wireModelId, "WorkerSpec.wireModelId");
 	readOptionalString(spec, "sessionId", "WorkerSpec");
 	if (spec.telemetryContext !== undefined && !isWorkerTelemetryContext(spec.telemetryContext))

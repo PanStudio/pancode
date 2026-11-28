@@ -119,6 +119,18 @@ const HOST_BODIES = {
 		origin: Text(200),
 		plan: Type.Optional(Digest),
 		isolation: Type.Enum(["enforced", "unenforced"] as const),
+		/** The fleet root the collective runs, so a root id resolves to it in any ledger. */
+		root: Type.Optional(Text(128)),
+		/** The root a resumed run continues, and each step it replayed with that step's terminal run. */
+		resumes: Type.Optional(
+			Type.Object(
+				{
+					root: Text(128),
+					replayed: Type.Array(Type.Object({ step: Text(128), run: Text(128) }, Strict), { maxItems: 256 }),
+				},
+				Strict,
+			),
+		),
 	}),
 	"graph.revise": Body("graph.revise", {
 		add: Type.Array(Type.Object({ task: TaskId, def: TaskDef }, Strict), { maxItems: 64 }),
@@ -142,6 +154,8 @@ const HOST_BODIES = {
 	"member.join": Body("member.join", {
 		member: SeatId,
 		attempt: Text(128),
+		/** The id the attempt was queued under before its run existed. */
+		alias: Type.Optional(Text(128)),
 		agent: Text(200),
 		role: Text(64),
 		run: Text(128),
@@ -202,6 +216,16 @@ const HOST_BODIES = {
 	"collective.close": Body("collective.close", {
 		outcome: Type.Enum(["succeeded", "failed", "canceled", "partial"] as const),
 		manifest: Digest,
+		/** Why the outcome is not the one the attempts imply, such as an owner that died before its verdict. */
+		reason: Type.Optional(Text(400)),
+	}),
+	"collective.detach": Body("collective.detach", {
+		batchId: Type.Optional(Text(128)),
+		session: Type.Optional(Text(128)),
+		cwd: Type.Optional(Text(400)),
+		runs: Type.Optional(
+			Type.Array(Type.Object({ runId: Text(128), assignmentId: Text(128), agentId: Text(200) }, Strict), { maxItems: 64 }),
+		),
 	}),
 	"collective.collect": Body("collective.collect", { session: Text(128) }),
 	"collective.told": Body("collective.told", {}),
@@ -239,13 +263,26 @@ export type LedgerProposal = Omit<Static<typeof Proposal>, "body"> & { body: Pro
 
 export type LedgerParse<T> = { ok: true; value: T } | { ok: false; reason: string };
 
-/** The first schema error as one line a weak model can act on: where, what, and how long the sent string was. */
+/**
+ * The first schema error as one line a weak model can act on: where, what it accepts, and what was sent (a string's
+ * length when the refusal is its length).
+ */
 function firstError(schema: TSchema, value: unknown, label: string): string {
-	const [error] = Value.Errors(schema, value);
+	const errors = [...Value.Errors(schema, value)];
+	const [error] = errors;
 	if (error === undefined) return `${label} is invalid`;
 	const at = error.instancePath === "" ? label : `${label} ${error.instancePath.slice(1).replaceAll("/", ".")}`;
+	// A union refuses once per branch and then as a whole, so name what every branch accepts.
+	const union = errors.find((each) => each.keyword === "anyOf" && each.instancePath === error.instancePath);
+	const branches =
+		union === undefined ? [error] : errors.filter((each) => each.schemaPath.startsWith(`${union.schemaPath}/anyOf/`));
+	const accepts = branches
+		.map((each) => (each.keyword === "const" ? `must be '${String(each.params.allowedValue)}'` : each.message))
+		.join(" or ");
 	const sent = instanceAt(value, error.instancePath);
-	return `${at} ${error.message}${typeof sent === "string" ? `; got ${sent.length}` : ""}`;
+	if (typeof sent !== "string") return `${at} ${accepts}`;
+	const length = error.keyword === "minLength" || error.keyword === "maxLength";
+	return `${at} ${accepts}; got ${length ? sent.length : `'${sent.slice(0, 80)}'`}`;
 }
 
 function instanceAt(value: unknown, pointer: string): unknown {

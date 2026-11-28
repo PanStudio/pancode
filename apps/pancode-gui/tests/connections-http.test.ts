@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { CliConnections, Routing } from "../contracts/connections-cli.js";
 import { Accepted, Operation } from "../contracts/operations.js";
 import { Workspace } from "../contracts/sessions.js";
 import { ConfigGraph, SettingsReport } from "../contracts/settings.js";
 import { Interop } from "../contracts/system.js";
-import { CliTargets, Routing } from "../contracts/targets-cli.js";
 import { harness, json } from "./harness/app.js";
 import { seedSettings } from "./harness/hub-fixture.js";
 
@@ -40,19 +40,19 @@ test("targets HTTP: real CLI use/remove, typed follow-up reads, redaction and of
 		await mkdir(cwd);
 		const workspace = await json(await h.post("/api/workspaces", { path: cwd }), Workspace);
 		const path = `/api/workspaces/${workspace.id}`;
-		const listed = await json(await h.request(`${path}/connections`), CliTargets);
+		const listed = await json(await h.request(`${path}/connections`), CliConnections);
 		assert.deepEqual(
-			listed.targets.map((target) => target.id),
+			listed.connections.map((target) => target.id),
 			["fixture", "fixture-target", "field-station"],
 		);
-		assert.equal(listed.targets[0]?.runtime, "openai-compatible");
-		assert.equal(listed.targets[0]?.health, "unknown");
-		assert.equal(listed.targets[0]?.url, null);
-		assert.equal(listed.targets[0]?.builtIn, true);
-		assert.equal(listed.targets.at(-1)?.url, null);
-		assert.equal(listed.targets.at(-1)?.builtIn, false);
-		assert.equal(listed.targets[0]?.defaultModel, null);
-		assert.equal(listed.targets[0]?.contextWindow, null);
+		assert.equal(listed.connections[0]?.runtime, "openai-compatible");
+		assert.equal(listed.connections[0]?.health, "unknown");
+		assert.equal(listed.connections[0]?.url, null);
+		assert.equal(listed.connections[0]?.builtIn, true);
+		assert.equal(listed.connections.at(-1)?.url, null);
+		assert.equal(listed.connections.at(-1)?.builtIn, false);
+		assert.equal(listed.connections[0]?.defaultModel, null);
+		assert.equal(listed.connections[0]?.contextWindow, null);
 		assert.doesNotMatch(JSON.stringify(listed), /fixture-header-secret|must-be-stripped|apiKey/);
 		const routing = await json(await h.request(`${path}/routing`), Routing);
 		const cliProfiles = await h.cli.run({ kind: "routing.profiles" }, cwd);
@@ -76,15 +76,15 @@ test("targets HTTP: real CLI use/remove, typed follow-up reads, redaction and of
 			);
 			const op = await finished(h, accepted.operationId);
 			assert.equal(op.status, "succeeded", JSON.stringify(op));
-			assert.ok(op.status === "succeeded" && "kind" in op.result && op.result.kind === "targets");
+			assert.ok(op.status === "succeeded" && "kind" in op.result && op.result.kind === "connections");
 			assert.equal(op.result.exitCode, 0);
 			assert.equal(op.cancellable, false);
 			// `use` keeps the configured connections; `remove` deletes the one it names from the settings.
 			assert.deepEqual(
-				op.result.targets,
+				op.result.connections,
 				action === "use"
 					? listed
-					: { ...listed, targets: listed.targets.filter((target) => target.id !== "fixture-target") },
+					: { ...listed, connections: listed.connections.filter((target) => target.id !== "fixture-target") },
 			);
 			const settings = await json(await h.request(`/api/settings?workspace=${workspace.id}`), SettingsReport);
 			assert.equal(
@@ -111,9 +111,9 @@ test("targets HTTP: connections, routing, the interop inventory and the config g
 	const h = await harness({}, { scenario: "markdown", env: { PANCODE_WEB_FIXTURE_ROUTE: "1" } });
 	try {
 		await seedSettings(h.home.path, h.home.env);
-		const listed = await json(await h.request("/api/connections"), CliTargets);
+		const listed = await json(await h.request("/api/connections"), CliConnections);
 		assert.deepEqual(
-			listed.targets.map((target) => target.id),
+			listed.connections.map((target) => target.id),
 			["fixture", "fixture-target", "field-station"],
 		);
 		assert.doesNotMatch(JSON.stringify(listed), /fixture-header-secret|must-be-stripped|apiKey/);
@@ -152,7 +152,7 @@ test("targets HTTP: ACP probe reaps its child and failed administrative CLI exit
 			if (scenario === "probe") {
 				const op = await finished(h, accepted.operationId);
 				assert.equal(op.status, "succeeded", JSON.stringify(op));
-				assert.ok(op.status === "succeeded" && "kind" in op.result && op.result.kind === "targets");
+				assert.ok(op.status === "succeeded" && "kind" in op.result && op.result.kind === "connections");
 				assert.equal(op.cancellable, true);
 				assert.match(op.result.message, /reachable.*5 ms/);
 				const frames = (await readFile(join(h.home.path, "acp.jsonl"), "utf8"))

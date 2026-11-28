@@ -7,11 +7,14 @@ import { resolveReadPath } from "../../tools/path-utils.js";
 import type { CreateLoopGuardRegistrationOptions } from "../loop-guard.js";
 import {
 	bumpBoundedCounter,
-	LOOP_GUARD_TURN_LIMIT,
 	NO_TURN_BUCKET,
 	RESULT_STAGNATION_THRESHOLD,
 	SUCCEEDED_FINGERPRINT_LIMIT,
+	setBoundedEntry,
+	setBoundedLruEntry,
 } from "./shared.js";
+
+export type LoopGuardReadCoverageOptions = Pick<CreateLoopGuardRegistrationOptions, "readResultMaxBytes" | "now">;
 
 export interface LoopGuardReadCoverageDeps {
 	isTurnLockedOut: (turnKey: string) => boolean;
@@ -26,10 +29,7 @@ export interface LoopGuardReadCoverageDeps {
 	) => ReadonlyArray<MiddlewareEffect>;
 }
 
-export function createLoopGuardReadCoverage(
-	options: CreateLoopGuardRegistrationOptions,
-	deps: LoopGuardReadCoverageDeps,
-) {
+export function createLoopGuardReadCoverage(options: LoopGuardReadCoverageOptions, deps: LoopGuardReadCoverageDeps) {
 	const eofByTurn = new Map<string, { identity: string; streak: number }>();
 	// Actual returned line coverage, not requested limits. File stamps retire old
 	// coverage after external changes; successful writes/edits clear it as well.
@@ -135,12 +135,7 @@ export function createLoopGuardReadCoverage(
 		}
 		// Forget excess evidence conservatively instead of retaining unbounded state.
 		entry.ranges = entry.ranges.slice(-SUCCEEDED_FINGERPRINT_LIMIT);
-		readCoverage.delete(key);
-		if (readCoverage.size >= SUCCEEDED_FINGERPRINT_LIMIT) {
-			const oldest = readCoverage.keys().next().value;
-			if (oldest !== undefined) readCoverage.delete(oldest);
-		}
-		readCoverage.set(key, entry);
+		setBoundedLruEntry(readCoverage, key, entry, SUCCEEDED_FINGERPRINT_LIMIT);
 		if (!redundant) return reset();
 		const streak = bumpBoundedCounter(redundantReadsByTurn, turnKey);
 		if (streak < RESULT_STAGNATION_THRESHOLD || deps.isTurnLockedOut(turnKey)) return [];
@@ -191,11 +186,7 @@ export function createLoopGuardReadCoverage(
 		const identity = JSON.stringify([path, file.bytes, file.mtimeMs, details.totalLines]);
 		const previous = eofByTurn.get(turnKey);
 		const streak = previous?.identity === identity ? previous.streak + 1 : 1;
-		if (!eofByTurn.has(turnKey) && eofByTurn.size >= LOOP_GUARD_TURN_LIMIT) {
-			const oldest = eofByTurn.keys().next().value;
-			if (oldest !== undefined) eofByTurn.delete(oldest);
-		}
-		eofByTurn.set(turnKey, { identity, streak });
+		setBoundedEntry(eofByTurn, turnKey, { identity, streak });
 		if (streak < 2 || deps.isTurnLockedOut(turnKey)) return [];
 		const reason = `loop detected: ${streak} consecutive reads went past the end of the same unchanged file. Changing offset or limit cannot reveal more content. Reuse the evidence already returned and synthesize the answer.`;
 		return deps

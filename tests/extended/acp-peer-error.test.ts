@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +11,7 @@ import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { acpDelegationCapabilities, startAcpDelegationRun } from "../../src/acp/adapter.js";
 import { prepareAntigravityLaunch } from "../../src/acp/antigravity-launch.js";
+import { readAntigravitySideband } from "../../src/acp/antigravity-sideband.js";
 import { AcpEventMapper } from "../../src/acp/event-mapper.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { resolveAcpContinuation } from "../../src/domains/dispatch/acp-continuation.js";
@@ -146,6 +148,23 @@ test("ACP adapter fails a peer turn that returns an error envelope with end_turn
 	strictEqual(result.failureMessage, "ACP peer reported HTTP 400: The model is not supported.");
 });
 
+/** Ambient keys that move agy off its own Google sign-in or add crash-reporter noise; agy sees only those its entry names. */
+const AGY_AMBIENT_KEYS = [
+	"GEMINI_API_KEY",
+	"GOOGLE_API_KEY",
+	"GOOGLE_APPLICATION_CREDENTIALS",
+	"GOOGLE_CLOUD_PROJECT",
+	"GOOGLE_CLOUD_LOCATION",
+	"GOOGLE_CLOUD_QUOTA_PROJECT",
+	"GOOGLE_GENAI_USE_VERTEXAI",
+	"GCLOUD_PROJECT",
+	"CLOUDSDK_CORE_PROJECT",
+	"AGY_ACP_CCPA_PROJECT",
+	"AGY_ACP_ENABLE_OAUTH",
+	"GEMINI_HOME",
+	"CHROME_CRASHPAD_PIPE_NAME",
+];
+
 test("ACP adapter launches agy with an allowlisted env and an owned, marked TMPDIR removed after exit", {
 	skip: process.platform === "win32",
 }, async () => {
@@ -178,7 +197,7 @@ test("ACP adapter launches agy with an allowlisted env and an owned, marked TMPD
 	const fixture = fileURLToPath(new URL("../fixtures/acp-error-peer.mjs", import.meta.url));
 	await writeFile(
 		agy,
-		`#!/bin/sh\n{ echo "$TMPDIR"; [ -d "$TMPDIR" ] && echo dir; echo "$@"; echo "\${GEMINI_API_KEY-}|\${PANCODE_TEST_TOKEN-}|\${BROWSER-}|$AGY_CLI_DISABLE_AUTO_UPDATE$AGY_ACP_FORCE_FILE_STORAGE$PYTHONUNBUFFERED|\${PANCODE_AUTONOMY_CEILING-}|\${PANCODE_YOLO_CONFINEMENT-}"; } > "${seen}"\nexec "${process.execPath}" "${fixture}"\n`,
+		`#!/bin/sh\n{ echo "$TMPDIR"; [ -d "$TMPDIR" ] && echo dir; echo "$@"; echo "\${PANCODE_TEST_TOKEN-}|\${BROWSER-}|$AGY_CLI_DISABLE_AUTO_UPDATE $AGY_ACP_FORCE_FILE_STORAGE$PYTHONUNBUFFERED|\${PANCODE_AUTONOMY_CEILING-}|\${PANCODE_YOLO_CONFINEMENT-}"; printenv | grep -E '^(${AGY_AMBIENT_KEYS.join("|")})=' | sort | tr '\\n' ' '; echo; } > "${seen}"\nexec "${process.execPath}" "${fixture}"\n`,
 		{ mode: 0o755 },
 	);
 	const cwd = process.cwd();
@@ -186,13 +205,21 @@ test("ACP adapter launches agy with an allowlisted env and an owned, marked TMPD
 		id: "antigravity",
 		command: agy,
 		args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
-		// The entry's env is the whole overlay; the forced keys win over it.
-		env: { HOME: scratch, BROWSER: "none", AGY_CLI_DISABLE_AUTO_UPDATE: "0" },
+		// The entry's env is the whole overlay; the forced keys win over it. A Google key it names reaches agy.
+		env: {
+			HOME: scratch,
+			BROWSER: "none",
+			AGY_CLI_DISABLE_AUTO_UPDATE: "0",
+			GOOGLE_CLOUD_PROJECT: "{env:GCLOUD_PROJECT}",
+		},
 		connectTimeoutMs: 5_000,
 	};
 	// The tool-env controls' ceiling and pin are the session's own, not this test's environment.
 	const inherited = { ceiling: process.env.PANCODE_AUTONOMY_CEILING, pin: process.env.PANCODE_YOLO_CONFINEMENT };
+	const ambient = Object.fromEntries(AGY_AMBIENT_KEYS.map((key) => [key, process.env[key]]));
 	try {
+		// Every ambient Google key is set in PanCode's own environment and in the overlay the adapter resolved.
+		for (const key of AGY_AMBIENT_KEYS) process.env[key] = `ambient-${key}`;
 		const seeded = new Set(seededDirs.map((dir) => basename(dir)));
 		Reflect.deleteProperty(process.env, "PANCODE_AUTONOMY_CEILING");
 		Reflect.deleteProperty(process.env, "PANCODE_YOLO_CONFINEMENT");
@@ -200,7 +227,7 @@ test("ACP adapter launches agy with an allowlisted env and an owned, marked TMPD
 			agent,
 			// A tightening ceiling and pin reach agy unnamed by the entry, like every other tool child; credentials do not.
 			environment: {
-				GEMINI_API_KEY: "leak",
+				...Object.fromEntries(AGY_AMBIENT_KEYS.map((key) => [key, "leak"])),
 				PANCODE_TEST_TOKEN: "leak",
 				PANCODE_AUTONOMY_CEILING: "default",
 				PANCODE_YOLO_CONFINEMENT: "contained",
@@ -221,11 +248,12 @@ test("ACP adapter launches agy with an allowlisted env and an owned, marked TMPD
 		strictEqual(owner.pid, process.pid);
 		strictEqual(owner.childPid, run.pid);
 		strictEqual((await run.promise).stopReason, "error");
-		const [tempDir = "", isDir, args, env] = (await readFile(seen, "utf8")).trim().split("\n");
+		const [tempDir = "", isDir, args, env, google] = (await readFile(seen, "utf8")).trim().split("\n");
 		strictEqual(tempDir, join(root, launched[0] ?? "", "tmp"));
 		strictEqual(isDir, "dir");
 		strictEqual(args, `acp --gemini-dir ${join(scratch, ".gemini")} --app-data-dir antigravity-cli`);
-		strictEqual(env, "||none|111|default|contained");
+		strictEqual(env, "|none|true 11|default|contained");
+		strictEqual(google?.trim(), "GOOGLE_CLOUD_PROJECT=ambient-GCLOUD_PROJECT");
 		strictEqual(existsSync(join(tempDir, "..")), false);
 		strictEqual(existsSync(orphan), namespace === null);
 		for (const kept of [unmarked, liveChild, foreign, noChild, notRun]) strictEqual(existsSync(kept), true, kept);
@@ -243,6 +271,39 @@ test("ACP adapter launches agy with an allowlisted env and an owned, marked TMPD
 		strictEqual(profileOf(["acp", "--gemini-dir", "/g", "--app_data_dir", "--gemini-dir"]), "/g/--gemini-dir");
 		strictEqual(profileOf(["acp", "--gemini_dir=rel", "--app-data-dir", "/abs"]), "/abs");
 		strictEqual(profileOf(["acp", "--gemini-dir", "rel"]), join(scratch, "rel", "antigravity-cli"));
+		// agy's Go TLS on Linux finds no CA bundle on some distros; the launch names one unless the entry or the ambient
+		// environment already does (the allowlist alone would drop the ambient one).
+		if (process.platform === "linux") {
+			const bundle = join(scratch, "ca.pem");
+			await writeFile(bundle, "");
+			const certs = (entry: Record<string, string>, ambient: Record<string, string>) => {
+				const saved = ["SSL_CERT_FILE", "SSL_CERT_DIR", "NIX_SSL_CERT_FILE"].map((key) => [key, process.env[key]] as const);
+				for (const [key] of saved) Reflect.deleteProperty(process.env, key);
+				Object.assign(process.env, ambient);
+				try {
+					const prepared = prepareAntigravityLaunch(
+						{ ...agent, env: { HOME: scratch, ...entry } },
+						{ HOME: scratch, ...entry },
+						scratch,
+					);
+					prepared.discard();
+					return { file: prepared.env.SSL_CERT_FILE, dir: prepared.env.SSL_CERT_DIR };
+				} finally {
+					for (const [key, value] of saved)
+						if (value === undefined) Reflect.deleteProperty(process.env, key);
+						else process.env[key] = value;
+				}
+			};
+			deepStrictEqual(certs({}, { NIX_SSL_CERT_FILE: bundle }), { file: bundle, dir: undefined });
+			deepStrictEqual(certs({}, { NIX_SSL_CERT_FILE: "relative.pem", SSL_CERT_DIR: "/etc/ssl/certs" }), {
+				file: undefined,
+				dir: "/etc/ssl/certs",
+			});
+			deepStrictEqual(certs({ SSL_CERT_DIR: "/entry" }, { NIX_SSL_CERT_FILE: bundle }), {
+				file: undefined,
+				dir: "/entry",
+			});
+		}
 		// spawn rejects a NUL byte synchronously; the launch dir made before it must not survive the throw.
 		const before = (await readdir(root)).sort();
 		throws(
@@ -259,6 +320,9 @@ test("ACP adapter launches agy with an allowlisted env and an owned, marked TMPD
 	} finally {
 		if (inherited.ceiling !== undefined) process.env.PANCODE_AUTONOMY_CEILING = inherited.ceiling;
 		if (inherited.pin !== undefined) process.env.PANCODE_YOLO_CONFINEMENT = inherited.pin;
+		for (const [key, value] of Object.entries(ambient))
+			if (value === undefined) Reflect.deleteProperty(process.env, key);
+			else process.env[key] = value;
 		await rm(scratch, { recursive: true, force: true });
 		for (const dir of seededDirs) await rm(dir, { recursive: true, force: true });
 	}
@@ -287,7 +351,20 @@ test("ACP adapter applies the agy shims: version floor, explicit capabilities, p
 	const launch = async (
 		name: string,
 		version: string,
-		session: "ok" | "auth" | "abort" | "null" | "sideband" | "sideband-max" | "sideband-clean",
+		session:
+			| "ok"
+			| "auth"
+			| "abort"
+			| "null"
+			| "refusal"
+			| "no-browser"
+			| "sideband"
+			| "sideband-max"
+			| "sideband-clean"
+			| "sideband-validation"
+			| "sideband-api"
+			| "sideband-recovered",
+		env: Record<string, string> = {},
 	) => {
 		const dir = join(scratch, name);
 		await mkdir(dir);
@@ -301,7 +378,7 @@ test("ACP adapter applies the agy shims: version floor, explicit capabilities, p
 				id: "antigravity",
 				command: agy,
 				args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
-				env: { HOME: scratch },
+				env: { HOME: scratch, ...env },
 				connectTimeoutMs: 5_000,
 			},
 			// A pending steer must not hold an aborted run open until this grace forces termination.
@@ -335,6 +412,20 @@ test("ACP adapter applies the agy shims: version floor, explicit capabilities, p
 		deepStrictEqual(auth.authRequired, { loginCommand: login });
 		ok(auth.failureMessage?.includes(`Authentication required`), auth.failureMessage);
 		ok(auth.failureMessage?.endsWith(login), auth.failureMessage);
+
+		// 1.5.19 with no sign-in and no display answers authenticate with an error: the same sign-in hint, no session.
+		const headless = await launch("no-browser", "agy_acp_server_1.5.19", "no-browser");
+		const noBrowser = await headless.run.promise;
+		const headlessLogin = `${headless.agy} acp --gemini-dir ${join(scratch, ".gemini")} --app-data-dir antigravity-cli --login`;
+		deepStrictEqual(
+			{ authRequired: noBrowser.authRequired, failureCode: noBrowser.failureCode },
+			{ authRequired: { loginCommand: headlessLogin }, failureCode: "acp_auth_required" },
+		);
+		ok(noBrowser.failureMessage?.includes("no browser to open"), noBrowser.failureMessage);
+		deepStrictEqual(
+			(await headless.frames()).map((frame) => frame.method),
+			["initialize", "authenticate"],
+		);
 
 		const live = await launch("live", "1.5.13", "ok");
 		const questions: unknown[] = [];
@@ -413,6 +504,15 @@ test("ACP adapter applies the agy shims: version floor, explicit capabilities, p
 			},
 		]);
 		const frames = await live.frames();
+		// agy advertised its Google sign-in, so PanCode authenticates with it before opening the session.
+		deepStrictEqual(
+			frames
+				.filter((frame) => frame.method !== undefined)
+				.map((frame) => frame.method)
+				.slice(0, 3),
+			["initialize", "authenticate", "session/new"],
+		);
+		deepStrictEqual(frames.find((frame) => frame.method === "authenticate")?.params, { methodId: "oauth-personal" });
 		const init = frames.find((frame) => frame.method === "initialize");
 		deepStrictEqual(init?.params?.clientCapabilities, {
 			fs: { readTextFile: false, writeTextFile: false },
@@ -503,8 +603,144 @@ test("ACP adapter applies the agy shims: version floor, explicit capabilities, p
 			},
 			{ stopReason: "end_turn", exitCode: 0, usageLimit: undefined, nonResumable: undefined },
 		);
+		// Google's 403 VALIDATION_REQUIRED fails the turn with its own code and the Google page to verify on.
+		const validation = await (await launch("validation", "1.5.19", "sideband-validation")).run.promise;
+		deepStrictEqual(
+			{
+				stopReason: validation.stopReason,
+				failureCode: validation.failureCode,
+				usageLimit: validation.usageLimit,
+				nonResumable: validation.delegation.nonResumable,
+			},
+			{
+				stopReason: "error",
+				failureCode: "acp_account_verification_required",
+				usageLimit: undefined,
+				nonResumable: undefined,
+			},
+		);
+		ok(
+			validation.failureMessage?.includes("verify it at https://accounts.google.com/signin/continue?x=1"),
+			validation.failureMessage,
+		);
+		// An API error fails an end_turn only when it is the last step agy recorded; one it went on after does not.
+		const api = await (await launch("api", "1.5.19", "sideband-api")).run.promise;
+		deepStrictEqual(
+			{ stopReason: api.stopReason, failureMessage: api.failureMessage, failureCode: api.failureCode },
+			{
+				stopReason: "error",
+				failureMessage: "Antigravity API error 503 UNAVAILABLE; retry after 90s",
+				failureCode: undefined,
+			},
+		);
+		const recovered = await (await launch("recovered", "1.5.19", "sideband-recovered")).run.promise;
+		deepStrictEqual(
+			{ stopReason: recovered.stopReason, exitCode: recovered.exitCode, failureMessage: recovered.failureMessage },
+			{ stopReason: "end_turn", exitCode: 0, failureMessage: undefined },
+		);
+		// agy answers refusal only for an exhausted quota, so a refusal is the usage limit even with the store silent.
+		// An entry naming its own Gemini key keeps agy on that key: PanCode sends no Google sign-in.
+		const keyed = await launch("refusal", "1.5.19", "refusal", { GEMINI_API_KEY: "entry-key" });
+		const refusal = await keyed.run.promise;
+		deepStrictEqual(
+			{ stopReason: refusal.stopReason, failureMessage: refusal.failureMessage, usageLimit: refusal.usageLimit },
+			{
+				stopReason: "error",
+				failureMessage: "Antigravity quota exhausted; agy refused the turn",
+				usageLimit: {
+					cause: "usage_limit_reached",
+					reason: "QUOTA_EXHAUSTED",
+					message: "Antigravity quota exhausted; agy refused the turn",
+				},
+			},
+		);
+		ok(!(await keyed.frames()).some((frame) => frame.method === "authenticate"));
 	} finally {
 		await rm(scratch, { recursive: true, force: true });
+	}
+});
+
+test("agy store sideband reads Go-rendered quota, Claude signature, verification and API errors as authored text", () => {
+	const profileDir = mkdtempSync(join(tmpdir(), "pancode-agy-sideband-"));
+	try {
+		mkdirSync(join(profileDir, "conversations"));
+		const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+		const store = new DatabaseSync(join(profileDir, "conversations", "s1.db"));
+		store.exec(
+			"CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob)",
+		);
+		const insert = store.prepare("INSERT INTO steps (step_type, step_payload) VALUES (?, ?)");
+		for (const [type, payload] of [
+			[
+				17,
+				"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s. [reason:QUOTA_EXHAUSTED model:gemini-y]",
+			],
+			[
+				17,
+				"RESOURCE_EXHAUSTED (code 429): [reason:QUOTA_EXHAUSTED quotaResetTimeStamp:2026-11-21T01:00:00Z quotaResetDelay:1h retryDelay:3s]",
+			],
+			// Output that merely names a reason or an error is no signal.
+			[17, 'the docs say reason "QUOTA_EXHAUSTED" and VALIDATION_REQUIRED happen'],
+			[17, "messages.3.content.0: Invalid `signature` in `thinking` block"],
+			[
+				17,
+				'{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://evil.example/google.com"}}]}}',
+			],
+			[
+				17,
+				'{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://user:pass@accounts.google.com/signin/continue?x=1"}}]}}',
+			],
+			[17, "Error 429, Message: slow down, Status: RESOURCE_EXHAUSTED"],
+			[15, "planner response"],
+		] as const)
+			insert.run(type, Buffer.from(payload));
+		store.close();
+		const read = readAntigravitySideband({ profileDir, sessionId: "s1", afterIdx: -1 });
+		strictEqual(read.lastStep, 8);
+		deepStrictEqual(read.signals, [
+			{
+				kind: "usage-limit",
+				idx: 1,
+				cause: "usage_limit_reached",
+				reason: "QUOTA_EXHAUSTED",
+				message: "Antigravity quota exhausted",
+				resetDelayMs: 282_000,
+			},
+			{
+				kind: "usage-limit",
+				idx: 2,
+				cause: "usage_limit_reached",
+				reason: "QUOTA_EXHAUSTED",
+				message: "Antigravity quota exhausted; resets at 2026-11-21T01:00:00.000Z",
+				resetAt: "2026-11-21T01:00:00.000Z",
+				resetDelayMs: 3_600_000,
+				retryAfterMs: 3_000,
+			},
+			{ kind: "non-resumable", idx: 4, reason: "INVALID_THINKING_SIGNATURE" },
+			{
+				kind: "validation-required",
+				idx: 5,
+				reason: "VALIDATION_REQUIRED",
+				message:
+					"Antigravity refused the request until this Google account is verified (403 VALIDATION_REQUIRED); verify it in agy, then run the delegation again. PanCode does not retry it",
+			},
+			{
+				kind: "validation-required",
+				idx: 6,
+				reason: "VALIDATION_REQUIRED",
+				message:
+					"Antigravity refused the request until this Google account is verified (403 VALIDATION_REQUIRED); verify it in agy, then run the delegation again. PanCode does not retry it",
+			},
+			{
+				kind: "api-error",
+				idx: 7,
+				httpStatus: 429,
+				status: "RESOURCE_EXHAUSTED",
+				message: "Antigravity API error 429 RESOURCE_EXHAUSTED",
+			},
+		]);
+	} finally {
+		rmSync(profileDir, { recursive: true, force: true });
 	}
 });
 
@@ -990,6 +1226,8 @@ test("ACP dispatch seals peer errors as failed and forwards a requested model", 
 			stopReason: "error",
 		};
 		strictEqual(classifyFailure(evidence, null, "failed", "acp_auth_required"), "connection-auth");
+		// So does an account agy's provider wants verified: the same seat would only hit the same wall.
+		strictEqual(classifyFailure(evidence, null, "failed", "acp_account_verification_required"), "connection-auth");
 	} finally {
 		await bundle.extension.stop?.();
 		restoreDispatchState();

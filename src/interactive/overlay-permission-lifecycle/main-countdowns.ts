@@ -17,7 +17,9 @@ export interface MainCountdowns {
 	notePresence(): boolean;
 }
 
-export function createMainCountdowns(scope: PermissionLifecycleScope): MainCountdowns {
+export function createMainCountdowns(
+	scope: Pick<PermissionLifecycleScope, "deps" | "state" | "onScreenRequestId">,
+): MainCountdowns {
 	const { deps, state, onScreenRequestId } = scope;
 	/** Unattended countdowns of parked main-agent calls, by approval request id. */
 	const countdowns = new Map<string, UnattendedPark & { countdown: UnattendedCountdown }>();

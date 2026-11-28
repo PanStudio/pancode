@@ -131,12 +131,9 @@ function cutVisible(view: GuardView, visible: ReadonlyArray<SessionEntry>): void
 function staleEditBlockReason(
 	entries: ReadonlyArray<SessionEntry>,
 	view: (cwd: string) => GuardView,
-	toolName: string,
-	toolArgs: unknown,
+	call: ReturnType<typeof effectiveToolCall>,
 	cwd: string,
 ): string | null {
-	const call = effectiveToolCall(toolName, toolArgs);
-	if (call.toolName !== "edit") return null;
 	const requested = pathArgument(call.args);
 	if (requested === null) return null;
 	const target = resolvePath(requested, cwd);
@@ -184,7 +181,8 @@ export function createStaleEditGuardRegistration(options: StaleEditGuardOptions)
 		evidence: "path:compacted-file@tool-args",
 		evaluate(input): ReadonlyArray<MiddlewareEffect> {
 			if (input.hook !== "before_tool" || input.toolName === undefined) return [];
-			if (effectiveToolCall(input.toolName, input.toolArgs).toolName !== "edit") return [];
+			const call = effectiveToolCall(input.toolName, input.toolArgs);
+			if (call.toolName !== "edit") return [];
 			const entries = options.readEntries();
 			// Only a frozen path is known not to change behind the cache.
 			const view = (cwd: string): GuardView => {
@@ -197,7 +195,7 @@ export function createStaleEditGuardRegistration(options: StaleEditGuardOptions)
 				cached = buildGuardView(entries, cwd);
 				return cached;
 			};
-			const reason = staleEditBlockReason(entries, view, input.toolName, input.toolArgs, options.cwd());
+			const reason = staleEditBlockReason(entries, view, call, options.cwd());
 			return reason === null ? [] : [{ kind: "block_tool", reason, severity: "hard-block" }];
 		},
 	};

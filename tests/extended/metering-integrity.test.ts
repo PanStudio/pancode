@@ -140,7 +140,7 @@ describe("contracts/metering integrity", () => {
 				callId: "call-fixture",
 				attemptId: "attempt-fixture",
 				callInvoked: true,
-				callAccounting: { usageObserved: reported.totalTokens > 0, targetId: "selected-target", pricedBy: "none" },
+				callAccounting: { usageObserved: reported.totalTokens > 0, connectionId: "selected-target", pricedBy: "none" },
 			} as unknown as AgentMessage;
 			const payload = assistantSessionPayload(message, terminalFailureFromAssistantMessage(message));
 			strictEqual(payload.usage, usage);
@@ -152,7 +152,7 @@ describe("contracts/metering integrity", () => {
 			strictEqual(factKnownValue(sumRunUsage([message]).totals.totalTokens), reported.totalTokens);
 			const projected = messageUsageForAccounting(message);
 			ok(projected);
-			strictEqual(projected.targetId, "selected-target");
+			strictEqual(projected.connectionId, "selected-target");
 			projected.input = 999;
 			strictEqual(usage.input, reported.input);
 		}

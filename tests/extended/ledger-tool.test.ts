@@ -31,7 +31,7 @@ import { createWorkerAgentLedgerPort } from "../../src/worker/ledger-mirror.js";
  * would page back arrives through acceptPage.
  */
 
-const LEDGER = { id: "ledger-1", collective: "c1", task: "t2", view: "all" } as const;
+const LEDGER = { id: "ledger-1", collective: "c1", member: "m2", task: "t2", view: "all" } as const;
 
 function workerLedger(ledger: typeof LEDGER | null = LEDGER) {
 	const frames: WorkerControlFrame[] = [];
@@ -196,6 +196,53 @@ describe("ledger tool", () => {
 		deepStrictEqual(f.cursors, [1, 2, 3]);
 	});
 
+	it("opens the board with the seats the reader can address, its own marked, whatever the read filters", async () => {
+		const f = workerLedger();
+		const host = (seq: number, body: LedgerBody, task?: string): LedgerWireEntry => ({
+			...entry(seq, "m1", body),
+			author: { principal: "host" },
+			...(task === undefined ? {} : { task }),
+		});
+		const def = (title: string) => ({ title, dependsOn: [], writes: [], brief: "0".repeat(64) });
+		const join = (seq: number, member: string): LedgerWireEntry =>
+			host(seq, {
+				kind: "member.join",
+				member,
+				attempt: `a-${member}`,
+				agent: "coder",
+				role: "builder",
+				run: `run-${member}`,
+				node: "local",
+				route: { target: "t", model: "m" },
+				capabilities: { hostFacts: true, readBoard: true, propose: true, peerData: true, directive: true, abort: true },
+			});
+		f.port.acceptPage(
+			f.page({
+				entries: [
+					host(1, {
+						kind: "graph.revise",
+						add: [
+							{ task: "t1", def: def("alpha") },
+							{ task: "t2", def: def("beta") },
+						],
+						revise: [],
+						cancel: [],
+						rewire: [],
+					}),
+					host(2, { kind: "task.assign", member: "m1", attempt: "a-m1" }, "t1"),
+					host(3, { kind: "task.assign", member: "m2", attempt: "a-m2" }, "t2"),
+					host(4, { kind: "task.assign", member: "m3", attempt: "a-m3" }),
+					join(5, "m3"),
+					entry(6, "m1", { kind: "finding", claim: "add returns a plus b" }),
+				],
+			}),
+		);
+		for (const args of [{ action: "read" }, { action: "read", kinds: '["finding"]', since: 5 }]) {
+			const read = await f.call(args);
+			ok(read.kind === "ok" && read.output.startsWith("Seats: m1 alpha, m2 beta (you), m3 coder\n"), JSON.stringify(read));
+		}
+	});
+
 	it("refuses each malformed post by naming the field, and posts nothing", async () => {
 		const f = workerLedger();
 		const cases: Array<[Record<string, unknown>, RegExp]> = [
@@ -211,12 +258,18 @@ describe("ledger tool", () => {
 			[{ action: "post", kind: "review", passed: true, evidence: "x" }, /a review requires target/],
 			[{ action: "post", kind: "review", target: "e1", evidence: "x" }, /a review requires passed/],
 			[{ action: "post", kind: "review", target: "e1", passed: true }, /a review requires evidence/],
-			[{ action: "post", kind: "review", target: "latest", passed: true, evidence: "x" }, /proposal refs\.0 /],
+			[
+				{ action: "post", kind: "review", target: "latest", passed: true, evidence: "x" },
+				/proposal refs\.0 must match pattern "\^e\[1-9\]\[0-9\]\*\$"; got 'latest'$/,
+			],
 			[{ action: "post", kind: "claim", scope: ["src"], intent: "i".repeat(201) }, /claim intent .*; got 201$/],
 			[{ action: "post", kind: "finding", claim: "c".repeat(401) }, /finding claim .*; got 401$/],
 			[{ action: "post", kind: "release" }, /a release requires target/],
 			[{ action: "post", kind: "graph.propose" }, /a graph.propose requires tasks/],
-			[{ action: "post", kind: "message", text: "x", to: ["m1", "peer"] }, /proposal to\.1 /],
+			[
+				{ action: "post", kind: "message", text: "x", to: ["m1", "beta"] },
+				/proposal to\.1 must be 'main' or must match pattern "\^m\[1-9\]\[0-9\]\*\$"; got 'beta'$/,
+			],
 		];
 		for (const [args, expected] of cases) match(errorMessage(await f.call(args)), expected, JSON.stringify(args));
 		deepStrictEqual(f.frames, []);
@@ -286,7 +339,7 @@ describe("ledger tool", () => {
 		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.peerData, false);
 		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.directive, true);
 
-		for (const cli of ["codex-cli", "claude-code", "opencode-cli", "pi-cli", "antigravity-code"]) {
+		for (const cli of ["codex-cli", "claude-code", "opencode-cli", "pi-cli"]) {
 			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_WORKER_CAPABILITIES);
 			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_MEMBER_CAPABILITIES);
 		}

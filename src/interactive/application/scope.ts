@@ -64,10 +64,9 @@ export interface ApplicationScope {
 	 */
 	leaderArmed: boolean;
 	/**
-	 * A Ctrl+C armed the double tap and its APPLICATION_DOUBLE_TAP_MS (3 s) window is still open. Owned
-	 * here for the same reason as the leader flag above.
+	 * False, or the armed line the footer shows while a second Ctrl+C would quit within the
+	 * APPLICATION_DOUBLE_TAP_MS (3 s) window. Owned here for the same reason as the leader flag above.
 	 */
-	/** False, or the armed line the footer shows while a second Ctrl+C would quit. */
 	shutdownArmed: string | false;
 	updateTimer: ReturnType<typeof setTimeout> | undefined;
 	updateMonitor: ReturnType<typeof import("../update-monitor.js").startUpdateMonitor> | undefined;

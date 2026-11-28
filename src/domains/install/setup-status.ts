@@ -68,7 +68,7 @@ export type SetupStatus<TargetDraft = unknown> =
 	| { stage: "choose"; candidates: Candidate<TargetDraft>[] };
 
 /** What the caller knows about the chat target, gathered without sending a prompt. */
-export interface SetupTargetFacts {
+export interface SetupConnectionFacts {
 	id: string;
 	runtime: string;
 	url?: string;
@@ -94,7 +94,7 @@ export interface SetupTargetFacts {
 export interface SetupFacts<TargetDraft = unknown> {
 	chat: { connection?: string | null; model?: string | null };
 	/** Facts for the target `chat.connection` names; absent when it names none. */
-	target?: SetupTargetFacts;
+	target?: SetupConnectionFacts;
 	candidates?: ReadonlyArray<Candidate<TargetDraft>>;
 }
 
@@ -221,7 +221,7 @@ export function describeMissing(
  * The first missing item for a target the providers domain has already checked, for the terminal's model banner.
  * Reads only the status fields: `reason` is the domain's `missing auth (ENV or store:PROVIDER)` text.
  */
-export function missingFromTargetStatus(status: {
+export function missingFromConnectionStatus(status: {
 	target: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } };
 	available: boolean;
 	reason: string;
@@ -245,7 +245,7 @@ export function missingFromTargetStatus(status: {
  * carries. A connection that dropped after the reply began is not an unreachable endpoint and gives null.
  */
 export function missingFromFailedCall(route: {
-	targetId: string;
+	connectionId: string;
 	url?: string;
 	stage?: string;
 	errorClass?: string;
@@ -257,8 +257,8 @@ export function missingFromFailedCall(route: {
 	if (route.stage === "auth" && route.noCredential === true && /^http_\d{3}$/u.test(route.errorClass ?? ""))
 		return {
 			kind: "credential",
-			target: route.targetId,
-			provider: route.targetId,
+			target: route.connectionId,
+			provider: route.connectionId,
 			sendsNone: true,
 			...(route.keyless === true
 				? { keyless: true }
@@ -269,5 +269,5 @@ export function missingFromFailedCall(route: {
 	if (route.stage !== "transport" || route.url === undefined || route.partialReply === true) return null;
 	if (route.errorClass !== "network_error" && route.errorClass !== "timeout") return null;
 	const detail = route.errorClass === "timeout" ? "timed out" : "connection failed";
-	return { kind: "unreachable", target: route.targetId, url: route.url, detail };
+	return { kind: "unreachable", target: route.connectionId, url: route.url, detail };
 }

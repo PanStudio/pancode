@@ -7,7 +7,7 @@ import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { synthLocalModel, targetRootUrl, withV1 } from "../common/local-synth.js";
+import { connectionRootUrl, synthLocalModel, withV1 } from "../common/local-synth.js";
 import {
 	detectModelMismatch,
 	probeLlamaCppModelStatus,
@@ -39,8 +39,8 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
 };
 
-function targetUrl(target: ConnectionDescriptor): string | null {
-	return targetRootUrl(target);
+function connectionUrl(target: ConnectionDescriptor): string | null {
+	return connectionRootUrl(target);
 }
 
 const llamacppRuntime: RuntimeDescriptor = {
@@ -52,7 +52,7 @@ const llamacppRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	defaultCapabilities,
 	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
@@ -92,7 +92,7 @@ const llamacppRuntime: RuntimeDescriptor = {
 		return result;
 	},
 	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = targetUrl(target);
+		const base = connectionUrl(target);
 		if (!base) return [];
 		return probeOpenAIModels(base, ctx);
 	},
@@ -104,7 +104,7 @@ const llamacppRuntime: RuntimeDescriptor = {
 			defaultCapabilities,
 			apiFamily: "openai-completions",
 			provider: "llamacpp",
-			baseUrlForTarget: withV1,
+			baseUrlForConnection: withV1,
 		});
 	},
 };

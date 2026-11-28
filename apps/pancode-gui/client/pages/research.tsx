@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router";
 import type { ResearchCampaign, ResearchCampaignSummary, ResearchStartRequest } from "../../contracts/research.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { ApiProblem, type Client } from "../api/client.js";
-import { targetsQuery, useOperation } from "../api/queries.js";
+import { connectionsQuery, useOperation } from "../api/queries.js";
 import { Boundary, PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState } from "../design/panel-model.js";
 import { InspectionError } from "../design/run-inspection.js";
@@ -442,13 +442,13 @@ function NewCampaign({
 	});
 	const targets = useQuery({
 		meta: { errorSurface: "inline" },
-		...targetsQuery(client, workspaceId),
+		...connectionsQuery(client, workspaceId),
 	});
 	const start = useMutation(researchStartMutation(client, onStarted));
 	const running = start.isPending || operationUnsettled(operationId, operation.data?.status);
 	const outcome = researchRequest(draft);
 	const checks = verifiers.data?.checks ?? [];
-	const target = targets.data?.targets.find((item) => item.id === draft.connection);
+	const target = targets.data?.connections.find((item) => item.id === draft.connection);
 	const set = (patch: Partial<ResearchDraft>) => setDraft((current) => ({ ...current, ...patch }));
 	return (
 		<form
@@ -602,12 +602,12 @@ function NewCampaign({
 						<select
 							value={draft.connection}
 							onChange={(event) => {
-								const next = targets.data?.targets.find((item) => item.id === event.target.value);
+								const next = targets.data?.connections.find((item) => item.id === event.target.value);
 								set({ connection: event.target.value, model: next?.defaultModel ?? next?.models[0] ?? "" });
 							}}
 						>
 							<option value="">Project default</option>
-							{targets.data?.targets.map((item) => (
+							{targets.data?.connections.map((item) => (
 								<option key={item.id} value={item.id}>
 									{item.id}
 								</option>

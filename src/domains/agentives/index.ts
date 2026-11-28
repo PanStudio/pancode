@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+export { checkGraphEdit, writesWiden } from "./admission.js";
 export type { LedgerReader } from "./audience.js";
 export { visibleTo } from "./audience.js";
 export type { BoardEntry, BoardOptions, CorroborationState } from "./board.js";
@@ -25,6 +26,7 @@ export type {
 	ClaimView,
 	CollectiveStatus,
 	CollectiveView,
+	DetachedCollectiveView,
 	DirectiveView,
 	FindingView,
 	GrantView,
@@ -37,9 +39,12 @@ export type {
 	TaskView,
 	VerdictView,
 } from "./fold.js";
-export { foldLedger } from "./fold.js";
+export { foldLedger, pendingCollectiveDecisions, unsettledCloseBlockers } from "./fold.js";
+export type { RefuseProposalResult, ReviseGraphInput, ReviseGraphResult } from "./graph-edits.js";
+export { pendingGraphProposals, refuseGraphProposal, reviseCollectiveGraph } from "./graph-edits.js";
 export type {
 	AttemptEnd,
+	DetachCollectiveInput,
 	LedgerSeatRef,
 	OpenCollectiveInput,
 	OpenPeerCollectiveInput,
@@ -50,21 +55,29 @@ export type {
 export {
 	assignSeat,
 	closeCollective,
+	collectCollective,
+	deleteLedger,
+	detachCollective,
 	endSeat,
+	followMainPeerData,
 	heldLedger,
 	hostLedger,
 	joinSeat,
+	listHostLedgerIds,
 	memberPageSource,
+	onHostLedgerAppend,
 	openCollective,
 	openPeerCollective,
 	readLedgerSource,
 	releaseHostLedger,
+	SESSIONLESS_COLLECTOR,
 	skipTasks,
+	tellCollectiveOwner,
 } from "./host.js";
 export type { HostEntryDraft, LedgerAdmission, LedgerIngress } from "./ledger.js";
 export { AgentLedger, LEDGER_COLLECTIVE_MAX_BYTES, LEDGER_INBOX_MAX_BYTES } from "./ledger.js";
 export type { LedgerScan } from "./segment.js";
-export { agentivesRoot, ledgerDir } from "./segment.js";
+export { agentivesRoot, ledgerDir, listLedgerIds } from "./segment.js";
 export type { LedgerSource, LedgerStoreOptions, LedgerStoreState } from "./store.js";
 export { AgentLedgerError, readAgentLedgerFiles } from "./store.js";
 export type { LedgerCursor, LedgerDeltas, LedgerSnapshot, LedgerViewEntry, WorkerLedgerPage } from "./view.js";

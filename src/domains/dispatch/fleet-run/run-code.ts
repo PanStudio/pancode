@@ -9,7 +9,6 @@ import {
 	type CodeStepRunInput,
 	codeStepDir,
 	commitPointSnapshot,
-	newCodeRunId,
 	preflightCodeStep,
 	runCodeStep,
 	workspaceChangedPaths,
@@ -25,11 +24,31 @@ import { codeStepSettledFacts, fleetPlanWaveIndex } from "../fleet-step-run.js";
 import { type FleetRunScope, mutationReportPaths } from "./scope.js";
 
 export async function runFleetCodeStep(
-	fleet: FleetRunScope,
+	fleet: Pick<
+		FleetRunScope,
+		| "refuseCanceledAdmission"
+		| "input"
+		| "commitMessageFor"
+		| "codeChangedPathsByStep"
+		| "receiptsByStep"
+		| "workspaceRoot"
+		| "fleetRootId"
+		| "commitArtifactsFor"
+		| "stepDispatched"
+		| "notice"
+		| "rootTelemetry"
+		| "rootJournalPath"
+		| "announceSettled"
+		| "livePlan"
+		| "validationFresh"
+		| "independentReviewFresh"
+		| "commitBaseline"
+	>,
 	step: ExecutionPlanCodeStep,
 	_handoffs: ReadonlyArray<ExecutionHandoff>,
 	signal: AbortSignal,
 	priorResults: ReadonlyMap<string, ExecutionStepResult>,
+	codeRunId: string,
 ): Promise<ExecutionStepResult> {
 	const {
 		refuseCanceledAdmission,
@@ -96,7 +115,6 @@ export async function runFleetCodeStep(
 			}
 		}
 	}
-	const codeRunId = newCodeRunId();
 	// A loop check or gate executes what the workers before it wrote, so it runs
 	// where host verification runs a check; an action or commit step is the
 	// operator's own command and runs as before.

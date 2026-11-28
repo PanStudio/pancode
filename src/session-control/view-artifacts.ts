@@ -489,7 +489,7 @@ function renderEvidenceDetails(evidence: RunEvidence, path: string): string[] {
 			? [
 					`- outcome: ${settled.outcome} (exit ${settled.exitCode ?? "?"})`,
 					`- agent: ${settled.agentId}`,
-					`- connection: ${settled.targetId}`,
+					`- connection: ${settled.connectionId}`,
 					`- runtime: ${settled.runtimeId}`,
 					`- model: ${settled.wireModelId}`,
 				]
@@ -810,7 +810,7 @@ class EvidenceArtifactProvider implements ArtifactProvider {
 						env.id,
 						...(env.sessionId ? [env.sessionId] : []),
 						env.agentId,
-						env.targetId,
+						env.connectionId,
 						env.runtimeId,
 						env.wireModelId,
 						env.status,
@@ -829,7 +829,9 @@ class EvidenceArtifactProvider implements ArtifactProvider {
 					[
 						run.runId,
 						...(run.sessionId ? [run.sessionId] : []),
-						...(settled ? [settled.agentId, settled.targetId, settled.runtimeId, settled.wireModelId, settled.outcome] : []),
+						...(settled
+							? [settled.agentId, settled.connectionId, settled.runtimeId, settled.wireModelId, settled.outcome]
+							: []),
 					],
 				),
 			);
@@ -869,7 +871,7 @@ export class RunRecordArtifactProvider implements ArtifactProvider {
 					description: env.task,
 					runId: env.id,
 					...(env.sessionId ? { sessionId: env.sessionId } : {}),
-					searchText: [env.id, env.agentId, env.task, env.targetId, env.runtimeId, env.runtimeKind, env.cwd],
+					searchText: [env.id, env.agentId, env.task, env.connectionId, env.runtimeId, env.runtimeKind, env.cwd],
 					load: () => loadRunRecordSummary(this.deps.stateDir, env.id),
 					verify: async () => {
 						const result = verifyRunRecordReport(this.deps.stateDir, env.id);
@@ -971,7 +973,7 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 				description: env.task,
 				runId: env.id,
 				...(env.sessionId ? { sessionId: env.sessionId } : {}),
-				searchText: [env.id, env.agentId, env.task, env.targetId, env.runtimeId, env.runtimeKind, env.cwd],
+				searchText: [env.id, env.agentId, env.task, env.connectionId, env.runtimeId, env.runtimeKind, env.cwd],
 				load: async () => {
 					let record: RunTelemetryV1 | null = null;
 					try {
@@ -997,7 +999,7 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 						// Primary rows say this in words, so the exact code stays readable here.
 						...(run?.settled.outcomeCode ? [`outcome code: ${run.settled.outcomeCode}`] : []),
 						`exit: ${env.exitCode ?? "?"}`,
-						`connection: ${env.targetId}`,
+						`connection: ${env.connectionId}`,
 						`model: ${this.deps.formatModelId?.(env.wireModelId) ?? sanitizeCallTargetText(env.wireModelId)}`,
 						`runtime: ${env.runtimeKind}:${env.runtimeId}`,
 						`started: ${formatLocalTime(env.startedAt)}`,

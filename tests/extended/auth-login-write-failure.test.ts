@@ -366,7 +366,7 @@ describe("contracts/auth logout of a key stored for the desktop app", () => {
 	});
 });
 
-describe("contracts/targets remove and the removed target's stored key", () => {
+describe("contracts/connections remove and the removed target's stored key", () => {
 	it("drops the key the target owned and keeps the runtime's key, saying which", async () => {
 		const scratch = await isolatePancodeEnv("pancode-target-remove-key-");
 		try {

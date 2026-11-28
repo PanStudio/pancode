@@ -8,10 +8,13 @@ import {
 } from "../flow-policy-snapshot.js";
 import type { InformationFlowPolicy } from "../information-flow.js";
 import { compileInformationFlowPolicy } from "../information-flow.js";
-import type { PolicyEngineScope } from "./scope.js";
+import type { LoadedProjectSafetyPolicy } from "../project-policy.js";
 
-export function compileEngineInformationFlow(scope: PolicyEngineScope): InformationFlowPolicy {
-	const { cwd, projectPolicy, projectPolicyRoot } = scope;
+export function compileEngineInformationFlow(
+	cwd: string,
+	projectPolicy: LoadedProjectSafetyPolicy,
+	projectPolicyRoot: string,
+): InformationFlowPolicy {
 	const flowTrusted = projectPolicy.trustVerdict === "trusted" && projectPolicy.valid;
 	// The approved flow section is remembered while trusted and consulted while
 	// not, so an unapproved edit cannot unlabel files an approved rule named.

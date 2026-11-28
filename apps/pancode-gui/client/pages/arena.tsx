@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router";
 import type { ArenaMatch, ArenaMatchSummary, ArenaStartRequest } from "../../contracts/arena.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { ApiProblem, type Client, problemCode } from "../api/client.js";
-import { targetsQuery, useOperation } from "../api/queries.js";
+import { connectionsQuery, useOperation } from "../api/queries.js";
 import { Boundary, PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState } from "../design/panel-model.js";
 import { InspectionError } from "../design/run-inspection.js";
@@ -434,7 +434,7 @@ function NewMatch({
 	const operation = useOperation(client, operationId);
 	const targets = useQuery({
 		meta: { errorSurface: "inline" },
-		...targetsQuery(client, workspaceId),
+		...connectionsQuery(client, workspaceId),
 	});
 	const start = useMutation({
 		meta: { errorSurface: "inline" },
@@ -484,7 +484,7 @@ function NewMatch({
 				<legend>Contenders</legend>
 				{targets.error && <p className="arena-error">Connections could not be read: {problemText(targets.error)}</p>}
 				{draft.contenders.map((contender, index) => {
-					const target = targets.data?.targets.find((item) => item.id === contender.connection);
+					const target = targets.data?.connections.find((item) => item.id === contender.connection);
 					return (
 						// biome-ignore lint/suspicious/noArrayIndexKey: rows are positional slots, not records.
 						<div className="arena-new__contender" key={index}>
@@ -493,7 +493,7 @@ function NewMatch({
 								aria-label={`Contender ${index + 1} connection`}
 								value={contender.connection}
 								onChange={(event) => {
-									const next = targets.data?.targets.find((item) => item.id === event.target.value);
+									const next = targets.data?.connections.find((item) => item.id === event.target.value);
 									setContender(index, {
 										connection: event.target.value,
 										model: next?.defaultModel ?? next?.models[0] ?? "",
@@ -501,7 +501,7 @@ function NewMatch({
 								}}
 							>
 								<option value="">Pick a connection</option>
-								{targets.data?.targets.map((item) => (
+								{targets.data?.connections.map((item) => (
 									<option key={item.id} value={item.id}>
 										{item.id}
 									</option>

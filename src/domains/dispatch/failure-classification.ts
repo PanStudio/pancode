@@ -70,7 +70,7 @@ export interface RetryDecision {
  * worker runtime is broken, so they fail over to another target. "Request timed
  * out." and "Connection error." are the OpenAI SDK's own wording for the same.
  */
-const TRANSIENT_TARGET_TEXT =
+const TRANSIENT_CONNECTION_TEXT =
 	/timeout|timed out|temporar|unavailable|\b50[0234]\b|internal server error|econnrefused|econnreset|fetch failed|connection error/;
 
 const WORKERSPEC_REJECTION = /\[worker\] fatal: workerspec/;
@@ -210,7 +210,8 @@ export function classifyFailure(
 	if (evidence.obligationUnmet !== undefined) return "model-quality";
 	if (isDeterministicOutcomeCode(code)) return "deterministic-task";
 	// The peer refused this seat's sign-in, as a 401/403 does: another target may serve, this one will not (C-16).
-	if (code === "acp_auth_required") return "connection-auth";
+	// Google wants the peer's account verified (403 VALIDATION_REQUIRED): this seat serves nothing until the operator does.
+	if (code === "acp_auth_required" || code === "acp_account_verification_required") return "connection-auth";
 	// #425: an unrepaired result can be retried, but its shape says nothing about endpoint health.
 	if (code === "result_contract_invalid") return "model-quality";
 	if (evidence.qualityGateFailure === true) return "model-quality";
@@ -299,7 +300,7 @@ export function classifyFailure(
 	}
 	// A typed 408 says the endpoint gave up waiting on this request, the same
 	// verdict a 5xx carries. Typed 5xx reach target-transient only because the
-	// marker line matches TRANSIENT_TARGET_TEXT; 408 has no such wording, so it
+	// marker line matches TRANSIENT_CONNECTION_TEXT; 408 has no such wording, so it
 	// fell to worker-runtime and retried on another runtime against the same
 	// slow target.
 	if (httpStatus === 408) return "connection-transient";
@@ -315,7 +316,7 @@ export function classifyFailure(
 	// Anthropic's overloaded_error is the provider's own load, not this node's capacity.
 	if (/overloaded_error/.test(message)) return "connection-transient";
 	if (/capacity|overloaded|queue full/.test(message)) return "capacity";
-	if (evidence.timedOut || outcome === "timed_out" || TRANSIENT_TARGET_TEXT.test(message)) {
+	if (evidence.timedOut || outcome === "timed_out" || TRANSIENT_CONNECTION_TEXT.test(message)) {
 		return "connection-transient";
 	}
 	if (outcome === "failed") return "worker-runtime";

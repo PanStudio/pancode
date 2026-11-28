@@ -8,7 +8,22 @@ import { openSideQuestionOverlay } from "../overlays/side-question.js";
 import type { OverlayGeneralOpeners, OverlayGeneralOpenersDeps } from "./types.js";
 
 export function createOutOfTurnOpeners(
-	deps: OverlayGeneralOpenersDeps,
+	deps: Pick<
+		OverlayGeneralOpenersDeps,
+		| "openSideQuestionOverlay"
+		| "openDraftOverlay"
+		| "transitions"
+		| "askSideQuestion"
+		| "draftCandidates"
+		| "notify"
+		| "tui"
+		| "terminal"
+		| "isTurnInFlight"
+		| "telemetry"
+		| "composer"
+		| "closeOverlay"
+		| "requestRender"
+	>,
 ): Pick<OverlayGeneralOpeners, "openSideQuestion" | "openDraft"> {
 	const openSideQuestionOverlayFactory = deps.openSideQuestionOverlay ?? openSideQuestionOverlay;
 

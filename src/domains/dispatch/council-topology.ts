@@ -284,7 +284,7 @@ function projectMembers(rows: ReadonlyArray<RunEnvelope>): {
 		members.push({
 			label,
 			agentId: head.agentId,
-			targetId: head.targetId,
+			targetId: head.connectionId,
 			wireModelId: head.wireModelId,
 			executionRole: head.executionRole,
 			turns: visible,
@@ -306,7 +306,7 @@ function projectSynthesis(rows: CouncilRows): CouncilSynthesisRecord {
 				: {
 						runId: judge.id,
 						agentId: judge.agentId,
-						targetId: judge.targetId,
+						targetId: judge.connectionId,
 						wireModelId: judge.wireModelId,
 						status: statusOf(judge),
 						outcome: outcomeOf(judge),

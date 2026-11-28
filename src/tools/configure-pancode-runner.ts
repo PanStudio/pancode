@@ -72,8 +72,16 @@ function eligiblePath(path: string): boolean {
 	);
 }
 
-const TARGET_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const TARGET_FIELDS = new Set(["runtime", "url", "defaultModel", "wireModels", "modelRouter", "capabilities", "auth"]);
+const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+const CONNECTION_FIELDS = new Set([
+	"runtime",
+	"url",
+	"defaultModel",
+	"wireModels",
+	"modelRouter",
+	"capabilities",
+	"auth",
+]);
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/u;
 const SECRET_QUERY = /key|token|secret|password|passwd|sig|auth/iu;
 
@@ -218,11 +226,11 @@ function applyChange(settings: PancodeSettings, change: ConfigurePancodeChange):
 }
 
 /** The target a `connections.<id>` path names: a saved id as written, or a new id without dots. */
-function targetIdOf(saved: PancodeSettings, path: string): { id: string } | { error: string } | null {
+function connectionIdOf(saved: PancodeSettings, path: string): { id: string } | { error: string } | null {
 	if (!path.startsWith("connections.")) return null;
 	const id = path.slice("connections.".length);
 	if (saved.connections.some((target) => target.id === id)) return { id };
-	if (TARGET_PATH.test(path)) return { id };
+	if (CONNECTION_PATH.test(path)) return { id };
 	return {
 		error: `path ${JSON.stringify(path)} names no connection; use connections.<id> with a JSON object value, for example connections.gw with {"url":"http://host:4000/v1"}`,
 	};
@@ -233,10 +241,10 @@ function buildChange(
 	path: string,
 	value: string,
 ): { change: ConfigurePancodeChange; candidate: PancodeSettings } | { error: string } {
-	const targetId = targetIdOf(saved, path);
+	const targetId = connectionIdOf(saved, path);
 	if (targetId !== null && "error" in targetId) return targetId;
 	if (targetId !== null) {
-		const merged = mergeTarget(
+		const merged = mergeConnection(
 			saved.connections.find((target) => target.id === targetId.id),
 			targetId.id,
 			value,
@@ -264,7 +272,7 @@ function buildChange(
  * saved target, so fields it may not touch (pricing, cache, lifecycle,
  * concurrency, trust, runtime sub-config) survive unchanged.
  */
-function mergeTarget(
+function mergeConnection(
 	existing: ConnectionDescriptor | undefined,
 	id: string,
 	value: string,
@@ -281,7 +289,7 @@ function mergeTarget(
 		return { error: "a connections.<id> value is a JSON object" };
 	}
 	const fields = patch as Record<string, unknown>;
-	const refused = Object.keys(fields).filter((key) => !TARGET_FIELDS.has(key));
+	const refused = Object.keys(fields).filter((key) => !CONNECTION_FIELDS.has(key));
 	if (refused.length > 0) {
 		return {
 			error: `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`,

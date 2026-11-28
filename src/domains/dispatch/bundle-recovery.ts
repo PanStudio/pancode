@@ -13,7 +13,8 @@ import { reconcileOrphanAssignments } from "./assignment-reconcile.js";
 import { assignmentProcessOwnerAlive, listStoredAssignments, settleStoredAssignment } from "./assignment-store.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { recoverAbandonedRuns } from "./orphan-recovery.js";
+import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
+import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { assignmentStatusForOutcome } from "./outcome.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
@@ -45,6 +46,9 @@ export function createStartupRecovery(rt: DispatchRuntime) {
 		// Symphony P10: restart recovery from durable artifacts. A row whose
 		// host died settles from its run's journal, or closes as stalled.
 		try {
+			const seated = runLedger
+				.list({ where: (row) => row.ledgerLocator !== null && isOpenRunRow(row) })
+				.map(({ id }) => id);
 			const recovery = recoverAbandonedRuns(runLedger, {
 				journalUnsealed: (runId) => {
 					const directory = telemetryRunDirectory(pancodeStateDir(), runId);
@@ -61,10 +65,23 @@ export function createStartupRecovery(rt: DispatchRuntime) {
 			);
 			// A terminal row persisted before its journal's seal landed gets that seal now, and one whose run.settled never
 			// landed gets the correcting record the row states before it (#434).
-			for (const { runId, settlement } of recovery.unsealed)
-				void rt.runs
+			const sealing = recovery.unsealed.map(({ runId, settlement }) =>
+				rt.runs
 					.trackDurableWrite(sealTerminalRunJournal(telemetryRunDirectory(pancodeStateDir(), runId), settlement))
-					.catch((error) => reportDispatchDiagnostic(`seal the journal of run ${runId}`, error));
+					.catch((error) => reportDispatchDiagnostic(`seal the journal of run ${runId}`, error)),
+			);
+			// Their ledger attempts end once each run's record has landed, citing it.
+			void rt.runs.trackDurableWrite(
+				Promise.all(sealing)
+					.then(() =>
+						endRecoveredAttempts(runLedger, [...seated, ...recovery.unsealed.map(({ runId }) => runId)], pancodeStateDir()),
+					)
+					.then(() => sealOrphanedFleetRoots(runLedger, pancodeStateDir()))
+					.then((sealed) => {
+						if (sealed > 0 && process.env.PANCODE_INTERACTIVE !== "1")
+							process.stderr.write(`[dispatch] fleet recovery: sealed=${sealed} orphaned root(s)\n`);
+					}),
+			);
 			if (recovery.abandoned > 0 || recovery.sealed > 0) {
 				await runLedger.persist();
 				if (process.env.PANCODE_INTERACTIVE !== "1") {

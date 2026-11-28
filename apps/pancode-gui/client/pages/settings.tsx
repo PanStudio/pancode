@@ -21,9 +21,9 @@ import {
 	settingFamilies,
 	settingValue,
 } from "./config-map-model.js";
+import { ConnectionSetup } from "./connection-onboarding.js";
 import { settingsScopeInput } from "./settings-control-model.js";
 import { SettingsControlsView } from "./settings-controls.js";
-import { ConnectionSetup } from "./target-onboarding.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 import "../design/facts.css";
 import "./settings.css";

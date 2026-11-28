@@ -558,3 +558,51 @@ test("CLI collective target parsing, ledger resolution, disk damage warning, and
 	match(capsRendered, /caps: hostFacts=yes readBoard=no propose=no peerData=no directive=no abort=yes/);
 	match(capsRendered, /caps: hostFacts=yes readBoard=no propose=no peerData=no directive=yes abort=yes/);
 });
+
+test("resolveSessionCollectivesScope normalizes non-ledger-safe session ids and follower keeps snapshot cursor in sync on invisible deltas", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pancode-v1-norm-"));
+	try {
+		await writeForkRecord(dir, "_child-2", "_parent-1", "2026-04-20T12:00:05.000Z");
+		const scope = resolveSessionCollectivesScope(dir, "_child-2", { role: "coord" });
+		strictEqual(scope.ledger, "g-_child-2");
+		strictEqual(scope.inherited?.length, 1);
+		strictEqual(scope.inherited?.[0]?.ledger, "g-_parent-1");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+
+	const entries: LedgerEntry[] = [makeEntry(1, "c1", { kind: "collective.open", ...BASE_POLICY })];
+	const service = createCollectivesViewService({
+		liveSource: () => makeSource("sess-invisible", entries),
+	});
+	let updates = 0;
+	const follower = createCollectivesViewFollower(
+		service,
+		{ ledger: "sess-invisible", reader: { role: "member", collective: "c1", member: "m1" } },
+		{
+			coalesceMs: 0,
+			onUpdate: () => {
+				updates += 1;
+			},
+		},
+	);
+	try {
+		strictEqual(follower.cursor().seq, 1);
+		strictEqual(follower.snapshot().cursor.seq, 1);
+		// Append a coord-only entry (invisible to member m1), advancing seq to 2.
+		entries.push(
+			makeEntry(
+				2,
+				"c1",
+				{ kind: "directive", target: "m2", sequence: 1, bytes: 12, hash: "4".repeat(64) },
+				{ author: { principal: "operator" }, aud: "coord" },
+			),
+		);
+		strictEqual(follower.pull(), true);
+		strictEqual(updates, 0);
+		strictEqual(follower.cursor().seq, 2);
+		strictEqual(follower.snapshot().cursor.seq, 2);
+	} finally {
+		follower.stop();
+	}
+});

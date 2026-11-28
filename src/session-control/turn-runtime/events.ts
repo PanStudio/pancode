@@ -256,7 +256,7 @@ export function createAgentEventHandler(
 					usageObserved: observed,
 					pricedBy,
 					...(freeRule !== undefined ? { freeRule } : {}),
-					targetId: scope.localRuntime.targetId,
+					connectionId: scope.localRuntime.targetId,
 				},
 			});
 			const gatewayRouting = modelRoutingObservationFromRecord(

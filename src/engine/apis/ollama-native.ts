@@ -59,9 +59,9 @@ import { type ResidentModelInfo, residentMatchesKeep } from "./resident-models.j
 import { pickSamplingProfile, samplingParamsFromProfile } from "./sampling-overrides.js";
 import type { EngineApiProvider } from "./types.js";
 
-const ownedModelsByTarget = new Map<string, Set<string>>();
+const ownedModelsByConnection = new Map<string, Set<string>>();
 /** How to reach each target that holds an owned model, for the release on exit. */
-const ownedEndpointsByTarget = new Map<string, { baseUrl: string; headers: Record<string, string> }>();
+const ownedEndpointsByConnection = new Map<string, { baseUrl: string; headers: Record<string, string> }>();
 
 interface PancodeRuntimeMetadata {
 	pancode?: {
@@ -80,7 +80,7 @@ function pancodeQuirks(model: Model<"ollama-native">): LocalModelQuirks | undefi
 	return (model as Model<"ollama-native"> & PancodeRuntimeMetadata).pancode?.quirks;
 }
 
-function ollamaTargetId(model: Model<"ollama-native">): string {
+function ollamaConnectionId(model: Model<"ollama-native">): string {
 	return (model as Model<"ollama-native"> & PancodeRuntimeMetadata).pancode?.targetId ?? model.provider;
 }
 
@@ -106,7 +106,7 @@ async function reconcileOllamaResidency(
 	let resident: ResidentModelInfo[] = [];
 	const adapter: ResidencyAdapter = {
 		targetKey: residencyConnectionKey("ollama", baseUrl),
-		targetId: ollamaTargetId(model),
+		targetId: ollamaConnectionId(model),
 		runtimeId: "ollama",
 		keepModelId: model.id,
 		managed: true,
@@ -125,7 +125,7 @@ async function reconcileOllamaResidency(
 		const ids = ollamaModelIds(model.id, ...(keep ? [keep.modelId, ...(keep.aliasIds ?? [])] : []));
 		return (
 			plan.decision === "reconcile" &&
-			(!plan.keepResident || ids.some((id) => ownedModelsByTarget.get(adapter.targetKey)?.has(id)))
+			(!plan.keepResident || ids.some((id) => ownedModelsByConnection.get(adapter.targetKey)?.has(id)))
 		);
 	} catch {
 		signal?.throwIfAborted();
@@ -322,7 +322,7 @@ async function unloadOllamaModel(
 	signal?: AbortSignal,
 ): Promise<void> {
 	const targetKey = residencyConnectionKey("ollama", baseUrl);
-	const owned = ownedModelsByTarget.get(targetKey);
+	const owned = ownedModelsByConnection.get(targetKey);
 	const ids = [entry.modelId, ...(entry.aliasIds ?? [])];
 	if (!ids.some((id) => owned?.has(id))) throw new Error("Ollama model ownership is unknown");
 	await ollamaJson(
@@ -361,7 +361,7 @@ export async function releasePancodeLoadedOllamaModels(
 	const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? EXIT_RELEASE_MS);
 	timer.unref();
 	const releaseTarget = async (targetKey: string, owned: Set<string>): Promise<void> => {
-		const endpoint = ownedEndpointsByTarget.get(targetKey);
+		const endpoint = ownedEndpointsByConnection.get(targetKey);
 		if (!endpoint || owned.size === 0) return;
 		const resident = await listResidentOllamaModels(endpoint.baseUrl, endpoint.headers, controller.signal);
 		for (const entry of resident) {
@@ -371,7 +371,7 @@ export async function releasePancodeLoadedOllamaModels(
 			await unloadOllamaModel(endpoint.baseUrl, entry, endpoint.headers, controller.signal);
 		}
 	};
-	const releases = [...ownedModelsByTarget].map(([targetKey, owned]) =>
+	const releases = [...ownedModelsByConnection].map(([targetKey, owned]) =>
 		releaseTarget(targetKey, owned).catch(() => {
 			// Best-effort: an unreachable server keeps the model pinned.
 		}),
@@ -392,13 +392,13 @@ registerExitRelease((scope) => releasePancodeLoadedOllamaModels(scope ? { scope 
 // A dispatched worker's load becomes this process's to release (#379). The
 // endpoint comes from this process's own settings for the admitted target.
 registerWorkerLoadAdopter("ollama", (targetKey, endpoint, modelIds) => {
-	let owned = ownedModelsByTarget.get(targetKey);
+	let owned = ownedModelsByConnection.get(targetKey);
 	if (!owned) {
 		owned = new Set<string>();
-		ownedModelsByTarget.set(targetKey, owned);
+		ownedModelsByConnection.set(targetKey, owned);
 	}
 	for (const id of modelIds) owned.add(id);
-	ownedEndpointsByTarget.set(targetKey, { baseUrl: endpoint.baseUrl, headers: endpoint.headers });
+	ownedEndpointsByConnection.set(targetKey, { baseUrl: endpoint.baseUrl, headers: endpoint.headers });
 });
 
 function mapStopReason(reason: string | undefined, hadToolCall: boolean): AssistantMessage["stopReason"] {
@@ -467,7 +467,7 @@ function runStream(
 	// Events go straight into the watched stream, so this function's own catch
 	// still decides how a failed turn ends.
 	const stream = createDegradedInferenceStream({
-		targetId: ollamaTargetId(model),
+		targetId: ollamaConnectionId(model),
 		runtimeId: "ollama",
 		model: model.id,
 		...(signal ? { signal } : {}),
@@ -587,10 +587,10 @@ function runStream(
 				}
 				if (pin && !recordedOwnership && model.baseUrl) {
 					const targetKey = residencyConnectionKey("ollama", model.baseUrl);
-					let owned = ownedModelsByTarget.get(targetKey);
+					let owned = ownedModelsByConnection.get(targetKey);
 					if (!owned) {
 						owned = new Set<string>();
-						ownedModelsByTarget.set(targetKey, owned);
+						ownedModelsByConnection.set(targetKey, owned);
 					}
 					const loadedId = response.model || model.id;
 					const firstRecord = !owned.has(loadedId);
@@ -598,7 +598,7 @@ function runStream(
 						owned.add(id);
 						markPancodeLoaded(targetKey, id);
 					}
-					ownedEndpointsByTarget.set(targetKey, { baseUrl: model.baseUrl, headers });
+					ownedEndpointsByConnection.set(targetKey, { baseUrl: model.baseUrl, headers });
 					recordedOwnership = true;
 					// In a dispatched worker this hands the load to the orchestrator,
 					// which owns its release (#379). Elsewhere no sink is installed.
@@ -606,7 +606,7 @@ function runStream(
 						reportPancodeModelLoad(
 							{
 								runtimeId: "ollama",
-								targetId: ollamaTargetId(model),
+								targetId: ollamaConnectionId(model),
 								modelId: model.id,
 								aliasIds: loadedId === model.id ? [] : [loadedId],
 							},

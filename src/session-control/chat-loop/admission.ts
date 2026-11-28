@@ -9,7 +9,18 @@ import type { ChatLoopScope } from "./scope.js";
  * submit at a time and opens the preparation window from the keystroke.
  */
 export function createChatLoopAdmission(
-	loop: ChatLoopScope,
+	loop: Pick<
+		ChatLoopScope,
+		| "activeSubmit"
+		| "enterPreparation"
+		| "hostRunContext"
+		| "keepalive"
+		| "leavePreparation"
+		| "machinePreparation"
+		| "prewarm"
+		| "priorSubmit"
+		| "turnActive"
+	>,
 	submitInner: ChatLoop["submit"],
 ): { submitTracked: ChatLoop["submit"]; submit: ChatLoop["submit"] } {
 	const { enterPreparation, hostRunContext, keepalive, leavePreparation, prewarm } = loop;

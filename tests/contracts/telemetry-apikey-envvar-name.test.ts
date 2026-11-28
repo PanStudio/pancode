@@ -7,7 +7,7 @@ import { createRedactionTally } from "../../src/lib/secrets/redact.js";
 
 it("a settings snapshot keeps the apiKeyEnvVar name and still withholds credential values", () => {
 	const settings = {
-		targets: [
+		connections: [
 			{
 				id: "proxy",
 				auth: { apiKeyEnvVar: "OPENAI_API_KEY", apiKey: "plain-words-passphrase" },
@@ -16,7 +16,7 @@ it("a settings snapshot keeps the apiKeyEnvVar name and still withholds credenti
 		],
 	};
 	const out = redactTelemetryValue(settings, createRedactionTally(), true);
-	const target = out.targets[0];
+	const target = out.connections[0];
 	strictEqual(target?.auth.apiKeyEnvVar, "OPENAI_API_KEY");
 	ok(target?.auth.apiKey.startsWith("[redacted:"));
 	strictEqual(target?.headers.Authorization, "[redacted:headers]");

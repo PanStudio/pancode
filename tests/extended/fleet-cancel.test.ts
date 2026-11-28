@@ -11,8 +11,16 @@ import type { PancodeSettings } from "../../src/core/config.js";
 import { telemetryContext } from "../../src/core/telemetry/context.js";
 import { sumPricing } from "../../src/core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import {
+	foldLedger,
+	normalizeLedgerId,
+	openCollective,
+	readLedgerSource,
+	releaseHostLedger,
+} from "../../src/domains/agentives/index.js";
 import { parsePlaybook } from "../../src/domains/agents/playbook.js";
 import { getStoredAssignment, registerAssignment } from "../../src/domains/dispatch/assignment-store.js";
+import { endAttemptSeat, joinAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
 import {
 	clearRootCancelRequest,
 	readRootCancelRequest,
@@ -35,6 +43,7 @@ import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { createFleetRunLauncher } from "../../src/domains/dispatch/fleet-run-launcher.js";
 import type { FleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
 import type { FleetRunOutcome } from "../../src/domains/dispatch/fleet-run-types.js";
+import { endRecoveredAttempts, sealOrphanedFleetRoots } from "../../src/domains/dispatch/ledger-recovery.js";
 import { openRunRegistry, readFleetRun, writeFleetRun } from "../../src/domains/dispatch/state.js";
 import type { RunLineage } from "../../src/domains/dispatch/types.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
@@ -154,7 +163,7 @@ describe("fleet cancel requests", () => {
 				agentId: "scout",
 				executionRole: "explorer",
 				task: "cancel exit",
-				targetId: "local",
+				connectionId: "local",
 				wireModelId: "model",
 				runtimeId: "openai",
 				runtimeKind: "http",
@@ -204,6 +213,77 @@ describe("fleet cancel requests", () => {
 		const malformed = await cancel(["bad id!", "--json"]);
 		const failure = JSON.parse(malformed.out);
 		deepStrictEqual([malformed.code, failure.ok, failure.error.code], [2, false, "usage"]);
+	});
+
+	it("seals a root whose owner died: its collective closes failed and its in-flight code seat ends with its run", async () => {
+		ensurePancodeState();
+		writeFleetRootRecord({ rootId: "fleet-dd0001", playbook: "demo", cwd: scratch.dir });
+		const ownerFile = join(pancodeStateDir(), "fleet-runs", "owners", "fleet-dd0001.json");
+		const owned = JSON.parse(readFileSync(ownerFile, "utf8"));
+		owned.owner.bootId = "another-boot";
+		owned.owner.birthToken = "another-birth";
+		writeFileSync(ownerFile, JSON.stringify(owned));
+		const ledgerId = normalizeLedgerId("fleet-dd0001");
+		const opened = await openCollective({
+			ledger: ledgerId,
+			origin: "plan test",
+			root: "fleet-dd0001",
+			tasks: [{ title: "wait: slow", brief: "slow" }],
+			policy: {
+				form: "serialized",
+				audience: "all",
+				carry: "output",
+				failure: "stop",
+				settle: { kind: "all" },
+				workers: 1,
+			},
+		});
+		const seat = await seatAttempt(
+			{ id: ledgerId, collective: opened.collective, task: opened.tasks[0] as string },
+			false,
+		);
+		ok(seat);
+		joinAttemptSeat(seat, {
+			agent: "code slow",
+			role: "code",
+			run: "code-dd0001",
+			node: "local",
+			route: { target: "code", model: "slow" },
+			capabilities: {
+				hostFacts: false,
+				readBoard: false,
+				propose: false,
+				peerData: false,
+				directive: false,
+				abort: false,
+			},
+		});
+		// The owner died here: nothing ends the attempt or closes the collective, and the writer is gone with it.
+		await releaseHostLedger(ledgerId);
+
+		strictEqual(await sealOrphanedFleetRoots(openRunRegistry(), pancodeStateDir()), 1);
+
+		const collective = foldLedger(readLedgerSource(ledgerId).entries).collectives.at(-1);
+		deepStrictEqual(
+			[collective?.close?.outcome, collective?.attempts[0]?.end?.outcome, collective?.attempts[0]?.end?.run],
+			["failed", "abandoned", "code-dd0001"],
+		);
+		ok(collective?.close?.reason?.includes("fleet-dd0001"));
+		deepStrictEqual(
+			[readFleetRootRecord("fleet-dd0001")?.state, readFleetResult("fleet-dd0001")?.causes],
+			[
+				"sealed",
+				[
+					{
+						code: "owner_gone",
+						pid: owned.pid,
+						host: owned.host,
+						message: "the owning process exited before the root sealed",
+					},
+				],
+			],
+		);
+		strictEqual(await sealOrphanedFleetRoots(openRunRegistry(), pancodeStateDir()), 0);
 	});
 
 	it("answers fleet wait on an orphaned root with the plan hash its run record bound (c-l7b-r)", async () => {
@@ -395,7 +475,7 @@ describe("fleet cancel requests", () => {
 					agentId: "scout",
 					executionRole: "explorer",
 					task: "orphaned work",
-					targetId: "local",
+					connectionId: "local",
 					wireModelId: "model",
 					runtimeId: "openai",
 					runtimeKind: "http",
@@ -532,5 +612,210 @@ describe("fleet cancel requests", () => {
 		strictEqual(launchSessionId(session, settings), "session-opened");
 		deepStrictEqual(opened, [{ cwd: process.cwd(), target: "openai-codex", model: "gpt-6-luna" }]);
 		strictEqual(launchSessionId(undefined, settings), null);
+	});
+
+	it("closes an orphaned session-owned fleet collective failed with the owner-gone reason after endRecoveredAttempts", async () => {
+		ensurePancodeState();
+		const sessionId = "sess-fleet-orphan";
+		const rootId = "fleet-dd0002";
+		writeFleetRootRecord({ rootId, playbook: "demo", cwd: scratch.dir, session: sessionId });
+		const ownerFile = join(pancodeStateDir(), "fleet-runs", "owners", `${rootId}.json`);
+		const owned = JSON.parse(readFileSync(ownerFile, "utf8"));
+		owned.owner.bootId = "another-boot";
+		owned.owner.birthToken = "another-birth";
+		writeFileSync(ownerFile, JSON.stringify(owned));
+
+		const ledgerId = normalizeLedgerId(sessionId);
+		const opened = await openCollective({
+			ledger: ledgerId,
+			origin: "plan session-orphan",
+			root: rootId,
+			tasks: [
+				{ title: "prep: fast", brief: "prep" },
+				{ title: "inspect: reviewer", brief: "inspect" },
+			],
+			policy: {
+				form: "serialized",
+				audience: "all",
+				carry: "output",
+				failure: "stop",
+				settle: { kind: "all" },
+				workers: 1,
+			},
+		});
+		const s1 = await seatAttempt({ id: ledgerId, collective: opened.collective, task: opened.tasks[0] as string }, false);
+		ok(s1);
+		joinAttemptSeat(s1, {
+			agent: "code fast",
+			role: "code",
+			run: "code-prep-1",
+			node: "local",
+			route: { target: "code", model: "fast" },
+			capabilities: {
+				hostFacts: false,
+				readBoard: false,
+				propose: false,
+				peerData: false,
+				directive: false,
+				abort: false,
+			},
+		});
+		endAttemptSeat(s1, { outcome: "succeeded", outcomeDetail: "code step prep passed" }, false);
+
+		const s2 = await seatAttempt({ id: ledgerId, collective: opened.collective, task: opened.tasks[1] as string }, false);
+		ok(s2);
+		joinAttemptSeat(s2, {
+			agent: "reviewer",
+			role: "worker",
+			run: "run-inspect-1",
+			node: "local",
+			route: { target: "openai-codex", model: "gpt-6-luna" },
+			capabilities: {
+				hostFacts: true,
+				readBoard: true,
+				propose: true,
+				peerData: true,
+				directive: false,
+				abort: false,
+			},
+		});
+		await releaseHostLedger(ledgerId);
+
+		const runs = openRunRegistry();
+		runs.create({
+			id: "run-inspect-1",
+			agentId: "reviewer",
+			executionRole: "checker",
+			task: "inspect",
+			connectionId: "local",
+			wireModelId: "model",
+			runtimeId: "openai",
+			runtimeKind: "http",
+			sessionId,
+			cwd: scratch.dir,
+			ledgerLocator: { ledger: ledgerId, collective: opened.collective, member: s2.member },
+		});
+		runs.update("run-inspect-1", { status: "dead", outcome: "stalled", endedAt: new Date().toISOString() });
+
+		await endRecoveredAttempts(runs, ["run-inspect-1"], pancodeStateDir());
+		strictEqual(foldLedger(readLedgerSource(ledgerId).entries).collectives.at(-1)?.close, undefined);
+		strictEqual(await sealOrphanedFleetRoots(runs, pancodeStateDir()), 1);
+
+		const collective = foldLedger(readLedgerSource(ledgerId).entries).collectives.at(-1);
+		deepStrictEqual(
+			[collective?.close?.outcome, collective?.attempts[1]?.end?.outcome, collective?.attempts[1]?.end?.run],
+			["failed", "stalled", "run-inspect-1"],
+		);
+		ok(collective?.close?.reason?.includes(rootId));
+		strictEqual(readFleetRootRecord(rootId)?.state, "sealed");
+	});
+
+	it("defers sealing an orphaned fleet root until collectives with still-live runs can close", async () => {
+		ensurePancodeState();
+		const rootId = "fleet-dd0003";
+		writeFleetRootRecord({ rootId, playbook: "demo", cwd: scratch.dir });
+		const ownerFile = join(pancodeStateDir(), "fleet-runs", "owners", `${rootId}.json`);
+		const owned = JSON.parse(readFileSync(ownerFile, "utf8"));
+		owned.owner.bootId = "another-boot";
+		owned.owner.birthToken = "another-birth";
+		writeFileSync(ownerFile, JSON.stringify(owned));
+
+		const ledgerId = normalizeLedgerId(rootId);
+		const c1 = await openCollective({
+			ledger: ledgerId,
+			origin: "plan c1",
+			root: rootId,
+			tasks: [{ title: "s1", brief: "s1" }],
+			policy: {
+				form: "serialized",
+				audience: "all",
+				carry: "output",
+				failure: "stop",
+				settle: { kind: "all" },
+				workers: 1,
+			},
+		});
+		const c2 = await openCollective({
+			ledger: ledgerId,
+			origin: "plan c2",
+			root: rootId,
+			tasks: [{ title: "s2", brief: "s2" }],
+			policy: {
+				form: "serialized",
+				audience: "all",
+				carry: "output",
+				failure: "stop",
+				settle: { kind: "all" },
+				workers: 1,
+			},
+		});
+		const seat1 = await seatAttempt({ id: ledgerId, collective: c1.collective, task: c1.tasks[0] as string }, false);
+		ok(seat1);
+		joinAttemptSeat(seat1, {
+			agent: "code fast",
+			role: "code",
+			run: "code-c1",
+			node: "local",
+			route: { target: "code", model: "fast" },
+			capabilities: {
+				hostFacts: false,
+				readBoard: false,
+				propose: false,
+				peerData: false,
+				directive: false,
+				abort: false,
+			},
+		});
+		const seat2 = await seatAttempt({ id: ledgerId, collective: c2.collective, task: c2.tasks[0] as string }, false);
+		ok(seat2);
+		joinAttemptSeat(seat2, {
+			agent: "reviewer",
+			role: "worker",
+			run: "run-live-c2",
+			node: "local",
+			route: { target: "openai-codex", model: "gpt-6-luna" },
+			capabilities: {
+				hostFacts: true,
+				readBoard: true,
+				propose: true,
+				peerData: true,
+				directive: false,
+				abort: false,
+			},
+		});
+		await releaseHostLedger(ledgerId);
+
+		const runs = openRunRegistry();
+		runs.create({
+			id: "run-live-c2",
+			agentId: "reviewer",
+			executionRole: "checker",
+			task: "s2",
+			connectionId: "local",
+			wireModelId: "model",
+			runtimeId: "openai",
+			runtimeKind: "http",
+			sessionId: null,
+			cwd: scratch.dir,
+			ledgerLocator: { ledger: ledgerId, collective: c2.collective, member: seat2.member },
+		});
+		runs.update("run-live-c2", { status: "running" });
+
+		strictEqual(await sealOrphanedFleetRoots(runs, pancodeStateDir()), 0);
+		let collectives = foldLedger(readLedgerSource(ledgerId).entries).collectives;
+		deepStrictEqual(
+			[collectives[0]?.close?.outcome, collectives[1]?.close, readFleetResult(rootId)],
+			["failed", undefined, null],
+		);
+
+		runs.update("run-live-c2", { status: "dead", outcome: "stalled", endedAt: new Date().toISOString() });
+		strictEqual(await sealOrphanedFleetRoots(runs, pancodeStateDir()), 1);
+		collectives = foldLedger(readLedgerSource(ledgerId).entries).collectives;
+		deepStrictEqual(
+			[collectives[1]?.close?.outcome, collectives[1]?.attempts[0]?.end?.outcome, readFleetRootRecord(rootId)?.state],
+			["failed", "stalled", "sealed"],
+		);
+		ok(collectives[1]?.close?.reason?.includes(rootId));
+		strictEqual(await sealOrphanedFleetRoots(runs, pancodeStateDir()), 0);
 	});
 });

@@ -27,12 +27,12 @@ import {
 } from "../../core/owner-only-acl.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
-import { REDECLARED_TARGET_FIX_LEAD, unsetKeyVariableSentence } from "../../core/project-connection-urls.js";
+import { REDECLARED_CONNECTION_FIX_LEAD, unsetKeyVariableSentence } from "../../core/project-connection-urls.js";
 import type { SettingsScalarRepair } from "../../core/settings-issues.js";
 import { formatSettingsIssues } from "../../core/settings-issues.js";
 import { formatSettingsLayerIssue } from "../../core/settings-layer-diagnostics.js";
 import {
-	PROJECT_TARGETS_REPLACE_USER_TARGETS,
+	PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS,
 	readLayeredSettings,
 	type SettingsOrigin,
 	settingsSourceFor,
@@ -949,7 +949,7 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 		// The setup-status sentence names its command as plain "Run: pancode ...", and a project trust notice as
 		// "Review with pancode config trust <surface>".
 		/\b(?:Run:|Review with) pancode /.test(finding.detail) ||
-		finding.detail.includes(REDECLARED_TARGET_FIX_LEAD)
+		finding.detail.includes(REDECLARED_CONNECTION_FIX_LEAD)
 	)
 		return finding;
 	const name = finding.name;
@@ -1328,7 +1328,7 @@ function nearestModelId(model: string, catalog: readonly string[]): string | nul
 }
 
 /** Whether chat, memory or the fleet routes to the target, which makes its failures errors instead of warnings. */
-export function targetIsActive(settings: ReturnType<typeof readSettings>, id: string): boolean {
+export function connectionIsActive(settings: ReturnType<typeof readSettings>, id: string): boolean {
 	return (
 		settings.chat.connection === id ||
 		settings.context.memory.connection === id ||
@@ -1359,7 +1359,7 @@ export async function runDoctorModelChecks(
 		const layered = readLayeredSettings(process.cwd());
 		({ settings, sources } = layered);
 		replacedTargets = layered.issues
-			.filter((issue) => issue.path === "connections" && issue.message === PROJECT_TARGETS_REPLACE_USER_TARGETS)
+			.filter((issue) => issue.path === "connections" && issue.message === PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS)
 			.map((issue) => ({
 				ok: true,
 				level: "warn",
@@ -1412,7 +1412,7 @@ export async function runDoctorModelChecks(
 				];
 			}
 			const roles = configuredModelRoles(settings, target);
-			const active = targetIsActive(settings, target.id);
+			const active = connectionIsActive(settings, target.id);
 			const requiredCredential = connectionRequiresAuth(target, runtime);
 			let credentialAvailable = !requiredCredential;
 			let projectKeyUnset: string | null = null;

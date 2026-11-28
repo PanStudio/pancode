@@ -57,7 +57,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			...rootOriginFields(req),
 			task: req.task,
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
-			targetId,
+			connectionId: targetId,
 			wireModelId,
 			runtimeId,
 			runtimeKind: "acp-delegation",
@@ -73,6 +73,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			runRegistryRef.update(envelope.id, { recording: recordingJournal.start(envelope.id, LOCAL_RUN_NODE) });
 		delegation.runIdForPermissionAudit = envelope.id;
 		lineage = rt.control.lineageFor(req, envelope.id);
+		const queuedAs = launch.lease.assignmentId;
 		if (req.lineage === undefined) {
 			if (launch.lease.assignmentId !== lineage.rootRunId) {
 				rt.capacity.capacityAdmission.rename(launch.lease.leaseId, lineage.rootRunId);
@@ -88,6 +89,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				agent: req.agentId,
 				role: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0),
 				run: envelope.id,
+				...(queuedAs === envelope.id ? {} : { alias: queuedAs }),
 				node: LOCAL_RUN_NODE.id,
 				route: { target: targetId, model: wireModelId },
 				capabilities: acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig),
@@ -224,6 +226,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		budget: budgetEnvelope,
 		runId: envelope.id,
 		req,
+		ledgerSeat: delegation.ledgerSeat,
 		abort: acp.abort,
 		kill: acp.kill,
 		...(acp.steer !== undefined ? { steer: steerAcp(acp.steer) } : {}),

@@ -489,6 +489,17 @@ export interface DelegationAgentConfig {
 	 * unless the operator opts this agent into the bounded projection.
 	 */
 	projectContext?: "none" | "bounded";
+	/**
+	 * Agent roles this peer runs when a dispatch of that role names no native
+	 * route and no fleet profile is bound to it, keyed by agent id, each with an
+	 * optional default model and thinking level the request may still override.
+	 */
+	roles?: Record<string, DelegationRoleRoute>;
+}
+
+export interface DelegationRoleRoute {
+	model?: string;
+	thinkingLevel?: ThinkingLevel;
 }
 
 interface DelegationDefaults {

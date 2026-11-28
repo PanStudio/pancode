@@ -7,7 +7,7 @@ import type { Workspace } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { Icon } from "../design/icons.js";
 import { StatusMark } from "../design/status.js";
-import { useSetupStatus } from "../pages/target-onboarding.js";
+import { useSetupStatus } from "../pages/connection-onboarding.js";
 import { setAsideExpanded, useAsideExpanded } from "./aside-state.js";
 import { useSessionOverview } from "./sessions.js";
 import { useShell } from "./shell-context.js";
@@ -98,12 +98,12 @@ export function HomeAside({ client, workspace }: { client: Client; workspace: Wo
 							{status ? (
 								status.state === "ready" ? (
 									<p className="pane-changes-line">
-										<StatusMark tone="success" label={status.targetId ?? "Connected"} />{" "}
+										<StatusMark tone="success" label={status.connectionId ?? "Connected"} />{" "}
 										{status.model ? <span className="pane-mono">{status.model}</span> : null}
 									</p>
 								) : (
 									<p className="pane-changes-line">
-										<StatusMark tone="warn" label={status.targetId ?? "Not connected"} /> {status.message}
+										<StatusMark tone="warn" label={status.connectionId ?? "Not connected"} /> {status.message}
 									</p>
 								)
 							) : (

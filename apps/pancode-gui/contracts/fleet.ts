@@ -35,7 +35,7 @@ export const DispatchRun = Type.Object(
 		agentId: text,
 		executionRole: text,
 		task: text,
-		targetId: text,
+		connectionId: text,
 		wireModelId: text,
 		runtimeId: text,
 		startedAt: text,
@@ -70,7 +70,7 @@ const member = Type.Object(
 	{
 		label: text,
 		agentId: text,
-		targetId: text,
+		connectionId: text,
 		wireModelId: text,
 		executionRole: text,
 		turns: Type.Array(memberTurn),
@@ -79,7 +79,7 @@ const member = Type.Object(
 	closed,
 );
 const judge = Type.Object(
-	{ runId: text, agentId: text, targetId: text, wireModelId: text, status: text, outcome: nullable },
+	{ runId: text, agentId: text, connectionId: text, wireModelId: text, status: text, outcome: nullable },
 	closed,
 );
 const Council = Type.Object(
@@ -103,7 +103,7 @@ export const Councils = Type.Object({ councils: Type.Array(Council), truncated: 
 const correlation = Type.Object(
 	{
 		agent: Type.Boolean(),
-		target: Type.Boolean(),
+		connection: Type.Boolean(),
 		modelFamily: Type.Boolean(),
 		runtime: Type.Boolean(),
 		node: Type.Boolean(),

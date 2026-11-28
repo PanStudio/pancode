@@ -45,6 +45,26 @@ const RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo";
 const RPC_DETAIL_START = /\{\s*"@type"\s*:\s*"type\.googleapis\.com\/google\.rpc\.(?:ErrorInfo|RetryInfo)"/g;
 /** A 4xx or 5xx code, optionally closed by `)` and `:`, then the status token: `400 X`, `(code 400): X`. */
 const THINKING_SIGNATURE_AFTER_CODE = /\b[45]\d\d\)?:?\s+INVALID_THINKING_SIGNATURE\b/;
+/** Claude's own words for a saved thinking block without a valid signature; every later turn fails the same way. */
+const CLAUDE_THINKING_SIGNATURE =
+	/\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/;
+/** agy's Go rendering of an ErrorInfo outside JSON: `reason:QUOTA_EXHAUSTED`, with `key:value` metadata beside it. */
+const TEXT_QUOTA_EXHAUSTED = /\breason:QUOTA_EXHAUSTED\b/;
+const GO_DURATION_TEXT = "((?:\\d+(?:\\.\\d+)?(?:ns|us|\u00b5s|\u03bcs|ms|h|m|s))+)";
+const TEXT_RESET_STAMP = /\bquotaResetTimeStamp:([^\s\]]+)/;
+const TEXT_RESET_DELAY = new RegExp(`\\bquotaResetDelay:${GO_DURATION_TEXT}(?=[\\s\\]]|$)`, "u");
+const TEXT_RETRY_DELAY = new RegExp(`\\bretryDelay:${GO_DURATION_TEXT}(?=[\\s\\]]|$)`, "u");
+/** agy 1.5 may give the reset only in its message: `... Resets in 4m42s.`. */
+const RESETS_IN = new RegExp(`\\bResets in ${GO_DURATION_TEXT}(?![\\w]|\\.\\d)`, "u");
+/**
+ * The Go harness's two renderings of a Google API error: `Error 503, Message: ..., Status: UNAVAILABLE` and, with a
+ * Google account on 1.5, `UNAVAILABLE (code 503): ...`. A message stops at the next error, so the scan stays linear.
+ */
+const API_ERROR =
+	/Error (\d{3}), Message: (?:(?!, Status: |Error \d{3}, Message: ).)+, Status: ([A-Z_]+|\d{3}[^,\n]*)/su;
+const STATUS_ERROR = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\): \P{Cc}/u;
+const STATUS_NAME = /^[A-Z_]{1,64}$/u;
+const MAX_URL_CHARS = 2048;
 /** The exact text Node 22 emits once when node:sqlite loads. */
 const SQLITE_EXPERIMENTAL_WARNING = "SQLite is an experimental feature and might change at any time";
 
@@ -62,6 +82,24 @@ export type AntigravitySidebandSignal =
 			readonly resetDelayMs?: number;
 			readonly retryAfterMs?: number;
 	  }
+	| {
+			/** The Google account must be verified before agy serves it again (403 PERMISSION_DENIED); never retried. */
+			readonly kind: "validation-required";
+			readonly idx: number;
+			readonly reason: "VALIDATION_REQUIRED";
+			readonly message: string;
+			/** The https Google page agy named for the verification, when it named one. */
+			readonly verificationUrl?: string;
+	  }
+	| {
+			/** Another upstream API error, as agy's Go harness renders it; the turn failed on it only if it ended there. */
+			readonly kind: "api-error";
+			readonly idx: number;
+			readonly httpStatus: number;
+			readonly status?: string;
+			readonly message: string;
+			readonly retryAfterMs?: number;
+	  }
 	| { readonly kind: "non-resumable"; readonly idx: number; readonly reason: "INVALID_THINKING_SIGNATURE" };
 
 type AntigravitySidebandNoSignal =
@@ -76,6 +114,8 @@ type AntigravitySidebandNoSignal =
 interface AntigravitySidebandRead {
 	/** Pass back as `afterIdx` on the next read; no error row at or below it is read again, none above it is skipped. */
 	readonly cursor: number;
+	/** The newest step of any type in the store when it was read, -1 when it holds none or could not be read. */
+	readonly lastStep: number;
 	readonly signals: readonly AntigravitySidebandSignal[];
 	readonly noSignal?: AntigravitySidebandNoSignal;
 }
@@ -209,41 +249,106 @@ function rpcDetails(text: string): Array<Record<string, unknown>> {
 	return details;
 }
 
+/** The first Go duration `pattern` captures in `text`, in milliseconds. */
+function textDurationMs(text: string, pattern: RegExp): number | undefined {
+	return goDurationMs(pattern.exec(text)?.[1]);
+}
+
+/** An https URL on a Google host with no userinfo, bounded; anything else is dropped rather than shown. */
+function googleUrl(value: unknown): string | undefined {
+	if (typeof value !== "string" || value.length > MAX_URL_CHARS) return undefined;
+	try {
+		const url = new URL(value);
+		const host = url.hostname.toLowerCase();
+		if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return undefined;
+		return host === "google.com" || host.endsWith(".google.com") ? url.href : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function quotaSignal(idx: number, payload: string, quota: Record<string, unknown> | undefined, retryInfo: unknown) {
+	const metadata = quota !== undefined && isRecord(quota.metadata) ? quota.metadata : {};
+	const model = typeof metadata.model === "string" && MODEL_ID.test(metadata.model) ? metadata.model : undefined;
+	const stampText =
+		typeof metadata.quotaResetTimeStamp === "string"
+			? metadata.quotaResetTimeStamp
+			: quota === undefined
+				? TEXT_RESET_STAMP.exec(payload)?.[1]
+				: undefined;
+	const stamp = stampText !== undefined ? Date.parse(stampText) : Number.NaN;
+	const resetAt = Number.isFinite(stamp) ? new Date(stamp).toISOString() : undefined;
+	const resetDelayMs =
+		goDurationMs(metadata.quotaResetDelay) ??
+		(quota === undefined ? textDurationMs(payload, TEXT_RESET_DELAY) : undefined) ??
+		textDurationMs(payload, RESETS_IN);
+	const retryAfterMs =
+		goDurationMs(isRecord(retryInfo) ? retryInfo.retryDelay : undefined) ??
+		(quota === undefined ? textDurationMs(payload, TEXT_RETRY_DELAY) : undefined);
+	return {
+		kind: "usage-limit",
+		idx,
+		cause: "usage_limit_reached",
+		reason: "QUOTA_EXHAUSTED",
+		message: `Antigravity quota exhausted${model !== undefined ? ` for ${model}` : ""}${resetAt !== undefined ? `; resets at ${resetAt}` : ""}`,
+		...(model !== undefined ? { model } : {}),
+		...(resetAt !== undefined ? { resetAt } : {}),
+		...(resetDelayMs !== undefined ? { resetDelayMs } : {}),
+		...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+	} as const;
+}
+
+/** `[httpStatus, status]` of the first Go-rendered API error in the payload, the status only when it is a token. */
+function apiError(payload: string): [number, string | undefined] | null {
+	const plain = API_ERROR.exec(payload);
+	const match = plain !== null ? ([plain[1], plain[2]] as const) : STATUS_ERROR.exec(payload)?.slice(1, 3).reverse();
+	if (match === undefined) return null;
+	const [code, status] = match;
+	return [Number(code), status !== undefined && STATUS_NAME.test(status) ? status : undefined];
+}
+
 /**
- * QUOTA_EXHAUSTED counts only as the reason of a parsed ErrorInfo, so quoted output naming it is no signal, and it
- * wins over an echoed thinking-signature token. INVALID_THINKING_SIGNATURE counts as an ErrorInfo reason or as the
- * status token right after a 4xx/5xx code; no store held one to verify against.
+ * QUOTA_EXHAUSTED counts as the reason of a parsed ErrorInfo or as agy's Go `reason:QUOTA_EXHAUSTED` rendering, so
+ * quoted output merely naming it is no signal, and it wins over every other error in the same step. Then
+ * VALIDATION_REQUIRED as an ErrorInfo reason, then a thinking signature agy or Claude rejected, then any Go-rendered
+ * API error. The provider's prose never leaves this module: messages are text written here.
  */
 function classify(idx: number, payload: string): AntigravitySidebandSignal | null {
 	const details = rpcDetails(payload);
 	const errorInfos = details.filter((detail) => detail["@type"] === ERROR_INFO);
+	const retryInfo = details.find((detail) => detail["@type"] === RETRY_INFO);
 	const quota = errorInfos.find((info) => info.reason === "QUOTA_EXHAUSTED");
-	if (quota !== undefined) {
-		const metadata = isRecord(quota.metadata) ? quota.metadata : {};
-		const model = typeof metadata.model === "string" && MODEL_ID.test(metadata.model) ? metadata.model : undefined;
-		const stamp =
-			typeof metadata.quotaResetTimeStamp === "string" ? Date.parse(metadata.quotaResetTimeStamp) : Number.NaN;
-		const resetAt = Number.isFinite(stamp) ? new Date(stamp).toISOString() : undefined;
-		const resetDelayMs = goDurationMs(metadata.quotaResetDelay);
-		const retryAfterMs = goDurationMs(details.find((detail) => detail["@type"] === RETRY_INFO)?.retryDelay);
+	if (quota !== undefined || TEXT_QUOTA_EXHAUSTED.test(payload)) return quotaSignal(idx, payload, quota, retryInfo);
+	const validation = errorInfos.find((info) => info.reason === "VALIDATION_REQUIRED");
+	if (validation !== undefined) {
+		const metadata = isRecord(validation.metadata) ? validation.metadata : {};
+		const verificationUrl = googleUrl(metadata.validation_url);
 		return {
-			kind: "usage-limit",
+			kind: "validation-required",
 			idx,
-			cause: "usage_limit_reached",
-			reason: "QUOTA_EXHAUSTED",
-			message: `Antigravity quota exhausted${model !== undefined ? ` for ${model}` : ""}${resetAt !== undefined ? `; resets at ${resetAt}` : ""}`,
-			...(model !== undefined ? { model } : {}),
-			...(resetAt !== undefined ? { resetAt } : {}),
-			...(resetDelayMs !== undefined ? { resetDelayMs } : {}),
-			...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+			reason: "VALIDATION_REQUIRED",
+			message: `Antigravity refused the request until this Google account is verified (403 VALIDATION_REQUIRED); verify it${verificationUrl !== undefined ? ` at ${verificationUrl}` : " in agy"}, then run the delegation again. PanCode does not retry it`,
+			...(verificationUrl !== undefined ? { verificationUrl } : {}),
 		};
 	}
 	if (
 		errorInfos.some((info) => info.reason === "INVALID_THINKING_SIGNATURE") ||
-		THINKING_SIGNATURE_AFTER_CODE.test(payload)
+		THINKING_SIGNATURE_AFTER_CODE.test(payload) ||
+		CLAUDE_THINKING_SIGNATURE.test(payload)
 	)
 		return { kind: "non-resumable", idx, reason: "INVALID_THINKING_SIGNATURE" };
-	return null;
+	const api = apiError(payload);
+	if (api === null) return null;
+	const [httpStatus, status] = api;
+	const retryAfterMs = textDurationMs(payload, RESETS_IN) ?? goDurationMs(retryInfo?.retryDelay);
+	return {
+		kind: "api-error",
+		idx,
+		httpStatus,
+		...(status !== undefined ? { status } : {}),
+		message: `Antigravity API error ${httpStatus}${status !== undefined ? ` ${status}` : ""}${retryAfterMs !== undefined ? `; retry after ${Math.ceil(retryAfterMs / 1000)}s` : ""}`,
+		...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+	};
 }
 
 function payloadText(value: unknown): string {
@@ -266,6 +371,7 @@ export function readAntigravitySideband(query: AntigravitySidebandQuery): Antigr
 	const start = afterIdx === "latest" ? -1 : afterIdx;
 	const none = (noSignal: AntigravitySidebandNoSignal): AntigravitySidebandRead => ({
 		cursor: start,
+		lastStep: -1,
 		signals: [],
 		noSignal,
 	});
@@ -289,7 +395,7 @@ export function readAntigravitySideband(query: AntigravitySidebandQuery): Antigr
 		const top = idxNumber(db.prepare("SELECT COALESCE(MAX(idx), -1) AS top FROM steps").get()?.top, -1);
 		if (afterIdx === "latest") {
 			db.exec("COMMIT");
-			return { cursor: Math.max(start, top), signals: [] };
+			return { cursor: Math.max(start, top), lastStep: top, signals: [] };
 		}
 		const rows = db
 			.prepare(
@@ -305,7 +411,7 @@ export function readAntigravitySideband(query: AntigravitySidebandQuery): Antigr
 			if (signal !== null) signals.push(signal);
 		}
 		const cursor = rows.length >= ANTIGRAVITY_SIDEBAND_MAX_ROWS ? last : Math.max(start, top);
-		return { cursor, signals };
+		return { cursor, lastStep: top, signals };
 	} catch {
 		return none("unreadable");
 	} finally {

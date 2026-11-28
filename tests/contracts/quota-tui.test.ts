@@ -51,8 +51,8 @@ function accounts(): UsageSnapshot[] {
 			fetchedAt: "2026-09-21T12:00:00Z",
 		},
 		{
-			providerId: "antigravity",
-			displayName: "Antigravity",
+			providerId: "copilot",
+			displayName: "Copilot",
 			status: "ok",
 			windows: [{ key: "weekly", label: "Weekly", usedPct: 73, resetsAt: null }],
 			fetchedAt: "2026-09-21T12:00:00Z",
@@ -87,7 +87,7 @@ test("quota feed shares one lazy read, refreshes detail-only changes, and stops 
 	strictEqual(reads, 1);
 	strictEqual(updates, 1);
 	const summary = feed.peek();
-	match(summary ?? "", /Antigravity.*Local \$0.00/);
+	match(summary ?? "", /Copilot.*Local \$0.00/);
 	feed.peekSnapshots();
 	await setImmediate();
 	strictEqual(reads, 1, "clock zero is a valid successful read time");
@@ -109,7 +109,7 @@ test("quota feed shares one lazy read, refreshes detail-only changes, and stops 
 });
 
 test("the welcome usage row meters connected accounts and folds in compact and narrow layouts", () => {
-	let quota: string | null = "Claude 5h 6%/wk 9% · Codex wk 76% · Antigravity wk 73% · Local $0.00";
+	let quota: string | null = "Claude 5h 6%/wk 9% · Codex wk 76% · Copilot wk 73% · Local $0.00";
 	let quotaReads = 0;
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.interface.demo = true;
@@ -135,7 +135,7 @@ test("the welcome usage row meters connected accounts and folds in compact and n
 				const usageRow = text.split("\n").find((line) => /usage {6}/u.test(line)) ?? "";
 				ok(!usageRow.includes("…"), `${width}: no account is cut mid-word: ${usageRow}`);
 				if (width >= 220)
-					for (const name of ["Claude", "Codex", "Antigravity", "Local $0.00"]) ok(text.includes(name), `${width}: ${text}`);
+					for (const name of ["Claude", "Codex", "Copilot", "Local $0.00"]) ok(text.includes(name), `${width}: ${text}`);
 				ok(text.search(/awareness {2}/u) < text.search(/usage {6}/u), "usage follows awareness");
 				ok(rendered.every((line) => visibleWidth(line) <= width));
 			}
@@ -170,7 +170,7 @@ test("footer keeps unassociated accounts out of compact rows and the dashboard",
 	try {
 		const compact = footer.view.render(160);
 		strictEqual(compact.length, 2);
-		doesNotMatch(plain(compact), /Claude|Codex|Antigravity|weekly/);
+		doesNotMatch(plain(compact), /Claude|Codex|Copilot|weekly/);
 		ok(plain(compact).includes(basename(process.cwd())));
 		columns = 50;
 		footer.refresh();
@@ -310,7 +310,7 @@ test("usage overlay shows account details and live session totals, scrolls, resi
 		match(text, /76% used/);
 		doesNotMatch(text, /remaining/);
 
-		const codex = text.slice(text.indexOf("Codex"), text.indexOf("Antigravity"));
+		const codex = text.slice(text.indexOf("Codex"), text.indexOf("Copilot"));
 		// The row label, not any "5h": a weekly reset rendered as "4d 15h" also contains it.
 		doesNotMatch(codex, /│ 5h · /);
 		quota = accounts().map((entry) =>
@@ -375,16 +375,16 @@ test("usage overlay shows account details and live session totals, scrolls, resi
 
 		quota = [
 			{
-				providerId: "antigravity",
-				displayName: "Antigravity",
+				providerId: "copilot",
+				displayName: "Copilot",
 				status: "expired",
 				windows: [],
 				fetchedAt: null,
-				message: "run agy",
+				message: "run copilot login",
 			},
 		];
 		frame?.handleInput?.("2");
-		match(render(), /Credentials expired.*run agy/);
+		match(render(), /Credentials expired.*run copilot login/);
 		frame?.handleInput?.("5");
 		match(render(), /No worker invocations/);
 		frame?.handleInput?.("\t");
@@ -435,10 +435,10 @@ test("footer producer follows selected runtime changes instead of picking the bu
 	});
 	try {
 		match(plain(footer.view.render(160)), /weekly 96% used/);
-		doesNotMatch(plain(footer.view.render(160)), /Codex|Antigravity/);
+		doesNotMatch(plain(footer.view.render(160)), /Codex|Copilot/);
 		target = "local";
 		footer.refresh();
-		doesNotMatch(plain(footer.view.render(160)), /weekly|Claude|Codex|Antigravity/);
+		doesNotMatch(plain(footer.view.render(160)), /weekly|Claude|Codex|Copilot/);
 	} finally {
 		footer.dispose();
 	}

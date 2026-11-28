@@ -45,7 +45,7 @@ process.env.AI_AGENT = AI_AGENT_NAME;
 // module graph. Node read NODE_COMPILE_CACHE at bootstrap, before any of this
 // ran, so the worker's own cache stays enabled; deleting the pair here is what
 // keeps it out of every child this process spawns: bash tool commands, hooks,
-// and external runtime subprocesses (claude, antigravity) that would otherwise
+// and external runtime subprocesses (claude, codex) that would otherwise
 // inherit the unfiltered environment and write into PanCode's cache.
 deleteInjectedCompileCacheFrom(process.env);
 

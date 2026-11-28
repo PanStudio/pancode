@@ -52,7 +52,7 @@ export type PrewarmOutcome =
 			reason: PrewarmSkipReason;
 			detail?: string;
 			/** Set with `deployment-unbound` on a runtime a binding could warm: the target this round observed. */
-			unbound?: { targetId: string; backend: WarmableBackend };
+			unbound?: { connectionId: string; backend: WarmableBackend };
 	  };
 
 interface TurnPrewarmDeps {
@@ -263,7 +263,10 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		if (!descriptor) return { ran: false, reason: "unresolved" };
 		const auth = await deps.providers.auth.resolveForConnection(target, descriptor, { signal: controller.signal });
 		if (auth.refused) return { ran: false, reason: "unresolved", detail: "credential-refused" };
-		const observeOptions = { signal: controller.signal, ...(auth.apiKey ? { gatewayApiKey: auth.apiKey } : {}) };
+		const observeOptions: Parameters<typeof observeCacheDeployment>[2] = {
+			signal: controller.signal,
+			...(auth.apiKey ? { routerApiKey: auth.apiKey } : {}),
+		};
 		const selectedModel = deps.getSettings().chat.model ?? target.defaultModel ?? "";
 		const stillSelected = () =>
 			JSON.stringify(deps.providers.getConnection(target.id)) === targetSettings &&
@@ -288,7 +291,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				ran: false,
 				reason: "deployment",
 				detail: deployment.reason,
-				...(backend ? { unbound: { targetId: target.id, backend } } : {}),
+				...(backend ? { unbound: { connectionId: target.id, backend } } : {}),
 			};
 		}
 
@@ -473,7 +476,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				data: {
 					trigger,
 					deployment,
-					target: runtime.targetId,
+					connection: runtime.targetId,
 					model: runtime.wireModelId,
 					promptTokens,
 					aborted: result.aborted,
@@ -540,9 +543,9 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				}
 				if (!outcome.ran && deps.getSettings().chat.prewarm && outcome.reason !== "surface") {
 					const unbound = outcome.unbound;
-					if (unbound && deps.isAttended?.() === true && !unboundNoticed.has(unbound.targetId)) {
-						unboundNoticed.add(unbound.targetId);
-						deps.notice?.(unboundNotice(unbound.targetId, unbound.backend));
+					if (unbound && deps.isAttended?.() === true && !unboundNoticed.has(unbound.connectionId)) {
+						unboundNoticed.add(unbound.connectionId);
+						deps.notice?.(unboundNotice(unbound.connectionId, unbound.backend));
 					}
 					const key = `${outcome.reason}:${outcome.detail ?? ""}`;
 					if (lastSkip !== key) {
