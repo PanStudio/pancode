@@ -175,7 +175,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		match(note ?? "", /Workspace: isolated worktree \/tmp\/task-tree; branch pancode\/task/);
 	});
 	it("registers direct headless runners beside ACP peer identities", () => {
-		for (const id of ["claude-code", "codex-cli", "opencode-cli", "pi-cli", "antigravity-code"]) {
+		for (const id of ["claude-code", "codex-cli", "opencode-cli", "pi-cli"]) {
 			ok(externalCliConnector(id), `missing ${id} connector`);
 		}
 		equal(externalCliConnector("unknown"), null);

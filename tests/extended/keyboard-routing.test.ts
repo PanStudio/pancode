@@ -462,12 +462,14 @@ it("Alt+O cycles the tier from the plan review card and the card redraws at the 
 		f.tui.renderNow();
 		return stripTerminalSequences(f.terminal.output.slice(from));
 	};
-	assert.doesNotMatch(frame(), /blade · dynamo\/qwopus/u, "standard keeps the step route off the card");
+	const standard = frame();
+	assert.match(standard, /blade · dynamo\/qwopus/u, "no tier approves an unseen route");
+	assert.doesNotMatch(standard, /node local/u, "standard keeps the step facts off the card");
 	const order = ["standard"];
 	for (let press = 0; press < 3; press++) {
 		f.terminal.input("\x1bo");
 		order.push(presentationTier());
-		if (presentationTier() === "detailed") assert.match(frame(), /blade · dynamo\/qwopus/u, "the held card redraws");
+		if (presentationTier() === "detailed") assert.match(frame(), /node local/u, "the held card redraws");
 	}
 	assert.equal(f.counts.output, 3);
 	assert.deepEqual(new Set(order), new Set(["compact", "standard", "detailed"]));

@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolveToolBudgetEnvelope } from "../../src/core/run-budget-envelope.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import { closeCollective, openPeerCollective } from "../../src/domains/agentives/index.js";
 import { stripTerminalSequences, type Terminal, TuiMainScreen, visibleWidth } from "../../src/engine/tui.js";
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
@@ -16,12 +18,13 @@ import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-e
 import {
 	abbreviateModelId,
 	fitIdentityLabel,
-	formatTargetLabel,
+	formatConnectionLabel,
 	MODEL_ID_LABEL_WIDTH,
 } from "../../src/interactive/theme/labels.js";
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import type { WorkerEntryState } from "../../src/session-control/worker-stream.js";
 import { footerState } from "../harness/footer-fixture.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const widths = [40, 44, 60, 92, 120];
 const plain = (rows: string[]) => rows.map(stripTerminalSequences).join("\n");
@@ -87,14 +90,14 @@ test("abbreviated identities retain variant suffixes and complete graphemes", ()
 test("target identities drop placement and cut only at model token boundaries", () => {
 	const model = "dynamo/qwopus3.8-27b-flash@q4_k_m";
 	for (const width of [12, 18, 24, 35, 40]) {
-		const label = formatTargetLabel("blade", model, { width });
+		const label = formatConnectionLabel("blade", model, { width });
 		assert.ok(visibleWidth(label) <= width, `${width}: ${label}`);
 		assert.ok(label.endsWith("@q4_k_m"), `${width}: ${label}`);
 		if (label.includes("…")) assert.match(label, /…[/.@_-]/u, `${width}: ${label}`);
 		assert.doesNotMatch(label, /dynamo\//u, `${width}: placement should yield first`);
 	}
-	assert.equal(formatTargetLabel("blade", model, { width: 40 }), "blade · qwopus3.8-27b-flash@q4_k_m");
-	assert.equal(formatTargetLabel("blade", model, { width: 42 }), `blade · ${model}`);
+	assert.equal(formatConnectionLabel("blade", model, { width: 40 }), "blade · qwopus3.8-27b-flash@q4_k_m");
+	assert.equal(formatConnectionLabel("blade", model, { width: 42 }), `blade · ${model}`);
 });
 
 for (const width of widths) {
@@ -271,6 +274,46 @@ for (const width of widths) {
 	});
 }
 
+test("the board offers [c] collectives only once the session has a collective", async () => {
+	const env = await isolatePancodeEnv("pancode-board-collectives-");
+	try {
+		const peers = await openPeerCollective({
+			ledger: "s-with",
+			origin: "dispatch",
+			tasks: [{ title: "scout", brief: "Inspect" }],
+		});
+		await closeCollective("s-with", peers.collective);
+		let sessionId = "s-without";
+		let hint: ((width: number) => string | undefined) | undefined;
+		const deps = {
+			transitions: { state: "closed" },
+			dispatchBoard: createDispatchBoardView(
+				() => [],
+				() => undefined,
+			),
+			terminal: { columns: 92 },
+			stateDir: pancodeStateDir(),
+			getSessionId: () => sessionId,
+			requestRender() {},
+			startDispatchBoardTicker() {},
+			showOverlayFrame: (
+				_tui: unknown,
+				_child: unknown,
+				options: { footerHint: (width: number) => string | undefined },
+			) => {
+				hint = options.footerHint;
+				return {};
+			},
+		} as unknown as OverlayGeneralOpenersDeps;
+		createOverlayGeneralOpeners(deps).toggleDispatchBoard();
+		assert.equal(hint?.(92), "[Esc] close");
+		sessionId = "s-with";
+		assert.equal(hint?.(92), "[c] collectives · [Esc] close");
+	} finally {
+		env.restore();
+	}
+});
+
 for (const width of widths) {
 	test(`idle footer stays bounded and names live workers at ${width} columns`, () => {
 		const snapshot = footerState();
@@ -306,12 +349,12 @@ for (const width of widths) {
 			const raw = `mini/qwopus${controls}3.8-27b-q6`;
 			const clean = `mini/qwopus${replacement}3.8-27b-q6`;
 			assert.equal(
-				formatTargetLabel("blade-gateway", raw, { width }),
-				formatTargetLabel("blade-gateway", clean, { width }),
+				formatConnectionLabel("blade-gateway", raw, { width }),
+				formatConnectionLabel("blade-gateway", clean, { width }),
 			);
 			assert.equal(
-				formatTargetLabel(`blade${controls}gateway`, clean, { width }),
-				formatTargetLabel(`blade${replacement}gateway`, clean, { width }),
+				formatConnectionLabel(`blade${controls}gateway`, clean, { width }),
+				formatConnectionLabel(`blade${replacement}gateway`, clean, { width }),
 			);
 			const cwd = `/tmp/${"a".repeat(80)}${controls}/leaf`;
 			const cleanCwd = `/tmp/${"a".repeat(80)}${replacement}/leaf`;

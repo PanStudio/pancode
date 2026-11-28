@@ -181,6 +181,11 @@ export interface DispatchRequest extends JobSpec {
 	 */
 	seat?: LedgerSeatRef;
 	/**
+	 * A retry's attempt, assigned on the seat's collective when the retry was scheduled. The launch takes it while it is
+	 * unended instead of assigning a new one.
+	 */
+	heldAttempt?: { member: string; attempt: string };
+	/**
 	 * Absolute root-assignment deadline, preserved through retries. Every dispatched run gets one from its wall clock
 	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), lowered by an explicit deadline or the call's timeout_ms.
 	 */

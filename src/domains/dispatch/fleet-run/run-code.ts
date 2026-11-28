@@ -25,7 +25,26 @@ import { codeStepSettledFacts, fleetPlanWaveIndex } from "../fleet-step-run.js";
 import { type FleetRunScope, mutationReportPaths } from "./scope.js";
 
 export async function runFleetCodeStep(
-	fleet: FleetRunScope,
+	fleet: Pick<
+		FleetRunScope,
+		| "refuseCanceledAdmission"
+		| "input"
+		| "commitMessageFor"
+		| "codeChangedPathsByStep"
+		| "receiptsByStep"
+		| "workspaceRoot"
+		| "fleetRootId"
+		| "commitArtifactsFor"
+		| "stepDispatched"
+		| "notice"
+		| "rootTelemetry"
+		| "rootJournalPath"
+		| "announceSettled"
+		| "livePlan"
+		| "validationFresh"
+		| "independentReviewFresh"
+		| "commitBaseline"
+	>,
 	step: ExecutionPlanCodeStep,
 	_handoffs: ReadonlyArray<ExecutionHandoff>,
 	signal: AbortSignal,

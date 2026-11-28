@@ -105,7 +105,7 @@ export interface WorkerRunInput {
 	budget: WorkerBudget;
 	/**
 	 * Dispatch-time tool profile that narrowed `allowedTools`. Carried so
-	 * black-box external CLI runtimes (claude-code, antigravity) that cannot
+	 * black-box external CLI runtimes (claude-code, codex-cli) that cannot
 	 * mediate per-tool calls can refuse a narrowing profile instead of silently
 	 * running their full builtin surface. Undefined or "full-agent" imposes no
 	 * narrowing.

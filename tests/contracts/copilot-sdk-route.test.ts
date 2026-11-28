@@ -21,7 +21,7 @@ import { AcpRequestError } from "../../src/acp/errors.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
 import { runAuthCommand } from "../../src/cli/auth.js";
-import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli/configure-target.js";
+import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli/configure-connection.js";
 import { isCopilotRefusal } from "../../src/core/copilot-refusal.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createHostPolicyMessage } from "../../src/core/host-policy-message.js";

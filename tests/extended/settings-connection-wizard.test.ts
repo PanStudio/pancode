@@ -13,10 +13,10 @@ import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/bu
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
 import type { Component, TUI } from "../../src/engine/tui.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
+import { ConnectionWizardSurface } from "../../src/interactive/connection-wizard.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import { openSettingsOverlay } from "../../src/interactive/overlays/settings.js";
 import { buildSettingItems } from "../../src/interactive/overlays/settings-items.js";
-import { TargetWizardSurface } from "../../src/interactive/target-wizard.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { closeServer, startOpenAICompatFixture } from "../harness/openai-compat-fixture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -70,7 +70,7 @@ function fixtures(): void {
 	}
 }
 
-class ScriptedWizard extends TargetWizardSurface {
+class ScriptedWizard extends ConnectionWizardSurface {
 	seen: string[] = [];
 	reports: string[] = [];
 	private inspected = false;
@@ -208,7 +208,7 @@ test("cancelling target setup leaves settings unchanged (#385)", async () => {
 });
 
 test("prefilled text, validation and back navigation stay inside the hosted prompt (#385)", async () => {
-	const body = new TargetWizardSurface(
+	const body = new ConnectionWizardSurface(
 		() => {},
 		() => {},
 	);
@@ -230,7 +230,7 @@ test("prefilled text, validation and back navigation stay inside the hosted prom
 });
 
 test("a sign-in link stays whole under the masked paste-code prompt, older notes giving way first", async () => {
-	const body = new TargetWizardSurface(
+	const body = new ConnectionWizardSurface(
 		() => {},
 		() => {},
 	);

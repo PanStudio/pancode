@@ -5,6 +5,7 @@ import { writeHeadlessDiagnostic } from "../../core/diagnostics.js";
 import { requestOriginFor } from "./admission-scope.js";
 import { applyActiveRouteSelection, asAssignmentId } from "./assignment.js";
 import type { AssignmentAttemptStartEvent } from "./assignment-events.js";
+import { type AttemptLedgerSeat, suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { RetryRoutesRefusedError, routeRefusalWords } from "./bundle-support.js";
 import type { ActiveRun, NextRetryRoute } from "./bundle-types.js";
@@ -58,8 +59,13 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		continuation: WriteRootContinuation = {},
 		/** An obligation retry: a refused route falls through to the next other-model route, never the failed model. */
 		otherModelFallThrough = false,
+		/** The attempt held for this retry when it was scheduled. */
+		heldSeat: AttemptLedgerSeat | null = null,
 	): Promise<void> {
-		if (rt.drain.draining || !rt.retry.retryChainIsLive(run)) return;
+		if (rt.drain.draining || !rt.retry.retryChainIsLive(run)) {
+			suppressRetrySeat(heldSeat, "canceled", `retry attempt ${attempt} no longer runs: its chain ended`);
+			return;
+		}
 		const excludesNode = decision.excludedRouteParts.includes("node");
 		// Record the failed node so placement can choose an eligible survivor.
 		const rerouteHops =
@@ -89,6 +95,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		// Every retry needs a fresh identity before preparation so its worker and
 		// settlement share one run journal, independently of assignment lineage (#434).
 		retryReq.runIdHint = newRunId();
+		if (heldSeat !== null) retryReq.heldAttempt = { member: heldSeat.member, attempt: heldSeat.attempt };
 		let terminal: Promise<RunResult> | undefined;
 		/** Set when a refused admission can move the retry on to the next route. */
 		let nextRoute: NextRetryRoute | null = null;
@@ -275,6 +282,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			const message = err instanceof Error ? err.message : String(err);
 			const routesRefused = err instanceof RetryRoutesRefusedError;
 			const denial = routesRefused ? message : `retry attempt ${attempt} rejected: ${message}`;
+			suppressRetrySeat(heldSeat, routesRefused ? "failed" : "denied_by_policy", denial);
 			// Keep the denial visible on headless surfaces and assignment state; a
 			// terminal owner states it from the run.failed below in its own words.
 			writeHeadlessDiagnostic(`[pancode:dispatch] run ${run.runId}: ${denial}\n`);

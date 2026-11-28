@@ -21,6 +21,7 @@ import {
 } from "../../domains/providers/index.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { getKeybindings, Input, isKeyRelease, matchesKey, truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { type ConnectionWizardOptions, openConnectionWizard } from "../connection-wizard.js";
 import { dockBodyRows } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry, innermostEscapeLayer } from "../escape-layers.js";
 import { localKey } from "../keyboard-owner.js";
@@ -33,7 +34,6 @@ import {
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
 import { editSettingsFile } from "../settings-file-edit.js";
-import { openTargetWizard, type TargetWizardOptions } from "../target-wizard.js";
 import { barSep, collapseHomePath, emptyState, GLYPH, padAnsi, pancodeTheme, titleRow } from "../theme/index.js";
 import {
 	type BuildSettingItemsOptions,
@@ -62,6 +62,7 @@ import {
 	formatSettingsValue,
 	type InspectorContext,
 	isModified,
+	renderConnectionTable,
 	renderDetailLane,
 	renderInspector,
 	renderLaneTitle,
@@ -69,7 +70,6 @@ import {
 	renderRowsPosition,
 	renderSectionLane,
 	renderSettingRow,
-	renderTargetTable,
 	type SectionLaneRow,
 	type SettingValueOrigin,
 	settingRowDemand,
@@ -1260,7 +1260,7 @@ export class SettingsCenter implements Component {
 			// Models opens with the connections table; the rest of the area renders as setting rows.
 			const tableItems = section.items.filter((item) => item.id === "connections" || item.targetConsole !== undefined);
 			const table =
-				tableItems.length > 0 ? renderTargetTable(theme, tableItems, selectedId, width, labelWidth) : undefined;
+				tableItems.length > 0 ? renderConnectionTable(theme, tableItems, selectedId, width, labelWidth) : undefined;
 			section.items.forEach((item, index) => {
 				starts.push(lines.length);
 				const tableIndex = table ? tableItems.indexOf(item) : -1;
@@ -1472,12 +1472,12 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		const target = targetId ? deps.getSettings().connections.find((entry) => entry.id === targetId) : undefined;
 		if (targetId && !target) return;
 		wizard?.hide();
-		const options: TargetWizardOptions = target
+		const options: ConnectionWizardOptions = target
 			? { mode: "edit", target: structuredClone(target) }
 			: byUrl
 				? { mode: "url" }
 				: { mode: "add" };
-		wizard = openTargetWizard(tui, options, () => {
+		wizard = openConnectionWizard(tui, options, () => {
 			wizard = null;
 			refreshRows();
 			// A target just added reads `? unknown` until probed, which the wizard already showed was reachable.

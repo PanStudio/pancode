@@ -40,24 +40,17 @@ import { registerPancodeOAuthProviders } from "../engine/oauth.js";
 import { printError, printOk } from "./argv.js";
 import { ask, askYesNo } from "./ask.js";
 import type { ParsedArgs } from "./configure-args.js";
-import { runInteropReview } from "./configure-interop.js";
 import {
-	type ConfigureCategory,
-	formatCategoryMenu,
-	formatRuntimeMenu,
-	matchCategoryChoice,
-} from "./configure-layout.js";
-import { loginOAuthRuntime } from "./configure-oauth.js";
-import type { ConfigurePrompts } from "./configure-prompts.js";
-import {
+	applyConnection,
 	applyContextTier,
-	applyTarget,
 	assertOrchestratorReplacementEligible,
 	buildDescriptor,
 	chatPickerModels,
+	connectionApiKeyRef,
+	connectionUrlProblem,
 	contextTierProblem,
 	defaultUrlFor,
-	deriveTargetId,
+	deriveConnectionId,
 	describeAuthStatus,
 	inventoryNote,
 	normalizeUrl,
@@ -73,13 +66,20 @@ import {
 	setOrchestratorPointer,
 	setWorkerDefaultPointer,
 	setWorkerProfilePointer,
-	targetApiKeyRef,
-	targetUrlProblem,
 	validateContextWindowOverride,
 	validateResolvedModel,
 	type WireModelInventory,
 	warnUndiscoveredContextWindow,
-} from "./configure-target.js";
+} from "./configure-connection.js";
+import { runInteropReview } from "./configure-interop.js";
+import {
+	type ConfigureCategory,
+	formatCategoryMenu,
+	formatRuntimeMenu,
+	matchCategoryChoice,
+} from "./configure-layout.js";
+import { loginOAuthRuntime } from "./configure-oauth.js";
+import type { ConfigurePrompts } from "./configure-prompts.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { credentialFileProtection, credentialWriteFailed, printPlaintextCredentialWarning } from "./shared.js";
 import { terminalColumns } from "./text-layout.js";
@@ -199,7 +199,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		printError(`connection ${args.id} already exists with runtime ${existing.runtime}`);
 		return 2;
 	}
-	const argsUrlProblem = args.url ? targetUrlProblem(args.url) : null;
+	const argsUrlProblem = args.url ? connectionUrlProblem(args.url) : null;
 	if (argsUrlProblem !== null) {
 		printError(`--url: ${argsUrlProblem}`);
 		return 2;
@@ -239,7 +239,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	const apiKeyRef =
 		runtime.auth === "api-key" && (args.apiKey || existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key")
 			? args.apiKey
-				? targetApiKeyRef(args.id, settings.connections)
+				? connectionApiKeyRef(args.id, settings.connections)
 				: (existing?.auth?.apiKeyRef ?? runtime.id)
 			: undefined;
 	const oauthProfile =
@@ -367,7 +367,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	}
 	const setWorkerDefault = args.setWorkerDefault || (args.workerProfile === undefined && args.workerModel !== undefined);
 	const applyConfiguration = (target: PancodeSettings): void => {
-		applyTarget(target, descriptor);
+		applyConnection(target, descriptor);
 		if (setOrchestrator)
 			setOrchestratorPointer(target, descriptor, args.orchestratorModel ?? descriptor.defaultModel ?? null);
 		if (setBackground) setBackgroundPointer(target, descriptor, args.backgroundModel ?? descriptor.defaultModel ?? null);
@@ -437,7 +437,7 @@ async function pickRuntimeFromEntries(
 	// A default here reads as a recommendation, and the only basis this list has
 	// for one is the featured flag. Falling back to the first entry made the
 	// default whatever sorted first by label, so the bucket that advertises
-	// llama.cpp, vLLM, and SGLang offered Antigravity CLI to anyone who pressed
+	// llama.cpp, vLLM, and SGLang offered an unrelated CLI to anyone who pressed
 	// Enter. With no featured entry there is no recommendation to make, and Enter
 	// asks again rather than choosing on the user's behalf.
 	const defaultRuntimeId = entries.find((entry) => entry.featured)?.runtimeId ?? "";
@@ -527,7 +527,7 @@ async function maybeSteerToNativeRuntime(
 	return native;
 }
 
-export async function runTargetSetupInteractive(
+export async function runConnectionSetupInteractive(
 	rl: ConfigurePrompts,
 	runtime: RuntimeDescriptor,
 	defaults: ParsedArgs,
@@ -582,7 +582,7 @@ export async function runTargetSetupInteractive(
 	if (support.modelHints.length > 0) {
 		process.stdout.write(`Known models: ${describeRuntimeModels(support, 4)}\n`);
 	}
-	const suggestedId = defaults.id ?? existing?.id ?? deriveTargetId(runtime.id, settings.connections);
+	const suggestedId = defaults.id ?? existing?.id ?? deriveConnectionId(runtime.id, settings.connections);
 	const idInput = await ask(rl, "Connection id", suggestedId);
 	if (idInput === null || idInput.length === 0) {
 		printError("connection id is required");
@@ -597,7 +597,8 @@ export async function runTargetSetupInteractive(
 		for (;;) {
 			const urlInput = await ask(rl, runtime.requiredUrl.label, defaults.url ?? existing?.url);
 			if (urlInput === null) return 0;
-			const problem = urlInput.length > 0 ? targetUrlProblem(urlInput) : `the ${runtime.requiredUrl.label} is required.`;
+			const problem =
+				urlInput.length > 0 ? connectionUrlProblem(urlInput) : `the ${runtime.requiredUrl.label} is required.`;
 			if (problem === null) {
 				url = normalizeUrl(urlInput, runtime.id);
 				break;
@@ -612,7 +613,7 @@ export async function runTargetSetupInteractive(
 			urlDefault,
 		);
 		if (urlInput === null) return 0;
-		const problem = urlInput.length > 0 ? targetUrlProblem(urlInput) : null;
+		const problem = urlInput.length > 0 ? connectionUrlProblem(urlInput) : null;
 		if (problem !== null) {
 			printError(problem);
 			return 2;
@@ -676,7 +677,7 @@ export async function runTargetSetupInteractive(
 			);
 			if (literal !== null && literal.length > 0) {
 				apiKeyLiteral = literal;
-				apiKeyRef = targetApiKeyRef(targetId, settings.connections);
+				apiKeyRef = connectionApiKeyRef(targetId, settings.connections);
 			}
 		} else if (normalized === "env") {
 			const envDefault = defaults.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar ?? runtime.credentialsEnvVar ?? "";
@@ -726,7 +727,7 @@ export async function runTargetSetupInteractive(
 	});
 
 	if (existing?.auth?.headers) tentative.auth = { ...tentative.auth, headers: existing.auth.headers };
-	if (runtime.kind === "http" || runtime.externalAgentLoop?.modelCatalog === "live-authoritative") {
+	if (runtime.kind === "http") {
 		inventory = await resolveSupportedWireModels(runtime, tentative, existing ?? undefined, apiKeyLiteral);
 	}
 	const wireModels = chatPickerModels(inventory);
@@ -908,7 +909,7 @@ export async function runTargetSetupInteractive(
 	}
 
 	const applyWizardChoice = (target: PancodeSettings): void => {
-		applyTarget(target, descriptor);
+		applyConnection(target, descriptor);
 		if (setOrchestrator) setOrchestratorPointer(target, descriptor, orchestratorModel);
 		if (setBackground) setBackgroundPointer(target, descriptor, backgroundModel);
 		if (setWorkerDefault) setWorkerDefaultPointer(target, descriptor, workerModel);
@@ -922,7 +923,7 @@ export async function runTargetSetupInteractive(
 	return 0;
 }
 
-export function runTargetRemove(id: string): number {
+export function runConnectionRemove(id: string): number {
 	const removed = readSettings().connections.find((e) => e.id === id);
 	if (!removed) {
 		printError(`no connection with id ${id}`);
@@ -946,7 +947,7 @@ export function runTargetRemove(id: string): number {
 	return 0;
 }
 
-export function runTargetRename(oldId: string, newId: string): number {
+export function runConnectionRename(oldId: string, newId: string): number {
 	if (oldId === newId) {
 		printError("old and new id are identical");
 		return 2;

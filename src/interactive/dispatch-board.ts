@@ -459,8 +459,8 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, GrowableB
 	setWatchable(predicate: (row: DispatchBoardRow) => boolean): void;
 	/** Whether `c` swaps the board for the Collectives view beside it. */
 	offersCollectives(): boolean;
-	/** Say whether this host wired the Collectives view, so `c` is offered only where it opens something. */
-	setCollectivesKey(on: boolean): void;
+	/** Say when `c` opens something: this host wired the Collectives view and the session has a collective in it. */
+	setCollectivesKey(available: () => boolean): void;
 }
 
 /** Collectives sit beside Fleet Runs; the key leads the list, so a narrow rail drops it to the body before a run key. */
@@ -552,7 +552,7 @@ export function createDispatchBoardView(
 	const detailWindow = { offset: 0 };
 	const detailExpanded = (): boolean => expanded && rows().length > 0;
 	let watchable: (row: DispatchBoardRow) => boolean = () => false;
-	let collectivesKey = false;
+	let collectivesKey: () => boolean = () => false;
 	let bodyRows = 0;
 	let memo: { key: string; lines: string[] } | null = null;
 
@@ -702,9 +702,9 @@ export function createDispatchBoardView(
 			watchable = predicate;
 			memo = null;
 		},
-		offersCollectives: () => collectivesKey,
-		setCollectivesKey(on: boolean): void {
-			collectivesKey = on;
+		offersCollectives: () => collectivesKey(),
+		setCollectivesKey(available: () => boolean): void {
+			collectivesKey = available;
 			memo = null;
 		},
 		invalidate(): void {

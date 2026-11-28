@@ -176,10 +176,12 @@ export interface ContestBoardOptions {
 
 export interface ContestBoard {
 	readonly ledger: AgentLedger;
+	readonly ledgerId: string;
 	readonly collective: string;
 	readonly task: string;
 	readonly isolation: ContestIsolation;
 	seatForSlot(slot: number): string;
+	hasMemberRun(slot: number, runId: string): boolean;
 	assignCandidate(slot: number): string | null;
 	joinCandidate(slot: number, attempt: string, join: MemberJoinInput): string | null;
 	endCandidate(slot: number, attempt: string, end: AttemptEndInput): string | null;
@@ -253,10 +255,16 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 
 	return {
 		ledger,
+		ledgerId,
 		collective,
 		task,
 		isolation: options.isolation,
 		seatForSlot,
+		hasMemberRun(slot, runId) {
+			const member = seatForSlot(slot);
+			const view = ledger.collective(collective);
+			return view?.attempts.some((attempt) => attempt.member === member && attempt.run === runId) ?? false;
+		},
 		assignCandidate(slot) {
 			const attempt = `a${slot}`;
 			const id = safeRecord(ledger, {
@@ -360,6 +368,7 @@ export interface CouncilBoardOptions {
 
 export interface CouncilBoard {
 	readonly ledger: AgentLedger;
+	readonly ledgerId: string;
 	readonly collective: string;
 	readonly tasks: readonly string[];
 	readonly isolation: ContestIsolation;
@@ -438,6 +447,7 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 
 	return {
 		ledger,
+		ledgerId,
 		collective,
 		tasks,
 		isolation: options.isolation,
@@ -536,6 +546,7 @@ export interface ReviewBoardOptions {
 
 export interface ReviewBoard {
 	readonly ledger: AgentLedger;
+	readonly ledgerId: string;
 	readonly collective: string;
 	readonly task: string;
 	readonly seat: string;
@@ -548,7 +559,7 @@ export interface ReviewBoard {
 		decision: string;
 		packet: string;
 	}): string | null;
-	renderBoard(): string | null;
+	renderBoard(isolationOverride?: ContestIsolation): string | null;
 	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
 }
 
@@ -608,6 +619,7 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 
 	return {
 		ledger,
+		ledgerId,
 		collective,
 		task,
 		seat,
@@ -669,10 +681,10 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 				},
 			});
 		},
-		renderBoard() {
+		renderBoard(isolationOverride) {
 			const snap = ledger.snapshot({ role: "coord" });
 			const view = snap.state.collectives.find((c) => c.id === collective);
-			return view ? renderCollectiveBoard(view) : null;
+			return view ? renderCollectiveBoard(view, isolationOverride) : null;
 		},
 		async close(outcome, manifestSeed) {
 			if (!closed) {

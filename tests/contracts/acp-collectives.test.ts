@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
 import { describe, it } from "node:test";
 import { Value } from "typebox/value";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
@@ -28,7 +33,10 @@ import {
 	AcpCollectivesSnapshot,
 	AcpCollectivesUpdateNotification,
 } from "../../src/acp/types-collectives.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { LedgerViewEntry } from "../../src/domains/agentives/index.js";
+import { hostLedger, onHostLedgerAppend, releaseHostLedger } from "../../src/domains/agentives/index.js";
+import { createCollectivesViewService } from "../../src/session-control/collectives-view.js";
 
 function sampleCollective(): AcpCollectivesScopedSource {
 	return {
@@ -496,5 +504,105 @@ describe("ACP collectives read-only view contract (V3)", () => {
 		await h.done;
 		strictEqual(h.unsubscribed(), 2);
 		strictEqual(h.listeners.size, 0);
+	});
+
+	it("advertises pancode/collectives on the deferred CLI ACP initialize handshake", async () => {
+		const child = spawn(process.execPath, ["--import", "tsx", "src/cli/index.ts", "acp"], {
+			cwd: process.cwd(),
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+		try {
+			const rl = createInterface({ input: child.stdout });
+			const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
+				const timer = setTimeout(() => reject(new Error("deferred ACP initialize timed out")), 10_000);
+				rl.once("line", (line) => {
+					clearTimeout(timer);
+					resolve(JSON.parse(line) as Record<string, unknown>);
+				});
+				child.once("exit", (code) => {
+					clearTimeout(timer);
+					reject(new Error(`ACP exited before initialize reply (code ${String(code)})`));
+				});
+			});
+			child.stdin.write(
+				`${JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "initialize",
+					params: {
+						protocolVersion: 1,
+						clientCapabilities: {},
+						clientInfo: { name: "pancode-gui", version: "1.0.0" },
+					},
+				})}\n`,
+			);
+			const response = await reply;
+			const result = response.result as { agentCapabilities?: { _meta?: Record<string, unknown> } };
+			const cap = result?.agentCapabilities?._meta?.[ACP_COLLECTIVES_META_KEY];
+			ok(Value.Check(AcpCollectivesCapability, cap), "deferred pancode acp initialize must advertise pancode/collectives");
+			strictEqual(cap.snapshot, ACP_COLLECTIVES_SNAPSHOT_METHOD);
+			strictEqual(cap.deltas, ACP_COLLECTIVES_DELTAS_METHOD);
+			strictEqual(cap.follow, ACP_COLLECTIVES_FOLLOW_METHOD);
+			strictEqual(cap.notification, ACP_COLLECTIVES_UPDATE_NOTIFICATION);
+			child.stdin.end();
+		} finally {
+			child.kill("SIGTERM");
+		}
+	});
+
+	it("bridges hostLedger appends to bus ledger.appended and wakes collectives followers immediately", async () => {
+		const root = mkdtempSync(path.join(tmpdir(), "pancode-acp-col-wake-"));
+		const ledgerId = "sess-live-wake";
+		const bus = createTelemetryHub();
+		const stopBridge = onHostLedgerAppend((ledger, seq) => {
+			bus.emit("ledger.appended", { ledger, seq });
+		});
+		let openLedger: Awaited<ReturnType<typeof hostLedger>> | undefined;
+		try {
+			const service = createCollectivesViewService({
+				root,
+				hub: bus,
+				liveSource: (id) => (id === ledgerId ? openLedger?.source : undefined),
+			});
+			const received: Array<{ ledger: string; seq: number }> = [];
+			const unsub = service.subscribe({ ledger: ledgerId, reader: { role: "coord" } }, (signal) => received.push(signal), {
+				coalesceMs: 0,
+			});
+			try {
+				openLedger = await hostLedger(ledgerId, root);
+				openLedger.record({
+					collective: "c1",
+					body: {
+						kind: "collective.open",
+						form: "peers",
+						audience: "all",
+						carry: "none",
+						failure: "continue",
+						settle: { kind: "all" },
+						limits: { workers: 2, writers: 2 },
+						origin: "test-wake",
+						isolation: "unenforced",
+					},
+				});
+				// Wait one microtask turn for AgentLedger.onAppend -> onHostLedgerAppend -> bus -> subscribe.
+				await new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
+				strictEqual(received.length, 1);
+				deepStrictEqual(received[0], { ledger: ledgerId, seq: 1 });
+				// liveSource must reflect the in-memory entry immediately without waiting for disk flush.
+				const snap = service.snapshot({ ledger: ledgerId, reader: { role: "coord" } });
+				strictEqual(snap.collectives.length, 1);
+				strictEqual(snap.collectives[0]?.id, "c1");
+				openLedger.record({
+					collective: "c1",
+					body: { kind: "collective.close", outcome: "canceled", manifest: "0".repeat(64) },
+				});
+			} finally {
+				unsub();
+			}
+		} finally {
+			stopBridge();
+			await releaseHostLedger(ledgerId, root);
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
