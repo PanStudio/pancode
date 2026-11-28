@@ -11,8 +11,10 @@ import { createBackgroundCallTracker } from "../background-calls.js";
 import { createContextProgressRail } from "../context-activity.js";
 import { admissionHint } from "../context-operation-view.js";
 import { dockTop } from "../dock.js";
-import { createFleetBand, type FleetBand } from "../footer/fleet-band.js";
-import { type Notification, routeAppliedNoticeKey } from "../footer/notifications.js";
+import type { FleetBand } from "../footer/fleet-band.js";
+import { createFleetBand } from "../footer/fleet-band.js";
+import type { Notification } from "../footer/notifications.js";
+import { routeAppliedNoticeKey } from "../footer/notifications.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
 import type { PresentationScope } from "./scope.js";
 

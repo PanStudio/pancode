@@ -1,23 +1,14 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
-import { outputStyleLabel } from "../core/defaults.js";
-import { peekHarnessProfile, recordLessonShown } from "../core/harness-profile.js";
-import { setPresentationTier, tierPolicy } from "../core/presentation-tier.js";
+import { setPresentationTier } from "../core/presentation-tier.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { motionEnabled } from "../core/terminal-preferences.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
-import { listPlaybooks } from "../domains/agents/playbook.js";
-import { isUserVisibleAgent } from "../domains/agents/spec.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
-import { PANES_PRESETS } from "../domains/mux/operations.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
-import { thinkingLevelDisplayWord } from "../domains/providers/index.js";
 import type { ResourcesContract } from "../domains/resources/index.js";
 import type { McpSubmitReader } from "../domains/resources/submit-expansion.js";
 import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
@@ -38,29 +29,21 @@ import type { DispatchBoardView } from "./dispatch-board.js";
 import { createDispatchBoardView } from "./dispatch-board.js";
 import { createDispatchBoardStore } from "./dispatch-board-store.js";
 import { dockTop } from "./dock.js";
-import { resolveSteerTarget } from "./editor-steer.js";
-import {
-	createFileReferenceCompletionSource,
-	type FileReferenceCompletionSource,
-} from "./file-reference-completion.js";
 import type { FollowUpQueuePanel } from "./follow-up-queue-panel.js";
 import { createFollowUpQueuePanel } from "./follow-up-queue-panel.js";
-import { harnessEditorChrome, projectThinkingRail } from "./footer/chrome-projection.js";
 import type { FooterDashboardPanel } from "./footer/dashboard.js";
 import { buildFooterDashboard } from "./footer/dashboard.js";
 import type { NotificationCenter } from "./footer/notifications.js";
 import { createNotificationCenter } from "./footer/notifications.js";
-import { COMPACT_KEYS_DOOR_LIFETIME } from "./footer/teaching.js";
 import type { ShellSettlement } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
-import { resolveThinkingCapability } from "./interactive-slash-runtime.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
-import { createKeybindingManager, formatKeyLabel } from "./keybinding-manager.js";
+import { createKeybindingManager } from "./keybinding-manager.js";
 import { buildLayout, preserveTranscriptScroll } from "./layout.js";
-import { mcpPromptArgumentSource, mcpPromptTemplates, mcpReferenceSource } from "./mcp-completion.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
-import { draftOperator, willEnterSteerActiveWork } from "./presentation/draft.js";
+import { createPresentationAutocomplete } from "./presentation/autocomplete.js";
+import { createPresentationEditor } from "./presentation/editor.js";
 import { createPresentationFacts } from "./presentation/facts.js";
 import { createPresentationFooter } from "./presentation/footer.js";
 import { createPresentationLoops } from "./presentation/loops.js";
@@ -69,30 +52,18 @@ import type { PresentationScope } from "./presentation/scope.js";
 import type { QuotaProviders } from "./quota-view.js";
 import type { SessionTranscript } from "./session-transcript.js";
 import { createSilenceTranscriptRow } from "./silence-row.js";
-import { type CompletionValue, createSlashCommandAutocompleteProvider } from "./slash-autocomplete.js";
+import { createSlashCommandAutocompleteProvider } from "./slash-autocomplete.js";
 import type { StatusController, TurnSummary } from "./status/index.js";
 import { createStatusController } from "./status/index.js";
 import type { SmoothStreamingMode } from "./stream-pacer.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import type { WorkspaceSurfaces } from "./surfaces/registry.js";
 import { ACTIVITY_STEP_MS } from "./theme/glyphs.js";
-import { animationStep, GLYPH } from "./theme/index.js";
+import { animationStep } from "./theme/index.js";
 import { modelNickname } from "./theme/labels.js";
 import type { WelcomeDashboardComponent } from "./welcome-dashboard.js";
 import { createWelcomeDashboard } from "./welcome-dashboard.js";
 import type { WorkspaceFacts } from "./workspace-facts.js";
-
-/** How long one `/skill <name>` listing serves later keystrokes. */
-const SKILL_COMPLETION_TTL_MS = 2_000;
-const LIVE_RUN_STATUSES: ReadonlySet<string> = new Set(["enqueued", "running", "cancelling", "retrying"]);
-
-function runAge(settledAtMs: number | undefined): string {
-	if (settledAtMs === undefined) return "";
-	const minutes = Math.max(0, Math.round((Date.now() - settledAtMs) / 60_000));
-	if (minutes < 60) return ` ${GLYPH.sep} ${minutes}m ago`;
-	const hours = Math.round(minutes / 60);
-	return hours < 48 ? ` ${GLYPH.sep} ${hours}h ago` : ` ${GLYPH.sep} ${Math.round(hours / 24)}d ago`;
-}
 
 export interface PresentationTickerHandle {
 	unref?(): void;
@@ -100,7 +71,6 @@ export interface PresentationTickerHandle {
 
 type DispatchBoardStore = ReturnType<typeof createDispatchBoardStore>;
 type ContextActivityStore = ReturnType<typeof createContextActivityStore>;
-type AutocompleteProvider = ReturnType<typeof createSlashCommandAutocompleteProvider>;
 
 export interface InteractivePresentationFactories {
 	createKeybindings: typeof createKeybindingManager;
@@ -338,6 +308,9 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		get footerStage() {
 			return footerStage;
 		},
+		get editorStage() {
+			return editorStage;
+		},
 	};
 	const loopsStage = createPresentationLoops(scope);
 	const { resetLoopJobs, unsubscribeLoops } = loopsStage;
@@ -375,271 +348,9 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	const footerStage = createPresentationFooter(scope);
 	const { unsubscribeProfile, unsubscribeProjection, unsubscribeTelemetry } = footerStage;
 
-	let compactKeysDoorCounted = false;
-	const editorChrome: EditorChrome = {
-		...harnessEditorChrome(harnessFacts),
-		getMotionEnabled: () => motionEnabled(),
-		isStreaming: () => deps.chat.isStreaming(),
-		...(deps.isAwaitingApproval ? { isAwaitingApproval: deps.isAwaitingApproval } : {}),
-		...(deps.getPermissionInspection ? { getPermissionInspection: deps.getPermissionInspection } : {}),
-		...(deps.getPermissionTerms ? { getPermissionTerms: deps.getPermissionTerms } : {}),
-		getTurnPreparation: () => deps.chat.turnPreparation().phase,
-		willEnterSteer: (text) => willEnterSteerActiveWork(deps, text),
-		getDraftOperator: draftOperator,
-		getSteerRecipient: (token) => {
-			try {
-				const running = deps.dispatch.snapshot().running.map((run) => ({
-					runId: run.runId,
-					agentId: run.agentId,
-					...(run.outcomePhase === "queued" ? { queued: true } : {}),
-				}));
-				const resolved = resolveSteerTarget(token, running);
-				return resolved.kind === "match" ? { agentId: resolved.run.agentId, queued: resolved.run.queued === true } : null;
-			} catch {
-				// The rail repaints every frame; an unreadable fleet just leaves it unlabelled.
-				return null;
-			}
-		},
-		...(deps.getQueuedMessageCount ? { getQueuedFollowUpCount: deps.getQueuedMessageCount } : {}),
-		getQueueReviewKeyLabel: () => keybindings.actionLabel("pancode.queue.open") ?? null,
-		isShellDraftLearned: () => (peekHarnessProfile().profile.features["!"] ?? 0) > 0,
-		showCompactKeysDoor: () => {
-			if (tierPolicy().hintRow) return false;
-			if (deps.getSettings?.().interface.demo === false) return false;
-			const { profile, hydrated } = peekHarnessProfile();
-			if (!hydrated) return false;
-			if ((profile.features["?"] ?? 0) > 0) return false;
-			return compactKeysDoorCounted || (profile.lessons["compact:keys"]?.shown ?? 0) < COMPACT_KEYS_DOOR_LIFETIME;
-		},
-		onCompactKeysDoorShown: () => {
-			if (compactKeysDoorCounted) return;
-			compactKeysDoorCounted = true;
-			setImmediate(() => recordLessonShown("compact:keys"));
-		},
-		getSubmitKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.submit")[0], "Enter"),
-		getNewlineKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.newLine")[0], "Ctrl+J"),
-	};
-	const editor = deps.editor ?? factories.createEditor(deps.tui, editorChrome);
-	scope.composerEditor = editor;
-	// The setting the operator chose, not the rail's reading of it: a capability probe landing after launch moved the
-	// label and announced `Think Off` as if someone had changed it (F5).
-	const readSettingState = () => ({
-		thinking: deps.getSettings?.()?.chat?.thinkingLevel ?? "off",
-		output: harnessFacts.tier(),
-		autonomy: harnessFacts.autonomyMode(),
-	});
-	let lastSettingState = readSettingState();
-	// Boot sync of the process-wide tier; every later change reaches it through announceSettingChanges or Alt+O.
-	setPresentationTier(lastSettingState.output);
-	const announceSettingChanges = (): void => {
-		const next = readSettingState();
-		const previous = lastSettingState;
-		lastSettingState = next;
-		// The settings overlay, hot reload and the yolo card commit without changeOutputStyle; this observer sees them all.
-		setPresentationTier(next.output);
-		const changes: string[] = [];
-		if (next.thinking !== previous.thinking) {
-			// The shared thinking projection, so the toast, the footer and the picker name one state alike (bt-11).
-			const projected = projectThinkingRail(harnessFacts.thinking());
-			const words = !projected.quiet ? `${projected.label}${projected.note ? ` (${projected.note})` : ""}` : next.thinking;
-			changes.push(`Thinking set to ${words}`);
-		}
-		if (next.output !== previous.output) changes.push(`Output detail: ${outputStyleLabel(next.output)}`);
-		if (next.autonomy !== previous.autonomy)
-			changes.push(`Autonomy set to ${next.autonomy === "yolo" ? "YOLO" : next.autonomy}`);
-		if (changes.length)
-			notifications.add({
-				level: "info",
-				text: changes.join(` ${GLYPH.sep} `),
-				key: "settings:feedback",
-				presentation: "setting",
-				ttlMs: 3_000,
-			});
-	};
-	editor.focused = true;
-	let skillCompletions: { cwd: string; at: number; items: CompletionValue[] } | undefined;
-	let playbookCompletions: { cwd: string; at: number; items: CompletionValue[] } | undefined;
-	let pathSource: { cwd: string; source: FileReferenceCompletionSource } | undefined;
-	/** The removed workspace already announced, so the notice shows once and not per keystroke. */
-	let goneCwd: string | undefined;
-	const settingKeys = (record: Readonly<Record<string, unknown>> | undefined, description: string): CompletionValue[] =>
-		Object.keys(record ?? {}).map((key) => ({ id: key, value: key, label: key, description }));
-	const runValues = (finishedOnly: boolean): CompletionValue[] =>
-		dispatchBoardStore
-			.rows()
-			.filter((row) => !finishedOnly || !LIVE_RUN_STATUSES.has(row.status))
-			.slice()
-			.sort((a, b) => (b.settledAtMs ?? 0) - (a.settledAtMs ?? 0))
-			.map((row) => ({
-				id: row.runId,
-				value: row.runId,
-				label: row.runId,
-				description: `${row.agentId} ${GLYPH.sep} ${row.status}${runAge(row.settledAtMs)}`,
-			}));
-	const autocomplete: AutocompleteProvider = factories.createAutocomplete({
-		isTurnInFlight: () => deps.chat.isStreaming(),
-		commandCounts: () => peekHarnessProfile().profile.features,
-		// Completion runs per keystroke and only names templates, so it reads the
-		// committed plugin snapshot; submitting one verifies its tree first.
-		promptTemplates: () => {
-			const cwd = getCwd();
-			if (goneCwd !== cwd && !existsSync(cwd)) {
-				goneCwd = cwd;
-				notify(
-					"warning",
-					`The workspace directory no longer exists, so completion lists built-in commands only; restart PanCode in an existing directory (${cwd}).`,
-					"workspace:missing",
-				);
-			}
-			const templates = deps.resources?.promptsForDisplay(cwd).items ?? [];
-			return deps.mcpSubmit ? [...templates, ...mcpPromptTemplates(deps.mcpSubmit, templates)] : templates;
-		},
-		...(deps.mcpSubmit
-			? {
-					promptArguments: mcpPromptArgumentSource(deps.mcpSubmit),
-					fileReferenceSource: mcpReferenceSource(
-						deps.mcpSubmit,
-						createFileReferenceCompletionSource({ basePath: process.cwd() }),
-					),
-				}
-			: {}),
-		...(deps.extensionCommands ? { extensionCommands: deps.extensionCommands } : {}),
-		...(deps.commandUnavailable ? { unavailable: deps.commandUnavailable } : {}),
-		...(deps.commandHidden ? { hidden: deps.commandHidden } : {}),
-		completionSources: {
-			agents: async () => {
-				const fleet = (deps.agents?.listSpecs() ?? []).filter(isUserVisibleAgent).map((agent) => ({
-					id: agent.id,
-					value: agent.id,
-					label: agent.id,
-					description: agent.description,
-				}));
-				// External agents follow, marked; a name a fleet agent already owns takes `acp:` to reach them.
-				const taken = new Set(fleet.map((row) => row.id));
-				const external = (deps.getSettings?.().integrations.externalAgents.entries ?? []).map((entry) => {
-					const value = taken.has(entry.id) ? `acp:${entry.id}` : entry.id;
-					return { id: value, value, label: value, description: `external ${GLYPH.sep} ${entry.command}` };
-				});
-				return [...fleet, ...external];
-			},
-			targets: async () =>
-				deps.providers.list().map(({ target, reason }) => ({
-					id: target.id,
-					value: target.id,
-					label: target.id,
-					description: reason,
-				})),
-			models: async () =>
-				deps.providers.list().flatMap(({ target, discoveredModels, discoveredModelLabels }) =>
-					[
-						...new Set([
-							...(target.defaultModel ? [target.defaultModel] : []),
-							...(target.wireModels ?? []),
-							...discoveredModels,
-						]),
-					].map((model) => ({
-						id: `${target.id}/${model}`,
-						value: model,
-						label: discoveredModelLabels?.[model] ?? model,
-						description: target.id,
-					})),
-				),
-			// Runs per keystroke while `/skill <name>` is typed. It only names skills, so
-			// it skips the tree digest, and the short memo spares a large catalog a rescan
-			// per key. A skill added or reloaded shows within SKILL_COMPLETION_TTL_MS.
-			skills: async () => {
-				const cwd = getCwd();
-				const now = Date.now();
-				if (skillCompletions?.cwd === cwd && now - skillCompletions.at < SKILL_COMPLETION_TTL_MS)
-					return skillCompletions.items;
-				const items = (deps.resources?.skillsForDisplay(cwd).items ?? []).map((skill) => ({
-					id: skill.name,
-					value: skill.name,
-					label: skill.name,
-					description: skill.description,
-				}));
-				skillCompletions = { cwd, at: now, items };
-				return items;
-			},
-			tasks: async ({ subcommand }) =>
-				(deps.userTasks?.snapshot() ?? [])
-					.filter((task) =>
-						subcommand === "hand"
-							? task.status === "open"
-							: task.status === "open" || task.status === "handed" || task.status === "picked",
-					)
-					.map((task) => ({
-						id: task.id,
-						value: task.id,
-						label: task.title,
-						description: task.status,
-					})),
-			"thinking-levels": async () => {
-				const settings = deps.getSettings?.();
-				if (!settings) return [];
-				const thinking = resolveThinkingCapability(deps.providers, settings);
-				// What the route runs, not what the setting asked for: a level the model lacks resolves to another.
-				const current = thinking?.effectiveLevel ?? "off";
-				const levels = thinking?.supportedLevels ?? ["off"];
-				return [...levels]
-					.sort((a, b) => Number(b === current) - Number(a === current))
-					.map((level) => ({
-						id: level,
-						value: level,
-						label: level,
-						description: `${thinkingLevelDisplayWord(thinking?.mechanism ?? null, level)}${level === current ? ` ${GLYPH.sep} current` : ""}`,
-					}));
-			},
-			// Parses every playbook file, so it shares the skills memo's window.
-			playbooks: async () => {
-				const cwd = getCwd();
-				const now = Date.now();
-				if (playbookCompletions?.cwd === cwd && now - playbookCompletions.at < SKILL_COMPLETION_TTL_MS)
-					return playbookCompletions.items;
-				const items = listPlaybooks(cwd).map((listing) => ({
-					id: listing.name,
-					value: listing.name,
-					label: listing.name,
-					description: listing.playbook?.description ?? listing.error?.replace(/^playbook \S+: /u, "") ?? listing.source,
-				}));
-				playbookCompletions = { cwd, at: now, items };
-				return items;
-			},
-			rosters: async () => settingKeys(deps.getSettings?.().fleet.rosters, "roster"),
-			"agent-profiles": async () => settingKeys(deps.getSettings?.().fleet.profiles, "worker profile"),
-			"external-agents": async () =>
-				(deps.getSettings?.().integrations.externalAgents.entries ?? []).map((entry) => ({
-					id: entry.id,
-					value: entry.id,
-					label: entry.id,
-					description: entry.command,
-				})),
-			"shareable-runs": async () => runValues(true),
-			runs: async () => runValues(false),
-			"pane-presets": async () =>
-				PANES_PRESETS.map((preset) => ({
-					id: preset.id,
-					value: preset.id,
-					label: preset.id,
-					description: preset.summary,
-				})),
-			paths: async ({ prefix, signal }) => {
-				const cwd = getCwd();
-				if (pathSource?.cwd !== cwd) pathSource = { cwd, source: createFileReferenceCompletionSource({ basePath: cwd }) };
-				const values = await pathSource.source({ query: prefix, signal });
-				return values.map((value) => {
-					const path = value.isDirectory ? `${value.path}/` : value.path;
-					// The `@` list opens a directory in place; here a directory is just a value.
-					const opens = ` ${GLYPH.sep} Tab/Enter opens`;
-					const description = value.description.endsWith(opens)
-						? value.description.slice(0, -opens.length)
-						: value.description;
-					return { id: value.id, value: path, label: path, description };
-				});
-			},
-		},
-	});
-	editor.setAutocompleteProvider(autocomplete);
+	const editorStage = createPresentationEditor(scope);
+	const { announceSettingChanges, editor, editorChrome, readSettingState } = editorStage;
+	createPresentationAutocomplete(scope);
 
 	const dispatchBoard = factories.createDispatchBoardView(
 		() => dispatchBoardStore.rows(),
