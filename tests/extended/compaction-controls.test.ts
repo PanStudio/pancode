@@ -1045,6 +1045,72 @@ describe("production compaction controls", () => {
 		strictEqual(attempts, 4, "a committed summary holds the next automatic summary until context grows");
 	});
 
+	it("counts failed overflow summaries toward the automatic pause while overflow recovery still runs (ctx F3)", async () => {
+		const saved = JSON.parse(
+			readFileSync(new URL("../fixtures/context-pressure-pipeline.json", import.meta.url), "utf8"),
+		) as { entries: SessionEntry[]; systemPrompt: string; tools: AgentRuntime["agent"]["state"]["tools"] };
+		const f = fixture();
+		// Overflow recovery would otherwise fit the request by eviction alone and settle without a summary.
+		f.settings.context.workingSet.enabled = false;
+		const state = createTurnState("off");
+		state.activeUserTurnId = saved.entries[0]?.turnId ?? null;
+		const runtime = {
+			targetId: "chat-target",
+			runtimeId: "fixture",
+			wireModelId: "chat",
+			runtimeResolution: {
+				pricedBy: "free",
+				capabilityDecisions: { maxTokens: 8192 },
+				contextWindowDetails: { effectiveContextWindow: 32768 },
+			},
+			agent: {
+				state: {
+					systemPrompt: saved.systemPrompt,
+					tools: saved.tools,
+					messages: [],
+					thinkingLevel: "off",
+					model: { ...faux.getModel("chat"), contextWindow: 32768, maxTokens: 8192 },
+				},
+			},
+		} as unknown as AgentRuntime;
+		state.runtime = runtime;
+		let attempts = 0;
+		const notices: string[] = [];
+		const context = createTurnContext({
+			state,
+			session: f.session,
+			getSettings: () => f.settings,
+			providers: f.providers,
+			readSessionEntries: f.entries,
+			autoCompact: () => {
+				attempts++;
+				return Promise.reject(new Error("summary route unavailable"));
+			},
+			middleware: { fireCompactionHook: () => {} } as unknown as TurnMiddleware,
+			emitNotice: (text) => notices.push(text),
+		});
+		const entries = saved.entries.slice(0, 17);
+		f.state.writer.replaceEntries(entries);
+		f.pinLeaf(entries.at(-1)?.turnId ?? null);
+		state.lastTurnId = entries.at(-1)?.turnId ?? null;
+		context.refreshAgentMessagesFromSession(runtime);
+		f.settings.context.compaction.threshold = 0.01;
+		// Before ctx F3 a forced overflow summary never counted, so a small route whose every fold was an overflow
+		// kept paying a broken summarizer and never paused.
+		for (let i = 1; i <= 3; i++) {
+			await rejects(context.runAutoCompact(runtime, true, undefined, "overflow"), /summary route unavailable/);
+			strictEqual(attempts, i);
+		}
+		strictEqual(
+			notices.filter((notice) => notice.startsWith("automatic compaction paused after 3 consecutive failures")).length,
+			1,
+		);
+		strictEqual(await context.runAutoCompact(runtime, false), false);
+		strictEqual(attempts, 3, "a paused automatic attempt never reaches the summarizer");
+		await rejects(context.runAutoCompact(runtime, true, undefined, "overflow"), /summary route unavailable/);
+		strictEqual(attempts, 4, "overflow recovery still runs while paused");
+	});
+
 	/** An automatic-path turn context over the fixture's six long user turns. */
 	function automaticContext(
 		f: ReturnType<typeof fixture>,
