@@ -43,16 +43,10 @@ import {
 } from "./containment.js";
 import { CONFIRMED_POSTURE } from "./contract.js";
 import type { DamageControlMatch, DamageControlRule } from "./damage-control.js";
-import type { ApprovedFlowPolicy } from "./flow-policy-snapshot.js";
-import {
-	forgetApprovedFlowPolicy,
-	recallApprovedFlowPolicy,
-	rememberApprovedFlowPolicy,
-} from "./flow-policy-snapshot.js";
 import { decodedLocaleQuoting, scanShellLikeDeep } from "./heredoc-scan.js";
 import type { GitHookDriftGuard } from "./hook-drift.js";
 import type { FlowRestrictionSet, InformationFlowPolicy } from "./information-flow.js";
-import { compileInformationFlowPolicy, flowRestrictionsForCall } from "./information-flow.js";
+import { flowRestrictionsForCall } from "./information-flow.js";
 import {
 	PANCODE_OWNED_VARIABLE,
 	pancodeFloorBases,
@@ -63,6 +57,7 @@ import {
 import type { CompiledPathPolicy } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { allowDecision, baseDecision, gateDecision } from "./policy/decisions.js";
+import { compileEngineInformationFlow } from "./policy/flow.js";
 import { createEnginePathPolicies } from "./policy/paths.js";
 import type { DefaultResort, PolicyEngineScope } from "./policy/scope.js";
 import { evaluateBashPolicy, HIDDEN_CONTENT_RULE_ID } from "./policy-bash-net.js";
@@ -503,33 +498,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		sourcedRules,
 	};
 	const paths = createEnginePathPolicies(scope);
-	const flowTrusted = projectPolicy.trustVerdict === "trusted" && projectPolicy.valid;
-	// The approved flow section is remembered while trusted and consulted while
-	// not, so an unapproved edit cannot unlabel files an approved rule named.
-	// A snapshot that cannot be written or read is a refusal, not a fallback.
-	let flowRefusal: string | null = null;
-	let approvedFlow: ApprovedFlowPolicy | null = null;
-	if (projectPolicy.path === null && projectPolicy.valid) {
-		// Deleting the policy disables future source labeling; carried labels stay in the session ledger.
-		flowRefusal = forgetApprovedFlowPolicy(cwd);
-	} else if (flowTrusted && projectPolicy.hash !== null && projectPolicy.path !== null) {
-		flowRefusal =
-			projectPolicy.informationFlow.sources.length > 0
-				? rememberApprovedFlowPolicy(cwd, projectPolicy.path, projectPolicy.hash, projectPolicy.informationFlow)
-				: forgetApprovedFlowPolicy(cwd);
-	} else {
-		const recalled = recallApprovedFlowPolicy(cwd);
-		if (recalled.kind === "approved") approvedFlow = recalled.approved;
-		else if (recalled.kind === "unavailable") flowRefusal = recalled.reason;
-	}
-	const informationFlow = compileInformationFlowPolicy(
-		projectPolicy.informationFlow,
-		projectPolicyRoot,
-		projectPolicy.hash,
-		flowTrusted,
-		approvedFlow,
-		flowRefusal,
-	);
+	const informationFlow = compileEngineInformationFlow(scope);
 	/**
 	 * The trust, settings, skill, dev-root, protected-path and zero-access rails,
 	 * in the order a top-level call meets them.
