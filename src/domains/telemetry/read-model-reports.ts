@@ -15,6 +15,7 @@ import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import { renderFact } from "../../core/telemetry/render.js";
 import type { JournalFold } from "./folds.js";
+import { cacheBreaks } from "./read-model/cache-state.js";
 import {
 	type Attempt,
 	header,
@@ -33,7 +34,6 @@ import {
 	analyze,
 	analyzeLineage,
 	analyzeRun,
-	cacheBreaks,
 	latestContext,
 	latestLifecycleRecord,
 	type Part,
