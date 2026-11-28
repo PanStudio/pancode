@@ -6,6 +6,7 @@ import { ToolNames } from "../core/tool-names.js";
 import { turnAllowsTool } from "../core/turn-constraints.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, requireAgentSteps } from "../domains/dispatch/execution-plan.js";
+import { editableCollective, liveEditApproval } from "../domains/dispatch/live-collectives.js";
 import { newRunId } from "../domains/dispatch/state.js";
 import type { RunPlanProvenance } from "../domains/dispatch/types.js";
 import { activeDecisionRefs } from "../domains/session/decision-board.js";
@@ -108,29 +109,14 @@ async function runCollectiveAddSnapshot(
 	snapshot: DispatchAddToCollectiveExecutionSnapshot,
 	options: ToolInvokeOptions | undefined,
 ): Promise<ToolResult> {
-	const handle = deps.dispatch.collectives?.get(snapshot.collective) ?? null;
-	if (handle === null) {
-		return {
-			kind: "error",
-			message: `dispatch: collective '${snapshot.collective}' is not open or cannot be edited from this session`,
-		};
-	}
-	const callerSession = options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null;
-	if (handle.ownerSessionId !== null && callerSession !== null && handle.ownerSessionId !== callerSession) {
-		return {
-			kind: "error",
-			message: `dispatch: collective '${snapshot.collective}' belongs to another session; only the owning session can edit its graph`,
-		};
-	}
-	const autonomy = deps.getAutonomy?.() ?? "default";
-	const approval =
-		options?.approval?.actionClass === "dispatch"
-			? { basis: "operator" as const, requestId: options.approval.requestId }
-			: autonomy === "yolo"
-				? { basis: "yolo" as const }
-				: snapshot.readOnly
-					? { basis: "read-only" as const }
-					: undefined;
+	const found = editableCollective(
+		deps.dispatch.collectives,
+		{ collective: snapshot.collective },
+		options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
+	);
+	if (!found.ok) return { kind: "error", message: `dispatch: ${found.reason}` };
+	const { handle } = found;
+	const approval = liveEditApproval(options?.approval, deps.getAutonomy?.() ?? "default", snapshot.readOnly);
 	const decisionRefs = activeDecisionRefs(deps.getDecisionBoard?.() ?? []);
 	const additions = snapshot.requests.map((rawRequest, index) => {
 		const stepId = snapshot.stepIds[index] ?? `add-${index + 1}`;
@@ -578,7 +564,6 @@ export async function runDispatchTool(
 					requests,
 					reservationOwnerId,
 					ownerSessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
-					readOnlyPlan,
 					...(options?.signal === undefined ? {} : { signal: options.signal }),
 					register: (handle, agentId) =>
 						deps.runEvents.registerSingle(handle, agentId, fallbackProgressBus(deps)).completion,
@@ -614,10 +599,12 @@ export async function runDispatchTool(
 
 		if (snapshot.detach) {
 			try {
-				const started = await runDetached(deps, requests, options?.sessionId ?? null, {
-					readOnlyPlan,
-					...(reservationOwnerId === undefined ? {} : { reservationOwnerId }),
-				});
+				const started = await runDetached(
+					deps,
+					requests,
+					options?.sessionId ?? null,
+					reservationOwnerId === undefined ? undefined : { reservationOwnerId },
+				);
 				if (externalFailures.length === 0 || started.kind !== "ok") return started;
 				// An unapproved outside root drops only its own task; the approved ones run detached.
 				return {

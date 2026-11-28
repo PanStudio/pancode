@@ -25,6 +25,7 @@ import { dirname } from "node:path";
 import { type PancodeSettings, readSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
+import { enterAutonomousCommitScope } from "../core/git-commit-attribution.js";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import type { FactSum } from "../core/telemetry/fact.js";
@@ -380,7 +381,14 @@ async function runFleet(options: FleetRunOptions, reporter: ReturnType<typeof cr
 		},
 	};
 	lastFleetDiagnostic = null;
-	const code = await runFleetTracked(options, reporter, track);
+	// Nobody attends a headless or detached fleet playbook run, so its work is autonomous.
+	const releaseAutonomous = enterAutonomousCommitScope();
+	let code: number;
+	try {
+		code = await runFleetTracked(options, reporter, track);
+	} finally {
+		releaseAutonomous();
+	}
 	// An exit that never reached the end of the run: not_started when no step ran (6.5 exit 2), else run_failed.
 	const fallbackCause: RunCause = {
 		code: track.started && !track.refusedBeforeStep ? "run_failed" : "not_started",

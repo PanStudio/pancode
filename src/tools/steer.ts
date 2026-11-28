@@ -5,13 +5,15 @@ import { heldLedger } from "../domains/agentives/index.js";
 import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority, type AgentSpec } from "../domains/agents/spec.js";
 import type { AbortReason, DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
 import { normalizeDispatchIntent } from "../domains/dispatch/intent.js";
-import type {
-	LiveCollectiveHandle,
-	LiveGraphAddTask,
-	LiveGraphCancelTask,
-	LiveGraphEditApproval,
-	LiveGraphReviseTask,
-	LiveGraphRewireTask,
+import {
+	editableCollective,
+	type LiveCollectiveHandle,
+	type LiveGraphAddTask,
+	type LiveGraphCancelTask,
+	type LiveGraphEditApproval,
+	type LiveGraphReviseTask,
+	type LiveGraphRewireTask,
+	liveEditApproval,
 } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf, dispatchOwnership, owningSessionPhrase } from "../domains/dispatch/ownership.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -169,36 +171,28 @@ function resolveCollectiveHandle(
 	runId: string,
 	options: ToolInvokeOptions | undefined,
 ): { ok: true; handle: LiveCollectiveHandle } | { ok: false; result: ToolResult } {
-	const registry = deps.dispatch.collectives;
-	if (registry === undefined) {
-		return {
-			ok: false,
-			result: { kind: "error", message: "steer: live collective graph edits are not available in this context" },
-		};
+	const found = editableCollective(
+		deps.dispatch.collectives,
+		collectiveArg.length > 0 ? { collective: collectiveArg } : { runId },
+		options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
+	);
+	return found.ok ? found : { ok: false, result: { kind: "error", message: `steer: ${found.reason}` } };
+}
+
+/** The `cancel: [{ task, base }]` array entries, or the refusal naming the first malformed one. */
+function cancelEntries(value: unknown[]): LiveGraphCancelTask[] | ToolResult {
+	const cancels: LiveGraphCancelTask[] = [];
+	for (const item of value) {
+		if (!isRecord(item) || typeof item.task !== "string" || item.task.trim().length === 0) {
+			return { kind: "error", message: "steer: each cancel entry requires a non-empty task id" };
+		}
+		const base = positiveInt(item.base);
+		if (base === null) {
+			return { kind: "error", message: `steer: cancel for '${item.task}' requires a positive integer base revision` };
+		}
+		cancels.push({ stepId: item.task.trim(), baseRev: base });
 	}
-	const handle =
-		collectiveArg.length > 0 ? registry.get(collectiveArg) : runId.length > 0 ? registry.findByRunId(runId) : null;
-	if (handle === null) {
-		const target = collectiveArg.length > 0 ? `collective '${collectiveArg}'` : `run '${runId}'`;
-		return {
-			ok: false,
-			result: {
-				kind: "error",
-				message: `steer: ${target} is not an open editable collective in this session`,
-			},
-		};
-	}
-	const callerSession = options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null;
-	if (handle.ownerSessionId !== null && callerSession !== null && handle.ownerSessionId !== callerSession) {
-		return {
-			ok: false,
-			result: {
-				kind: "error",
-				message: `steer: collective '${handle.collectiveId}' belongs to another session; only the owning session can edit its graph`,
-			},
-		};
-	}
-	return { ok: true, handle };
+	return cancels;
 }
 
 function positiveInt(value: unknown): number | null {
@@ -219,16 +213,22 @@ function parseOnRunning(value: unknown): "refuse" | "restart" | null {
 function editApproval(
 	deps: SteerToolDeps,
 	options: ToolInvokeOptions | undefined,
-	readOnlyFallback = false,
+	readOnly: true,
+): LiveGraphEditApproval;
+function editApproval(
+	deps: SteerToolDeps,
+	options: ToolInvokeOptions | undefined,
+	readOnly: boolean,
+): LiveGraphEditApproval | undefined;
+function editApproval(
+	deps: SteerToolDeps,
+	options: ToolInvokeOptions | undefined,
+	readOnly: boolean,
 ): LiveGraphEditApproval | undefined {
-	if (options?.approval?.actionClass === "dispatch") {
-		return { basis: "operator", requestId: options.approval.requestId };
-	}
 	// Plan edits follow the operator's autonomy (matching dispatch), while worker permission grants
 	// in decideAsMain continue to follow admission autonomy (`getAutonomy`, where contained yolo is default).
 	const planAutonomy = deps.getOperatorAutonomy?.() ?? deps.getAutonomy?.() ?? "default";
-	if (planAutonomy === "yolo") return { basis: "yolo" };
-	return readOnlyFallback ? { basis: "read-only" } : undefined;
+	return liveEditApproval(options?.approval, planAutonomy, readOnly);
 }
 
 async function cancelCollectiveTask(
@@ -240,18 +240,11 @@ async function cancelCollectiveTask(
 ): Promise<ToolResult> {
 	const resolved = resolveCollectiveHandle(deps, collectiveArg, runId, options);
 	if (!resolved.ok) return resolved.result;
-	const cancels: LiveGraphCancelTask[] = [];
+	let cancels: LiveGraphCancelTask[] = [];
 	if (Array.isArray(args.cancel)) {
-		for (const item of args.cancel) {
-			if (!isRecord(item) || typeof item.task !== "string" || item.task.trim().length === 0) {
-				return { kind: "error", message: "steer: each cancel entry requires a non-empty task id" };
-			}
-			const base = positiveInt(item.base);
-			if (base === null) {
-				return { kind: "error", message: `steer: cancel for '${item.task}' requires a positive integer base revision` };
-			}
-			cancels.push({ stepId: item.task.trim(), baseRev: base });
-		}
+		const parsed = cancelEntries(args.cancel);
+		if (!Array.isArray(parsed)) return parsed;
+		cancels = parsed;
 	} else {
 		const task = typeof args.task === "string" ? args.task.trim() : "";
 		if (task.length === 0) {
@@ -270,7 +263,7 @@ async function cancelCollectiveTask(
 		return { kind: "error", message: "steer: collective cancel requires at least one task to cancel" };
 	}
 	const result = await resolved.handle.applyEdit({
-		approval: editApproval(deps, options, true) ?? { basis: "read-only" },
+		approval: editApproval(deps, options, true),
 		cancel: cancels,
 	});
 	if (!result.ok) {
@@ -309,7 +302,7 @@ async function reviseCollective(
 	}
 	const revise: LiveGraphReviseTask[] = [];
 	const rewire: LiveGraphRewireTask[] = [];
-	const cancels: LiveGraphCancelTask[] = [];
+	let cancels: LiveGraphCancelTask[] = [];
 	if (Array.isArray(args.revise)) {
 		for (const item of args.revise) {
 			if (!isRecord(item) || typeof item.task !== "string" || item.task.trim().length === 0) {
@@ -354,16 +347,9 @@ async function reviseCollective(
 		}
 	}
 	if (Array.isArray(args.cancel)) {
-		for (const item of args.cancel) {
-			if (!isRecord(item) || typeof item.task !== "string" || item.task.trim().length === 0) {
-				return { kind: "error", message: "steer: each cancel entry requires a non-empty task id" };
-			}
-			const base = positiveInt(item.base);
-			if (base === null) {
-				return { kind: "error", message: `steer: cancel for '${item.task}' requires a positive integer base revision` };
-			}
-			cancels.push({ stepId: item.task.trim(), baseRev: base });
-		}
+		const parsed = cancelEntries(args.cancel);
+		if (!Array.isArray(parsed)) return parsed;
+		cancels = parsed;
 	}
 	if (revise.length === 0 && rewire.length === 0 && cancels.length === 0) {
 		const task = typeof args.task === "string" ? args.task.trim() : "";
@@ -383,9 +369,16 @@ async function reviseCollective(
 		if (args.depends_on !== undefined && dependsOn === null) {
 			return { kind: "error", message: "steer: action=revise depends_on must be a string array" };
 		}
-		if (prompt === undefined && writes === undefined && dependsOn !== undefined && dependsOn !== null) {
+		// A rewire cannot restart a started attempt, so only a refusing edit of dependencies alone travels as one.
+		if (
+			onRunning === "refuse" &&
+			prompt === undefined &&
+			writes === undefined &&
+			dependsOn !== undefined &&
+			dependsOn !== null
+		) {
 			rewire.push({ stepId: task, baseRev: base, dependencies: dependsOn });
-		} else if (prompt !== undefined || writes !== undefined) {
+		} else if (prompt !== undefined || writes !== undefined || dependsOn !== undefined) {
 			revise.push({
 				stepId: task,
 				baseRev: base,
@@ -401,9 +394,8 @@ async function reviseCollective(
 			};
 		}
 	}
-	const approval = editApproval(deps, options, true);
 	const result = await resolved.handle.applyEdit({
-		...(approval === undefined ? {} : { approval }),
+		approval: editApproval(deps, options, true),
 		revise,
 		rewire,
 		cancel: cancels,

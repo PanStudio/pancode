@@ -24,6 +24,8 @@ import type { MiddlewareContract } from "../../src/domains/middleware/contract.j
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
 import type { PromptsContract } from "../../src/domains/prompts/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
+import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
+import openai from "../../src/domains/providers/runtimes/cloud/openai.js";
 import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
@@ -31,7 +33,7 @@ import { appendEntry, appendTurn, readCurrentEntries, startSession } from "../..
 import { createEngineAgent } from "../../src/engine/agent.js";
 import { streamSimple } from "../../src/engine/ai.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
-import { pinnedRequestEffort } from "../../src/engine/apis/cache-family.js";
+import { effortChangeKeepsCache, pinnedRequestEffort } from "../../src/engine/apis/cache-family.js";
 import { withCodexPromptItems } from "../../src/engine/apis/codex-prompt-items.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
@@ -548,6 +550,74 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				const body = await codexBody(context, { model, ...reasoning });
 				const effort = (body.reasoning as { effort?: string } | undefined)?.effort;
 				strictEqual(pinnedRequestEffort(model, context.messages, level), effort, label);
+			}
+		});
+
+		it("fingerprints the top-level effort Pi pins on public Responses and Anthropic mid-convo effort models", async () => {
+			const capture = async (
+				model: typeof codex,
+				context: Context,
+				level: "low" | "high" | "off",
+				apiKey: string,
+			): Promise<Record<string, unknown>> => {
+				let captured: unknown;
+				const stream = streamSimple(model, context, {
+					apiKey,
+					sessionId: "session-mid-effort",
+					...(level === "off" ? {} : { reasoning: level }),
+					onPayload(payload) {
+						captured = structuredClone(payload);
+						throw new Error("Captured provider request before network I/O");
+					},
+				});
+				for await (const _event of stream) {
+					/* Stop before I/O. */
+				}
+				ok(captured, "the real Pi serializer must reach the payload hook");
+				return captured as Record<string, unknown>;
+			};
+			const responsesLuna = openai.synthesizeModel(
+				{ id: "openai", runtime: "openai", url: "https://api.openai.com/v1" },
+				"gpt-6-luna",
+				null,
+			);
+			const responsesSol = openai.synthesizeModel(
+				{ id: "openai", runtime: "openai", url: "https://api.openai.com/v1" },
+				"gpt-6.2-sol",
+				null,
+			);
+			const responsesOld = openai.synthesizeModel(
+				{ id: "openai", runtime: "openai", url: "https://api.openai.com/v1" },
+				"gpt-5.6-luna",
+				null,
+			);
+			strictEqual(effortChangeKeepsCache(responsesLuna), true);
+			strictEqual(effortChangeKeepsCache(responsesSol), true);
+			strictEqual(effortChangeKeepsCache(responsesOld), false);
+			const first: Context = { systemPrompt: "System", messages: [user("first task", 1)] };
+			for (const [label, model, level] of [
+				["responses low", responsesLuna, "low"],
+				["responses high", responsesLuna, "high"],
+				["responses off", responsesLuna, "off"],
+				["responses off without off effort", responsesSol, "off"],
+			] as const) {
+				const body = await capture(model, first, level, "sk-fixture");
+				const effort = (body.reasoning as { effort?: string } | undefined)?.effort;
+				strictEqual(pinnedRequestEffort(model, first.messages, level), effort, label);
+			}
+			const claudeOpus5 = anthropic.synthesizeModel({ id: "anthropic", runtime: "anthropic" }, "claude-opus-5", null);
+			const claudeOpus55 = anthropic.synthesizeModel({ id: "anthropic", runtime: "anthropic" }, "claude-opus-5-5", null);
+			strictEqual(effortChangeKeepsCache(claudeOpus5), true);
+			strictEqual(effortChangeKeepsCache(claudeOpus55), true);
+			for (const [label, model, level] of [
+				["anthropic low", claudeOpus5, "low"],
+				["anthropic high", claudeOpus5, "high"],
+				["anthropic off", claudeOpus5, "off"],
+				["anthropic off without off effort", claudeOpus55, "off"],
+			] as const) {
+				const body = await capture(model, first, level, "sk-ant-fixture");
+				const effort = (body.output_config as { effort?: string } | undefined)?.effort;
+				strictEqual(pinnedRequestEffort(model, first.messages, level), effort, label);
 			}
 		});
 

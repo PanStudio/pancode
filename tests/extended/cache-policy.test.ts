@@ -519,13 +519,15 @@ test("the main thread's public Responses request marks the pinned prompt layer w
 	const hash = createHash("sha256").update(pinned).digest("hex");
 	const dir = mkdtempSync(join(tmpdir(), "pancode-responses-split-"));
 	const previous = process.env.PANCODE_PROVIDER_DUMP_PATH;
-	type Body = { input: Array<{ role?: string; content?: unknown }>; prompt_cache_options?: unknown };
+	type Body = { input: Array<{ type?: string; role?: string; content?: unknown }>; prompt_cache_options?: unknown };
+	const readTool = { name: "read", description: "Read a file.", parameters: Type.Object({ path: Type.String() }) };
 	let calls = 0;
 	const send = async (
 		modelId: string,
 		scope: "main" | "side",
 		cacheRetention?: "none" | "short" | "long",
 		prefixHash = hash,
+		tools?: Context["tools"],
 	): Promise<Body> => {
 		const model = openai.synthesizeModel(
 			{ id: "fixture", runtime: "openai", url: "https://api.openai.com/v1" },
@@ -546,7 +548,11 @@ test("the main thread's public Responses request marks the pinned prompt layer w
 				return undefined;
 			},
 		};
-		const context = { systemPrompt: pinned + tail, messages: [{ role: "user" as const, content: "Task", timestamp: 0 }] };
+		const context = {
+			systemPrompt: pinned + tail,
+			messages: [{ role: "user" as const, content: "Task", timestamp: 0 }],
+			...(tools ? { tools } : {}),
+		};
 		const stream = (scope === "main" ? engineMainStreamSimple : streamSimple)(model, context, options as never);
 		for await (const _event of stream) {
 			/* Drain to the aborted end. */
@@ -559,6 +565,19 @@ test("the main thread's public Responses request marks the pinned prompt layer w
 			{ type: "input_text", text: pinned, prompt_cache_breakpoint: { mode: "explicit" } },
 			{ type: "input_text", text: tail },
 		]);
+		// Pi 1.7.0 emits a leading `additional_tools` item when tools are present; the split must advance past it.
+		const withTools = await send("gpt-6-luna", "main", undefined, hash, [readTool]);
+		strictEqual(withTools.input[0]?.type, "additional_tools");
+		deepStrictEqual(withTools.input[1]?.content, [
+			{ type: "input_text", text: pinned, prompt_cache_breakpoint: { mode: "explicit" } },
+			{ type: "input_text", text: tail },
+		]);
+		const withToolsLong = await send("gpt-6-luna", "main", "long", hash, [readTool]);
+		strictEqual(withToolsLong.input[0]?.type, "additional_tools");
+		deepStrictEqual((withToolsLong.input[1]?.content as Array<Record<string, unknown>>)[0]?.prompt_cache_breakpoint, {
+			mode: "explicit",
+			ttl: "12h",
+		});
 		// Long retention keeps the install-wide span 12 hours; the conversation keeps the request's 30 minutes (OI-7).
 		const long = await send("gpt-6-luna", "main", "long");
 		deepStrictEqual(long.prompt_cache_options, { ttl: "30m" });
@@ -576,6 +595,36 @@ test("the main thread's public Responses request marks the pinned prompt layer w
 		deepStrictEqual(off.prompt_cache_options, { mode: "explicit" });
 		strictEqual(off.input[0]?.content, pinned + tail);
 		strictEqual((await send("gpt-6-luna", "main", undefined, "0".repeat(64))).input[0]?.content, pinned + tail);
+		// Public Responses models with supportsMidConvoEffort pin top-level reasoning.effort to "medium", so
+		// switching effort mid-conversation keeps the same main cache routing key.
+		const luna = openai.synthesizeModel(
+			{ id: "fixture", runtime: "openai", url: "https://api.openai.com/v1" },
+			"gpt-6-luna",
+			null,
+		);
+		const routingContext: Context = {
+			systemPrompt: pinned + tail,
+			tools: [readTool],
+			messages: [{ role: "user", content: "Task", timestamp: 0 }],
+		};
+		const routeKey = (reasoning?: "low" | "high") =>
+			(
+				withMainCacheRouting(luna, routingContext, {
+					sessionId: "responses-mid-effort",
+					pancodePinnedPrefix: { chars: pinned.length, hash },
+					...(reasoning ? { reasoning } : {}),
+				} as never) as { sessionId?: string } | undefined
+			)?.sessionId;
+		try {
+			const lowKey = routeKey("low");
+			const highKey = routeKey("high");
+			const offKey = routeKey(undefined);
+			ok(typeof lowKey === "string" && lowKey.startsWith("pancode-m-"));
+			strictEqual(highKey, lowKey, "mid-convo effort change keeps the Responses cache routing key");
+			ok(offKey !== lowKey, "turning thinking off changes top-level reasoning.effort and routes separately");
+		} finally {
+			cleanupEngineSessionResources("responses-mid-effort");
+		}
 	} finally {
 		if (previous === undefined) delete process.env.PANCODE_PROVIDER_DUMP_PATH;
 		else process.env.PANCODE_PROVIDER_DUMP_PATH = previous;

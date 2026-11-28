@@ -232,12 +232,12 @@ function claimMainLane(key: string, conversation: string, model: Model<Api>, now
 }
 
 /**
- * Whether Pi carries this model's effort changes inside the conversation (Codex configuration_update items, Anthropic
- * mid-conversation output config), so a changed level keeps the cached prefix (#423).
+ * Whether Pi carries this model's effort changes inside the conversation (Responses / Codex configuration_update items,
+ * Anthropic mid-conversation output config), so a changed level keeps the cached prefix (#423).
  */
 export function effortChangeKeepsCache(model: Model<Api>): boolean {
 	return (
-		(model.api === "openai-codex-responses" || model.api === "anthropic-messages") &&
+		(model.api === "openai-codex-responses" || model.api === "openai-responses" || model.api === "anthropic-messages") &&
 		(model.compat as { supportsMidConvoEffort?: boolean } | undefined)?.supportsMidConvoEffort === true
 	);
 }
@@ -257,21 +257,33 @@ function repliesOutput(message: Record<string, unknown>): boolean {
 }
 
 /**
- * The top-level effort Pi pins a Codex body to when the model takes effort changes as configuration_update items: the
- * level recorded on the first earlier reply of this model that Pi replays, else the request's own level, clamped to
- * the model and mapped as Pi maps it (#423). Undefined on any other route, where the top-level effort is the
- * request's level, and when the model takes no reasoning field for the level.
+ * The top-level effort Pi pins a request body to when the model carries effort changes inside the conversation (#423):
+ * - `openai-codex-responses`: the level recorded on the first earlier reply of this model that Pi replays, else the
+ *   request's own clamped and mapped level.
+ * - `openai-responses`: `"medium"` while reasoning is enabled (Pi sends the active effort in `configuration_update`),
+ *   else the mapped off effort (`"none"`, or undefined when the provider/model omits `reasoning` for `"off"`).
+ * - `anthropic-messages`: `"low"` (`output_config.effort`) while thinking is enabled, else undefined when disabled.
+ * Undefined on any other route, where the top-level effort is the request's level, and when no reasoning field is sent.
  */
 export function pinnedRequestEffort(
 	model: Model<Api>,
 	messages: ReadonlyArray<unknown>,
 	level: string | undefined,
 ): string | undefined {
-	if (model.api !== "openai-codex-responses" || !effortChangeKeepsCache(model)) return undefined;
+	if (!effortChangeKeepsCache(model)) return undefined;
 	// The agent sends no reasoning for "off"; Pi clamps any other level to the model's levels.
 	const clamped = level && level !== "off" ? clampThinkingLevel(model, level as ModelThinkingLevel) : "off";
-	if (clamped === "off" && !model.reasoning) return undefined;
 	const map = model.thinkingLevelMap as Record<string, string | null | undefined> | undefined;
+	if (model.api === "anthropic-messages") {
+		const thinkingDisabled = model.reasoning && clamped === "off" && map?.off !== null;
+		return thinkingDisabled ? undefined : "low";
+	}
+	if (clamped === "off" && !model.reasoning) return undefined;
+	if (model.api === "openai-responses") {
+		if (clamped !== "off") return model.reasoning ? "medium" : undefined;
+		if (model.provider === "github-copilot" || map?.off === null) return undefined;
+		return map?.off ?? "none";
+	}
 	const current = clamped === "off" ? (map?.off === undefined ? "none" : map.off) : (map?.[clamped] ?? clamped);
 	if (current === null) return undefined;
 	for (const message of messages) {
