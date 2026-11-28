@@ -608,11 +608,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 		 * appendModelChangeEntry.
 		 */
 		appendThinkingLevelChangeEntry(thinkingLevel, effectiveEffort, effectiveLevel): void {
-			const model = state.runtime?.agent.state.model;
-			if (effectiveEffort !== undefined && model?.api === "openai-codex-responses") {
-				const map = model.thinkingLevelMap as Record<string, string | null> | undefined;
-				effectiveEffort = map?.[effectiveEffort] ?? (effectiveEffort === "off" ? "none" : effectiveEffort);
-			}
 			if (!deps.session?.current()) return;
 			try {
 				appendSessionThinkingLevel(deps.session, thinkingLevel, effectiveEffort, state.lastTurnId, effectiveLevel);
