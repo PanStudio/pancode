@@ -74,6 +74,32 @@ describe("operator-private provider context boundary", () => {
 		ok(estimateTokens(visible) > 0);
 		strictEqual(estimateTokens(privateEntry), 0);
 	});
+
+	it("omits assistant thinking blocks from compaction serialization while keeping text and tool calls (C571)", () => {
+		const serialized = serializeConversation([
+			{
+				kind: "message",
+				version: 1,
+				turnId: "01",
+				parentTurnId: null,
+				timestamp: "2026-04-12T00:00:00.000Z",
+				role: "assistant",
+				payload: {
+					thinking: "explicit internal scratchpad",
+					content: [
+						{ type: "thinking", thinking: "chain-of-thought reasoning block" },
+						{ type: "text", text: "visible assistant answer" },
+						{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "README.md" } },
+					],
+				},
+			},
+		]);
+		strictEqual(serialized.includes("Assistant thinking"), false);
+		strictEqual(serialized.includes("explicit internal scratchpad"), false);
+		strictEqual(serialized.includes("chain-of-thought reasoning block"), false);
+		ok(serialized.includes("[Assistant]: visible assistant answer"));
+		ok(serialized.includes("[Assistant tool calls]: read("));
+	});
 });
 
 describe("Pi provider metadata across PanCode persistence", () => {
