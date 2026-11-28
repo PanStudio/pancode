@@ -539,3 +539,39 @@ test("a research start records the workspace it was submitted in, even if the pa
 	assert.deepEqual(posted, ["workspace-a"]);
 	assert.deepEqual(recorded, [{ workspaceId: "workspace-a", operationId: "op-a" }]);
 });
+
+test("GeneralPage renders non-draft problem report outbox states without collapsing them to Draft", () => {
+	const cache = queries();
+	const general = { ...client, credentials: { revoke: async () => {} } } as unknown as Client;
+	cache.setQueryData(["workspaces"], [{ id: "workspace-a", name: "Alpha", path: "/scratch/a" }]);
+	cache.setQueryData(["problem-reports", "workspace-a"], {
+		rows: [
+			{
+				id: "rpt_1",
+				kind: "bug",
+				title: "Opened in browser",
+				state: "opened",
+				url: "https://github.com/PanStudio/pancode/issues/42",
+			},
+			{
+				id: "rpt_2",
+				kind: "bug",
+				title: "Written to disk",
+				state: "written",
+				url: "file:///tmp/report.md",
+			},
+		],
+	});
+	const html = render(
+		cache,
+		"/settings/general?workspace=workspace-a",
+		<ShellContext.Provider value={shell}>
+			<GeneralPage client={general} />
+		</ShellContext.Provider>,
+	);
+	assert.match(html, />Opened</);
+	assert.match(html, />Written</);
+	assert.doesNotMatch(html, />Draft</);
+	assert.match(html, /href="https:\/\/github\.com\/PanStudio\/pancode\/issues\/42"/);
+	assert.doesNotMatch(html, /file:\/\/\/tmp\/report\.md/);
+});

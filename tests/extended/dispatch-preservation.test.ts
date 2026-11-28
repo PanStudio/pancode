@@ -191,17 +191,26 @@ test("a writer lease held on another host, or by a zombie, is judged by host and
 				expiresAt: new Date(Date.now() + LEASE_TTL_MS).toISOString(),
 			}),
 		);
-	const child = spawn("sh", ["-c", "sleep 0 & echo $!; exec sleep 30"], { stdio: ["ignore", "pipe", "ignore"] });
+	// Keep the grandchild alive until the parent has exec'd sleep (which never reaps); `sleep 0 &` can exit and be
+	// reaped by sh before `exec sleep 30` runs under load.
+	const child = spawn("sh", ["-c", "sleep 30 & echo $!; exec sleep 30"], { stdio: ["ignore", "pipe", "ignore"] });
+	let zombie: number | undefined;
 	try {
 		record("other-node.invalid", 999_999_999);
 		await rejects(
 			joinWriterSet({ deadlineAt: 0, checkout: root, member }),
 			/writer set of pid 999999999 on host other-node/u,
 		);
-		const zombie = Number((await once(child.stdout, "data"))[0].toString().trim());
+		ok(child.pid !== undefined);
+		zombie = Number((await once(child.stdout, "data"))[0].toString().trim());
+		for (let i = 0; i < 200 && !readFileSync(`/proc/${child.pid}/cmdline`, "utf8").startsWith("sleep\0"); i++) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		process.kill(zombie, "SIGKILL");
 		for (let i = 0; i < 200 && !readFileSync(`/proc/${zombie}/stat`, "utf8").includes(") Z"); i++) {
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		}
+		ok(readFileSync(`/proc/${zombie}/stat`, "utf8").includes(") Z"));
 		writeFileSync(
 			path,
 			JSON.stringify({
@@ -217,6 +226,13 @@ test("a writer lease held on another host, or by a zombie, is judged by host and
 		);
 		(await joinWriterSet({ checkout: root, member })).release();
 	} finally {
+		if (zombie !== undefined) {
+			try {
+				process.kill(zombie, "SIGKILL");
+			} catch {
+				// grandchild already dead or reaped
+			}
+		}
 		child.kill("SIGKILL");
 		rmSync(root, { recursive: true, force: true });
 	}

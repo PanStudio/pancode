@@ -15,7 +15,7 @@ import { structuralV2Policy } from "../../src/domains/context/working-set/polici
 import { projectWorkingSet } from "../../src/domains/context/working-set/project.js";
 import { isProtected } from "../../src/domains/context/working-set/protect.js";
 import { resolveRecall } from "../../src/domains/context/working-set/recall.js";
-import { captureSkillContext } from "../../src/domains/memory/compaction/compact.js";
+import { captureSkillContext } from "../../src/domains/memory/compaction/skill-context.js";
 import { createRunEffectsRecorder, recordToolExecutionEffects } from "../../src/domains/safety/run-effects.js";
 import { type SessionEntry, SKILL_CONTEXT_STATE, type SkillContextState } from "../../src/domains/session/entries.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";

@@ -40,7 +40,7 @@ import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { BudgetInspection } from "../domains/context/budget/inspection.js";
 import type { DispatchContract } from "../domains/dispatch/index.js";
 import type { PinnedContextBlock } from "../domains/extensions/pinned-context.js";
-import type { CompactInput, CompactResult } from "../domains/memory/compaction/compact.js";
+import type { CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
 import {
 	type CompletionFact,
 	createMiddlewareToolChoiceControl,

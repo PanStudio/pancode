@@ -6,6 +6,8 @@
 const EVENT = "pancode:report-problem";
 
 export interface ReportRequest {
+	/** The project the report belongs to, when a page opens the dialog for a selected project. */
+	workspaceId?: string;
 	/** The session a failed card reports on; its recorded observations fill the draft on the host. */
 	sessionId?: string;
 	/** A short title the host starts the draft with, such as the failed run it came from. */
