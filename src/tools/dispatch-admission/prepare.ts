@@ -342,7 +342,7 @@ export function prepareStrippedArguments(
 							...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
 							...(reviewResult.review.node !== undefined ? { node: reviewResult.review.node } : {}),
 							...(reviewResult.review.model !== undefined ? { model: reviewResult.review.model } : {}),
-							...(reviewResult.review.target !== undefined ? { target: reviewResult.review.target } : {}),
+							...(reviewResult.review.connection !== undefined ? { connection: reviewResult.review.connection } : {}),
 						},
 						"reviewer",
 						cycle,
@@ -385,7 +385,7 @@ export function prepareStrippedArguments(
 						...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
 						...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
 						...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
-						...(compete.judge?.target !== undefined ? { target: compete.judge.target } : {}),
+						...(compete.judge?.connection !== undefined ? { connection: compete.judge.connection } : {}),
 					},
 					"judge",
 					1,
@@ -423,7 +423,7 @@ export function prepareStrippedArguments(
 									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 								}
 							: {}),
-						target: member.target,
+						connection: member.connection,
 						...(member.model ? { model: member.model } : {}),
 						...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
 						gate: { role: "member", group: "plan-preview", cycle: round },
@@ -468,7 +468,7 @@ export function prepareStrippedArguments(
 					gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
 					...(council.judge?.node ? { node: council.judge.node } : {}),
 					...(council.judge?.model ? { model: council.judge.model } : {}),
-					...(council.judge?.target ? { target: council.judge.target } : {}),
+					...(council.judge?.connection ? { connection: council.judge.connection } : {}),
 				};
 				const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
 				if (judgeTask.node !== "local" || judgeTask.nodeKind !== "local") {

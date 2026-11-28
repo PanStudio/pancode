@@ -69,7 +69,7 @@ function oracleHost(options: { refusePinned?: boolean; profiles?: Record<string,
 		ownsProgressBus: () => true,
 		dispatch: async (request: DispatchRequest) => {
 			requests.push(request);
-			if (options.refusePinned && request.target !== undefined) throw new Error("route not admitted");
+			if (options.refusePinned && request.connection !== undefined) throw new Error("route not admitted");
 			const model = request.model ?? "qwen3-coder";
 			return {
 				runId: `oracle-${requests.length}`,
@@ -77,7 +77,7 @@ function oracleHost(options: { refusePinned?: boolean; profiles?: Record<string,
 				finalPromise: Promise.resolve({
 					runId: `oracle-${requests.length}`,
 					outcome: "succeeded",
-					targetId: request.target ?? "gw",
+					targetId: request.connection ?? "gw",
 					wireModelId: model,
 					output: { text: JSON.stringify(ANSWER), state: "final", truncated: false },
 				}),
@@ -114,25 +114,25 @@ test("/oracle asks a model of another family than the live chat model and says h
 	const pinned = oracleHost({ chatModel: "qwen3-27b" });
 	const result = await acpCommandControl(pinned.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
 	assert.notEqual(result.level, "error", result.lines.join("\n"));
-	assert.equal(pinned.requests[0]?.target, "gw2");
+	assert.equal(pinned.requests[0]?.connection, "gw2");
 	assert.equal(pinned.requests[0]?.model, "gemma-3-27b");
 	assert.match(pinned.notes[0] ?? "", /gw2\/gemma-3-27b, a different model family/);
 
 	// The live model decides: after a /model switch to gemma the advisor must be a qwen.
 	const switched = oracleHost({ chatModel: "gemma-3-27b" });
 	await acpCommandControl(switched.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
-	assert.equal(switched.requests[0]?.target, "gw");
+	assert.equal(switched.requests[0]?.connection, "gw");
 	assert.match(switched.requests[0]?.model ?? "", /^qwen3/);
 
 	const bound = oracleHost({ chatModel: "qwen3-27b", profiles: { oracle: "local" } });
 	await acpCommandControl(bound.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
-	assert.equal(bound.requests[0]?.target, undefined, "an operator binding is kept");
+	assert.equal(bound.requests[0]?.connection, undefined, "an operator binding is kept");
 	assert.match(bound.notes[0] ?? "", /same model family as the main model; its agreement is weak/);
 
 	const refused = oracleHost({ chatModel: "qwen3-27b", refusePinned: true });
 	const fallback = await acpCommandControl(refused.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
 	assert.equal(refused.requests.length, 2);
-	assert.equal(refused.requests[1]?.target, undefined);
+	assert.equal(refused.requests[1]?.connection, undefined);
 	assert.match(fallback.lines.join("\n"), /could not use gw2\/gemma-3-27b/);
 	assert.equal(refused.notes.length, 1, "a refused pin still yields an answer");
 });

@@ -77,11 +77,11 @@ export function fleetGateCorrelation(subject: StepRun, decider: StepRun): GateDe
 		runtimeId: run.runtimeId,
 		nodeId: run.nodeId,
 	});
-	const { agent, target, modelFamily, runtime, node, independent } = gateRouteCorrelation(
+	const { agent, connection, modelFamily, runtime, node, independent } = gateRouteCorrelation(
 		facts(subject),
 		facts(decider),
 	);
-	return { agent, target, modelFamily, runtime, node, independent };
+	return { agent, connection, modelFamily, runtime, node, independent };
 }
 
 /**

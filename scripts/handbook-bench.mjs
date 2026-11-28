@@ -463,7 +463,7 @@ function runOne({ arm, task, round, options, scratch }) {
 		dir,
 		"--timeout",
 		String(options.timeout),
-		...(options.target ? ["--target", options.target] : []),
+		...(options.connection ? ["--connection", options.connection] : []),
 		...(options.model ? ["--model", options.model] : []),
 		...(options.thinking ? ["--thinking", options.thinking] : []),
 		// --autonomy is refused with --agent; the coder recipe's own permits apply to a write task.
@@ -582,7 +582,7 @@ const USAGE = `usage:
   node --import tsx scripts/handbook-bench.mjs score --handbook <file> [--reference <file>] [--tree <dir>]
   node scripts/handbook-bench.mjs replay --commits <sha,sha,...> [--out <dir>]
   node scripts/handbook-bench.mjs run --arm <name>=<file>|none ... --tasks <dir> [--rounds 2] [--max-runs 40]
-      [--target <id>] [--model <id>] [--thinking <level>] [--config-dir <dir>] [--timeout 600] [--tier main|worker] [--yes]`;
+      [--connection <id>] [--model <id>] [--thinking <level>] [--config-dir <dir>] [--timeout 600] [--tier main|worker] [--yes]`;
 
 async function main(argv) {
 	const [command, ...rest] = argv;
@@ -646,7 +646,7 @@ async function main(argv) {
 		const scratch = mkdtempSync(join(process.env.TMPDIR ?? "", "handbook-bench-"));
 		const settings = {
 			pancode: resolve(typeof options.pancode === "string" ? options.pancode : join(root, "dist", "cli", "index.js")),
-			target: typeof options.target === "string" ? options.target : undefined,
+			connection: typeof options.connection === "string" ? options.connection : undefined,
 			model: typeof options.model === "string" ? options.model : undefined,
 			thinking: typeof options.thinking === "string" ? options.thinking : undefined,
 			configDir: typeof options["config-dir"] === "string" ? resolve(options["config-dir"]) : undefined,

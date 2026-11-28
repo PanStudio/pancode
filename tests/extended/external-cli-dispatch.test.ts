@@ -121,7 +121,7 @@ test("managed Codex CLI dispatch seals success and cancellation receipts", { tim
 		const request = {
 			ledger: seat(0),
 			agentId: "coder",
-			target: "codex-test",
+			connection: "codex-test",
 			task: "Reply PONG",
 			readOnly: true as const,
 			executionRole: "explorer" as const,
@@ -239,7 +239,7 @@ for (const event of [
 	const run = async () => {
 		const dispatched = await bundle.contract.dispatch({
 			agentId: "coder",
-			target: "codex-test",
+			connection: "codex-test",
 			task: "Reply PONG",
 			readOnly: true,
 			executionRole: "explorer",
@@ -396,7 +396,7 @@ for (const event of [
 	const run = async (task: string, writeRoots?: string[]) => {
 		const dispatched = await bundle.contract.dispatch({
 			agentId: "coder",
-			target: "opencode-test",
+			connection: "opencode-test",
 			task,
 			...(writeRoots !== undefined ? { intent: declaredIntent(writeRoots) } : {}),
 			worktree: true,
@@ -510,7 +510,7 @@ for (const event of [
 	try {
 		const run = await bundle.contract.dispatch({
 			agentId: "coder",
-			target: "pi-test",
+			connection: "pi-test",
 			task: "Reply PONG",
 			executionRole: "explorer",
 			requestOrigin: "user",
@@ -588,7 +588,7 @@ for (const event of [
 		);
 		const run = await bundle.contract.dispatch({
 			agentId: "coder",
-			target: "pi-test",
+			connection: "pi-test",
 			task: "Check the cart",
 			executionRole: "builder",
 			requestOrigin: "user",
@@ -665,7 +665,7 @@ if (process.argv[2] === "--version") {
 	try {
 		const dispatched = await bundle.contract.dispatch({
 			agentId: "coder",
-			target: "pi-test",
+			connection: "pi-test",
 			task: "Reply PONG",
 			executionRole: "explorer",
 			requestOrigin: "user",
@@ -751,7 +751,7 @@ test("external edits distinguish current checkout, preserved worktree, and faile
 	try {
 		const request = {
 			agentId: "coder",
-			target: "codex-test",
+			connection: "codex-test",
 
 			executionRole: "builder" as const,
 			requestOrigin: "user" as const,
@@ -889,7 +889,7 @@ for (const event of [
 		await rejects(
 			bundle.contract.dispatch({
 				agentId: "coder",
-				target: "codex-test",
+				connection: "codex-test",
 				task: "Create proof.txt",
 				cwd: root,
 
@@ -901,7 +901,7 @@ for (const event of [
 		);
 		const writeRequest = {
 			agentId: "coder",
-			target: "codex-test",
+			connection: "codex-test",
 			task: "Create proof.txt",
 			cwd: root,
 

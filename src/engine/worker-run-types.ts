@@ -45,7 +45,7 @@ export interface WorkerRunInput {
 	dynamicPromptMessages?: ReadonlyArray<WorkerPromptMessage>;
 	agentId: string;
 	task: string;
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	modelCapabilities?: Partial<CapabilityFlags>;

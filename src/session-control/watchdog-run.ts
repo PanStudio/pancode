@@ -50,7 +50,7 @@ export async function runWatchdogReview(trigger: WatchdogTrigger, deps: Watchdog
 		// Narrowed below whatever the session holds. A reviewer that could write
 		// would be a second builder nobody admitted.
 		readOnly: true,
-		...(deps.target ? { target: deps.target } : {}),
+		...(deps.target ? { connection: deps.target } : {}),
 	};
 	const progressBus = deps.dispatch.ownsProgressBus?.(deps.bus) === true ? undefined : deps.bus;
 	try {

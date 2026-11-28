@@ -30,14 +30,14 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		const allowed = req.allowedCandidates ?? [];
 		if (!allowed.some((candidate) => recovery.sameFailoverCandidate(candidate, effective))) {
 			throw new Error(
-				`dispatch: admission denied: effective route agent=${effective.agentId} connection=${effective.target} model=${effective.model} node=${effective.node} is outside the approved failover envelope`,
+				`dispatch: admission denied: effective route agent=${effective.agentId} connection=${effective.connection} model=${effective.model} node=${effective.node} is outside the approved failover envelope`,
 			);
 		}
 	}
 
 	function approvedRetryCandidates(run: ActiveRun, decision: RetryDecision): DispatchFailoverCandidate[] {
 		return recovery.selectApprovedRecoveryCandidates({
-			current: { agentId: run.agentId, target: run.targetId, model: run.wireModelId, node: run.node?.id ?? "local" },
+			current: { agentId: run.agentId, connection: run.targetId, model: run.wireModelId, node: run.node?.id ?? "local" },
 			allowed: run.req.allowedCandidates ?? [],
 			approval: run.req.routeApproval ?? null,
 			decision,
@@ -100,8 +100,8 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		/** Set when a refused admission can move the retry on to the next route. */
 		let nextRoute: NextRetryRoute | null = null;
 		const notRefused =
-			(refused: ReadonlyArray<{ target: string; model: string }>) => (candidate: DispatchFailoverCandidate) =>
-				!refused.some((entry) => entry.target === candidate.target && entry.model === candidate.model);
+			(refused: ReadonlyArray<{ connection: string; model: string }>) => (candidate: DispatchFailoverCandidate) =>
+				!refused.some((entry) => entry.connection === candidate.connection && entry.model === candidate.model);
 		const reasonKey = rt.retry.retryReasonKey(rt.control.controlRootFor(run.runId), attempt);
 		rt.retry.retryReasons.set(reasonKey, reason);
 		try {
@@ -113,7 +113,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				if (run.req.routeApproval === undefined) {
 					const candidate = candidates[0] as DispatchFailoverCandidate;
 					retryReq.agentId = candidate.agentId;
-					retryReq.target = candidate.target;
+					retryReq.connection = candidate.connection;
 					retryReq.model = candidate.model;
 					retryReq.node = candidate.node;
 					if (otherModelFallThrough) {
@@ -135,10 +135,10 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					const selectFrom = (start: number): number | null => {
 						for (let index = start; index < candidates.length; index += 1) {
 							const candidate = candidates[index] as DispatchFailoverCandidate;
-							const bounded = {
+							const bounded: DispatchRequest = {
 								...unselected,
 								agentId: candidate.agentId,
-								target: candidate.target,
+								connection: candidate.connection,
 								model: candidate.model,
 								node: candidate.node,
 								allowedCandidates: [candidate],
@@ -173,9 +173,9 @@ export function createRetryRunner(rt: DispatchRuntime) {
 						// one in the envelope, with its own active decision, once each.
 						nextRoute = () => {
 							selectedIndex = selectedIndex === null ? null : selectFrom(selectedIndex + 1);
-							if (selectedIndex === null || retryReq.target === undefined || retryReq.model === undefined) return null;
+							if (selectedIndex === null || retryReq.connection === undefined || retryReq.model === undefined) return null;
 							return {
-								target: retryReq.target,
+								connection: retryReq.connection,
 								model: retryReq.model,
 								agentId: retryReq.agentId,
 								...(retryReq.node !== undefined ? { node: retryReq.node } : {}),
@@ -188,13 +188,13 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				// Exact mode freezes the effective first-attempt tuple.
 				if (rt.retry.failoverModeFor(run.req) === "none") {
 					retryReq.agentId = run.agentId;
-					retryReq.target = run.targetId;
+					retryReq.connection = run.targetId;
 					retryReq.model = run.wireModelId;
 					retryReq.node = run.node?.id ?? "local";
 				}
 				const plannedRoute = plannedRoutes[0];
 				if (plannedRoute !== undefined) {
-					retryReq.target = plannedRoute.target;
+					retryReq.connection = plannedRoute.connection;
 					retryReq.model = plannedRoute.model;
 					if (otherModelFallThrough) {
 						nextRoute = (refused) => {
@@ -206,7 +206,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 								notRefused(refused),
 								true,
 							);
-							return next === null ? null : { target: next.target, model: next.model };
+							return next === null ? null : { connection: next.connection, model: next.model };
 						};
 					}
 				}
@@ -222,7 +222,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 						retryReq,
 					);
 					if (alternate !== null) {
-						retryReq.target = alternate.target;
+						retryReq.connection = alternate.connection;
 						retryReq.model = alternate.model;
 						nextRoute = (refused) => {
 							const next = eligibleAlternateRoute(
@@ -232,13 +232,13 @@ export function createRetryRunner(rt: DispatchRuntime) {
 								undefined,
 								notRefused(refused),
 							);
-							return next === null ? null : { target: next.target, model: next.model };
+							return next === null ? null : { connection: next.connection, model: next.model };
 						};
 					} else {
 						// No other route can serve the request, so placement picks again.
 						// That is usually the failed route itself, which the chain may
 						// retry after backoff because the breaker guards new work only.
-						delete retryReq.target;
+						delete retryReq.connection;
 					}
 				}
 				// A planned route already moved off the failed model; placement would be free to pick it again.
@@ -324,7 +324,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		nextRoute: NextRetryRoute | null,
 		moveReason: string,
 	): ReturnType<typeof rt.drain.dispatch> {
-		const refused: Array<{ target: string; model: string; words: string }> = [];
+		const refused: Array<{ connection: string; model: string; words: string }> = [];
 		for (;;) {
 			try {
 				return await rt.drain.dispatch(
@@ -333,19 +333,19 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					run.hostRun === undefined ? undefined : { hostRun: run.hostRun },
 				);
 			} catch (error) {
-				const target = retryReq.target;
+				const connection = retryReq.connection;
 				const model = retryReq.model;
 				if (
 					nextRoute === null ||
-					target === undefined ||
+					connection === undefined ||
 					model === undefined ||
 					rt.drain.draining ||
 					!rt.retry.retryChainIsLive(run)
 				)
 					throw error;
-				// A route on the failed target is another model, so the words name the model too.
-				const words = routeRefusalWords(target === run.targetId ? `${target}/${model}` : target, error);
-				refused.push({ target, model, words });
+				// A route on the failed connection is another model, so the words name the model too.
+				const words = routeRefusalWords(connection === run.targetId ? `${connection}/${model}` : connection, error);
+				refused.push({ connection, model, words });
 				context.bus.emit("run.progressed", {
 					runId: run.lineage.rootRunId,
 					agentId: run.agentId,
@@ -358,7 +358,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					runtimeKind: run.runtimeKind,
 					event: {
 						type: "route_refused",
-						targetId: target,
+						connectionId: connection,
 						modelId: model,
 						reason: error instanceof Error ? error.message : String(error),
 					},
@@ -366,7 +366,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				const next = nextRoute(refused);
 				const skipped = refused.map((entry) => entry.words).join("; ");
 				if (next === null) throw new RetryRoutesRefusedError(`no other route would take the retry: ${skipped}`);
-				retryReq.target = next.target;
+				retryReq.connection = next.connection;
 				retryReq.model = next.model;
 				if (next.agentId !== undefined) retryReq.agentId = next.agentId;
 				if (next.node !== undefined) retryReq.node = next.node;
@@ -374,7 +374,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				retryReq.routeMove = {
 					fromTargetId: run.targetId,
 					fromModelId: run.wireModelId,
-					reason: `${moveReason}; ${skipped}, so ${next.target === run.targetId ? `${next.target}/${next.model}` : next.target} took the retry`,
+					reason: `${moveReason}; ${skipped}, so ${next.connection === run.targetId ? `${next.connection}/${next.model}` : next.connection} took the retry`,
 				};
 			}
 		}

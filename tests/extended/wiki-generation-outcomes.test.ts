@@ -214,7 +214,7 @@ describe("wiki generation outcomes", () => {
 					(spec, path) => {
 						requests.push(spec);
 						assert.equal(spec.workerProfile, "writer-profile");
-						assert.equal(spec.target, "explicit-target");
+						assert.equal(spec.connection, "explicit-target");
 						if (!path) {
 							writeWikiPlanFile(spec.writeRoots?.[0] as string, plan);
 							return;

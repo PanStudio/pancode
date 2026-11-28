@@ -81,6 +81,11 @@ import { planFacts, planRouteSources, readDispatchPlan } from "../../src/interac
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import type { WorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
+import {
+	competeSettingsFromArgs,
+	councilSettingsFromArgs,
+	reviewSettingsFromArgs,
+} from "../../src/tools/dispatch-admission/settings.js";
 import { createDispatchAdmissionController } from "../../src/tools/dispatch-admission.js";
 import { dispatchRequestsFromArgs } from "../../src/tools/dispatch-arguments.js";
 import { normalizeDispatchAdmission } from "../../src/tools/dispatch-normalize.js";
@@ -160,6 +165,66 @@ describe("dispatch admission boundary", () => {
 			ok: false,
 			errors: ["requestOrigin must be one of: user|agent|internal|harness"],
 		});
+	});
+
+	it("pins the connection and the failover envelope under the connection key only", () => {
+		const request = { agentId: "scout", task: "Inspect the source" };
+		const candidate = { agentId: "scout", connection: "mini", model: "gemma", node: "local" };
+		const validated = validateJobSpec({
+			...request,
+			connection: "mini",
+			failover: "approved",
+			allowedCandidates: [candidate],
+		});
+		ok(validated.ok);
+		strictEqual(validated.spec.connection, "mini");
+		deepStrictEqual(validated.spec.allowedCandidates, [candidate]);
+		deepStrictEqual(validateJobSpec({ ...request, target: "mini" }), { ok: false, errors: ["unknown key: target"] });
+		const { connection, ...oldCandidate } = candidate;
+		deepStrictEqual(
+			validateJobSpec({ ...request, failover: "approved", allowedCandidates: [{ ...oldCandidate, target: connection }] }),
+			{
+				ok: false,
+				errors: ["allowedCandidates must be a non-empty array of exact {agentId, connection, model, node} tuples"],
+			},
+		);
+	});
+
+	it("carries council, review and compete routes under the connection key from the call and the settings roster", () => {
+		const deps = {
+			getAgentSpecs: () => [],
+			getWorkerRosters: () => ({
+				pair: {
+					members: [
+						{ label: "east", connection: "mini", model: "gemma", thinkingLevel: "low" },
+						{ label: "west", connection: "cloud" },
+					],
+				},
+			}),
+		} as unknown as DispatchToolDeps;
+		const judge = { agent: "verifier", connection: "cloud", model: "opus" };
+		const rostered = councilSettingsFromArgs({ roster: "pair", synthesis: "judge", judge }, deps);
+		ok(rostered.ok);
+		deepStrictEqual(rostered.council.members, [
+			{ label: "east", connection: "mini", model: "gemma", thinking: "low" },
+			{ label: "west", connection: "cloud" },
+		]);
+		deepStrictEqual(rostered.council.judge, judge);
+		const pair = [
+			{ label: "north", connection: "cloud" },
+			{ label: "south", connection: "mini", model: "gemma" },
+		];
+		const named = councilSettingsFromArgs({ members: pair }, deps);
+		ok(named.ok);
+		deepStrictEqual(named.council.members, pair);
+		const review = reviewSettingsFromArgs({ review: { connection: "cloud" } });
+		ok(review.ok);
+		strictEqual(review.review?.connection, "cloud");
+		const compete = competeSettingsFromArgs({ candidates: [{ connection: "mini" }, { model: "opus" }], judge });
+		ok(compete.ok);
+		deepStrictEqual(compete.compete.candidateRoutes, [{ connection: "mini" }, { model: "opus" }]);
+		deepStrictEqual(compete.compete.judge, judge);
+		ok(!JSON.stringify([rostered, named, review, compete]).includes("target"));
 	});
 
 	it("refuses a harness-origin coder in dispatch and preview and admits shadow Scout to worker creation", async () => {
@@ -367,7 +432,7 @@ describe("dispatch admission boundary", () => {
 				agentId: "scout",
 				task,
 				executionRole: "explorer",
-				target: "codex",
+				connection: "codex",
 				model: "gpt-6-luna",
 			});
 		try {
@@ -2154,7 +2219,7 @@ describe("dispatch admission boundary", () => {
 			agentId: "architect",
 			task: "Draft a design note for splitting the dispatch ledger into two files.",
 			executionRole: "builder" as const,
-			target: "claude-worker",
+			connection: "claude-worker",
 			model: "sonnet",
 			cwd,
 		};
@@ -2395,7 +2460,7 @@ describe("dispatch admission boundary", () => {
 			match(await outcome(bundle, review()), /captured ACP start/u);
 			match(await outcome(bundle, review({ model: "gemini-4-hydrogen-low", thinkingLevel: "low" })), /captured/u);
 			// A native connection named in the call keeps the role native.
-			match(await outcome(bundle, review({ target: "default" })), /captured native start/u);
+			match(await outcome(bundle, review({ connection: "default" })), /captured native start/u);
 			match(
 				await outcome(bundle, { ...review(), agentId: "oracle", requestOrigin: "agent" }),
 				/shadow or internal agent 'oracle' cannot run on external ACP agent 'second-opinion'/u,

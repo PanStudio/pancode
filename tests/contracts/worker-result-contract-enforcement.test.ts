@@ -73,7 +73,11 @@ async function runReviewer(
 				agentId: "reviewer",
 				systemPrompt: "Review the plan.",
 				task: "Review plan.md.",
-				target: { id: "fixture", runtime: "litellm", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+				connection: {
+					id: "fixture",
+					runtime: "litellm",
+					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+				},
 				runtime: litellm,
 				wireModelId: "fixture",
 				apiKey: "fixture",

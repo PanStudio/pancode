@@ -406,7 +406,7 @@ async function runCodeStepWithSeat(
 			role: "code",
 			run: runId,
 			node: "local",
-			route: { target: "code", model: step.commandId },
+			route: { connection: "code", model: step.commandId },
 			capabilities: {
 				hostFacts: false,
 				readBoard: false,

@@ -17,7 +17,7 @@ import { containedYoloRefusal } from "../../safety/contained-yolo.js";
 import type { ResolvedPathGrant } from "../path-grants.js";
 import { createExtensionClaimsService } from "./claims.js";
 import { createExtensionWorkHost, type ExtensionWorkHost } from "./host.js";
-import { type PancodeLaunch, selfPancodeLaunch } from "./run-env.js";
+import { type PancodeLaunch, type RunEnvPolicy, selfPancodeLaunch } from "./run-env.js";
 import { createExtensionRunService, type ExtensionRunService } from "./runs.js";
 import { createExtensionCheckReceipts, createExtensionVerifyService } from "./verify.js";
 import { createExtensionWorktreeService, type ExtensionWorktreeService } from "./worktrees.js";
@@ -85,12 +85,12 @@ export function createExtensionWork(
 	const declared = binding.declaration.services;
 	if (!declared?.runs && !declared?.worktrees && !declared?.verify && !declared?.claims) return null;
 	const settings = () => readLayeredSettings(binding.workspace).settings;
-	const envPolicy = () => {
+	const envPolicy = (): RunEnvPolicy => {
 		const current = settings();
 		return {
-			targets: current.connections,
+			connections: current.connections,
 			passEnv: current.safety.sandboxPassEnv,
-			defaultTarget: current.chat.connection,
+			defaultConnection: current.chat.connection,
 		};
 	};
 	let launch: PancodeLaunch | undefined = options.launch;
@@ -135,7 +135,11 @@ export function createExtensionWork(
 					return {
 						cwd,
 						workspaceRoot: root,
-						envPolicy: { targets: own.connections, passEnv: own.safety.sandboxPassEnv, defaultTarget: own.chat.connection },
+						envPolicy: {
+							connections: own.connections,
+							passEnv: own.safety.sandboxPassEnv,
+							defaultConnection: own.chat.connection,
+						},
 					};
 				},
 				tempRoot: os.tmpdir(),

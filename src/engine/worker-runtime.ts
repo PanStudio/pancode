@@ -379,13 +379,13 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		? createWorkerCallTelemetry(
 				input.telemetryContext,
 				{
-					connectionId: input.target.id,
+					connectionId: input.connection.id,
 					runtimeId: input.runtime.id,
 					api: model.api,
 					requestedModel: model.id,
 					reportedModel: { kind: "unknown", reason: "not-observed" },
 				},
-				resolveEffectivePricing(input.target, input.runtime, input.wireModelId),
+				resolveEffectivePricing(input.connection, input.runtime, input.wireModelId),
 				emit,
 			)
 		: undefined;

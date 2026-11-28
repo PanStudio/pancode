@@ -140,7 +140,7 @@ function hostServices(repo: string) {
 		receipts,
 		launch: { file: process.execPath, args: ["-e", "process.exit(9)"], env: {} },
 		sourceEnv: {},
-		envPolicy: { targets: [], passEnv: [] },
+		envPolicy: { connections: [], passEnv: [] },
 	});
 	const claims = createExtensionClaimsService({ extensionId: "research", workspace: repo, sessionId: null, receipts });
 	return { services: { worktrees, verify, claims }, root: join(repo, ".pancode", "data", "research") };

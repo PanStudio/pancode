@@ -248,7 +248,7 @@ describe("fleet cancel requests", () => {
 			role: "code",
 			run: "code-dd0001",
 			node: "local",
-			route: { target: "code", model: "slow" },
+			route: { connection: "code", model: "slow" },
 			capabilities: {
 				hostFacts: false,
 				readBoard: false,
@@ -650,7 +650,7 @@ describe("fleet cancel requests", () => {
 			role: "code",
 			run: "code-prep-1",
 			node: "local",
-			route: { target: "code", model: "fast" },
+			route: { connection: "code", model: "fast" },
 			capabilities: {
 				hostFacts: false,
 				readBoard: false,
@@ -669,7 +669,7 @@ describe("fleet cancel requests", () => {
 			role: "worker",
 			run: "run-inspect-1",
 			node: "local",
-			route: { target: "openai-codex", model: "gpt-6-luna" },
+			route: { connection: "openai-codex", model: "gpt-6-luna" },
 			capabilities: {
 				hostFacts: true,
 				readBoard: true,
@@ -756,7 +756,7 @@ describe("fleet cancel requests", () => {
 			role: "code",
 			run: "code-c1",
 			node: "local",
-			route: { target: "code", model: "fast" },
+			route: { connection: "code", model: "fast" },
 			capabilities: {
 				hostFacts: false,
 				readBoard: false,
@@ -773,7 +773,7 @@ describe("fleet cancel requests", () => {
 			role: "worker",
 			run: "run-live-c2",
 			node: "local",
-			route: { target: "openai-codex", model: "gpt-6-luna" },
+			route: { connection: "openai-codex", model: "gpt-6-luna" },
 			capabilities: {
 				hostFacts: true,
 				readBoard: true,
