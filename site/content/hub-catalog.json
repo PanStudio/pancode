@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "1ec6781e1c3db71ca37496f8de6d8e9ee38608a36b363c2167761453edf5e91c",
+		"sha256": "f183d9f3042f44c02df9d8424d26edb9db7a170b7af4cec401f672018cdcd235",
 		"rows": 48,
 		"revoked": 0
 	},
@@ -33,7 +33,7 @@
 			"source": {
 				"path": "hub/packs/extensions/campaign"
 			},
-			"sha256": "41ff48bc6c5ae30a18c31dcb07323fd77bc498d099b81ce01bf80b4963ac0ceb",
+			"sha256": "4525409701e79bc460d58b2992ac779ada980729ecf23b99df7801b4956b5a49",
 			"install": "pancode hub install extension:campaign"
 		},
 		{
