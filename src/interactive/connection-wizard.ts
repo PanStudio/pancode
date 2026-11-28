@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ConfigureWizardHost, HostedConnectionOptions } from "../cli/configure-host.js";
 import type { SelectOptions, SelectResult, TextPromptOptions, TextResult } from "../cli/select.js";
+import { openBrowser } from "../core/open-browser.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import {
 	Input,
@@ -13,7 +14,6 @@ import {
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "./escape-layers.js";
-import { maybeOpenExternalUrl } from "./open-external-url.js";
 import type { HintEntry, RowBudgetedBody } from "./overlay-frame.js";
 import {
 	centeredWindow,
@@ -206,7 +206,7 @@ export class ConnectionWizardSurface implements Component, RowBudgetedBody, Conf
 		this.requestRender();
 	}
 	openUrl(url: string): void {
-		maybeOpenExternalUrl(url);
+		openBrowser(url);
 	}
 	stoppableWait(stop: (() => void) | null): void {
 		this.stopWait = stop;
