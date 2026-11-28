@@ -123,7 +123,11 @@ describe("dispatch member controls", () => {
 		tune?.(settings);
 		const workers: ReturnType<typeof controlledWorker>[] = [];
 		const spawned = deferred<void>();
-		const ctx = dispatchStubContext({ settings });
+		const { concurrency } = settings.fleet;
+		const ctx = dispatchStubContext({
+			settings,
+			...(typeof concurrency === "number" ? { scheduling: { maxWorkers: () => concurrency } } : {}),
+		});
 		const bundle = makeDispatchBundle(ctx, {
 			spawnWorker: (spec) => {
 				const worker = controlledWorker();
@@ -350,7 +354,7 @@ describe("dispatch member controls", () => {
 					assignmentDeadlineAt: Date.now() + 50,
 					seat: { id: "queue-ledger", collective: peers.collective, task: peers.tasks[1] ?? "" },
 				}),
-				/worker slot/u,
+				/timed out after \d+ms waiting for a worker slot/u,
 			);
 			const [late] =
 				foldLedger(readLedgerSource("queue-ledger").entries).collectives.find((c) => c.id === peers.collective)?.attempts ??

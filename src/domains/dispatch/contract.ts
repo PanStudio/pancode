@@ -668,7 +668,7 @@ export interface DispatchContract {
 		/** Status and attempt history from the agent ledger, available after process restart. */
 		getStored(id: AssignmentId | string): LedgerAssignment | null;
 		/**
-		 * Resolve once in-flight assignment writes land, so a detached caller's immediate collect sees the assignment.
+		 * Resolve once in-flight run ledger writes land, so a detached caller's immediate collect sees the run.
 		 */
 		flushWrites?(): Promise<void>;
 	};

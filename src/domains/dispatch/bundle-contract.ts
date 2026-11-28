@@ -5,7 +5,6 @@ import { isAbsolute } from "node:path";
 import { DEFAULT_CANCEL_GRACE_MS } from "../../acp/adapter.js";
 import { DEFAULT_TERMINATION_GRACE_MS, DEFAULT_TERMINATION_WAIT_MS } from "../../acp/transport.js";
 import { asAssignmentId } from "./assignment.js";
-import { cancelStoredAssignment } from "./assignment-store.js";
 import { suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { DISPATCH_DRAIN_GRACE_MS } from "./bundle-support.js";
@@ -207,7 +206,6 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			if (reason?.cause === "steer") rt.control.steerCanceledRoots.add(rootRunId);
 			const queued = rt.capacity.pendingCapacity.get(rootRunId);
 			if (queued !== undefined && rt.capacity.capacityAdmission.cancel(rootRunId)) {
-				rt.runs.persistAssignment(cancelStoredAssignment(rootRunId), `${rootRunId}:cancel-queued`);
 				context.bus.emit(
 					"run.aborted",
 					{
@@ -221,10 +219,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				);
 			}
 			const assignment = assignments.get(rootRunId);
-			if (assignment?.status === "running") {
-				assignments.cancel(assignment.id);
-				rt.runs.persistAssignment(cancelStoredAssignment(rootRunId), `${rootRunId}:cancel`);
-			}
+			if (assignment?.status === "running") assignments.cancel(assignment.id);
 			rt.retry.writeRootPark.revoke(
 				(parked) => (rt.control.controlRootsByAttempt.get(parked.runId) ?? parked.lineage.rootRunId) === rootRunId,
 				"the run was cancelled",

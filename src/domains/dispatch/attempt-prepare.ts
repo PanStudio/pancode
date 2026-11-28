@@ -142,7 +142,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		attempt.spec = buildSpec();
 	} catch (error) {
 		modelRoute?.close();
-		await launch.fail(error);
+		launch.fail();
 		throw error;
 	}
 	// The agent ledger is orchestrator-owned. The worker sends a proposal and
