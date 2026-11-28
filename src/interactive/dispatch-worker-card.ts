@@ -47,7 +47,7 @@ import type { RouteFirstOutput } from "./footer/silence-note.js";
 import { cutRowWithEllipsis } from "./overlay-frame.js";
 import { liveWorkerAnswerText, presentSettledWorkerAnswer } from "./renderers/worker-answer.js";
 import type { PancodeTheme } from "./theme/index.js";
-import { animationStep, dotSep, formatTargetLabel, GLYPH, pancodeTheme } from "./theme/index.js";
+import { animationStep, dotSep, formatConnectionLabel, GLYPH, pancodeTheme } from "./theme/index.js";
 import { fitIdentityLabel } from "./theme/labels.js";
 import {
 	approvalWaitWords,
@@ -327,7 +327,7 @@ export function dispatchCardBody(
 	const targetKey = cardKvKey(theme, "connection");
 	// The route is the target and model. Enter adds how the worker reached it only when that is not the ordinary model
 	// call, because `http runtime` is a transport name that tells a person nothing they can act on.
-	const routeLabel = formatTargetLabel(row.targetId, row.wireModelId, { abbreviate: false });
+	const routeLabel = formatConnectionLabel(row.targetId, row.wireModelId, { abbreviate: false });
 	const reach = RUNTIME_REACH_WORDS[row.runtimeKind];
 	const route = options.expanded === true && reach !== undefined ? `${routeLabel}${dotSep(theme)}${reach}` : routeLabel;
 	const targetLine = `${targetKey}${theme.fg("footerIdentity", fitIdentityLabel(route, Math.max(1, contentWidth - visibleWidth(targetKey))))}`;

@@ -23,7 +23,7 @@ import { createTurnPersistence } from "../turn-persistence.js";
 import { createTurnQueues, heldQueueNotice } from "../turn-queues.js";
 import { createTurnRecovery, type MovedRoute, type RetryForecast, rewriteStallAbortMessage } from "../turn-recovery.js";
 import type { AssistantDeltaEvent } from "../turn-runtime/types.js";
-import type { AgentRuntime, ChatLoopCompositionState, ChatLoopTarget } from "../turn-state.js";
+import type { AgentRuntime, ChatLoopCompositionState, ChatLoopConnection } from "../turn-state.js";
 import { createChatLoopTurnContext } from "./compose-context.js";
 import { createChatLoopContinuity } from "./compose-continuity.js";
 import { createChatLoopTurnRuntime } from "./compose-runtime.js";
@@ -296,7 +296,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		const wait = turnRuntime.callWait();
 		return wait === "first-output" && !state.routeMoveSeat ? "elsewhere" : wait;
 	};
-	const routeFit = (candidate: { target: ChatLoopTarget; model: EngineModel }): RouteMoveFit => {
+	const routeFit = (candidate: { target: ChatLoopConnection; model: EngineModel }): RouteMoveFit => {
 		const runtime = state.runtime;
 		if (!runtime) return { kind: "unresolved", reason: "the turn has no runtime yet" };
 		const resolution = candidate.target.runtimeResolution;

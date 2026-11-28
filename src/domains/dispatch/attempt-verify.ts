@@ -198,6 +198,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 					assurance,
 					failedChecks,
 					notRunChecks: observedRunEffects.notRunChecks,
+					...(expectedRed ? { expectedRed: true } : {}),
 					contract: appliedResultContract,
 					output: finalText,
 					branch: req.taskWorktree.branch,

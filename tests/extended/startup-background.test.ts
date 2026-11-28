@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { ConnectionStatus, ProvidersContract } from "../../src/domains/providers/contract.js";
 import { registerForegroundStream } from "../../src/domains/providers/endpoint-capacity.js";
-import { prepareWorkerTargets } from "../../src/interactive/startup-background.js";
+import { prepareWorkerConnections } from "../../src/interactive/startup-background.js";
 
 function fixture(startup = false) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
@@ -34,7 +34,7 @@ function fixture(startup = false) {
 		},
 		auth: { resolveForConnection: async () => ({ apiKey: "local" }) },
 	} as unknown as ProvidersContract;
-	const input: Parameters<typeof prepareWorkerTargets>[0] = {
+	const input: Parameters<typeof prepareWorkerConnections>[0] = {
 		settings,
 		providers,
 		signal: controller.signal,
@@ -65,14 +65,14 @@ function fixture(startup = false) {
 test("local worker connections warm silently without inference by default, once per endpoint", async () => {
 	const f = fixture();
 	f.input.settings.fleet.profiles.duplicate = { ...f.input.settings.fleet.default };
-	await prepareWorkerTargets(f.input);
+	await prepareWorkerConnections(f.input);
 	deepStrictEqual(f.probes, ["worker"]);
 	strictEqual(f.counts(), 0);
 });
 
 test("opted-in resident local worker target gets one bounded round and records its result", async () => {
 	const f = fixture(true);
-	await prepareWorkerTargets(f.input);
+	await prepareWorkerConnections(f.input);
 	strictEqual(f.counts(), 1);
 });
 
@@ -83,7 +83,7 @@ test("cloud, remote-node, cancelled, and foreground work do not start background
 		if (kind === "node") f.input.settings.fleet.default.node = "remote";
 		if (kind === "cancel") f.controller.abort();
 		if (kind === "busy") f.busy();
-		await prepareWorkerTargets(f.input);
+		await prepareWorkerConnections(f.input);
 		deepStrictEqual(f.probes, [], kind);
 		strictEqual(f.counts(), 0, kind);
 	}
@@ -92,12 +92,12 @@ test("cloud, remote-node, cancelled, and foreground work do not start background
 test("unsupported deployment and occupied endpoint never admit an inference warm", async () => {
 	const f = fixture(true);
 	f.input.observe = async () => ({ warm: "unsupported" }) as never;
-	await prepareWorkerTargets(f.input);
+	await prepareWorkerConnections(f.input);
 	strictEqual(f.counts(), 0);
 	const g = fixture(true);
 	const release = registerForegroundStream("http://127.0.0.1:9876");
 	try {
-		await prepareWorkerTargets(g.input);
+		await prepareWorkerConnections(g.input);
 		strictEqual(g.counts(), 0);
 	} finally {
 		release();
@@ -112,7 +112,7 @@ test("a turn or target change during preparation prevents the optional model cal
 			else f.target.url = "http://127.0.0.1:9999/v1";
 			return { warm: "bounded", endpoint: "http://127.0.0.1:9876" } as never;
 		};
-		await prepareWorkerTargets(f.input);
+		await prepareWorkerConnections(f.input);
 		strictEqual(f.counts(), 0, kind);
 	}
 });

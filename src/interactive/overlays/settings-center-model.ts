@@ -101,11 +101,11 @@ export type EntrySettingId =
 	| `fleet.endpoints.${string}`;
 export type EditableSettingId = keyof typeof SETTINGS_LABELS_BY_ID | EntrySettingId;
 export type GroupHeaderId = `settings.group.${string}`;
-type TargetsCtaId = "connections.add-cta" | "connections.url-cta";
+type ConnectionsCtaId = "connections.add-cta" | "connections.url-cta";
 export type SettingsCenterRowId =
 	| EditableSettingId
 	| GroupHeaderId
-	| TargetsCtaId
+	| ConnectionsCtaId
 	| "maintenance.diagnostics"
 	| "maintenance.editor";
 export const REMOVE_PROFILE_CHOICE = "(remove profile)";

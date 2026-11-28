@@ -6,7 +6,7 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import {
 	extensionBaseDir,
 	type InstalledExtension,
-	listInstalledExtensions,
+	listExtensionEntries,
 	loadManifestFromRoot,
 	readExtensionInstallRecord,
 } from "../extensions/index.js";
@@ -25,7 +25,6 @@ import {
 	pluginContentDigest,
 	readPluginInstallRecord,
 	readPluginManifest,
-	readServedPlugins,
 	withPluginScopeLock,
 } from "../plugins/index.js";
 
@@ -77,7 +76,7 @@ export function extensionHubCopy(entry: InstalledExtension): HubInstalledPack {
 export function listInstalledHubPacks(cwd = process.cwd(), options: PluginListOptions = {}): HubInstalledPack[] {
 	return [
 		...listInstalledPlugins(cwd, options),
-		...listInstalledExtensions(readServedPlugins, cwd, options)
+		...listExtensionEntries(cwd, options)
 			.filter((entry) => entry.scope !== "dev")
 			.map(extensionHubCopy),
 	];
@@ -135,7 +134,7 @@ export function observeHubCopy(scope: PluginScope, id: string, cwd: string, kind
 	if (kind !== "extension") return observePluginCopy(scope, id, cwd);
 	const root = path.join(extensionBaseDir(scope, cwd), id);
 	const saved = readExtensionInstallRecord(id, { cwd, scope });
-	const copy = listInstalledExtensions(readServedPlugins, cwd, { scope, all: true }).find((entry) => entry.id === id);
+	const copy = listExtensionEntries(cwd, { scope, all: true }).find((entry) => entry.id === id);
 	return {
 		scope,
 		id,

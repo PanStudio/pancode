@@ -41,7 +41,7 @@ import type { ToolMarkupRepromptBudget } from "./chat-loop/messages.js";
 import { RunEvidenceLog } from "./run-evidence.js";
 import type { ModelRequestFacts } from "./status-types.js";
 
-export interface ChatLoopTarget {
+export interface ChatLoopConnection {
 	target: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
@@ -301,7 +301,7 @@ export interface ChatTurnState {
 	/** Reason the stall watchdog aborted a silent stream. Set just before `agent.abort()` and consumed by `reclassifyStallAbort` once the run settles, which is what separates a watchdog abort from an operator Esc. */
 	streamStallReason: string | null;
 	/** A route pick the waiting request is moving to. Pinned at the pick, so a later pick changes the next turn only. */
-	routeMove: ChatLoopTarget | null;
+	routeMove: ChatLoopConnection | null;
 	/** True only while a run the recovery ladder settles is out, because nothing else would send the moved request. */
 	routeMoveSeat: boolean;
 	/** The newest model request of this session, read by the status surfaces as evidence during a silent wait. */

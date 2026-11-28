@@ -42,6 +42,23 @@ function attachFollower(follow: LedgerFollower, ledger: AgentLedger): void {
 	});
 }
 
+/** Subscribe to every host-owned ledger append burst in this process (wakes live view services). */
+export function onHostLedgerAppend(listener: (ledger: string, seq: number) => void): () => void {
+	const follow: LedgerFollower = (id, ledger) => () => {
+		const seq = ledger.source.entries.at(-1)?.seq ?? 0;
+		try {
+			listener(id, seq);
+		} catch {
+			// Listener errors stay isolated from the ledger writer.
+		}
+	};
+	followers.add(follow);
+	for (const ledger of live.values()) attachFollower(follow, ledger);
+	return () => {
+		followers.delete(follow);
+	};
+}
+
 function registryKey(id: string, root: string | undefined): string {
 	return root === undefined ? id : `${root}\n${id}`;
 }

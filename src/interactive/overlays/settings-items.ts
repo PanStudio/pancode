@@ -33,29 +33,29 @@ import {
 	UNBIND_CHOICE,
 } from "./settings-center-model.js";
 import { formatThreshold, truncateProfileFact } from "./settings-change-plan.js";
+import { connectionRows, fleetEndpointRows, fleetNodeRows } from "./settings-connection-rows.js";
 import {
 	chainSubmenus,
 	delegationAgentsAffordance,
 	editEnumListSubmenu,
 	editTextSubmenu,
+	profileConnectionChoices,
 	profileNameChoices,
-	profileTargetChoices,
 	scopedModelsSubmenu,
+	selectConnectionSubmenu,
 	selectListSubmenu,
 	selectModelSubmenu,
-	selectOptionalBackgroundTargetSubmenu,
-	selectTargetSubmenu,
+	selectOptionalBackgroundConnectionSubmenu,
 	textInputSubmenu,
 } from "./settings-editors.js";
 import {
 	commonControlItem,
+	connectionAddCta,
+	connectionUrlCta,
 	maintenanceRows,
 	settingItem,
-	targetAddCta,
-	targetUrlCta,
 	thinkingChoices,
 } from "./settings-item-rows.js";
-import { fleetEndpointRows, fleetNodeRows, targetRows } from "./settings-target-rows.js";
 
 export function buildSettingItems(
 	settings: Readonly<PancodeSettings>,
@@ -81,7 +81,7 @@ export function buildSettingItems(
 	const profileCount = Object.keys(settings.fleet.profiles ?? {}).length;
 	const addProfileSubmenu = chainSubmenus(
 		textInputSubmenu("New profile name"),
-		() => selectListSubmenu("Select the profile's connection", profileTargetChoices(live, options?.providers)),
+		() => selectListSubmenu("Select the profile's connection", profileConnectionChoices(live, options?.providers)),
 		(name, target) => `${name} -> ${target}`,
 	);
 	const addBindingSubmenu = chainSubmenus(
@@ -89,7 +89,9 @@ export function buildSettingItems(
 		(agentId) => selectListSubmenu(`Select the profile for ${agentId}`, profileNameChoices(live)),
 		(agentId, profile) => `${agentId} -> ${profile}`,
 	);
-	const targetSubmenu = options?.providers ? selectTargetSubmenu(options.providers) : editTextSubmenu("Connection id");
+	const targetSubmenu = options?.providers
+		? selectConnectionSubmenu(options.providers)
+		: editTextSubmenu("Connection id");
 	const orchestratorModelSubmenu = options?.providers
 		? selectModelSubmenu(options.providers, () => live().chat.connection ?? undefined)
 		: editTextSubmenu("Type model name");
@@ -97,7 +99,7 @@ export function buildSettingItems(
 		? selectModelSubmenu(options.providers, () => live().fleet.default.connection ?? undefined)
 		: editTextSubmenu("Type model name");
 	const backgroundTargetSubmenu = options?.providers
-		? selectOptionalBackgroundTargetSubmenu(options.providers)
+		? selectOptionalBackgroundConnectionSubmenu(options.providers)
 		: editTextSubmenu("Memory connection id", "Leave memory connection and model blank to use the chat route.");
 	const backgroundModelSubmenu = options?.providers
 		? selectModelSubmenu(options.providers, () => live().context.memory.connection ?? undefined)
@@ -267,9 +269,9 @@ export function buildSettingItems(
 			presentationKind: "group-header",
 			valueSegments: [],
 		}),
-		...targetRows(settings, options),
-		targetAddCta(),
-		targetUrlCta(),
+		...connectionRows(settings, options),
+		connectionAddCta(),
+		connectionUrlCta(),
 		settingItem("chat.modelPicker.cycleSet", scopeText, {
 			submenu: scopedModelsSubmenu(scopeList, options?.providers),
 			affordance: "opens provider-backed checklist",
@@ -693,7 +695,7 @@ function profileWorkbenchSubmenu(
 			if (field === "target") {
 				active = selectListSubmenu(
 					`Connection for profile ${name}`,
-					profileTargetChoices(live, options?.providers),
+					profileConnectionChoices(live, options?.providers),
 					"Changing the connection rebases the model on that connection's default.",
 				)(profile.connection ?? "(unset)", finish);
 				return;

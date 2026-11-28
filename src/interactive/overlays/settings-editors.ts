@@ -19,7 +19,7 @@ import { clockLocal } from "../format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import { centeredWindow, type HintEntry, type RowBudgetedBody } from "../overlay-frame.js";
 import { closeWithEllipsis, emptyState, GLYPH, pancodeTheme, sectionRule, selectionRow } from "../theme/index.js";
-import { modelsForTarget } from "./model-selector-model.js";
+import { modelsForConnection } from "./model-selector-model.js";
 import type {
 	BuildSettingItemsOptions,
 	SettingSubmenuBuilder,
@@ -117,7 +117,7 @@ export function textInputSubmenu(title: string, note?: string): SettingSubmenuBu
 	};
 }
 
-export function selectTargetSubmenu(providers: ProvidersContract): SettingSubmenuBuilder {
+export function selectConnectionSubmenu(providers: ProvidersContract): SettingSubmenuBuilder {
 	return (currentValue: string, done: (val?: string) => void) => {
 		const statuses = providers.list();
 		if (statuses.length === 0) {
@@ -131,7 +131,7 @@ export function selectTargetSubmenu(providers: ProvidersContract): SettingSubmen
 	};
 }
 
-export function selectOptionalBackgroundTargetSubmenu(providers: ProvidersContract): SettingSubmenuBuilder {
+export function selectOptionalBackgroundConnectionSubmenu(providers: ProvidersContract): SettingSubmenuBuilder {
 	return (currentValue: string, done: (val?: string) => void) => {
 		const statuses = providers.list();
 		const items = [
@@ -154,7 +154,7 @@ export function selectModelSubmenu(
 	return (currentValue: string, done: (val?: string) => void) => {
 		const targetId = getActiveTarget();
 		const status = providers.list().find((s) => s.target.id === targetId);
-		const models = status ? modelsForTarget(status) : [];
+		const models = status ? modelsForConnection(status) : [];
 		if (models.length === 0) {
 			return textInputSubmenu(
 				"Model override",
@@ -332,7 +332,7 @@ function buildScopedModelChecklistRows(
 				detail: scopedModelEntryDetail(providers, status, null),
 				available: true,
 			});
-			for (const model of modelsForTarget(status)) {
+			for (const model of modelsForConnection(status)) {
 				const ref = `${targetRef}/${model}`;
 				if (availableRefs.has(ref)) continue;
 				availableRefs.add(ref);
@@ -524,7 +524,7 @@ export function chainSubmenus(
 }
 
 /** Dispatch-eligible targets for a fleet profile; every configured target when no provider domain is wired. */
-export function profileTargetChoices(
+export function profileConnectionChoices(
 	live: () => Readonly<PancodeSettings>,
 	providers: ProvidersContract | undefined,
 ): Array<{ value: string; label: string }> {
@@ -551,7 +551,7 @@ export function profileNameChoices(live: () => Readonly<PancodeSettings>): Array
  * Per-target actions. Probe and connect are not settings changes: they run,
  * then the rows refresh; only use/remove commit.
  */
-export function targetActionsSubmenu(
+export function connectionActionsSubmenu(
 	targetId: string,
 	options: BuildSettingItemsOptions | undefined,
 ): SettingSubmenuBuilder {

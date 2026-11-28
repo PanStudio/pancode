@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router";
 import type { ArenaMatch, ArenaMatchSummary, ArenaStartRequest } from "../../contracts/arena.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { ApiProblem, type Client, problemCode } from "../api/client.js";
-import { targetsQuery, useOperation } from "../api/queries.js";
+import { connectionsQuery, useOperation } from "../api/queries.js";
 import { Boundary, PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState } from "../design/panel-model.js";
 import { InspectionError } from "../design/run-inspection.js";
@@ -434,7 +434,7 @@ function NewMatch({
 	const operation = useOperation(client, operationId);
 	const targets = useQuery({
 		meta: { errorSurface: "inline" },
-		...targetsQuery(client, workspaceId),
+		...connectionsQuery(client, workspaceId),
 	});
 	const start = useMutation({
 		meta: { errorSurface: "inline" },

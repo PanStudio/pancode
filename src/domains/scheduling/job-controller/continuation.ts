@@ -28,7 +28,7 @@ export function pollFailed(evidence: JobEvidence): boolean {
 }
 
 export function continuationCause(
-	rt: JobRuntime,
+	rt: Pick<JobRuntime, "options">,
 	job: JobRecord,
 	execution: LiveExecution,
 	evidence: JobEvidence,
@@ -89,7 +89,7 @@ export const CONTINUATION_REASON: Record<TurnContinuationCause, string> = {
 };
 
 export function queueContinuation(
-	rt: JobRuntime,
+	rt: Pick<JobRuntime, "now">,
 	draft: JobRecord,
 	occurrenceId: string,
 	cause: TurnContinuationCause,
