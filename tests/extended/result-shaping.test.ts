@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, strictEqual } from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { sweepExpiredToolOffloads, TOOL_OFFLOAD_MAX_AGE_MS } from "../../src/tools/result-shaping.js";
+import type { ToolSpec } from "../../src/tools/contracts.js";
+import {
+	shapeToolResult,
+	sweepExpiredToolOffloads,
+	TOOL_OFFLOAD_MAX_AGE_MS,
+} from "../../src/tools/result-shaping.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("contracts/result-shaping", () => {
@@ -58,5 +63,50 @@ describe("contracts/result-shaping", () => {
 		} finally {
 			chmodSync(unreadableDir, 0o755);
 		}
+	});
+
+	it("reports offload write errors in truncation notice and details when scratch write fails (C60)", () => {
+		// Block the session offload directory with a regular file so mkdir/write fails deterministically.
+		const scratchDir = join(pancodeStateDir(), "scratch");
+		mkdirSync(scratchDir, { recursive: true });
+		writeFileSync(join(scratchDir, "blocked-session"), "not a directory");
+
+		const oversize = `${"line-content-0123456789\n".repeat(120)}`;
+		const baseSpec: ToolSpec = {
+			name: "bash",
+			description: "test",
+			inputSchema: { type: "object", properties: {} },
+			metadata: {
+				resultSizePolicy: { kind: "truncate", maxBytes: 512, followUpHint: "Narrow the output." },
+			},
+		};
+		const tailSpec: ToolSpec = {
+			...baseSpec,
+			metadata: {
+				resultSizePolicy: { kind: "truncate", maxBytes: 512, followUpHint: "Narrow the output." },
+				resultDisposition: {
+					presentation: { mode: "bounded", maxBytes: 512, overflow: "tail" },
+					context: { mode: "bounded", maxBytes: 512, excerpt: "tail" },
+				},
+			},
+		};
+
+		const headResult = shapeToolResult(baseSpec, { kind: "ok", output: oversize }, { sessionId: "blocked-session" });
+		strictEqual(headResult.kind, "ok");
+		match(headResult.output, /Could not save full output:/);
+		const headSize = (headResult.details as { resultSize?: { offloadPath?: string; offloadError?: string } })
+			?.resultSize;
+		strictEqual(headSize?.offloadPath, undefined);
+		strictEqual(typeof headSize?.offloadError, "string");
+		strictEqual((headSize?.offloadError?.length ?? 0) > 0, true);
+
+		const tailResult = shapeToolResult(tailSpec, { kind: "ok", output: oversize }, { sessionId: "blocked-session" });
+		strictEqual(tailResult.kind, "ok");
+		match(tailResult.output, /Could not save full output:/);
+		const tailSize = (tailResult.details as { resultSize?: { offloadPath?: string; offloadError?: string } })
+			?.resultSize;
+		strictEqual(tailSize?.offloadPath, undefined);
+		strictEqual(typeof tailSize?.offloadError, "string");
+		strictEqual((tailSize?.offloadError?.length ?? 0) > 0, true);
 	});
 });
