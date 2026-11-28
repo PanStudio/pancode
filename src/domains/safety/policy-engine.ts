@@ -9,7 +9,6 @@ import {
 	canonicalizeRawPath,
 	createPathWalkMemo,
 } from "../../core/path-canonical.js";
-import { isSameOrDescendant } from "../../core/path-containment.js";
 import { mainSandboxWritableRoots, type YoloScriptSandboxState } from "../../core/sandbox/main-session.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -19,62 +18,32 @@ import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/reso
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import {
 	type ActionClass,
-	bashDeleteReasons,
 	type Classification,
 	type ClassifierCall,
 	classify,
 	normalizeCallPaths,
-	resolveScratchDeleteOperands,
 } from "./action-classifier.js";
 import { declaredWrapperReadings } from "./check-prefix.js";
-import {
-	GIT_CONTROL_FILE_RULE_ID,
-	gitControlFileReason,
-	type OutwardPlaces,
-	SCRATCH_DISPOSABLE_REASON_CODE,
-	SNAPSHOT_RECOVERABLE_REASON_CODE,
-} from "./containment.js";
+import { type OutwardPlaces, SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "./containment.js";
 import { CONFIRMED_POSTURE } from "./contract.js";
 import type { DamageControlMatch, DamageControlRule } from "./damage-control.js";
-import { scanShellLikeDeep } from "./heredoc-scan.js";
 import type { GitHookDriftGuard } from "./hook-drift.js";
 import type { FlowRestrictionSet, InformationFlowPolicy } from "./information-flow.js";
 import { flowRestrictionsForCall } from "./information-flow.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { createEngineAuthority } from "./policy/authority.js";
-import { allowDecision, baseDecision, gateDecision } from "./policy/decisions.js";
+import { baseDecision, gateDecision } from "./policy/decisions.js";
 import { createEngineFloor } from "./policy/floor.js";
 import { compileEngineInformationFlow } from "./policy/flow.js";
+import { createEngineNet } from "./policy/net.js";
 import { createEnginePathPolicies } from "./policy/paths.js";
 import { createEngineResort, WORKER_SANDBOX_CONTAINED_RULE_ID } from "./policy/resort.js";
-import type { DefaultResort, PolicyEngineScope } from "./policy/scope.js";
-import { evaluateBashPolicy, HIDDEN_CONTENT_RULE_ID } from "./policy-bash-net.js";
-import { flowSourceCallFor, operatorAuthorityTargets, pathPolicyTargets } from "./policy-bash-paths.js";
-import { bashCwdArg, commandArg, cwdArg, hasShellOperators, pathArg } from "./policy-call-args.js";
-import {
-	CONTAINED_REASON,
-	containedShellCall,
-	DEFAULT_RESORTED_REASON,
-	DELETE_WITHOUT_SNAPSHOT_RULE_ID,
-	deletesNeedingSnapshot,
-	deletesOnlyScratch,
-	effectiveClassification,
-	LONE_DELETE,
-	LONE_GIT_DISCARD,
-	matchSourcedRule,
-	reachesOutward,
-	runsProjectCommand,
-	SCRATCH_DISPOSABLE_REASON,
-	SNAPSHOT_RECOVERABLE_REASON,
-	yoloRequiredSandbox,
-} from "./policy-damage-resort.js";
-import {
-	damageControlScans,
-	MAX_PATH_SEGMENTS,
-	OVERSIZED_PATH_RULE_ID,
-	oversizedPathToken,
-	rulePackHash,
-} from "./policy-damage-scans.js";
+import type { PolicyEngineScope } from "./policy/scope.js";
+import { HIDDEN_CONTENT_RULE_ID } from "./policy-bash-net.js";
+import { flowSourceCallFor, pathPolicyTargets } from "./policy-bash-paths.js";
+import { commandArg, cwdArg } from "./policy-call-args.js";
+import { containedShellCall, reachesOutward, runsProjectCommand, yoloRequiredSandbox } from "./policy-damage-resort.js";
+import { MAX_PATH_SEGMENTS, OVERSIZED_PATH_RULE_ID, oversizedPathToken, rulePackHash } from "./policy-damage-scans.js";
 import {
 	holdsAtYolo,
 	LOGIN_PATH_PENDING_RULE_ID,
@@ -87,16 +56,11 @@ import {
 	YOLO_SANDBOX_REQUIRED_RULE_ID,
 } from "./policy-floor-scripts.js";
 import { pancodeOwnedTrees } from "./policy-pancode-trees.js";
-import { RG_WALK_BUDGET } from "./policy-read-only-inspectors.js";
 import {
 	createGitControlChecker,
 	createStartupPathChecker,
 	EXECUTION_TOOLS,
-	evaluateWriteRoots,
-	isWriteConfinementEscape,
 	mayRewriteGitConfig,
-	outsideExistingTypedMutationTarget,
-	scratchRootWrite,
 	startupPathPolicyInput,
 	WRITE_ROOT_TOOLS,
 	writeRootViolation,
@@ -108,15 +72,11 @@ import {
 	isSecretBearingPath,
 	SECRET_READ_THEN_FETCH_RULE_ID,
 } from "./read-fetch-taint.js";
-import { isReadScopeTool, readScopeEscape, readScopeExemptRoots } from "./read-scope.js";
+import { readScopeExemptRoots } from "./read-scope.js";
 import type { RejectionMessage } from "./rejection-feedback.js";
-import { ROUTING_PIN_HINT } from "./routing-settings.js";
 import { getCachedBaseRuleset } from "./rule-pack-loader.js";
-import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "./sandbox-escape.js";
 import type { SettingsHomeScope } from "./settings-authority.js";
-import type { MutationCandidate } from "./skill-authority.js";
 import { activePancodeSkillRoots, mutationCandidates } from "./skill-authority.js";
-import { invokesPancodeSkillMutation } from "./skill-mutation-commands.js";
 import { gateProjectSafetyPolicy } from "./workspace-trust.js";
 import { YOLO_FLOOR_RULE_IDS } from "./yolo-floor.js";
 
@@ -417,473 +377,12 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 	const { floorBlock } = createEngineFloor(scope);
 	const { authorityBlock, operatorRuleBlock } = createEngineAuthority(scope, paths);
 	const { resortDamageControl, workerContainedUnrecognized, settleDefault } = createEngineResort(scope);
-
-	/**
-	 * The net for one call. `resort` is the operator's own default (Phase 2c):
-	 * damage control a snapshot can undo yields, a former hard block waits as
-	 * an ask until the hard rails after it have spoken, and a contained call
-	 * meets no ask for what its command text hides.
-	 */
-	const evaluateCall = (
-		rawCall: ClassifierCall,
-		posture: string | undefined,
-		resort?: DefaultResort,
-		homes: SettingsHomeScope | null = resort === undefined ? null : settingsHomes(resort.scratchRoots),
-	): SafetyPolicyDecision => {
-		const call = normalizeCallPaths(rawCall);
-		const rawClassification = scratchRootWrite(classify(call), call, resort?.scratchRoots);
-		const command = commandArg(call.args);
-		// Resolve verify exactly as the tool does: the check id alone is not the
-		// command when the model also supplied argv. Scan and admit that full argv.
-		const verifyArgs = call.tool === ToolNames.Verify ? prepareVerifyArguments(call.args ?? {}) : null;
-		const verifyResolution = verifyArgs === null ? null : resolveVerifyCall(cwd, verifyArgs);
-		const resolvedCheckCwd =
-			verifyResolution?.kind === "catalog" || verifyResolution?.kind === "toolchain" || verifyResolution?.kind === "task"
-				? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, cwd)
-				: null;
-		const callCwd = typeof resolvedCheckCwd === "string" ? resolvedCheckCwd : cwdArg(call.args, cwd);
-		const verifyArgv =
-			verifyResolution === null || verifyArgs === null ? null : verifyResolutionArgv(verifyResolution, verifyArgs, cwd);
-		const verifyCommand = verifyArgv === null ? null : shellJoin(verifyArgv);
-		const scans = (verifyCommand !== null ? [verifyCommand] : damageControlScans(call, rawClassification)).filter(
-			(scan) => scan !== "",
-		);
-		const hit = scans.length > 0 ? matchSourcedRule(scans, sourcedRules) : null;
-		const sorted = resort === undefined ? null : resortDamageControl(scans, rawClassification, command, resort);
-		const classification = sorted?.classification ?? effectiveClassification(rawClassification, hit?.match);
-
-		// Verify carries no command argument; the resolved argv is what runs, and
-		// a refusal or audit row names it.
-		const base = baseDecision(call, classification, callCwd, posture, command ?? verifyCommand);
-
-		// Worker write-root containment (Slice C). A write-class tool whose
-		// target escapes every permitted root is a final block, ranked ahead of
-		// the git/system-modify/path-policy rails so an out-of-root write reports
-		// "write-root" even when the classifier escalated it to system_modify
-		// (e.g. a write outside cwd). No-op unless the run carries writeRoots.
-		const writeRootReason = evaluateWriteRoots(writeRoots, writeRootCwd, call);
-		if (writeRootReason !== null) {
-			return gateDecision("block", base, {
-				ruleId: "write-root",
-				reasonCode: "write-root",
-				reasons: [writeRootReason],
-				policySource: "builtin-classifier",
-			});
-		}
-
-		// Write-confinement is only honest if the run cannot escape the roots by
-		// running an arbitrary command or spawning an unconfined child. Under
-		// active writeRoots, execute-class tools (bash, verify, which run project
-		// scripts) and dispatch (which spawns a worker not bound to these roots)
-		// are blocked outright: they can mutate the filesystem outside the roots.
-		if (writeRoots.length > 0 && isWriteConfinementEscape(call, classification.actionClass, writeRootsOsConfined)) {
-			return gateDecision("block", base, {
-				ruleId: "write-root",
-				reasonCode: "write-root",
-				reasons: [
-					`tool '${call.tool}' (${classification.actionClass}) can mutate the filesystem outside the permitted write roots and is blocked under write-root confinement`,
-				],
-				policySource: "builtin-classifier",
-			});
-		}
-		if (resolvedCheckCwd instanceof Error) {
-			return gateDecision("block", base, {
-				ruleId: "verify-cwd-invalid",
-				reasonCode: "verify-cwd-invalid",
-				reasons: [resolvedCheckCwd.message],
-				policySource: "builtin-classifier",
-			});
-		}
-
-		// An explicit `ask: true` damage-control rule is an authored
-		// confirm rail and takes precedence over classifier escalation for
-		// the same command (sd-01 M3). Without this, the unconditional
-		// git_destructive block made every authored git ask rule dead
-		// config. Commands matched only by classifier patterns, and rules
-		// with `block: true`, stay hard blocks. The ask rail itself runs
-		// only after the fail-closed and path-policy blocks below: hard
-		// blocks always win, and the ask rail decides among survivors.
-		// The operator's default judged every rule in resortDamageControl.
-		const askHit = sorted === null ? (hit?.match.ask === true && hit.match.block !== true ? hit : null) : sorted.askRule;
-		let deferred: DeferredAsk | null = sorted?.ask ?? null;
-		if (
-			sorted === null &&
-			askHit === null &&
-			(classification.actionClass === "git_destructive" ||
-				hit?.match.actionClass === "git_destructive" ||
-				hit?.match.block === true)
-		) {
-			const blockInput: DeferredAsk = {
-				reasonCode: hit ? `damage-control:${hit.match.ruleId}` : "classification:git_destructive",
-				reasons: [...classification.reasons, ...(hit ? [hit.match.reason] : [])],
-				policySource: hit?.source ?? "damage-control:base",
-			};
-			if (hit?.match.ruleId !== undefined) blockInput.ruleId = hit.match.ruleId;
-			if (hit?.match !== undefined) blockInput.match = hit.match;
-			return gateDecision("block", base, blockInput);
-		}
-
-		// A delete is judged by where it lands, at every autonomy level, after the
-		// authored rules so a named catastrophic rule reports itself. The
-		// flag rules this replaces let `rm -v -r /` through, blocked scratch
-		// cleanup, and taught the model that dropping `-f` got around a block.
-		// The operator's default places deletes inside the scratch roots like
-		// ones inside the workspace, and asks for any other instead of refusing.
-		const deleteReasons = command === null ? [] : bashDeleteReasons(command, bashCwdArg(call.args), resort?.scratchRoots);
-		if (deleteReasons.length > 0) {
-			const match: DamageControlMatch = {
-				ruleId: DELETE_TARGET_RULE_ID,
-				reason: `matched ${DELETE_TARGET_RULE_ID}: ${DELETE_TARGET_RULE_DESCRIPTION}`,
-				actionClass: "system_modify",
-				block: true,
-			};
-			const input: DeferredAsk = {
-				ruleId: DELETE_TARGET_RULE_ID,
-				reasonCode: `damage-control:${DELETE_TARGET_RULE_ID}`,
-				reasons: [...deleteReasons, match.reason],
-				match,
-				policySource: "damage-control:base",
-			};
-			if (resort === undefined) return gateDecision("block", base, input);
-			deferred =
-				deferred === null
-					? { ...input, reasons: [...input.reasons, DEFAULT_RESORTED_REASON] }
-					: { ...deferred, reasons: [...deleteReasons, ...deferred.reasons] };
-		}
-		// A delete inside the workspace is undone only by the workspace snapshot
-		// taken before it: without one the operator's default asks for it even
-		// when contained, and with one the call is refused if that snapshot fails.
-		const scratchProjection =
-			resort === undefined || command === null ? null : resolveScratchDeleteOperands(command).command;
-		const workspaceDeletes = scratchProjection === null ? [] : deletesNeedingSnapshot(scratchProjection, cwd);
-		if (resort !== undefined && !resort.snapshots && workspaceDeletes.length > 0) {
-			const reason = `deletes ${workspaceDeletes.slice(0, 3).join(", ")} with no workspace snapshot to undo it: the workspace is not a git work tree or safety.snapshots is off`;
-			deferred =
-				deferred === null
-					? {
-							ruleId: DELETE_WITHOUT_SNAPSHOT_RULE_ID,
-							reasonCode: DELETE_WITHOUT_SNAPSHOT_RULE_ID,
-							reasons: [reason],
-							policySource: "builtin-classifier",
-						}
-					: { ...deferred, reasons: [...deferred.reasons, reason] };
-		}
-		// Leaving the sandbox is what containment exists to bound: a recognized
-		// command asks for it too, so the judge reads the operator's request
-		// first and an escape the operator named passes.
-		if (resort?.leavesSandbox === true) {
-			deferred =
-				deferred === null
-					? {
-							ruleId: SANDBOX_ESCAPE_RULE_ID,
-							reasonCode: SANDBOX_ESCAPE_RULE_ID,
-							reasons: [SANDBOX_ESCAPE_REASON],
-							policySource: "builtin-classifier",
-						}
-					: { ...deferred, reasons: [...deferred.reasons, SANDBOX_ESCAPE_REASON] };
-		}
-		// A delete that lands only inside scratch roots is disposable, and no workspace snapshot covers it.
-		const scratchOnly =
-			resort !== undefined &&
-			scratchProjection !== null &&
-			workspaceDeletes.length === 0 &&
-			deletesOnlyScratch(scratchProjection, resort.scratchRoots);
-		// Every decision below settles the operator's default when it applies.
-		const settle = (decision: SafetyPolicyDecision): SafetyPolicyDecision =>
-			resort === undefined
-				? decision
-				: settleDefault(
-						decision,
-						base,
-						deferred,
-						resort,
-						((sorted?.recoverable ?? null) !== null && !scratchOnly) || workspaceDeletes.length > 0,
-					);
-
-		if (!projectPolicy.valid && EXECUTION_TOOLS.has(call.tool)) {
-			const blockInput: DeferredAsk = {
-				ruleId: "project-policy-invalid",
-				reasonCode: "project-policy-invalid",
-				reasons: [`project safety policy is invalid and execution fails closed: ${projectPolicy.errors.join("; ")}`],
-				policySource: "project-policy-invalid",
-			};
-			if (projectPolicy.hash !== null) blockInput.policyHash = projectPolicy.hash;
-			if (projectPolicy.path !== null) blockInput.projectPolicyPath = projectPolicy.path;
-			return gateDecision("block", base, blockInput);
-		}
-
-		// Editing active instructions is an operator privilege at every autonomy
-		// level, in both the coordinator and the shared worker safety contract.
-		const mutationCommand = call.tool === ToolNames.Bash ? command : verifyCommand;
-		const scannedCommand = mutationCommand;
-		// Reuse the canonical authority boundary scan for parent deletions,
-		// shell cwd changes and aliases that a literal path-policy lookup misses.
-		// Every authority check judges the same targets, so they share one
-		// resolution and one walk memo, both dropped when this call is decided.
-		const walkMemo = createPathWalkMemo();
-		const targets = pathPolicyTargets(
-			verifyCommand === null ? call : { tool: ToolNames.Bash, args: { command: verifyCommand } },
-			callCwd,
-		);
-		const candidates = mutationCandidates(
-			resort === undefined || mutationCommand === null ? targets : operatorAuthorityTargets(targets, mutationCommand),
-			callCwd,
-			mutationCommand,
-			walkMemo,
-		);
-		const authority = authorityBlock(
-			call,
-			callCwd,
-			mutationCommand,
-			scannedCommand,
-			candidates,
-			walkMemo,
-			resort === undefined ? paths.pathPolicy : paths.operatorDeletePolicy(),
-			homes,
-		);
-		if (authority !== null) {
-			const blockInput: DeferredAsk = { ruleId: authority.reasonCode, ...authority };
-			if (authority.policySource === "project-policy") {
-				if (projectPolicy.hash !== null) blockInput.policyHash = projectPolicy.hash;
-				if (projectPolicy.path !== null) blockInput.projectPolicyPath = projectPolicy.path;
-			}
-			return gateDecision("block", base, blockInput);
-		}
-		const startupPath = startupPathHit(call, candidates, resort?.scratchRoots);
-		if (startupPath !== null) {
-			const input = startupPathPolicyInput(startupPath);
-			return settle(posture === CONFIRMED_POSTURE ? allowDecision(base, input) : gateDecision("ask", base, input));
-		}
-		// The contained shell cannot write the repository's hooks, config or git
-		// dir pointers, so under the operator's default a typed write asks for
-		// them too and the safety judge weighs it against the operator's intent.
-		const gitControl = resort === undefined ? null : gitControls.hit(call, candidates);
-		if (gitControl !== null) {
-			const input = {
-				ruleId: GIT_CONTROL_FILE_RULE_ID,
-				reasonCode: GIT_CONTROL_FILE_RULE_ID,
-				reasons: [gitControlFileReason(gitControl)],
-				policySource: "builtin-classifier" as const,
-			};
-			return settle(posture === "confirmed" ? allowDecision(base, input) : gateDecision("ask", base, input));
-		}
-		const outsideReplacement = outsideExistingTypedMutationTarget(call, cwd, classification, posture);
-		if (outsideReplacement !== null) {
-			const input = {
-				ruleId: "outside-file-replacement",
-				reasonCode: "outside-file-replacement",
-				reasons: [
-					`Existing file '${outsideReplacement}' lies outside the workspace; replacing its contents requires operator approval`,
-				],
-				policySource: "builtin-classifier" as const,
-			};
-			return settle(posture === "confirmed" ? allowDecision(base, input) : gateDecision("ask", base, input));
-		}
-		// Project settings carry persistent fleet routing. A model edit is file
-		// level, so it cannot be told apart from a routing change: every mutation
-		// asks at every autonomy level, and a headless denial repeats reasons[0].
-		if (mutatesProjectSettings(cwd, candidates)) {
-			const input = {
-				ruleId: "project-settings-confirm",
-				reasonCode: "project-settings-confirm",
-				reasons: [
-					`Project settings under .pancode/ hold persistent fleet routing and are operator-owned; changing them requires operator approval. ${ROUTING_PIN_HINT}`,
-				],
-				policySource: "builtin-classifier" as const,
-			};
-			return settle(posture === "confirmed" ? allowDecision(base, input) : gateDecision("ask", base, input));
-		}
-
-		// A contained call runs in the main-session sandbox, which bounds what
-		// hidden quoting could reach, so only an uncontained one asks for it.
-		if (
-			scannedCommand !== null &&
-			posture !== "confirmed" &&
-			resort?.contained !== true &&
-			scanShellLikeDeep(scannedCommand).some((token) => token.hiddenContent)
-		) {
-			return settle(
-				gateDecision("ask", base, {
-					ruleId: "bash-hidden-quoting",
-					reasonCode: "bash-hidden-quoting",
-					reasons: ["ambiguous ANSI-C escapes or locale quoting require one-shot operator confirmation"],
-					policySource: "builtin-command-allowlist",
-					execRecognition: "unrecognized",
-				}),
-			);
-		}
-
-		// Managed hub changes can be authorized by the operator. Direct
-		// mutations and all hard path/trust blocks above remain non-overridable.
-		if (
-			mutationCommand !== null &&
-			invokesPancodeSkillMutation(mutationCommand) &&
-			!(posture === "yolo" && askHit !== null)
-		) {
-			const input = {
-				ruleId: "hub-confirm",
-				reasonCode: "hub-confirm",
-				reasons: [
-					posture === "confirmed"
-						? "Hub change confirmed by operator"
-						: posture === "yolo"
-							? "Hub change admitted by yolo"
-							: "Hub changes require one-shot operator confirmation in default",
-				],
-				policySource: "builtin-classifier" as const,
-			};
-			return settle(
-				posture === "confirmed" || posture === "yolo" ? allowDecision(base, input) : gateDecision("ask", base, input),
-			);
-		}
-
-		// The authored ask rail (sd-01 M3) decides only among calls that
-		// survived every hard block above. A confirmed posture admits the
-		// matched command; an unconfirmed one parks it for confirmation.
-		if (askHit !== null && posture !== "confirmed") {
-			return settle(
-				gateDecision("ask", base, {
-					ruleId: askHit.match.ruleId,
-					reasonCode: `damage-control:${askHit.match.ruleId}`,
-					reasons: [...classification.reasons, askHit.match.reason, "damage-control rule requires confirmation"],
-					policySource: askHit.source,
-					match: askHit.match,
-				}),
-			);
-		}
-		if (askHit !== null && posture === "confirmed") {
-			return settle(
-				allowDecision(base, {
-					ruleId: askHit.match.ruleId,
-					reasonCode: `damage-control:${askHit.match.ruleId}`,
-					reasons: [...classification.reasons, askHit.match.reason, "damage-control rule confirmed by operator"],
-					policySource: askHit.source,
-					match: askHit.match,
-				}),
-			);
-		}
-
-		// A lone worktree discard, or a lone delete the judge placed inside the
-		// workspace or a scratch root, runs under the operator's default as soon
-		// as the snapshot that undoes it is taken; it runs nothing else.
-		const undone = sorted?.recoverable ?? null;
-		const lone = command !== null && !hasShellOperators(command) && !/[$`]/u.test(command);
-		const loneDiscard = lone && undone !== null && LONE_GIT_DISCARD.test(command?.trim() ?? "");
-		const loneDelete = lone && resort?.snapshots === true && deferred === null && LONE_DELETE.test(command?.trim() ?? "");
-		if (loneDelete && !loneDiscard && scratchOnly) {
-			return settle(
-				allowDecision(base, {
-					ruleId: undone?.match?.ruleId ?? SCRATCH_DISPOSABLE_REASON_CODE,
-					reasonCode: SCRATCH_DISPOSABLE_REASON_CODE,
-					reasons: [...classification.reasons, SCRATCH_DISPOSABLE_REASON],
-					policySource: "damage-control:base",
-					execRecognition: "recognized",
-					...(undone?.match !== null && undone?.match !== undefined ? { match: undone.match } : {}),
-				}),
-			);
-		}
-		if (loneDiscard || loneDelete) {
-			return settle(
-				allowDecision(base, {
-					ruleId: undone?.match?.ruleId ?? SNAPSHOT_RECOVERABLE_REASON_CODE,
-					reasonCode: SNAPSHOT_RECOVERABLE_REASON_CODE,
-					reasons: [...classification.reasons, SNAPSHOT_RECOVERABLE_REASON],
-					policySource: "damage-control:base",
-					execRecognition: "recognized",
-					recoverable: true,
-					...(undone?.match !== null && undone?.match !== undefined ? { match: undone.match } : {}),
-				}),
-			);
-		}
-
-		if (classification.actionClass === "system_modify") {
-			const input: DeferredAsk = {
-				ruleId: "system-modify-confirm",
-				reasonCode: resort?.contained === true ? "contained:system-modify-confirm" : "system-modify-confirm",
-				reasons: [
-					...classification.reasons,
-					posture === "confirmed"
-						? "system-level change confirmed by operator"
-						: posture === "yolo"
-							? "system-level change admitted by yolo"
-							: resort?.contained === true
-								? CONTAINED_REASON
-								: "at the default autonomy level every change outside the workspace needs your approval",
-				],
-				policySource: "builtin-classifier",
-			};
-			return settle(
-				posture === "confirmed" || posture === "yolo" || resort?.contained === true
-					? allowDecision(base, input)
-					: gateDecision("ask", base, input),
-			);
-		}
-
-		// A verify call that resolves to no argv lists the checks or names the
-		// ids it accepts and runs nothing. Scanning it as `npm run <check>` made
-		// an unknown id a permission ask, which a non-interactive worker turns
-		// into a terminal denial instead of reading the id list it would get.
-		if ((call.tool === ToolNames.Bash || verifyArgv !== null) && classification.actionClass === "execute") {
-			const bash = evaluateBashPolicy(
-				verifyArgv ?? command ?? "",
-				callCwd,
-				cwd,
-				posture,
-				projectPolicy,
-				{
-					exemptRoots: readExemptRoots,
-					memo: walkMemo,
-					readable: (target) =>
-						evaluatePathPolicy(paths.zeroAccessPolicy, "read", target, callCwd, walkMemo).kind === "allow",
-					walkBudget: { remaining: RG_WALK_BUDGET },
-					notes: [],
-				},
-				resort?.contained === true,
-				workerSandboxContained && call.projection !== "mcp-server",
-			);
-			// A typed verifier still runs through the same command safety scan.
-			// Unrecognized checks are left to the autonomy mapping: default asks,
-			// while yolo admits them headlessly.
-			if (bash.kind === "block") return gateDecision("block", base, bash);
-			const scanned =
-				call.projection === "mcp-server"
-					? mcpExecutePolicy(bash)
-					: workerContainedUnrecognized(bash, call, classification, command, posture);
-			if (scanned.kind === "ask") return settle(gateDecision("ask", base, scanned));
-			return settle(allowDecision(base, scanned));
-		}
-
-		const allowInput: DeferredAsk = {
-			reasonCode: "allowed",
-			reasons: classification.reasons,
-			policySource: hit?.source ?? "none",
-		};
-		if (hit?.match.ruleId !== undefined) allowInput.ruleId = hit.match.ruleId;
-		if (hit?.match !== undefined) allowInput.match = hit.match;
-		// Catalog argv already went through canonical command recognition above.
-		// Package scripts and the frontend validator retain their fixed typed surface.
-		if (classification.actionClass === "execute") allowInput.execRecognition = "recognized";
-		// Search scope: the zero-access list above is the only path rail a
-		// read-class tool meets, so a path through a link or a plain `..` used
-		// to be read, listed, and searched at every level. The net still passes
-		// it; the flag lets the autonomy mapping ask in default mode. The
-		// operator's own default reads anywhere a secret is not.
-		if (isReadScopeTool(call.tool) && posture !== "confirmed" && resort === undefined) {
-			const escaped = readScopeEscape(pathArg(call.args) ?? ".", callCwd, cwd, readExemptRoots, walkMemo);
-			if (escaped !== null) {
-				allowInput.readScope = "outside-workspace";
-				allowInput.reasons = [...allowInput.reasons, `read-path-outside-workspace: ${escaped}`];
-			}
-		}
-		// Outside the operator's own scopes the net only marks a typed write to
-		// a git control path; admission asks the main agent when a worker at
-		// default made it. A yolo posture admits it unread.
-		if (resort === undefined && posture !== "yolo") {
-			const gitControl = gitControls.hit(call, candidates);
-			if (gitControl !== null) allowInput.gitControl = gitControl;
-		}
-		return settle(allowDecision(base, allowInput));
-	};
+	const { evaluateCall } = createEngineNet(scope, paths, {
+		authorityBlock,
+		resortDamageControl,
+		workerContainedUnrecognized,
+		settleDefault,
+	});
 
 	/** The command a call runs and the directory it runs from, as the floor and the net judge them. */
 	const commandUnderJudgment = (call: ClassifierCall): { callCwd: string; judgedCommand: string | null } => {
@@ -1351,49 +850,3 @@ function taskGatePolicy<T extends Pick<SafetyPolicyDecision, "kind" | "execRecog
 		execRecognition: "recognized",
 	};
 }
-
-/** Rule id of an execute-class MCP tool call, whose admission the autonomy level decides. */
-export const MCP_EXECUTE_RULE_ID = "mcp-execute";
-
-/**
- * An execute-class MCP tool call through its launch vector's shell scan. The
- * scan's rails still block or ask, but no recognition of the launch command,
- * by the allowlist or an approved project policy, says anything about the
- * tool call, so an allowed call is never recognized and carries the MCP trust
- * rule rather than a bash or project rule.
- */
-function mcpExecutePolicy<T extends Pick<SafetyPolicyDecision, "kind">>(bash: T): T {
-	if (bash.kind !== "allow") return bash;
-	return {
-		...bash,
-		ruleId: MCP_EXECUTE_RULE_ID,
-		reasonCode: MCP_EXECUTE_RULE_ID,
-		reasons: [
-			"an execute-class MCP tool call runs on its trusted server's own process, outside the main-session sandbox; the autonomy level decides admission",
-		],
-		policySource: "mcp-trust",
-		execRecognition: "unrecognized",
-	};
-}
-
-/**
- * The roots stay lexical: `cwd` is already canonical and the settings loader
- * refuses a symlinked `.pancode`, so resolving them would only add the two
- * realpath calls the admission fs budget forbids. A candidate's resolved path
- * still catches an alias that lands on either file.
- */
-function mutatesProjectSettings(cwd: string, candidates: ReadonlyArray<MutationCandidate>): boolean {
-	const roots = [path.join(cwd, ".pancode", "settings.yaml"), path.join(cwd, ".pancode", "settings.local.yaml")];
-	return candidates.some((candidate) =>
-		roots.some((root) =>
-			[candidate.lexical, candidate.resolved].some(
-				(location) =>
-					isSameOrDescendant(location, root) || (candidate.operation === "delete" && isSameOrDescendant(root, location)),
-			),
-		),
-	);
-}
-
-const DELETE_TARGET_RULE_ID = "delete-outside-workspace";
-const DELETE_TARGET_RULE_DESCRIPTION =
-	"deletes a path outside the workspace, the workspace root or its .git, or a path named only at run time, through rm, rmdir, unlink or find however quoted or wrapped";
