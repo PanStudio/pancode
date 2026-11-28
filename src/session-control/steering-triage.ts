@@ -24,6 +24,7 @@ import { STEER_RELATIONS, STEER_URGENCIES } from "../core/steering-vocabulary.js
 import type { SystemOne } from "../domains/system-one/index.js";
 import type { TriagePick } from "../domains/system-one/points/index.js";
 import { triagePoint } from "../domains/system-one/points/index.js";
+import { budgetsResponsesOutput, reasoningRoomTokens } from "../engine/apis/output-budget.js";
 import type { QueuedChatMessage, QueuedMessageKind } from "./turn-queues.js";
 
 /** What a round reads of System One. */
@@ -32,19 +33,12 @@ export type TriageSystemOne = Pick<SystemOne, "bound" | "ask">;
 export const TRIAGE_SCHEMA_NAME = "pancode_steering_triage";
 /** Output tokens the verdict JSON itself needs. */
 const TRIAGE_MAX_TOKENS = 600;
-/** Reasoning room a non-off triage level adds on top of the verdict's, so thinking cannot spend the answer. */
-const TRIAGE_REASONING_TOKENS: Readonly<Record<Exclude<ThinkingLevel, "off">, number>> = {
-	minimal: 1024,
-	low: 2048,
-	medium: 8192,
-	high: 16384,
-	xhigh: 32768,
-	max: 32768,
-};
-
-/** The output cap of a triage round at `level`: the verdict's room, plus reasoning room when thinking is on. */
-export function triageMaxTokens(level: ThinkingLevel): number {
-	return level === "off" ? TRIAGE_MAX_TOKENS : TRIAGE_MAX_TOKENS + TRIAGE_REASONING_TOKENS[level];
+/**
+ * The output cap a triage round asks at `level`: the verdict's room, plus reasoning room when thinking is on. On a
+ * Responses route the round's own answer cap adds that room (`answerOutputCap`), so it is not added twice.
+ */
+export function triageMaxTokens(api: string, level: ThinkingLevel): number {
+	return budgetsResponsesOutput(api) ? TRIAGE_MAX_TOKENS : TRIAGE_MAX_TOKENS + reasoningRoomTokens(level);
 }
 /** A `stop` below this confidence is marked, never acted on. */
 export const TRIAGE_STOP_MIN_CONFIDENCE = 0.8;
