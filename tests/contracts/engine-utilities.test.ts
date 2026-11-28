@@ -120,3 +120,19 @@ test("prompt arguments retain quoted, positional, slice and raw substitution sem
 	// biome-ignore lint/suspicious/noTemplateCurlyInString: These are prompt placeholders passed to the substitution API.
 	strictEqual(substituteArgs("$1|${@:1:1}", ["$@", "b"]), "$@|$@");
 });
+
+test("parseCommandArgs preserves mid-word apostrophes, unclosed quotes, and escaped quotes (C250)", () => {
+	deepStrictEqual(parseCommandArgs("why doesn't the user's cache work"), [
+		"why",
+		"doesn't",
+		"the",
+		"user's",
+		"cache",
+		"work",
+	]);
+	deepStrictEqual(parseCommandArgs("'tis the season"), ["'tis", "the", "season"]);
+	deepStrictEqual(parseCommandArgs('say "quoted \\"text\\""'), ["say", 'quoted "text"']);
+	deepStrictEqual(parseCommandArgs("say 'it\\'s fine'"), ["say", "it's fine"]);
+	deepStrictEqual(parseCommandArgs('"C:\\dir\\file"'), ["C:\\dir\\file"]);
+	deepStrictEqual(parseCommandArgs('unclosed "trailing'), ["unclosed", '"trailing']);
+});
