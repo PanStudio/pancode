@@ -2,13 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import type {
-	LedgerEntry,
-	LedgerProposal,
-	LedgerRefusalCode,
-	LedgerWireEntry,
-} from "../../lib/worker-wire/agentives.js";
-import type { LedgerDelivery } from "../../lib/worker-wire/peer-data.js";
+import type { LedgerEntry, LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import {
 	type AgentLedger,
 	type AttemptEnd,
@@ -29,6 +23,7 @@ import { AdmissionTimedOutError } from "./admission-error.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { RunResult } from "./types.js";
+import type { WorkerLedgerLink } from "./worker-channel/ledger-pager.js";
 
 /**
  * One attempt's seat on its collective. The seat is assigned before the worker spawns, joined once the run has an
@@ -44,8 +39,8 @@ export interface AttemptLedgerSeat {
 	readonly board: boolean;
 	ingress: LedgerIngress | null;
 	run: string | null;
-	/** Ledger head when this attempt joined, bounding peer-data delivery so pre-join messages are never replayed. */
-	joinedAtSeq: number | null;
+	/** The ledger head once the seat joined: addressed messages after it reach the worker as peer data. */
+	joinedAt: number;
 }
 
 export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
@@ -67,7 +62,7 @@ export async function seatAttempt(
 			.collective(ref.collective)
 			?.attempts.some((view) => view.id === held?.attempt && view.member === held.member && view.end === undefined);
 		const { member, attempt } = open === true && held !== undefined ? held : assignSeat(ledger, ref);
-		return { ledger, ref, member, attempt, board, ingress: null, run: null, joinedAtSeq: null };
+		return { ledger, ref, member, attempt, board, ingress: null, run: null, joinedAt: 0 };
 	} catch (error) {
 		reportDispatchDiagnostic(`seat run on agent ledger ${ref.id}`, error);
 		return null;
@@ -86,7 +81,7 @@ export function seatRequest(
 export function holdRetrySeat(seat: AttemptLedgerSeat | null): AttemptLedgerSeat | null {
 	if (seat === null) return null;
 	try {
-		return { ...seat, ...assignSeat(seat.ledger, seat.ref), ingress: null, run: null, joinedAtSeq: null };
+		return { ...seat, ...assignSeat(seat.ledger, seat.ref), ingress: null, run: null, joinedAt: 0 };
 	} catch (error) {
 		reportDispatchDiagnostic(`hold retry seat on agent ledger ${seat.ref.id}`, error);
 		return null;
@@ -108,7 +103,7 @@ export function joinAttemptSeat(seat: AttemptLedgerSeat, join: Omit<SeatJoin, "m
 	try {
 		seat.ingress = joinSeat(seat.ledger, seat.ref.collective, { ...join, member: seat.member, attempt: seat.attempt });
 		seat.run = join.run;
-		seat.joinedAtSeq = seat.ledger.source.entries.at(-1)?.seq ?? 0;
+		seat.joinedAt = seat.ledger.source.entries.at(-1)?.seq ?? 0;
 		return true;
 	} catch (error) {
 		reportDispatchDiagnostic(`join run ${join.run} to agent ledger ${seat.ref.id}`, error);
@@ -164,27 +159,24 @@ function postView(entry: LedgerEntry, agentOf: (member: string | undefined) => s
 	};
 }
 
-/** The member's own page source and a wake on every append. Returns the unsubscribe. */
+/**
+ * The member's own page source and a wake on every append. A joined seat whose runtime takes peer data is also handed
+ * the messages addressed to it after the join (spec 5.3). Returns the unsubscribe.
+ */
 export function followSeat(
 	seat: AttemptLedgerSeat,
-	link: {
-		attach(
-			source: ReturnType<typeof memberPageSource>,
-			deliver?: (entries: ReadonlyArray<LedgerWireEntry>) => LedgerDelivery[],
-		): void;
-		wake(): void;
-	},
+	link: Pick<WorkerLedgerLink, "attach" | "wake">,
 	flowAdmits: (set: FlowRestrictionSet) => boolean,
-	options?: { deliverPeerData?: boolean },
+	peerData: boolean,
 ): () => void {
 	if (!seat.board) return () => {};
-	const deliver =
-		options?.deliverPeerData === true
+	const delivery =
+		peerData && seat.ingress !== null
 			? createPeerDelivery({
 					recipient: { kind: "member", collective: seat.ref.collective, member: seat.member },
-					after: seat.joinedAtSeq ?? seat.ledger.source.entries.at(-1)?.seq ?? 0,
-				}).select
-			: undefined;
+					after: seat.joinedAt,
+				})
+			: null;
 	link.attach(
 		memberPageSource(seat.ledger, {
 			role: "member",
@@ -192,7 +184,7 @@ export function followSeat(
 			member: seat.member,
 			flowAdmits,
 		}),
-		deliver,
+		delivery === null ? undefined : (entries) => delivery.select(entries),
 	);
 	return seat.ledger.onAppend(() => link.wake());
 }

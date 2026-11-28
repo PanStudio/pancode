@@ -180,7 +180,7 @@ describe("ledger pager", () => {
 
 			ok(joinAttemptSeat(receiver, { ...joinMeta, run: "run-receiver-1" }));
 			const { pager, sent } = channel();
-			const stopFollow = followSeat(receiver, pager, () => true, { deliverPeerData: true });
+			const stopFollow = followSeat(receiver, pager, () => true, true);
 			try {
 				// Initial snapshot includes before-join on the board, with no peer-data delivery.
 				ok(sent.some((frame) => frame.entries.some((e) => e.id === beforeJoin.entry.id)));
@@ -203,12 +203,14 @@ describe("ledger pager", () => {
 					["after-join"],
 				);
 
-				// Retry attempt joins at a newer head: neither pre-join nor first-attempt messages replay as new.
+				// Retry attempt resets joinedAt and joins at a newer head: neither pre-join nor first-attempt messages replay as new.
 				const retry = holdRetrySeat(receiver);
 				ok(retry !== null);
+				strictEqual(retry.joinedAt, 0);
 				ok(joinAttemptSeat(retry, { ...joinMeta, run: "run-receiver-2" }));
+				ok(retry.joinedAt > receiver.joinedAt);
 				const retryChannel = channel();
-				const stopRetry = followSeat(retry, retryChannel.pager, () => true, { deliverPeerData: true });
+				const stopRetry = followSeat(retry, retryChannel.pager, () => true, true);
 				try {
 					deepStrictEqual(
 						retryChannel.sent.flatMap((frame) => frame.deliver ?? []),
@@ -231,7 +233,7 @@ describe("ledger pager", () => {
 
 				// A worker without peerData capability gets board pages without deliver[].
 				const noPeerChannel = channel();
-				const stopNoPeer = followSeat(retry, noPeerChannel.pager, () => true, { deliverPeerData: false });
+				const stopNoPeer = followSeat(retry, noPeerChannel.pager, () => true, false);
 				try {
 					const ignored = sender.ledger.propose(sender.ingress, {
 						collective: opened.collective,
