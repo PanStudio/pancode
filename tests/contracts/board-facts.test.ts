@@ -169,7 +169,7 @@ test("views: Data, Chart and Experiment documents validate, with and without fac
 	writeFileSync(join(dir, "broken.json"), "{");
 	for (const sessionId of [null, "no-such-session"]) {
 		for (const view of boardFactViews({ cwd: root, sessionId })) {
-			for (const arg of [undefined, "d0", "f0"]) {
+			for (const arg of [undefined, "d0", "f0", "e0"]) {
 				const document = await view.load(arg);
 				const checked = validateBoardView(document);
 				ok(checked.ok, `${view.id} ${arg ?? ""}: ${checked.ok ? "" : checked.reason}`);
@@ -179,6 +179,8 @@ test("views: Data, Chart and Experiment documents validate, with and without fac
 	const experiment = await boardFactViews({ cwd: root, sessionId: null })
 		.find((view) => view.id === "experiment")
 		?.load();
-	const table = experiment?.sections.find((section) => section.kind === "table");
-	strictEqual(table?.kind === "table" ? table.highlight : null, 0);
+	const runs = experiment?.sections.find((section) => section.kind === "status");
+	deepStrictEqual(runs?.kind === "status" ? runs.rows.map((row) => [row.label, row.state, row.open]) : null, [
+		["★ DecisionTreeClassifier → Loss", "fail", "e0"],
+	]);
 });

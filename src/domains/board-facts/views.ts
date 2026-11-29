@@ -275,52 +275,97 @@ function metricNumber(value: number): number {
 	return Number(value.toPrecision(4));
 }
 
-/** Model runs in this project, newest first; ★ marks the best run per target and metric, the newest best is highlighted. */
-function experimentView(input: BoardFactsInput): BoardViewDocument {
+function beatsBaseline(experiment: ExperimentFact): boolean | null {
+	if (experiment.baseline === undefined) return null;
+	return experiment.metric.better === "higher"
+		? experiment.metric.value > experiment.baseline.value
+		: experiment.metric.value < experiment.baseline.value;
+}
+
+function scoreText(experiment: ExperimentFact): string {
+	const score = `${experiment.metric.name} ${metricNumber(experiment.metric.value)}`;
+	return experiment.baseline === undefined
+		? `${score}, no baseline`
+		: `${score} vs ${experiment.baseline.name} ${metricNumber(experiment.baseline.value)}`;
+}
+
+function runDrill(
+	fact: BoardFact,
+	experiment: ExperimentFact,
+	best: boolean,
+	input: BoardFactsInput,
+): BoardViewDocument {
+	const verdict = beatsBaseline(experiment);
+	const rows = [
+		{ key: "Model", value: experiment.model },
+		{ key: "Target", value: experiment.target },
+		{ key: "Score", value: `${scoreText(experiment)} (${experiment.metric.better} is better)` },
+		{
+			key: "Baseline",
+			value: verdict === null ? "none recorded" : verdict ? "beaten on the test data" : "not beaten",
+		},
+		{ key: "Split", value: experiment.split },
+		{ key: "Leakage", value: experiment.leakage.length > 0 ? experiment.leakage.join("; ") : "none flagged" },
+		...(best ? [{ key: "Best", value: `best ${experiment.metric.name} for ${experiment.target}` }] : []),
+		...(fact.source !== undefined ? [{ key: "Source", value: fact.source }] : []),
+		{ key: "Recorded", value: `${wallClockLocal(fact.at, input.now)}${fact.stale ? ", source changed since" : ""}` },
+	];
+	return document(
+		"Experiment",
+		`${experiment.model} → ${experiment.target}`,
+		[
+			{
+				kind: "keyValue",
+				rows: rows.map((row) => ({ key: row.key, value: clip(row.value, BOARD_VIEW_LIMITS.valueChars) })),
+			},
+			{
+				kind: "table",
+				title: `Features (${experiment.features.length})`,
+				columns: ["Feature"],
+				rows: experiment.features.map((feature) => [feature]),
+			},
+		],
+		input.now,
+	);
+}
+
+/**
+ * Model runs in this project, newest first, one openable row each so the view reads at 40 columns: ★ marks the best
+ * run per target and metric, a run that does not beat its baseline or carries leakage flags reads as failed, and
+ * `e<n>` opens run n with its features, split and flags.
+ */
+function experimentView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	const { facts, now } = input;
 	const runs = facts.facts.flatMap((fact) =>
 		fact.kind === "experiment" ? [{ fact, experiment: fact.experiment }] : [],
 	);
 	const best = bestRuns(runs);
-	const shown = runs.slice(0, BOARD_VIEW_LIMITS.tableRows);
-	const highlight = shown.findIndex((run) => best.has(run.fact));
-	const rows = shown.map(({ fact, experiment }) => {
-		const vsBaseline =
-			experiment.baseline === undefined ? null : metricNumber(experiment.metric.value - experiment.baseline.value);
-		const features =
-			experiment.features.length <= 3
-				? experiment.features.join(", ")
-				: `${experiment.features.slice(0, 3).join(", ")} +${experiment.features.length - 3}`;
+	const pick = arg === undefined ? null : /^e(\d+)$/u.exec(arg);
+	if (pick !== null) {
+		const run = runs[Number(pick[1])];
+		if (run === undefined) return boardFailureDocument("Experiment", `no model run ${arg} in this project`);
+		return runDrill(run.fact, run.experiment, best.has(run.fact), input);
+	}
+	const rows: BoardStatusRow[] = runs.slice(0, BOARD_VIEW_LIMITS.statusRows).map(({ fact, experiment }, index) => {
+		const verdict = beatsBaseline(experiment);
 		const flags = [
-			...(best.has(fact) ? ["★ best"] : []),
-			...(experiment.leakage.length > 0 ? [`leakage: ${experiment.leakage.join("; ")}`] : []),
+			...(experiment.leakage.length > 0 ? [`leakage flagged (${experiment.leakage.length})`] : []),
 			...(fact.stale ? ["stale"] : []),
 		];
-		return [
-			wallClockLocal(fact.at, now),
-			clip(experiment.model, 400),
-			clip(experiment.target, 400),
-			clip(features, 400),
-			clip(experiment.split, 400),
-			experiment.metric.name,
-			metricNumber(experiment.metric.value),
-			experiment.baseline === undefined ? null : metricNumber(experiment.baseline.value),
-			vsBaseline,
-			clip(flags.join(" · "), 400),
-		];
+		return {
+			label: clip(`${best.has(fact) ? "★ " : ""}${experiment.model} → ${experiment.target}`, BOARD_VIEW_LIMITS.labelChars),
+			state: verdict === false || experiment.leakage.length > 0 ? "fail" : verdict === null ? "pending" : "ok",
+			detail: clip(
+				[scoreText(experiment), `${experiment.features.length} features`, ...flags, wallClockLocal(fact.at, now)].join(
+					" · ",
+				),
+				DETAIL_MAX,
+			),
+			open: `e${index}`,
+		};
 	});
 	const sections: BoardSection[] = [
-		...(rows.length > 0
-			? [
-					{
-						kind: "table" as const,
-						title: "Model runs",
-						columns: ["When", "Model", "Target", "Features", "Split", "Metric", "Value", "Baseline", "vs baseline", "Flags"],
-						rows,
-						...(highlight >= 0 ? { highlight } : {}),
-					},
-				]
-			: []),
+		...(rows.length > 0 ? [{ kind: "status" as const, title: "Model runs, newest first", rows }] : []),
 		...ignoredNote(facts),
 	];
 	return document("Experiment", runs.length === 1 ? "1 model run" : `${runs.length} model runs`, sections, now);
