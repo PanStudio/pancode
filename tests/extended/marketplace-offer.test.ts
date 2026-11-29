@@ -83,6 +83,12 @@ describe("contracts/marketplace-offer matcher", () => {
 		strictEqual(match.matchedTrigger, "merge conflict");
 	});
 
+	it("matches a Greek trigger typed without tonos or in capitals", () => {
+		const greek = entry({ triggers: ["ομαδοποίηση πελατών"] });
+		for (const text of ["κάνε ομαδοποίηση πελατών", "κανε ομαδοποιηση πελατων", "ΟΜΑΔΟΠΟΙΗΣΗ ΠΕΛΑΤΩΝ"])
+			strictEqual(scorePromotionEntry(text, greek)?.matchedTrigger, "ομαδοποίηση πελατών", text);
+	});
+
 	it("stays silent on weak overlap and greetings", () => {
 		strictEqual(scorePromotionEntry("hello there", entry()), null);
 		strictEqual(scorePromotionEntry("rename this variable", entry()), null);
