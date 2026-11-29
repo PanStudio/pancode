@@ -298,10 +298,9 @@ export async function probeGitAsync(cwd: string): Promise<GitProbeResult> {
 }
 
 /**
- * Branch, dirty flag, and remote only. After the work-tree gate, the
- * ignored-workspace gate and the three fact probes run concurrently and off the
- * loop. This is what the interactive footer polls and re-reads at the end of
- * every turn.
+ * Branch, dirty flag, and remote only. After the work-tree and ignored-workspace
+ * gates, the three fact probes run concurrently and off the loop. This is what
+ * the interactive footer polls and re-reads at the end of every turn.
  */
 export async function probeGitStatusAsync(cwd: string): Promise<GitStatusProbeResult> {
 	const kept = settledFacts.get(cwd);
@@ -311,15 +310,15 @@ export async function probeGitStatusAsync(cwd: string): Promise<GitStatusProbeRe
 		const inside = await gateAsync(cwd, ["rev-parse", "--is-inside-work-tree"]);
 		if (inside.timedOut) return UNDETERMINED_STATUS_PROBE;
 		if (inside.out !== "true") return EMPTY_STATUS_PROBE;
+		const ignored = await gateAsync(cwd, ["check-ignore", "--quiet", "--", "."]);
+		if (ignored.timedOut) return UNDETERMINED_STATUS_PROBE;
+		if (ignored.out !== null) return EMPTY_STATUS_PROBE;
 	}
-	const [ignored, branch, status, remoteRaw] = await Promise.all([
-		settled === null ? gateAsync(cwd, ["check-ignore", "--quiet", "--", "."]) : null,
+	const [branch, status, remoteRaw] = await Promise.all([
 		gateAsync(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
 		statusAsync(cwd),
 		settled === null ? gitOkAsync(cwd, ["remote", "get-url", "origin"]) : null,
 	]);
-	if (ignored?.timedOut === true) return UNDETERMINED_STATUS_PROBE;
-	if (ignored !== null && ignored.out !== null) return EMPTY_STATUS_PROBE;
 	if (branch.timedOut) return UNDETERMINED_STATUS_PROBE;
 	if (settled !== null && branch.out === null) {
 		// Git no longer names a branch here, which is also what a removed repository looks like: ask in full.
