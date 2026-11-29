@@ -18,7 +18,8 @@
 #      dependency tree the release was tested with.
 #   4. Writes a small launcher (default ~/.local/bin/pancode) that runs the
 #      new version, replacing it atomically and keeping the previous version
-#      for --rollback.
+#      for --rollback. A launcher an earlier version wrote beside it for this
+#      install root, for a command this version does not ship, is removed.
 #
 # Shell startup files are edited only with --modify-path. Proxies are honored
 # through https_proxy/http_proxy (curl and wget both read them).
@@ -825,7 +826,7 @@ main() {
 
 	if [ "$dry_run" = 1 ]; then
 		log "would unpack the bundle into $install_root/versions/<version>"
-		log "would write $launcher and $install_root/install.json, then run: $launcher upgrade --post-install"
+		log "would write $launcher and $install_root/install.json, remove launchers this installer wrote beside it for commands this version does not ship, then run: $launcher upgrade --post-install"
 		# The same prefix checks as a real run, so a dry run that passes names no blocker the install then hits.
 		check_writable_dir "install dir" "$install_root" "--install-dir or PANCODE_INSTALL_DIR"
 		check_writable_dir "bin dir" "$bin_dir" "--bin-dir or PANCODE_BIN_DIR"

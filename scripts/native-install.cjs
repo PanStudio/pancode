@@ -253,6 +253,55 @@ function writeLauncher(root, node, launcher) {
 	return cmd;
 }
 
+// The install root a launcher of this installer runs: the quoted argument after its launch verb, or the bin verb
+// of the per-command launchers 0.9.1 wrote, in the sh form or the Windows .cmd form.
+function launcherRoot(text) {
+	const posix = /^exec '(?:[^']|'\\'')*' '(?:[^']|'\\'')*' (?:bin|launch) '((?:[^']|'\\'')*)'/mu.exec(text);
+	if (posix) return posix[1].replaceAll("'\\''", "'");
+	const cmd = /^"[^"]*" "[^"]*" (?:bin|launch) "([^"]*)"/mu.exec(text);
+	return cmd ? cmd[1] : null;
+}
+
+// A version ships one command, the launcher activation just wrote (pancode, or on Windows pancode.exe with its
+// pancode.launch, or pancode.cmd). Every other launcher an earlier version wrote beside it for this root goes, so
+// none is left running a version prune collects: a regular file with the mark that runs this root. A file without
+// the mark, a symlink or another root's launcher stays.
+function removeRetiredLaunchers(root, launcher) {
+	const command = (name) => {
+		const stem = name.replace(/\.(?:cmd|exe)$/iu, "");
+		return process.platform === "win32" ? stem.toLowerCase() : stem;
+	};
+	const shipped = command(path.basename(launcher));
+	const bin = path.dirname(launcher);
+	let names;
+	try {
+		names = fs.readdirSync(bin);
+	} catch (error) {
+		process.stderr.write(`[install] could not list ${bin} for launchers this version does not ship: ${error.code}\n`);
+		return;
+	}
+	for (const name of names) {
+		if (command(name) === shipped) continue;
+		const file = path.join(bin, name);
+		let owner = null;
+		try {
+			const info = fs.lstatSync(file);
+			if (!info.isFile() || info.size > 64 * 1024) continue;
+			const text = fs.readFileSync(file, "utf8");
+			if (text.includes(MARK)) owner = launcherRoot(text);
+		} catch {
+			// A file this user cannot read is not known to be this installer's.
+		}
+		if (owner === null || !samePath(owner, root)) continue;
+		try {
+			fs.rmSync(file);
+			process.stdout.write(`[install] removed ${file}, a launcher this version does not ship\n`);
+		} catch (error) {
+			process.stderr.write(`[install] could not remove ${file}: ${error.code || error.message}\n`);
+		}
+	}
+}
+
 function checkCandidate(node, prefix, postInstall, echo = true) {
 	for (const args of [[entry(prefix), "--version"], ...(postInstall ? [[entry(prefix), "doctor", "--json"]] : [])]) {
 		const result = spawnSync(node, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024 });
@@ -933,6 +982,7 @@ async function main() {
 			2,
 		)}\n`,
 	);
+	removeRetiredLaunchers(root, launcher);
 	pruneQuietly(root, []);
 	process.stdout.write(
 		`[install] background updates ${autoUpdate === "1" && (!pin || pin === "-") ? "enabled" : "disabled"}${pin && pin !== "-" ? `; pinned ${pin}` : ""}${previous ? "; previous version retained for rollback and running sessions" : ""}\n`,
