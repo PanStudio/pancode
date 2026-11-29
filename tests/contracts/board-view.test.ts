@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
+import { layoutBoardView } from "../../src/core/views/board-layout.js";
 import { BOARD_VIEW_LIMITS, BOARD_VIEW_SCHEMA, validateBoardView } from "../../src/core/views/board-view.js";
 
 const valid = {
@@ -36,6 +37,48 @@ describe("board view document", () => {
 		const result = validateBoardView(structuredClone(valid));
 		strictEqual(result.ok, true);
 		if (result.ok) deepStrictEqual(result.document, valid);
+	});
+
+	it("takes one open word or null per table row and lays out only the words as openable rows", () => {
+		const table = {
+			kind: "table",
+			columns: ["lab", "passed"],
+			rows: [
+				["D8", 3],
+				["D9", 2],
+				["total", 5],
+			],
+		};
+		strictEqual(
+			reason({ ...valid, sections: [{ ...table, open: ["d8", "d9"] }] }),
+			"document.sections[0].open must hold one entry per row (3)",
+		);
+		strictEqual(
+			reason({ ...valid, sections: [{ ...table, open: ["d8", "d 9", null] }] }),
+			"document.sections[0].open[1] must be one word of letters, digits, '.', '_', ':' or '-'",
+		);
+		const result = validateBoardView({ ...valid, sections: [{ ...table, open: ["d8", "d9", null] }] });
+		strictEqual(result.ok, true);
+		if (!result.ok) return;
+		const rows = layoutBoardView(result.document, {
+			width: 40,
+			measure: { cells: (text) => text.length, fit: (text, cells) => text.slice(0, cells), wrap: (text) => [text] },
+			glyphs: {
+				ok: "+",
+				fail: "x",
+				pending: "o",
+				skipped: "-",
+				opens: ">",
+				highlight: "*",
+				image: "*",
+				rule: "-",
+				ellipsis: ".",
+			},
+		});
+		deepStrictEqual(
+			rows.flatMap((row) => (row.open === undefined ? [] : [row.open])),
+			["d8", "d9"],
+		);
 	});
 
 	it("refuses an unknown key with its path", () => {
