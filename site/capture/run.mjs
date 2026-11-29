@@ -19,9 +19,9 @@
 // prefix from `npm install -g --prefix <dir> @panstudio/pancode@beta` (or a packed
 // candidate), which doctor reports as an npm global install. --build-note says
 // where a build that is not a release came from.
-// A scenario with `profile: "configured"` has one target, spec.copilot: the
+// A scenario with `profile: "configured"` has one connection, spec.copilot: the
 // copilot-sdk runtime on GitHub Copilot. A scenario with `login` starts with no
-// target and finds that login itself. Both copy the operator's Copilot login
+// connection and finds that login itself. Both copy the operator's Copilot login
 // (copilot-login.mjs) into the scratch home and need --components, the PanCode
 // components directory a scratch `pancode programs install copilot-sdk` filled; it
 // is bound read-only, so the SDK is installed once and never into a real home.
@@ -248,22 +248,22 @@ function prepareHome(dir, scenario) {
 }
 
 // The Copilot login alone (mode 0600) in the scratch home's ~/.copilot. A
-// configured scenario adds the one copilot target as chat and fleet default; a
+// configured scenario adds the one copilot connection as chat and fleet default; a
 // `login` scenario starts from the login alone, so first launch or guided setup
 // finds it. Settings stay as the scenario lists them.
 function writeCopilotHome(home, scenario) {
 	mkdirSync(join(home, ".copilot"), { recursive: true });
 	writeFileSync(join(home, ".copilot/config.json"), `${JSON.stringify(copilot.login, null, 2)}\n`, { mode: 0o600 });
-	const { target, runtime, model } = spec.copilot;
+	const { connection, runtime, model } = spec.copilot;
 	writeFileSync(
 		join(home, ".config/pancode/settings.yaml"),
 		[
 			"version: 2",
 			...(scenario.profile === "configured"
 				? [
-						`targets: [ { id: ${target}, runtime: ${runtime}, defaultModel: ${model} } ]`,
-						`chat: { target: ${target}, model: ${model} }`,
-						`fleet: { default: { target: ${target}, model: ${model} } }`,
+						`connections: [ { id: ${connection}, runtime: ${runtime}, defaultModel: ${model} } ]`,
+						`chat: { connection: ${connection}, model: ${model} }`,
+						`fleet: { default: { connection: ${connection}, model: ${model} } }`,
 					]
 				: []),
 			...(scenario.settings ?? []),

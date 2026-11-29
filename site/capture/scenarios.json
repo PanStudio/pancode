@@ -8,10 +8,10 @@
 		"palette": "#000000:#ff6b60:#61e165:#f2b106:#1994f4:#c3affe:#06b28c:#d6d2c7:#837f76:#ff6b60:#61e165:#f2b106:#4aa8ff:#c3affe:#07e4b4:#f1eee6"
 	},
 	"copilot": {
-		"target": "copilot",
+		"connection": "copilot",
 		"runtime": "copilot-sdk",
 		"model": "gpt-6-luna",
-		"source": "GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk)"
+		"source": "GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk)"
 	},
 	"scenarios": [
 		{
