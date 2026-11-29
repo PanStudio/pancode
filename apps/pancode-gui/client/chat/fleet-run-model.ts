@@ -28,7 +28,7 @@ export interface FleetStepRow {
 	key: string;
 	step: string;
 	who: string;
-	/** Target and model, or the command's arguments. */
+	/** Connection and model, or the command's arguments. */
 	where: string | null;
 	/** Scope, declared writes, loop and gate, in words. */
 	notes: string[];

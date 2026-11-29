@@ -115,11 +115,11 @@ function matchCandidates(base: string, candidates: CandidateRef[], exact = true)
 	const exactFull = candidates.filter((c) => c.full.toLowerCase() === lower);
 	if (exact && exactFull.length > 0) return exactFull;
 
-	// #416: a known target qualifier scopes both exact ids and family patterns.
+	// #416: a known connection qualifier scopes both exact ids and family patterns.
 	const slash = base.indexOf("/");
 	if (slash !== -1) {
-		const target = lower.slice(0, slash);
-		const scoped = candidates.filter((candidate) => candidate.connection.toLowerCase() === target);
+		const connectionId = lower.slice(0, slash);
+		const scoped = candidates.filter((candidate) => candidate.connection.toLowerCase() === connectionId);
 		if (scoped.length > 0) {
 			candidates = scoped;
 			base = base.slice(slash + 1);
@@ -155,7 +155,7 @@ function buildResult(
 	if (!first) {
 		return { ref: null, error: `no models match pattern "${pattern}"` };
 	}
-	// Preserve the active target and unrelated-family ordering when ranking dates (#416).
+	// Preserve the active connection and unrelated-family ordering when ranking dates (#416).
 	const preferred = first.connection === options.preferConnection ? options.preferConnection : undefined;
 	const family =
 		modelFamilyForId(first.model) ??
@@ -201,14 +201,14 @@ function buildResult(
 }
 
 /**
- * Resolve a user-supplied model pattern against the configured targets.
+ * Resolve a user-supplied model pattern against the configured connections.
  * Order of attempts:
- *   1. Exact `target/model` reference (case-insensitive).
- *   2. Target-qualified pattern within that target, or glob (`*`, `?`, `[…]`).
+ *   1. Exact `connection/model` reference (case-insensitive).
+ *   2. Connection-qualified pattern within that connection, or glob (`*`, `?`, `[…]`).
  *   3. Bare model id, exact case-insensitive.
  *   4. Bare model id, case-insensitive substring.
  *
- * Chat family names (no version token) match eligible targets before ranking;
+ * Chat family names (no version token) match eligible connections before ranking;
  * concrete ids retain exact-match precedence and worker-only refusals (#416).
  * Trailing `:low`/`:medium`/`:high`/`:xhigh`/`:minimal`/`:off` is parsed off
  * before matching and surfaced on the returned ref so callers can apply it
@@ -253,9 +253,9 @@ export function resolveModelReference(
 }
 
 /**
- * An id no listing names, sent as typed to the one target it was named on (`target/model`, or a list scoped to
- * one target) when that target's provider serves models it does not list; the provider answers an id it does
- * not serve. Named on no target, the error shows the qualified form instead of picking a target.
+ * An id no listing names, sent as typed to the one connection it was named on (`connection/model`, or a list scoped to
+ * one connection) when that connection's provider serves models it does not list; the provider answers an id it does
+ * not serve. Named on no connection, the error shows the qualified form instead of picking a connection.
  */
 function resolveUnlisted(
 	base: string,

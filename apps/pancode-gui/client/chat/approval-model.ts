@@ -507,7 +507,7 @@ export interface PlanPreview {
 		readonly key: string;
 		readonly agent: string;
 		readonly task: string;
-		/** Target, model and node where the agent reported them; null when it reported none. */
+		/** Connection, model and node where the agent reported them; null when it reported none. */
 		readonly placement: string | null;
 		readonly notes: readonly string[];
 	}>;

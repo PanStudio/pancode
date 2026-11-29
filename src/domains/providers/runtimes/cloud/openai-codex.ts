@@ -42,7 +42,7 @@ export const CODEX_BACKEND_CLIENT_VERSION = "0.159.1";
  * One models response is ~500 KB (each row carries the model's full prompt),
  * arrives `no-store`, and ignores `If-None-Match`. The parsed windows are reused
  * only long enough to coalesce the back-to-back reads of a probe pass, and stay
- * well inside the 30 s route TTL (TARGET_PROBE_TTL_MS in interactive/turn-runtime.ts),
+ * well inside the 30 s route TTL (CONNECTION_PROBE_TTL_MS in session-control/turn-runtime/route.ts),
  * so a server-side change shows at the next route re-probe.
  */
 const MODELS_REUSE_MS = 5_000;

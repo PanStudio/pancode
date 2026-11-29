@@ -29,7 +29,7 @@ export type RuntimeApiFamily = (typeof RUNTIME_API_FAMILIES)[number];
 export const RUNTIME_AUTHS = ["api-key", "oauth", "vertex-adc", "claude-cli", "none"] as const;
 export type RuntimeAuth = (typeof RUNTIME_AUTHS)[number];
 
-/** The capability flags a target, a profile or a probe states as plain true or false. */
+/** The capability flags a connection, a profile or a probe states as plain true or false. */
 export const BOOLEAN_CAPABILITY_KEYS = [
 	"chat",
 	"tools",

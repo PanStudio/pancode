@@ -11,7 +11,7 @@ import type { DoctorProbeObservation } from "./connections.js";
  * the decision dataset holds. System One is experimental and off by default, so
  * an install with nothing bound gets one row saying so. Built from settings and
  * the connection rows above: doctor never asks a decision, so a failing site
- * here is a broken binding or an unverified target.
+ * here is a broken binding or an unverified connection.
  */
 export async function systemOneFindings(
 	runtimes: { get(id: string): RuntimeDescriptor | null },

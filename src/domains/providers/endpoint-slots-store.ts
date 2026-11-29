@@ -33,7 +33,7 @@
  *
  * Reads are deliberately uncached. The file holds at most
  * MAX_ENDPOINT_SLOT_RECORDS small rows, callers read it once per capacity
- * resolution rather than once per target, and a cache keyed on mtime would
+ * resolution rather than once per connection, and a cache keyed on mtime would
  * reintroduce exactly the kind of timing-dependent answer this file exists to
  * remove.
  */
@@ -53,7 +53,7 @@ const DEFAULT_ENDPOINT_SLOTS_TTL_MS = 24 * 60 * 60 * 1000;
 
 const ENDPOINT_SLOTS_TTL_ENV_VAR = "PANCODE_ENDPOINT_SLOTS_TTL_MS";
 
-/** Bounded ring. An operator's target list is small; a runaway file is not. */
+/** Bounded ring. An operator's connection list is small; a runaway file is not. */
 const MAX_ENDPOINT_SLOT_RECORDS = 64;
 
 export interface DiscoveredEndpointSlots {

@@ -318,7 +318,7 @@
 	margin: var(--space-2) 0 0;
 	font-size: var(--text-exact);
 }
-/* A run's spend by model: each model and its target, then its calls, tokens and cost. */
+/* A run's spend by model: each model and its connection, then its calls, tokens and cost. */
 .trace-model-spend {
 	list-style: none;
 	margin: 0;

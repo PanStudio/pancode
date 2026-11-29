@@ -60,7 +60,7 @@ const h = await harness(
 		scenario: "markdown",
 		origin: () => origin,
 		clientDir: values.client,
-		// The real runtime always reports its safe settings and targets, so the smoke does too.
+		// The real runtime always reports its safe settings and connections, so the smoke does too.
 		env: { PANCODE_WEB_FIXTURE_ROUTE: "1", PANCODE_WEB_FIXTURE_TELEMETRY: telemetryFile },
 	},
 );
@@ -126,6 +126,11 @@ function expectedRefusal(item: { method: string; path: string; status: number })
 		// The harness wires no node management, so the Nodes page's list read refuses; the width step
 		// still lays the page out.
 		(item.method === "GET" && item.status === 409 && /^\/api\/workspaces\/[^/]+\/nodes$/.test(item.path)) ||
+		// The throwaway home does not install the optional arena or research extensions, so their list reads
+		// refuse while the width step lays out those pages.
+		(item.method === "GET" &&
+			item.status === 409 &&
+			/^\/api\/workspaces\/[^/]+\/(?:arena\/(?:matches|standings)|research\/campaigns)$/.test(item.path)) ||
 		(item.status === 401 && firstReads.includes(item.path))
 	);
 }

@@ -29,7 +29,7 @@ export interface RunContextRefreshInput {
 	wiki?: boolean;
 	wikiGenerate?: WikiGenerate;
 	/**
-	 * Resolved wire model id of the documenter target, recorded on the wiki
+	 * Resolved wire model id of the documenter's connection, recorded on the wiki
 	 * metadata when `--wiki` updates run. Supplied by the CLI, which can load the
 	 * providers contract; absent for callers that never trigger wiki generation.
 	 */
@@ -137,7 +137,7 @@ export async function runContextRefresh(input: RunContextRefreshInput = {}): Pro
 			cwd,
 			mode: "update",
 			...(input.decisions ? { decisions: input.decisions } : {}),
-			model: input.wikiModel ?? "unresolved-documenter-target",
+			model: input.wikiModel ?? "unresolved-documenter-connection",
 			...(input.wikiGenerate ? { generate: input.wikiGenerate } : {}),
 			...(input.onProgress ? { onProgress: input.onProgress } : {}),
 		});

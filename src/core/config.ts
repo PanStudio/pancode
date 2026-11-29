@@ -364,7 +364,7 @@ export function updateSettings(mutate: SettingsMutator, options: SettingsUpdateO
 
 /**
  * Settings mutations shared by the `pancode connections …` CLI (inside
- * updateSettings) and the settings overlay's Fleet and Targets rows (on the
+ * updateSettings) and the settings overlay's Fleet and Connections rows (on the
  * effective view, committed per leaf). Registry-backed eligibility checks stay with the caller.
  */
 export interface UseConnectionOptions {
@@ -393,7 +393,7 @@ export function unusedSharedModelReason(connectionId: string, options: UseConnec
 		options.backgroundModel !== undefined;
 	if (!scoped) return null;
 	// Scoped, chat is selected only by --orchestrator-model, which it then uses.
-	// Fleet falls back to --model only on this target with no --fleet-model.
+	// Fleet falls back to --model only on this connection with no --fleet-model.
 	const fleetUsesShared =
 		options.workerModel === undefined &&
 		options.workerConnectionId !== undefined &&
@@ -421,7 +421,7 @@ export function useConnectionInSettings(
 	if (refusal !== null) throw new ConnectionUseRefusal(refusal);
 	const connection = settings.connections.find((entry) => entry.id === connectionId);
 	if (!connection) return null;
-	// A worker target of its own is the split topology; its model defaults to that node's own default.
+	// A worker connection of its own is the split topology; its model defaults to that node's own default.
 	const workerConnection =
 		options.workerConnectionId !== undefined && options.workerConnectionId !== connection.id
 			? settings.connections.find((entry) => entry.id === options.workerConnectionId)
@@ -455,7 +455,7 @@ export function useConnectionInSettings(
 	return { workerConnectionId: workerConnection.id, roles, changedRoles };
 }
 
-/** Drop a target and every routing field, profile, and scope entry that named it. */
+/** Drop a connection and every routing field, profile, and scope entry that named it. */
 export function removeConnectionFromSettings(settings: PancodeSettings, id: string): boolean {
 	if (!settings.connections.some((entry) => entry.id === id)) return false;
 	settings.connections = settings.connections.filter((entry) => entry.id !== id);
@@ -481,7 +481,7 @@ export function removeConnectionFromSettings(settings: PancodeSettings, id: stri
 	return true;
 }
 
-/** Create or repoint a fleet profile; the model rebases on the target default unless given. */
+/** Create or repoint a fleet profile; the model rebases on the connection default unless given. */
 export function setFleetProfileInSettings(
 	settings: PancodeSettings,
 	name: string,

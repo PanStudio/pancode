@@ -37,7 +37,7 @@ import type { AgentBuildScope } from "./scope.js";
 const SHUTDOWN_STOP_REASON = "[PanCode] stopped the request because PanCode shut down before it finished.";
 
 /**
- * What can give a target with no credential one: nothing for a runtime that reads no key, else the project file its
+ * What can give a connection with no credential one: nothing for a runtime that reads no key, else the project file its
  * entry came from when configure (user settings) cannot reach it.
  */
 function noCredentialRemedy(connection: object, runtimeAuth: string): { keyless?: true; projectFile?: string } {

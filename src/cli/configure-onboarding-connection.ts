@@ -117,7 +117,7 @@ const HAVE_CHOICES: ReadonlyArray<{ value: Have; label: string; hint: string }> 
 	{ value: "file", label: "A setup file from my lab or team", hint: "a path or https address someone gave you" },
 ];
 
-/** Add a target only: the category list and every provider in it, including an installed coding agent as a worker. */
+/** Add a connection only: the category list and every provider in it, including an installed coding agent as a worker. */
 const LIST_CHOICE: { value: Have; label: string; hint: string } = {
 	value: "list",
 	label: "Every provider and app",
@@ -291,7 +291,7 @@ export const FILE_STEP: Step = {
 	},
 };
 
-/** Add a target's "Every provider and app": the source categories, then the providers in the one chosen. */
+/** Add a connection's "Every provider and app": the source categories, then the providers in the one chosen. */
 export const CATEGORY_STEP: Step = {
 	id: "category",
 	applies: (answers) => answers.mode === "add" && !answers.fixedRuntime && answers.have === "list",
@@ -551,7 +551,7 @@ export const URL_STEP: Step = {
  * Keep offline setup possible, but repair rejected authentication before discovery.
  *
  * The readline wizard treated an unreachable endpoint as a question ("save this
- * target anyway?") and an LM Studio URL that did not greet back as a hard
+ * connection anyway?") and an LM Studio URL that did not greet back as a hard
  * refusal. Neither belongs in a first run: the server is frequently not started
  * yet, and the fix is one `pancode configure --url` away.
  */

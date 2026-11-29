@@ -130,7 +130,7 @@ import { sessionResultTelemetry } from "./telemetry.js";
 
 /** A branch change reads and replays a whole session, which a long one makes slow. */
 const BRANCH_TIMEOUT_MS = 60_000;
-/** Four parallel drafts on a slow local target plus a judgment; past this the round is treated as lost. */
+/** Four parallel drafts on a slow local connection plus a judgment; past this the round is treated as lost. */
 const ASIDE_TIMEOUT_MS = 15 * 60_000;
 /** The `/loop` flags this app's command form cannot submit as a single token. */
 const LOOP_FLAGS_NOT_SUBMITTABLE = new Set(["--until", "--on-match", "--follow-up", "--command"]);

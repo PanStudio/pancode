@@ -34,7 +34,7 @@ export interface PlanMember {
 	forecasts: string[];
 	/** Where the run writes, in the plan's own words (`none (read-only)`, `workspace`, `roots src`); null when unstated. */
 	writes: string | null;
-	/** Which setting chose the route (`fleet default`, a fleet profile, a target named in the call); null when unstated. */
+	/** Which setting chose the route (`fleet default`, a fleet profile, a connection named in the call); null when unstated. */
 	route: string | null;
 }
 
@@ -167,7 +167,7 @@ function headlineNamesTask(summary: PlanSummary): boolean {
 	return summary.sharedTask !== null && (summary.topology === "council" || summary.topology === "compete");
 }
 
-/** The route one task runs on, `target · model`, or the empty string when the plan names neither. */
+/** The route one task runs on, `connection · model`, or the empty string when the plan names neither. */
 export function planRoute(member: PlanMember): string {
 	return [member.connection, member.model].filter((part): part is string => part !== null).join(` ${GLYPH.sep} `);
 }

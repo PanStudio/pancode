@@ -16,7 +16,7 @@ import { type DoctorFinding, foldDetail } from "../doctor.js";
 /**
  * Harness: the repository's own agent recipes, its project and user skills,
  * and the fleet bindings in `.pancode/settings.local.yaml`. Each of those
- * loads silently and does nothing when it names a tool, skill, recipe, target,
+ * loads silently and does nothing when it names a tool, skill, recipe, connection,
  * model or script that does not exist, so doctor reports one row per file
  * with problems, folded to one line; `pancode agents validate` prints the
  * same issues one per line for feeding back to whoever wrote the file.

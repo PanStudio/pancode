@@ -2379,7 +2379,7 @@ describe("production compaction controls", () => {
 		f.settings.context.compaction.systemPrompt = path;
 		await f.run();
 		strictEqual(f.calls[0]?.systemPrompt, text);
-		strictEqual(f.calls[0]?.apiKey, "pancode-local-target");
+		strictEqual(f.calls[0]?.apiKey, "pancode-local-connection");
 		strictEqual(f.authConnections.length, 0);
 	});
 	it("releases endpoint capacity on a stream error and persists no checkpoint", async () => {

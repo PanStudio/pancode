@@ -3,8 +3,8 @@
 /**
  * Semantic execution roles and the gate-route policy that depends on them.
  *
- * A route identity is not just a tuple of agent, target, model, runtime, and
- * node. The same Coder on the same target is a different statistical population
+ * A route identity is not just a tuple of agent, connection, model, runtime, and
+ * node. The same Coder on the same connection is a different statistical population
  * depending on what it was asked to do: producing work, reviewing someone
  * else's work, judging between candidates, or recovering from a failed attempt.
  * Mixing those samples makes every estimator lie, so the role is a required,

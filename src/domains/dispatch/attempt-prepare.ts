@@ -182,7 +182,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// A model this worker loaded is this process's to release at exit, and
 	// stays out of mid-session eviction until then (#379). The report is
 	// checked against the admitted route, and the endpoint comes from this
-	// process's own target, so a worker can neither redirect the release nor
+	// process's own connection, so a worker can neither redirect the release nor
 	// claim a model it was not dispatched to.
 	const onModelLoaded = (load: WorkerModelLoad): void => {
 		adoptWorkerModelLoad(load, {

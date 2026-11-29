@@ -31,7 +31,7 @@ interface LlamaCppResidencyInput {
 	runtimeId: string;
 	keepModelId: string;
 	/**
-	 * Target lifecycle verdict from the caller (residencyManagedFor). Defaults
+	 * Connection lifecycle verdict from the caller (residencyManagedFor). Defaults
 	 * to managed for direct adapter callers.
 	 */
 	managed?: boolean;
@@ -43,7 +43,7 @@ interface LlamaCppResidencyInput {
 	/** Probe timeout; a residency probe must never stall a turn. */
 	timeoutMs?: number;
 	/** Test-only override for the cross-process mutation lock. */
-	withLock?<T>(targetKey: string, fn: () => Promise<T>): Promise<T>;
+	withLock?<T>(connectionKey: string, fn: () => Promise<T>): Promise<T>;
 	/** The request's own reporter for what this residency step is doing. */
 	onAdmission?: ModelAdmissionReporter | undefined;
 }
@@ -329,7 +329,7 @@ export async function ensureLlamaCppResidency(input: LlamaCppResidencyInput): Pr
 	const fetchImpl = routerFetch(input);
 	let snapshot: LlamaCppRouterModel[] = [];
 	const adapter: ResidencyAdapter = {
-		targetKey: residencyConnectionKey("llamacpp", input.baseUrl),
+		connectionKey: residencyConnectionKey("llamacpp", input.baseUrl),
 		connectionId: input.connectionId,
 		runtimeId: input.runtimeId,
 		keepModelId: input.keepModelId,

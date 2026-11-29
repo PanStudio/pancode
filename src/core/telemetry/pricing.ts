@@ -8,8 +8,8 @@ export type { FreeRule, PricedBy, Pricing, RunSpendSums };
 const notObserved: Fact<number> = { kind: "unknown", reason: "not-observed" };
 
 /**
- * A USD amount as the Pricing it carries (#434). A provider's own cost and declared target rates are measured, a free
- * target is a measured local zero, a catalog rate is a guess at someone else's price list and stays estimated, and
+ * A USD amount as the Pricing it carries (#434). A provider's own cost and declared connection rates are measured, a free
+ * connection is a measured local zero, a catalog rate is a guess at someone else's price list and stays estimated, and
  * an amount nobody priced is unknown, never zero.
  */
 export function pricedUsd(pricedBy: PricedBy, usd: number | null, freeRule?: FreeRule): Pricing {
@@ -59,7 +59,7 @@ export function pricingBasisFields(pricing: PricingBasisSource): PricingBasis {
 		: { pricedBy: pricing.pricedBy };
 }
 
-/** True when a target's rates put a number on a call, so its spend can be projected before it runs. */
+/** True when a connection's rates put a number on a call, so its spend can be projected before it runs. */
 export function pricesCalls(pricedBy: PricedBy): boolean {
 	return pricedBy === "connection-rates" || pricedBy === "catalog" || pricedBy === "provider";
 }
@@ -89,7 +89,7 @@ export function sumFacts(facts: Iterable<Fact<number>>): FactSum {
 }
 
 /**
- * Several priced amounts as one sum; `free` holds only when every amount was a free target's measured zero,
+ * Several priced amounts as one sum; `free` holds only when every amount was a free connection's measured zero,
  * `freeRule` names the rule only when every one of them states the same one, and `freeRuleMixed` holds only when the
  * parts carry two or more different recorded rules.
  */

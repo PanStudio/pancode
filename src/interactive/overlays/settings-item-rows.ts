@@ -7,7 +7,7 @@ import { getAtPath } from "../../core/session-routing.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
 import { settingsPlacementForRow } from "../../core/settings-areas.js";
 import { settingsChangeKind } from "../../core/settings-change-kind.js";
-/** Row primitives the item builder composes: setting items, group headers, target calls to action, and the common controls. */
+/** Row primitives the item builder composes: setting items, group headers, connection calls to action, and the common controls. */
 import type { SettingControl } from "../../core/settings-controls.js";
 import {
 	applyControlValue,

@@ -205,7 +205,7 @@ export function createPeerInbox(deps: PeerInboxDeps): PeerInbox | null {
 				},
 			})
 			// A submit that settles without ever owning the turn was declined by the
-			// session's own admission (a failed preflight, a refused target). That
+			// session's own admission (a failed preflight, a refused connection). That
 			// is an answer, and the sender gets it instead of waiting on nothing.
 			.then(
 				() => declined("this PanCode's admission declined the turn"),

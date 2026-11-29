@@ -172,7 +172,7 @@ export async function commitSubmittedTurn(
 	) {
 		context.noteColdReason("tool_surface_change");
 	}
-	// A request on another target or wire model shares no cached prefix with the previous call's (#434).
+	// A request on another connection or wire model shares no cached prefix with the previous call's (#434).
 	if (
 		previousModel !== undefined &&
 		(previousModel.connectionId !== agentRuntime.connectionId || previousModel.modelId !== agentRuntime.wireModelId)

@@ -219,7 +219,7 @@ export function sideCallShutdownCause(message: unknown): "shutdown" | undefined 
 }
 
 /**
- * Declared per-million target rates priced against the settled counts of a call whose runtime computed no cost of its
+ * Declared per-million connection rates priced against the settled counts of a call whose runtime computed no cost of its
  * own. A count with a non-zero rate that is not measured cannot be priced, so the amount is unknown, never a zero
  * (#434). A declared cache-write rate bills 1h writes at twice the input rate, as Pi's calculateCost does; an omitted
  * one is the documented $0 for every write.
@@ -351,9 +351,9 @@ export function callSettlementFromMessage(
 		const ratedUsd = rates === null ? null : connectionRatesUsd(counts, rates);
 		if (ratedUsd !== null) pricing = pricedUsd("connection-rates", ratedUsd);
 	} else if (usd !== null && observed) {
-		// Declared target rates price measured tokens as measured, ranked only below a provider's own cost. The Pi
+		// Declared connection rates price measured tokens as measured, ranked only below a provider's own cost. The Pi
 		// catalog rate is a guess at someone else's price list and stays estimated (#434). Pi marks a total the provider
-		// billed with totalFromProvider, which OpenRouter reports for every call, on an unpriced target too.
+		// billed with totalFromProvider, which OpenRouter reports for every call, on an unpriced connection too.
 		if (providerCost) pricing = pricedUsd("provider", usd);
 		else if (pricedBy !== "none") pricing = pricedUsd(pricedBy, usd);
 	} else if (

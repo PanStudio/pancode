@@ -165,7 +165,7 @@ interface SafetyJudgeRoots {
 
 /**
  * `safety.judge.connection` and `model` default to the session's main chat route.
- * A judge target without a model asks that target's default model.
+ * A judge connection without a model asks that connection's default model.
  */
 export function resolveSafetyJudgeConfig(
 	settings: Readonly<PancodeSettings>,

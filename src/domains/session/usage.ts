@@ -32,7 +32,7 @@ export interface LedgerUsageCall {
 	responseModelIdObservation: ResponseModelIdObservation;
 }
 
-/** The target and model a session ran under before any modelChange row. */
+/** The connection and model a session ran under before any modelChange row. */
 export interface SessionUsageDefaults {
 	/** The state root whose telemetry journal holds `sessionId`'s calls; without it nothing is measured. */
 	journalStateDir?: string;

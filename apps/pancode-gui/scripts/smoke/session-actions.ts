@@ -480,7 +480,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 		// bar's spend chip opens it.
 		await chipOrSlash(/^[\d,]+ tokens.*\. Open usage\.$/, "usage");
 		const usagePanel = pane.locator(".usage-panel");
-		// Rows are the read model's cost groups by target/model (#434), displays carried through unreworded: the
+		// Rows are the read model's cost groups by connection/model (#434), displays carried through unreworded: the
 		// estimated, partly unpriced cost keeps its "~" and "+?" provenance marks.
 		const modelRow = usagePanel.locator(".usage-panel__models > li", {
 			has: page.locator(".usage-panel__route", { hasText: /^fixture\/fixture-model$/ }),

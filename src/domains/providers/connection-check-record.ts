@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The answered setup check: setup sent one short chat request to a target and
+ * The answered setup check: setup sent one short chat request to a connection and
  * the model answered it. The next process reads it so a route setup just
  * proved does not open as "not checked yet". Disposable machine state beside
  * the model snapshots; a record for another identity, or an old one, is
@@ -33,7 +33,7 @@ function checkPath(connectionId: string, cacheDir: string): string {
 	return join(cacheDir, "provider-connection-checks", `${sha256Hex(connectionId).slice(0, 24)}.json`);
 }
 
-/** Best effort: a failed write leaves the target unchecked, which is what it was. */
+/** Best effort: a failed write leaves the connection unchecked, which is what it was. */
 export function recordConnectionCheck(
 	connection: Identity,
 	model: string,
@@ -63,7 +63,7 @@ export function recordConnectionCheck(
 	}
 }
 
-/** A fresh record for exactly this target identity, or null. */
+/** A fresh record for exactly this connection identity, or null. */
 export function readConnectionCheck(
 	connection: Identity,
 	options: { cacheDir?: string; nowMs?: number } = {},

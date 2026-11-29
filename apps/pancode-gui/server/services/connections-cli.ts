@@ -62,7 +62,7 @@ async function readConnections(client: AcpClient): Promise<CliConnections> {
 		throw new AppProblem("upstream_acp", "PanCode returned an invalid connection projection.");
 	return result;
 }
-/** What a probe that did not reach the target means, in the words the connection card uses. */
+/** What a probe that did not reach the connection means, in the words the connection card uses. */
 const PROBE_FAILURE: Record<NonNullable<AcpConnectionProbe["reason"]>, string> = {
 	"not-configured": "Connection is not reachable: PanCode has no usable credential for it.",
 	unreachable: "Connection is not reachable: it did not answer the check.",

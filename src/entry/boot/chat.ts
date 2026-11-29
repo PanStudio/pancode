@@ -229,7 +229,7 @@ export function startBootChat(input: BootChatInput) {
 		visionSidecar,
 	} = input;
 	const { cells } = input;
-	// No boundary from here to `lease.adopt`. The chat loop starts a target probe
+	// No boundary from here to `lease.adopt`. The chat loop starts a connection probe
 	// and a prewarm timer whose notices, like the lease diagnostics taken below,
 	// reach only subscribers the interactive application registers; a loop turn
 	// in between would deliver them to nobody.
@@ -518,9 +518,9 @@ export function startBootChat(input: BootChatInput) {
 			runIo?.stdout(`Wrote ${accepted.handbookPath} from ${accepted.proposalPath}\n`);
 			return accepted;
 		}
-		// Context init explores the repo with the configured target by
+		// Context init explores the repo with the configured connection by
 		// default, grounded in the freshly built codewiki, and falls back to the
-		// deterministic heuristic when no target is reachable. --heuristic and
+		// deterministic heuristic when no connection is reachable. --heuristic and
 		// --preview skip model generation.
 		const useModel = options.heuristic !== true && options.preview !== true;
 		const bootstrapOptions = bootstrapInputFromInitOptions(options);
@@ -549,7 +549,7 @@ export function startBootChat(input: BootChatInput) {
 									`context init: context-bootstrap did not produce a handbook, using ${mode === "existing" ? "the existing PANCODE.md" : "the heuristic writer"} (${err.message})\n`,
 								),
 						}),
-						modelId: "configured-pancode-target",
+						modelId: "configured-pancode-connection",
 					}
 				: {}),
 		});

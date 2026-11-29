@@ -14,7 +14,7 @@ export interface ConfigContract {
 	get(): Readonly<PancodeSettings>;
 	/** Reload through the same validation and change events as a file watcher. */
 	reload?(): void;
-	/** Defer setup's watcher events, retaining detected session-only targets in memory. */
+	/** Defer setup's watcher events, retaining detected session-only connections in memory. */
 	holdReloads?(sessionConnections?: ReadonlyArray<PancodeSettings["connections"][number]>): void;
 	/** Layer that set each saved leaf of `get()`; a missing path is a built-in default. */
 	sources?(): Readonly<Record<string, SettingsOrigin>>;

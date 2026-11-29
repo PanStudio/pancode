@@ -124,7 +124,7 @@ function credentialJson(cells: ReadonlyArray<string>): Record<string, string | n
 	return { id, label, credentialType: type === "-" ? null : type, state, source };
 }
 
-/** `auth list --json`: the connectable runtimes, their connection and how many targets use each. */
+/** `auth list --json`: the connectable runtimes, their connection and how many connections use each. */
 function connectableJson(rows: ReadonlyArray<ConnectableProviderRow>): Array<Record<string, unknown>> {
 	return rows.map((row) => ({
 		runtime: row.entry.runtimeId,
@@ -155,7 +155,7 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 		];
 		// A connection with its own credential reference (configure stores a
 		// gateway key as `connection:<id>`) is never read by its runtime's row,
-		// which then said absent beside a working target. Name each one.
+		// which then said absent beside a working connection. Name each one.
 		const runtime = getRuntimeRegistry().get(row.entry.runtimeId);
 		if (!runtime) return [runtimeRow];
 		const runtimeProviderId = resolveRuntimeAuthConnection(runtime).providerId;
@@ -253,7 +253,7 @@ function statusForResolvedConnection(
 	return auth.statusForConnection(resolved.authConnection, { includeFallback: false });
 }
 
-/** The row holding the active chat target's key, else its runtime's row, else the first choice. */
+/** The row holding the active chat connection's key, else its runtime's row, else the first choice. */
 function defaultLogoutChoice(choices: ReadonlyArray<LogoutChoice>): LogoutChoice | undefined {
 	const settings = readSettings();
 	const active = settings.chat.connection ? resolveCliProviderReference(settings.chat.connection) : null;
@@ -297,7 +297,7 @@ async function promptForLogoutChoice(choices: ReadonlyArray<LogoutChoice>): Prom
 }
 
 /**
- * Remove the stored credential under `entry`, refusing one the environment supplies. A target's stored copy of its
+ * Remove the stored credential under `entry`, refusing one the environment supplies. A connection's stored copy of its
  * key variable is its own entry, apart from the runtime's key.
  */
 function removeStoredCredential(auth: ReturnType<typeof openAuthStorage>, entry: string, status: AuthStatus): number {
@@ -655,7 +655,7 @@ function runLogout(args: ReadonlyArray<string>): Promise<number> | number {
 	warnIfCredentialsDamaged(auth);
 	const status = statusForResolvedConnection(resolved, auth);
 	if (!status.available && auth.damageReason() === null && resolved.connection === null) {
-		// Logout by runtime id never drops a target's own key; name those targets.
+		// Logout by runtime id never drops a connection's own key; name those connections.
 		const keyed = readSettings()
 			.connections.filter((t) => t.runtime === resolved.runtime.id && connectionRequiresAuth(t, resolved.runtime))
 			.filter(

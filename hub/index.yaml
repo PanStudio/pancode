@@ -36,7 +36,7 @@ entries:
       their work blind, vote, and keep standings.
     version: 0.1.0
     sourceUrl: packs/extensions/arena
-    sha256: ea626328afb24ba3476d757244e0146c4ead56413596c8e1a82999c1af9a6d27
+    sha256: 77e7c8e0722664e41c05d491616b35cb492b63531bbda0d78b8dfa134ed1eee1
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04
@@ -301,9 +301,9 @@ entries:
       - permission denied
       - add a secret
       - secret leaked
-    version: 0.2.3
+    version: 0.2.4
     sourceUrl: packs/skills/meta/credentials
-    sha256: 3dcbedb839b687230f87f8fb606505446dfdd1455c9aadb1f763135442562ff8
+    sha256: 0c79bb18c5518ac39ea173f05447e73f609a25ea58cfa3b3edc44abdcec7afa7
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -312,7 +312,7 @@ entries:
         description: Handles API keys, tokens, and facility credentials (kerberos
           tickets, globus and scheduler tokens, ssh agents, netrc) before a tool
           needs one, after an auth error, when a new secret is supplied, or when
-          one may have leaked. Not for provider target…
+          one may have leaked. Not for provider connection…
   - kind: skill
     publisher: pancode
     name: design-council
@@ -329,9 +329,9 @@ entries:
       - get multiple expert perspectives
       - weigh the architecture options
       - what would experts say
-    version: 0.6.6
+    version: 0.6.7
     sourceUrl: packs/skills/workflow/design-council
-    sha256: 2eb47a30176d450ba2326b7ac794f14631ff31217a81826ffd3b3300ae9a5f46
+    sha256: cc41d821d5bc63a09202e079ede6b5bdddf1867a564b167779a3dce4fcd5a91c
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -791,7 +791,7 @@ entries:
       and kept only on a clear improvement.
     version: 0.1.0
     sourceUrl: packs/extensions/research
-    sha256: 098fa987d9d16163dd359afba12bf4209ae9a2a87bfa661601f7f0a507b862a6
+    sha256: 84e60e024056e1ec9b3889e454bb1290d695bd49bd7933e54257b2759100c663
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f

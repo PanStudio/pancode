@@ -19,7 +19,7 @@ import type { MemoryPromptRequest } from "../domains/memory/prompt-cache.js";
  * The chat loop: one turn's state machine.
  *
  * Composition of single-owner turn modules:
- *   - turn-runtime.ts      target resolution, hot-swap, agent + event pipeline
+ *   - turn-runtime.ts      connection resolution, hot-swap, agent + event pipeline
  *   - turn-context.ts      prompt compile cache, snapshots, compaction
  *   - turn-persistence.ts  session-ledger appends
  *   - turn-queues.ts       steer/follow-up mirror, stranded-steer resubmit
@@ -427,7 +427,7 @@ export interface HandoffRoundOptions extends SideQuestionOptions {
 
 /**
  * How a `/btw` round ended. `refused` is a round that never started (a turn was
- * in flight, or no orchestrator target is configured); `failed` is a round that
+ * in flight, or no orchestrator connection is configured); `failed` is a round that
  * started and the provider rejected.
  */
 export type SideQuestionOutcome =
@@ -600,7 +600,7 @@ export interface ChatLoop {
 	requestSelfCompact(note: unknown, toolCallId: string, signal?: AbortSignal): Promise<string>;
 	recoverHandoff(handoffId: string, action: "reduce" | "deliver"): Promise<void>;
 	/**
-	 * `/btw`: answer one side question against the session's active target,
+	 * `/btw`: answer one side question against the session's active connection,
 	 * model, and compiled message history without starting a turn.
 	 *
 	 * Nothing this produces reaches the session ledger, the transcript, the
@@ -612,7 +612,7 @@ export interface ChatLoop {
 	askSideQuestion(question: string, options?: SideQuestionOptions): Promise<SideQuestionOutcome>;
 	/**
 	 * `/draft`: run `count` candidate rounds for one request in parallel against
-	 * the session's active target, each at its own temperature.
+	 * the session's active connection, each at its own temperature.
 	 *
 	 * Out of turn exactly as a side question is: the history is read and never
 	 * mutated, nothing reaches the session, and each round's usage is billed to
@@ -621,7 +621,7 @@ export interface ChatLoop {
 	 */
 	draftCandidates(request: string, count: number, options?: DraftOptions): Promise<DraftOutcome>;
 	/**
-	 * `/handoff`: run the extraction round for a goal against the same target,
+	 * `/handoff`: run the extraction round for a goal against the same connection,
 	 * model, and compiled message history, and return its raw JSON answer.
 	 *
 	 * Like a side question this is out of turn: no tools are sent, the message
@@ -713,9 +713,9 @@ export interface CreateChatLoopDeps {
 	/** Optional independent image model, bound to fleet.profiles.vision. */
 	visionSidecar?: VisionSidecar;
 	/**
-	 * Whitelist of target ids that the chat-loop is allowed to drive. The
+	 * Whitelist of connection ids that the chat-loop is allowed to drive. The
 	 * orchestrator composes this from `providers.list()` so an unknown
-	 * `settings.chat.target` surfaces a configuration error before
+	 * `settings.chat.connection` surfaces a configuration error before
 	 * the agent is constructed.
 	 */
 	knownConnections: () => ReadonlySet<string>;
@@ -723,7 +723,7 @@ export interface CreateChatLoopDeps {
 	/**
 	 * Prompt compiler. When wired, the session system prompt is compiled once
 	 * per session and applied to Pi’s system transcript baseline; recompiles happen
-	 * only on explicit events (model/target change, safety-level change,
+	 * only on explicit events (model/connection change, safety-level change,
 	 * config hot-reload, session switch).
 	 *
 	 * Optional so unit tests can inject stubs and a degraded boot (prompts

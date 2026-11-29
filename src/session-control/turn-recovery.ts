@@ -68,7 +68,7 @@ export interface RetryStatusPayload {
 	waitBudgetMs?: number;
 	/** What the chain had already waited when it stopped on `waitBudgetMs`. */
 	waitedMs?: number;
-	/** What the refusal this wait answers said the target is waiting on. */
+	/** What the refusal this wait answers said the connection is waiting on. */
 	cause?: RetryWaitCause;
 	/** On `moved`: the route the request left, which may still bill the call it aborted. */
 	movedFrom?: MovedRoute;

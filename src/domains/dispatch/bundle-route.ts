@@ -84,7 +84,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		});
 		const settingsFingerprint = computeSettingsFingerprint(settings ?? null);
 		const fixedDelegation = resolution.runtimeId === "acp";
-		const fallbackTarget = {
+		const fallbackConnection = {
 			connectionId: resolution.connectionId,
 			modelId: resolution.wireModelId,
 			runtimeId: resolution.runtimeId,
@@ -92,7 +92,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		};
 		const connections = configuredJointConnections(
 			fixedDelegation ? [] : (settings?.connections ?? []),
-			fallbackTarget,
+			fallbackConnection,
 			endpointIdentityHash,
 		);
 		const nodes = configuredJointNodes(

@@ -29,7 +29,7 @@ export interface IsolatedWorkerLaunchInput {
 	exposed: ReadonlyArray<string>;
 	/** A task worktree's Git metadata is bound writable, so the worker's typed Git children can commit. */
 	taskWorktree?: { path: string; branch: string };
-	/** Variables naming the target's credential, dropped even where the operator passes them to children. */
+	/** Variables naming the connection's credential, dropped even where the operator passes them to children. */
 	credentialEnv?: ReadonlyArray<string>;
 	availability?: SandboxAvailability;
 }

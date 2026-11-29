@@ -67,10 +67,10 @@ const USE_USAGE =
 	"pancode connections use <id> [--model <id>] [--orchestrator-model <id>] [--background-model <id>] [--fleet-connection <id>] [--fleet-model <id>]";
 
 /**
- * `--help` anywhere on a targets subcommand is a question, not an argument.
+ * `--help` anywhere on a connections subcommand is a question, not an argument.
  *
- * `use --help` and `remove --help` read it as the target id and answered
- * `no target with id --help`; `rename`, `profile`, and `convert` answered their
+ * `use --help` and `remove --help` read it as the connection id and answered
+ * `no connection with id --help`; `rename`, `profile`, and `convert` answered their
  * usage as an error on stderr. Each now prints the same usage on stdout with
  * status 0 and executes nothing.
  */
@@ -214,7 +214,7 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 	}
 	if (parsed.probe) {
 		try {
-			// Explicit generation is scoped to the named target when supplied. A probe asks the provider now, since
+			// Explicit generation is scoped to the named connection when supplied. A probe asks the provider now, since
 			// health read from a runtime's cached listing (the Copilot SDK snapshot) stays unknown.
 			const probeOptions = {
 				fresh: true,
@@ -345,7 +345,7 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	const routes = { chat: candidate.chat, fleet: candidate.fleet.default, memory: candidate.context.memory };
 	const inventories = new Map<string, Awaited<ReturnType<typeof resolveSupportedWireModels>>>();
 	const checkedConnections = new Map<string, string>();
-	// The inventory is per target, so its provenance note is too; roles that share a target state it once.
+	// The inventory is per connection, so its provenance note is too; roles that share a connection state it once.
 	const notedConnections = new Set<string>();
 	for (const role of selection.roles) {
 		const route = routes[role];
@@ -900,7 +900,7 @@ function runConvert(args: ReadonlyArray<string>): number {
 		);
 		return 2;
 	}
-	// A plugin runtime may declare aliases; the target always stores the canonical id.
+	// A plugin runtime may declare aliases; the connection always stores the canonical id.
 	runtimeId = runtime.id;
 	const settings = readSettings();
 	const connection = settings.connections.find((entry) => entry.id === id);
@@ -964,7 +964,7 @@ const TABLE_SHRINK_ORDER: ReadonlyArray<readonly [ConnectionTableColumn, number]
  * its own content needs.
  *
  * Shrinking in {@link TABLE_SHRINK_ORDER} until the row fits stops at the first
- * width that happens to work, and where it stopped was wrong: four targets on
+ * width that happens to work, and where it stopped was wrong: four connections on
  * different hosts all printed `http://127.…` while the auth column spent 20
  * columns on one env var name. So every column drops to its floor, and whatever
  * the terminal has above that minimum is given back here, url and model first
@@ -1134,7 +1134,7 @@ function capabilityBadges(caps: CapabilityFlags): string {
 /**
  * One-word residency summary for the probe notes column, from the per-model
  * load states local runtimes already report. Null when the runtime exposed
- * no states (cloud targets); "resident: none" when states are known and
+ * no states (cloud connections); "resident: none" when states are known and
  * nothing is loaded, so a cold box is distinguishable from an unknown one.
  */
 function residentModelsSummary(states: ConnectionStatus["discoveredModelStates"]): string | null {
@@ -1149,7 +1149,7 @@ function residentModelsSummary(states: ConnectionStatus["discoveredModelStates"]
 
 /**
  * A window nothing declared is the runtime descriptor's placeholder, not a
- * capability the target reported. Saying so is the difference between a number
+ * capability the connection reported. Saying so is the difference between a number
  * a user can plan against and one they cannot.
  */
 function formatContextWindow(
@@ -1198,7 +1198,7 @@ function formatNotes(status: ConnectionStatus): string {
 	const parts: string[] = [];
 	const diagnostic = healthDiagnostic(status);
 	// The health diagnosis leads because gateway, context, and residency facts
-	// are supplementary once the target says it cannot serve its default model.
+	// are supplementary once the connection says it cannot serve its default model.
 	if (diagnostic) parts.push(diagnostic);
 	const endpoint = endpointCapacityForStatus(status);
 	if (endpoint) parts.push(`slots ${endpoint.limit}`);
@@ -1225,7 +1225,7 @@ function formatToolProbe(probe: ConnectionStatus["toolProbe"]): string | null {
 	return `tools ${probe.status}${harmony} (${model}): ${probe.error ?? "unknown error"}${flags}`;
 }
 
-/** Why a target cannot serve: a down target's probe error and its remedy are kept, not cut to the notes column. */
+/** Why a connection cannot serve: a down connection's probe error and its remedy are kept, not cut to the notes column. */
 function healthDiagnostic(status: ConnectionStatus): string | null {
 	if (!status.runtime) return status.reason;
 	const failing = status.health.status === "degraded" || status.health.status === "down";

@@ -44,7 +44,7 @@ const HOT_RELOAD_FIELDS = new Set<string>([
 	// pane opens, so a new ratio applies to the next dock without a restart.
 	"interface.panes.workers",
 	// The watchdog registration reads its settings live on every trigger, so
-	// enabling it, retargeting it, or changing its cadence takes effect on the
+	// enabling it, changing its connection, or changing its cadence takes effect on the
 	// next turn boundary without a restart or a session-routing patch.
 	"safety.review",
 	// The main registry reads it at every admission, so the next tool call

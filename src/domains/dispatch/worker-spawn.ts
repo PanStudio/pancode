@@ -125,7 +125,7 @@ export interface SpawnedWorkerResult {
 	/**
 	 * The control operation whose write could not reach the worker. Present only
 	 * when the channel failed, so failure classification attributes it to the
-	 * node rather than to the target or the model.
+	 * node rather than to the connection or the model.
 	 */
 	channelFailure?: WorkerChannelFailure["operation"];
 	/** Local process ownership outcome; an SSH child cannot attest remote cleanup. */

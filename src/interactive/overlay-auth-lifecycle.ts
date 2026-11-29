@@ -65,7 +65,7 @@ function assertCredentialStored(auth: AuthProviders["auth"], providerId: string)
 
 export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): OverlayAuthLifecycle {
 	let authDialogDismiss: (() => void) | null = null;
-	// The overlay the connect flow was started from (Settings → Targets), restored
+	// The overlay the connect flow was started from (Settings → Connections), restored
 	// when the dialog closes; null when it was started from the closed state.
 	let authReturn: { state: OverlayState; handle: OverlayHandle | null } | null = null;
 	let authCloseResolve: (() => void) | null = null;
@@ -232,7 +232,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 
 			const requiresManagedAuth = connectionRequiresAuth(connection, runtime);
 			const authStatus = deps.providers.auth.statusForConnection(connection, runtime);
-			// Only a key PanCode stored can be replaced from here; an environment or per-target key lives elsewhere.
+			// Only a key PanCode stored can be replaced from here; an environment or per-connection key lives elsewhere.
 			const storedKey = requiresManagedAuth && runtime.auth === "api-key" && authStatus.source === "stored-api-key";
 			const refusedKeyIntro = (reason: string | null): string =>
 				`The stored API key was refused${reason ? ` (${reason})` : ""}. Enter a replacement key; Esc keeps the stored one.`;

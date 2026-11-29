@@ -598,7 +598,7 @@ original absolute source path. A resource read from your own home (`~/.claude`,
 is the consent, and it reaches the model without further opt-in. A resource
 read from a repository's agent directories installs as `trust: "foreign"`, and
 its skills and prompts load only under the
-`integrations.projectResources.trustProjectImports` opt-in, including when it
+`integrations.hub.trustProjectImports` opt-in, including when it
 is adopted to user scope. Adoption also never approves
 workspace trust: a `--project` adoption writes `.pancode/plugins/state.json`,
 including the workspace's first, and the adopted package stays unloaded until
@@ -622,7 +622,7 @@ pancode hub import ./vendor/some-plugin --format claude --yes
 In an active session, `/hub import <path-or-url>` stages and reviews that exact foreign package in the hub. When installing a Claude Code plugin or Codex package, PanCode parses the vendor manifest (e.g. `.claude-plugin/plugin.json`) and presents an interactive review before any managed installation or workspace mutation occurs (staging writes temporary inspection files prior to acceptance). The review has four parts:
 1. **Source and provenance**: the verified package source path or repository tree URL, the format (`portable`, `claude-code`, `codex`, or `agent-skill`), and the transport.
 2. **Projected declarative resources**: text skills (with markdown instructions), commands (converted into prompts), and basic agent personas become native hub components.
-3. **Foreign trust tier**: the package is marked `trust: "foreign"`. Foreign package skills and prompts remain untrusted and withheld from model turns, at project scope and at user scope alike, until `integrations.projectResources.trustProjectImports` is enabled. Bound agents require all referenced skills to be trusted.
+3. **Foreign trust tier**: the package is marked `trust: "foreign"`. Foreign package skills and prompts remain untrusted and withheld from model turns, at project scope and at user scope alike, until `integrations.hub.trustProjectImports` is enabled. Bound agents require all referenced skills to be trusted.
 4. **Unsupported and omitted components**: every executable foreign mechanism is omitted and listed in the review plan. That covers MCP servers (`.mcp.json`), lifecycle hooks (`hooks/`), shell scripts (`scripts/`), and daemon runners. They are never registered as tools or executed.
 
 Cancelling the review cleans up temporary staging files without modifying managed package state or workspace files. The hub's `o` key is the separate route into the local-agent discovery surface below, which starts from what an installed host already has rather than from a source you name.

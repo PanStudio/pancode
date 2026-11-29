@@ -138,7 +138,7 @@ function isConnectionOperationResult(
 	return "kind" in result && result.kind === "connections";
 }
 
-/** Extracts the refreshed target list from a settled target operation, if it carried one. */
+/** Extracts the refreshed connection list from a settled connection operation, if it carried one. */
 export function connectionsOperationResult(operation: Operation | undefined): CliConnections | null {
 	if (operation?.status !== "succeeded") return null;
 	return isConnectionOperationResult(operation.result) ? operation.result.connections : null;

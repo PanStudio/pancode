@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * Turn runtime ownership: orchestrator target resolution, model synthesis,
+ * Turn runtime ownership: orchestrator connection resolution, model synthesis,
  * live-agent construction and model hot-swap, thinking-level reconciliation,
  * capability/reasoning probes, and the run-event pipeline that enriches
  * engine events with timing, observability, persistence, and honesty facts.
@@ -132,11 +132,11 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		rebindRoute,
 	} = createRouteControl(rt);
 
-	const TARGET_PROBE_POLL_MS = 5_000;
+	const CONNECTION_PROBE_POLL_MS = 5_000;
 	const selectedRoutePoll = setInterval(() => {
 		if (state.streaming) return;
 		void ensureLiveCapabilitiesForSelectedModel({ silent: true }).catch(() => {});
-	}, TARGET_PROBE_POLL_MS);
+	}, CONNECTION_PROBE_POLL_MS);
 	selectedRoutePoll.unref();
 
 	const cleanupSessionResources = (sessionId: string | undefined): void => {

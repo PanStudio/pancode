@@ -97,20 +97,20 @@ export interface AuthConnection {
 	providerId: string;
 	requiredCredentialType?: AuthCredential["type"];
 	/**
-	 * Target id scoping runtime overrides. Absent for runtime-only targets
+	 * Connection id scoping runtime overrides. Absent for runtime-only connections
 	 * (e.g. the auth-selector list of connectable providers) because those do
-	 * not belong to a specific target.
+	 * not belong to a specific connection.
 	 */
 	connectionId?: string;
 	explicitEnvVar?: string;
-	/** Variable the target itself names (`auth.apiKeyEnvVar`); when set it outranks the runtime-wide stored key. */
+	/** Variable the connection itself names (`auth.apiKeyEnvVar`); when set it outranks the runtime-wide stored key. */
 	connectionEnvVar?: string;
 	runtimeAuth: RuntimeAuth;
-	/** Why no stored or environment credential may be sent for this target; only a per-target `--api-key` still applies. */
+	/** Why no stored or environment credential may be sent for this connection; only a per-connection `--api-key` still applies. */
 	credentialRefusal?: string;
 	/**
 	 * The one variable a trusted project named for the URL it chose (`auth.apiKeyEnvVar`). Only that variable, or a
-	 * per-target `--api-key`, is sent there; no stored key, sign-in or runtime-wide variable stands in for it.
+	 * per-connection `--api-key`, is sent there; no stored key, sign-in or runtime-wide variable stands in for it.
 	 */
 	projectKeyEnvVar?: string;
 }
@@ -121,7 +121,7 @@ export interface AuthStatus {
 	credentialType: AuthCredential["type"] | null;
 	source: "runtime-override" | "stored-api-key" | "stored-oauth" | "environment" | "fallback" | "not-required" | "none";
 	detail: string | null;
-	/** PanCode refuses every stored and environment credential for this target; `detail` says why. Never "no credential". */
+	/** PanCode refuses every stored and environment credential for this connection; `detail` says why. Never "no credential". */
 	refused?: true;
 	/** The credentials-file entry the key came from, when it is not the provider id's. */
 	storedRef?: string;
@@ -305,7 +305,7 @@ function projectKeyResolution(providerId: string, envVar: string, connectionId: 
 
 /**
  * Where a copy of a key variable is stored for a process that cannot see the shell's environment (the desktop
- * app's background service). Only a target naming that variable reads it, and only while the variable is unset,
+ * app's background service). Only a connection naming that variable reads it, and only while the variable is unset,
  * so the copy goes nowhere the variable itself would not.
  */
 export function envKeyCopyRef(envVar: string): string {
@@ -326,7 +326,7 @@ function remembered(resolution: AuthResolution): AuthResolution {
 	return resolution;
 }
 
-/** The credentials-store entry a target reads: its own profile or key ref, else its runtime's. */
+/** The credentials-store entry a connection reads: its own profile or key ref, else its runtime's. */
 export function connectionCredentialKey(connection: ConnectionDescriptor, runtime: RuntimeAuthMetadata): string {
 	return (
 		connection.auth?.oauthProfile?.trim() || connection.auth?.apiKeyRef?.trim() || runtime.oauthProviderId || runtime.id
@@ -343,7 +343,7 @@ export function resolveAuthConnection(connection: ConnectionDescriptor, runtime:
 			? { requiredCredentialType: "api_key" as const }
 			: {}),
 	};
-	// An OAuth runtime refuses an API key, so a target's key variable would outrank its login and break it.
+	// An OAuth runtime refuses an API key, so a connection's key variable would outrank its login and break it.
 	const connectionKeyEnvVar = runtime.auth === "oauth" ? undefined : connection.auth?.apiKeyEnvVar;
 	const explicitEnvVar = connectionKeyEnvVar ?? runtime.credentialsEnvVar;
 	if (explicitEnvVar) authConnection.explicitEnvVar = explicitEnvVar;
@@ -378,7 +378,7 @@ export function connectionRequiresAuth(connection: ConnectionDescriptor, runtime
 	if (runtime.auth === "oauth") return true;
 	if (runtime.auth !== "api-key") return false;
 	if (connection.auth?.apiKeyEnvVar || connection.auth?.apiKeyRef || connection.auth?.oauthProfile) return true;
-	// A project's redeclaration of a credentialed user target still needs that credential; it is refused, not skipped.
+	// A project's redeclaration of a credentialed user connection still needs that credential; it is refused, not skipped.
 	if (redeclaredUserConnection(connection, runtime.auth) !== null) return true;
 	return runtime.tier === "cloud" || Boolean(runtime.credentialsEnvVar);
 }
@@ -540,8 +540,8 @@ export class AuthStorage {
 	}
 
 	/**
-	 * Store a copy of the key variable the target names, for the desktop app. Returns the entry written, or null
-	 * when the target names no variable of its own (its key is then the provider id's and is left alone).
+	 * Store a copy of the key variable the connection names, for the desktop app. Returns the entry written, or null
+	 * when the connection names no variable of its own (its key is then the provider id's and is left alone).
 	 */
 	storeEnvKeyCopy(connection: AuthConnection, key: string): string | null {
 		if (!connection.connectionEnvVar) return null;
@@ -737,8 +737,8 @@ export class AuthStorage {
 	}
 
 	private forAuthConnection<T extends AuthStatus>(connection: AuthConnection, resolution: T): T {
-		// The kind check guards stored logins (08e75f205). An explicit per-target
-		// `--api-key` is the operator's choice for that target and always wins.
+		// The kind check guards stored logins (08e75f205). An explicit per-connection
+		// `--api-key` is the operator's choice for that connection and always wins.
 		if (resolution.source === "runtime-override") return resolution;
 		const required = connection.runtimeAuth === "oauth" ? "oauth" : connection.requiredCredentialType;
 		if (required && resolution.credentialType !== null && resolution.credentialType !== required) {

@@ -421,12 +421,12 @@ interface CopilotModelRow {
 	reasoningLevels?: ThinkingLevel[];
 	/** The listing's `defaultReasoningEffort`, when it names one. */
 	reasoningDefaultLevel?: ThinkingLevel;
-	/** The tier the window and prices were read for; `default` unless the target opted into `long_context`. */
+	/** The tier the window and prices were read for; `default` unless the connection opted into `long_context`. */
 	contextTier: CopilotContextTier;
 	prices: CopilotModelPrices | undefined;
 	/**
 	 * The long-context tier's window and prices, when the listing publishes that tier
-	 * (`billing.tokenPrices.longContext`). A copilot-sdk target with `contextTier: long_context` reads these.
+	 * (`billing.tokenPrices.longContext`). A copilot-sdk connection with `contextTier: long_context` reads these.
 	 */
 	longContext?: { contextWindow: number | undefined; prices: CopilotModelPrices | undefined };
 	/** The listing's full billing for this model; absent when the listing states none. */

@@ -16,7 +16,7 @@ export interface PancodeLocalModelMetadata {
 		connectionId: string;
 		runtimeId: string;
 		/**
-		 * Present only when settings set the target's lifecycle explicitly. An
+		 * Present only when settings set the connection's lifecycle explicitly. An
 		 * explicit "user-managed" forces the residency layer to observe-only;
 		 * absent means the operator made no choice and PanCode manages by default.
 		 */
@@ -141,14 +141,14 @@ export function stripTrailingSlash(url: string): string {
 }
 
 /**
- * Drop a redundant trailing `/v1` from a target URL.
+ * Drop a redundant trailing `/v1` from a connection URL.
  *
  * Every OpenAI-compatible client documents its base URL as the `/v1` mount
  * point, so `http://host:8080/v1` is what users type and what `pancode configure`
  * accepts. PanCode's own request paths already carry `/v1`, so the two compose
  * into `/v1/v1/chat/completions` and the server answers 404. Reducing the URL
  * to the server root here makes `http://host:8080` and `http://host:8080/v1`
- * the same target.
+ * the same connection.
  *
  * A gateway mounted at a path that ends in `/v1`, such as
  * `https://gateway.example.com/openai/v1`, is unharmed: stripping the suffix
@@ -169,7 +169,7 @@ export function connectionBaseUrl(connection: ConnectionDescriptor): string | nu
  * The server root, for runtimes whose own request paths carry `/v1`.
  *
  * Their probes ask for `/health`, `/props`, and `/v1/models` relative to this
- * value, so a target naming the `/v1` mount point has to be reduced to the root
+ * value, so a connection naming the `/v1` mount point has to be reduced to the root
  * or each of those lands one segment too deep. llama.cpp aliases `/v1/health`
  * and nothing else, which is why the health check passed and every other read
  * silently returned nothing.

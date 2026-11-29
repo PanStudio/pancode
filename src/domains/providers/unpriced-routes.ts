@@ -19,9 +19,9 @@ export function resolveConnection(
  * unknown: the chat route, the compaction route, the default worker route,
  * every fleet profile (recipe pins in `fleet.agentProfiles` and coordinator
  * profile picks resolve to one), every roster member, and each configured
- * target at its default model, which a coordinator pin naming only a target
+ * connection at its default model, which a coordinator pin naming only a connection
  * takes. Paid-request admission checks only known or estimated pricing, so
- * the cap cannot bound these; LiteLLM stays unknown until its target declares
+ * the cap cannot bound these; LiteLLM stays unknown until its connection declares
  * `pricing`. A model a coordinator names one-off is not known at boot.
  *
  * `reach` narrows the set to what `run --require-priced` checks before a main run (SPEC 6.9): `main` is the chat

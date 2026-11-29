@@ -181,7 +181,7 @@ export const CREDENTIAL_STEP: Step = {
 					return "next";
 				}
 			}
-			// A target saved without its credential opens as a home that looks configured and fails its first turn.
+			// A connection saved without its credential opens as a home that looks configured and fails its first turn.
 			if (!wizard.host) {
 				answers.signInLater = runtime.id;
 				return "cancel";

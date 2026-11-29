@@ -228,7 +228,7 @@ async function testBeforeSave(wizard: Wizard, answers: Answers, send: SendChatTe
 /**
  * The desktop app runs as a background service that never sees this shell's environment, so a route that
  * reads its key from a variable would not work there. When the app is installed, the passed test asks once
- * whether to store the key for it too. The target keeps reading the variable first.
+ * whether to store the key for it too. The connection keeps reading the variable first.
  */
 async function offerKeyForApp(wizard: Wizard, answers: Answers): Promise<StepOutcome> {
 	answers.storeKeyForApp = undefined;

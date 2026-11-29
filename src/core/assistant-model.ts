@@ -28,7 +28,7 @@ export function assistantModelLabel(message: unknown, connectionId?: string | nu
 			: null;
 	const model = clean(record.model);
 	if (model === null) return null;
-	// A message records the wire protocol as its provider. The target is what the operator chose and the rail names.
+	// A message records the wire protocol as its provider. The connection is what the operator chose and the rail names.
 	const provider = clean(connectionId) ?? clean(record.provider);
 	return provider === null ? model : `${provider} · ${model}`;
 }

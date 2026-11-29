@@ -218,7 +218,7 @@ export interface MainSandboxPolicyInput {
 	homeReads?: HomeReadList;
 }
 
-/** No pass list and no target credential names: the scrub's name and value rules alone. */
+/** No pass list and no connection credential names: the scrub's name and value rules alone. */
 const DEFAULT_SANDBOX_ENV_POLICY: SandboxEnvPolicy = { passEnv: [], secretNames: [] };
 
 export interface MainSandboxPolicy {

@@ -3,7 +3,7 @@
 /**
  * Setup's one test request: before a route is saved, ask its model one short
  * question through the round a session's engine uses for an out-of-turn ask,
- * with the draft target and credential held in memory. What the provider says
+ * with the draft connection and credential held in memory. What the provider says
  * on failure is mapped to one fix the person at the screen can act on.
  */
 

@@ -671,11 +671,11 @@ test("retryWaitCause classifies provider wait reasons and leaves unknown 503 unc
 
 test("a reconcile reports the switch it makes and the restore a failed load forces, in order", async () => {
 	const events: ModelAdmissionEvent[] = [];
-	const targetKey = "http://st2-reconcile.example";
-	markPancodeLoaded(targetKey, "old");
+	const connectionKey = "http://st2-reconcile.example";
+	markPancodeLoaded(connectionKey, "old");
 	await rejects(
 		reconcileResidency({
-			targetKey,
+			connectionKey,
 			connectionId: "router",
 			runtimeId: "llamacpp",
 			keepModelId: "new",

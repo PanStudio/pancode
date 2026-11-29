@@ -15,8 +15,8 @@ export function residencyConnectionKey(runtimeId: string, baseUrl: string | null
 	// The key is the canonical endpoint itself, without a runtime prefix, so the
 	// residency lock and dispatch capacity name one server the same way (#250).
 	// A base url the canonical form refuses, such as one written without a
-	// scheme, still gets a key: callers store this in `ResidencyAdapter.targetKey`,
-	// which is a `string`, and dispatch capacity has no key for that target
+	// scheme, still gets a key: callers store this in `ResidencyAdapter.connectionKey`,
+	// which is a `string`, and dispatch capacity has no key for that connection
 	// either, so there is nothing to agree with and nothing to gain by dropping
 	// the lock the reconciler serializes on.
 	return canonicalEndpointUrl(baseUrl) ?? baseUrl;

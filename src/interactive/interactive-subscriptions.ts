@@ -261,7 +261,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 	const routeMoveNotice = (payload: DispatchStartedPayload): void => {
 		const move = payload.routeMove;
 		if (move === undefined || isContextOperationRun(payload, deps.agentTraits)) return;
-		// The target says where a run went; the model only tells a move inside one target apart.
+		// The connection says where a run went; the model only tells a move inside one connection apart.
 		const sameConnection = move.fromConnectionId === payload.connectionId;
 		const from = sameConnection ? `${move.fromConnectionId}/${move.fromModelId}` : move.fromConnectionId;
 		const to = sameConnection ? `${payload.connectionId}/${payload.wireModelId}` : payload.connectionId;

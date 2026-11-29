@@ -34,7 +34,7 @@ const TAB = "\t";
 
 function resolveOverlayWidth(terminalColumns: number): number {
 	// Default 82 fits a typical 80-col terminal with margin. On wider
-	// terminals grow the overlay so target/runtime columns can stay visible.
+	// terminals grow the overlay so connection/runtime columns can stay visible.
 	if (!Number.isFinite(terminalColumns) || terminalColumns <= 0) return MODEL_OVERLAY_WIDTH;
 	const available = terminalColumns - MODEL_OVERLAY_TERMINAL_PADDING;
 	if (available <= MODEL_OVERLAY_WIDTH) return Math.max(1, available);
@@ -48,7 +48,7 @@ export interface ModelSelection {
 
 export interface OpenModelOverlayDeps {
 	settings: Readonly<PancodeSettings>;
-	/** Optional live settings resolver so refreshes pick up target/config edits made while the overlay is open. */
+	/** Optional live settings resolver so refreshes pick up connection/config edits made while the overlay is open. */
 	getSettings?: () => Readonly<PancodeSettings>;
 	providers: ProvidersContract;
 	bus?: TelemetryHub;
@@ -62,7 +62,7 @@ export interface OpenModelOverlayDeps {
 	onClose: () => void;
 	/** What a pick would do to the turn in flight, asked on every frame so it stays true up to the Enter. */
 	turnEffect?: () => string | null;
-	/** The row to select on open, as `target/model`, when the picker reopens on a pick the operator backed out of. */
+	/** The row to select on open, as `connection/model`, when the picker reopens on a pick the operator backed out of. */
 	initialSelection?: string;
 }
 
@@ -71,7 +71,7 @@ const plural = (count: number, one: string, many: string): string => `${count} $
 /**
  * The picker's summary row, fitted from whole units so it never ends on a cut chip: the mode leads in the accent
  * because Tab changes it and never drops; the local and cloud split (shown only when both are present) goes first,
- * then the target count, then the current route, and the match count last. The current route is printed whole or
+ * then the connection count, then the current route, and the match count last. The current route is printed whole or
  * not at all; the selection's status row prints whichever route the cursor is on.
  */
 function summaryLine(
@@ -182,7 +182,7 @@ function renderModelOverlayLines(input: {
 	} else {
 		let { window, start, position } = windowRows(filtered, selectedIndex, budget);
 		let table = modelTableLines(window, selectedIndex - start, width);
-		// A selected row that carries its target or id onto continuation rows takes them from the table, not the detail.
+		// A selected row that carries its connection or id onto continuation rows takes them from the table, not the detail.
 		const extra = table.length - window.length - 2;
 		if (bodyRows > 0 && extra > 0 && budget - extra >= MODEL_MIN_VISIBLE_ROWS) {
 			({ window, start, position } = windowRows(filtered, selectedIndex, budget - extra));

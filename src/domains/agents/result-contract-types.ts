@@ -225,7 +225,7 @@ export interface ResultContractValidationInput {
  * `not-reached` is the third conformance state and is not a soft failure. A
  * declared postcondition is only an applicable check once the run got far
  * enough to produce a terminal result. A worker that crashed before its first
- * token, a target that could not load the model, an operator abort, and an
+ * token, a connection that could not load the model, an operator abort, and an
  * engine loop-guard abort all leave the contract unevaluated. Recording those
  * as `fail` invents correctness evidence out of infrastructure noise, so they
  * seal `not-reached` and stay out of the routing quality denominator.

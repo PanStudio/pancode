@@ -241,7 +241,7 @@ type SetThinkingLevelResult =
 /**
  * What one admitted dispatch-tool call reports back to `/council`. The council
  * itself is watched on the board and in the transcript, so success is silent;
- * only a refusal, a failure or a seat skipped because its target was down is worth a notice.
+ * only a refusal, a failure or a seat skipped because its connection was down is worth a notice.
  */
 export type CouncilDispatchOutcome =
 	| { status: "ok"; tally?: Record<string, number>; skipped?: CouncilSkippedSeats }
@@ -252,11 +252,11 @@ export type CouncilDispatchOutcome =
 			tally?: Record<string, number>;
 			/** Set when some final-round members that ran answered and others failed. */
 			partial?: { answered: number; total: number; failed: string[] };
-			/** Set when admission skipped a seat whose target was down; it is not counted in `partial`. */
+			/** Set when admission skipped a seat whose connection was down; it is not counted in `partial`. */
 			skipped?: CouncilSkippedSeats;
 	  };
 
-/** Seats a council skipped because their target was down, and how many of the seats that ran answered. */
+/** Seats a council skipped because their connection was down, and how many of the seats that ran answered. */
 interface CouncilSkippedSeats {
 	answered: number;
 	ran: number;
@@ -302,7 +302,7 @@ export interface HandleRunDeps {
 	 * before the run ends (ACP) says "started" only for a run that did.
 	 */
 	onAdmission?: (admission: DispatchAdmission) => void;
-	/** Resolve a named target before the external workspace warning is shown. */
+	/** Resolve a named connection before the external workspace warning is shown. */
 	runtimeForConnection?: (connectionId: string) => string | null;
 	/** Live session board, snapshotted before operator run admission. */
 	getDecisionBoard?: () => ReadonlyArray<DecisionLedgerEntry>;
@@ -477,7 +477,7 @@ interface SessionCommandContext {
 	openUsage?: (tab?: UsageTab) => void;
 	/**
 	 * `/doctor [deep]`: the CLI doctor's findings, rendered as one notice.
-	 * `deep` adds the live tool probe on the session's targets and the
+	 * `deep` adds the live tool probe on the session's connections and the
 	 * validation-contract dry run at the session's autonomy. Absent on a host
 	 * with no providers, in which case the command says so.
 	 */
@@ -557,7 +557,7 @@ interface SessionCommandContext {
 	reportHost?: ReportTextHost;
 	/**
 	 * `/fleet run <playbook>`: compile the playbook's plan, show every wave, agent,
-	 * target, boundary, budget, and code-step argv for approval, and dispatch
+	 * connection, boundary, budget, and code-step argv for approval, and dispatch
 	 * only what the operator accepted. Absent on a host with no fleet wiring.
 	 */
 	startFleetRun?: (name: string, vars: Readonly<Record<string, string>>, options?: FleetRunStartOptions) => void;
@@ -609,7 +609,7 @@ interface SessionCommandContext {
 	/**
 	 * Apply a thinking level named on the command line. Returns why it was
 	 * refused so the caller can say so, because the level the operator typed may
-	 * not be one the active target supports.
+	 * not be one the active connection supports.
 	 */
 	setThinkingLevel?: (level: string) => SetThinkingLevelResult;
 	thinkingLevelChoices?: () => ReadonlyArray<{ value: string; label: string }>;

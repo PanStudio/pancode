@@ -67,7 +67,7 @@ export function externalUsageFacts(observation: ExternalUsageObservation): Exter
 		(observation.normalized && cost === 0)
 			? unknown
 			: read(cost, false);
-	// Declared target rates price it as measured (#434); a peer's own total or a catalog rate stays an estimate.
+	// Declared connection rates price it as measured (#434); a peer's own total or a catalog rate stays an estimate.
 	const declaredRates =
 		usd.kind === "measured" &&
 		raw.pricedBy === "connection-rates" &&
@@ -168,7 +168,7 @@ function externalConnection(input: WorkerRunInput) {
 	};
 }
 
-/** The rule that makes the target's route price free: declared free, or every declared rate zero. */
+/** The rule that makes the connection's route price free: declared free, or every declared rate zero. */
 function freeRouteRule(input: WorkerRunInput): "declared" | "zero-rates" | null {
 	const rates = input.connection.pricing;
 	if (!rates) return null;
@@ -179,7 +179,7 @@ function freeRouteRule(input: WorkerRunInput): "declared" | "zero-rates" | null 
 }
 
 /**
- * A free or all-zero target prices any usage at zero, whatever the peer reported it charged (that charge is its own
+ * A free or all-zero connection prices any usage at zero, whatever the peer reported it charged (that charge is its own
  * fact, R1); otherwise declared rates price measured counts, unless different models served the scope, whose summed
  * tokens no one route rate prices (S4c).
  */

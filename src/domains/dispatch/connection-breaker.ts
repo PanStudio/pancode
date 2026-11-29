@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Per-route circuit breaker for dispatch targets.
+ * Per-route circuit breaker for dispatch connections.
  *
- * A route is one (target, runtime, wire model) key. It starts closed. Each
+ * A route is one (connection, runtime, wire model) key. It starts closed. Each
  * breaker-affecting failure adds to a consecutive-failure count, and the count
  * reaching the threshold opens the route for the base cooldown. When the
  * cooldown expires the route is half-open: the next dispatch that asks to run
@@ -129,7 +129,7 @@ export function createConnectionBreaker(options: ConnectionBreakerOptions): Conn
 			}
 			const probe = state?.open?.probeOwner === owner ? state.open : null;
 			if (outcome === "neutral") {
-				// A failure that says nothing about the target proves neither health
+				// A failure that says nothing about the connection proves neither health
 				// nor sickness. A probe that ended this way frees the slot so the next
 				// dispatch can probe instead of the route waiting forever.
 				if (probe) probe.probeOwner = null;

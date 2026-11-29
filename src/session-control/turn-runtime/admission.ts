@@ -31,7 +31,7 @@ import type { AgentBuildScope } from "./scope.js";
 import { attemptToolRounds, finalizeAttempt } from "./stream.js";
 import type { StallWatchdog } from "./watchdog.js";
 
-const LOCAL_API_KEY_FALLBACK = "pancode-local-target";
+const LOCAL_API_KEY_FALLBACK = "pancode-local-connection";
 type StreamAdmission = NonNullable<NonNullable<Parameters<typeof createEngineAgent>[0]>["beforeStreamRequest"]>;
 type AdmissionHold = { waitedOn?: "budget"; inputTokens?: number; anchored?: boolean; outputReserveTokens?: number };
 

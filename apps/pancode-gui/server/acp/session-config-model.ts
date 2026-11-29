@@ -40,7 +40,7 @@ export function projectSessionConfigOptions(raw: unknown): SessionConfig["option
 		if (row.id !== "connection" && row.id !== "model" && row.id !== "thinkingLevel") continue;
 		if (seen.has(row.id)) return null;
 		seen.add(row.id);
-		// GUI-03: ACP reports an unconfigured target as null. Its absence stays in SessionConfig.target;
+		// GUI-03: ACP reports an unconfigured connection as null. Its absence stays in SessionConfig.connection;
 		// omitting this unselected control must not discard the model or thinking controls beside it.
 		if (row.id === "connection" && row.currentValue === null) {
 			if (!Value.Check(UnselectedConnection, Value.Clean(UnselectedConnection, structuredClone(row)))) return null;

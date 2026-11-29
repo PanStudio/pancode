@@ -153,7 +153,7 @@ export function quotaSummaryLine(snapshots: ReadonlyArray<UsageSnapshot>): strin
  * reported as free rather than omitted. Showing it beside the paid rows is
  * the point: work routed locally is work that did not spend a quota.
  * The saved-quota figure is deliberately absent here, because proving it
- * needs per-target token attribution this slice does not collect.
+ * needs per-connection token attribution this slice does not collect.
  */
 export function localQuotaSnapshot(options: { runtimeLabel?: string; fetchedAt?: string | null } = {}): UsageSnapshot {
 	return {

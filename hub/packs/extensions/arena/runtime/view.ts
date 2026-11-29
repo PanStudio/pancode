@@ -72,7 +72,7 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 
 /**
  * Everything a contender wrote is shown before the vote: its answer, its diff,
- * its check output and any error. Any of it can name the contender, by target
+ * its check output and any error. Any of it can name the contender, by connection
  * or model id, by session id (often inside a session file path), or by its
  * worktree path. Worktree ids are random and made in blind-slot order, so such a
  * path names no one, but the absolute prefix is still replaced. The raw text
@@ -95,7 +95,7 @@ function blindRedactor(match: ArenaMatch): (text: string) => string {
 			.join("|");
 	// Session ids are unique tokens: replaced wherever they appear, path or not.
 	const session = sessions.size === 0 ? null : new RegExp(alternation(sessions), "g");
-	// Target and model ids are replaced as whole path segments or words, not inside longer words.
+	// Connection and model ids are replaced as whole path segments or words, not inside longer words.
 	const named =
 		names.size === 0
 			? null

@@ -13,7 +13,7 @@ import type { PancodeSettings } from "./config.js";
  *   - `chat`: the orchestrator model, the one the interactive session talks to.
  *   - `memory`: the background plane for proactive task memory.
  *   - `worker`: the worker default or one of the worker profiles.
- *   - `target-default`: a target's `defaultModel`, the fallback any session picks up.
+ *   - `connection-default`: a connection's `defaultModel`, the fallback any session picks up.
  */
 export type ResidencyRole = "chat" | "memory" | "worker" | "connection-default";
 
@@ -24,8 +24,8 @@ export interface ProtectedModelRef {
 
 /**
  * Configured model ids with their roles. The first role that claims an id wins,
- * ordered chat > memory > worker > target-default, so a model serving both the
- * chat plane and a target default is reported by the more specific role.
+ * ordered chat > memory > worker > connection-default, so a model serving both the
+ * chat plane and a connection default is reported by the more specific role.
  */
 export function protectedResidencyModels(settings: PancodeSettings): ProtectedModelRef[] {
 	const byId = new Map<string, ResidencyRole>();

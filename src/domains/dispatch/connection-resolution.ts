@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Resolves the target a dispatch runs on: worker targets and profiles from settings, capability info and
- * capability gates, tool-call capability, best-available and capability-matched picks, and the resolved target.
+ * Resolves the connection a dispatch runs on: worker connections and profiles from settings, capability info and
+ * capability gates, tool-call capability, best-available and capability-matched picks, and the resolved connection.
  */
 
 import type { AgentRecipe } from "../agents/recipe.js";
@@ -39,7 +39,7 @@ export interface ResolvedConnection {
 	/**
 	 * What actually answered the tool-support question for this wire model: the
 	 * server's live report (an operator false may lower it), else the operator's
-	 * own target override, else the knowledge-base entry, else null when nothing
+	 * own connection override, else the knowledge-base entry, else null when nothing
 	 * named it. The merged `modelCapabilities` cannot express this,
 	 * because a runtime default of `tools: false` is indistinguishable there
 	 * from a measurement, and a knowledge-base miss on a local model id is
@@ -51,13 +51,13 @@ export interface ResolvedConnection {
 	/** Why the route this run got is not the route it asked for. Belongs in the outcome. */
 	routeWarning?: string;
 	/**
-	 * Which setting chose this route (`fleet default`, a fleet profile, a target named in the call), so a plan card can
+	 * Which setting chose this route (`fleet default`, a fleet profile, a connection named in the call), so a plan card can
 	 * say why a worker does not run on the session's model. Absent where no dispatch selection ran.
 	 */
 	routeSource?: string;
 	/**
 	 * What a successful resolution still warned about, such as a model id the
-	 * target never advertised. It is reported to the operator but never merged
+	 * connection never advertised. It is reported to the operator but never merged
 	 * into the outcome detail: it says something about the route, not about why
 	 * the run ended.
 	 */
@@ -174,7 +174,7 @@ const TOOL_CARRYING_API_FAMILIES: ReadonlySet<RuntimeApiFamily> = new Set([
  * Whether this run may be offered tools at all.
  *
  * An answer decides: the server's live report first (an operator false may
- * lower it, an operator true never raises it), then the operator's own target
+ * lower it, an operator true never raises it), then the operator's own connection
  * override, then a knowledge-base entry that names the model. The chat path
  * resolves the same order, so a llama.cpp or LM Studio model the server reports
  * without tool support gets no worker tools even though the runtime default is
@@ -185,7 +185,7 @@ const TOOL_CARRYING_API_FAMILIES: ReadonlySet<RuntimeApiFamily> = new Set([
  * arbitrary local server has loaded. A knowledge-base miss on a local model id
  * is routine (a new quant, a renamed GGUF, a model newer than the catalog), so
  * reading that miss as "no tools" denied every dispatch against every unlisted
- * local model while the same target answered tool calls fine on the chat path.
+ * local model while the same connection answered tool calls fine on the chat path.
  * An unanswered question lets a tool-carrying protocol try and surface a real
  * provider error if the server genuinely cannot.
  */
@@ -202,7 +202,7 @@ export function connectionToolCapability(
 
 /**
  * The sources that can actually answer "does this model take tools": the
- * server's live report for the wire model, the operator's own target override,
+ * server's live report for the wire model, the operator's own connection override,
  * and the knowledge-base entry. Null means nothing named it, which is the common
  * case for a local model id the catalog has never seen.
  */
@@ -484,7 +484,7 @@ export function resolveDispatchConnection(
 	const explicitConnection = req.connection ?? null;
 	if (explicitConnection) {
 		// A call naming the route of the profile it would use anyway (an active route decision previews each candidate by
-		// target and model) keeps that profile's thinking level; another route takes only the fleet default's (pc-rc2).
+		// connection and model) keeps that profile's thinking level; another route takes only the fleet default's (pc-rc2).
 		const profileName = req.workerProfile ?? agentBindings[req.agentId];
 		const profile = profileName === undefined ? undefined : workerProfiles[profileName];
 		const routeProfile =
@@ -517,8 +517,8 @@ export function resolveDispatchConnection(
 		selection = profileRouteSelection(req.agentId, boundProfile, workerProfiles);
 		source = `fleet profile ${boundProfile} bound to agent ${req.agentId}`;
 	}
-	// A profile that is missing or has no target is a configuration error, not an unavailable route: falling back to
-	// the best-available target would run the worker somewhere the operator never chose.
+	// A profile that is missing or has no connection is a configuration error, not an unavailable route: falling back to
+	// the best-available connection would run the worker somewhere the operator never chose.
 	if (selection !== null && selection.connectionId === null) {
 		const defined = Object.keys(workerProfiles);
 		throw new Error(

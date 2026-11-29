@@ -210,7 +210,7 @@ function liveCheckLoginFiles(
 
 /**
  * The main session's scrub policy: {@link sandboxEnvPolicy} plus the login files of the operator's live-check
- * targets, which its contained commands may read (M-5). Workers and host verification of a worker's tree use
+ * connections, which its contained commands may read (M-5). Workers and host verification of a worker's tree use
  * {@link sandboxEnvPolicy} and keep every mask.
  */
 export function mainSandboxEnvPolicy(

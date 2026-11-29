@@ -59,7 +59,7 @@ export type ReductionAvailability = "available" | "no-useful-cut" | "unknown";
  *
  * Ordinary appended content changes `revisionId` on almost every tool call and
  * must stay quiet while the same advisory phase holds. A change here is a
- * different budget basis — another model, target, system prompt, or tool
+ * different budget basis — another model, connection, system prompt, or tool
  * surface — and re-arms the advisory. `epoch` lets a caller declare a material
  * change directly. All fields are optional so an omitted identity keeps the
  * previous behavior.
@@ -285,7 +285,7 @@ function unmeasuredDecision(
 			suppressedBy: "measurement-unknown" as AdvisorySuppression,
 		}),
 		// An unmeasured turn carries prior memory through untouched. Advancing
-		// the advisory key here would consume the re-arm owed to a target, model,
+		// the advisory key here would consume the re-arm owed to a connection, model,
 		// window, or policy change first seen without a usable reading.
 		memory: Object.freeze({ ...prior }),
 		policy,

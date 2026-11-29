@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Dead tool-call markup a model can emit as plain text: the chat template's call syntax arrives as prose or reasoning
- * because the runtime did not parse it into a structured call, so nothing runs. Measured on a local model target,
+ * because the runtime did not parse it into a structured call, so nothing runs. Measured on a local model connection,
  * roughly one locked turn in three answered the forced text-only round this way. Complete blocks are stripped wherever
  * they appear; unterminated trailing blocks (a length stop mid-markup) are stripped only when followed by a call body
  * (`<function=` or a JSON opener), so prose that merely quotes the "<tool_call>" phrase survives. The opener may carry

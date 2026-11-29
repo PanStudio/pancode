@@ -84,7 +84,7 @@ export function listCatalogModelsForRuntime(runtimeId: string): Model<Api>[] {
 	}
 }
 
-/** The rates a target prices calls at and who stands behind them; `none` has no rates (#434). */
+/** The rates a connection prices calls at and who stands behind them; `none` has no rates (#434). */
 export interface EffectivePricing {
 	rates: Model<Api>["cost"] | null;
 	pricedBy: Exclude<PricedBy, "provider">;
@@ -189,7 +189,7 @@ export function resolveEffectivePricing(
 	if (connection.pricing === "free") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "declared" };
 	// A runtime that is local by kind (LM Studio, llama.cpp, Ollama, vLLM, SGLang,
 	// Lemonade) bills nothing: 109 of 142 campaign receipts read "unknown" only
-	// because those targets declare no price. Proxies such as LiteLLM are protocol
+	// because those connections declare no price. Proxies such as LiteLLM are protocol
 	// tier and can front paid cloud models, so they stay unknown until priced.
 	if (runtime.tier === "local-native") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "local-native" };
 	// The connection's own listing (OpenRouter `/models/user` for its key) outranks both catalogs.
@@ -262,7 +262,7 @@ export interface CatalogBackedSynthesisInput {
 	runtimeId: string;
 	provider: string;
 	api: Api;
-	/** Use the catalog transport and its endpoint when no explicit target URL is configured. */
+	/** Use the catalog transport and its endpoint when no explicit connection URL is configured. */
 	preferCatalogTransport?: boolean;
 	defaultBaseUrl: string;
 	defaultHeaders?: Record<string, string>;
@@ -279,7 +279,7 @@ export interface CatalogBackedSynthesisInput {
 	samplingParams?: Record<string, unknown>;
 	/**
 	 * Cache retention for the session's own turn requests when neither the
-	 * target nor PANCODE_ANTHROPIC_CACHE_RETENTION names one. Workers and
+	 * connection nor PANCODE_ANTHROPIC_CACHE_RETENTION names one. Workers and
 	 * side calls keep the provider default (#422).
 	 */
 	mainThreadCacheRetention?: "long";
@@ -329,7 +329,7 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 				? builtin.input
 				: ["text", "image"]
 			: ["text"],
-		// Catalog tiers belong to the catalog rates. An explicit target price
+		// Catalog tiers belong to the catalog rates. An explicit connection price
 		// replaces that schedule, using the same defaults as resolveEffectivePricing.
 		cost: pricing
 			? {

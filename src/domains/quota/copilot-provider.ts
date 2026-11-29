@@ -51,7 +51,7 @@ const NANO_AIU_PER_AI_CREDIT = 1_000_000_000;
 export interface CopilotQuotaOptions {
 	readQuota?: (options?: CopilotQuotaReadOptions) => Promise<CopilotQuotaReadResult>;
 	readAccount?: (options?: CopilotQuotaReadOptions) => Promise<CopilotQuotaAccount | null>;
-	/** Override whether a `copilot-sdk` target is configured; defaults to checking settings. */
+	/** Override whether a `copilot-sdk` connection is configured; defaults to checking settings. */
 	hasConfiguredConnection?: () => boolean;
 	timeoutMs?: number;
 	now?: () => Date;

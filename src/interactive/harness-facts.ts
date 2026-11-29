@@ -78,7 +78,7 @@ const IDLE_TURN_PREPARATION: TurnPreparationSnapshot = { phase: "idle", since: 0
 export interface HarnessRouteFacts {
 	readonly connectionId: string | null;
 	readonly modelId: string | null;
-	/** Effective model id, falling back to the target's default model. */
+	/** Effective model id, falling back to the connection's default model. */
 	readonly effectiveModelId: string | null;
 	readonly runtimeId: string | null;
 	readonly runtimeTier: RuntimeTier | undefined;
@@ -337,7 +337,7 @@ export interface HarnessFactsSource {
 	loops(): ReadonlyArray<JobRecord>;
 	taskBoard(): TaskBoardSnapshot | null;
 	liveDispatchRows(): ReadonlyArray<DispatchBoardRow>;
-	/** Lightweight O(1) stamp of the current target's availability/health for idle chrome memoization. */
+	/** Lightweight O(1) stamp of the current connection's availability/health for idle chrome memoization. */
 	connectionHealthKey(): string;
 	route(): HarnessRouteFacts;
 	thinking(): HarnessThinkingFacts;

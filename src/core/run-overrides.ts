@@ -71,7 +71,7 @@ export function runOverrides(env: NodeJS.ProcessEnv = process.env): RunOverrides
 }
 
 /**
- * Why `--require-priced` refuses `route` (`<target>/<model>`), or undefined when the run does not require pricing or
+ * Why `--require-priced` refuses `route` (`<connection>/<model>`), or undefined when the run does not require pricing or
  * the route is priced. `pricedBy` is the route's effective pricing source; only `none` is unpriced.
  */
 export function requirePricedRefusal(

@@ -38,11 +38,11 @@ interface LmStudioModelMetadata {
 
 const ownedInstancesByConnection = new Map<string, Set<string>>();
 
-function ownedInstances(targetKey: string): Set<string> {
-	let owned = ownedInstancesByConnection.get(targetKey);
+function ownedInstances(connectionKey: string): Set<string> {
+	let owned = ownedInstancesByConnection.get(connectionKey);
 	if (!owned) {
 		owned = new Set<string>();
-		ownedInstancesByConnection.set(targetKey, owned);
+		ownedInstancesByConnection.set(connectionKey, owned);
 	}
 	return owned;
 }
@@ -86,7 +86,7 @@ const LOAD_WIRE_KEYS = [
 	["speculativeDraftMaxTokens", "speculative_draft_max_tokens"],
 ] as const satisfies ReadonlyArray<readonly [keyof LmStudioLoad, string]>;
 
-/** The target's load profile with the selected model's override on top. */
+/** The connection's load profile with the selected model's override on top. */
 export function effectiveLmStudioLoad(
 	settings: ConnectionDescriptor["lmstudio"] | undefined,
 	modelId: string,
@@ -146,31 +146,31 @@ async function post(
 	return response.data;
 }
 
-/** Unload one instance whoever loaded it. Only a load-profile mismatch on a managed target reaches this. */
+/** Unload one instance whoever loaded it. Only a load-profile mismatch on a managed connection reaches this. */
 async function unloadInstance(
 	connection: ConnectionDescriptor,
-	targetKey: string,
+	connectionKey: string,
 	instanceId: string,
 	apiKey: string | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<void> {
 	await post(connection, "/api/v1/models/unload", { instance_id: instanceId }, apiKey, signal);
-	ownedInstances(targetKey).delete(instanceId);
-	await forgetPancodeLoad(targetKey, instanceId);
+	ownedInstances(connectionKey).delete(instanceId);
+	await forgetPancodeLoad(connectionKey, instanceId);
 }
 
 async function unloadOwnedInstance(
 	connection: ConnectionDescriptor,
-	targetKey: string,
+	connectionKey: string,
 	instanceId: string,
 	apiKey: string | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<boolean> {
-	const owned = ownedInstances(targetKey);
+	const owned = ownedInstances(connectionKey);
 	if (!owned.has(instanceId)) return false;
 	await post(connection, "/api/v1/models/unload", { instance_id: instanceId }, apiKey, signal);
 	owned.delete(instanceId);
-	await forgetPancodeLoad(targetKey, instanceId);
+	await forgetPancodeLoad(connectionKey, instanceId);
 	return true;
 }
 
@@ -184,7 +184,7 @@ function echoedLoadConfig(data: unknown): Readonly<Record<string, unknown>> {
 
 async function loadOwnedInstance(
 	connection: ConnectionDescriptor,
-	targetKey: string,
+	connectionKey: string,
 	body: Record<string, unknown>,
 	apiKey: string | undefined,
 	signal: AbortSignal | undefined,
@@ -195,10 +195,10 @@ async function loadOwnedInstance(
 	if (requestModel) capToLoadedContext(requestModel, config.context_length);
 	const instanceId = responseInstanceId(data);
 	if (instanceId) {
-		ownedInstances(targetKey).add(instanceId);
+		ownedInstances(connectionKey).add(instanceId);
 		if (typeof body.model === "string") {
-			markPancodeLoaded(targetKey, body.model);
-			await recordPancodeLoad(targetKey, instanceId, body.model);
+			markPancodeLoaded(connectionKey, body.model);
+			await recordPancodeLoad(connectionKey, instanceId, body.model);
 		}
 	}
 	return { instanceId, config };
@@ -227,7 +227,7 @@ interface ReplacedInstance {
  */
 async function restoreReplacedInstance(
 	connection: ConnectionDescriptor,
-	targetKey: string,
+	connectionKey: string,
 	replaced: ReplacedInstance,
 	apiKey: string | undefined,
 ): Promise<{ window: number | undefined; instanceId?: string; error?: string }> {
@@ -245,7 +245,7 @@ async function restoreReplacedInstance(
 		let config: Readonly<Record<string, unknown>>;
 		let instanceId: string | undefined;
 		if (replaced.owned) {
-			({ config, instanceId } = await loadOwnedInstance(connection, targetKey, body, apiKey, undefined));
+			({ config, instanceId } = await loadOwnedInstance(connection, connectionKey, body, apiKey, undefined));
 		} else {
 			const data = await post(connection, "/api/v1/models/load", body, apiKey, undefined);
 			config = echoedLoadConfig(data);
@@ -262,15 +262,15 @@ async function restoreReplacedInstance(
 }
 
 /**
- * Pins LM Studio loaded but not as asked, keyed by target, model, and the drift the instance shows
+ * Pins LM Studio loaded but not as asked, keyed by connection, model, and the drift the instance shows
  * (`context_length 65536 to 880000`). The drift text carries both the pin and the server's result, so
  * a changed pin or a reloaded instance is a new key. Without this, a server that caps a load below
  * the pin leaves every later turn drifted and reloads the model each time. Per process is enough.
  */
 const unmetLoadPins = new Set<string>();
 
-function unmetLoadPinKey(targetKey: string, modelKey: string, drift: readonly string[]): string {
-	return `${targetKey}|${modelKey}|${drift.join(",")}`;
+function unmetLoadPinKey(connectionKey: string, modelKey: string, drift: readonly string[]): string {
+	return `${connectionKey}|${modelKey}|${drift.join(",")}`;
 }
 
 function capToLoadedContext(model: Model<"openai-completions">, window: unknown): void {
@@ -282,7 +282,7 @@ function capToLoadedContext(model: Model<"openai-completions">, window: unknown)
 /**
  * Residency runs before every request, and the same co-residency facts held
  * every turn, so the peer warning printed once per turn (issue #185). Each
- * distinct fact is said once per process; a new target, model, or peer set is
+ * distinct fact is said once per process; a new connection, model, or peer set is
  * a new fact.
  */
 const announcedResidencyFacts = new Set<string>();
@@ -406,20 +406,20 @@ async function ensureLmStudioResidencyUnlocked(
 	let instances = catalog.models.flatMap((entry) =>
 		entry.loadedInstances.map((instance) => ({ modelKey: entry.key, identifier: instance.id, instance })),
 	);
-	const targetKey = residencyConnectionKey("lmstudio", connection.url ?? model.baseUrl);
+	const connectionKey = residencyConnectionKey("lmstudio", connection.url ?? model.baseUrl);
 	const contextLength = load.contextLength;
 	const explicitContext = hasExplicitLmStudioContext(info.lmstudio, model.id);
-	const ownership = await pancodeOwnership(targetKey);
+	const ownership = await pancodeOwnership(connectionKey);
 	let replaced: ReplacedInstance | undefined;
 	let replacedDrift: string[] = [];
 	// Taken while the residency lock is still held, so no other process releases the model in between.
 	const leased = async (wireModelId: string): Promise<LmStudioResidency> => ({
 		wireModelId,
-		release: await leasePancodeModel(targetKey, modelKey),
+		release: await leasePancodeModel(connectionKey, modelKey),
 	});
 	if (resolution.instance) {
 		// Another client's just-in-time load takes the server's GUI defaults. The operator's
-		// profile is the contract on a managed target, so a drifted instance is reloaded.
+		// profile is the contract on a managed connection, so a drifted instance is reloaded.
 		const wanted = lmStudioLoadBody(modelKey, load);
 		if (contextLength !== undefined) {
 			wanted.context_length = fitLoadContextLength({
@@ -433,7 +433,7 @@ async function ensureLmStudioResidencyUnlocked(
 		const drift = lmStudioLoadDrift(wanted, resolution.instance.config);
 		if (drift.length === 0) return leased(keepLoaded());
 		// The server already answered this pin with this result; another reload would only repeat it.
-		if (unmetLoadPins.has(unmetLoadPinKey(targetKey, modelKey, drift))) return leased(keepLoaded());
+		if (unmetLoadPins.has(unmetLoadPinKey(connectionKey, modelKey, drift))) return leased(keepLoaded());
 		if (ownership.leased.has(modelKey)) {
 			// Another PanCode request is streaming on this instance; reloading would fail it.
 			emitResidencyNoticeOnce(`busy-drift|${info.connectionId}|${modelKey}|${drift.join(",")}`, {
@@ -448,14 +448,14 @@ async function ensureLmStudioResidencyUnlocked(
 		}
 		const stale = resolution.instance.id;
 		const staleOwned =
-			ownedInstances(targetKey).has(stale) || ownership.loads.some((record) => record.instanceId === stale);
+			ownedInstances(connectionKey).has(stale) || ownership.loads.some((record) => record.instanceId === stale);
 		options.onAdmission?.({ stage: "unloading", model: modelKey });
-		await unloadInstance(connection, targetKey, stale, options.apiKey, options.signal);
+		await unloadInstance(connection, connectionKey, stale, options.apiKey, options.signal);
 		replaced = { modelKey, instance: resolution.instance, owned: staleOwned };
 		replacedDrift = drift;
 		instances = instances.filter((entry) => entry.identifier !== stale);
 		emitResidencyMutation({
-			targetKey,
+			connectionKey,
 			connectionId: info.connectionId,
 			runtimeId: "lmstudio",
 			model: modelKey,
@@ -476,7 +476,7 @@ async function ensureLmStudioResidencyUnlocked(
 	// server, from any PanCode process, before loading; a model another PanCode process is streaming on stays.
 	const residentIds = new Set(instances.map((entry) => entry.identifier));
 	for (const record of ownership.loads) {
-		if (!residentIds.has(record.instanceId)) await forgetPancodeLoad(targetKey, record.instanceId);
+		if (!residentIds.has(record.instanceId)) await forgetPancodeLoad(connectionKey, record.instanceId);
 	}
 	const recorded = new Set(ownership.loads.map((record) => record.instanceId));
 	for (const entry of [...instances]) {
@@ -484,10 +484,10 @@ async function ensureLmStudioResidencyUnlocked(
 			continue;
 		}
 		options.onAdmission?.({ stage: "switching", from: entry.modelKey, to: modelKey });
-		await unloadInstance(connection, targetKey, entry.identifier, options.apiKey, options.signal);
+		await unloadInstance(connection, connectionKey, entry.identifier, options.apiKey, options.signal);
 		instances = instances.filter((resident) => resident.identifier !== entry.identifier);
 		emitResidencyMutation({
-			targetKey,
+			connectionKey,
 			connectionId: info.connectionId,
 			runtimeId: "lmstudio",
 			model: entry.modelKey,
@@ -504,7 +504,7 @@ async function ensureLmStudioResidencyUnlocked(
 		});
 	}
 	const plan = await reconcileResidency({
-		targetKey,
+		connectionKey,
 		connectionId: info.connectionId,
 		runtimeId: "lmstudio",
 		keepModelId: modelKey,
@@ -519,7 +519,7 @@ async function ensureLmStudioResidencyUnlocked(
 		unload: async (id) => {
 			const released = new Set<string>();
 			for (const entry of instances.filter((resident) => resident.modelKey === id)) {
-				if (await unloadOwnedInstance(connection, targetKey, entry.identifier, options.apiKey, options.signal)) {
+				if (await unloadOwnedInstance(connection, connectionKey, entry.identifier, options.apiKey, options.signal)) {
 					released.add(entry.identifier);
 				}
 			}
@@ -559,18 +559,18 @@ async function ensureLmStudioResidencyUnlocked(
 		}
 	}
 	const loadAndReport = async (): Promise<string> => {
-		// LM Studio answers this POST only when the load ends, so "requested" is all the target says until then.
+		// LM Studio answers this POST only when the load ends, so "requested" is all the connection says until then.
 		options.onAdmission?.({ stage: "loading", model: modelKey, evidence: "requested" });
 		const { instanceId, config } = await loadOwnedInstance(
 			connection,
-			targetKey,
+			connectionKey,
 			body,
 			options.apiKey,
 			options.signal,
 			model,
 		);
 		emitResidencyMutation({
-			targetKey,
+			connectionKey,
 			connectionId: info.connectionId,
 			runtimeId: "lmstudio",
 			model: modelKey,
@@ -579,9 +579,9 @@ async function ensureLmStudioResidencyUnlocked(
 		// LM Studio may accept a load and serve less than was asked (a context it caps below the pin).
 		const unmet = lmStudioLoadDrift(body, config);
 		if (unmet.length > 0) {
-			unmetLoadPins.add(unmetLoadPinKey(targetKey, modelKey, unmet));
+			unmetLoadPins.add(unmetLoadPinKey(connectionKey, modelKey, unmet));
 			const served = typeof config.context_length === "number" ? `, serving a ${config.context_length}-token window` : "";
-			emitResidencyNoticeOnce(`unmet|${targetKey}|${modelKey}|${unmet.join(",")}`, {
+			emitResidencyNoticeOnce(`unmet|${connectionKey}|${modelKey}|${unmet.join(",")}`, {
 				kind: "stress",
 				level: "warning",
 				connectionId: info.connectionId,
@@ -609,10 +609,10 @@ async function ensureLmStudioResidencyUnlocked(
 				for (const candidate of plan.fallbackEvict) {
 					for (const entry of instances.filter((resident) => resident.modelKey === candidate.modelId)) {
 						options.onAdmission?.({ stage: "switching", from: candidate.modelId, to: modelKey });
-						if (await unloadOwnedInstance(connection, targetKey, entry.identifier, options.apiKey, options.signal)) {
+						if (await unloadOwnedInstance(connection, connectionKey, entry.identifier, options.apiKey, options.signal)) {
 							evicted.push(entry);
 							emitResidencyMutation({
-								targetKey,
+								connectionKey,
 								connectionId: info.connectionId,
 								runtimeId: "lmstudio",
 								model: candidate.modelId,
@@ -630,13 +630,13 @@ async function ensureLmStudioResidencyUnlocked(
 						options.onAdmission?.({ stage: "restoring", model: entry.modelKey });
 						await loadOwnedInstance(
 							connection,
-							targetKey,
+							connectionKey,
 							restoreLoadBody(entry.modelKey, entry.instance.config),
 							options.apiKey,
 							undefined,
 						);
 						emitResidencyMutation({
-							targetKey,
+							connectionKey,
 							connectionId: info.connectionId,
 							runtimeId: "lmstudio",
 							model: entry.modelKey,
@@ -662,10 +662,10 @@ async function ensureLmStudioResidencyUnlocked(
 	} catch (error) {
 		if (!replaced) throw error;
 		options.onAdmission?.({ stage: "restoring", model: replaced.modelKey });
-		const outcome = await restoreReplacedInstance(connection, targetKey, replaced, options.apiKey);
+		const outcome = await restoreReplacedInstance(connection, connectionKey, replaced, options.apiKey);
 		if (outcome.error === undefined) {
 			emitResidencyMutation({
-				targetKey,
+				connectionKey,
 				connectionId: info.connectionId,
 				runtimeId: "lmstudio",
 				model: replaced.modelKey,
@@ -693,7 +693,7 @@ async function ensureLmStudioResidencyUnlocked(
 		}
 		// The restored instance answers the turn. Asking again would unload and restore it every turn
 		// to hear the same refusal, so this pin against this instance is remembered for the process.
-		unmetLoadPins.add(unmetLoadPinKey(targetKey, modelKey, replacedDrift));
+		unmetLoadPins.add(unmetLoadPinKey(connectionKey, modelKey, replacedDrift));
 		capToLoadedContext(model, outcome.window);
 		emitResidencyNotice({
 			kind: "stress",
@@ -805,7 +805,7 @@ export function routedLmStudioProfile(model: Model<Api>): LmStudioLoad | undefin
 }
 
 /**
- * Load a LiteLLM route's LM Studio model with the target's load profile before the
+ * Load a LiteLLM route's LM Studio model with the connection's load profile before the
  * request, on the LM Studio server the router names for that route. A route that is not
  * a single declared LM Studio deployment, or a router that hides its detail metadata,
  * stays router-owned and untouched. The request itself still goes to the router alias.
@@ -844,7 +844,7 @@ export async function listRoutedLmStudioResidentModels(
 }
 
 /**
- * Model keys with at least one loaded instance on the model's LM Studio target,
+ * Model keys with at least one loaded instance on the model's LM Studio connection,
  * as the REST listing reports them now. The degraded-inference watchdog calls
  * this when a turn slows down, so the notice names what shares the server.
  */

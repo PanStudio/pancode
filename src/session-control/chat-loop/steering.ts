@@ -137,7 +137,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			.effectiveThinkingLevel;
 	};
 
-	/** The configured triage target, or the session's active runtime when none is named. */
+	/** The configured triage connection, or the session's active runtime when none is named. */
 	const resolveTriageModel = async (signal: AbortSignal): Promise<TriageModel | null> => {
 		const triage = deps.getSettings().chat.steering.triage;
 		const runtime = state.runtime;

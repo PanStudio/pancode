@@ -85,7 +85,7 @@ test("search covers path, label, description and group; groups keep registry ord
 
 test("a write reports the requested change first and names every side effect", () => {
 	const controls = [
-		control({ path: "chat.connection", label: "Target" }),
+		control({ path: "chat.connection", label: "Connection" }),
 		control({ path: "chat.model", label: "Model" }),
 	];
 	assert.deepEqual(
@@ -97,7 +97,7 @@ test("a write reports the requested change first and names every side effect", (
 			controls,
 			"chat.connection",
 		),
-		["Saved Target.", "This also cleared Model."],
+		["Saved Connection.", "This also cleared Model."],
 	);
 	assert.deepEqual(writtenSentences([], controls, "chat.connection"), [
 		"Nothing changed; the value was already in effect.",

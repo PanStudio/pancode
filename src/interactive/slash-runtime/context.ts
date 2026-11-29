@@ -149,7 +149,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			const settings = deps.getSettings?.();
 			if (!settings || !deps.onSetThinkingLevel) return { status: "unavailable" };
 			const thinking = resolveThinkingCapability(deps.providers, settings);
-			// The target's own supported set is the authority, and its labels are
+			// The connection's own supported set is the authority, and its labels are
 			// what the settings row and footer already show, so `/thinking on` works
 			// on an on-off model exactly as picking `on` in settings does.
 			const supported = thinking?.supportedLevels ?? (["off"] as ReadonlyArray<ThinkingLevel>);

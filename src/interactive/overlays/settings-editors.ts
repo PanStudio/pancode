@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-/** The editors a setting row opens: text, target, model, enum-list and scoped-model submenus, draft keeping, and target actions. */
+/** The editors a setting row opens: text, connection, model, enum-list and scoped-model submenus, draft keeping, and connection actions. */
 import type { PancodeSettings } from "../../core/config.js";
 import type { InteropProposal } from "../../domains/interop/index.js";
 import {
@@ -523,7 +523,7 @@ export function chainSubmenus(
 	};
 }
 
-/** Dispatch-eligible targets for a fleet profile; every configured target when no provider domain is wired. */
+/** Dispatch-eligible connections for a fleet profile; every configured connection when no provider domain is wired. */
 export function profileConnectionChoices(
 	live: () => Readonly<PancodeSettings>,
 	providers: ProvidersContract | undefined,
@@ -548,7 +548,7 @@ export function profileNameChoices(live: () => Readonly<PancodeSettings>): Array
 }
 
 /**
- * Per-target actions. Probe and connect are not settings changes: they run,
+ * Per-connection actions. Probe and connect are not settings changes: they run,
  * then the rows refresh; only use/remove commit.
  */
 export function connectionActionsSubmenu(
@@ -564,7 +564,7 @@ export function connectionActionsSubmenu(
 			status?.connection ?? options?.getSettings?.().connections.find((entry) => entry.id === connectionId);
 		const runtime = status?.runtime ?? null;
 		const chatEligible = !providers || (runtime !== null && isOrchestratorEligibleRuntime(runtime));
-		// A key PanCode stored can always be replaced from this menu. Once the target refused it, Connect itself asks for the new one.
+		// A key PanCode stored can always be replaced from this menu. Once the connection refused it, Connect itself asks for the new one.
 		const storedKey =
 			connection !== undefined &&
 			runtime !== null &&

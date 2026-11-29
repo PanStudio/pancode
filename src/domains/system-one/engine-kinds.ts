@@ -45,7 +45,7 @@ export const ENGINE_KINDS: Readonly<Record<EngineKind, EngineKindDefinition>> = 
 		routeTimeoutMs: 5_000,
 		problem: ({ runtime }, missingKey) =>
 			// Declaring the capability and implementing the verb are separate claims,
-			// and a target bound here by mistake is likelier an ordinary chat model.
+			// and a connection bound here by mistake is likelier an ordinary chat model.
 			runtime.decide ? missingKey(runtime) : `runtime '${runtime.id}' does not answer typed decisions`,
 		create: ({ name, cfg, connection, runtime, host }) =>
 			createSystemOneEngine({ name, connection, runtime, model: cfg.model ?? null, host, profile: cfg.profile }),

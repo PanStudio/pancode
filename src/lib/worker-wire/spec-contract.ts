@@ -193,7 +193,7 @@ interface WorkerSpecFields {
 	credentialExpiresAt?: number;
 	/**
 	 * `safety.workerIsolation: process` (D14): the worker's model calls to `origin` go through the host route, which
-	 * holds the credential. Exclusive with `apiKey`, `authProfile`, `credentialExpiresAt` and `target.auth.headers`.
+	 * holds the credential. Exclusive with `apiKey`, `authProfile`, `credentialExpiresAt` and `connection.auth.headers`.
 	 */
 	modelRoute?: ModelRouteBinding;
 	/**
@@ -254,7 +254,7 @@ interface WorkerSpecFields {
 	flowPolicy?: WorkerFlowPolicyInput;
 	/**
 	 * Wire model ids the operator's configuration references, each tagged with
-	 * the role it serves (chat, memory, worker, target default). The worker
+	 * the role it serves (chat, memory, worker, connection default). The worker
 	 * seeds its residency layer with these so it never evicts another profile's
 	 * model, or the memory plane, from a shared local server. A bare string is
 	 * accepted for an id whose role the sender did not resolve.
@@ -419,7 +419,7 @@ export function serializeWorkerRuntimeDescriptor(runtime: RuntimeDescriptor): Se
 		kind: runtime.kind,
 		apiFamily: runtime.apiFamily,
 		auth: runtime.auth,
-		// Carried so the target check can recognize a configured runtime id that
+		// Carried so the connection check can recognize a configured runtime id that
 		// resolves to this runtime through an alias. Without them the contract has
 		// no way to tell an alias spelling from a genuinely wrong runtime.
 		...(runtime.aliases !== undefined && runtime.aliases.length > 0 ? { aliases: [...runtime.aliases] } : {}),

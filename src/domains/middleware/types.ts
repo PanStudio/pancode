@@ -208,7 +208,7 @@ export interface MiddlewareHookInput {
 	toolName?: string;
 	modelId?: string;
 	/**
-	 * The model the call or turn runs on: id, target, effective context
+	 * The model the call or turn runs on: id, connection, effective context
 	 * window, thinking level, whether prompt caching is on, and its tier. A
 	 * dispatched worker's calls carry the worker's own model (WTF-P 0.8.3 C1).
 	 */

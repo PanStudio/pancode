@@ -149,7 +149,7 @@ function modeFacts(
 	const record = report?.agents.find((agent) => agent.kind === id);
 	if (!kind || !record) return [];
 	const theme = pancodeTheme();
-	// The reasons and next steps quote configured target ids, which are
+	// The reasons and next steps quote configured connection ids, which are
 	// operator text; they pass the same seam as the records.
 	return displaySafe(
 		peerModeCapabilities(kind, record, {

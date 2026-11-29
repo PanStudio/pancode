@@ -43,7 +43,7 @@ const MAX_RECEIPTS = 64;
 const DEFAULT_MAX_CONNECTIONS = 16;
 const ROUTE_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
-/** What the route injects on one request; `headers` are the target's own `auth.headers`, set over the worker's. */
+/** What the route injects on one request; `headers` are the connection's own `auth.headers`, set over the worker's. */
 export interface ModelRouteCredential {
 	apiKey: string;
 	headers?: Readonly<Record<string, string>>;
@@ -114,7 +114,7 @@ function sameSecret(presented: string, expected: Buffer): boolean {
 
 /**
  * The upstream request headers: the worker's own minus hop-by-hop and every credential-shaped header, then the real
- * credential in the header and scheme the surrogate came in, then the target's `auth.headers`.
+ * credential in the header and scheme the surrogate came in, then the connection's `auth.headers`.
  */
 function upstreamHeaders(
 	inbound: http.IncomingHttpHeaders,

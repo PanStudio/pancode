@@ -12,7 +12,7 @@
  *
  * SSH tier invariants:
  *   - The remote environment is a whitelist, never the orchestrator's
- *     process.env. Remote workers default to a user-managed target lifecycle
+ *     process.env. Remote workers default to a user-managed connection lifecycle
  *     so a worker on a node that serves models for the operator can never
  *     evict a resident model.
  *   - The orchestrator cwd is entered on the remote node (shared-filesystem
@@ -65,7 +65,7 @@ export interface SshNodeEndpoint {
 	pancodeEntry?: string;
 	pancodeVersionCommand?: string;
 	/**
-	 * Residency posture projected into the remote worker's target lifecycle.
+	 * Residency posture projected into the remote worker's connection lifecycle.
 	 * Defaults to "observe": remote workers must never evict models resident on
 	 * their node. "manage" is an explicit per-node opt-in.
 	 */
@@ -97,7 +97,7 @@ const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
 /**
  * The env whitelist exported to the remote worker. Nothing from the
  * orchestrator's process.env crosses the wire; the WorkerSpec already carries
- * the resolved target (whose URL resolves on the remote node, so a
+ * the resolved connection (whose URL resolves on the remote node, so a
  * localhost-served model plane is per-node by construction) and any
  * orchestrator-supplied credential.
  */

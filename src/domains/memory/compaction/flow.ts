@@ -101,7 +101,7 @@ export interface CompactionResolution extends SideCallAuth {
 	model: EngineModel;
 	pricedBy: ResolvedRuntimeConnection["pricedBy"];
 	freeRule?: ResolvedRuntimeConnection["freeRule"];
-	/** The summarizer route's rates, so its target-rates calls are priced from their settled counts (#434). */
+	/** The summarizer route's rates, so its connection-rates calls are priced from their settled counts (#434). */
 	rates?: EffectivePricing["rates"];
 	connectionId: string;
 	runtimeId: string;
@@ -110,7 +110,7 @@ export interface CompactionResolution extends SideCallAuth {
 	endpointKey: string | null;
 	/**
 	 * The route's concurrent request bound, null only when nothing bounds its endpoint: no declared, live-discovered,
-	 * persisted or runtime-default limit on this target, and none on another target sharing the endpoint.
+	 * persisted or runtime-default limit on this connection, and none on another connection sharing the endpoint.
 	 */
 	endpointLimit: number | null;
 	wireModelId: string;
@@ -190,7 +190,7 @@ async function resolveCompactionModel(
 		);
 	}
 	const endpointKey = modelEndpointKey(route.connection, route.wireModelId);
-	// Discovered slots from this process's probe outrank a persisted prior, and a bound any target sets on the same
+	// Discovered slots from this process's probe outrank a persisted prior, and a bound any connection sets on the same
 	// gateway binds every model behind it (MD10).
 	const endpointBound =
 		endpointCapacityFor({
@@ -307,7 +307,7 @@ export async function runCompactionFlow(
 		// same bug. See the taskBoard wiring below for the fix.
 		if (!isOriginCurrent()) throw new Error("compaction session or branch changed before summarization");
 		const calls: CompactionCallObservation[] = [];
-		// A compaction summary is a full streamed request against its resolved target.
+		// A compaction summary is a full streamed request against its resolved connection.
 		// The whole transcript goes to it, so the session's restrictions decide first.
 		const flowViolation = admission?.admitFlow?.({
 			connectionId: resolved.connectionId,

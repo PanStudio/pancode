@@ -213,7 +213,7 @@ async function runAttributed(
 
 /**
  * Dispatches /run through the dispatch contract and streams events to stdout.
- * Target + model are resolved by the dispatch domain from request overrides,
+ * Connection + model are resolved by the dispatch domain from request overrides,
  * worker profiles, recipe hints, and `settings.fleet.default`.
  */
 export async function handleRun(
@@ -518,7 +518,7 @@ function oracleVerifiabilityLine(question: string, autonomy: AutonomyLevel): str
  * registry. That is the whole of it, and it is deliberate: a council is a
  * plan-scale dispatch, so supervised autonomy parks the call and the approval
  * overlay shows the same artifact it shows for a model-asked council, naming
- * every member's label, target, model, node, round count, and synthesis mode.
+ * every member's label, connection, model, node, round count, and synthesis mode.
  * A private path would have had to reproduce that, and would eventually have
  * reproduced it wrongly.
  */
@@ -531,7 +531,7 @@ function councilFailureWords(message: string): string {
 	const lines = message.split("\n");
 	const body = (/^\[(?:operator )?approval\]/u.test(lines[0] ?? "") ? lines.slice(1) : lines).join(" ").trim();
 	const headline = workerFailureHeadline(body);
-	// Admission takes a council whole, so one unreachable member target keeps every member from starting.
+	// Admission takes a council whole, so one unreachable member connection keeps every member from starting.
 	const unreachable = /^its connection (\S+) is not reachable/u.exec(headline ?? "");
 	if (unreachable !== null) return `a member's connection ${unreachable[1]} is not reachable, so no member ran`;
 	return headline ?? (body.length > 0 ? body : "the council stopped before any member answered");
@@ -581,7 +581,7 @@ export async function handleCouncil(
 		if (outcome.status === "blocked") ctx.notice("warn", councilRefusalWords(outcome.reason));
 		else if (outcome.status === "error" && outcome.partial !== undefined) {
 			// The card already reads partial; one answer stands, so this is not a failed council.
-			// Counts are of the seats that ran; a seat whose target was down is named, not counted (FX-20).
+			// Counts are of the seats that ran; a seat whose connection was down is named, not counted (FX-20).
 			const { answered, total, failed } = outcome.partial;
 			const skipped = outcome.skipped !== undefined ? `; ${councilSkippedWords(outcome.skipped.labels)}` : "";
 			ctx.notice(

@@ -67,7 +67,7 @@ function selectionStateWords(row: ModelRow): string {
 /**
  * The selection's status row: the health glyph, the route whole, then its health, what it is to you and its sign-in.
  * Those three give way whole from the right (a health that is not healthy keeps its word), and the route never does:
- * the picker is where the operator reads the full target and model, so when the row cannot hold it the route wraps
+ * the picker is where the operator reads the full connection and model, so when the row cannot hold it the route wraps
  * onto as many rows as it takes instead of being cut.
  */
 function selectionStatusRows(row: ModelRow, width: number): string[] {
@@ -101,7 +101,7 @@ function selectionStatusRows(row: ModelRow, width: number): string[] {
 	return [fitSides(theme, units, [], width).trimEnd()];
 }
 
-/** The target's last health check: its answer, its latency or error, and how long ago it ran. */
+/** The connection's last health check: its answer, its latency or error, and how long ago it ran. */
 function healthHistoryWords(row: ModelRow): string {
 	const checked = row.healthCheckedAt ? `checked ${relative(row.healthCheckedAt)}` : "not checked yet";
 	return `${row.healthText} ${GLYPH.sep} ${checked}`;
@@ -144,7 +144,7 @@ export function formatModelDetail(
 			: [];
 	const costLines =
 		withFacts && switchCost ? wrapTextWithAnsi(theme.fg("annotation", switchCost), width).slice(0, 2) : [];
-	// Severity colors the way the targets hub colors it, through the shared mapping. The thinking
+	// Severity colors the way the connections hub colors it, through the shared mapping. The thinking
 	// fact already says what runs and why, and from standard up an unknown context window is the
 	// context fact's own value, so neither repeats as a diagnostic there; at compact, where there is
 	// no context fact, the warning stands on its own row.

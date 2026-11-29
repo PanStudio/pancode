@@ -40,7 +40,7 @@ import { useSettingsDrafts } from "./settings-drafts.js";
 import "./settings-controls.css";
 import { useRevealCurrent } from "../interaction/use-reveal-current.js";
 
-/** A model setting's catalog: the paired target's models as PanCode last read them, and where from. */
+/** A model setting's catalog: the paired connection's models as PanCode last read them, and where from. */
 interface ModelCatalog {
 	readonly models: readonly string[] | null;
 	readonly defaultModel: string | null;
@@ -522,8 +522,8 @@ export function SettingsControlsView({
 		const { controls } = report.data;
 		setDrafts((current) => withoutSavedDrafts(current, controls));
 	}, [report.data, setDrafts]);
-	// Model settings pick from their target's catalog. The inventory is read only when one is on
-	// screen, and "Check again" asks that target's endpoint for its current list.
+	// Model settings pick from their connection's catalog. The inventory is read only when one is on
+	// screen, and "Check again" asks that connection's endpoint for its current list.
 	const { unsaved, active, visible, current, chosen, editorControls } = settingsControlSelection(report.data, {
 		scope,
 		filter,

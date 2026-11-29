@@ -319,7 +319,7 @@ export function registerBootTools(input: BootToolsInput) {
 			bank: () => taskMemoryBank.snapshot(),
 			records: () => loadMemoryRecordsSync(pancodeDataDir()),
 			eligibility: () => {
-				// The session header keeps the target the session was created with;
+				// The session header keeps the connection the session was created with;
 				// routing changed in the TUI or over ACP only appends ledger entries.
 				// The prompt path reports the runtime it actually compiled for.
 				const settingsConnection = getCurrentSettings().chat.connection;
@@ -452,7 +452,7 @@ export function registerBootTools(input: BootToolsInput) {
 	}
 	// Residency protection follows the live effective settings: the models the
 	// operator's config references (orchestrator, worker default/profiles,
-	// target defaults) may never be evicted by another PanCode stream, and a
+	// connection defaults) may never be evicted by another PanCode stream, and a
 	// routing change updates the set on the next read.
 	setProtectedModelsProvider(() => protectedResidencyModels(getCurrentSettings()));
 
