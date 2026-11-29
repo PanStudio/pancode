@@ -78,17 +78,25 @@ test("fact files: valid records are kept, invalid ones counted, and a changed so
 test("collector: a turn's figures name the script or notebook cell that made them, and turns keep counting", async () => {
 	const store = join(root, "store.json");
 	const workspace = join(root, "project");
-	mkdirSync(workspace);
+	mkdirSync(join(workspace, "scripts"), { recursive: true });
+	mkdirSync(join(workspace, "data"));
+	// The script builds its data path from the project root, as the course notebooks do.
 	writeFileSync(
-		join(workspace, "plot.py"),
-		'import pandas as pd\npd.read_csv("orders.csv").plot().figure.savefig("figure.png")\n',
+		join(workspace, "scripts", "plot.py"),
+		'ROOT = Path(__file__).parents[1]\npd.read_csv(ROOT / "data" / "orders.csv").plot().figure.savefig("figure.png")\n',
 	);
-	writeFileSync(join(workspace, "orders.csv"), "Order ID,Sales\nA,1.5\nB,NA\n");
+	writeFileSync(join(workspace, "data", "orders.csv"), "Order ID,Sales\nA,1.5\nB,NA\n");
 	// A fixed clock and set file times decide which command a write belongs to, never the time a test happens to take.
 	const base = Date.now();
 	let clock = base;
 	const at = (offset: number) => new Date(base + offset);
-	const registration = createBoardFactsRegistration({ cwd: () => workspace, storeFile: () => store, now: () => clock });
+	const stored: string[] = [];
+	const registration = createBoardFactsRegistration({
+		cwd: () => workspace,
+		storeFile: () => store,
+		now: () => clock,
+		onStored: (sessionId) => stored.push(sessionId),
+	});
 	const tool = (toolName: string, toolArgs: Record<string, unknown>, actionClass = "execute") =>
 		registration.evaluate({
 			hook: "after_tool",
@@ -121,7 +129,7 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	// One parallel batch: both commands return together, the notebook's first, so only what each ran tells them apart.
 	clock = base + 6000;
 	tool("bash", { command: "uv run jupyter nbconvert --to notebook --execute --inplace lab.ipynb" });
-	tool("bash", { command: "uv run python plot.py" });
+	tool("bash", { command: "uv run python scripts/plot.py" });
 	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u1" } });
 	registration.evaluate({
 		hook: "turn_start",
@@ -136,11 +144,12 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	const facts = readBoardFactsStore(store);
 	strictEqual(facts.turns, 2);
 	const byPath = new Map(facts.figures.map((figure) => [figure.path, figure]));
-	strictEqual(byPath.get("figure.png")?.madeBy, "plot.py");
+	strictEqual(byPath.get("figure.png")?.madeBy, "scripts/plot.py");
 	deepStrictEqual(byPath.get("lab.ipynb")?.cell, { number: 2, id: "chart", output: 1, mimeType: "image/png" });
 	strictEqual(byPath.get("lab.ipynb")?.madeBy, "lab.ipynb");
-	const orders = facts.datasets.find((dataset) => dataset.path === "orders.csv");
+	const orders = facts.datasets.find((dataset) => dataset.path === "data/orders.csv");
 	ok(orders?.touches.includes("read"));
+	ok(stored.length > 0 && stored.every((sessionId) => sessionId === "s1"));
 	deepStrictEqual(orders?.profile?.columns, [
 		{ name: "Order ID", type: "string", nulls: 0 },
 		{ name: "Sales", type: "float", nulls: 1 },

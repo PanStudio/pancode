@@ -222,9 +222,17 @@ export async function notebookOutputImage(
 }
 
 const QUOTED_DATA_PATH = /["']([^"'\n\r]{1,300}?\.(?:csv|tsv|parquet|xlsx|xls|jsonl|feather))["']/giu;
+/**
+ * A dataset path built from quoted parts: `ROOT / "data" / "orders.csv"` (pathlib) or
+ * `os.path.join("data", "orders.csv")`. The last part names the file; the parts before it are the folders.
+ */
+const JOINED_DATA_PATH =
+	/((?:["'][^"'\n\r/\\]{1,100}["']\s*[/,]\s*){1,8})["']([^"'\n\r/\\]{1,200}?\.(?:csv|tsv|parquet|xlsx|xls|jsonl|feather))["']/giu;
+const QUOTED_PART = /["']([^"']+)["']/gu;
 
 /**
- * The dataset paths a script or notebook names in string literals (`pd.read_csv("data/orders.csv")`), as written.
+ * The dataset paths a script or notebook names in string literals (`pd.read_csv("data/orders.csv")`), as written,
+ * including paths joined from quoted parts (`ROOT / "data" / "orders.csv"` as `data/orders.csv`).
  * A notebook contributes its code cells (pass `notebook` when it was already read); any other file up to
  * SCRIPT_MAX_BYTES its whole text.
  */
@@ -240,7 +248,13 @@ export async function datasetPathsNamedIn(path: string, notebook?: NotebookCells
 		}
 	}
 	const named = new Set<string>();
-	for (const source of sources) for (const match of source.matchAll(QUOTED_DATA_PATH)) named.add(match[1] as string);
+	for (const source of sources) {
+		for (const match of source.matchAll(QUOTED_DATA_PATH)) named.add(match[1] as string);
+		for (const match of source.matchAll(JOINED_DATA_PATH)) {
+			const folders = [...(match[1] as string).matchAll(QUOTED_PART)].map((part) => part[1] as string);
+			named.add([...folders, match[2] as string].join("/"));
+		}
+	}
 	return [...named];
 }
 
