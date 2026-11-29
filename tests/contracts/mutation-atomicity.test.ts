@@ -245,6 +245,9 @@ describe("atomic file mutations", () => {
 			cells: [{ op: "insert", cell: "holdout", type: "markdown", source: "## Note" }],
 		});
 		strictEqual(result.kind, "ok", result.kind === "error" ? result.message : "");
+		// The feedback names each touched cell's type and id, so a call aimed at the wrong cell shows it.
+		if (result.kind === "ok")
+			match(result.output, /changed cell 2 \(code, id holdout\); inserted cell 3 \(markdown, id /u);
 		const written = JSON.parse(readFileSync(notebook, "utf8"));
 		deepStrictEqual(written.cells[0], original.cells[0]);
 		deepStrictEqual(written.cells[1], {
@@ -258,6 +261,13 @@ describe("atomic file mutations", () => {
 		strictEqual(written.cells[2].cell_type, "markdown");
 		match(written.cells[2].id, /^[0-9a-f]{8}$/);
 		deepStrictEqual(written.cells[2].source, ["## Note"]);
+		// The heading read shows above a cell is not its source; the refusal names the whole-cell alternative.
+		const heading = await editTool.run({
+			path: notebook,
+			edits: [{ oldText: "## [2] code id=holdout\nr = run(holdout=3)", newText: "r = run(holdout=4)" }],
+		});
+		strictEqual(heading.kind, "error");
+		if (heading.kind === "error") match(heading.message, /heading read shows .*"cell":"holdout"/u);
 	});
 
 	it("serializes read/modify/write transactions through real paths and symlinks", async () => {
