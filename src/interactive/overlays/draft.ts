@@ -15,13 +15,13 @@ import { formatWaitClock } from "../../core/format-time.js";
 import {
 	type Component,
 	isKeyRelease,
-	Markdown,
 	matchesKey,
 	type OverlayHandle,
 	type TUI,
 	truncateToWidth,
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
+import { Markdown } from "../../engine/tui-markdown.js";
 import { redactStreamingUrlCredentials, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import { DRAFT_LABELS, type DraftLabel, hasDeadDraftToolCallMarkup } from "../../session-control/drafts.js";
 import { buildResponsiveHint, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";

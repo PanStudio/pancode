@@ -6,7 +6,7 @@
  */
 
 import { tierRevision } from "../../core/presentation-tier.js";
-import { Markdown } from "../../engine/tui.js";
+import { Markdown } from "../../engine/tui-markdown.js";
 import { markdownTheme, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 

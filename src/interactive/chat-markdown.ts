@@ -13,14 +13,13 @@ import {
 	COPY_JOIN_MARK,
 	COPY_TIGHT_MARK,
 	copyMark,
-	Markdown,
-	Marked,
 	stripTerminalSequences,
 	type Tokens,
 	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
+import { Markdown, Marked } from "../engine/tui-markdown.js";
 import {
 	RedactedStringProjection,
 	redactStreamingUrlCredentials,
