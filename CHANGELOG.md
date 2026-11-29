@@ -9,12 +9,15 @@
 - A turn that runs every file it changed after its last edit, and gets exit 0 from each run, counts those runs as its check. Running a notebook with `jupyter nbconvert --execute`, `jupyter execute` or `papermill`, also through `python -m` or `uv run`, runs the notebooks it names. A partial run still names the files that ran and leaves the change unverified.
 - In a Python project, the main session's workspace facts and a worker's `# Workspace` message name how to run Python there: `uv run` for a uv project (`pyproject.toml` and `uv.lock`), else the project's `.venv` interpreter, found in the working directory or its project root. The model no longer starts with a bare `python3` that lacks the project's packages.
 - An `edit` whose `oldText` holds the heading `read` shows above a notebook cell is refused with the `cells` call that would do it, `read` says cell numbers count from 1 and the id is the safer handle, and the result names every cell the edit touched.
+- A finished notebook edit in the TUI shows its diff, not the raw `cells` argument; a failed one still shows the arguments.
+- `code_nav` `outline`, `deps` and `dependents` on a notebook point to `read`, since the code map does not index notebooks.
 - Inside the main-session sandbox, Jupyter, IPython and matplotlib get their own directories in the sandbox cache (`JUPYTER_CONFIG_DIR`, `IPYTHONDIR`, `MPLCONFIGDIR`), so a contained `jupyter nbconvert --execute` no longer exits 1 trying to create `~/.jupyter`, and matplotlib keeps its font cache between runs.
 
 ### Sessions and the CLI
 
 - `/export --prompts [path]` and `pancode session prompts [<session>] [--out <path>] [--all-projects] [--json]` write only your prompts as Markdown, numbered P1, P2 and on across sessions, each with its local time, the model that answered and the files its turn changed. Without a session, `pancode session prompts` takes every session of this directory, oldest first. The default file is `.pancode/exports/<session>-<date>-prompts.md`, or `prompts-<date>.md` for several sessions.
 - Outside a Git repository, a session started in a subfolder of a folder that holds `.pancode/` or `PANCODE.md` uses that folder's settings, safety policy, plugins and handbooks. The walk stops below the home directory, stays inside the user profile on Windows, and on Linux and macOS passes over a marked folder another user owns or can write. `pancode doctor --verbose` shows a `project root` row and the TUI launchpad a `project` line when the root is not the working directory.
+- The project trust card says `This project has its own PanCode configuration.`, so a configured folder outside Git is no longer called a repository.
 - The notice for untrusted project plugins names `/trust` in a session as well as `pancode config trust plugins` in a shell.
 - `verify` in a workspace with no declared or derived check shows `no checks declared` in the TUI and `No checks declared` in the desktop app, instead of a failure.
 - While `fleet.permissions.mode` is `deny`, the TUI footer's tips and Capabilities list stop suggesting `/run`, `/loop` and `/tasks`.
