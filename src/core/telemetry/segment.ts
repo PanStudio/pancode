@@ -88,10 +88,11 @@ const SEGMENT_OPEN = "segment.open";
 /**
  * Pure scan: only the adjudicated writer may repair a tail; read-only queries never mutate (#434).
  *
- * `wanted` is for a reader that consumes only records of those kinds. A checksummed line that holds no backslash, no
- * wanted kind and no `segment.open` is left out of `rows` without being parsed: without a backslash JSON can spell no
- * key or kind through an escape, so such a line's `k` can be none of them, and it would decode to another kind's
- * record or a skipped line with no `segment` flag, none of which yields a wanted record or moves the
+ * `wanted` is for a reader that consumes only records whose line holds one of those strings: their kinds, or an id
+ * their context names. A checksummed line that holds no backslash, no wanted string and no `segment.open` is left out
+ * of `rows` without being parsed: without a backslash JSON can spell no key or value through an escape, so such a
+ * line's `k` is no header's and it holds no wanted record; it would decode to another record or a skipped line
+ * with no `segment` flag, none of which yields a wanted record or moves the
  * clock origin later records take. Headers and every line that might be one are still parsed. The checksum runs
  * first, so `validBytes`, `tornTailBytes`, `corruptOffset` and every `damaged` row are as an unfiltered scan's;
  * only `rows` loses those lines, so a fold over it counts fewer `skipped` and holds no record of an unwanted kind.
