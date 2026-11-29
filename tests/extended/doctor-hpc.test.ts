@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { HPC_TOOLS, hpcToolchainFindings } from "../../src/cli/doctor-hpc.js";
 import { pdfAttachmentFinding } from "../../src/cli/doctor-programs.js";
 import { formatDoctorReport } from "../../src/domains/install/doctor.js";
+import { resolveOnPath } from "../../src/domains/interop/detect.js";
+import { resolvePython3Command } from "../../src/lib/programs/resolve.js";
 import { popplerInstallHint } from "../../src/tools/read-documents/pdf.js";
 
 let root: string;
@@ -147,5 +149,33 @@ describe("doctor pdf attachments row (#438)", () => {
 			level: "ok",
 			detail: `${path.join(bin, "pdftotext")}: pdftotext version 24.02.0; pdfinfo ${path.join(bin, "pdfinfo")}`,
 		});
+	});
+});
+
+describe("win32 PATH, PATHEXT, WindowsApps stub, and python3 resolution", () => {
+	it("honors PATHEXT, skips extensionless shims and WindowsApps stubs, and falls back python3 to python.exe or py -3", () => {
+		const winApps = path.join(root, "Microsoft", "WindowsApps");
+		const npmDir = path.join(root, "npm");
+		const pyDir = path.join(root, "Python313");
+		const launcherDir = path.join(root, "Launcher");
+		for (const dir of [winApps, npmDir, pyDir, launcherDir]) mkdirSync(dir, { recursive: true });
+		writeFileSync(path.join(winApps, "python3.exe"), "stub");
+		writeFileSync(path.join(winApps, "python.exe"), "stub");
+		writeFileSync(path.join(npmDir, "codex"), "#!/bin/sh\n");
+		writeFileSync(path.join(npmDir, "codex.cmd"), "@echo off\r\n");
+		writeFileSync(path.join(pyDir, "python.exe"), "pe");
+		writeFileSync(path.join(launcherDir, "py.exe"), "pe");
+
+		const host = {
+			platform: "win32" as const,
+			env: { PATH: `${winApps};${npmDir};${pyDir};${launcherDir}`, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+		};
+		deepStrictEqual(resolveOnPath(["codex"], host), { presence: "present", binary: path.join(npmDir, "codex.cmd") });
+		deepStrictEqual(resolveOnPath(["python3"], host), { presence: "absent" });
+		deepStrictEqual(resolvePython3Command(host), { file: path.join(pyDir, "python.exe"), prefixArgs: [] });
+		deepStrictEqual(
+			resolvePython3Command({ platform: "win32", env: { PATH: `${winApps};${launcherDir}`, PATHEXT: ".EXE" } }),
+			{ file: path.join(launcherDir, "py.exe"), prefixArgs: ["-3"] },
+		);
 	});
 });

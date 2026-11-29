@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -36,6 +36,7 @@ test("Windows launch wrapper retains literal WSL arguments and reports exit fail
 	assert.match(script, /ExitCode -ne 0/);
 	assert.ok(script.includes(raw.replaceAll("'", "''")));
 	assert.ok(!script.includes("/old/server.js"));
+	assert.ok(windowsAppScript.includes("SetWindow($w,$id,$relaunch,$env:PANCODE_WIN_ICON)"));
 });
 
 test("real Windows temporary shortcuts update an owned pin the user renamed, preserve other distros and uninstall", {
@@ -72,19 +73,44 @@ test("real Windows temporary shortcuts update an owned pin the user renamed, pre
 	const foreign = await readFile(join(windowsToWsl(folders[3]), "Foreign.lnk"));
 	await installWindowsLauncher(directory, launch, folders);
 	assert.equal(await windowsLauncherStatus(directory), "installed");
-	const pin = (
-		await runWindowsPowerShell(
-			"$s=New-Object -ComObject WScript.Shell; $a=$s.CreateShortcut($env:PANCODE_WIN_TEST_PATH); [Console]::Write($a.Arguments)",
-			{ PANCODE_WIN_TEST_PATH: `${folders[3]}\\Renamed PanCode.lnk` },
-		)
-	).trim();
+	const readShortcut = async (shortcutPath: string) =>
+		JSON.parse(
+			await runWindowsPowerShell(
+				"$s=New-Object -ComObject WScript.Shell; $a=$s.CreateShortcut($env:PANCODE_WIN_TEST_PATH); [Console]::Write((ConvertTo-Json -Compress @{ Arguments=$a.Arguments; IconLocation=$a.IconLocation }))",
+				{ PANCODE_WIN_TEST_PATH: shortcutPath },
+			),
+		) as { Arguments: string; IconLocation: string };
 	const manifest = JSON.parse(await readFile(join(directory, "windows.json"), "utf8"));
-	assert.equal(pin, manifest.menuArgs);
-	assert.ok(pin.length < 1024);
-	assert.match(pin, /-File /);
+	const firstIcon = (manifest.files as Array<{ path: string }>).find((file) => basename(file.path).endsWith(".ico"));
+	assert.ok(firstIcon, "first install must record its icon file");
+	const firstIconName = basename(firstIcon.path);
+	assert.match(firstIconName, /^pancode-[0-9a-f]{8}\.ico$/);
+	const firstIconLoc = `${manifest.appDirectory}\\${firstIconName},0`;
+	const pin = await readShortcut(`${folders[3]}\\Renamed PanCode.lnk`);
+	assert.equal(pin.Arguments, manifest.menuArgs);
+	assert.ok(pin.Arguments.length < 1024);
+	assert.match(pin.Arguments, /-File /);
+	assert.equal(pin.IconLocation, firstIconLoc);
+	assert.equal((await readShortcut(`${folders[0]}\\PanCode.lnk`)).IconLocation, firstIconLoc);
+	assert.equal((await readShortcut(`${folders[1]}\\PanCode (background).lnk`)).IconLocation, firstIconLoc);
 	assert.deepEqual(await readFile(join(windowsToWsl(folders[3]), "Foreign.lnk")), foreign);
-	// Reconciliation (including upgrade) must retain the recorded folders.
-	await installWindowsLauncher(directory, launch);
+	// Reconciliation (including upgrade with a new icon) retains the recorded folders, rotates the hashed .ico,
+	// updates every shortcut's IconLocation, and deletes the superseded .ico.
+	const secondIconSrc = fileURLToPath(new URL("../client/public/favicon.png", import.meta.url));
+	await installWindowsLauncher(directory, { ...launch, icon: secondIconSrc });
+	assert.equal(await windowsLauncherStatus(directory), "installed");
+	const manifest2 = JSON.parse(await readFile(join(directory, "windows.json"), "utf8"));
+	const secondIcon = (manifest2.files as Array<{ path: string }>).find((file) => basename(file.path).endsWith(".ico"));
+	assert.ok(secondIcon, "second install must record its icon file");
+	const secondIconName = basename(secondIcon.path);
+	assert.match(secondIconName, /^pancode-[0-9a-f]{8}\.ico$/);
+	assert.notEqual(secondIconName, firstIconName);
+	await assert.rejects(readFile(firstIcon.path), { code: "ENOENT" });
+	assert.ok((await readFile(secondIcon.path)).length > 0);
+	const secondIconLoc = `${manifest2.appDirectory}\\${secondIconName},0`;
+	assert.equal((await readShortcut(`${folders[0]}\\PanCode.lnk`)).IconLocation, secondIconLoc);
+	assert.equal((await readShortcut(`${folders[1]}\\PanCode (background).lnk`)).IconLocation, secondIconLoc);
+	assert.equal((await readShortcut(`${folders[3]}\\Renamed PanCode.lnk`)).IconLocation, secondIconLoc);
 	await uninstallWindowsLauncher(directory);
 	assert.equal(await windowsLauncherStatus(directory), "absent");
 	await assert.rejects(readFile(join(windowsToWsl(folders[3]), "Renamed PanCode.lnk")), { code: "ENOENT" });

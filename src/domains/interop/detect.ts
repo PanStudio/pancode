@@ -7,6 +7,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { INTEROP_AGENT_KINDS, interopAgentUserDir } from "../../core/interop-agents.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { interopUserHome } from "../../core/xdg.js";
+import { isWindowsAppsStubPath, type PathLookupHost, win32ExecutableCandidates } from "../../lib/programs/resolve.js";
 import { discoverInteropInventory } from "./inventory.js";
 import { readInteropReport } from "./state.js";
 import type {
@@ -21,35 +22,60 @@ import type {
 const VERSION_PROBE_TIMEOUT_MS = 2000;
 const VERSION_PROBE_MAX_OUTPUT_BYTES = 4096;
 
+function envLookup(env: NodeJS.ProcessEnv, key: string): string | undefined {
+	if (env[key] !== undefined) return env[key];
+	const upper = key.toUpperCase();
+	const match = Object.keys(env).find((candidate) => candidate.toUpperCase() === upper);
+	return match === undefined ? undefined : env[match];
+}
+
 /** Resolve an executable on PATH without a shell. Never throws; unresolvable state reports "unknown". */
-export function resolveOnPath(binaryNames: ReadonlyArray<string>): { presence: InteropPresence; binary?: string } {
+export function resolveOnPath(
+	binaryNames: ReadonlyArray<string>,
+	host?: PathLookupHost,
+): { presence: InteropPresence; binary?: string } {
 	if (binaryNames.length === 0) return { presence: "absent" };
+	const platform = host?.platform ?? process.platform;
+	const env = host?.env ?? process.env;
+	const pathext = envLookup(env, "PATHEXT");
+	const isAbsolutePath = (value: string): boolean =>
+		platform === "win32" ? path.win32.isAbsolute(value) || path.isAbsolute(value) : path.isAbsolute(value);
+	const candidatesFor = (name: string): string[] =>
+		platform === "win32" ? win32ExecutableCandidates(name, pathext) : [name];
 	let unreadable = false;
-	for (const name of binaryNames) {
-		if (!path.isAbsolute(name)) continue;
+	const checkCandidate = (candidate: string): string | null => {
+		if (platform === "win32" && isWindowsAppsStubPath(candidate)) return null;
 		try {
-			accessSync(name, constants.X_OK);
-			if (statSync(name).isFile()) return { presence: "present", binary: name };
+			if (platform !== "win32") accessSync(candidate, constants.X_OK);
+			const info = statSync(candidate);
+			if (info.isFile() && (platform !== "win32" || info.size > 0)) return candidate;
 		} catch (error) {
 			if (["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) unreadable = true;
+			// Not this entry. A directory PanCode cannot traverse is not evidence of absence,
+			// but it is also not evidence of presence, so the sweep simply continues.
+		}
+		return null;
+	};
+	for (const name of binaryNames) {
+		if (!isAbsolutePath(name)) continue;
+		for (const candidate of candidatesFor(name)) {
+			const hit = checkCandidate(candidate);
+			if (hit !== null) return { presence: "present", binary: hit };
 		}
 	}
-	const rawPath = process.env.PATH;
+	const rawPath = envLookup(env, "PATH");
 	if (rawPath === undefined || rawPath.length === 0)
-		return { presence: unreadable || binaryNames.some((name) => !path.isAbsolute(name)) ? "unknown" : "absent" };
+		return { presence: unreadable || binaryNames.some((name) => !isAbsolutePath(name)) ? "unknown" : "absent" };
+	const sep = platform === "win32" ? ";" : ":";
 	try {
-		for (const dir of rawPath.split(path.delimiter)) {
+		for (const rawDir of rawPath.split(sep)) {
+			const dir = platform === "win32" ? rawDir.trim().replace(/^"(.*)"$/u, "$1") : rawDir;
 			if (dir.length === 0) continue;
 			for (const name of binaryNames) {
-				if (path.isAbsolute(name)) continue;
-				const candidate = path.join(dir, name);
-				try {
-					accessSync(candidate, constants.X_OK);
-					if (statSync(candidate).isFile()) return { presence: "present", binary: candidate };
-				} catch (error) {
-					if (["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) unreadable = true;
-					// Not this entry. A directory PanCode cannot traverse is not evidence of absence,
-					// but it is also not evidence of presence, so the sweep simply continues.
+				if (isAbsolutePath(name)) continue;
+				for (const entry of candidatesFor(name)) {
+					const hit = checkCandidate(path.join(dir, entry));
+					if (hit !== null) return { presence: "present", binary: hit };
 				}
 			}
 		}
