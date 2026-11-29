@@ -10,6 +10,7 @@ import {
 	ownerIdentity,
 	ownerState,
 	processBirthToken,
+	redactCommandOutputSecrets,
 	relativePathEscapes,
 } from "../pancode/http-shims.js";
 import { AppProblem } from "../services/problem.js";
@@ -77,8 +78,9 @@ function sanitizeInline(raw: string, maxLength: number): string | null {
 
 /**
  * Best-effort summary of a pid from an invalid durable state record, for operator recovery copy.
- * Never signals the pid, and reads `/proc/<pid>/cmdline` only when the process belongs to this host,
- * boot, pid namespace, user and (when recorded) birth token so a reused or foreign pid is never misdescribed.
+ * Never signals the pid, and reads `/proc/<pid>/cmdline` only when a recorded non-`pid-*` birth token
+ * matches `processBirthToken(pid)` on this host, boot, pid namespace and user; any command text is
+ * redacted before returning so an unverified or reused pid never leaks process arguments.
  */
 export function describeRecordedPid(
 	pid: unknown,
@@ -93,12 +95,12 @@ export function describeRecordedPid(
 	const bootId = typeof options.bootId === "string" && options.bootId.length > 0 ? options.bootId : null;
 	if (bootId !== null && local.bootId !== null && bootId !== local.bootId) return `pid ${pid}`;
 	const birth = typeof options.birthToken === "string" && options.birthToken.length > 0 ? options.birthToken : null;
-	if (birth !== null && !birth.startsWith("pid-") && processBirthToken(pid) !== birth) return `pid ${pid}`;
+	if (birth === null || birth.startsWith("pid-") || processBirthToken(pid) !== birth) return `pid ${pid}`;
 	let command: string | null = null;
 	try {
 		if (!process.getuid || statSync(`/proc/${pid}`).uid === process.getuid()) {
 			const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean).join(" ");
-			command = sanitizeInline(raw, 160);
+			command = sanitizeInline(redactCommandOutputSecrets(raw), 160);
 		}
 	} catch {
 		// Process exited, /proc is absent on this platform, or the entry is unreadable.

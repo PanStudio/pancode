@@ -45,4 +45,5 @@ export { resolvePancodeDirs, xdgBaseDir } from "../../../../src/core/xdg.js";
 export { readInstallerRecord } from "../../../../src/domains/install/install-method.js";
 export { getVersionInfo } from "../../../../src/domains/install/version.js";
 export { ESCAPE_SCOPE_OPTION_PREFIX } from "../../../../src/domains/safety/escape-scope.js";
+export { redactCommandOutputSecrets } from "../../../../src/lib/secrets/redact.js";
 export { WORKSPACE_SECRET_PATHS } from "../../../../src/lib/secrets/secret-paths.js";

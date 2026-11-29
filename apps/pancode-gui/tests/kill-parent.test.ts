@@ -265,3 +265,69 @@ test("invalid 0.9.1 bakery lock claim and workspaces state name the absolute fil
 		return true;
 	});
 });
+
+test("invalid records never expose argv for null or pid-* birth tokens and redact verified commands", async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const secretShort = "sk-test-123";
+	const secretLong = "sk-proj-1234567890abcdefghij";
+	const sleeper = spawn(process.execPath, ["-e", `/* ${secretShort} ${secretLong} */ setInterval(() => {}, 1000)`], {
+		stdio: "ignore",
+	});
+	t.after(() => {
+		sleeper.kill("SIGKILL");
+	});
+	assert.ok(sleeper.pid);
+	const state = join(home.path, "state");
+	const guiDir = join(state, "gui");
+	await mkdir(guiDir, { recursive: true });
+	const childrenPath = join(await realpath(guiDir), "children.json");
+	const children = new ChildrenFile(new AppFiles(state));
+
+	for (const birthToken of [null, `pid-${sleeper.pid}`]) {
+		await writeFile(
+			childrenPath,
+			JSON.stringify([
+				{
+					ownerId: "legacy-server",
+					ownerPid: 999999999,
+					ownerBirthToken: null,
+					pid: sleeper.pid,
+					birthToken,
+					sessionId: "legacy-session",
+					workspaceId: "legacy-workspace",
+				},
+			]),
+		);
+		await assert.rejects(children.rows(), (error: unknown) => {
+			const message = error instanceof Error ? error.message : String(error);
+			assert.ok(message.includes(`pid ${sleeper.pid}`), message);
+			assert.equal(message.includes(secretShort), false, message);
+			assert.equal(message.includes(secretLong), false, message);
+			assert.equal(message.includes("setInterval"), false, message);
+			return true;
+		});
+	}
+
+	await writeFile(
+		childrenPath,
+		JSON.stringify([
+			{
+				ownerId: "legacy-server",
+				ownerPid: 999999999,
+				ownerBirthToken: null,
+				pid: sleeper.pid,
+				birthToken: processBirthToken(sleeper.pid),
+				sessionId: "legacy-session",
+				workspaceId: "legacy-workspace",
+			},
+		]),
+	);
+	await assert.rejects(children.rows(), (error: unknown) => {
+		const message = error instanceof Error ? error.message : String(error);
+		assert.ok(message.includes(`pid ${sleeper.pid}`), message);
+		assert.equal(message.includes(secretLong), false, message);
+		if (process.platform === "linux") assert.ok(message.includes("[redacted"), message);
+		return true;
+	});
+});
