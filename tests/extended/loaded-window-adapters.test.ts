@@ -84,6 +84,33 @@ it("uses Lemonade's loaded instance ahead of a larger catalog maximum", async ()
 	}
 });
 
+it("reads the window an OpenAI-compatible listing serves from vLLM's max_model_len and a bare context_length", async () => {
+	const server = await serverFor({
+		"/v1/models": {
+			data: [
+				{ id: "vllm-model", object: "model", owned_by: "vllm", max_model_len: 32_768 },
+				{ id: "gateway-model", object: "model", context_length: 8_192 },
+				{ id: "lemon", object: "model", context_length: 131_072, max_context_window: 1_048_576 },
+			],
+		},
+	});
+	try {
+		const probed = await openaiCompatRuntime.probe?.(
+			{ id: "compat", runtime: "openai-compat", url: `${server.url}/v1`, defaultModel: "gateway-model" },
+			context,
+		);
+		strictEqual(probed?.ok, true);
+		strictEqual(probed?.modelCapabilities?.["vllm-model"]?.contextWindow, 32_768);
+		strictEqual(probed?.modelCapabilities?.["gateway-model"]?.contextWindow, 8_192);
+		strictEqual(probed?.discoveredCapabilities?.contextWindow, 8_192);
+		strictEqual(probed?.modelStates?.["gateway-model"], undefined, "a served window is not the model maximum");
+		strictEqual(probed?.modelCapabilities?.lemon?.contextWindow, 131_072);
+		strictEqual(probed?.modelStates?.lemon?.modelMaxContextLength, 1_048_576);
+	} finally {
+		await server.close();
+	}
+});
+
 it("asks an OpenAI-compatible server for its model list once, as both the health check and the listing", async () => {
 	const seen: string[] = [];
 	const listing = { status: 200, body: JSON.stringify({ data: [{ id: "m1" }, { id: "m2" }] }) };
