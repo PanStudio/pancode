@@ -43,8 +43,8 @@ Markdown.
 | Task worktrees | `.pancode/worktrees/<runId>/` by default; `fleet.worktrees.root` can move the working tree to tmpfs or another directory, except when fleet nodes are configured | Agent-to-agent |
 | Compete worktrees | `.pancode/worktrees/<group>/candidate-<n>/`, always under the project root | Agent-to-agent |
 | Arena matches | The arena pack's project data, `.pancode/data/arena/<matchId>/` (`match.json`, `contender-<n>.ndjson`, `contender-<n>.diff`, `vote.json`, and `vote.json.lock` only while a vote is being written) and the append-only `.pancode/data/arena/votes.jsonl`; contender worktrees are the pack's, under `.pancode/worktrees/ext-arena/`, and are removed after the match | Human transient |
-| Research worktrees | `.pancode/worktrees/research-<id>-base/` and `research-<id>-it-NNNN/`, detached checkouts removed when the iteration is graded unless `--keep` | Agent-to-agent |
-| Research campaigns | `.pancode/research/<id>/`: `campaign.json` (the frozen objective, budget, gates, scope, protected paths and check specs), `journal.jsonl` (one event per step, appended and synced), `samples/` (raw base and candidate measurements) and `slate.json` (each iteration's hypothesis), read by `pancode research`; the best commit is the branch `pancode/research/<id>` | Human transient and provenance |
+| Research worktrees | The research pack's base and per-iteration worktrees under `.pancode/worktrees/ext-research/`, removed when the iteration is graded unless `--keep` | Agent-to-agent |
+| Research campaigns | The research pack's project data, `.pancode/data/research/<id>/` at the top of the repository: `campaign.json` (the frozen objective, budget, gates, scope, protected paths and check specs), `journal.jsonl` (one event per step, appended and synced), `samples/` (raw base and candidate measurements), `slate.json` (each iteration's hypothesis) and `run.lock` while a run holds the campaign, read by `pancode research` when `extension:research` is installed; the best commit is the branch `pancode/research/<id>` ([README](../../hub/packs/extensions/research/README.md)) | Human transient and provenance |
 | Script runs | `.pancode/runs/<runId>/` | Human transient and provenance |
 | Tool-result and harness scratch | XDG state `scratch/`, with tool offloads grouped by session | Agent-to-agent |
 | Run evidence | XDG state `telemetry/runs/<runId>/`, the run's sealed telemetry scope | Human transient (`pancode evidence`) |
@@ -82,8 +82,8 @@ problem.
 | `credentials.yaml` | Credentials managed by `pancode auth`, mode `0600` |
 | `profile.yaml` | Operator profile, overridden field by field by the project `.pancode/profile.yaml` |
 | `agents/`, `skills/`, `prompts/`, `playbooks/`, `extensions/`, `runtimes/` | User-tier resources of each kind |
-| `plugins/` | PanHub plugin pack state (`state.json`) and one directory per installed pack |
-| `hub.yaml`, `skill-marketplace.json`, `skill-promotion-declines.json` | The user PanHub catalog, the user skill index that overrides the shipped one in `hub/packs/skills/`, and declined skill promotions |
+| `plugins/` | Hub plugin pack state (`state.json`) and one directory per installed pack |
+| `hub.yaml`, `skill-marketplace.json`, `skill-promotion-declines.json` | The user hub catalog, the user skill index that overrides the shipped one in `hub/packs/skills/`, and declined skill promotions |
 | `mcp.yaml`, `mcp-trust.json` | User MCP servers and the trust records for project-declared servers |
 | `hooks.yaml` | User middleware hooks, trusted as the operator's own and loaded ahead of project hooks |
 | `PANCODE.md` | User handbook, loaded ahead of project handbooks in every session; `interop adopt` writes marked sections into it |
@@ -95,18 +95,19 @@ problem.
 | --- | --- |
 | `memory/records.json` | Reviewed long-term memory; see [evidence-and-memory.md](evidence-and-memory.md) |
 | `store/projects/<key>/` | The project store behind the `store` tool, written owner-only (`0600` files, `0700` directories) and keyed by the first 16 hex of the SHA-256 of the main checkout's real path, or of `project-id:<id>` when the project's tracked settings set `store.projectId`: `tags/<tag>/` with each tag's `blobs/` and records, and `locks/`, the cross-process lock files (`<id>.lock`, linked into place) that hold one blob or tag record across a write; a lock is taken over only when its holder ran on this host and is gone, and `pancode store locks break <id>` clears any other ([lock.ts](../../packages/store/src/lock.ts)). Each project keeps `project.json`; every root keeps `root.json`, its id, from the first write there ([identity.ts](../../packages/store/src/identity.ts)); the primary root also keeps `locks/` and `placement.json`, the frozen map from each tag to the root it was created on, so a tag never moves when `store.placement` changes ([paths/index.ts](../../packages/store/src/paths/index.ts)) |
-| `<root path>/projects/<key>/tags/<encoded tag>/` | A tag placed on another root configured under `store.roots`; that root holds only its tags' blobs and `tag.json`, never records or locks. See [PanStore](../guide/panstore.md#roots-and-placement). |
-| `tools/<id>/<version>/<binary>` | Pinned external programs installed by `pancode tools install`, such as `yazi`. The version is part of the path, so a pin bump installs beside the old copy. |
+| `<root path>/projects/<key>/tags/<encoded tag>/` | A tag placed on another root configured under `store.roots`; that root holds only its tags' blobs and `tag.json`, never records or locks. See [the store guide](../guide/panstore.md#roots-and-placement). |
+| `tools/<id>/<version>/<binary>` | Pinned external programs installed by `pancode programs install`, such as `yazi`. The version is part of the path, so a pin bump installs beside the old copy. |
 | `tools/ext/<id>/` | Programs an installed extension pins under `runtime.binaries`, downloaded when the extension is installed or updated and checked against the manifest's sha256. Removing the extension's last copy deletes the folder ([binaries.ts](../../src/domains/extensions/services/binaries.ts)). |
-| `components/<id>/<version>/` | Components `pancode tools install` provisions as packages rather than single programs. `components/browser/<version>/` holds `playwright-core` under `node_modules/` and the headless Chromium shell under `browsers/` for the browser tool. A `campaign run` entry reads the operator's components from `PANCODE_OPERATOR_COMPONENTS_DIR` and installs none of its own ([components.ts](../../src/domains/lifecycle/components.ts)). |
+| `components/<id>/<version>/` | Components `pancode programs install` provisions as packages rather than single programs. `components/browser/<version>/` holds `playwright-core` under `node_modules/` and the headless Chromium shell under `browsers/` for the browser tool. A `campaign run` entry reads the operator's components from `PANCODE_OPERATOR_COMPONENTS_DIR` and installs none of its own ([components.ts](../../src/domains/install/components.ts)). |
 
 ### State root: machine-produced state
 
 | Path | Contents |
 | --- | --- |
-| `sessions/<cwdHash>/<sessionId>/` | `meta.json`, `current.jsonl`, `tree.json` and `details/<ref>.txt`, the full detail behind a compact tool result that `ledger(action="detail", ref=...)` fetches ([tool-details.ts](../../src/domains/session/tool-details.ts)), in `0700` directories with `0600` files. `<cwdHash>` is the first 16 hex characters of the SHA-256 of the resolved working directory. |
+| `sessions/<cwdHash>/<sessionId>/` | `meta.json`, `current.jsonl`, `tree.json` and `details/<ref>.txt`, the full detail behind a compact tool result that the gateway `detail` capability fetches (`gateway(op="call", capability="detail", args={ref})`) ([tool-details.ts](../../src/domains/session/tool-details.ts)), in `0700` directories with `0600` files. `<cwdHash>` is the first 16 hex characters of the SHA-256 of the resolved working directory. |
 | `telemetry/` | Every telemetry journal, object, seal and bundle, plus `consent.json`, `install.json`, `prune.stamp` and `imported/`; see [telemetry.md](telemetry.md#layout) |
-| `runs.json`, `fleet-runs/<runId>.json`, `assignments.json`, `batches.json`, `agent-ledgers.json` | The run ledger (written mode `0600`), fleet run records and the durable dispatch stores |
+| `runs.json`, `fleet-runs/<runId>.json` | The run ledger (written mode `0600`) and fleet run records |
+| `agentives/<ledgerId>/<n>.seg` | The agent ledgers, one directory per session or fleet root: numbered segments of framed canonical JSON lines, each line chained to the one before by its SHA-256, a segment closed past 4 MiB. One process writes a ledger, under its lock; the ledger is the durable record of dispatch assignments, attempts and detached batches ([segment.ts](../../src/domains/agentives/segment.ts), [store.ts](../../src/domains/agentives/store.ts)) |
 | `gate-decisions/<id>.json` | Review and compete gate decisions; undecided ones sit in `gate-decisions/pending/` |
 | `dispatch-admission.json`, `checkout-writer-leases/`, `cancel-requests/`, `code-steps/`, `write-boundaries/`, `runs/` | Capacity leases, writer sets, cancel requests, code-step output logs and executed commands, write-boundary records and run recordings |
 | `dispatch-verification-memo.json`, `artifacts/<runId>/verification/` | Host verification memo and its captured artifacts |
@@ -131,12 +132,13 @@ problem.
 | `home.json`, `restart-intent.json`, `restart-continuation.json` | Install metadata, a pending relaunch and the task it continues |
 | `live/`, `peer-inbox/`, `running-builds/`, `launches/` | Open-session heartbeats with each session's `<sessionId>.attach.sock` (the owner-only Unix socket `session attach` connects through, present only while the session admits clients with `/attach`; there is no TCP listener), messages between sessions, the builds running processes loaded, and the installer launcher's receipts |
 | `jobs/`, `provider-checkpoints/`, `sandbox/`, `fleet-preflight.json` | Background job records, provider checkpoints, sandbox state and the last fleet preflight |
+| `snapshots/<sessionId>/` | Workspace snapshots of one session: `log.json`, the private staging `index`, and `objects/` when the repository's own object store cannot be written; snapshot commits are kept under `refs/pancode/snapshots/<session>/<n>` in the repository. A session id that cannot name a ref uses `snapshots/invalid/` ([store.ts](../../src/domains/workspace-snapshots/store.ts)) |
 | `extensions/` | Extension runtime state: `<id>/store.json` and `<id>/files/` (the extension's own store), `<id>/sessions/<sessionId>.json` (its per-session state), `.pinned/<sha256(sessionId)>.json` (pinned context blocks) and `.dock/` (dock frames and taps). Deleting a session removes its per-session files ([runtime-state.ts](../../src/domains/extensions/runtime-state.ts), [session-state.ts](../../src/domains/extensions/session-state.ts)) |
 | `extension-workspaces/`, `extension-dev-roots.json` | Extension working directories and registered dev roots |
-| `hub-receipts.json` | PanHub lifecycle receipts: one per install, update, enable, disable, remove, register, import and share import, with the pack's kind, id, version, content and envelope digests, scope, source and actor; the newest 512 are kept and a file over 1 MiB is refused ([hub-receipts.ts](../../src/core/hub-receipts.ts)) |
-| `hub-trust.json`, `hub-index/` | The verified PanHub remote index: `hub-trust.json` records the kept index and certificate sequences, signing key, commit, expiry, index digest and the index's revocations; `hub-index/` holds the kept `signing.json`, `index.envelope.json` and `index.yaml`, and `last-refusal.json` for the most recent refused refresh. A refused refresh never changes the kept files ([hub-trust.ts](../../src/domains/resources/hub-trust.ts)) |
+| `hub-receipts.json` | Hub lifecycle receipts: one per install, update, enable, disable, remove, register, import and archive import, with the pack's kind, id, version, content and envelope digests, scope, source and actor; the newest 512 are kept and a file over 1 MiB is refused ([hub-receipts.ts](../../src/core/hub-receipts.ts)) |
+| `hub-trust.json`, `hub-index/` | The verified hub remote index: `hub-trust.json` records the kept index and certificate sequences, signing key, commit, expiry, index digest and the index's revocations; `hub-index/` holds the kept `signing.json`, `index.envelope.json` and `index.yaml`, and `last-refusal.json` for the most recent refused refresh. A refused refresh never changes the kept files ([hub-trust.ts](../../src/domains/hub/hub-trust.ts)) |
 | `settings-shortcuts.json`, `recent-models.json`, `harness-profile.json`, `interop.json`, `endpoint-slots.json`, `tool-choice-routes.json`, `quota-cache.json`, `quota-pool.key` | Small per-machine stores; `quota-cache.json` holds each account's last quota reading and the failed reads and rate-limit holds every process honors, scoped by a one-way fingerprint of the credential and written under `quota-cache.json.lock` ([shared-state.ts](../../src/domains/quota/shared-state.ts)); `quota-pool.key` (mode 0600) is the random per-install key that turns a provider's billing identity into a reading's pool pseudonym ([pool-reading.ts](../../src/domains/quota/pool-reading.ts)) |
-| `lmstudio-ownership/`, `residency-locks/`, `git-hooks/v12/`, `git-hooks/v12-shim/`, `watch-selection`, `watch-dock-taps` | Runtime ownership markers, locks, the managed Git hooks and git shim, and the request and tap files shared with the workers dashboard |
+| `lmstudio-ownership/`, `residency-locks/`, `git-hooks/v12/`, `git-hooks/v12-shim/`, `git/no-hooks/`, `watch-selection`, `watch-dock-taps` | Runtime ownership markers, locks, the managed Git hooks and git shim, the empty hooks directory PanCode's own Git runs use after hook drift, and the request and tap files shared with the workers dashboard |
 
 The verification slot is not under the state root. `dispatch-verification-slot.lock`
 lives in `PANCODE_VERIFICATION_SLOT_DIR` when that is an absolute path, else in
@@ -154,11 +156,11 @@ persisted. Route history is a fold over `run.settled` records in the run journal
 | Path | Contents |
 | --- | --- |
 | `v8-compile-cache/` | Node compile cache |
-| `provider-target-models/<key>.json` | Per-target model discovery snapshots |
-| `provider-target-checks/<key>.json` | The last setup test request a target's model answered; read for 24 hours so a just-tested route starts as checked |
+| `provider-connection-models/<key>.json` | Per-connection model discovery snapshots |
+| `provider-connection-checks/<key>.json` | The last setup test request a connection's model answered; read for 24 hours so a just-tested route starts as checked |
 | `copilot-sdk/sessions/<session id>/` | The Copilot runtime's records for one `copilot-sdk` conversation, written through the SDK's `sessionFs`; removed when PanCode closes the conversation, unless a record under `copilot-sdk/conversations/` keeps it resumable |
 | `copilot-sdk/conversations/<hash>.json` | One resumable Copilot conversation per PanCode session (SDK session id, system prompt hash, transcript fingerprints), so a continued session resumes it; removed when that session is deleted, and swept to the newest 32 and none idle over 7 days |
-| `component-npm/` | npm's cache and logs for `pancode tools install claude-sdk`, `copilot-sdk` and `browser`, so a component install writes nothing under `~/.npm` ([components.ts](../../src/domains/lifecycle/components.ts)) |
+| `component-npm/` | npm's cache and logs for `pancode programs install claude-sdk`, `copilot-sdk` and `browser`, so a component install writes nothing under `~/.npm` ([components.ts](../../src/domains/install/components.ts)) |
 | `mcp-catalogs/<key>.json` | Cached MCP tool catalogs |
 | `yazi/profile/` | The managed file-browser profile for the files pane |
 | `yazi/sessions/` | Per-pane DDS/chooser transports and owner receipts (host, PID and birth token). Removed on close; old receipts are swept only after their local owner is confirmed dead. |
@@ -167,13 +169,15 @@ persisted. Route history is a fold over `run.settled` records in the run journal
 | `codewiki-digests/<hash>.json` | Per-file content digests for the code index fingerprint, one file per workspace keyed by a hash of its path, reused while a file's size, times and inode are unchanged so an unchanged tree is checked without reading files ([fingerprint.ts](../../src/domains/context/fingerprint.ts)). Deleting it only makes the next check read every file. |
 | `data-readers/<package>@<version>/` | The HDF5, NetCDF and Parquet readers of the `data` tool, fetched as pinned npm tarballs on first use, with the same 10-minute retry window after a failure ([assets.ts](../../packages/scidata/src/assets.ts)) |
 | `store/<key>/<tag>/<blob>` | The copies `store get` hands back ([paths/index.ts](../../packages/store/src/paths/index.ts)) |
-| `store/index/<key>.db` | The PanStore listing and lineage index of one project (`node:sqlite`). It is only a cache: a scope whose stat fingerprint changed is rescanned, nothing that writes or checks a grant reads it, and the store works with it deleted ([index-db](../../packages/store/src/index-db/index.ts)) |
+| `store/index/<key>.db` | The store's listing and lineage index of one project (`node:sqlite`). It is only a cache: a scope whose stat fingerprint changed is rescanned, nothing that writes or checks a grant reads it, and the store works with it deleted ([index-db](../../packages/store/src/index-db/index.ts)) |
 | `sandbox-cache/` | The persistent cache of contained commands: the sandbox points `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR` and `PLAYWRIGHT_BROWSERS_PATH` here, so a contained command does not write the operator's `~/.cache` or `~/.npm`; pruned to `safety.sandboxCacheMaxGiB`, least recently used tool directory first ([sandbox-cache.ts](../../src/core/sandbox/sandbox-cache.ts)) |
 | `sandbox-cache-leases/` | One lock per process that ran a contained command (`<host>-<pid>.lock`, held until it exits), the pruner's lock and its daily stamp; the pruner removes nothing from `sandbox-cache/` while a lease is live |
 | `sandbox-npmrc` | The empty npm user config contained commands read when the operator's `~/.npmrc` is masked |
 | `run/` | The pane host's socket directory when neither the runtime directory, `$TMPDIR` nor the state root's `mux/run/` can hold it (see `mux/<hash>/` above) |
-| `skill-frontmatter.json` | Parsed `SKILL.md` frontmatter keyed by file path, mtime and size; dropped whole when the PanCode version changes ([frontmatter-cache.ts](../../src/domains/resources/skills/frontmatter-cache.ts)) |
+| `skill-frontmatter.json` | Parsed `SKILL.md` frontmatter keyed by file path, mtime and size; dropped whole when the PanCode version changes ([frontmatter-cache.ts](../../src/domains/agents/frontmatter-cache.ts)) |
 | `update-<fingerprint>.json` | Update-check state |
+| `update-logs/` | One log per deferred update run, the newest five kept |
+| `semantic/<sha256(project id)>/<profile>/` | The semantic search index of one project and embedding profile ([service.ts](../../src/domains/semantic/service.ts)) |
 | `fleet-install-*` | Temporary directories while a fleet node installs PanCode |
 
 ## The project `.pancode/` directory
@@ -194,7 +198,7 @@ counts. `verifiers.yaml` stays with the working directory because its commands r
 | `rules/` | Path-scoped project rules |
 | `profile.yaml` | Project operator profile |
 | `agents/`, `skills/`, `prompts/`, `playbooks/`, `extensions/`, `plugins/` | Project-tier resources; `playbooks/commands.yaml` holds the playbook command registry |
-| `hub.yaml` | Project PanHub catalog |
+| `hub.yaml` | Project hub catalog |
 | `hooks.yaml`, `hooks.local.yaml` | Project hooks and their local counterpart |
 | `mcp.yaml` | Project MCP servers, which need an explicit trust record |
 | `verifiers.yaml`, `validation.yaml` | Declared project checks and the validation contract |
