@@ -25,11 +25,15 @@ import { isStrictDescendant } from "./path-containment.js";
 
 const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 
-/** Whether `path` exists, is not a symlink, and resolves beneath the state root. */
+/**
+ * Whether `path` exists, is not a symlink, and resolves beneath the state root. Both paths resolve through the
+ * platform's realpath, as `withinStateRootAsync`'s do; Node's portable resolver lstat'ed each component in turn, at
+ * twice the cost on every read a telemetry view makes.
+ */
 export function withinStateRoot(stateDir: string, path: string): boolean {
 	try {
 		if (lstatSync(path).isSymbolicLink()) return false;
-		return isStrictDescendant(realpathSync(path), realpathSync(stateDir));
+		return isStrictDescendant(realpathSync.native(path), realpathSync.native(stateDir));
 	} catch {
 		// A path that does not resolve holds nothing to read.
 		return false;
