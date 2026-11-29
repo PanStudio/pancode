@@ -2841,6 +2841,90 @@ test("Connect asks for a replacement key when the target refused the stored one,
 	match(notices.at(-1) ?? "", /^connected keyed \(healthy\)$/u);
 });
 
+test("Esc on a Connect sign-in aborts the login, so its callback listener closes and nothing reports an error", async () => {
+	const { createOverlayAuthLifecycle } = await import("../../src/interactive/overlay-auth-lifecycle.js");
+	const connection = { id: "codex", runtime: "openai-codex" };
+	const runtime = { id: "openai-codex", auth: "oauth", tier: "cloud" };
+	const signals: AbortSignal[] = [];
+	const notices: string[] = [];
+	let cancelDialog: () => void = () => {};
+	let state = "closed";
+	let handle: unknown = null;
+	const life = createOverlayAuthLifecycle({
+		tui: {} as never,
+		providers: {
+			getRuntime: () => runtime,
+			probeConnection: async () => null,
+			auth: {
+				statusForConnection: () => ({
+					providerId: "openai-codex",
+					available: false,
+					credentialType: null,
+					source: "missing",
+					detail: null,
+				}),
+				setApiKey() {},
+				// Stands in for a flow waiting on its browser callback: it settles only when its signal aborts.
+				login: (_id: string, callbacks: { signal?: AbortSignal }) => {
+					const signal = callbacks.signal;
+					if (signal) signals.push(signal);
+					return new Promise<void>((_resolve, reject) => {
+						signal?.addEventListener("abort", () => reject(new Error("Login cancelled")), { once: true });
+					});
+				},
+				damageReason: () => null,
+			},
+		} as never,
+		getSettings: () => ({ connections: [connection] }) as never,
+		notify: (_level, text) => notices.push(text),
+		refreshFooter() {},
+		renderContextIsland() {},
+		renderTaskIsland() {},
+		requestRender() {},
+		getOverlayState: () => state as never,
+		setOverlayState: (next) => {
+			state = next;
+		},
+		getOverlayHandle: () => handle as never,
+		setOverlayHandle: (next) => {
+			handle = next;
+		},
+		openAuthDialog: (_tui, _title, onCancel) => {
+			cancelDialog = onCancel;
+			return {
+				handle: { hide() {} },
+				controller: {
+					setLines() {},
+					appendLine() {},
+					prompt: () => new Promise<string>(() => {}),
+					cancel() {},
+					dismiss() {},
+				},
+			} as never;
+		},
+	});
+
+	const flow = life.openConnectFlow("codex");
+	for (let i = 0; i < 5 && signals.length === 0; i++) await nextLoop();
+	strictEqual(signals.length, 1, "the login received a signal");
+	strictEqual(signals[0]?.aborted, false);
+	cancelDialog();
+	await flow;
+	strictEqual(signals[0]?.aborted, true, "Esc aborted the login");
+	strictEqual(state, "closed");
+	for (let i = 0; i < 3; i++) await nextLoop();
+	deepStrictEqual(notices, [], "a cancelled sign-in is not an error");
+
+	// A second Connect in the same process starts a fresh login with its own live signal.
+	const again = life.openConnectFlow("codex");
+	for (let i = 0; i < 5 && signals.length === 1; i++) await nextLoop();
+	strictEqual(signals.length, 2);
+	strictEqual(signals[1]?.aborted, false);
+	life.finish(true);
+	await again;
+	strictEqual(signals[1]?.aborted, true);
+});
+
 test("the interview rail names the option move key in a list, first among the keys a narrow rail gives up", async () => {
 	const { createAskUserViewForTesting } = await import("../../src/interactive/overlays/ask-user.js");
 	const { fitHintEntries } = await import("../../src/interactive/overlay-frame.js");
