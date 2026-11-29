@@ -30,6 +30,7 @@ pancode hub components [query] [--kind skill|agent|prompt|playbook] [--source co
 pancode hub register <path> [--user|--project] [--force] [--json]
 pancode hub inspect <path|kind:name|name> [--user|--project] [--json]
 pancode hub install <path|kind:name|name> [--user|--project] [--force] [--with-requirements] [--dry-run] [--json]
+pancode hub new <path|kind:name|name> <dir> [--from <index.yaml>] [--json]
 pancode hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]
 pancode hub update <kind:name|name>|--all [--user|--project] [--force] [--dry-run] [--json]
 pancode hub enable <kind:name|name> [--user|--project] [--dry-run] [--json]
@@ -79,6 +80,16 @@ extension:wtfp                  0.9.0    available  bundled  panstudio verified 
 An existing local directory wins over an indexed name with the same spelling. A source that is neither fails with ``<source> is not a hub pack or a local pack directory; find the name with `pancode hub search` ``. Pack names share one namespace per scope, and a replacement cannot change a pack's kind. A GitHub URL that no index row names cannot be installed: use `hub import` for a reviewed import, or add a pinned row to your own index.
 
 `--with-requirements` adds missing dependencies to the plan and installs them in dependency order. Each pack is atomic, so a later failure does not undo a dependency already installed.
+
+### Start a project from a plugin
+
+```bash
+pancode hub new plugin:analytics-classroom my-course
+cd my-course
+pancode
+```
+
+A plugin may carry a project folder, such as a course kit or a starter project, that it declares in its manifest (see [the PanCode namespace](authoring-plugins.md#the-pancode-namespace)). `hub new` copies that folder into a new or empty directory, checks the copy against the sha256 the manifest pins, and then installs the plugin into that directory at project scope, approving the plugin state it wrote. It prints `created <dir> from the <folder> folder of <ref>`, and the first start in the new project asks once, through `/trust`, for the project's settings. `hub new` refuses a directory that holds anything, a pack that is not a plugin, a plugin without a project folder (install it with `hub install <ref> --project` instead), a folder that does not match its pin, and `--user`. When the install fails, the copy is removed again. The installed plugin copy never holds the project folder, and the plugin's content digest leaves that folder out, so editing a project file such as a data file never marks the plugin `damaged`. Source: `copyHubProject` in [hub.ts](../../src/domains/hub/hub.ts).
 
 ### Install an extension
 
@@ -158,7 +169,7 @@ The review shows dependencies, affected dependents, fallback behaviour and recov
 
 ## Scopes and installed state
 
-Content packs install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
+Content packs install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. A catalog install records its catalog reference (`plugin:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
 
 `hub list --json` returns `{entries, diagnostics}`. Each entry carries the index row, an `installed` array with the `enabled`, `valid`, `compatible`, `effective` and `loadable` flags of every installed scope, a `copies` array of `{scope, state}`, and the `provenance`, `format` and `provides` hints. Copy states are `loadable`, `disabled`, `shadowed`, `invalid`, `incompatible` and `damaged`; broken and disabled copies stay listed for repair or removal. When both scopes hold a valid copy, the project copy wins, and a disabled project copy still suppresses the user copy.
 
