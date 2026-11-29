@@ -88,7 +88,7 @@ PanCode reads no 0.9.1 spelling and converts nothing. Before your first run:
 - `--no-mcp` starts an interactive session, `pancode run` or `pancode acp` with no MCP servers, for its workers too.
 - `--allow-tools`, `--delegate-tools` and `--deny-tools` accept `*` globs (`--deny-tools 'mcp_radius__*'`) on `pancode run`, interactive sessions and `pancode acp`, and in a template's `allowed-tools` and `delegated-tools`. A glob also covers an MCP tool that registers after the session starts.
 - `pancode version --sandbox` prints this host's sandbox as one JSON line, and `pancode doctor` adds `OS sandbox`, `resource limits`, `home reads`, `host launchers` and `store backend` rows.
-- `pancode telemetry insights` no longer prints its `facets not recorded` note, which also marked sessions that recorded their facets.
+- `pancode telemetry insights` no longer prints a `facets not recorded` note.
 - Running `pancode` from a deleted working directory prints one line and exits 1. PanCode flushes stdout before it exits, so piped output is not cut short.
 
 ### Fleet and dispatch
