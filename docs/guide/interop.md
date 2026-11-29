@@ -2,7 +2,7 @@
 
 PanCode can delegate a task to an installed coding agent, discover resources held
 by Claude Code, Codex, Antigravity CLI, GitHub Copilot CLI, and OpenCode, and
-adopt safe text resources into PanHub after approval. The canonical
+adopt safe text resources into the hub after approval. The canonical
 `hub/` packs this repository ships are also installable by Claude Code
 and loadable by Codex without a converted copy. Inspection and adoption use
 zero model tokens. Gemini, Cursor, and the shared Agent Skills convention
@@ -15,7 +15,7 @@ files, and write nothing into those agents' directories
 agent, their directories (`.windsurf/`, `.clinerules/`, `~/.codeium/windsurf/`,
 `~/Documents/Cline/` and `~/.aider/`) are default no-write paths for PanCode's tools.
 
-`detectInteropAgents` in [detect.ts](../../src/domains/interop/detect.ts) discovers local agents. The [PanHub architecture](../architecture/panhub.md) explains pack trust.
+`detectInteropAgents` in [detect.ts](../../src/domains/interop/detect.ts) discovers local agents. The [hub architecture](../architecture/panhub.md) explains pack trust.
 
 ## Quick start
 
@@ -32,32 +32,32 @@ agent, their directories (`.windsurf/`, `.clinerules/`, `~/.codeium/windsurf/`,
 
    `/panes peer <id> <task>` opens the agent in a pane beside you instead.
 
-To give an agent write work as a managed run, add a target for its headless
-runtime and start it with `/run --target <id> --worktree`, so its changes land
+To give an agent write work as a managed run, add a connection for its headless
+runtime and start it with `/run --connection <id> --worktree <agent> <task>`, so its changes land
 on a branch of their own. That agent runs its own tools, which PanCode
-cannot check one by one, so the target needs `trustedUnmediated: true`; see
+cannot check one by one, so the connection needs `trustedUnmediated: true`; see
 the example below.
 
 ## Delegate work to an installed coding agent
 
 Depending on the peer, PanCode can run a named task through an Agent Client
-Protocol (ACP) connection or a managed headless CLI target, or open an
+Protocol (ACP) connection or a managed headless CLI connection, or open an
 interactive Herdr pane. PanCode remains the main conversation and records a run
 that settles and seals in its telemetry run scope for ACP and headless dispatch.
 A pane is an interactive handoff and has no managed result or run record. External peers
 are selected explicitly; PanCode does not silently switch agents or modes.
 
-| Peer | ACP connection | Headless target runtime | Pane ID |
+| Peer | ACP connection | Headless connection runtime | Pane ID |
 | --- | --- | --- | --- |
 | Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.86.0` | `claude-code` | `claude-code` |
 | Codex | `npx -y @agentclientprotocol/codex-acp@2.1.1` | `codex-cli` | `codex` |
 | OpenCode | Native `opencode acp --cwd .` | `opencode-cli` | `opencode` |
 | GitHub Copilot CLI | Native `copilot --acp` | None | None |
-| Antigravity CLI | Native `agy acp --gemini-dir ~/.gemini --app-data-dir antigravity-cli` | `antigravity-code` | `antigravity` |
+| Antigravity CLI | Native `agy acp --gemini-dir ~/.gemini --app-data-dir antigravity-cli` | None | `antigravity` |
 | Pi CLI | No verified ACP recipe | `pi-cli` | `pi` |
 | A second PanCode | None | None | `pancode` |
 
-The recipes live in [registry.ts](../../src/domains/interop/registry.ts). Pi has
+The recipes live in [interop-agents.ts](../../src/core/interop-agents.ts). Pi has
 no built-in ACP connection. An operator-configured ACP peer entry
 can use a compatible adapter. A pinned bridge counts as verified only when that
 package at the pinned version sits in the project's `node_modules`; otherwise
@@ -88,13 +88,13 @@ hosts the child in the parent's place, since one process hosts one session. Load
 
 Install and authenticate the peer's own CLI first. Run
 `pancode interop inspect --json` or open `/hub interop` to see the installed binary, configured
-target, ACP adapter, and available commands. `pancode configure --interop`
-can add an ACP peer recipe; a headless mode needs a PanCode target using the runtime
+connection, ACP adapter, and available commands. `pancode configure --interop`
+can add an ACP peer recipe; a headless mode needs a PanCode connection using the runtime
 in the table. For example, these entries in `~/.config/pancode/settings.yaml`
 make an installed OpenCode available in both managed modes:
 
 ```yaml
-targets:
+connections:
   - id: opencode-local
     runtime: opencode-cli
     defaultModel: opencode-cli-default # use OpenCode's selected model
@@ -108,7 +108,7 @@ integrations:
         toolGovernance: pancode-policy
 ```
 
-Keep the rest of your settings when adding these entries. Every headless peer runtime (`claude-code`, `codex-cli`, `opencode-cli`, `antigravity-code`, `pi-cli`) runs its own tool loop, so PanCode cannot mediate its individual calls. Admission therefore refuses write-capable work on such a target unless the target sets `trustedUnmediated: true`, which is read only from the operator's own settings file; a project settings layer that sets it is ignored with a warning. Without it, `/run --target opencode-local` fails admission with `runtime 'opencode-cli' runs its own tool loop and PanCode cannot mediate its individual calls, so it is refused write-capable work`, and a read-only run is refused on every headless peer but Codex whatever `trustedUnmediated` says (see below), so the OpenCode target needs the opt-in for any headless work. If OpenCode's provider
+Keep the rest of your settings when adding these entries. Every headless peer runtime (`claude-code`, `codex-cli`, `opencode-cli`, `pi-cli`) runs its own tool loop, so PanCode cannot mediate its individual calls. Admission therefore refuses write-capable work on such a connection unless the connection sets `trustedUnmediated: true`, which is read only from the operator's own settings file; a project settings layer that sets it is ignored with a warning. Without it, `/run --connection opencode-local` fails admission with `runtime 'opencode-cli' runs its own tool loop and PanCode cannot mediate its individual calls, so it is refused write-capable work`, and a read-only run is refused on every headless peer but Codex whatever `trustedUnmediated` says (see below), so the OpenCode connection needs the opt-in for any headless work. If OpenCode's provider
 uses an environment credential such as `apiKey: "{env:LAB_GATEWAY_KEY}"` in its
 user `opencode.json` or `opencode.jsonc`, the headless connector passes that
 named variable to OpenCode when it is set. For ACP, add
@@ -118,7 +118,7 @@ run record. Unrelated environment secrets stay out of headless CLI children by
 default.
 
 ```text
-/run --target opencode-local --worktree coder Fix the parser test and report the checks.
+/run --connection opencode-local --worktree coder Fix the parser test and report the checks.
 /run acp:opencode Review the proposed parser change and its edge cases.
 /panes peer --cwd /path/to/project codex Investigate the failing build.
 ```
@@ -140,10 +140,9 @@ own OS-enforced mode qualifies; `trustedUnmediated` does not broaden that
 ceiling. This is a selected-runtime guarantee, not a statement about arbitrary
 external processes. Headless Codex runs read-only work under
 `--sandbox read-only`, an OS-level sandbox that refuses every write, so
-`/run --read-only --target <codex target>` is admitted; writable work uses
+`/run --read-only --connection <codex connection>` is admitted; writable work uses
 `workspace-write`. Claude Code (`--permission-mode plan` with a `--tools`
-list), Pi (`--tools read,grep,find,ls`), Antigravity (`--mode plan --sandbox`,
-whose sandbox restricts its terminal only) and OpenCode rely on a tool list or
+list), Pi (`--tools read,grep,find,ls`) and OpenCode rely on a tool list or
 a mode the peer itself honors, so a read-only run on them is refused before
 launch. An ACP peer can write without asking, so `/run --read-only` to an ACP peer is
 refused for every peer, and a delegation from a read-only session is refused
@@ -210,7 +209,7 @@ A peer also reads its files beside the usual project message when a
 handbook is prose without sections, because there is
 nothing to compile it into. A runtime id listed in `fleet.keepPeerInstructionFiles`
 always reads its files beside the compiled rules, with no switch and no overlay, for
-a file whose guidance PanCode cannot extract as rules. Antigravity, ACP peers, and tier
+a file whose guidance PanCode cannot extract as rules. ACP peers and tier
 `none` keep their current behavior. The run record's `projectContext.peerInstructions` names the delivery,
 the files, the count of their rules the tree no longer supports (`stale`), and the
 count of the run's rules, from the handbook or those files, that hold but did not
@@ -228,14 +227,14 @@ that no longer matches the repository; Codex read it in this run.`
 `interop inspect` and `/hub interop` list each peer's modes with a status, a reason,
 and the next setup action. The `acp` row appears for a peer with a built-in
 recipe or an operator-configured ACP entry, the `headless` row for a peer with a
-managed runtime, and the `pane` row for a peer that has both a binary name and a
-managed runtime. Statuses are `ready`, `experimental`, and `unavailable`. A
+managed runtime, and the `pane` row for a peer that has a binary name and a
+pane ID in the table above. Statuses are `ready`, `experimental`, and `unavailable`. A
 configured ACP or headless mode is never better than `experimental`, because
 authentication, permission behavior, and the selected model are only proven by a
 live task and its run record. `ready` belongs to a pane, and only when `/hub interop`
 sees a live Herdr pane host. `interop inspect` cannot observe a pane host, so it
 reports a pane with an installed binary as `experimental`. A mode is
-`unavailable` when the CLI is missing, no target uses the runtime, no ACP entry is
+`unavailable` when the CLI is missing, no connection uses the runtime, no ACP entry is
 configured, or the pane host is known to be absent.
 
 Connecting a detected peer (`a` in `/hub interop`, or `pancode configure --interop`)
@@ -248,9 +247,32 @@ nothing. The operator's answer is stored in `interop.json` under the state
 directory and suppresses a repeat proposal only while the binary, version, and
 recipe are unchanged.
 
+An entry may also carry `roles`, a map from a PanCode agent id to an optional
+`model` and `thinkingLevel`, which routes that agent's dispatches to the peer:
+
+```yaml
+integrations:
+  externalAgents:
+    entries:
+      - id: opencode
+        command: opencode
+        args: [acp]
+        roles:
+          reviewer: { model: <model-id>, thinkingLevel: high }
+```
+
+A dispatch of `reviewer` then runs on `opencode`, taking the role's model and
+thinking level where the request names none. The operator's native choice wins:
+a request that names a connection, fleet profile or agent runtime, or a fleet
+profile bound to that agent, keeps the native route. A role belongs to one peer,
+so a later entry that claims the same role, or a role named like a peer id, is
+dropped with a settings warning; `auto` is not an agent id. A shadow or internal
+agent is refused on an external peer with
+`shadow or internal agent '<id>' cannot run on external ACP agent '<peer>'`.
+
 ### Antigravity CLI over ACP
 
-The Antigravity CLI (`agy`) is a built-in ACP delegation target with the id
+The Antigravity CLI (`agy`) is a built-in ACP delegation peer with the id
 `antigravity`. Install `agy` and sign in with it, add the connection with
 `pancode configure --interop`, and run it from a session:
 
@@ -260,19 +282,45 @@ The Antigravity CLI (`agy`) is a built-in ACP delegation target with the id
 
 The recipe is `agy acp --gemini-dir ~/.gemini --app-data-dir antigravity-cli`,
 so the delegation uses the login and conversation store `agy` already keeps in
-`~/.gemini/antigravity-cli`. PanCode expands `~` at launch and turns `agy`'s
-self-update off for the run. An entry whose `args` point those two flags at
-another directory runs an isolated profile. PanCode drives `agy` 1.5.1 or
-later and refuses an older build with a message that says to upgrade. A session
-request made before sign-in settles `acp_auth_required` and names the login
-command, `agy acp --gemini-dir ~/.gemini --app-data-dir antigravity-cli --login`.
+`~/.gemini/antigravity-cli`. PanCode expands `~` at launch and sets
+`AGY_CLI_DISABLE_AUTO_UPDATE=true`, so `agy` does not update itself during the
+run. An entry whose `args` point those two flags at another directory runs an
+isolated profile. PanCode drives `agy` 1.5.1 or later and refuses an older
+build with a message that says to upgrade.
+
+On Linux, PanCode passes the operator's own `SSL_CERT_FILE` or `SSL_CERT_DIR`
+to `agy`. When neither is set, it points `SSL_CERT_FILE` at the first CA bundle
+present among `NIX_SSL_CERT_FILE`, `/etc/ssl/certs/ca-bundle.crt`,
+`/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt` and
+`/etc/ssl/cert.pem`, because the Python runtime bundled with `agy` misses some
+distributions' bundle paths. An entry whose `env` sets either variable keeps its
+own value.
+
+When `agy` offers its own Google sign-in (`oauth-personal`), PanCode sends the
+ACP `authenticate` request for it before opening a session, unless the entry's
+`env` hands `agy` a credential of its own (`GEMINI_API_KEY`, `GOOGLE_API_KEY`,
+`GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_GENAI_USE_VERTEXAI`). When the
+profile has no sign-in, `agy` answers
+`Authentication required`, or `No browser is available here` when it has no
+display to open a sign-in page on, and the run settles `acp_auth_required` with
+`Antigravity CLI answered <answer> for this profile; sign in once in a terminal
+with: <command>`. The command is the login for the profile the run used, such as
+`agy acp --gemini-dir /home/me/.gemini --app-data-dir antigravity-cli --login`.
+
+Consumer Antigravity serves one person at a keyboard, so a delegation to `agy`
+runs only from an attended TUI, GUI or editor session. PanCode refuses it before
+starting `agy` when the run belongs to a headless `pancode run`, a worker or a
+scheduled job, or when PanCode started the run on its own (an `internal` or
+`harness` origin). The refusal says the peer `is restricted to interactive,
+single-user sessions` and suggests routing the work to a native connection.
 
 | Topic | Behavior |
 | --- | --- |
 | Model and thinking | A dispatch to `antigravity` may name a `model` and a `thinking` level, checked against the options `agy` announces for the session. A `<model>-<level>` id such as `gemini-3.8-flash-high` selects the model and its thinking level together. A model `agy` does not offer settles `acp_model_unavailable`, and a level it does not offer for that model settles `acp_thinking_unavailable`; both messages list the offered values. `/run` takes no `--model` or `--thinking` for an external agent, so without a dispatch that names one the agent's own current model answers. |
 | Questions | A fixed-choice question from `agy` reaches the operator as a card headed `Delegated agent` that reads `antigravity asks: <question>`, with any security warning `agy` attached. Only the operator's own pick goes back. The question is answered cancelled when no operator is attached, at contained `yolo`, or when `fleet.permissions.mode` is `deny` or `fail`. |
 | Steering | A steer to the running delegation is sent to `agy` as another prompt in the same turn, so the turn and its subagents keep running. The steer counts as received when `agy` answers it. |
-| Quota | `agy` records a quota exhaustion in its own store and ends the turn as if it had finished. PanCode reads that store after each turn and fails the run with `Antigravity quota exhausted`, the model, and `resets at <time>` when `agy` recorded one. The failure cause is `usage_limit_reached`, and the retry moves to another target. |
+| Quota | `agy` records a quota exhaustion in its own store and ends the turn either as if it had finished or with a `refusal` stop reason. After each turn PanCode reads that store, where it recognizes the quota both as a structured `QUOTA_EXHAUSTED` error and in `agy`'s text form, `reason:QUOTA_EXHAUSTED`. The run fails with `Antigravity quota exhausted`, then `for <model>` and `; resets at <time>` when the store names them; a reset delay is read from `quotaResetDelay` or from a `Resets in 4m42s.` message. `agy` maps only the provider's `QUOTA_EXHAUSTED` to `refusal`, so a refusal the store says nothing about fails with `Antigravity quota exhausted; agy refused the turn`. The failure cause is `usage_limit_reached`, and the retry moves to another connection. |
+| Account verification | When the store records a `VALIDATION_REQUIRED` error, the run fails with `acp_account_verification_required` and the message `Antigravity refused the request until this Google account is verified (403 VALIDATION_REQUIRED); verify it at <url>, then run the delegation again. PanCode does not retry it`, naming the Google verification page when `agy` recorded one and `in agy` otherwise. |
 | Tool calls | Under `toolGovernance: pancode-policy`, a `run_command` call is judged as the shell command it runs, entered from its own working directory when it names one, and a `run_workflow` call as the inline script it runs. Reads, searches, fetches and edits are judged on their targets, and any other tool `agy` names is denied as an unknown tool, `agy:<name>`. |
 
 ACP delegation failures settle under their own outcome codes, for every ACP
@@ -280,7 +328,8 @@ peer:
 
 | Outcome code | Shown as | Retry |
 | --- | --- | --- |
-| `acp_auth_required` | `agent needs sign-in` | On another target. |
+| `acp_auth_required` | `agent needs sign-in` | On another connection. |
+| `acp_account_verification_required` | `agent's account needs verification` | On another connection. |
 | `acp_model_unavailable` | `agent does not offer that model` | None. |
 | `acp_thinking_unavailable` | `agent does not offer that thinking level` | None. |
 | `acp_transport_error` | `lost the connection to the agent` | Follows the dispatch retry rules. |
@@ -301,8 +350,8 @@ another turn, the run opens a fresh peer session and says why.
 
 ### Claude Agent SDK runtime
 
-The `claude-sdk` target runtime runs Claude through the Claude Agent SDK
-`query()` inside a PanCode worker. It is a dispatch target, not an interop peer,
+The `claude-sdk` connection runtime runs Claude through the Claude Agent SDK
+`query()` inside a PanCode worker. It is a dispatch connection runtime, not an interop peer,
 and it is separate from the `claude-code` runtime above, which spawns
 `claude -p`. Neither the `claude-code` runtime nor the ACP bridge loads the SDK
 package from PanCode's package root.
@@ -312,12 +361,12 @@ about 224 MB) is not a dependency of PanCode's package. Every install method
 provisions it as a separate per-user component in
 `<data>/components/claude-agent-sdk/0.3.292/`: the installers do it only when
 `--include-claude-sdk` (`-IncludeClaudeSdk` on Windows) is passed, and
-`pancode tools install claude-sdk` does it at any time. Boot, `doctor`, and
+`pancode programs install claude-sdk` does it at any time. Boot, `doctor`, and
 every other runtime work without it, because the module loads only when a
 `claude-sdk` run starts. Without the component, the first dispatch to a
-`claude-sdk` target, and `pancode configure` when it adds one, asks once
+`claude-sdk` connection, and `pancode configure` when it adds one, asks once
 whether to install it, defaulting to `Not now`. The run or command instead fails
-with `CLAUDE_AGENT_SDK_UNAVAILABLE` and prints `pancode tools install claude-sdk`
+with `CLAUDE_AGENT_SDK_UNAVAILABLE` and prints `pancode programs install claude-sdk`
 when nobody can answer (a headless run) or when the operator declines. A decline
 holds until PanCode restarts. [Installation and lifecycle](installation-and-lifecycle.md#lean-install-the-claude-agent-sdk)
 holds the lookup order, the exact commands, and the decision rules.
@@ -331,12 +380,12 @@ A call cannot be parked for a later decision, so dispatch refuses
 `deny`. Under `deny` the runtime behaves like the native worker: each refused
 execute call returns to the model as a tool result, and the third ends the run
 with exit 3 and the limit reason (`WORKER_REFUSAL_LIMIT` in
-`src/worker/spec-contract.ts`). `onPermission: "fail"` ends either runtime at
+`src/lib/worker-wire/spec-contract.ts`). `onPermission: "fail"` ends either runtime at
 the first refusal that needed an approval, whatever its action class. See
 [worker dispatch mechanics](../architecture/worker-dispatch-mechanics.md) for the
 refusal table and the exit code.
 
-## Outbound: Use PanHub from Claude Code
+## Outbound: Use hub packs from Claude Code
 
 The repository is a standard Claude Code marketplace. `.claude-plugin/marketplace.json`
 is generated by `pnpm run hub:pin` from the pinned packs in
@@ -384,13 +433,13 @@ native Claude agents. The generator excludes packs with those conflicting roots,
 `pnpm run hub:pin` prints the reason. A root `.mcp.json` that `hub:pin` generates
 from the pack's own `mcp.json` does not exclude it.
 
-Those packs remain valid first-class PanHub packs, and plugins that carry only
+Those packs remain valid first-class hub packs, and plugins that carry only
 agents, prompts or playbooks are normal contributions. They simply have no peer-host
 projection. An author who wants one pack to serve both audiences declares its
 PanCode resource roots at paths no host scans, for example `"agents": "native/agents"`,
 and keeps a `skills/` directory or root `SKILL.md` for the portable surface.
 
-## Outbound: Use PanHub from Codex
+## Outbound: Use hub packs from Codex
 
 Codex scans `.agents/skills` at the repository root, in the working directory and
 in `$HOME`, recurses into subdirectories, and follows symlinks. The checkout does
@@ -507,18 +556,18 @@ discovered user and project resource is reviewed in the plan. An invalid host,
 kind, or option exits 2, and an unknown inventory exits 1.
 
 The plan lists each source, destination, digest, and reason for installing or
-skipping it. Its SHA-256 identifies the reviewed projection; the PanHub engine
+skipping it. Its SHA-256 identifies the reviewed projection; the hub engine
 also records its standard full-tree integrity pin when publishing the pack.
 `--dry-run` prints the plan and writes nothing. Otherwise PanCode asks
 for approval in a terminal. Without a terminal, the plan remains unexecuted
 unless `--yes` was supplied. Declining installs nothing. Installation rechecks
 the source against the reviewed content; a changed source requires a new plan.
-Each pack publishes atomically through the PanHub engine; a multi-pack
+Each pack publishes atomically through the hub engine; a multi-pack
 plan may report successful packs alongside failures, and any diagnostic exits 1.
 
 | Resource | Adoption behavior |
 | --- | --- |
-| Skill | Text-only skill directory, with required name and description, packaged through the PanHub engine. Executable, non-text, or symbolic-link companions cause a skip. Foreign audit stamps are not retained. |
+| Skill | Text-only skill directory, with required name and description, packaged through the hub engine. Executable, non-text, or symbolic-link companions cause a skip. Foreign audit stamps are not retained. |
 | Prompt or command | Markdown body becomes a PanCode prompt. Host execution settings and other frontmatter are omitted; the description and argument hint are retained. |
 | Agent or subagent | Markdown persona or TOML `developer_instructions` becomes a PanCode agent limited to read, grep, find, and ls. Host tools, model, permissions, hooks, and skill bindings are omitted and the plan says so. |
 | Plugin | Accepts a valid portable root `plugin.json`, or a supported `.claude-plugin/plugin.json` / `.codex-plugin/plugin.json` package. PanCode adopts a data-only projection of its skills, prompts, agents, and text references. Host extension metadata, hooks, MCP, scripts, tools, playbooks, and non-text files are omitted. Dependencies on removed components cause a skip. Package `requires` declarations are preserved; required packages must already be installed, active, and valid in the destination scope. Missing requirements are named in the plan, checked again after approval, and never imported automatically. |
@@ -550,7 +599,7 @@ including the workspace's first, and the adopted package stays unloaded until
 `pancode config trust plugins` approves the project's plugin state. A
 `--user` adoption needs no workspace approval. Same plugin id/version or matching
 installed package content is skipped; identifier collisions are not replaced.
-PanHub integrity checks, drift detection, disable, and removal apply normally.
+Hub integrity checks, drift detection, disable, and removal apply normally.
 To refresh a foreign source, remove the old pack and review a new adoption plan; no host files are ever
 moved, removed, or modified.
 
@@ -564,13 +613,13 @@ pancode hub import https://github.com/owner/repo/tree/main/plugins/thing --proje
 pancode hub import ./vendor/some-plugin --format claude --yes
 ```
 
-In an active session, `/hub import <path-or-url>` stages and reviews that exact foreign package in PanHub. When installing a Claude Code plugin or Codex package, PanCode parses the vendor manifest (e.g. `.claude-plugin/plugin.json`) and presents an interactive review before any managed installation or workspace mutation occurs (staging writes temporary inspection files prior to acceptance). The review has four parts:
+In an active session, `/hub import <path-or-url>` stages and reviews that exact foreign package in the hub. When installing a Claude Code plugin or Codex package, PanCode parses the vendor manifest (e.g. `.claude-plugin/plugin.json`) and presents an interactive review before any managed installation or workspace mutation occurs (staging writes temporary inspection files prior to acceptance). The review has four parts:
 1. **Source and provenance**: the verified package source path or repository tree URL, the format (`portable`, `claude-code`, `codex`, or `agent-skill`), and the transport.
-2. **Projected declarative resources**: text skills (with markdown instructions), commands (converted into prompts), and basic agent personas become native PanHub components.
+2. **Projected declarative resources**: text skills (with markdown instructions), commands (converted into prompts), and basic agent personas become native hub components.
 3. **Foreign trust tier**: the package is marked `trust: "foreign"`. Foreign package skills and prompts remain untrusted and withheld from model turns, at project scope and at user scope alike, until `integrations.projectResources.trustProjectImports` is enabled. Bound agents require all referenced skills to be trusted.
 4. **Unsupported and omitted components**: every executable foreign mechanism is omitted and listed in the review plan. That covers MCP servers (`.mcp.json`), lifecycle hooks (`hooks/`), shell scripts (`scripts/`), and daemon runners. They are never registered as tools or executed.
 
-Cancelling the review cleans up temporary staging files without modifying managed package state or workspace files. PanHub's `o` key is the separate route into the local-agent discovery surface below, which starts from what an installed host already has rather than from a source you name.
+Cancelling the review cleans up temporary staging files without modifying managed package state or workspace files. The hub's `o` key is the separate route into the local-agent discovery surface below, which starts from what an installed host already has rather than from a source you name.
 
 Detection is deterministic. A root `plugin.json` always takes precedence; an
 invalid root is refused before any vendor fallback. With no root manifest, `.claude-plugin/plugin.json`
@@ -589,7 +638,7 @@ plan and writes nothing, the plan names every converted resource, every
 unsupported host feature and every omitted file, and the source directory is
 never modified. Imported packages install with `trust: "foreign"` and keep
 `{kind: "import", source, transport, format}` provenance, so they stay visibly
-foreign in PanHub after installation. A skill whose instructions reference a
+foreign in the hub after installation. A skill whose instructions reference a
 companion that was omitted is reported unsupported rather than claimed working.
 An import, like an adoption, never approves workspace trust: a `--project`
 import stays unloaded until `pancode config trust plugins` approves the
@@ -605,5 +654,5 @@ Select a host, press `p` for a project destination or `u` for user, and press `c
 to cycle the kind filter. Press `i` to review the full adoption plan, then `y`
 to approve it or `b` to return without installing. Escape closes the overlay.
 Connection remains a separate action: `a` connects a proposed peer and `d`
-declines it. `/hub agents` browses PanHub's own agents and is a separate
+declines it. `/hub agents` browses the hub's own agents and is a separate
 surface from this one.
