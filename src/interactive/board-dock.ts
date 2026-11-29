@@ -32,6 +32,7 @@ import type { MuxContract, MuxPaneOpenFailure, MuxPaneRecord } from "../domains/
 import type { PanesBoardController, PanesBoardResult } from "../domains/panes/operations.js";
 import { boardViewerCommand } from "../domains/panes/viewer-command.js";
 import { type TapFileWatcher, watchTapFile } from "../lib/panes/tap-file.js";
+import { resolveBoardViewId } from "../session-control/board-views.js";
 
 export interface BoardDockDeps {
 	mux: MuxContract;
@@ -247,11 +248,17 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 	};
 
 	/** Into the layout on `request` (or wherever the pane was): open it, or show it from the parking tab. */
-	const reveal = async (request: string | null): Promise<PanesBoardResult> => {
+	const reveal = async (named: string | null): Promise<PanesBoardResult> => {
 		if (disposed) return { status: "unavailable", reason: "the board dock is closed for this session" };
 		sources = deps.sources();
-		if (request !== null && !sources.some((source) => source.id === request))
-			return { status: "not-found", view: request, views: sources.map((source) => source.id) };
+		let request: string | null = null;
+		if (named !== null) {
+			const ids = sources.map((source) => source.id);
+			const resolved = resolveBoardViewId(ids, named);
+			if (resolved === null) return { status: "not-found", view: named, views: ids };
+			if ("ambiguous" in resolved) return { status: "ambiguous", view: named, candidates: resolved.ambiguous };
+			request = resolved.id;
+		}
 		if (record() === null) await adopt();
 		const state = visibility();
 		if (state === "visible") {

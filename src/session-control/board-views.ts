@@ -28,6 +28,20 @@ export function boardViewSources(context: BoardViewContext): BoardViewSource[] {
 }
 
 /**
+ * The view an operator named: its full id, or its short id (a pack view's id inside its plugin, `lab` for
+ * `plugin:analytics-classroom/lab`) when exactly one view has it. Several views sharing the short id are ambiguous.
+ */
+export function resolveBoardViewId(
+	ids: ReadonlyArray<string>,
+	named: string,
+): { id: string } | { ambiguous: string[] } | null {
+	if (ids.includes(named)) return { id: named };
+	const matches = ids.filter((id) => id.slice(id.lastIndexOf("/") + 1) === named);
+	if (matches.length === 1) return { id: matches[0] as string };
+	return matches.length > 1 ? { ambiguous: matches } : null;
+}
+
+/**
  * Whether a call to this tool may have changed workspace files, so the board reruns its shown view after the turn.
  * Built-in observe, retrieve and interact tools cannot; anything else (writes, shell, MCP and extension tools) may.
  */
