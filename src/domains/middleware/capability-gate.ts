@@ -96,8 +96,14 @@ const STOP = new Set(
 	),
 );
 
+/**
+ * Accents, case and the Greek final sigma fold away, so a Greek request typed
+ * without tonos or in capitals reaches an accented trigger; NFC recomposes the
+ * rest, so a Hangul syllable stays one letter.
+ */
 function terms(text: string): string[] {
-	return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+	const folded = text.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC").toLowerCase().replace(/ς/gu, "σ");
+	return (folded.match(/[\p{L}\p{N}]+/gu) ?? [])
 		.filter((word) => word.length > 1 && !STOP.has(word))
 		.map((word) => (word.length > 5 ? word.replace(/(?:ing|ed|es|s)$/u, "") : word));
 }
