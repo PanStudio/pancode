@@ -32,6 +32,9 @@ import {
 	tabAfterKey,
 } from "./hub-model.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
+// The collection tab row and the search box are Settings' patterns, whose rules live there. A hub opened before
+// Settings would otherwise wrap its tabs, and the row would grow above the search box as the counts land.
+import "./settings.css";
 
 function ResourceBody({ collection, value }: { collection: string; value: unknown }) {
 	const detail = resourceDetails(collection, value);
