@@ -12,7 +12,7 @@ owners; inspect callers and current schemas before assuming behavior.
 | Skills and the hub | `hub/`, `src/domains/hub/skills/`, `scripts/pin-skills.ts`, `scripts/pin-hub.ts` | Manifest version, pins, registries |
 | Agent recipes | `src/domains/agents/builtins/*.md`, `src/domains/agents/recipe-schema.ts` | Bound skills need `context` in tools; `docs/guide/built-in-agents.md` |
 | Tools | `src/tools/`, `src/core/tool-names.ts` | `TOOL_PLANES` in `src/tools/policy.ts` and a matching case in `src/domains/safety/action-classifier.ts` (a mismatch fails at boot), `TOOL_PLACEMENT` in `src/core/tool-surface.ts`, metadata in `src/tools/builtin-tool-catalog.ts`, a row in `src/tools/presentation.ts`, registration in `src/tools/core-bootstrap.ts` or `src/tools/bootstrap.ts`; heavy implementations through `src/tools/lazy-tool.ts` |
-| Settings key | the field on its type and `DEFAULT_SETTINGS` in `src/core/defaults.ts` | a parse branch in `validateSettings` in `src/core/settings-validate.ts` (without it the key is silently ignored) and its `issues.unknownKeys` list there, in `settings-validate-target.ts` (targets) or in `settings-validate-sections.ts` (routes, agents, nodes, keybindings, `systemOne`, `telemetry`, `prompts`, `models`, `report`, `store`), `SETTINGS_FIELD_NAMES` in `src/core/settings-fields.ts`, effect timing in `src/domains/config/classify.ts` (unlisted means restart), label in `src/core/settings-controls.ts`, placement in `src/core/settings-areas.ts`, inventory row in `docs/guide/configuration-and-targets.md` |
+| Settings key | the field on its type and `DEFAULT_SETTINGS` in `src/core/defaults.ts` | a parse branch in `validateSettings` in `src/core/settings-validate.ts` (without it the key is silently ignored) and its `issues.unknownKeys` list there, in `settings-validate-connection.ts` (`connections[]`) or in `settings-validate-sections.ts` (`systemOne`, `telemetry`, `prompts`, `models`, `report`, `store`, `safety.homeReads`, `safety.egress`, routes, external agents, fleet nodes, keybindings), `SETTINGS_FIELD_NAMES` in `src/core/settings-fields.ts`, effect timing in `src/domains/config/classify.ts` (unlisted means restart), label in `src/core/settings-controls.ts`, placement in `src/core/settings-areas.ts`, inventory row in `docs/guide/configuration-and-connections.md` |
 | Environment variable | read as `process.env.PANCODE_X` | row in `docs/guide/environment-variables.md` |
 | State file | writer under the state root | entry in `docs/architecture/artifact-placement.md` |
 | CLI subcommand | lazy row in `COMMAND_HANDLERS` in `src/cli/index.ts` | help text, `docs/guide/commands-and-modes.md` when the brief includes docs |
@@ -25,7 +25,7 @@ owners; inspect callers and current schemas before assuming behavior.
 
 ## Lifecycle changes deserve explicit state transitions
 
-Identify the authority tuple: session, active branch, initiating turn, target/
+Identify the authority tuple: session, active branch, initiating turn, connection/
 model where relevant, source revision, and runtime cancellation generation.
 State what happens at each await and when a late result loses authority. Keep
 usage attributed even if its content can no longer be applied.

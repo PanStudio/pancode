@@ -7,7 +7,7 @@ triggers:
   - change PanCode context or session lifecycle
   - edit PanCode skills tools or prompts
   - work a PanCode lane brief or spec
-version: 0.7.5
+version: 0.7.6
 license: LicenseRef-PanCode-1.0
 pancode:
   registry-id: PanStudio/pancode
@@ -65,9 +65,10 @@ the repository handbook are enforced by `pnpm run lint`.
 
 ## What failed landings
 
-- Composition root: `src/entry/orchestrator.ts` is at its line ceiling and
-  may not gain module-scope functions or feature imports (rule15). Put wiring
-  in the owning domain and call it from one existing line.
+- Composition root: `src/entry/orchestrator.ts` and its boot stages in
+  `src/entry/boot/` may not value-import feature internals, and the root may
+  not gain module-scope functions (rule15). Put wiring in the owning domain
+  and call it from one existing line.
 - Export hygiene: an `export function` whose name appears in one file fails
   lint. Remove the keyword, then `pnpm exec biome check --write <file>`.
 - GUI contract: after editing `src/core/telemetry/dto.ts` or a schema module
@@ -77,9 +78,9 @@ the repository handbook are enforced by `pnpm run lint`.
   `apps/pancode-gui/contracts/openapi.json`. Only `test:gui` catches a
   stale file.
 - Files parallel lanes collide in: `src/session-control/slash-commands.ts`,
-  `src/domains/report/index.ts`, `src/interactive/interactive-application.ts`,
-  `src/domains/dispatch/extension.ts`, `src/interactive/overlay-lifecycle.ts`,
-  `src/entry/orchestrator.ts`. Add your entry as one hunk,
+  `src/interactive/interactive-application.ts`,
+  `src/interactive/overlay-lifecycle.ts`, `src/core/defaults.ts`,
+  `src/core/settings-validate.ts`, `src/entry/orchestrator.ts`. Add your entry as one hunk,
   leave neighbours unformatted and unordered as they are, and never add a
   required field to a shared entry type inside a feature commit.
 - A new test file runs in no gate until `scripts/ci-tests.mjs` lists it.

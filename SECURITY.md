@@ -24,7 +24,7 @@ A useful report includes:
 - The smallest reproduction or proof of concept you have.
 - What you observed: information disclosure, code execution, privilege
   escalation, credential exposure, or a safety policy that did not hold.
-- Whether it needs a specific runtime, target, model, platform or setting.
+- Whether it needs a specific runtime, connection, model, platform or setting.
 
 Remove secrets from logs and screenshots before sending. You do not need a
 complete analysis to report; a clear description of what you saw is enough to
