@@ -83,7 +83,13 @@ export interface HubValidationOptions {
 /** Validate a plugin's `mcp.json` using the same loader that declares it at runtime. */
 function validatePackServers(root: string, manifest: PluginManifest): HubValidationDiagnostic[] {
 	if (!existsSync(path.join(root, "mcp.json"))) return [];
-	const loaded = loadPluginMcpFile({ id: manifest.name, scope: "user", rootPath: root, contentDigest: "" });
+	const loaded = loadPluginMcpFile({
+		id: manifest.name,
+		scope: "user",
+		rootPath: root,
+		contentDigest: "",
+		workspaceRoot: root,
+	});
 	return loaded.diagnostics
 		.filter((diagnostic) => diagnostic.severity !== "warning")
 		.map((diagnostic) => ({
