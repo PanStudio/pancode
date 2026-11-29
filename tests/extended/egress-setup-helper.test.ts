@@ -2,15 +2,22 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer, Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { egressSetupPinProblems } from "../../scripts/build-egress-setup.mjs";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
+import { sandboxAvailability, sandboxNetworkIsolation } from "../../src/core/sandbox/availability.js";
+import { buildBwrapInvocation } from "../../src/core/sandbox/bwrap.js";
+import { egressStdio } from "../../src/core/sandbox/egress/bridge.js";
 import { egressSetupHelper } from "../../src/core/sandbox/egress/helper.js";
-import { EGRESS_SETUP_FAILED_EXIT, egressSetupArgv } from "../../src/core/sandbox/egress/setup.js";
+import {
+	EGRESS_SETUP_FAILED_EXIT,
+	EGRESS_SETUP_SANDBOX_PATH,
+	egressSetupArgv,
+} from "../../src/core/sandbox/egress/setup.js";
 
 // The native helper (assets/egress-setup/egress-setup.c) speaks Node's IPC handle protocol by hand. These tests drive
 // the shipped binary against the Node running them, so a Node release that changes the protocol fails here, and
@@ -206,9 +213,92 @@ test("a proxied launch takes only the pinned helper and names why it cannot", { 
 		assert.match(String(egressSetupHelper(root)), /is not executable; reinstall PanCode$/u);
 		chmodSync(binary, 0o755);
 		assert.equal(egressSetupHelper(root), binary);
+		// The pin is reread on every call, so a changed or missing pins.json refuses a helper verified before.
+		const pins = join(root, "assets", "egress-setup", "pins.json");
+		const pinned = readFileSync(pins, "utf8");
+		writeFileSync(pins, JSON.stringify({ x64: "0".repeat(64), arm64: "0".repeat(64) }));
+		assert.match(String(egressSetupHelper(root)), /does not match its pin; reinstall PanCode$/u);
+		rmSync(pins);
+		assert.match(String(egressSetupHelper(root)), /could not be checked \(.*ENOENT.*\); reinstall PanCode$/u);
+		writeFileSync(pins, pinned);
+		assert.equal(egressSetupHelper(root), binary);
 		writeFileSync(binary, "#!/bin/sh\nexit 0\n");
 		assert.match(String(egressSetupHelper(root)), /does not match its pin; reinstall PanCode$/u);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("bubblewrap binds only the verified helper file, read-only at a fixed path, so a private /tmp cannot hide it", async (t) => {
+	const spec = {
+		command: { argv: ["true"] },
+		cwd: "/",
+		writableRoots: [],
+		network: false,
+		egressBridge: { helper: "/tmp/pancode-install/assets/egress-setup/linux-x64/egress-setup", port: 3128 },
+		maskedPaths: [],
+	};
+	const { args } = buildBwrapInvocation(spec);
+	const bound = args.indexOf(EGRESS_SETUP_SANDBOX_PATH);
+	assert.deepEqual(args.slice(bound - 2, bound + 1), ["--ro-bind", spec.egressBridge.helper, EGRESS_SETUP_SANDBOX_PATH]);
+	assert.ok(bound > args.indexOf("--tmpfs"), "the bind follows the private /tmp, so it is not shadowed");
+	assert.equal(args.lastIndexOf(spec.egressBridge.helper), bound - 1, "the command names the bound path only");
+	assert.equal(args[args.indexOf("pancode-egress") + 1], EGRESS_SETUP_SANDBOX_PATH);
+
+	const availability = sandboxAvailability();
+	if (
+		!supported ||
+		!availability.available ||
+		availability.backend !== "bwrap" ||
+		sandboxNetworkIsolation(availability) !== null
+	) {
+		t.skip("bubblewrap with network isolation is not available");
+		return;
+	}
+	// An install under /tmp: the launch's private /tmp hides the package, the bound helper still runs.
+	const install = mkdtempSync("/tmp/pancode-egress-install-");
+	t.after(() => rmSync(install, { recursive: true, force: true }));
+	const installed = join(install, "egress-setup");
+	copyFileSync(helper(), installed);
+	chmodSync(installed, 0o755);
+	const port = (await freePorts(1))[0] as number;
+	const script = `test -e ${install} && echo package-visible || echo package-hidden; if { true >&3; } 2>/dev/null; then FD3=open; else FD3=closed; fi; export FD3; exec "$@"`;
+	const invocation = buildBwrapInvocation(
+		{
+			...spec,
+			command: { argv: ["/bin/sh", "-c", script, "probe", process.execPath, "-e", COMMAND_JS, String(port)] },
+			egressBridge: { helper: installed, port },
+			privateTmp: true,
+		},
+		availability.executable as string,
+	);
+	const env: NodeJS.ProcessEnv = { ...process.env };
+	delete env.NODE_OPTIONS;
+	const child = spawn(invocation.file, invocation.args, { env, stdio: egressStdio(["ignore", "pipe", "pipe"]) });
+	let stdout = "";
+	let stderr = "";
+	child.stdout?.on("data", (chunk) => {
+		stdout += chunk;
+	});
+	child.stderr?.on("data", (chunk) => {
+		stderr += chunk;
+	});
+	const listeners: Server[] = [];
+	t.after(() => {
+		for (const listener of listeners) listener.close();
+	});
+	child.on("message", (message: { port?: number }, handle: unknown) => {
+		const listener = handle as Server;
+		listeners.push(listener);
+		listener.on("connection", (socket: Socket) => socket.end(`served-${message.port}`));
+		child.send({ t: "pancode-egress-ready" });
+	});
+	// Either stream may close before the exit, so all three are awaited from the start.
+	const [code] = await Promise.all([
+		new Promise<number | null>((resolve) => child.on("exit", (exit) => resolve(exit))),
+		...[child.stdout, child.stderr].map((stream) => new Promise((resolve) => stream?.on("close", resolve))),
+	]);
+	assert.equal(stderr, "");
+	assert.equal(code, 0);
+	assert.equal(stdout, `package-hidden\nran served-${port} channel=undefined fd3=closed\n`);
 });

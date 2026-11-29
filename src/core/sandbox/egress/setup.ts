@@ -22,9 +22,15 @@ export const EGRESS_SETUP_FAILED_EXIT = 125;
 /** The proxy's reason for an origin outside the launch's grants, the one denial a grant can lift. */
 export const EGRESS_UNGRANTED = "not in this shell's egress grants";
 
+/**
+ * Where a launch sees the setup helper: bwrap binds the verified host file read-only onto its own /dev tmpfs, which
+ * every launch has and no host path or private /tmp hides, so the package directory itself stays out of view.
+ */
+export const EGRESS_SETUP_SANDBOX_PATH = "/dev/pancode-egress-setup";
+
 /** What the bwrap argv builder needs to put the setup ahead of the command. */
 export interface EgressBridgeSetup {
-	/** The native setup helper, from `egressSetupHelper()`. */
+	/** The verified host path of the native setup helper, from `egressSetupHelper()`. */
 	helper: string;
 	port: number;
 	/** More loopback ports bound and handed over the same way (the isolated worker's model route). */
@@ -46,10 +52,10 @@ const SETUP_SH = [
 	'exec "$@"',
 ].join("\n");
 
-/** The argv that goes ahead of the command inside the sandbox. */
-export function egressSetupArgv(setup: EgressBridgeSetup): string[] {
+/** The argv that goes ahead of the command, running the helper at `helperPath` (the bound path inside bwrap). */
+export function egressSetupArgv(setup: EgressBridgeSetup, helperPath: string = setup.helper): string[] {
 	const ports = [setup.port, ...(setup.extraPorts ?? [])].join(",");
-	return ["/bin/sh", "-c", SETUP_SH, "pancode-egress", setup.helper, ports];
+	return ["/bin/sh", "-c", SETUP_SH, "pancode-egress", helperPath, ports];
 }
 
 /**
