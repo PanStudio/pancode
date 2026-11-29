@@ -21,6 +21,8 @@
  * dispatch and the notice.
  */
 
+import { isAbsolute } from "node:path";
+import { relativeWithin } from "../../core/path-containment.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
@@ -50,7 +52,7 @@ export interface WatchdogTrigger {
 	reason: WatchdogTriggerReason;
 	/** The turn's coalesced diff, one block per mutated path in first-touch order. */
 	diff: string;
-	/** Paths the turn mutated, in first-touch order. */
+	/** Paths the turn mutated, in first-touch order; relative to the working directory when under it. */
 	paths: ReadonlyArray<string>;
 	/** The board's current scope, or null when the session has no task board. */
 	scope: string | null;
@@ -67,6 +69,11 @@ export interface WatchdogSettingsView {
 
 export interface WatchdogDeps {
 	getSettings: () => Readonly<WatchdogSettingsView>;
+	/**
+	 * The directory the session's tools and the review run in. Mutating tools
+	 * report absolute paths; the briefing names those under it relative to it.
+	 */
+	cwd: () => string;
 	/** The board's current scope line, or null when there is no board. */
 	getScope?: () => string | null;
 	/**
@@ -104,6 +111,12 @@ function firstPath(details: Readonly<Record<string, unknown>> | undefined): stri
 		if (path !== null) return path;
 	}
 	return null;
+}
+
+/** A mutated path as the briefing names it: relative when it lies under the workspace root, as reported otherwise. */
+function workspacePath(path: string, root: string): string {
+	if (!isAbsolute(path)) return path;
+	return relativeWithin(path, root) || path;
 }
 
 /**
@@ -198,10 +211,12 @@ export function createWatchdogRegistration(deps: WatchdogDeps): WatchdogRegistra
 			dropped += 1;
 			return;
 		}
+		const root = deps.cwd();
+		const byPath = new Map([...diffByPath].map(([path, diff]) => [workspacePath(path, root), diff]));
 		const trigger: WatchdogTrigger = {
 			reason,
-			diff: coalesceTurnDiff(diffByPath),
-			paths: [...diffByPath.keys()].slice(0, WATCHDOG_PATHS_MAX),
+			diff: coalesceTurnDiff(byPath),
+			paths: [...byPath.keys()].slice(0, WATCHDOG_PATHS_MAX),
 			scope: scopeNow(),
 			toolCalls,
 		};

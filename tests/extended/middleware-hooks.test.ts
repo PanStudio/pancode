@@ -13,6 +13,8 @@ import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { newCallId } from "../../src/core/telemetry/ids.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import { resolveDispatchPathScope } from "../../src/domains/dispatch/path-scope.js";
 import { buildExtensionSnapshot } from "../../src/domains/extensions/snapshot.js";
 import {
 	installExtension,
@@ -39,6 +41,7 @@ import {
 import { createMiddlewareHostFromSnapshot, createMiddlewareSnapshot } from "../../src/domains/middleware/snapshot.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareRule } from "../../src/domains/middleware/types.js";
+import { createWatchdogRegistration } from "../../src/domains/middleware/watchdog.js";
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
@@ -56,6 +59,7 @@ import { runTriageRound, type TriageSystemOne } from "../../src/session-control/
 import { createTurnMiddleware } from "../../src/session-control/turn-middleware.js";
 import { createTurnOutcomeCollector } from "../../src/session-control/turn-outcome-collector.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
+import { runWatchdogReview } from "../../src/session-control/watchdog-run.js";
 import type { ToolInvokeOptions } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -1604,5 +1608,69 @@ describe("user hook applicability", () => {
 			snapshot.rules.map((entry) => entry.id),
 			["continues"],
 		);
+	});
+});
+
+describe("turn-end watchdog review", () => {
+	// A mutating tool reports an absolute path and its diff can quote one; dispatch refuses an absolute token in a
+	// briefing it infers scope from, so before the fix every interactive review was refused and nobody saw it.
+	async function watchdogTurn(
+		dispatch: (request: DispatchRequest) => Promise<unknown>,
+	): Promise<{ notices: string[]; requests: DispatchRequest[] }> {
+		const root = scratch();
+		const notices: string[] = [];
+		const requests: DispatchRequest[] = [];
+		const contract = {
+			dispatch: (request: DispatchRequest) => {
+				requests.push(request);
+				return dispatch(request);
+			},
+		} as unknown as DispatchContract;
+		const watchdog = createWatchdogRegistration({
+			cwd: () => root,
+			getSettings: () => ({ enabled: true }),
+			run: (trigger) => runWatchdogReview(trigger, { dispatch: contract, emitNotice: (text) => notices.push(text) }),
+		});
+		watchdog.evaluate({
+			hook: "after_tool",
+			toolName: ToolNames.Edit,
+			metadata: { resultKind: "ok" },
+			toolResultDetails: {
+				diff: "-1 FROM base\n+1 WORKDIR /app\n+2 COPY config /etc/app.conf",
+				paths: [path.join(root, "deploy", "Dockerfile")],
+			},
+		});
+		watchdog.evaluate({ hook: "turn_end" });
+		await watchdog.whenIdle();
+		return { notices, requests };
+	}
+
+	it("briefs workspace-relative paths under a declared scope that dispatch admits", async () => {
+		const verdict = {
+			verdict: "fail",
+			checks: [{ name: "WORKDIR drift", passed: false, evidence: "deploy/Dockerfile" }],
+		};
+		const { notices, requests } = await watchdogTurn(async (request) => {
+			resolveDispatchPathScope(request);
+			return {
+				runId: "run-watchdog",
+				events: (async function* () {})(),
+				finalPromise: Promise.resolve({ output: { text: JSON.stringify(verdict) } }),
+			};
+		});
+		strictEqual(requests.length, 1);
+		deepStrictEqual(requests[0]?.intent?.relevantPaths, ["deploy/Dockerfile"]);
+		ok(requests[0]?.briefing?.includes("## Changed paths\ndeploy/Dockerfile\n"), requests[0]?.briefing);
+		ok(requests[0]?.briefing?.includes("--- deploy/Dockerfile\n"), requests[0]?.briefing);
+		deepStrictEqual(notices, ["[watchdog] 1 blocker after this turn: WORKDIR drift. Nothing was changed or queued."]);
+	});
+
+	it("tells the operator when dispatch refuses the review", async () => {
+		const { notices } = await watchdogTurn(async () => {
+			throw new Error("admission_denied: the fleet is draining");
+		});
+		deepStrictEqual(notices, [
+			"[watchdog] This turn's review did not run: dispatch refused it (admission_denied: the fleet is draining). Nothing was changed or queued.",
+		]);
 	});
 });
