@@ -19,9 +19,7 @@
  * relative imports, so the signing scripts load it directly under Node's type stripping.
  */
 import type { KeyObject } from "node:crypto";
-import { createPublicKey, sign, verify } from "node:crypto";
-import { sha256Hex } from "../../core/hash.js";
-import { isRecord } from "../../core/type-guards.js";
+import { createHash, createPublicKey, sign, verify } from "node:crypto";
 
 export const HUB_KEYS_PAYLOAD_TYPE = "pancode.hub.keys.v1";
 export const HUB_INDEX_PAYLOAD_TYPE = "pancode.hub.index.v1";
@@ -89,6 +87,14 @@ const COMMIT = /^[0-9a-f]{40}$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
+
+function sha256Hex(bytes: Uint8Array): string {
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function refuse(reason: HubRefusalReason, message: string): HubRefusal {
 	return { ok: false, reason, message };
