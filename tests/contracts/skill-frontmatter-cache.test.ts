@@ -15,7 +15,7 @@ const { resetXdgCache, pancodeCacheDir, pancodeCachePath, pancodeConfigDir } = a
 resetXdgCache();
 const { readPancodeVersion } = await import("../../src/core/package-root.js");
 const { loadSkills } = await import("../../src/domains/hub/skills/loader.js");
-const { keepFrontmatterCacheInMemory, withFrontmatterCacheReadOnly } = await import(
+const { keepFrontmatterCacheInMemory, withFrontmatterCache, withFrontmatterCacheReadOnly } = await import(
 	"../../src/domains/agents/frontmatter-cache.js"
 );
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -122,6 +122,25 @@ describe("skill frontmatter cache", () => {
 		persisted.entries[recipe] = { ...entry, json: JSON.stringify({ ...frontmatter, description: "From cache." }) };
 		writeFileSync(cacheFile(), JSON.stringify(persisted));
 		equal(scout()?.description, "From cache.", "a later discovery answers from the cache");
+	});
+
+	it("flushes nested passes only once when the outermost pass exits", async () => {
+		const { discoverAgentRecipes } = await import("../../src/domains/agents/registry.js");
+		mkdirSync(join(pancodeConfigDir(), "skills", "probe"), { recursive: true });
+		writeFileSync(skillFile, skillText("Nested pass."));
+		rmSync(cacheFile(), { force: true });
+
+		let existsMidOuter = true;
+		withFrontmatterCache(() => {
+			equal(description(), "Nested pass.");
+			existsMidOuter = existsSync(cacheFile());
+			ok(discoverAgentRecipes(loadSkills, home).length > 0);
+			existsMidOuter = existsMidOuter || existsSync(cacheFile());
+		});
+		equal(existsMidOuter, false, "inner loadSkills and discoverAgentRecipes passes must not flush mid-pass");
+		ok(existsSync(cacheFile()), "outermost pass flushes the combined cache once on exit");
+		const persisted = JSON.parse(readFileSync(cacheFile(), "utf8")) as { entries: Record<string, unknown> };
+		ok(persisted.entries[skillFile], "combined cache retains skill entries parsed in the inner pass");
 	});
 
 	// Last: the switch holds for the rest of the process.
