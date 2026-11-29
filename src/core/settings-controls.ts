@@ -10,6 +10,7 @@ import {
 	THINKING_LEVELS,
 	WORKER_PERMISSION_MODES,
 } from "./defaults.js";
+import { parseReplyLanguage } from "./reply-language.js";
 import { redactedUpstreamProxy } from "./sandbox/egress/policy.js";
 import { getAtPath, setAtPath } from "./session-routing.js";
 import {
@@ -94,6 +95,7 @@ const MENU_ROWS = new Set([
 	"turnControl.hooks",
 	"chat.cacheKeepalive",
 	"chat.loopsUntilStopped",
+	"chat.replyLanguage",
 	"chat.steering.triage.enabled",
 	"fleet.worktrees.root",
 	"context.memory.surfaces.observe",
@@ -394,6 +396,11 @@ function parseControlValue(control: SettingControl, text: string): unknown {
 		if (!Number.isSafeInteger(value) || value < 1) throw new Error("Use auto or a positive whole number.");
 		return value;
 	}
+	if (control.path === "chat.replyLanguage") {
+		const parsed = parseReplyLanguage(input);
+		if (!parsed.ok) throw new Error(parsed.reason);
+		return parsed.tag;
+	}
 	if (control.kind === "json") return JSON.parse(input);
 	if (control.kind === "list")
 		return input
@@ -472,6 +479,7 @@ export function controlInstructions(control: SettingControl, surface: "configure
 	if (control.kind === "json") entry = "Enter JSON for this collection.";
 	else if (control.kind === "list") entry = "Enter comma-separated values; clear the field for an empty list.";
 	else if (control.path === "fleet.concurrency") entry = "Enter auto or a positive whole number.";
+	else if (control.path === "chat.replyLanguage") entry = "Enter a BCP 47 language tag, such as el, en, or pt-BR.";
 	else if (control.path === "fleet.worktrees.root")
 		entry = "Enter disk, tmpfs for memory storage, auto, or an absolute directory.";
 	else if (control.path.endsWith(".ratio")) entry = "Enter a fraction up to 0.5, such as 0.3 for 30%.";

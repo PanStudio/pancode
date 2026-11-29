@@ -60,6 +60,7 @@ test("invalid typed values, references, and cross-field edits leave the original
 		["chat.retry.maxRetries", "NaN"],
 		["chat.retry.maxRetries", "-1"],
 		["chat.prewarm", "yes"],
+		["chat.replyLanguage", "not_a_tag"],
 		["context.workingSet.target", "1"],
 		["fleet.nodes", "{}"],
 		["interface.keybindings", "{"],

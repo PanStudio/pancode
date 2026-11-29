@@ -7,6 +7,7 @@ import { operatorCalendar } from "../../core/format-time.js";
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { providerFallbackDigests } from "../../core/provider-checkpoint-handle.js";
 import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
+import { formatReplyLanguage } from "../../core/reply-language.js";
 import { mainSessionShellSandboxed } from "../../core/sandbox/main-session.js";
 import { isBuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import type { MemoryPromptRequest } from "../../domains/memory/prompt-cache.js";
@@ -33,6 +34,40 @@ import { sha256Json, type TurnContextScope } from "./scope.js";
 
 // #423: five idle minutes warrants a reminder, without claiming a provider cache lifetime.
 const CACHE_REUSE_IDLE_NOTICE_MS = 5 * 60 * 1000;
+
+function collectBuiltinPromptCapabilities(toolRegistry: TurnContextScope["deps"]["toolRegistry"]) {
+	const builtinTools =
+		toolRegistry?.listAll().filter((spec) => isBuiltinToolName(spec.name) && spec.metadata?.startupPrompt !== false) ??
+		[];
+	const toolDiscoveryHints = builtinTools
+		.flatMap((spec) => {
+			const hint = spec.metadata?.discoveryHint;
+			if (!hint) return [];
+			const starterArgs = capabilityStarterArgs(spec);
+			return [{ tool: spec.name, hint, ...(starterArgs ? { starterArgs } : {}) }];
+		})
+		.sort((a, b) => a.tool.localeCompare(b.tool));
+	// Every builtin's registry objective, grouped by plane in the pinned map.
+	// The compiler filters it to what this surface reaches.
+	const capabilityMap = builtinTools.flatMap((spec) => {
+		const plane = isBuiltinToolName(spec.name) ? TOOL_PLANES[spec.name]?.plane : undefined;
+		return plane === undefined
+			? []
+			: [
+					{
+						tool: spec.name,
+						objective: spec.metadata?.objective ?? "",
+						plane,
+						argumentShape: capabilityArgumentShape(spec, 1),
+					},
+				];
+	});
+	return {
+		coordinatorCapabilities: builtinTools.map((spec) => spec.name).sort(),
+		toolDiscoveryHints,
+		capabilityMap,
+	};
+}
 
 /**
  * Ensure the session system prompt is compiled and applied to the live
@@ -174,33 +209,9 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		// An attached schema in the extension namespace is there only because its manifest promotes it (B2).
 		const promotedTools = toolNames.filter((name) => isHarnessExtensionToolName(name));
 		const attachedToolSchemas = attachedToolSchemasFromState(agentRuntime.agent.state.tools);
-		const builtinTools =
-			deps.toolRegistry
-				?.listAll()
-				.filter((spec) => isBuiltinToolName(spec.name) && spec.metadata?.startupPrompt !== false) ?? [];
-		const toolDiscoveryHints = builtinTools
-			.flatMap((spec) => {
-				const hint = spec.metadata?.discoveryHint;
-				if (!hint) return [];
-				const starterArgs = capabilityStarterArgs(spec);
-				return [{ tool: spec.name, hint, ...(starterArgs ? { starterArgs } : {}) }];
-			})
-			.sort((a, b) => a.tool.localeCompare(b.tool));
-		// Every builtin's registry objective, grouped by plane in the pinned map.
-		// The compiler filters it to what this surface reaches.
-		const capabilityMap = builtinTools.flatMap((spec) => {
-			const plane = isBuiltinToolName(spec.name) ? TOOL_PLANES[spec.name]?.plane : undefined;
-			return plane === undefined
-				? []
-				: [
-						{
-							tool: spec.name,
-							objective: spec.metadata?.objective ?? "",
-							plane,
-							argumentShape: capabilityArgumentShape(spec, 1),
-						},
-					];
-		});
+		const { coordinatorCapabilities, toolDiscoveryHints, capabilityMap } = collectBuiltinPromptCapabilities(
+			deps.toolRegistry,
+		);
 		if (declaredChecksFor?.cwd !== cwd) declaredChecksFor = { cwd, ids: declaredCheckIds(cwd) };
 		const declaredChecks = declaredChecksFor.ids;
 		// Only the bound session ceiling shapes compiled guidance; prompt and
@@ -236,11 +247,12 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			...(promotedTools.length > 0 ? { promotedTools } : {}),
 			// Builtin presence gates prompt guidance. Learning an MCP schema
 			// mid-turn changes discovery results, not the immutable prefix.
-			coordinatorCapabilities: builtinTools.map((spec) => spec.name).sort(),
+			coordinatorCapabilities,
 			...(toolDiscoveryHints.length > 0 ? { toolDiscoveryHints } : {}),
 			...(capabilityMap.length > 0 ? { capabilityMap } : {}),
 			...(declaredChecks.length > 0 ? { declaredChecks } : {}),
 			...(deps.getSettings().prompts?.profile === "v2" ? { promptProfile: "v2" as const } : {}),
+			...(settings.chat.replyLanguage ? { replyLanguage: settings.chat.replyLanguage } : {}),
 			...(guidance ? { thinkingGuidance: guidance } : {}),
 			...(deps.toolRegistry?.get(ToolNames.ConfigurePancode) ? { canConfigurePancode: true } : {}),
 			...(deps.headless === true ? { headless: true } : {}),
@@ -342,12 +354,16 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			const bodies = (compiled?.scopedRules ?? []).filter((body) => undelivered(body).length > 0);
 			return bodies.length === 0 ? "" : ["# Project rules for files in working context", ...bodies].join("\n\n");
 		};
+		const replyLanguageReminder = settings.chat.replyLanguage
+			? `[Reply language] Write prose replies in ${formatReplyLanguage(settings.chat.replyLanguage)}, even when the user writes in another language; keep code, commands, file names, column names, identifiers, and quoted output literal.`
+			: "";
 		const promptDelta = (compiled: CompiledSessionPrompt | null, memory: string): string =>
 			[
 				undelivered(compiled?.sessionContext ?? ""),
 				scopedRulesDelta(compiled),
 				undelivered(contextOperationUpdate),
 				memoryDelta(memory),
+				replyLanguageReminder,
 			]
 				.filter((part) => part.length > 0)
 				.join("\n\n");

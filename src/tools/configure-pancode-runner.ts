@@ -39,6 +39,7 @@ const ELIGIBLE_PATHS: ReadonlySet<string> = new Set([
 	"chat.maxOutputTokens",
 	"chat.prewarm",
 	"chat.cacheKeepalive",
+	"chat.replyLanguage",
 	"fleet.defaultNode",
 	"fleet.profiles",
 	"fleet.rosters",
