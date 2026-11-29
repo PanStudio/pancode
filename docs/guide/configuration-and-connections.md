@@ -421,7 +421,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `integrations.hub.remote` | `null` (the hub stays local) | next turn. Git URL of the remote named `hub` beside the user index that `hub sync` and `hub push` use; `pancode hub remote confirm <url>` records it when empty. |
 | `integrations.hub.confirmedRemote` | `null` | next turn. The remote you approved with `pancode hub remote confirm <url>`; syncing is refused until it matches `integrations.hub.remote`. |
 | `integrations.hub.sync` | `false` | next turn. When off, `hub sync` and `hub push` stop before contacting the remote. See [the hub guide](panhub.md). |
-| `integrations.hub.index` | `https://github.com/PanStudio/pancode/releases/download/hub-index/` | immediately, at the next refresh; the base URL of the signed PanHub index (`https://`, `file://`, or `http://` on loopback only), or blank to turn the remote index off; this build ships no hub root key, so it cannot verify a remote index, never refreshes on its own and keeps the bundled index |
+| `integrations.hub.index` | `https://pancode.dev/hub-index/` | immediately, at the next refresh; the base URL of the signed PanHub index (`https://`, `file://`, or `http://` on loopback only), or blank to turn the remote index off; this build ships no hub root key, so it cannot verify a remote index, never refreshes on its own and keeps the bundled index |
 | `integrations.git.commitAttribution` | `true` | immediately for subsequent commits |
 | `integrations.git.commitAuthor` | `auto` | immediately for subsequent commits |
 

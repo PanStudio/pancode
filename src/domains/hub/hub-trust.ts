@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The verified remote hub index. `refreshRemoteIndex` fetches the three
- * release assets the hub-index workflow publishes, verifies the key
- * certificate against the root keys this build ships with and the index
+ * The verified remote hub index. `refreshRemoteIndex` fetches the three files
+ * the hub-index workflow publishes to `gh-pages` under `/hub-index/`, verifies
+ * the key certificate against the root keys this build ships with and the index
  * statement against the certificate, and only then replaces the kept copy in
  * `<stateDir>/hub-index/` and the sequences in `<stateDir>/hub-trust.json`. A
  * refused or unreachable refresh leaves both as they were, so the last

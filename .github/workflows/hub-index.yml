@@ -1,8 +1,10 @@
 name: hub index
 
-# Signs and publishes the hub index after a change to hub/ lands on the version branch or main. The signing key
-# exists only as the HUB_SIGNING_KEY secret of the protected hub-signing environment, which the maintainer creates.
-# The checked-out tree is data: this job runs the index check and scripts/hub-sign.mjs, never a script from hub/.
+# Signs and publishes the hub index under /hub-index/ on gh-pages after a change to hub/ lands on the version branch
+# or main. `check` installs dependencies and runs hub:check with no secrets; `publish` runs in the protected
+# hub-signing environment (owner required reviewer, v[0-9][0-9][0-9]* and main branch policy) with no dependency
+# install, signing and verifying with bare Node before minting the pancode-agent App token to push gh-pages.
+# The checked-out tree is data: this workflow runs hub:check and scripts/hub-sign.mjs, never a script from hub/.
 on:
   push:
     branches: ['v[0-9][0-9][0-9]*', main]
@@ -12,23 +14,22 @@ on:
 permissions:
   contents: read
 
-# One queue for every branch, since all of them publish to the same release; the newest pending run wins.
+# One queue for every branch, since all of them publish to /hub-index/ on gh-pages.
 concurrency:
   group: hub-index
   cancel-in-progress: false
 
 jobs:
-  sign:
-    name: sign hub index
+  check:
+    name: check hub index
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Off until the repository variable HUB_SIGNING is 'on': 0.9.0 compiles no hub root key, so no client could
     # verify a signed index, and the hub-signing environment and its key do not exist yet.
     if: vars.HUB_SIGNING == 'on'
-    environment: hub-signing
-    # Uploads release assets; pushes no commit and opens no pull request.
+    # No environment and no secrets: installs dependencies only to check that hub/index.yaml matches its packs.
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -38,11 +39,31 @@ jobs:
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 22
+          node-version: 24
       - run: pnpm install --frozen-lockfile
-      # Before the key exists on disk: the index must match the pinned pack trees it describes.
+      # Before any secret is exposed: the index must match the pinned pack trees it describes.
       - name: Check the index
         run: pnpm run hub:check
+
+  publish:
+    name: sign and publish hub index
+    if: vars.HUB_SIGNING == 'on'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: hub-signing
+    # No dependency install: signs and verifies on plain Node, then pushes gh-pages through the App token.
+    permissions:
+      contents: read
+    steps:
+      - name: Use runner scratch for temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
       - name: Write the signing key to runner scratch
         env:
           HUB_SIGNING_KEY: ${{ secrets.HUB_SIGNING_KEY }}
@@ -60,6 +81,9 @@ jobs:
           --sequence ${{ github.run_number }}
           --expires-days 30
           --out "$RUNNER_TEMP/hub-index"
+      - name: Delete the signing key
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/hub-signing.key.pem"
       # Against the tracked certificate and the root keys compiled into PanCode, through the verification PanCode runs.
       - name: Verify the signed index
         run: >-
@@ -67,14 +91,51 @@ jobs:
           --envelope "$RUNNER_TEMP/hub-index/index.envelope.json"
           --index hub/index.yaml
           --certificate hub/keys/signing.json
-      # The certificate first and the envelope last, so a client reading mid-upload sees a hash mismatch and refuses.
-      - name: Publish to the hub-index release
+      # The pancode-agent App's gh-pages push starts the Pages build; a GITHUB_TOKEN push does not.
+      # vars.RELEASE_APP_ID and secrets.RELEASE_APP_PRIVATE_KEY come from the hub-signing environment.
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: PanStudio
+          repositories: pancode
+          permission-contents: write
+      # One commit writes signing.json, index.yaml and index.envelope.json under /hub-index/ together,
+      # so Pages serves a matching triple rather than a partial update.
+      - name: Publish to gh-pages
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          for asset in hub/keys/signing.json hub/index.yaml "$RUNNER_TEMP/hub-index/index.envelope.json"; do
-            gh release upload hub-index "$asset" --clobber --repo "$GITHUB_REPOSITORY"
-          done
-      - name: Delete the signing key
-        if: ${{ always() }}
-        run: rm -f "$RUNNER_TEMP/hub-signing.key.pem"
+          set -euo pipefail
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          remote="https://github.com/${GITHUB_REPOSITORY}.git"
+          pages="$RUNNER_TEMP/gh-pages"
+          trap 'rm -rf "$pages"' EXIT
+          rm -rf "$pages"
+          git init --quiet --initial-branch=gh-pages "$pages"
+          ref=$(git ls-remote "$remote" refs/heads/gh-pages)
+          if [ -n "$ref" ]; then
+            git -C "$pages" fetch --quiet --depth=1 "$remote" gh-pages
+            git -C "$pages" reset --quiet --hard FETCH_HEAD
+          fi
+          rm -rf "$pages/hub-index"
+          mkdir -p "$pages/hub-index"
+          cp hub/keys/signing.json "$pages/hub-index/signing.json"
+          cp hub/index.yaml "$pages/hub-index/index.yaml"
+          cp "$RUNNER_TEMP/hub-index/index.envelope.json" "$pages/hub-index/index.envelope.json"
+          git -C "$pages" add --all -- hub-index
+          status=$(git -C "$pages" status --porcelain)
+          if [ -z "$status" ]; then
+            echo "gh-pages: /hub-index/ is already up to date"
+            exit 0
+          fi
+          git -C "$pages" \
+            -c 'user.name=PanCode' \
+            -c 'user.email=361236557+pancode-agent[bot]@users.noreply.github.com' \
+            commit --quiet -m "deploy: hub index sequence ${RUN_NUMBER} from ${GITHUB_SHA:0:12}"
+          git -C "$pages" push --quiet "$remote" HEAD:refs/heads/gh-pages
+          echo "gh-pages: published /hub-index/ sequence ${RUN_NUMBER} from ${GITHUB_SHA:0:12}"
