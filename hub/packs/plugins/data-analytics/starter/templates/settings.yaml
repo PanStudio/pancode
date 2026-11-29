@@ -1,0 +1,23 @@
+# PanCode analytics project settings template.
+# Written to .pancode/settings.yaml by `pancode hub new plugin:data-analytics <dir>`.
+# Trust-gated: PanCode shows these values for review on first launch (/trust).
+# No connections key here, so each user keeps their own personal provider.
+version: 2
+
+safety:
+  autonomy: default
+  snapshots: auto
+  limits:
+    sessionCostUsd: 2
+    chatToolCallsPerTurn: 40
+
+context:
+  workingSet:
+    profile: data-analysis
+  memory:
+    surfaces:
+      lessons: rules
+
+interface:
+  outputDetail: standard
+  exitSummary: "on"
