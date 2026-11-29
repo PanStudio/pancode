@@ -13,6 +13,14 @@ export function createMuxDomainModule(options: MuxDomainOptions): DomainModule<"
 	detecting.catch(() => undefined);
 	return {
 		manifest: PanesManifest,
-		createExtension: (context) => createMuxBundle(context, options, detecting),
+		createExtension: async (context) => {
+			let result = await detecting;
+			// Cold plugin and skill discovery in earlier domains (notably on Windows NTFS) can starve the event loop past
+			// the eager ping's 1 s timeout; retry once now that the loader has reached this domain.
+			if (result.detection.mode === "none" && result.detection.candidates.length > 0) {
+				result = await detectMuxFor(options);
+			}
+			return createMuxBundle(context, options, Promise.resolve(result));
+		},
 	};
 }

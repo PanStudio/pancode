@@ -96,10 +96,10 @@ export function createBoardImages(options: { cwd: string; depth: ColorDepth; onR
 				if (!drawn.has(key)) {
 					drawn.set(key, await draw(file, image, width).catch(() => null));
 					if (drawn.size > CACHE_LIMIT) drawn.delete(drawn.keys().next().value as string);
-					version += 1;
-					options.onReady();
 				}
 				lastKey.set(ask, key);
+				version += 1;
+				options.onReady();
 			} catch {
 				// A file removed or unreadable since the view was written keeps its text rows.
 			} finally {

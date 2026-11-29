@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { createBoardImages } from "../../src/cli/board-images.js";
 import { layoutBoardView } from "../../src/core/views/board-layout.js";
 import { BOARD_VIEW_LIMITS, BOARD_VIEW_SCHEMA, validateBoardView } from "../../src/core/views/board-view.js";
 
@@ -101,5 +105,51 @@ describe("board view document", () => {
 			reason({ ...valid, sections: [{ kind: "table", columns: ["n"], rows }] }),
 			`document.sections[0].rows holds more than ${BOARD_VIEW_LIMITS.tableRows} entries`,
 		);
+	});
+
+	it("redraws a cached board image after refresh() clears lastKey", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "board-img-"));
+		try {
+			const png = Buffer.from(
+				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+				"base64",
+			);
+			writeFileSync(join(dir, "tiny.png"), png);
+			let ready = 0;
+			let pendingResolve: (() => void) | null = null;
+			const waitReady = (): Promise<void> =>
+				new Promise((done) => {
+					pendingResolve = done;
+				});
+			const images = createBoardImages({
+				cwd: dir,
+				depth: "truecolor",
+				onReady: () => {
+					ready += 1;
+					pendingResolve?.();
+					pendingResolve = null;
+				},
+			});
+			const row = { spans: [{ role: "body" as const, text: "alt" }], image: { path: "tiny.png" } };
+
+			const firstReady = waitReady();
+			images.expand([row], 40);
+			await firstReady;
+			const first = images.expand([row], 40);
+			strictEqual(ready, 1);
+			strictEqual("painted" in (first[0] ?? {}), true);
+
+			// Refresh simulates pressing `r` or cycling Tab away and back on an unchanged PNG.
+			images.refresh();
+			const secondReady = waitReady();
+			images.expand([row], 40);
+			await secondReady;
+			const second = images.expand([row], 40);
+			strictEqual(ready, 2);
+			strictEqual(images.version, 2);
+			strictEqual("painted" in (second[0] ?? {}), true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
