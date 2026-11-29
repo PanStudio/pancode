@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { doesNotMatch, match, ok } from "node:assert/strict";
+import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { type Context, createAssistantMessageEventStream, type Message } from "@earendil-works/pi-ai";
 import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
 import { estimateAgentContextTokens } from "../../src/domains/session/context-accounting.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
+import { prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
 
 const timestamp = "2026-11-07T00:00:00.000Z";
@@ -208,5 +210,115 @@ describe("split-turn checkpoint input keeps a whole read the summarizer can fit"
 			);
 			ok(wire >= maxTokens, `wire allows ${wire} of the ${maxTokens} output tokens the summary names`);
 		}
+	});
+
+	// rev residual on u10: the live-prefix fit counted the messages after the last request at chars/4, while Pi's
+	// clamp counts the newest usage plus chars/3.5 past it. A summary at the edge lost about an eighth of that part
+	// from the output it names; a capped fit now takes the larger count (A4).
+	it("fits a capped live-prefix summary on the count the wire's clamp reads", async () => {
+		const resolved = faux.getModel("summary");
+		ok(resolved);
+		const window = 50_000;
+		const model = { ...resolved, contextWindow: window, maxTokens: 8192 };
+		// The live request's route: a cached prefix whose model matches the summary model.
+		const route = { ...model, api: "openai-responses", cost: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 0 } };
+		const usage = { input: 10_000, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: 10_050 };
+		const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+		const summary = syntheticCompactionSummary("Summarize the review");
+		faux.setResponses(
+			Array.from({ length: 4 }, () => (_context, _options, _state, resolvedModel) => ({
+				role: "assistant",
+				content: [{ type: "text", text: summary }],
+				api: resolvedModel.api,
+				provider: resolvedModel.provider,
+				model: resolvedModel.id,
+				stopReason: "stop",
+				timestamp: Date.now(),
+				usage: { ...usage, cost: zero },
+			})),
+		);
+		const prose = (n: number) =>
+			`Turn ${n}: reviewed the retry ledger, the cache keys and the queue drain order; ${"noted the edge cases and the fallback paths. ".repeat(80)}`;
+		const history: SessionEntry[] = [];
+		for (let n = 0; n < 40; n++)
+			history.push(message(`u${n}`, "user", { text: prose(n) }), message(`a${n}`, "assistant", { text: prose(n) }));
+		const sent: Message[] = [{ role: "user", content: [{ type: "text", text: "Read the log." }], timestamp: 1 }];
+		const run = async (logRepeats: number) => {
+			const live: Message[] = [
+				...sent,
+				{
+					role: "assistant",
+					content: [{ type: "toolCall", id: "log", name: "read", arguments: { path: "build.log" } }],
+					api: route.api,
+					provider: route.provider,
+					model: route.id,
+					stopReason: "toolUse",
+					timestamp: 2,
+					usage: { ...usage, cost: zero },
+				},
+				{
+					role: "toolResult",
+					toolCallId: "log",
+					toolName: "read",
+					content: [{ type: "text", text: "step ok; cache warm; queue drained. ".repeat(logRepeats) }],
+					isError: false,
+					timestamp: 3,
+				},
+			];
+			const prepared = await prepareInPrefixSummary(
+				{ state: { model: route, messages: live }, convertToLlm: async (m: Message[]) => m } as never,
+				{
+					request: { model: route as never, context: { messages: sent }, options: {} },
+					sentAt: Date.now(),
+					promptTokens: usage.input,
+					cachedTokens: 0,
+				},
+				{ free: false },
+			);
+			ok(typeof prepared === "object", String(prepared));
+			const streamed: { tail: string; maxTokens: number }[] = [];
+			await compact({
+				entries: chain([...history, message("last", "user", { text: "Summarize the review." })]),
+				model,
+				keepRecentTokens: 1000,
+				requireFit: true,
+				summaryOutputCap: 2461,
+				livePrefix: async () => ({
+					...prepared,
+					stream: (tail, options) => {
+						ok(options.maxTokens !== undefined, "a capped summary names its output");
+						streamed.push({ tail, maxTokens: options.maxTokens });
+						const events = createAssistantMessageEventStream();
+						const reply = {
+							role: "assistant" as const,
+							content: [{ type: "text" as const, text: summary }],
+							api: route.api,
+							provider: route.provider,
+							model: route.id,
+							stopReason: "stop" as const,
+							timestamp: 4,
+							usage: { ...usage, cost: zero },
+						};
+						queueMicrotask(() => {
+							events.push({ type: "done", reason: "stop", message: reply });
+							events.end(reply);
+						});
+						return events;
+					},
+				}),
+			});
+			for (const { tail, maxTokens } of streamed) {
+				const context: Context = {
+					messages: [...live, { role: "user", content: [{ type: "text", text: tail }], timestamp: 4 }],
+				};
+				const wire = clampMaxTokensToContext({ contextWindow: window } as never, context as never, maxTokens);
+				ok(wire >= maxTokens, `wire allows ${wire} of the ${maxTokens} output tokens the live summary names`);
+			}
+			return streamed.length;
+		};
+		// A log that fits on both counts rides the cached prefix.
+		strictEqual(await run(1500), 1);
+		// One that fits only at chars/4 (about 42.2K of 50K against Pi's 46.8K) goes portable.
+		strictEqual(await run(3500), 0);
 	});
 });
