@@ -160,7 +160,7 @@ test("derived verification remains gated while authored verification prose is un
 	}
 });
 
-test("workspace facts name the project's Python runner: uv first, then the .venv interpreter, else nothing", async () => {
+test("workspace facts name the project's Python runner: uv first, then the .venv interpreter, at cwd or its project root", async () => {
 	const env = await isolatePancodeEnv("pancode-project-python-");
 	try {
 		const root = join(env.dir, "classroom");
@@ -171,6 +171,11 @@ test("workspace facts name the project's Python runner: uv first, then the .venv
 		writeFileSync(join(root, ".venv", "Scripts", "python.exe"), "");
 		match(projectPythonLine(root, "linux") ?? "", /interpreter is `\.venv\/bin\/python`/u);
 		match(projectPythonLine(root, "win32") ?? "", /interpreter is `\.venv\\Scripts\\python\.exe`/u);
+		const lab = join(root, "labs", "d09-pandas");
+		mkdirSync(lab, { recursive: true });
+		strictEqual(projectPythonLine(lab, "linux"), null, "an unmarked parent is not the project root");
+		writeFileSync(join(root, "PANCODE.md"), "# Classroom\n");
+		match(projectPythonLine(lab, "linux") ?? "", /interpreter is `\.\.\/\.\.\/\.venv\/bin\/python`/u);
 		writeFileSync(join(root, "pyproject.toml"), "");
 		match(
 			projectPythonLine(root, "linux") ?? "",
@@ -179,6 +184,11 @@ test("workspace facts name the project's Python runner: uv first, then the .venv
 		);
 		writeFileSync(join(root, "uv.lock"), "");
 		match(readWorkspaceRootFacts(root).python ?? "", /^Python: a uv project .*`uv run python \.\.\.`/u);
+		match(
+			readWorkspaceRootFacts(lab).python ?? "",
+			/^Python: a uv project /u,
+			"a lab folder finds the classroom's uv project",
+		);
 	} finally {
 		env.restore();
 	}
