@@ -503,6 +503,12 @@ function resolveFile(index: NavIndex, query: string): CodewikiFile | { error: st
 		}
 		return { error: `ambiguous path '${query}' matched ${matches.length} files; use an exact indexed path` };
 	}
+	// The code map indexes source files, not notebooks; read renders a notebook as numbered cells, which is its outline.
+	if (query.toLowerCase().endsWith(".ipynb")) {
+		return {
+			error: `path '${query}' is a Jupyter notebook, which the code map does not index; read it: read shows each cell with its number and id.`,
+		};
+	}
 	// Point-of-failure redirect: measured on a live coder worker, symbol names
 	// fed to deps mode ("mean", "median") returned a bare not-found that gave
 	// the model nothing to pivot on, and it retried the same call into the
