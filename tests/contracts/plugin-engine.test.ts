@@ -110,6 +110,24 @@ describe("agent plugin engine", () => {
 		}
 	});
 
+	it("parses declared board views and refuses a command that leaves the workspace", () => {
+		const root = fixture();
+		const view = { id: "lab", title: "Lab", command: ["uv", "run", "tools/check.py", "--json"] };
+		rewriteManifest(root, (manifest) => {
+			manifest.extensions = { "dev.pancode": { manifestVersion: 1, board: { views: [view] } } };
+		});
+		deepStrictEqual(readPluginManifest(root).manifest?.pancode.board, { views: [{ ...view, refresh: "turn" }] });
+		for (const bad of [
+			{ ...view, command: ["../outside/check"] },
+			{ ...view, shell: true },
+		]) {
+			rewriteManifest(root, (manifest) => {
+				manifest.extensions = { "dev.pancode": { manifestVersion: 1, board: { views: [bad] } } };
+			});
+			strictEqual(readPluginManifest(root).valid, false);
+		}
+	});
+
 	it("loads native resources into the namespaced project installation", () => {
 		const root = fixture();
 		mkdirSync(join(root, "dev.pancode", "prompts"), { recursive: true });
