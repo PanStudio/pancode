@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { detectEditorTerminal } from "./editor-terminal.js";
 import { colorDisabled } from "./terminal-preferences.js";
 import { type Rgb, relativeLuminance, type ThemeBackground } from "./theme-token-hex.js";
 
@@ -16,6 +17,7 @@ import { type Rgb, relativeLuminance, type ThemeBackground } from "./theme-token
 
 let reportedScheme: ThemeBackground | null = null;
 let reportedColor: Rgb | null = null;
+let reportedSixel: boolean | null = null;
 let version = 0;
 
 /** True when PANCODE_THEME decides the palette, so terminal reports change nothing. */
@@ -175,7 +177,33 @@ export function backgroundFromOsc11(reply: string): ThemeBackground | null {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
 const OSC11_REPLY = /\u001b\]11;[^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
-const DA1_REPLY = /\u001b\[\?[\d;]*c/gu;
+const DA1_REPLY = /\u001b\[\?([\d;]*)c/gu;
+
+/**
+ * Whether a Primary Device Attributes (DA1) reply advertises Sixel graphics (parameter `4`),
+ * which VS Code's `@xterm/addon-image` reports only when `terminal.integrated.enableImages`
+ * and the WebGL renderer are both active. Null when no DA1 reply was present.
+ */
+export function da1SupportsSixel(reply: string): boolean | null {
+	DA1_REPLY.lastIndex = 0;
+	let sawDa1 = false;
+	for (const match of reply.matchAll(DA1_REPLY)) {
+		sawDa1 = true;
+		const params = (match[1] ?? "").split(";");
+		if (params.includes("4")) return true;
+	}
+	return sawDa1 ? false : null;
+}
+
+/** Whether the startup DA1 probe observed parameter `4`, or null if no DA1 reply was read. */
+export function terminalSupportsSixel(): boolean | null {
+	return reportedSixel;
+}
+
+/** Record a DA1 sixel capability reading; used by the startup probe and deterministic tests. */
+export function reportTerminalSixel(supported: boolean | null): void {
+	reportedSixel = supported;
+}
 
 /**
  * Ask the terminal for its background before anything else owns stdin. The
@@ -195,10 +223,12 @@ export async function probeTerminalBackground(
 	const handed = /^(?:[0-9a-f]{6}|none)$/iu.exec(env.PANCODE_TERMINAL_BACKGROUND ?? "")?.[0];
 	// Read once: a restarted session and every child asks the terminal for itself.
 	Reflect.deleteProperty(env, "PANCODE_TERMINAL_BACKGROUND");
-	if (terminalThemeForced(env)) return terminalBackground(env);
-	if (colorDisabled(env) || !stdin.isTTY || !stdout.isTTY) return null;
+	const themeForced = terminalThemeForced(env);
+	const vscode = detectEditorTerminal(env)?.id === "vscode";
+	if (themeForced && !vscode) return terminalBackground(env);
+	if (colorDisabled(env) || !stdin.isTTY || !stdout.isTTY) return themeForced ? terminalBackground(env) : null;
 	if (handed !== undefined) {
-		if (handed !== NO_REPORTED_BACKGROUND) {
+		if (!themeForced && handed !== NO_REPORTED_BACKGROUND) {
 			const channel = (at: number): number => Number.parseInt(handed.slice(at, at + 2), 16);
 			reportTerminalColors({ background: [channel(0), channel(2), channel(4)] });
 		}
@@ -221,13 +251,18 @@ export async function probeTerminalBackground(
 		stdin.setRawMode(true);
 		stdin.on("data", onData);
 		stdin.resume();
-		stdout.write("\u001b]11;?\u0007\u001b[c");
+		// With a forced theme in VS Code, skip OSC 11 and ask DA1 alone for image support.
+		stdout.write(themeForced ? "\u001b[c" : "\u001b]11;?\u0007\u001b[c");
 	});
 	stdin.pause();
 	stdin.setRawMode(wasRaw);
+	const sixel = da1SupportsSixel(reply);
+	if (sixel !== null) reportedSixel = sixel;
 	const rest = reply.replace(OSC11_REPLY, "").replace(DA1_REPLY, "");
 	if (rest.length > 0) stdin.unshift(Buffer.from(rest));
-	const color = colorFromOsc11(reply);
-	if (color !== null) reportTerminalColors({ background: color });
+	if (!themeForced) {
+		const color = colorFromOsc11(reply);
+		if (color !== null) reportTerminalColors({ background: color });
+	}
 	return terminalBackground(env);
 }
