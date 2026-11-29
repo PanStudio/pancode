@@ -11,7 +11,7 @@ Each term below in a sentence or two, with the guide that explains it. The full 
 | Term | What it means |
 | --- | --- |
 | Session | One conversation with PanCode in a project. It is saved, so you can resume it later. See [Commands and modes](/docs/guide/commands-and-modes.html). |
-| Connection | A place PanCode sends prompts to: a provider account or a local model server, with its default model. See [Configuration and connections](/docs/guide/configuration-and-targets.html). |
+| Connection | A place PanCode sends prompts to: a provider account or a local model server, with its default model. See [Configuration and connections](/docs/guide/configuration-and-connections.html). |
 | Chat route | The connection and model your main conversation uses right now. |
 | Compaction | Shortening a long conversation into a summary so it fits the model's context window. See [Context continuity](/docs/guide/context-continuity.html). |
 | Handbook | `PANCODE.md` at the repository root: the project's name, conventions and rules, written by you and kept in Git. |
