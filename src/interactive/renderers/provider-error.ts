@@ -2,6 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { stripVTControlCharacters } from "node:util";
 import { GLYPH } from "../../core/glyphs.js";
+import {
+	openRouterUpstreamSummary,
+	type ProviderQuotaKind,
+	quotaExhaustedAdvice,
+	quotaExhaustedHeadline,
+} from "../../core/quota-exhaustion.js";
 import { describeMissing, missingFromFailedCall } from "../../domains/install/setup-status.js";
 import { redactSecretsText } from "../../lib/secrets/redact.js";
 import { redactStreamingSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
@@ -108,9 +114,10 @@ export function presentProviderError(value: string, options: { remedyStated?: bo
 	} else if (jsonStart >= 0) {
 		// Decode only quoted diagnostic strings, never parse and round numeric
 		// source facts. The scan and every allocation are bounded by SCAN_LIMIT.
+		const upstream = openRouterUpstreamSummary(sample);
 		const matched = [...sample.matchAll(/"(message|detail|type|code)"\s*:\s*"((?:[^"\\]|\\.)*)/g)];
 		// A provider's error class says nothing its message has not said, so it only stands in for a missing one.
-		const explained = matched.some((match) => match[1] === "message" || match[1] === "detail");
+		const explained = upstream !== null || matched.some((match) => match[1] === "message" || match[1] === "detail");
 		const fields = matched.map((match) => {
 			const quoted = match[2];
 			if (quoted === undefined || (explained && match[1] === "type")) return "";
@@ -118,11 +125,16 @@ export function presentProviderError(value: string, options: { remedyStated?: bo
 				// A bounded prefix of an unfinished quoted field is still useful
 				// prose. The matcher excludes a dangling escape at the boundary.
 				const decoded: unknown = JSON.parse(`"${quoted}"`);
-				return typeof decoded === "string" ? providerErrorEvidence(decoded) : "";
+				if (typeof decoded !== "string") return "";
+				const cleaned = providerErrorEvidence(decoded);
+				// OpenRouter wraps upstream errors behind a generic "Provider returned error" message.
+				if (upstream !== null && match[1] === "message" && cleaned.toLowerCase() === "provider returned error") return "";
+				return cleaned;
 			} catch {
 				return "";
 			}
 		});
+		if (upstream !== null) fields.push(upstream);
 		if (fields.some(Boolean)) {
 			// The SDK leads with `401:` or `503 `; a bare status reads as the status it is, with no stray colon.
 			const lead = sample
@@ -170,6 +182,10 @@ export interface ProviderFailureRoute {
 	projectFile?: string;
 	/** The connection's runtime reads no key, so no setting on this connection gives it a credential. */
 	keyless?: boolean;
+	/** Quota exhaustion kind when `errorClass` is `usage_limit_reached`. */
+	quotaKind?: ProviderQuotaKind;
+	/** Provider-stated reset time when `errorClass` is `usage_limit_reached`. */
+	quotaResetAt?: string;
 }
 
 export function readProviderFailureRoute(value: unknown): ProviderFailureRoute | null {
@@ -183,11 +199,14 @@ export function readProviderFailureRoute(value: unknown): ProviderFailureRoute |
 				noCredential?: unknown;
 				projectFile?: unknown;
 				keyless?: unknown;
+				quotaKind?: unknown;
+				quotaResetAt?: unknown;
 		  }
 		| null
 		| undefined;
 	if (typeof route?.connectionId !== "string" || route.connectionId.length === 0) return null;
 	if (typeof route.stage !== "string" || typeof route.errorClass !== "string") return null;
+	const quotaKind = route.quotaKind === "free-daily" || route.quotaKind === "quota" ? route.quotaKind : undefined;
 	return {
 		connectionId: route.connectionId,
 		...(typeof route.url === "string" && route.url.length > 0 ? { url: route.url } : {}),
@@ -197,6 +216,10 @@ export function readProviderFailureRoute(value: unknown): ProviderFailureRoute |
 		...(route.noCredential === true ? { noCredential: true } : {}),
 		...(typeof route.projectFile === "string" && route.projectFile.length > 0 ? { projectFile: route.projectFile } : {}),
 		...(route.keyless === true ? { keyless: true } : {}),
+		...(quotaKind !== undefined ? { quotaKind } : {}),
+		...(typeof route.quotaResetAt === "string" && route.quotaResetAt.length > 0
+			? { quotaResetAt: route.quotaResetAt }
+			: {}),
 	};
 }
 
@@ -251,6 +274,9 @@ export function providerFailureHeadline(route: ProviderFailureRoute): string | n
 		if (errorClass === "timeout") return `The request timed out ${cut}.`;
 		if (errorClass === "aborted") return `The request was cut off ${cut}.`;
 		return `The connection to the provider failed ${cut}.`;
+	}
+	if (errorClass === "usage_limit_reached") {
+		return quotaExhaustedHeadline(route.quotaKind ?? "quota", route.quotaResetAt);
 	}
 	if (status === null) return null;
 	if (status === 429) return "The provider is rate limiting this route.";
@@ -316,6 +342,14 @@ export function providerFailureRailFacts(
 						: { text: "connection failed", short: "no connection" };
 		return { cause, way: RESEND_RAIL };
 	}
+	if (errorClass === "usage_limit_reached")
+		return {
+			cause: {
+				text: route.quotaKind === "free-daily" ? "free daily quota used up" : "quota used up",
+				short: "quota used",
+			},
+			way: { text: `continue locally ${GLYPH.sep} /model`, short: "/model" },
+		};
 	if (status === 429)
 		return { cause: { text: "rate limited" }, way: { text: "Up resends once it clears", short: "Up resends" } };
 	if (status !== null && status >= 500)
@@ -352,6 +386,7 @@ export function providerFailureAdvice(route: ProviderFailureRoute, text?: string
 			? `${RESEND} ${GLYPH.sep} ${SWITCH_ROUTE}. The model will not see the partial reply.`
 			: `${RESEND} ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 	}
+	if (errorClass === "usage_limit_reached") return quotaExhaustedAdvice();
 	if (errorClass === "http_429") return `${RESEND} once the limit clears ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 	if (/^http_5/u.test(errorClass)) return `${RESEND} once it recovers ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 	return `${SWITCH_ROUTE} ${GLYPH.sep} ${configure} edits this connection.`;

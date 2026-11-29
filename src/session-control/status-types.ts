@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ModelAdmissionFacts } from "../core/model-admission.js";
+import type { ProviderQuotaKind } from "../core/quota-exhaustion.js";
 import type { ResponseModelIdObservation } from "../core/response-model-id.js";
 import type { StatusPhase, WatchdogTier } from "../core/telemetry/live-events.js";
 import type { RetryWaitCause } from "../domains/session/retry.js";
@@ -127,6 +128,10 @@ export interface TurnFailureFacts {
 	keyless?: boolean;
 	/** For a call PanCode never sent, its own words for what stopped it, so the rail can name the cause. */
 	reason?: string;
+	/** Quota exhaustion kind when `errorClass` is `usage_limit_reached`. */
+	quotaKind?: ProviderQuotaKind;
+	/** Provider-stated reset time when `errorClass` is `usage_limit_reached`. */
+	quotaResetAt?: string;
 }
 
 /**

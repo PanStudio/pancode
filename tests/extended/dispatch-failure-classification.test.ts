@@ -299,6 +299,17 @@ describe("dispatch failure classification", () => {
 		strictEqual(decideRetry(classifyTail(tail(408)), 0, 2).retry, true);
 	});
 
+	it("treats terminal provider daily or credit quota exhaustion as non-retryable policy without failover", () => {
+		const dailyCap = `${WORKER_PROVIDER_HTTP_STATUS_MARKER}429\n[worker] provider error: 429: {"message":"Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day.","code":429}`;
+		strictEqual(classifyTail(dailyCap), "policy");
+		strictEqual(decideRetry("policy", 0, 2).retry, false);
+		strictEqual(affectsConnectionBreaker("policy"), false);
+		const geminiFree = `${WORKER_PROVIDER_HTTP_STATUS_MARKER}429\n[worker] provider error: 429 RESOURCE_EXHAUSTED GenerateRequestsPerDayPerProjectPerModel-FreeTier`;
+		strictEqual(classifyTail(geminiFree), "policy");
+		const transientUpstream = `${WORKER_PROVIDER_HTTP_STATUS_MARKER}429\n[worker] provider error: 429: {"message":"Provider returned error","code":429,"metadata":{"raw":"google/gemma-4-31b-it:free is temporarily rate-limited upstream. Please retry shortly.","provider_name":"Google AI Studio"}}`;
+		strictEqual(classifyTail(transientUpstream), "connection-rate-limit");
+	});
+
 	it("keeps a provider context overflow off the target breaker and out of retry", () => {
 		for (const tail of [
 			"[worker] provider error: 400 This model's maximum context length is 8192 tokens. However, you requested 9000 tokens",

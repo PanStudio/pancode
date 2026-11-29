@@ -3,8 +3,11 @@
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setImmediate as nextLoop } from "node:timers/promises";
+import { assistantError } from "../../src/cli/modes/headless-run-events.js";
+import { classifyCallFailure } from "../../src/core/call-failure.js";
 import type { JobRecord } from "../../src/core/job-types.js";
 import { applyModelAdmission, type ModelAdmissionEvent } from "../../src/core/model-admission.js";
+import { formatRateLimitResetHeader, parseProviderQuotaExhaustion } from "../../src/core/quota-exhaustion.js";
 import {
 	compareRuns,
 	type RunCell,
@@ -34,8 +37,11 @@ import { grantEffectDigest } from "../../src/domains/safety/grant-effect.js";
 import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import {
+	classifyRecoveryFailure,
 	DEFAULT_RETRY_SETTINGS,
 	formatStatedWait,
+	isRateLimitErrorMessage,
+	isRetryableErrorMessage,
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	retryWaitCause,
 	statedRetryWaitMs,
@@ -1065,6 +1071,63 @@ test("a provider failure leads with a plain sentence and the rail gives the bloc
 	);
 	strictEqual(providerFailureHeadline({ ...route, stage: "admission", errorClass: "admission_refused" }), null);
 	doesNotMatch(presentProviderError("Provider stream ended before a finish reason was received."), /finish reason/u);
+});
+
+test("terminal provider quota exhaustion skips retries, reports reset and local continuation, and surfaces OpenRouter upstream metadata", () => {
+	const dailyBody =
+		'429: {"message":"Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day.","code":429,"metadata":{"headers":{"X-RateLimit-Reset":"1764460800000"}}}';
+	strictEqual(
+		classifyRecoveryFailure({ runtimeId: "openrouter", message: dailyBody, status: 429 }).kind,
+		"terminal-provider",
+	);
+	strictEqual(isRetryableErrorMessage(dailyBody), false);
+	strictEqual(isRateLimitErrorMessage(dailyBody), false);
+	strictEqual(classifyCallFailure(dailyBody, { invoked: true, httpStatus: 429 }).errorClass, "usage_limit_reached");
+	const parsed = parseProviderQuotaExhaustion(dailyBody);
+	strictEqual(parsed?.kind, "free-daily");
+	strictEqual(parsed?.resetAt, formatRateLimitResetHeader("1764460800000"));
+	strictEqual(parseProviderQuotaExhaustion("Error: disk quota exhausted"), null);
+	strictEqual(parseProviderQuotaExhaustion("inotify watch usage limit reached"), null);
+	strictEqual(
+		parseProviderQuotaExhaustion("Antigravity quota exhausted for gemini-x-high; resets at 2026-11-21T01:00:00.000Z"),
+		null,
+	);
+	const quotaRoute = {
+		connectionId: "openrouter",
+		stage: "provider",
+		errorClass: "usage_limit_reached",
+		quotaKind: "free-daily" as const,
+		quotaResetAt: "2025-11-30 00:00 UTC",
+	};
+	match(providerFailureHeadline(quotaRoute) ?? "", /free daily quota is used up\. Resets 2025-11-30 00:00 UTC\./u);
+	match(providerFailureAdvice(quotaRoute), /did not switch routes.*locally without the agent/u);
+	doesNotMatch(providerFailureRailFacts(quotaRoute)?.way?.text ?? "", /Up resends/u);
+	const headlessQuota = assistantError({
+		role: "assistant",
+		stopReason: "error",
+		errorMessage: dailyBody,
+		failureRoute: quotaRoute,
+	} as never);
+	match(headlessQuota ?? "", /free daily quota is used up\. Resets 2025-11-30 00:00 UTC\./u);
+	match(headlessQuota ?? "", /did not switch routes.*locally without the agent/u);
+
+	const upstream429 =
+		'429: {"message":"Provider returned error","code":429,"metadata":{"raw":"google/gemma-4-31b-it:free is temporarily rate-limited upstream. Please retry shortly, Bearer sk-secret-token-123456","provider_name":"Google AI Studio"}}';
+	strictEqual(
+		classifyRecoveryFailure({ runtimeId: "openrouter", message: upstream429, status: 429 }).kind,
+		"transient-provider",
+	);
+	const tuiUpstream = presentProviderError(upstream429);
+	match(tuiUpstream, /Google AI Studio: google\/gemma-4-31b-it:free is temporarily rate-limited upstream/u);
+	doesNotMatch(tuiUpstream, /Provider returned error/u);
+	doesNotMatch(tuiUpstream, /sk-secret-token-123456/u);
+	const headlessUpstream = assistantError({
+		role: "assistant",
+		stopReason: "error",
+		errorMessage: upstream429,
+	} as never);
+	match(headlessUpstream ?? "", /Google AI Studio: google\/gemma-4-31b-it:free is temporarily rate-limited upstream/u);
+	doesNotMatch(headlessUpstream ?? "", /sk-secret-token-123456/u);
 });
 
 test("a standing warning keeps the footer slot over what just happened, and compact shows neither info nor success", () => {
