@@ -13,7 +13,7 @@ import { formatColumns } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
-export const TOKENS_HELP = `pancode telemetry tokens --session <id> [--by-source] [--json]
+export const TOKENS_HELP = `pancode telemetry tokens <session> | --session <id> [--by-source] [--json]
 
 tokens lists each turn of a session with its prompt tokens, split into cache read
 and fresh, and its output tokens. --by-source splits each turn's prompt by where

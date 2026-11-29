@@ -83,7 +83,7 @@ import { validationContractFinding } from "./doctor-validation-contract.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { writeCliFailure } from "./lib/json-out.js";
 
-const HELP = `pancode doctor [--fix [--yes]] [--json] [--verbose] [--deep [--tools-timeout <duration>]]
+const HELP = `pancode doctor [--fix [--yes|-y]] [--json] [--verbose] [--deep [--tools-timeout <duration>]]
 
 Diagnose PanCode state without creating files. The first row says whether
 chat can run and what to run when it cannot. On a home PanCode has never

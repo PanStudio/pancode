@@ -72,7 +72,7 @@ import {
 } from "./fleet-view-root.js";
 
 const HELP = `pancode fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--follow] [--all]
-pancode fleet view <ledgerId> --collective [<collectiveId>] [--follow] [--json]
+pancode fleet view <ledgerId> --collective [<collectiveId>] [--follow | --json] [--all]
 pancode fleet view <runId> --follow --pane [--all]
 pancode fleet view <runId> --json [--all]
 pancode fleet view --watch <selection-file> [--dock-taps <file>] [--color-depth <depth>] [--all]

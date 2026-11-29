@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { routes } from "../contracts/routes.js";
+import { ChildrenFile } from "../server/acp/children-file.js";
+import { ownerIdentity } from "../server/pancode/http-shims.js";
 import { childRunning } from "../server/process-policy.js";
 import { AppFiles } from "../server/state/files.js";
 import { json } from "./harness/app.js";
@@ -94,12 +96,16 @@ test("pid reuse drops the stale row without signalling an unrelated live process
 	});
 	assert.ok(sleeper.pid);
 	const files = new AppFiles(join(home.path, "state"));
+	const identity = ownerIdentity();
 	await files.update("children", () => ({
 		value: [
 			{
 				ownerId: "dead-server",
+				ownerHost: identity.host,
 				ownerPid: 999999999,
 				ownerBirthToken: "old-owner",
+				ownerPidNs: identity.pidNs,
+				ownerBootId: identity.bootId,
 				pid: sleeper.pid,
 				birthToken: "different-birth-token",
 				sessionId: "old-session",
@@ -112,4 +118,24 @@ test("pid reuse drops the stale row without signalling an unrelated live process
 	t.after(() => server.close());
 	await until(async () => ((await files.read("children")) as unknown[]).length === 0);
 	assert.equal(await childRunning(sleeper.pid), true);
+});
+
+test("foreign-host ownership rows are never judged dead or reaped", async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const children = new ChildrenFile(new AppFiles(join(home.path, "state")));
+	const identity = ownerIdentity();
+	const base = {
+		ownerId: "remote-server",
+		ownerPid: 999999999,
+		ownerBirthToken: "old-owner",
+		ownerPidNs: identity.pidNs,
+		ownerBootId: identity.bootId,
+		pid: process.pid,
+		birthToken: "different-birth-token",
+		sessionId: "remote-session",
+		workspaceId: "remote-workspace",
+	};
+	assert.equal(children.orphan({ ...base, ownerHost: `${identity.host}.other` }), false);
+	assert.equal(children.orphan({ ...base, ownerHost: identity.host }), true);
 });

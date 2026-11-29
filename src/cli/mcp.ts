@@ -57,7 +57,7 @@ const HELP = `pancode mcp <command>
 Commands:
   pancode mcp list [--refresh] [--json]
   pancode mcp add <id> [--scope user|project] --url <url> [--header <Name>=<key>]... [--json]
-  pancode mcp add <id> [--scope user|project] -- <command> [args...]
+  pancode mcp add <id> [--scope user|project] -- <command> [args...] [--json]
   pancode mcp remove <id> [--scope user|project] [--json]
   pancode mcp login <id> [--client-secret] [--json]
   pancode mcp logout <id> [--json]
@@ -600,7 +600,7 @@ export function mcpCommandOutput(
 		if ((command !== "trust" && command !== "untrust") || !id)
 			return fail(
 				2,
-				"usage: pancode mcp list | add <id> [--scope user|project] (--url <url> [--header <Name>=<key>]... | -- <command> [args...]) | remove <id> [--scope user|project] | login <id> [--client-secret] | logout <id> | test <id> [--call <tool> [--args <json>]]... | trust <id> [--action-class <class>] [--network] [--allow <host:port>]... | untrust <id>",
+				"usage: pancode mcp list [--refresh] | add <id> [--scope user|project] (--url <url> [--header <Name>=<key>]... | -- <command> [args...]) | remove <id> [--scope user|project] | login <id> [--client-secret] | logout <id> | test <id> [--call <tool> [--args <json>]]... | trust <id> [--action-class <class>] [--network] [--allow <host:port>]... | trust <id> --surface [--hash <sha256>] | trust <id> --skill <name|uri> [--hash <manifest digest>] | untrust <id> [--skill <name|uri>]",
 			);
 		// A flag where the id belongs is named as a flag, never looked up as a server id (C5); exit 1 stays (NIGHT-DECISIONS 2).
 		if (id.startsWith("-")) return fail(1, `unknown flag: ${id}`);

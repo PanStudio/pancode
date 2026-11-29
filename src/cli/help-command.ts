@@ -84,11 +84,10 @@ const DEFAULT_ACTION_GROUPS = new Set([
 	"agents",
 	"tasks",
 	"claims",
-	"components",
 	"semantic",
 	"auth",
 	"config",
-	"models",
+	"usage",
 ]);
 
 /** C1: private wire entries, exempt from the `--help` rule. */
@@ -404,7 +403,7 @@ const ROOT_FLAGS = [
 		name: "--no-context-files",
 		aliases: ["-nc"],
 		value: "boolean",
-		placement: "both",
+		placement: "root",
 		persistence: "ephemeral",
 		appliesTo: ["run", "acp"],
 	},

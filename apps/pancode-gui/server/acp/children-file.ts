@@ -5,7 +5,7 @@ import { setTimeout } from "node:timers/promises";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { Id } from "../../contracts/common.js";
-import { processBirthToken } from "../pancode/http-shims.js";
+import { ownerIdentity, processBirthToken } from "../pancode/http-shims.js";
 import { childRunning, signalRecordedChild } from "../process-policy.js";
 import { AppProblem } from "../services/problem.js";
 import { type AppFiles, ownerDead } from "../state/files.js";
@@ -14,8 +14,11 @@ const nullableToken = Type.Union([Type.String(), Type.Null()]);
 const Row = Type.Object(
 	{
 		ownerId: Id,
+		ownerHost: Type.String(),
 		ownerPid: Type.Integer({ minimum: 1 }),
 		ownerBirthToken: nullableToken,
+		ownerPidNs: nullableToken,
+		ownerBootId: nullableToken,
 		pid: Type.Integer({ minimum: 1 }),
 		birthToken: nullableToken,
 		sessionId: Id,
@@ -27,8 +30,25 @@ const Row = Type.Object(
 export type ChildRow = Static<typeof Row>;
 const Rows = Type.Array(Row);
 export class ChildrenFile {
-	readonly owner = { ownerId: randomUUID(), ownerPid: process.pid, ownerBirthToken: processBirthToken() };
-	constructor(private readonly files: AppFiles) {}
+	readonly owner: {
+		ownerId: string;
+		ownerHost: string;
+		ownerPid: number;
+		ownerBirthToken: string | null;
+		ownerPidNs: string | null;
+		ownerBootId: string | null;
+	};
+	constructor(private readonly files: AppFiles) {
+		const identity = ownerIdentity();
+		this.owner = {
+			ownerId: randomUUID(),
+			ownerHost: identity.host,
+			ownerPid: identity.pid,
+			ownerBirthToken: identity.birthToken,
+			ownerPidNs: identity.pidNs,
+			ownerBootId: identity.bootId,
+		};
+	}
 	async rows() {
 		const rows = await this.files.read("children");
 		if (!Value.Check(Rows, rows))
@@ -69,7 +89,13 @@ export class ChildrenFile {
 		});
 	}
 	orphan(row: ChildRow) {
-		return ownerDead({ pid: row.ownerPid, birth: row.ownerBirthToken });
+		return ownerDead({
+			host: row.ownerHost,
+			pid: row.ownerPid,
+			birth: row.ownerBirthToken,
+			pidNs: row.ownerPidNs,
+			bootId: row.ownerBootId,
+		});
 	}
 	async reap(row: ChildRow) {
 		// Recheck both identities immediately before each signal. No row means no candidate.

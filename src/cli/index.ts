@@ -84,7 +84,7 @@ Usage:
   pancode version [--json]     print the PanCode version (also --version, -v)
 
 Sessions and fleet runs:
-  pancode session <verb>       list, show, export, fork, compact, rename, rm or terminate sessions
+  pancode session <verb>       list, show, export, fork, compact, rename, remove or terminate sessions
   pancode fleet <verb>         run playbooks; list, wait on, verify, land or cancel runs; admission
   pancode playbook <verb>      list, author, validate, and graph playbooks
   pancode evidence list|inspect <runId>  list runs or inspect one run's sealed evidence
@@ -93,7 +93,7 @@ Sessions and fleet runs:
 Setup:
   pancode configure            guided setup for connections, models and settings
   pancode connections          list configured connections, health, auth, and capabilities
-  pancode models [search]      list models for configured connections
+  pancode models [<search>]    list models for configured connections
   pancode auth <verb>          list, check, sign in to or sign out of connections and runtimes
   pancode config inspect [--json]  inspect effective customization and provenance
   pancode doctor [--fix]       diagnose state; --fix creates or repairs it

@@ -458,7 +458,7 @@ async function runCompact(operands: string[], json: boolean): Promise<number> {
 			["compact"],
 			rest[0] !== undefined
 				? unexpected(rest[0])
-				: "usage: pancode claims compact [--prune-superseded-before <iso-date>] [--dry-run]",
+				: "usage: pancode claims compact [--prune-superseded-before <iso-date>] [--dry-run] [--json]",
 			json,
 		);
 	let cited: Set<string> | undefined;
