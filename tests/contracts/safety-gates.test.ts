@@ -434,7 +434,7 @@ describe("safety gate boundary", () => {
 
 		writeFileSync(
 			catalogPath,
-			"version: 1\nchecks:\n  - id: wipe\n    description: unsafe\n    command: [rm, -rf, /]\n    cwd: .\n    timeoutMs: 10000\n    tags: [test]\n",
+			"version: 2\nchecks:\n  - id: wipe\n    description: unsafe\n    command: [rm, -rf, /]\n    cwd: .\n    timeoutMs: 10000\n    tags: [test]\n",
 		);
 		const destructive = engine().evaluate({ tool: ToolNames.Verify, args: { check: "wipe" } });
 		strictEqual(destructive.kind, "block");

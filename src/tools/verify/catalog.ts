@@ -24,9 +24,8 @@ import {
 } from "./reproduce.js";
 
 export const PROJECT_VERIFIER_CATALOG_RELATIVE_PATH = ".pancode/verifiers.yaml";
-/** The version this build writes. Version 1 files still load; every check there is `kind: command`. */
+/** The catalog version this build reads and writes. */
 export const PROJECT_VERIFIER_CATALOG_VERSION = 2;
-const SUPPORTED_CATALOG_VERSIONS: ReadonlyArray<number> = [1, PROJECT_VERIFIER_CATALOG_VERSION];
 
 /** Public schema limits. Diagnostics cite these values instead of hiding policy. */
 export const PROJECT_VERIFIER_CATALOG_CAPS = Object.freeze({
@@ -169,7 +168,7 @@ const KIND_FIELDS = [
 		...BROWSER_CATALOG_FIELDS,
 	]),
 ];
-const CHECK_FIELDS_V2 = new Set([...CHECK_FIELDS, "kind", "runs", "proof", ...KIND_FIELDS]);
+const KNOWN_CHECK_FIELDS = new Set([...CHECK_FIELDS, "kind", "runs", "proof", ...KIND_FIELDS]);
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 const SHELL_EXECUTABLES = new Set([
 	"bash",
@@ -355,14 +354,12 @@ function validateBrowserCheck(value: Record<string, unknown>, location: string):
 }
 
 /**
- * The kind-specific fields of one check. Version 1 admits no such field, so a
- * version-1 check is always `command`. Under version 2 the kind gates which
- * parameters may appear, and each kind requires its own.
+ * The kind-specific fields of one check. The kind, `command` when absent, gates which parameters may appear, and each
+ * kind requires its own.
  */
 function validateCheckKind(
 	value: Record<string, unknown>,
 	location: string,
-	version: number,
 ): Pick<DeclaredCheck, "kind" | "numeric" | "perf" | "reproduce" | "browser"> | Error {
 	const kindValue = Object.hasOwn(value, "kind") ? value.kind : "command";
 	if (typeof kindValue !== "string" || !(DECLARED_CHECK_KINDS as ReadonlyArray<string>).includes(kindValue)) {
@@ -379,7 +376,6 @@ function validateCheckKind(
 	};
 	const stray = KIND_FIELDS.filter((field) => present(field) && !accepted[kind].includes(field));
 	if (stray.length > 0) return new Error(`${location} kind '${kind}' does not accept ${stray.join(", ")}`);
-	if (version === 1 && kind !== "command") return new Error(`${location}.kind requires catalog version 2`);
 	if (kind === "command") return { kind };
 	if (kind === "browser") {
 		const browser = validateBrowserCheck(value, location);
@@ -584,12 +580,11 @@ export function parseProjectVerifierCatalogText(
 	const rootUnknown = unknownFields(parsed, ROOT_FIELDS);
 	if (rootUnknown.length > 0) return catalogDiagnostic(`root has unknown field(s): ${rootUnknown.join(", ")}`);
 	if (!Object.hasOwn(parsed, "version")) return catalogDiagnostic("root.version is required");
-	if (typeof parsed.version !== "number" || !SUPPORTED_CATALOG_VERSIONS.includes(parsed.version)) {
+	if (parsed.version !== PROJECT_VERIFIER_CATALOG_VERSION) {
 		return catalogDiagnostic(
-			`unsupported version ${JSON.stringify(parsed.version)}; supported versions are ${SUPPORTED_CATALOG_VERSIONS.join(" and ")}`,
+			`unsupported version ${JSON.stringify(parsed.version)}; this build reads version ${PROJECT_VERIFIER_CATALOG_VERSION}`,
 		);
 	}
-	const version = parsed.version;
 	if (!Object.hasOwn(parsed, "checks")) return catalogDiagnostic("root.checks is required");
 	if (!Array.isArray(parsed.checks)) return catalogDiagnostic("root.checks must be an array");
 	if (parsed.checks.length > PROJECT_VERIFIER_CATALOG_CAPS.checks) {
@@ -602,7 +597,7 @@ export function parseProjectVerifierCatalogText(
 	for (const [index, value] of parsed.checks.entries()) {
 		const location = `checks[${index}]`;
 		if (!isRecord(value)) return catalogDiagnostic(`${location} must be an object`);
-		const checkUnknown = unknownFields(value, version === 1 ? CHECK_FIELDS : CHECK_FIELDS_V2);
+		const checkUnknown = unknownFields(value, KNOWN_CHECK_FIELDS);
 		if (checkUnknown.length > 0) {
 			return catalogDiagnostic(`${location} has unknown field(s): ${checkUnknown.join(", ")}`);
 		}
@@ -634,7 +629,7 @@ export function parseProjectVerifierCatalogText(
 		if (timeoutMs instanceof Error) return catalogDiagnostic(timeoutMs.message);
 		const tags = validateTags(value.tags, `${location}.tags`);
 		if (tags instanceof Error) return catalogDiagnostic(tags.message);
-		const kindFields = validateCheckKind(value, location, version);
+		const kindFields = validateCheckKind(value, location);
 		if (kindFields instanceof Error) return catalogDiagnostic(kindFields.message);
 		let proof: DeclaredProof | undefined;
 		if (Object.hasOwn(value, "proof")) {
