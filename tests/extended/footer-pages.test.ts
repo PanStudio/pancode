@@ -337,7 +337,7 @@ test("compact quota stays beside the selected model while workspace and rotating
 	const snapshot = state();
 	snapshot.workspace.dirty = true;
 	snapshot.quotaRoute = { runtimeId: "claude-code", wireModelId: "claude-opus" };
-	snapshot.session.target = "Claude · claude-opus";
+	snapshot.session.connection = "Claude · claude-opus";
 	snapshot.quota = [
 		{
 			provider: "claude-code",

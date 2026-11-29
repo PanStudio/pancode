@@ -109,11 +109,11 @@ test("a detected chat route saves configure's descriptor only when no chat choic
 	registerBuiltinRuntimes(registry);
 	const runtime = registry.get("openai");
 	assert.ok(runtime);
-	const target = buildDescriptor(runtime, "openai", { model: "gpt-6-luna", apiKeyEnv: "OPENAI_API_KEY" });
-	const route = { source: "OPENAI_API_KEY", runtime, target, model: "gpt-6-luna" };
+	const connection = buildDescriptor(runtime, "openai", { model: "gpt-6-luna", apiKeyEnv: "OPENAI_API_KEY" });
+	const route = { source: "OPENAI_API_KEY", runtime, connection, model: "gpt-6-luna" };
 	const first = useDetectedChatRoute(readSettings(), route);
 	assert.equal(first.persisted, true);
-	assert.deepEqual(readSettings().connections, [target]);
+	assert.deepEqual(readSettings().connections, [connection]);
 	assert.equal(readSettings().chat.model, route.model);
 	delete process.env.ANTHROPIC_API_KEY;
 	writeFileSync(
@@ -154,7 +154,7 @@ test("headless borrowing counts model-less keys and takes --model for the only o
 	});
 	const several = await headlessChatRoute(readSettings());
 	assert.equal(several.kind, "several");
-	assert.deepEqual(several.kind === "several" ? several.routes.map((route) => route.target.id).sort() : [], [
+	assert.deepEqual(several.kind === "several" ? several.routes.map((route) => route.connection.id).sort() : [], [
 		"modelless",
 		"openai",
 	]);
@@ -231,12 +231,12 @@ test("headless borrowing never takes a saved copilot target, whatever memory poi
 		const found = await headlessChatRoute(readSettings(), undefined, { model: "dynamo/x" });
 		const ids =
 			found.kind === "one"
-				? [found.route.target.id]
+				? [found.route.connection.id]
 				: found.kind === "several"
-					? found.routes.map((r) => r.target.id)
+					? found.routes.map((r) => r.connection.id)
 					: [];
 		assert.ok(!ids.includes("copilot"), `memory ${memory}: ${found.kind} ${ids.join(",")}`);
-		if (memory !== "litellm") assert.equal(found.kind === "one" ? found.route.target.id : found.kind, "litellm");
+		if (memory !== "litellm") assert.equal(found.kind === "one" ? found.route.connection.id : found.kind, "litellm");
 	}
 });
 

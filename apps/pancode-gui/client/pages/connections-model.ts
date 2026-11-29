@@ -33,13 +33,13 @@ export function connectionOperationView(operation: Operation): { heading: string
 	let outcome = STATUS_WORD[operation.status];
 	if (operation.kind === "connections.probe" && operation.status === "succeeded" && "connections" in operation.result) {
 		const { id, probe } = operation.result;
-		const target = operation.result.connections.connections.find((row) => row.id === id);
+		const connection = operation.result.connections.connections.find((row) => row.id === id);
 		outcome =
 			probe?.reason === "component-missing"
 				? "component not installed"
-				: target === undefined || target.health === "unknown"
+				: connection === undefined || connection.health === "unknown"
 					? "reachability unknown"
-					: target.available && (target.health === "healthy" || target.health === "degraded")
+					: connection.available && (connection.health === "healthy" || connection.health === "degraded")
 						? "reachable"
 						: "not reachable";
 	}
@@ -50,14 +50,14 @@ export function connectionOperationView(operation: Operation): { heading: string
 }
 
 /** A connection's availability mark; an unknown health says so rather than guessing from the flag. */
-export function connectionAvailability(target: Pick<CliConnection, "health" | "available">): {
+export function connectionAvailability(connection: Pick<CliConnection, "health" | "available">): {
 	tone: StatusTone;
 	label: string;
 } {
-	if (target.health === "unknown") return { tone: "unverified", label: "Availability unknown" };
-	return target.available ? { tone: "success", label: "Available" } : { tone: "warn", label: "Unavailable" };
+	if (connection.health === "unknown") return { tone: "unverified", label: "Availability unknown" };
+	return connection.available ? { tone: "success", label: "Available" } : { tone: "warn", label: "Unavailable" };
 }
 
-export function connectionEndpoint(target: Pick<CliConnection, "url" | "builtIn">): string {
-	return target.url ?? (target.builtIn ? "Built-in endpoint" : "Endpoint not reported");
+export function connectionEndpoint(connection: Pick<CliConnection, "url" | "builtIn">): string {
+	return connection.url ?? (connection.builtIn ? "Built-in endpoint" : "Endpoint not reported");
 }

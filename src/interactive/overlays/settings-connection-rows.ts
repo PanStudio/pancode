@@ -53,17 +53,17 @@ export function connectionRows(
 	options: BuildSettingItemsOptions | undefined,
 ): SettingsCenterItem[] {
 	const providers = options?.providers;
-	const statuses = new Map(providers?.list().map((status) => [status.target.id, status] as const) ?? []);
+	const statuses = new Map(providers?.list().map((status) => [status.connection.id, status] as const) ?? []);
 	const breakers = options?.getRouteBreakers?.() ?? [];
-	return settings.connections.map((target) => {
-		const status = statuses.get(target.id);
+	return settings.connections.map((connection) => {
+		const status = statuses.get(connection.id);
 		const roles = [
-			settings.chat.connection === target.id ? "chat" : null,
-			settings.fleet.default.connection === target.id ? "fleet" : null,
-			settings.context.memory.connection === target.id ? "memory" : null,
+			settings.chat.connection === connection.id ? "chat" : null,
+			settings.fleet.default.connection === connection.id ? "fleet" : null,
+			settings.context.memory.connection === connection.id ? "memory" : null,
 		].filter((role) => role !== null);
 		const health = status?.health.status ?? "unknown";
-		const operation = options?.getTargetOperation?.(target.id) ?? null;
+		const operation = options?.getConnectionOperation?.(connection.id) ?? null;
 		const roleText = roles.length > 0 ? roles.join("+") : GLYPH.none;
 		const healthSegment = connectionHealthSegment(health);
 		const activitySegment: SettingsValueSegment | null = operation
@@ -72,10 +72,10 @@ export function connectionRows(
 					tone: "activity",
 				}
 			: null;
-		const routes = breakers.filter((route) => route.connectionId === target.id);
+		const routes = breakers.filter((route) => route.connectionId === connection.id);
 		const liveHealth = activitySegment ?? routeBreakerSegment(routes) ?? healthSegment;
 		const breakerText = routes.length > 0 ? ` ${GLYPH.sep} Breaker: ${routes.map(routeBreakerPhrase).join("; ")}` : "";
-		const runtime = status?.runtime?.id ?? target.runtime;
+		const runtime = status?.runtime?.id ?? connection.runtime;
 		// A down target's latency is how fast the connection was refused, which read as a healthy `2 ms` beside `down`.
 		const latency =
 			status?.health.latencyMs === null || status?.health.latencyMs === undefined || status.health.status === "down"
@@ -85,30 +85,32 @@ export function connectionRows(
 		const failureReason = status?.health.lastError ?? (!status?.available && status?.reason ? status.reason : null);
 		const valueSegments = [
 			liveHealth,
-			{ text: `  ${target.id}`, tone: "neutral" as const },
+			{ text: `  ${connection.id}`, tone: "neutral" as const },
 			{ text: `  ${roleText}`, tone: "neutral" as const },
 			{ text: `  ${runtime}`, tone: "neutral" as const },
 			{ text: `  ${latency}`, tone: "neutral" as const },
 		];
-		const value = `${health} ${GLYPH.sep} ${target.id} ${GLYPH.sep} ${roleText} ${GLYPH.sep} ${runtime} ${GLYPH.sep} ${latency}${breakerText}`;
-		const item = settingItem(`connections.${target.id}`, value, {
-			label: target.id,
-			description: `URL: ${target.url ?? "(none)"} ${GLYPH.sep} Default model: ${target.defaultModel ?? "(none)"}`,
+		const value = `${health} ${GLYPH.sep} ${connection.id} ${GLYPH.sep} ${roleText} ${GLYPH.sep} ${runtime} ${GLYPH.sep} ${latency}${breakerText}`;
+		const item = settingItem(`connections.${connection.id}`, value, {
+			label: connection.id,
+			description: `URL: ${connection.url ?? "(none)"} ${GLYPH.sep} Default model: ${connection.defaultModel ?? "(none)"}`,
 			// A target with no failure says nothing about one; `Failure reason: none` read as a failure at a glance.
 			help: `Last probe: ${lastProbe}${failureReason === null ? "" : ` ${GLYPH.sep} Failure reason: ${failureReason}`}${breakerText}`,
-			submenu: connectionActionsSubmenu(target.id, options),
-			affordance: options?.connectTarget ? "Enter: use, connect, probe, edit, remove" : "Enter: use, probe, edit, remove",
+			submenu: connectionActionsSubmenu(connection.id, options),
+			affordance: options?.connectConnection
+				? "Enter: use, connect, probe, edit, remove"
+				: "Enter: use, probe, edit, remove",
 			presentationKind: "status",
 			valueSegments,
 		});
-		item.targetConsole = {
+		item.connectionConsole = {
 			health: liveHealth,
-			id: target.id,
+			id: connection.id,
 			roles: roleText,
 			runtime,
 			latency,
-			url: target.url ?? "(none)",
-			defaultModel: target.defaultModel ?? "(none)",
+			url: connection.url ?? "(none)",
+			defaultModel: connection.defaultModel ?? "(none)",
 			lastProbe,
 			failureReason: failureReason ?? "none",
 		};
@@ -176,17 +178,17 @@ export function fleetEndpointRows(providers: ProvidersContract | undefined): Set
 		// A damaged capacity file belongs to admission. Settings still shows the configured limits.
 	}
 	const capacities = endpointCapacitiesForStatuses(providers.list());
-	const targetsByEndpoint = new Map<string, string[]>();
+	const connectionsByEndpoint = new Map<string, string[]>();
 	for (const status of providers.list()) {
 		const endpoint = endpointCapacityForStatus(status);
 		if (endpoint === null) continue;
-		targetsByEndpoint.set(endpoint.key, [...(targetsByEndpoint.get(endpoint.key) ?? []), status.target.id]);
+		connectionsByEndpoint.set(endpoint.key, [...(connectionsByEndpoint.get(endpoint.key) ?? []), status.connection.id]);
 	}
 	return Object.entries(capacities).map(([key, endpoint]) => {
 		const slots = `slots ${usage[key] ?? 0}/${endpoint.limit}`;
 		return settingItem(`fleet.endpoints.${key}`, slots, {
 			label: `endpoint ${endpoint.label}`,
-			description: `Connections: ${(targetsByEndpoint.get(key) ?? []).join(", ")} ${GLYPH.sep} Limit source: ${endpoint.source}`,
+			description: `Connections: ${(connectionsByEndpoint.get(key) ?? []).join(", ")} ${GLYPH.sep} Limit source: ${endpoint.source}`,
 			affordance: "read-only inference endpoint capacity",
 			readOnly: true,
 			presentationKind: "status",

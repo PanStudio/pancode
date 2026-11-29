@@ -47,7 +47,7 @@ test("deployment discovery stays read-only, separates credentials, and invalidat
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	root = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-	const target: ConnectionDescriptor = {
+	const connection: ConnectionDescriptor = {
 		id: "native",
 		runtime: "llamacpp",
 		url: `${root}/native/v1`,
@@ -56,19 +56,19 @@ test("deployment discovery stays read-only, separates credentials, and invalidat
 		},
 	};
 	try {
-		const binding = target.cache?.deployment;
+		const binding = connection.cache?.deployment;
 		ok(binding);
-		const ready = await observeCacheDeployment(target, "model");
+		const ready = await observeCacheDeployment(connection, "model");
 		strictEqual(ready.warm, "bounded");
 		strictEqual(ready.epoch, null, "build identity is not a restart epoch");
 		strictEqual(ready.administration, "unsupported");
 		deepStrictEqual(ready.requestControls, ["cache_prompt"]);
 		busy = true;
-		strictEqual((await observeCacheDeployment(target, "model")).reason, "endpoint-busy-or-unknown");
+		strictEqual((await observeCacheDeployment(connection, "model")).reason, "endpoint-busy-or-unknown");
 		busy = false;
 		state = "sleeping";
 		requests.length = 0;
-		strictEqual((await observeCacheDeployment(target, "model")).reason, "model-not-loaded");
+		strictEqual((await observeCacheDeployment(connection, "model")).reason, "model-not-loaded");
 		deepStrictEqual(
 			requests.map((r) => r.path),
 			["/native/props", "/native/models"],
@@ -76,10 +76,10 @@ test("deployment discovery stays read-only, separates credentials, and invalidat
 		);
 		state = "loaded";
 		build = "replaced-build";
-		strictEqual((await observeCacheDeployment(target, "model")).reason, "deployment-build-mismatch");
+		strictEqual((await observeCacheDeployment(connection, "model")).reason, "deployment-build-mismatch");
 		build = "b1-c841aee";
 		const gateway: ConnectionDescriptor = {
-			...target,
+			...connection,
 			runtime: "litellm",
 			url: `${root}/gateway`,
 			cache: { deployment: { ...binding, routerDeploymentId: "deployment-A" } },
@@ -104,7 +104,7 @@ test("deployment discovery stays read-only, separates credentials, and invalidat
 		strictEqual((await observeCacheDeployment(gateway, "route/model")).reason, "gateway-route-mismatch");
 		strictEqual(requests.length, 1, "route failover prevents native discovery");
 		const vllm: ConnectionDescriptor = {
-			...target,
+			...connection,
 			runtime: "vllm",
 			cache: { deployment: { ...binding, backend: "vllm", build: "0.10.0" } },
 		};

@@ -177,13 +177,13 @@ async function testBeforeSave(wizard: Wizard, answers: Answers, send: SendChatTe
 	for (;;) {
 		wizard.presenter.note(`Testing ${label} ...`);
 		wizard.host?.waiting?.(`Testing ${label}…`);
-		const target = draftDescriptor(answers, runtime, true);
+		const connection = draftDescriptor(answers, runtime, true);
 		const apiKey =
 			answers.apiKeyLiteral ??
 			(answers.credential === "env" && answers.apiKeyEnv ? process.env[answers.apiKeyEnv] : undefined);
 		const outcome: ChatTestOutcome = await send({
 			runtime,
-			target,
+			connection,
 			model,
 			...(apiKey !== undefined && apiKey !== "" ? { apiKey } : {}),
 		});

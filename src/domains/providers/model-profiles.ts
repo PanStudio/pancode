@@ -395,15 +395,15 @@ export function compareConfiguredModelProfiles(
 	fallback: Pick<KnowledgeBase, "lookup">,
 ): ProfileComparison[] {
 	const rows: ProfileComparison[] = [];
-	for (const target of settings.connections) {
+	for (const connection of settings.connections) {
 		const models = new Set<string>();
-		if (target.defaultModel?.trim()) models.add(target.defaultModel.trim());
-		if (settings.chat.connection === target.id && settings.chat.model?.trim()) models.add(settings.chat.model.trim());
+		if (connection.defaultModel?.trim()) models.add(connection.defaultModel.trim());
+		if (settings.chat.connection === connection.id && settings.chat.model?.trim()) models.add(settings.chat.model.trim());
 		for (const route of [settings.fleet.default, ...Object.values(settings.fleet.profiles), settings.context.memory]) {
-			if (route.connection === target.id && route.model?.trim()) models.add(route.model.trim());
+			if (route.connection === connection.id && route.model?.trim()) models.add(route.model.trim());
 		}
 		for (const modelId of models.size ? models : [null]) {
-			const profile = modelId ? (profiles.lookup(modelId, target.runtime)?.profile ?? null) : null;
+			const profile = modelId ? (profiles.lookup(modelId, connection.runtime)?.profile ?? null) : null;
 			const old = modelId ? (fallback.lookup(modelId)?.entry ?? null) : null;
 			const differentFields: string[] = [];
 			if (profile && old) {
@@ -414,8 +414,8 @@ export function compareConfiguredModelProfiles(
 				}
 			}
 			rows.push({
-				connectionId: target.id,
-				runtimeId: target.runtime,
+				connectionId: connection.id,
+				runtimeId: connection.runtime,
 				modelId,
 				profileId: profile?.id ?? null,
 				fallbackFamily: old?.family ?? null,

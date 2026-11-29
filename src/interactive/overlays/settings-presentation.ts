@@ -299,7 +299,7 @@ const VALUE_DEMAND_CEILING = 22;
  * chip, since only the chip is ever dropped whole.
  */
 export function settingRowDemand(theme: PancodeTheme, item: SettingsCenterItem, state: SettingRowState): number {
-	if (item.presentationKind === "group-header" || isConnectionsCta(item) || item.targetConsole) return 0;
+	if (item.presentationKind === "group-header" || isConnectionsCta(item) || item.connectionConsole) return 0;
 	const origin = state.pending ? "preview" : originChip(state.origin);
 	if (origin === null) return 0;
 	return visibleWidth(stripTerminalSequences(settingValueText(theme, item, state))) + 2 + visibleWidth(origin);
@@ -370,7 +370,7 @@ export function clippedSettingValue(
 	labelWidth: number,
 	state: SettingRowState,
 ): string | null {
-	if (item.presentationKind === "group-header" || isConnectionsCta(item) || item.targetConsole) return null;
+	if (item.presentationKind === "group-header" || isConnectionsCta(item) || item.connectionConsole) return null;
 	const shown = stripTerminalSequences(settingValueText(theme, item, state));
 	const { valueWidth } = valueRowLayout({ labelWidth, width });
 	// A row built from segments (a profile, a node) may arrive already
@@ -437,7 +437,7 @@ export function renderConnectionTable(
 	width: number,
 	labelWidth: number,
 ): { lines: string[]; starts: number[] } {
-	const targets = items.filter((item) => item.targetConsole !== undefined);
+	const connections = items.filter((item) => item.connectionConsole !== undefined);
 	const table = tableRows(
 		theme,
 		{
@@ -450,8 +450,8 @@ export function renderConnectionTable(
 				{ label: "Type", min: 4, priority: 4 },
 				{ label: "Latency", min: 5, priority: 6, align: "right" },
 			],
-			rows: targets.map((item) => {
-				const console = item.targetConsole;
+			rows: connections.map((item) => {
+				const console = item.connectionConsole;
 				const focused = item.id === selectedId;
 				if (!console) return [];
 				return [
@@ -475,10 +475,10 @@ export function renderConnectionTable(
 		starts.push(lines.length);
 		if (item.id === "connections") {
 			// Column names over no connection would read as the action row's columns.
-			if (targets.length > 0) lines.push(...table.slice(0, 2));
+			if (connections.length > 0) lines.push(...table.slice(0, 2));
 			continue;
 		}
-		if (item.targetConsole) {
+		if (item.connectionConsole) {
 			const line = table[2 + targetIndex];
 			targetIndex += 1;
 			if (line !== undefined) lines.push(line);

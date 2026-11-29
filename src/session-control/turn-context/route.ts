@@ -36,7 +36,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 			requireTools: false,
 			requireOutputBudget: true,
 		});
-		return resolved.ok ? resolved.target : null;
+		return resolved.ok ? resolved.connection : null;
 	};
 
 	/**
@@ -87,7 +87,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		let onChatRoute = true;
 		try {
 			const { ref } = resolveModelReference(compactionModel, shared.deps.providers, { use: "chat" });
-			if (ref) onChatRoute = ref.target === agentRuntime.connectionId && ref.model === agentRuntime.wireModelId;
+			if (ref) onChatRoute = ref.connection === agentRuntime.connectionId && ref.model === agentRuntime.wireModelId;
 		} catch {
 			// An invalid reference fails the summary itself; the trigger keeps the chat route's reserve.
 		}
@@ -168,7 +168,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		const { model, runtimeResolution } = synthesized;
 		return routeCompaction(
 			{
-				connectionId: resolved.target.id,
+				connectionId: resolved.connection.id,
 				wireModelId: resolved.wireModelId,
 				runtimeResolution: {
 					...runtimeResolution,

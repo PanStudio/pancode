@@ -124,8 +124,8 @@ export function selectConnectionSubmenu(providers: ProvidersContract): SettingSu
 			return textInputSubmenu("Type connection id")(currentValue, done);
 		}
 		const items = statuses.map((status) => ({
-			value: status.target.id,
-			label: `${status.target.id} (${status.target.url ?? "no url"})`,
+			value: status.connection.id,
+			label: `${status.connection.id} (${status.connection.url ?? "no url"})`,
 		}));
 		return selectListSubmenu("Select connection", items)(currentValue, done);
 	};
@@ -137,8 +137,8 @@ export function selectOptionalBackgroundConnectionSubmenu(providers: ProvidersCo
 		const items = [
 			{ value: "(unset)", label: "Chat route (no memory model set)" },
 			...statuses.map((status) => ({
-				value: status.target.id,
-				label: `${status.target.id} (${status.target.url ?? "no url"})`,
+				value: status.connection.id,
+				label: `${status.connection.id} (${status.connection.url ?? "no url"})`,
 			})),
 		];
 		const note =
@@ -149,11 +149,11 @@ export function selectOptionalBackgroundConnectionSubmenu(providers: ProvidersCo
 
 export function selectModelSubmenu(
 	providers: ProvidersContract,
-	getActiveTarget: () => string | undefined,
+	getActiveConnection: () => string | undefined,
 ): SettingSubmenuBuilder {
 	return (currentValue: string, done: (val?: string) => void) => {
-		const connectionId = getActiveTarget();
-		const status = providers.list().find((s) => s.target.id === connectionId);
+		const connectionId = getActiveConnection();
+		const status = providers.list().find((s) => s.connection.id === connectionId);
 		const models = status ? modelsForConnection(status) : [];
 		if (models.length === 0) {
 			return textInputSubmenu(
@@ -307,7 +307,7 @@ function scopedModelEntryDetail(providers: ProvidersContract, status: Connection
 	if (!model) {
 		return `${scopedModelCapabilityDetail(status.capabilities)} ${GLYPH.sep} connection-level scope uses this connection's default model when switching connections`;
 	}
-	const resolved = resolveModelRuntimeCapabilitiesForProviders(providers, status.target.id, model);
+	const resolved = resolveModelRuntimeCapabilitiesForProviders(providers, status.connection.id, model);
 	return resolved
 		? scopedModelCapabilityDetail(resolved.capabilities, resolved.thinking.display)
 		: `${scopedModelCapabilityDetail(status.capabilities)} ${GLYPH.sep} model details unresolved`;
@@ -321,19 +321,19 @@ function buildScopedModelChecklistRows(
 	const availableRefs = new Set<string>();
 	if (providers) {
 		for (const status of providers.list()) {
-			const targetRef = status.target.id;
-			rows.push({ kind: "group", label: `Connection ${GLYPH.sep} ${targetRef}` });
-			availableRefs.add(targetRef);
+			const connectionRef = status.connection.id;
+			rows.push({ kind: "group", label: `Connection ${GLYPH.sep} ${connectionRef}` });
+			availableRefs.add(connectionRef);
 			rows.push({
 				kind: "entry",
-				key: `available:${targetRef}`,
-				ref: targetRef,
-				label: `${targetRef} (all models)`,
+				key: `available:${connectionRef}`,
+				ref: connectionRef,
+				label: `${connectionRef} (all models)`,
 				detail: scopedModelEntryDetail(providers, status, null),
 				available: true,
 			});
 			for (const model of modelsForConnection(status)) {
-				const ref = `${targetRef}/${model}`;
+				const ref = `${connectionRef}/${model}`;
 				if (availableRefs.has(ref)) continue;
 				availableRefs.add(ref);
 				rows.push({
@@ -529,16 +529,16 @@ export function profileConnectionChoices(
 	providers: ProvidersContract | undefined,
 ): Array<{ value: string; label: string }> {
 	if (!providers)
-		return live().connections.map((target) => ({
-			value: target.id,
-			label: target.id,
+		return live().connections.map((connection) => ({
+			value: connection.id,
+			label: connection.id,
 		}));
 	return providers
 		.list()
 		.filter((status) => status.runtime !== null && isConnectionEligibleRuntime(status.runtime))
 		.map((status) => ({
-			value: status.target.id,
-			label: `${status.target.id} (${status.target.url ?? "no url"})`,
+			value: status.connection.id,
+			label: `${status.connection.id} (${status.connection.url ?? "no url"})`,
 		}));
 }
 
@@ -557,19 +557,20 @@ export function connectionActionsSubmenu(
 ): SettingSubmenuBuilder {
 	const providers = options?.providers;
 	const requestRefresh = options?.requestRefresh;
-	const connectTarget = options?.connectTarget;
+	const connectConnection = options?.connectConnection;
 	return (currentValue: string, done: (val?: string) => void) => {
-		const status = providers?.list().find((entry) => entry.target.id === connectionId);
-		const target = status?.target ?? options?.getSettings?.().connections.find((entry) => entry.id === connectionId);
+		const status = providers?.list().find((entry) => entry.connection.id === connectionId);
+		const connection =
+			status?.connection ?? options?.getSettings?.().connections.find((entry) => entry.id === connectionId);
 		const runtime = status?.runtime ?? null;
 		const chatEligible = !providers || (runtime !== null && isOrchestratorEligibleRuntime(runtime));
 		// A key PanCode stored can always be replaced from this menu. Once the target refused it, Connect itself asks for the new one.
 		const storedKey =
-			target !== undefined &&
+			connection !== undefined &&
 			runtime !== null &&
 			runtime.auth === "api-key" &&
-			connectionRequiresAuth(target, runtime) &&
-			providers?.auth?.statusForConnection?.(target, runtime).source === "stored-api-key";
+			connectionRequiresAuth(connection, runtime) &&
+			providers?.auth?.statusForConnection?.(connection, runtime).source === "stored-api-key";
 		const keyRefused = storedKey && status?.health.credentialRefused === true;
 		const items = [
 			...(chatEligible
@@ -581,7 +582,7 @@ export function connectionActionsSubmenu(
 						},
 					]
 				: []),
-			...(connectTarget
+			...(connectConnection
 				? [
 						{
 							value: "connect",
@@ -612,7 +613,7 @@ export function connectionActionsSubmenu(
 						},
 					]
 				: []),
-			...(options?.editTarget
+			...(options?.editConnection
 				? [{ value: "edit", label: "Edit URL, runtime and default model", presentationKind: "action" as const }]
 				: []),
 			{
@@ -621,7 +622,7 @@ export function connectionActionsSubmenu(
 				presentationKind: "destructive-action" as const,
 			},
 		];
-		const details = `URL: ${target?.url ?? "(none)"} ${GLYPH.sep} Default model: ${target?.defaultModel ?? "(none)"} ${GLYPH.sep} Last probe: ${status?.health.lastCheckAt ? clockLocal(status.health.lastCheckAt) : "never"} ${(() => {
+		const details = `URL: ${connection?.url ?? "(none)"} ${GLYPH.sep} Default model: ${connection?.defaultModel ?? "(none)"} ${GLYPH.sep} Last probe: ${status?.health.lastCheckAt ? clockLocal(status.health.lastCheckAt) : "never"} ${(() => {
 			const reason = status?.health.lastError ?? (!status?.available && status?.reason ? status.reason : null);
 			return reason === null ? "" : ` ${GLYPH.sep} Failure reason: ${reason}`;
 		})()}`;
@@ -634,21 +635,21 @@ export function connectionActionsSubmenu(
 			const refresh = (): void => requestRefresh?.();
 			if (value === "edit") {
 				done();
-				options?.editTarget?.(connectionId);
+				options?.editConnection?.(connectionId);
 				return;
 			}
-			if ((value === "connect" || value === "replace-key") && connectTarget) {
+			if ((value === "connect" || value === "replace-key") && connectConnection) {
 				done();
 				const operationToken = {};
-				options?.onTargetOperationChange?.(connectionId, "connect", operationToken);
+				options?.onConnectionOperationChange?.(connectionId, "connect", operationToken);
 				refresh();
 				const settle = (): void => {
-					options?.onTargetOperationChange?.(connectionId, null, operationToken);
+					options?.onConnectionOperationChange?.(connectionId, null, operationToken);
 					refresh();
 				};
 				try {
 					const connecting =
-						value === "replace-key" ? connectTarget(connectionId, { replaceKey: true }) : connectTarget(connectionId);
+						value === "replace-key" ? connectConnection(connectionId, { replaceKey: true }) : connectConnection(connectionId);
 					void Promise.resolve(connecting).then(settle, settle);
 				} catch {
 					settle();
@@ -658,10 +659,10 @@ export function connectionActionsSubmenu(
 			if (value !== "probe" || !providers) return done(value);
 			done();
 			const operationToken = {};
-			options?.onTargetOperationChange?.(connectionId, "probe", operationToken);
+			options?.onConnectionOperationChange?.(connectionId, "probe", operationToken);
 			refresh();
 			const settle = (): void => {
-				options?.onTargetOperationChange?.(connectionId, null, operationToken);
+				options?.onConnectionOperationChange?.(connectionId, null, operationToken);
 				refresh();
 			};
 			try {

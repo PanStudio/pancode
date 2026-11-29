@@ -204,17 +204,17 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 
 	it("resolves each new CLI as a worker target while keeping it out of main-agent selection", () => {
 		for (const runtime of [codexCliRuntime, opencodeCliRuntime, piCliRuntime]) {
-			const target = { id: runtime.id, runtime: runtime.id, defaultModel: runtime.knownModels?.[0] };
+			const connection = { id: runtime.id, runtime: runtime.id, defaultModel: runtime.knownModels?.[0] };
 			const providers = {
-				getConnection: (id: string) => (id === target.id ? target : null),
+				getConnection: (id: string) => (id === connection.id ? connection : null),
 				getRuntime: (id: string) => (id === runtime.id ? runtime : null),
 				getDetectedReasoning: () => null,
 				list: () => [],
 				knowledgeBase: { lookup: () => null, entries: () => [] },
 			} as unknown as ProvidersContract;
-			const dispatch = resolveRuntimeConnection(providers, { connectionId: target.id, use: "dispatch" });
+			const dispatch = resolveRuntimeConnection(providers, { connectionId: connection.id, use: "dispatch" });
 			ok(dispatch.ok, `${runtime.id}: ${dispatch.diagnostics.map((item) => item.message).join("; ")}`);
-			const main = resolveRuntimeConnection(providers, { connectionId: target.id, use: "orchestrator" });
+			const main = resolveRuntimeConnection(providers, { connectionId: connection.id, use: "orchestrator" });
 			equal(main.ok, false);
 		}
 	});

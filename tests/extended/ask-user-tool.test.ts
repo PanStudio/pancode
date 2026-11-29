@@ -654,10 +654,10 @@ describe("ask_user tool", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat.prewarm = false;
 		const context = dispatchStubContext({ settings });
-		const target = settings.connections[0];
-		ok(target);
-		settings.chat.connection = target.id;
-		settings.chat.model = target.defaultModel ?? "gpt-4o";
+		const connection = settings.connections[0];
+		ok(connection);
+		settings.chat.connection = connection.id;
+		settings.chat.model = connection.defaultModel ?? "gpt-4o";
 		const registry = createRegistry({ safety: createWorkerSafety(), autonomy: () => "default" });
 		registerAllTools(registry, {
 			mcpCapabilities: false,
@@ -703,7 +703,7 @@ describe("ask_user tool", () => {
 			getSettings: () => settings,
 			getAutonomy: () => "default",
 			providers: context.getContract("providers") as ProvidersContract,
-			knownTargets: () => new Set([target.id]),
+			knownTargets: () => new Set([connection.id]),
 			session,
 			bus: context.bus,
 			readSessionEntries: () => entries,

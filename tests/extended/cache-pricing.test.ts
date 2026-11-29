@@ -43,8 +43,8 @@ test("local energy counts overlapping calls once and splits only the shared span
 test("catalog synthesis preserves SDK context price tiers and explicit target prices replace them", () => {
 	const catalog = getCatalogModelForRuntime("openai", "gpt-5.4");
 	ok(catalog?.cost.tiers?.length);
-	const target = { id: "api", runtime: "openai" };
-	const model = openai.synthesizeModel(target, catalog.id, null);
+	const connection = { id: "api", runtime: "openai" };
+	const model = openai.synthesizeModel(connection, catalog.id, null);
 	const tier = catalog.cost.tiers[0];
 	ok(tier);
 	const usage: Usage = {
@@ -59,7 +59,7 @@ test("catalog synthesis preserves SDK context price tiers and explicit target pr
 		calculateEngineCost(model, structuredClone(usage)),
 		calculateEngineCost(catalog, structuredClone(usage)),
 	);
-	const priced = openai.synthesizeModel({ ...target, pricing: { input: 1, output: 2 } }, catalog.id, null);
+	const priced = openai.synthesizeModel({ ...connection, pricing: { input: 1, output: 2 } }, catalog.id, null);
 	strictEqual(priced.cost.tiers, undefined, "an operator flat rate must not inherit unrelated catalog tiers");
 	deepStrictEqual(priced.cost, { input: 1, output: 2, cacheRead: 1, cacheWrite: 0 });
 	const haiku = anthropic.synthesizeModel({ id: "api", runtime: "anthropic" }, "claude-haiku-5-5", null);

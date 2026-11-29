@@ -32,7 +32,7 @@ export interface OpenAICompatSpec {
 }
 
 export interface OpenAICompatSynthesisInput {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -43,7 +43,7 @@ export interface OpenAICompatSynthesisInput {
 
 export function synthesizeOpenAICompatModel(input: OpenAICompatSynthesisInput): Model<Api> {
 	return synthLocalModel({
-		target: input.target,
+		connection: input.connection,
 		wireModelId: input.wireModelId,
 		kb: input.kb,
 		defaultCapabilities: input.defaultCapabilities,
@@ -63,9 +63,9 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 	// root and a target naming the `/v1` mount point has to be reduced to it. An
 	// `asIs` spec sends the URL verbatim, so it keeps whatever the user typed.
 	const probeBase = asIs ? connectionBaseUrl : connectionRootUrl;
-	const headers = (target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({
+	const headers = (connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({
 		...(ctx.authToken ? { Authorization: `Bearer ${ctx.authToken}` } : {}),
-		...target.auth?.headers,
+		...connection.auth?.headers,
 	});
 	return {
 		id: spec.id,
@@ -75,18 +75,18 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 		apiFamily,
 		auth: spec.auth,
 		defaultCapabilities: spec.defaultCapabilities,
-		async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-			const base = probeBase(target);
+		async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+			const base = probeBase(connection);
 			if (!base) return { ok: false, error: "connection has no url" };
-			const health = await probeUrl(`${base}${healthPath}`, ctx, "GET", headers(target, ctx));
+			const health = await probeUrl(`${base}${healthPath}`, ctx, "GET", headers(connection, ctx));
 			if (!health.ok) return health;
-			const catalog = await probeOpenAIModelCatalog(base, ctx, modelsPath, headers(target, ctx));
+			const catalog = await probeOpenAIModelCatalog(base, ctx, modelsPath, headers(connection, ctx));
 			const result: ProbeResult = { ...health };
 			if (catalog.models.length > 0) result.models = catalog.models;
 			if (Object.keys(catalog.modelStates).length > 0) result.modelStates = catalog.modelStates;
 			if (Object.keys(catalog.modelCapabilities).length > 0) {
 				result.modelCapabilities = catalog.modelCapabilities;
-				const selected = target.defaultModel?.trim();
+				const selected = connection.defaultModel?.trim();
 				const selectedCaps = selected ? catalog.modelCapabilities[selected] : undefined;
 				if (selected && selectedCaps) {
 					result.discoveredCapabilities = selectedCaps;
@@ -95,19 +95,19 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 			}
 			return result;
 		},
-		async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-			const base = probeBase(target);
+		async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+			const base = probeBase(connection);
 			if (!base) return [];
-			return probeOpenAIModels(base, ctx, modelsPath, headers(target, ctx));
+			return probeOpenAIModels(base, ctx, modelsPath, headers(connection, ctx));
 		},
 		async probeReasoning(
-			target: ConnectionDescriptor,
+			connection: ConnectionDescriptor,
 			modelId: string,
 			ctx: ProbeContext,
 		): Promise<ReasoningProbeResult> {
-			const base = probeBase(target);
+			const base = probeBase(connection);
 			if (!base) return { reasoning: false, latencyMs: 0, error: "connection has no url" };
-			const apiKeyEnv = target.auth?.apiKeyEnvVar;
+			const apiKeyEnv = connection.auth?.apiKeyEnvVar;
 			const apiKey =
 				ctx.authToken ?? (apiKeyEnv && ctx.credentialsPresent.has(apiKeyEnv) ? process.env[apiKeyEnv] : undefined);
 			const probeOpts: Parameters<typeof probeOpenAICompatReasoning>[0] = {
@@ -116,13 +116,13 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 				timeoutMs: Math.max(ctx.httpTimeoutMs, 8000),
 			};
 			if (apiKey) probeOpts.apiKey = apiKey;
-			if (target.auth?.headers) probeOpts.headers = target.auth.headers;
+			if (connection.auth?.headers) probeOpts.headers = connection.auth.headers;
 			if (ctx.signal) probeOpts.signal = ctx.signal;
 			return probeOpenAICompatReasoning(probeOpts);
 		},
-		synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 			return synthesizeOpenAICompatModel({
-				target,
+				connection,
 				wireModelId,
 				kb,
 				defaultCapabilities: spec.defaultCapabilities,

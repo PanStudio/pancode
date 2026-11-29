@@ -23,7 +23,7 @@ export function setupStatusInput(workspaceId?: string | null) {
 
 /** Where the setup wizard is opened from, so it can return there. */
 export function setupLink(connectionId?: string): string {
-	return connectionId ? `/setup?target=${encodeURIComponent(connectionId)}` : "/setup?mode=add";
+	return connectionId ? `/setup?connection=${encodeURIComponent(connectionId)}` : "/setup?mode=add";
 }
 
 /**

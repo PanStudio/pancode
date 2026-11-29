@@ -37,7 +37,7 @@ export interface ProviderSupportEntry {
 
 export interface ResolvedProviderReference {
 	input: string;
-	target: ConnectionDescriptor | null;
+	connection: ConnectionDescriptor | null;
 	runtime: RuntimeDescriptor;
 	authConnection: AuthConnection;
 }
@@ -225,7 +225,7 @@ export function configuredConnectionsForRuntime(
 ): ReadonlyArray<ConnectionDescriptor> {
 	const canonical = getRuntimeIfRegistered(runtimeId)?.id ?? runtimeId;
 	return settings.connections.filter(
-		(target) => (getRuntimeIfRegistered(target.runtime)?.id ?? target.runtime) === canonical,
+		(connection) => (getRuntimeIfRegistered(connection.runtime)?.id ?? connection.runtime) === canonical,
 	);
 }
 
@@ -236,22 +236,22 @@ export function resolveProviderReference(
 ): ResolvedProviderReference | null {
 	const trimmed = input.trim();
 	if (trimmed.length === 0) return null;
-	const target = settings.connections.find((entry) => entry.id === trimmed) ?? null;
-	if (target) {
-		const runtime = getRuntime(target.runtime);
+	const connection = settings.connections.find((entry) => entry.id === trimmed) ?? null;
+	if (connection) {
+		const runtime = getRuntime(connection.runtime);
 		if (!runtime) return null;
 		return {
 			input: trimmed,
-			target,
+			connection,
 			runtime,
-			authConnection: resolveAuthConnection(target, runtime),
+			authConnection: resolveAuthConnection(connection, runtime),
 		};
 	}
 	const runtime = getRuntime(trimmed);
 	if (!runtime) return null;
 	return {
 		input: trimmed,
-		target: null,
+		connection: null,
 		runtime,
 		authConnection: resolveRuntimeAuthConnection(runtime),
 	};

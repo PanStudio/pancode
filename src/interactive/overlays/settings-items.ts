@@ -82,14 +82,14 @@ export function buildSettingItems(
 	const addProfileSubmenu = chainSubmenus(
 		textInputSubmenu("New profile name"),
 		() => selectListSubmenu("Select the profile's connection", profileConnectionChoices(live, options?.providers)),
-		(name, target) => `${name} -> ${target}`,
+		(name, connection) => `${name} -> ${connection}`,
 	);
 	const addBindingSubmenu = chainSubmenus(
 		textInputSubmenu("Agent id to bind", "Native agents only, such as scout, researcher, or provenance."),
 		(agentId) => selectListSubmenu(`Select the profile for ${agentId}`, profileNameChoices(live)),
 		(agentId, profile) => `${agentId} -> ${profile}`,
 	);
-	const targetSubmenu = options?.providers
+	const connectionSubmenu = options?.providers
 		? selectConnectionSubmenu(options.providers)
 		: editTextSubmenu("Connection id");
 	const orchestratorModelSubmenu = options?.providers
@@ -98,7 +98,7 @@ export function buildSettingItems(
 	const workerModelSubmenu = options?.providers
 		? selectModelSubmenu(options.providers, () => live().fleet.default.connection ?? undefined)
 		: editTextSubmenu("Type model name");
-	const backgroundTargetSubmenu = options?.providers
+	const backgroundConnectionSubmenu = options?.providers
 		? selectOptionalBackgroundConnectionSubmenu(options.providers)
 		: editTextSubmenu("Memory connection id", "Leave memory connection and model blank to use the chat route.");
 	const backgroundModelSubmenu = options?.providers
@@ -150,7 +150,7 @@ export function buildSettingItems(
 			values: orchestratorThinking.values,
 		}),
 		settingItem("chat.connection", settings.chat.connection ?? "(unset)", {
-			submenu: targetSubmenu,
+			submenu: connectionSubmenu,
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
 		settingItem("chat.model", settings.chat.model ?? "(connection default)", {
@@ -159,7 +159,7 @@ export function buildSettingItems(
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
 		settingItem("context.memory.connection", `${memoryRouteNote}${memoryRoute.target ?? "(unset)"}`, {
-			submenu: backgroundTargetSubmenu,
+			submenu: backgroundConnectionSubmenu,
 			editValue: settings.context.memory.connection ?? "",
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
@@ -191,7 +191,7 @@ export function buildSettingItems(
 			values: ["true", "false"],
 		}),
 		settingItem("fleet.default.connection", settings.fleet.default.connection ?? "(unset)", {
-			submenu: targetSubmenu,
+			submenu: connectionSubmenu,
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
 		settingItem("fleet.default.model", settings.fleet.default.model ?? "(connection default)", {
@@ -627,13 +627,13 @@ function fleetProfileRows(
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([name, profile]) => {
 			const thinking = thinkingChoices(providers, profile.connection, profile.model, profile.thinkingLevel);
-			const target = profile.connection ?? "(unset)";
+			const connection = profile.connection ?? "(unset)";
 			const model = profile.model ?? "(unset)";
 			const placement = profile.node ?? "auto";
-			const summary = `${target}/${model}  ${thinking.display}  ${placement}`;
+			const summary = `${connection}/${model}  ${thinking.display}  ${placement}`;
 			const compactThinking = truncateProfileFact(thinking.display, 7);
 			const compactPlacement = truncateProfileFact(placement, 7);
-			const route = target === settings.fleet.default.connection ? model : `${target}/${model}`;
+			const route = connection === settings.fleet.default.connection ? model : `${connection}/${model}`;
 			const routeBudget = Math.max(
 				8,
 				PROFILE_SUMMARY_VALUE_BUDGET -
@@ -665,7 +665,7 @@ function profileWorkbenchSubmenu(
 ): SettingSubmenuBuilder {
 	return (_currentValue: string, done: (value?: string) => void): Component => {
 		const fields = [
-			{ value: "target", label: "Edit connection", presentationKind: "action" as const },
+			{ value: "connection", label: "Edit connection", presentationKind: "action" as const },
 			{ value: "model", label: "Edit model", presentationKind: "action" as const },
 			{ value: "thinkingLevel", label: "Edit thinking level", presentationKind: "action" as const },
 			{ value: "node", label: "Edit placement", presentationKind: "action" as const },
@@ -692,7 +692,7 @@ function profileWorkbenchSubmenu(
 			}
 			const finish = (value?: string): void =>
 				done(value === undefined ? undefined : `${field}${PROFILE_FIELD_SEPARATOR}${value}`);
-			if (field === "target") {
+			if (field === "connection") {
 				active = selectListSubmenu(
 					`Connection for profile ${name}`,
 					profileConnectionChoices(live, options?.providers),
@@ -776,8 +776,8 @@ function systemOneRows(
 	live: () => Readonly<PancodeSettings>,
 ): SettingsCenterItem[] {
 	const engineNames = Object.keys(live().systemOne.engines);
-	const targetNames = settings.connections.map((target) => target.id);
-	const useChoices = [...new Set(["jev", "memory", "main", ...engineNames, ...targetNames])];
+	const connectionNames = settings.connections.map((connection) => connection.id);
+	const useChoices = [...new Set(["jev", "memory", "main", ...engineNames, ...connectionNames])];
 	const { use } = settings.systemOne;
 	return [
 		settingItem("systemOne.use", Array.isArray(use) ? use.join(", ") : (use ?? SITE_OFF_CHOICE), {

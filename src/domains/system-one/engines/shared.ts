@@ -27,20 +27,20 @@ export interface EngineHost {
  */
 export async function resolveToken(
 	host: EngineHost,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	signal: AbortSignal,
 ): Promise<string | undefined> {
 	if (host.auth === undefined) return undefined;
 	let resolution: Awaited<ReturnType<NonNullable<EngineAuth>["resolveForConnection"]>>;
 	try {
-		resolution = await host.auth.resolveForConnection(target, runtime, { signal });
+		resolution = await host.auth.resolveForConnection(connection, runtime, { signal });
 	} catch {
 		// A credential store that cannot answer is the same as no credential; the
 		// request still fails visibly at the server if one was required.
 		return undefined;
 	}
-	if (resolution.refused) throw new Error(resolution.detail ?? `credential refused for connection '${target.id}'`);
+	if (resolution.refused) throw new Error(resolution.detail ?? `credential refused for connection '${connection.id}'`);
 	return resolution.apiKey ?? undefined;
 }
 

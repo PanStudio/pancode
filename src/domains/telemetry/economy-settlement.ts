@@ -620,11 +620,11 @@ function warmSeatListing(runtimeId: string): void {
 		});
 }
 
-function seatTariffOf(model: string | null, target: ConnectionDescriptor | undefined): SeatTariff | undefined {
+function seatTariffOf(model: string | null, connection: ConnectionDescriptor | undefined): SeatTariff | undefined {
 	const row = model === null ? undefined : seatListing.get(model);
 	const prices = row?.billing.tokenPrices;
 	if (row === undefined || prices === undefined) return undefined;
-	const tier = copilotContextTierOf(target) === "long_context" ? prices.longContext : prices;
+	const tier = copilotContextTierOf(connection) === "long_context" ? prices.longContext : prices;
 	if (tier === undefined) return undefined;
 	const { discountPercent, promo } = row.billing;
 	return {
@@ -697,22 +697,22 @@ function remember(callId: string, attemptId: string, settled: Settled): void {
 	}
 }
 
-type ConnectionFunding = { target: ConnectionDescriptor | undefined; funding: FundingResolution };
+type ConnectionFunding = { connection: ConnectionDescriptor | undefined; funding: FundingResolution };
 
 /** The target and the pool it draws on, as the user's settings bind them now. */
 function connectionFundingOf(connectionId: string, runtimeId: string): ConnectionFunding {
 	const settings = currentSettings();
-	const target = settings?.connections.find((candidate) => candidate.id === connectionId);
+	const connection = settings?.connections.find((candidate) => candidate.id === connectionId);
 	const definitions = settings?.funding ?? {};
-	const binding = target?.funding;
+	const binding = connection?.funding;
 	const observation =
-		target !== undefined && binding !== undefined && definitions[binding.pool]?.scheme === "detected"
-			? connectionFundingEvidence(target, getRuntimeRegistry().get(runtimeId)).observation
+		connection !== undefined && binding !== undefined && definitions[binding.pool]?.scheme === "detected"
+			? connectionFundingEvidence(connection, getRuntimeRegistry().get(runtimeId)).observation
 			: undefined;
 	return {
-		target,
+		connection,
 		funding:
-			target === undefined
+			connection === undefined
 				? { status: "unknown", reason: "unbound" }
 				: resolveFundingBinding(definitions, binding, observation),
 	};
@@ -748,14 +748,14 @@ function inputsFor(
 	resolved: ConnectionFunding,
 	busy: BusyInterval | undefined,
 ): CallEconomyInputs {
-	const { target, funding } = resolved;
+	const { connection, funding } = resolved;
 	const poolKey = funding.status === "unknown" ? `target:${route.connectionId}` : `pool:${funding.poolId}`;
 	return {
 		funding,
 		runtime: { id: route.runtimeId, tier: getRuntimeRegistry().get(route.runtimeId)?.tier },
 		// Anthropic's default cache write is the 5-minute class; elsewhere a call records no retention, so none is assumed.
 		cacheWriteRetention: route.api === "anthropic-messages" ? "5m" : "unknown",
-		seat: route.runtimeId === "copilot-sdk" ? seatTariffOf(model, target) : undefined,
+		seat: route.runtimeId === "copilot-sdk" ? seatTariffOf(model, connection) : undefined,
 		energyIntervals: busy === undefined ? undefined : exclusiveBusy(poolKey, busy),
 	};
 }

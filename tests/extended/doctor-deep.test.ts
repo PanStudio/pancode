@@ -195,7 +195,7 @@ async function ollamaServer() {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	cleanups.push(() => closeServer(server));
 	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-	return { target: { id: "local-ollama", runtime: "ollama", url, defaultModel: OLLAMA_MODEL }, resident, releases };
+	return { connection: { id: "local-ollama", runtime: "ollama", url, defaultModel: OLLAMA_MODEL }, resident, releases };
 }
 
 describe("doctor --deep", () => {
@@ -206,9 +206,9 @@ describe("doctor --deep", () => {
 		});
 		cleanups.push(() => closeServer(server.server));
 		const workspace = workspaceWithContract(["git status"]);
-		const target = { id: "compat", runtime: "openai-compat", url: server.url, defaultModel: "mock-model" };
+		const connection = { id: "compat", runtime: "openai-compat", url: server.url, defaultModel: "mock-model" };
 
-		const report = await runDoctor(target, ["--deep", "--json", "--tools-timeout", "30"], workspace);
+		const report = await runDoctor(connection, ["--deep", "--json", "--tools-timeout", "30"], workspace);
 
 		strictEqual(report.deep, true);
 		const tools = report.findings.find((f) => f.name === "tools compat");
@@ -223,7 +223,7 @@ describe("doctor --deep", () => {
 	it("probes an Ollama target and releases the model it loaded", async () => {
 		const ollama = await ollamaServer();
 
-		const report = await runDoctor(ollama.target, ["--deep", "--json"], scratch("pancode-doctor-deep-plain-"));
+		const report = await runDoctor(ollama.connection, ["--deep", "--json"], scratch("pancode-doctor-deep-plain-"));
 
 		const tools = report.findings.find((f) => f.name === "tools local-ollama");
 		strictEqual(tools?.level, "ok", tools?.detail);
@@ -238,9 +238,9 @@ describe("doctor --deep", () => {
 	it("leaves the live probe out of plain doctor and rejects --tools-timeout without --deep", async () => {
 		const server = await startOpenAICompatFixture("4");
 		cleanups.push(() => closeServer(server.server));
-		const target = { id: "compat", runtime: "openai-compat", url: server.url, defaultModel: "mock-model" };
+		const connection = { id: "compat", runtime: "openai-compat", url: server.url, defaultModel: "mock-model" };
 
-		const report = await runDoctor(target, ["--json"], scratch("pancode-doctor-deep-plain-"));
+		const report = await runDoctor(connection, ["--json"], scratch("pancode-doctor-deep-plain-"));
 
 		strictEqual(report.deep, false);
 		strictEqual(
@@ -263,7 +263,7 @@ describe("doctor --deep", () => {
 
 it("doctor distinguishes a runtime without a live probe from a failed health probe", async () => {
 	const base = {
-		target: { id: "openai-codex", runtime: "openai-codex" },
+		connection: { id: "openai-codex", runtime: "openai-codex" },
 		runtime: codex,
 		available: true,
 		reason: "store:oauth:openai-codex",

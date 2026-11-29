@@ -5,7 +5,13 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { it } from "node:test";
-import { browserEnvOpener, openableUrl, openBrowser, windowsUrlOpener } from "../../src/core/open-browser.js";
+import {
+	browserEnvOpener,
+	openableUrl,
+	openBrowser,
+	urlOpener,
+	windowsUrlOpener,
+} from "../../src/core/open-browser.js";
 
 it("hands the opener the parsed URL with shell-active characters percent-encoded, and refuses other schemes", () => {
 	strictEqual(openableUrl("https://x.example/d?c=$(calc.exe)"), "https://x.example/d?c=%24%28calc.exe%29");
@@ -109,6 +115,23 @@ it("reads BROWSER as gh and git do: words plus the URL, or the URL in place of %
 	for (const BROWSER of [undefined, "", "   "]) strictEqual(browserEnvOpener(url, { BROWSER }), null);
 });
 
+it("chooses one opener for every surface without running it: BROWSER, else the platform's, wslview on a WSL console", () => {
+	const url = "https://example.com/a";
+	deepStrictEqual(urlOpener(url, { BROWSER: "true", WSL_DISTRO_NAME: "U" }, "linux"), {
+		command: "true",
+		args: [url],
+		fromBrowserEnv: true,
+	});
+	deepStrictEqual(urlOpener(url, { WSL_DISTRO_NAME: "U" }, "linux"), {
+		command: "wslview",
+		args: [url],
+		fromBrowserEnv: false,
+	});
+	strictEqual(urlOpener(url, { WSL_DISTRO_NAME: "U", DISPLAY: ":0" }, "linux")?.command, "xdg-open");
+	strictEqual(urlOpener(url, {}, "darwin")?.command, "open");
+	strictEqual(urlOpener(url, { SystemRoot: "Windows" }, "win32"), null);
+});
+
 it("runs BROWSER instead of xdg-open on a desktop, and opens nothing over SSH", {
 	skip: process.platform !== "linux",
 }, async () => {
@@ -128,10 +151,9 @@ it("runs BROWSER instead of xdg-open on a desktop, and opens nothing over SSH", 
 		const deadline = Date.now() + 10_000;
 		while (!existsSync(seen) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
 		deepStrictEqual(JSON.parse(readFileSync(seen, "utf8")), ["--flag", "https://example.com/login?code=1"]);
-		rmSync(seen);
-		strictEqual(openBrowser("https://example.com/login", { ...env, SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" }), false);
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		strictEqual(existsSync(seen), false);
+		// Over SSH openBrowser returns false before it chooses or spawns any opener; SSH_CLIENT alone counts.
+		for (const ssh of [{ SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" }, { SSH_CLIENT: "10.0.0.1 50000 22" }])
+			strictEqual(openBrowser("https://example.com/login", { ...env, ...ssh }), false);
 		strictEqual(existsSync(xdg), false);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

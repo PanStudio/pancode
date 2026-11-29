@@ -92,12 +92,12 @@ async function openSemanticRoute(options: SemanticAppOptions) {
 	const settings = options.settings ?? readSettings();
 	const config = configured(settings);
 	const projectId = realpathSync(options.projectRoot);
-	const target = settings.connections.find((entry) => entry.id === config.connection);
-	if (!target) throw new Error(`Semantic connection ${config.connection} is not configured`);
-	if (target.runtime !== "llamacpp-embed" && target.runtime !== "litellm")
+	const connection = settings.connections.find((entry) => entry.id === config.connection);
+	if (!connection) throw new Error(`Semantic connection ${config.connection} is not configured`);
+	if (connection.runtime !== "llamacpp-embed" && connection.runtime !== "litellm")
 		throw new Error("Semantic connection must use a qualified llama.cpp embedding or LiteLLM runtime");
-	const runtime = findBuiltinRuntimeBootMetadata(target.runtime);
-	if (!runtime) throw new Error(`Semantic runtime ${target.runtime} is unavailable`);
+	const runtime = findBuiltinRuntimeBootMetadata(connection.runtime);
+	if (!runtime) throw new Error(`Semantic runtime ${connection.runtime} is unavailable`);
 	const profile = embeddingGemma2Q8Profile({
 		model: config.model,
 		assetIdentity: config.assetIdentity,
@@ -105,21 +105,24 @@ async function openSemanticRoute(options: SemanticAppOptions) {
 		...(config.canaryFingerprint ? { canaryFingerprint: config.canaryFingerprint } : {}),
 	});
 	let authToken: string | undefined;
-	if (!options.offline && (target.auth?.apiKeyRef || target.auth?.apiKeyEnvVar || target.auth?.oauthProfile)) {
-		const auth = await openAuthStorage().resolveForConnection(resolveAuthConnection(target, runtime));
+	if (
+		!options.offline &&
+		(connection.auth?.apiKeyRef || connection.auth?.apiKeyEnvVar || connection.auth?.oauthProfile)
+	) {
+		const auth = await openAuthStorage().resolveForConnection(resolveAuthConnection(connection, runtime));
 		if (!auth.available || !auth.apiKey)
-			throw new Error(`Semantic connection authentication unavailable: ${auth.detail ?? target.id}`);
+			throw new Error(`Semantic connection authentication unavailable: ${auth.detail ?? connection.id}`);
 		authToken = auth.apiKey;
 	}
 	const service = createEmbeddingService({
 		route: {
-			target,
+			connection,
 			model: config.model,
 			modalities: config.modalities,
 			...(authToken ? { authToken } : {}),
 		},
 	});
-	return { profile, profileIdentity: embeddingProfileIdentity(profile), projectId, config, target, service };
+	return { profile, profileIdentity: embeddingProfileIdentity(profile), projectId, config, connection, service };
 }
 
 export async function openSemanticApp(options: SemanticAppOptions) {
@@ -409,7 +412,7 @@ export async function statusSemantic(options: SemanticAppOptions) {
 	const app = await openSemanticApp({ ...options, offline: true });
 	return {
 		...app.index.status(),
-		target: app.target.id,
+		target: app.connection.id,
 		model: app.profile.model,
 		profileIdentity: app.profileIdentity,
 	};

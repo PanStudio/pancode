@@ -102,7 +102,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			...(grantAttempt !== undefined ? { onGrantRequest } : {}),
 			...(attempt.spec.extensionHooks !== undefined ? { onHookRequest } : {}),
 			...(attempt.modelRoute !== null
-				? { isolation: workerIsolationSpawn(attempt.modelRoute, attempt.spec, lifecycle.target) }
+				? { isolation: workerIsolationSpawn(attempt.modelRoute, attempt.spec, lifecycle.connection) }
 				: {}),
 		};
 		const prefixClaim = claimSharedPrefix(
@@ -110,10 +110,10 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			lifecycle.runtimeKind === "http" && lifecycle.promptSignature !== null && req.runIdHint !== undefined
 				? sha256Hex(
 						JSON.stringify([
-							lifecycle.target.target.id,
-							lifecycle.target.runtime.id,
+							lifecycle.connection.connection.id,
+							lifecycle.connection.runtime.id,
 							endpoint?.key ?? null,
-							lifecycle.target.wireModelId,
+							lifecycle.connection.wireModelId,
 							lifecycle.toolSignature,
 							sharedPrefixSignature(lifecycle.systemPrompt, lifecycle.dynamicPromptMessages, req),
 						]),
@@ -147,8 +147,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 							launch.lease.leaseId,
 							sha256Hex(
 								JSON.stringify([
-									lifecycle.target.target.id,
-									lifecycle.target.wireModelId,
+									lifecycle.connection.connection.id,
+									lifecycle.connection.wireModelId,
 									lifecycle.toolSignature,
 									lifecycle.systemPrompt,
 								]),
@@ -360,14 +360,15 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					restrictions: attempt.spec.flowPolicy.rules.map((rule) => ({
 						ruleId: rule.id,
 						policyHash: rule.policyHash,
-						sourceRef: `runtime:${lifecycle.target.runtime.id}`,
+						sourceRef: `runtime:${lifecycle.connection.runtime.id}`,
 						recipients: rule.recipients,
 					})),
 				},
 	);
 	attempt.reportedUntrustedOutcome = false;
 	const acceptsOutcomeCodeEvents =
-		lifecycle.runtimeKind === "http" || (lifecycle.runtimeKind === "sdk" && lifecycle.target.runtime.id === "claude-sdk");
+		lifecycle.runtimeKind === "http" ||
+		(lifecycle.runtimeKind === "sdk" && lifecycle.connection.runtime.id === "claude-sdk");
 	attempt.workerPolicyPermissionCounter = 0;
 	// The bound the receipt can seal follows the contract this run will be
 	// validated against; a conforming result never arrives clipped.

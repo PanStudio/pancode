@@ -122,13 +122,13 @@ describe("a batch over typed questions", () => {
 });
 
 describe("the LLM engine", () => {
-	const target: ConnectionDescriptor = { id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" };
+	const connection: ConnectionDescriptor = { id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" };
 
 	it("asks a held-reply route for a list and names the build under the current prompt", async () => {
 		const seen: Array<{ schema?: object; user: string }> = [];
 		const engine = createLlmEngine({
 			name: "main",
-			target,
+			connection,
 			runtime: anthropicMaxRuntime,
 			model: null,
 			host: {} as never,
@@ -159,11 +159,11 @@ describe("the LLM engine", () => {
 
 describe("a typed triage ask on anthropic-max", () => {
 	it("is a System One round that holds its reply, and its labels mark without interrupting", async () => {
-		const target: ConnectionDescriptor = { id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" };
+		const connection: ConnectionDescriptor = { id: "max", runtime: "anthropic-max", defaultModel: "claude-haiku-5-5" };
 		const asked: Array<Parameters<OneShotPort>[0]> = [];
 		const engine = createLlmEngine({
 			name: "main",
-			target,
+			connection,
 			runtime: anthropicMaxRuntime,
 			model: null,
 			host: {} as never,
@@ -283,9 +283,14 @@ describe("an out-of-turn round on the subscription", () => {
 
 	function input() {
 		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-		const target: ConnectionDescriptor = { id: "max", runtime: "anthropic-max", url, defaultModel: "claude-haiku-5-5" };
+		const connection: ConnectionDescriptor = {
+			id: "max",
+			runtime: "anthropic-max",
+			url,
+			defaultModel: "claude-haiku-5-5",
+		};
 		return {
-			model: anthropicMaxRuntime.synthesizeModel(target, "claude-haiku-5-5", null),
+			model: anthropicMaxRuntime.synthesizeModel(connection, "claude-haiku-5-5", null),
 			messages: [],
 			systemPrompt: "side",
 			userText: "ask",

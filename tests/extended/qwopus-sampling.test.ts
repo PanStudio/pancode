@@ -60,11 +60,11 @@ describe("upstream Qwen sampling recommendations", () => {
 		const modelId = "local/qwen3.8-27b-q4_k_m";
 		const fixture = await startGatewayThinkingFixture("lm-studio", modelId);
 		try {
-			const target = { id: "blade", runtime: "litellm", url: fixture.url, defaultModel: modelId };
-			const probe = await litellm.probe?.(target, { credentialsPresent: new Set(), httpTimeoutMs: 1000 });
+			const connection = { id: "blade", runtime: "litellm", url: fixture.url, defaultModel: modelId };
+			const probe = await litellm.probe?.(connection, { credentialsPresent: new Set(), httpTimeoutMs: 1000 });
 			ok(probe?.ok);
 			const model = applyModelCapabilityPatch(
-				litellm.synthesizeModel(target, modelId, kb.lookup(modelId)),
+				litellm.synthesizeModel(connection, modelId, kb.lookup(modelId)),
 				probe.modelCapabilities?.[modelId],
 			) as Model<"openai-completions">;
 			for (const [level, expected] of [

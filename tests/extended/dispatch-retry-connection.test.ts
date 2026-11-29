@@ -140,8 +140,8 @@ async function retryFleet(
 	const context = dispatchStubContext({ settings });
 	const providers = context.getContract("providers");
 	for (const status of providers?.list() ?? []) {
-		status.capabilities.vision = vision.has(status.target.id);
-		const window = options.windows?.[status.target.id];
+		status.capabilities.vision = vision.has(status.connection.id);
+		const window = options.windows?.[status.connection.id];
 		if (window !== undefined) status.capabilities.contextWindow = window;
 	}
 	const spawned: string[] = [];

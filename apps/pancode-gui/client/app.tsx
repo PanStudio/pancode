@@ -142,7 +142,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 	}, [setup.data?.state]);
 	const wizardMode: WizardMode | null = wizardModeFor({
 		pathname: location.pathname,
-		repairing: !!search.get("target"),
+		repairing: !!search.get("connection"),
 		firstRun,
 		exploring,
 	});
@@ -518,7 +518,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 						key={wizardMode}
 						client={client}
 						mode={wizardMode}
-						connectionId={search.get("target") ?? undefined}
+						connectionId={search.get("connection") ?? undefined}
 						onExit={leaveWizard}
 					/>
 				</Suspense>

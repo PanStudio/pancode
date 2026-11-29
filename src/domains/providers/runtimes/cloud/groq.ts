@@ -31,9 +31,9 @@ const groqRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	credentialsEnvVar: "GROQ_API_KEY",
 	defaultCapabilities,
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

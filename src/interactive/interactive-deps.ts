@@ -218,7 +218,7 @@ export interface InteractiveDeps {
 	 * chose. "session" routes this session only and never touches settings.yaml.
 	 */
 	onSelectModel?: (
-		ref: { target: string; model: string },
+		ref: { connection: string; model: string },
 		scope: "session" | "project" | "global",
 		source?: ConfigChangeSource,
 	) => void;

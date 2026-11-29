@@ -48,8 +48,8 @@ import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 const PARTIAL = "[PanCode] CANCEL_PARTIAL_ONCE";
 const THOUGHT = "CANCEL_THINKING_ONCE";
 const SKILL_REQUEST = { name: "context-handoff", args: "", source: "slash-command", installed: true } as const;
-const target = { id: "cancellation-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
-const model = litellm.synthesizeModel(target, "unknown-cancellation-model", null) as Model<"openai-completions">;
+const connection = { id: "cancellation-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
+const model = litellm.synthesizeModel(connection, "unknown-cancellation-model", null) as Model<"openai-completions">;
 model.reasoning = true;
 const capabilities = {
 	...EMPTY_CAPABILITIES,
@@ -291,12 +291,12 @@ function fixture(
 ) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = model.id;
 	// "high" on this on/off route runs as "low"; the recovery notice names the level the operator chose (RV-2).
 	settings.chat.thinkingLevel =
 		initialMode === "overthink" || initialMode === "loop" ? "high" : initialMode === "overthink-always" ? "low" : "off";
-	settings.connections = [{ ...target, defaultModel: model.id }];
+	settings.connections = [{ ...connection, defaultModel: model.id }];
 	if (visionCapable && settings.connections[0]) settings.connections[0].capabilities = { vision: true };
 	const runtime: RuntimeDescriptor = {
 		...litellm,
@@ -351,7 +351,7 @@ function fixture(
 		...(refuseHandoffSkill ? { refuseHandoffSkill } : {}),
 		...(labelReferencedPaths ? { labelReferencedPaths } : {}),
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		...(initialMode === "tool" || initialMode === "guard" ? { toolRegistry: registry } : {}),
 		bus: context.bus,
@@ -546,7 +546,7 @@ it("the argument guard remains visible live and after persistence without an ope
 			startedAt: 1,
 			endedAt: 2,
 			modelId: model.id,
-			connectionId: target.id,
+			connectionId: connection.id,
 			messages: end.messages,
 			watchdogPeak: 0,
 			cancelled: false,
@@ -1254,7 +1254,7 @@ it("calls the output limit cut off count as no call and no tool error and read a
 			startedAt: 1,
 			endedAt: 2,
 			modelId: model.id,
-			connectionId: target.id,
+			connectionId: connection.id,
 			messages: end.messages,
 			watchdogPeak: 0,
 			cancelled: false,

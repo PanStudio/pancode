@@ -76,14 +76,14 @@ export interface TurnRuntimeScope {
 	callWait: () => RunningCallWait;
 	readonly cleanupSessionResources: TurnRuntime["cleanupSessionResources"];
 	readonly ensureRuntime: TurnRuntime["ensureRuntime"];
-	readonly readTarget: (route?: { target: string; model: string }) => ChatLoopConnection | null;
+	readonly readTarget: (route?: { connection: string; model: string }) => ChatLoopConnection | null;
 	readonly modelOfferRefusal: (
 		connectionId: string,
 		modelId: string,
 		signal: AbortSignal | undefined,
 	) => Promise<ModelRouteRefusal | null>;
-	readonly synthesizeModel: (target: ChatLoopConnection) => EngineModel;
-	readonly ensureReasoningProbe: (target: ChatLoopConnection) => void;
+	readonly synthesizeModel: (connection: ChatLoopConnection) => EngineModel;
+	readonly ensureReasoningProbe: (connection: ChatLoopConnection) => void;
 	readonly emitThinkingClampNotice: (resolution: ChatLoopConnection["runtimeResolution"]) => void;
 }
 

@@ -149,7 +149,7 @@ export interface SettingsCenterItem extends SettingItem {
 	readOnly: boolean;
 	presentationKind: SettingsPresentationKind;
 	valueSegments: readonly SettingsValueSegment[];
-	targetConsole?: {
+	connectionConsole?: {
 		health: SettingsValueSegment;
 		id: string;
 		roles: string;
@@ -204,12 +204,12 @@ export interface BuildSettingItemsOptions {
 	/** Live in-process dispatch breaker state per route; absent shows no breaker state. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	/** Run the API-key / OAuth connect flow for a target; absent hides the action. `replaceKey` asks for a new key first. */
-	connectTarget?: (connectionId: string, options?: { replaceKey?: boolean }) => Promise<void> | void;
-	editTarget?: (connectionId: string) => void;
+	connectConnection?: (connectionId: string, options?: { replaceKey?: boolean }) => Promise<void> | void;
+	editConnection?: (connectionId: string) => void;
 	/** The connect/probe operation currently acting on a target, if any. */
-	getTargetOperation?: (connectionId: string) => "connect" | "probe" | null;
+	getConnectionOperation?: (connectionId: string) => "connect" | "probe" | null;
 	/** Keeps the row grammar synchronized with the lifetime of connect/probe work. */
-	onTargetOperationChange?: (
+	onConnectionOperationChange?: (
 		connectionId: string,
 		operation: "connect" | "probe" | null,
 		operationToken: object,

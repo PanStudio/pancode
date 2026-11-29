@@ -46,7 +46,7 @@ Options:
 interface ModelArgs {
 	json: boolean;
 	offline: boolean;
-	target?: string;
+	connection?: string;
 	search?: string;
 	help: boolean;
 }
@@ -71,7 +71,7 @@ function parseModelArgs(args: ReadonlyArray<string>): ModelArgs {
 		if (arg === "--connection") {
 			const value = args[i + 1];
 			if (!value) throw new Error("--connection requires a value");
-			parsed.target = value;
+			parsed.connection = value;
 			i += 1;
 			continue;
 		}
@@ -112,12 +112,12 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 		}
 	}
 	const entries = providers.list();
-	if (parsed.target !== undefined && !entries.some((e) => e.target.id === parsed.target)) {
-		printError(`no connection with id ${parsed.target}. ${connectionCount(entries.length)} configured.`);
+	if (parsed.connection !== undefined && !entries.some((e) => e.connection.id === parsed.connection)) {
+		printError(`no connection with id ${parsed.connection}. ${connectionCount(entries.length)} configured.`);
 		await loaded.stop();
 		return 2;
 	}
-	const filtered = parsed.target ? entries.filter((e) => e.target.id === parsed.target) : entries;
+	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 	const rows = collectRows(filtered, providers).filter((row) => matchesSearch(row, parsed.search));
 
 	if (parsed.json) {
@@ -134,13 +134,13 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: ProvidersContract): ModelRow[] {
 	const rows: ModelRow[] = [];
 	for (const status of entries) {
-		const runtimeId = status.runtime?.id ?? status.target.runtime;
+		const runtimeId = status.runtime?.id ?? status.connection.runtime;
 		const candidates = modelCandidatesForStatus(status);
 		const note = modelListNoteForStatus(status);
 		if (candidates.length === 0) {
-			const caps = resolveRowCapabilities(status, status.target.defaultModel ?? null, providers);
+			const caps = resolveRowCapabilities(status, status.connection.defaultModel ?? null, providers);
 			rows.push({
-				connectionId: status.target.id,
+				connectionId: status.connection.id,
 				runtimeId,
 				modelId: null,
 				source: status.discoveredModelsSource ?? "none",
@@ -154,7 +154,7 @@ function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: Provid
 			const caps = resolveRowCapabilities(status, modelId, providers);
 			const thinkingLevels = routeThinkingLevels(status, modelId, providers);
 			rows.push({
-				connectionId: status.target.id,
+				connectionId: status.connection.id,
 				runtimeId,
 				modelId,
 				...(candidate.label ? { label: candidate.label } : {}),
@@ -172,7 +172,7 @@ function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: Provid
 
 function resolveRowCapabilities(status: ConnectionStatus, modelId: string | null, providers: ProvidersContract) {
 	return resolveModelCapabilities(status, modelId, providers.knowledgeBase, {
-		detectedReasoning: modelId ? providers.getDetectedReasoning(status.target.id, modelId) : null,
+		detectedReasoning: modelId ? providers.getDetectedReasoning(status.connection.id, modelId) : null,
 	});
 }
 
@@ -186,8 +186,12 @@ function routeThinkingLevels(
 	providers: ProvidersContract,
 ): string[] | undefined {
 	for (const use of ["orchestrator", "dispatch"] as const) {
-		const resolved = resolveRuntimeConnection(providers, { connectionId: status.target.id, wireModelId: modelId, use });
-		if (resolved.ok) return [...resolved.target.modelRuntime.thinking.supportedLevels];
+		const resolved = resolveRuntimeConnection(providers, {
+			connectionId: status.connection.id,
+			wireModelId: modelId,
+			use,
+		});
+		if (resolved.ok) return [...resolved.connection.modelRuntime.thinking.supportedLevels];
 	}
 	return undefined;
 }
@@ -221,20 +225,20 @@ function compactTokenCount(value: number): string {
 }
 
 function emptyModelsMessage(
-	args: Pick<ModelArgs, "search" | "target">,
-	configuredTargets: number,
-	matchedTargets: number,
+	args: Pick<ModelArgs, "search" | "connection">,
+	configuredConnections: number,
+	matchedConnections: number,
 ): string {
-	if (configuredTargets === 0) {
+	if (configuredConnections === 0) {
 		return "no connections configured; run `pancode configure` to add one.";
 	}
-	if (args.target !== undefined && matchedTargets === 0) {
-		return `no connection with id ${args.target}. ${connectionCount(configuredTargets)} configured.`;
+	if (args.connection !== undefined && matchedConnections === 0) {
+		return `no connection with id ${args.connection}. ${connectionCount(configuredConnections)} configured.`;
 	}
 	if (args.search !== undefined) {
-		return `no models matched "${args.search}" across ${connectionCount(matchedTargets)}.`;
+		return `no models matched "${args.search}" across ${connectionCount(matchedConnections)}.`;
 	}
-	return `no models found across ${connectionCount(matchedTargets)}.`;
+	return `no models found across ${connectionCount(matchedConnections)}.`;
 }
 
 function connectionCount(n: number): string {

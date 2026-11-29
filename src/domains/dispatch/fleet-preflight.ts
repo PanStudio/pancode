@@ -284,13 +284,13 @@ export function routeFactVerdict(
 	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
 	options?: RouteFactEvaluationOptions,
 ): RouteFactVerdict {
-	const targets: NodeConnectionFact[] = [];
+	const connections: NodeConnectionFact[] = [];
 	const resources: NodeResourceFact[] = [];
 	for (const record of records) {
-		targets.push(...record.targets);
+		connections.push(...record.targets);
 		if (record.resources !== null) resources.push(record.resources);
 	}
-	return evaluateRouteFacts(targets, resources, requirement, options);
+	return evaluateRouteFacts(connections, resources, requirement, options);
 }
 
 /** The sandbox the placed node recorded for this project, or null when it has no record. */
@@ -494,7 +494,7 @@ export interface FleetPreflightRunOptions {
 	timeoutMs?: number;
 	now?: () => Date;
 	/** Targets to probe from this node; omitted means node health only. */
-	targets?: ReadonlyArray<FleetPreflightConnection>;
+	connections?: ReadonlyArray<FleetPreflightConnection>;
 }
 
 function parseUnknownableNumber(lines: ReadonlyArray<string>, prefix: string, scale = 1): number | null {
@@ -545,16 +545,16 @@ const fs = require('node:fs');
 
 async function probeConnections(
 	node: SshNodeEndpoint,
-	targets: ReadonlyArray<FleetPreflightConnection>,
+	connections: ReadonlyArray<FleetPreflightConnection>,
 	sshBinary: string,
 	checkedAt: string,
 ): Promise<NodeConnectionFact[]> {
-	if (targets.length === 0) return [];
+	if (connections.length === 0) return [];
 	const result = await runCommandVector(
 		sshBinary,
 		buildSshArgs(node, `node -e ${shellQuote(CONNECTION_PROBE_SCRIPT)}`),
 		{
-			input: JSON.stringify(targets),
+			input: JSON.stringify(connections),
 			timeoutMs: 15_000,
 			maxOutputBytes: 128_000,
 		},
@@ -576,19 +576,19 @@ async function probeConnections(
 	} catch {
 		// A broken probe carries unknown facts and cannot grant route readiness.
 	}
-	return targets.map((target) => {
-		const observation = observations.find((item) => item.id === target.id);
+	return connections.map((connection) => {
+		const observation = observations.find((item) => item.id === connection.id);
 		return {
 			nodeId: node.id,
-			connectionId: target.id,
+			connectionId: connection.id,
 			reachable: observation?.reachable ?? "unknown",
 			modelAvailable: observation?.modelAvailable ?? "unknown",
 			runtimeCompatible: observation?.runtimeCompatible ?? "unknown",
 			authentication: observation?.authentication ?? "unknown",
 			httpStatus: observation?.httpStatus ?? null,
 			modelResident: "unknown",
-			endpointIdentityHash: endpointIdentityHash(target.url),
-			wireModelId: target.wireModelId ?? null,
+			endpointIdentityHash: endpointIdentityHash(connection.url),
+			wireModelId: connection.wireModelId ?? null,
 			probedAt: checkedAt,
 			probeDurationMs: Math.round(result.durationMs),
 		};
@@ -612,7 +612,7 @@ export async function runFleetNodePreflight(
 		pathParity: false,
 		stateDirWritable: false,
 	};
-	const targets = options?.targets ?? [];
+	const connections = options?.connections ?? [];
 	const record: FleetPreflightRecord = {
 		nodeId: node.id,
 		connectionHash: fleetConnectionHash(node),
@@ -642,7 +642,7 @@ export async function runFleetNodePreflight(
 	}
 	checks.reachable = true;
 	const lines = result.stdout.split("\n").map((line) => line.trim());
-	record.targets = await probeConnections(node, targets, sshBinary, checkedAt);
+	record.targets = await probeConnections(node, connections, sshBinary, checkedAt);
 	record.resources = {
 		nodeId: node.id,
 		labels: [...(node.labels ?? [])],

@@ -53,9 +53,9 @@ test("a trusted project's loopback target keeps the operator's key unless its ru
 	const snapshot = captureProjectSurface(workspace, "settings");
 	ok(snapshot.contentHash);
 	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
-	const targets = readLayeredSettings(workspace).settings.connections;
-	const openaiTarget = targets.find((target) => target.id === "openai");
-	const ollamaTarget = targets.find((target) => target.id === "homeollama");
+	const connections = readLayeredSettings(workspace).settings.connections;
+	const openaiTarget = connections.find((connection) => connection.id === "openai");
+	const ollamaTarget = connections.find((connection) => connection.id === "homeollama");
 	ok(openaiTarget && ollamaTarget);
 	const openai: RuntimeAuthMetadata = {
 		id: "openai",
@@ -103,7 +103,7 @@ test("a project targets list that drops a user-only target warns against the pro
 
 	const layered = readStrictLayeredSettings(workspace);
 	strictEqual(
-		layered.settings.connections.some((target) => target.id === "litellm"),
+		layered.settings.connections.some((connection) => connection.id === "litellm"),
 		false,
 		"no user route merged in",
 	);
@@ -161,15 +161,15 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	const replaced = layered.issues.filter((issue) => issue.message === PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS);
 	strictEqual(replaced.length, 1);
 	strictEqual(replaced[0]?.origin, "project.local");
-	const target = layered.settings.connections.find((entry) => entry.id === "litellm");
-	ok(target);
-	strictEqual(target.auth?.apiKeyRef, undefined, "the project layer kept no stored-credential reference");
+	const connection = layered.settings.connections.find((entry) => entry.id === "litellm");
+	ok(connection);
+	strictEqual(connection.auth?.apiKeyRef, undefined, "the project layer kept no stored-credential reference");
 	// The protocol tier needs no credential by default; without the refusal this target got the local placeholder key.
 	const litellm: RuntimeAuthMetadata = { id: "litellm", tier: "protocol", auth: "api-key" };
-	strictEqual(connectionRequiresAuth(target, litellm), true);
+	strictEqual(connectionRequiresAuth(connection, litellm), true);
 	const refusal = redeclaredConnectionSentence("litellm", localFile);
-	strictEqual(resolveAuthConnection(target, litellm).credentialRefusal, refusal);
-	const status = bootAuthStatus(target, litellm);
+	strictEqual(resolveAuthConnection(connection, litellm).credentialRefusal, refusal);
+	const status = bootAuthStatus(connection, litellm);
 	strictEqual(status.available, false);
 	strictEqual(status.redeclared, refusal);
 	// The session's routed view is a clone; the file still comes from this snapshot.
@@ -179,7 +179,7 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	strictEqual(resolveAuthConnection(routed, litellm).credentialRefusal, refusal);
 	// A copy that lost its origin is still refused, never sent the placeholder.
 	match(
-		resolveAuthConnection(structuredClone(target), litellm).credentialRefusal ?? "",
+		resolveAuthConnection(structuredClone(connection), litellm).credentialRefusal ?? "",
 		/redeclared in a project settings file/,
 	);
 	// A sign-in runtime ignores the project's key variable, and its fix names no key variable; the user id was trimmed.
@@ -208,7 +208,7 @@ test("a project redeclaring a credentialed user target is refused naming its fil
 	strictEqual(connectionRequiresAuth(ownRouted, litellm), false);
 	const auth = openAuthStorage();
 	auth.setApiKey("litellm-key", "sk-stored-canary");
-	const resolved = await auth.resolveForConnection(resolveAuthConnection(target, litellm));
+	const resolved = await auth.resolveForConnection(resolveAuthConnection(connection, litellm));
 	strictEqual(resolved.apiKey, undefined);
 	strictEqual(resolved.refused, true);
 });
@@ -276,15 +276,15 @@ test("a trusted project target that names its key variable is sent that variable
 	const snapshot = captureProjectSurface(workspace, "settings");
 	ok(snapshot.contentHash);
 	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
-	const target = readLayeredSettings(workspace).settings.connections.find((entry) => entry.id === "team");
-	ok(target);
+	const connection = readLayeredSettings(workspace).settings.connections.find((entry) => entry.id === "team");
+	ok(connection);
 	const openai: RuntimeAuthMetadata = {
 		id: "openai",
 		tier: "cloud",
 		auth: "api-key",
 		credentialsEnvVar: "OPENAI_API_KEY",
 	};
-	const authConnection = resolveAuthConnection(target, openai);
+	const authConnection = resolveAuthConnection(connection, openai);
 	strictEqual(authConnection.credentialRefusal, undefined);
 	const auth = openAuthStorage();
 	auth.setApiKey("openai", "sk-stored-canary");
@@ -294,13 +294,13 @@ test("a trusted project target that names its key variable is sent that variable
 	const unset = await auth.resolveForConnection(authConnection);
 	strictEqual(unset.available, false);
 	strictEqual(unset.apiKey, undefined);
-	strictEqual(bootAuthStatus(target, openai).available, false);
+	strictEqual(bootAuthStatus(connection, openai).available, false);
 	process.env.TEAM_KEY = "team-secret";
 	const set = await auth.resolveForConnection(authConnection);
 	strictEqual(set.apiKey, "team-secret");
 	strictEqual(set.detail, "TEAM_KEY");
 	strictEqual(auth.statusForConnection(authConnection).available, true);
-	strictEqual(bootAuthStatus(target, openai).available, true);
+	strictEqual(bootAuthStatus(connection, openai).available, true);
 });
 
 // The stub listens on one of this host's non-loopback addresses, the case a loopback-only check would miss.

@@ -568,13 +568,13 @@ export function openConnectionWizard(tui: TUI, options: ConnectionWizardOptions,
 			const step = body.stepNumber();
 			const name =
 				options.mode === "edit"
-					? `Edit connection: ${options.target.id}`
+					? `Edit connection: ${options.connection.id}`
 					: options.mode === "url"
 						? "Connect by URL"
 						: "Add connection";
 			return step === null ? name : `${name} ${GLYPH.sep} step ${step}`;
 		},
-		markerId: "target-wizard",
+		markerId: "connection-wizard",
 		footerHint: (innerWidth) => body.railHint(innerWidth),
 	});
 	void body.start(options);

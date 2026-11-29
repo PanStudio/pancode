@@ -20,9 +20,9 @@ function foundName(candidate: Candidate<ConnectionDescriptor>): string {
 		case "local-server":
 			return `a model server at ${candidate.label}`;
 		case "stored-login":
-			return `a stored sign-in for ${candidate.target.runtime}`;
+			return `a stored sign-in for ${candidate.connection.runtime}`;
 		default:
-			return `connection ${candidate.target.id}`;
+			return `connection ${candidate.connection.id}`;
 	}
 }
 

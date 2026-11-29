@@ -255,10 +255,10 @@ test("a steer through the chat api, as the headless steer channel and ACP send i
 	settings.chat.prewarm = false;
 	settings.chat.steering.triage.enabled = true;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	ok(target);
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	let release!: () => void;
 	const turnHeld = new Promise<void>((resolve) => {
 		release = resolve;
@@ -271,7 +271,7 @@ test("a steer through the chat api, as the headless steer channel and ACP send i
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		systemOne: over(typed),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 			agent: {
@@ -313,10 +313,10 @@ test("a constrained turn queued while a run streams is triaged, and its pinned c
 	settings.chat.prewarm = false;
 	settings.chat.steering.triage.enabled = true;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	ok(target);
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	let release!: () => void;
 	const turnHeld = new Promise<void>((resolve) => {
 		release = resolve;
@@ -325,7 +325,7 @@ test("a constrained turn queued while a run streams is triaged, and its pinned c
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		systemOne: over(typed),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 			agent: {
@@ -385,8 +385,8 @@ for (const [level, enableThinking] of [
 			thinkingLevel: level,
 		};
 		const bundle = createProvidersBundle(dispatchStubContext({ settings }));
-		for (const target of settings.connections)
-			bundle.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
+		for (const connection of settings.connections)
+			bundle.contract.auth.setRuntimeOverrideForConnection(connection, litellm, "fixture");
 		await bundle.extension.start();
 		// A live session's route has been probed; the gateway's thinking controls come from that metadata.
 		await bundle.contract.probeConnection("gw", { reasoning: false });
@@ -448,10 +448,10 @@ test("a steer triage reads as a stop redirects a headless run to answer it; only
 	settings.chat.prewarm = false;
 	settings.chat.steering.triage.enabled = true;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	ok(target);
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	// The first queued line reads as a stop; the line after it is ordinary work.
 	const typed: DecisionEngine = {
 		...engine(MASS, "stop", 0.99),
@@ -472,7 +472,7 @@ test("a steer triage reads as a stop redirects a headless run to answer it; only
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		systemOne: over(typed),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 			let listener: (event: unknown) => unknown = () => {};

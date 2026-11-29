@@ -551,9 +551,9 @@ export interface ChatLoop {
 	/** What the running turn is waiting on, which decides whether a route pick moves its request. */
 	routeMoveWait?(): RouteMoveWait;
 	/** Whether the running turn's request could go to this route. */
-	routeMoveFit?(route: { target: string; model: string }): RouteMoveFit;
+	routeMoveFit?(route: { connection: string; model: string }): RouteMoveFit;
 	/** Whether the next request on this route would leave the route the session's cached prefix belongs to (#434). */
-	routeLeavesCache?(route: { target: string; model: string }): boolean;
+	routeLeavesCache?(route: { connection: string; model: string }): boolean;
 	/** Send the waiting request to the route settings now name, if it still can go. Call after the pick is applied. */
 	moveWaitingRequest?(): RouteMoveResult;
 	/** Fires on every preparation transition, including back to `idle`. */

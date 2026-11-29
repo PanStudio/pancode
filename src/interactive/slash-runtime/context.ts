@@ -248,7 +248,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 				deps.applyModelSession(ref);
 				return "reported";
 			}
-			deps.onSelectModel?.({ target: ref.target, model: ref.model }, "session", "slash-command");
+			deps.onSelectModel?.({ connection: ref.connection, model: ref.model }, "session", "slash-command");
 			if (ref.thinkingLevel) deps.onSetThinkingLevel?.(ref.thinkingLevel, "session", "slash-command");
 			deps.requestRender();
 			return "applied";

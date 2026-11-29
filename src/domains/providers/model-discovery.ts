@@ -124,7 +124,7 @@ export function modelListNoteForStatus(status: ConnectionStatus): string | null 
 			? "catalog"
 			: "configured";
 	return unverifiedModelListNote(origin, {
-		runtimeId: status.runtime?.id ?? status.target.runtime,
+		runtimeId: status.runtime?.id ?? status.connection.runtime,
 		listsLive: status.runtime !== null && runtimeListsModelsLive(status.runtime),
 		reason: status.health.lastError,
 	});
@@ -137,9 +137,9 @@ export function modelListNoteForStatus(status: ConnectionStatus): string | null 
  * catalogs remain useful hints alongside configured/default ids, never live proof.
  */
 export function modelCandidatesForStatus(status: ConnectionStatus): ProviderModelCandidate[] {
-	const configured = uniqueModels(status.target.wireModels ?? []);
+	const configured = uniqueModels(status.connection.wireModels ?? []);
 	const discovered = uniqueModels(status.discoveredModels);
-	const defaultModel = status.target.defaultModel?.trim() ?? "";
+	const defaultModel = status.connection.defaultModel?.trim() ?? "";
 	const out: ProviderModelCandidate[] = [];
 	const seen = new Set<string>();
 	const add = (id: string, source: ProviderModelSource): void => {
@@ -180,7 +180,7 @@ export function modelCandidatesForStatus(status: ConnectionStatus): ProviderMode
 		return out;
 	}
 
-	const knownModels = listKnownModelsForRuntime(status.runtime?.id ?? status.target.runtime);
+	const knownModels = listKnownModelsForRuntime(status.runtime?.id ?? status.connection.runtime);
 	if (knownModels.length > 0) {
 		const knownSet = new Set(knownModels);
 		for (const id of uniqueModels([defaultModel, ...knownModels])) {
@@ -214,7 +214,7 @@ export function offeredAsChatModel(id: string, caps?: Partial<CapabilityFlags> |
  * when it is one, because the operator chose it.
  */
 export function chatModelCandidatesForStatus(status: ConnectionStatus): ProviderModelCandidate[] {
-	const kept = status.target.defaultModel?.trim();
+	const kept = status.connection.defaultModel?.trim();
 	return modelCandidatesForStatus(status).filter(
 		(candidate) =>
 			candidate.id === kept || offeredAsChatModel(candidate.id, status.probeModelCapabilities?.[candidate.id]),
@@ -258,7 +258,7 @@ function modelOfferForListing(
  * that fails, throws or still answers from its cache is `unknown`.
  */
 export async function probedModelOffer(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	modelId: string,
 	ctx: Omit<ProbeContext, "fresh">,
@@ -266,12 +266,12 @@ export async function probedModelOffer(
 	if (!modelRouteGuarded(runtime) || !runtimeListsModelsLive(runtime)) return { kind: "unknown" };
 	const probeCtx: ProbeContext = { ...ctx, fresh: true };
 	try {
-		const result = runtime.probe ? await runtime.probe(target, probeCtx) : null;
+		const result = runtime.probe ? await runtime.probe(connection, probeCtx) : null;
 		if (result !== null && !result.ok) return { kind: "unknown" };
 		if (result?.models)
 			return result.modelsSource === "cache" ? { kind: "unknown" } : modelOfferForListing(runtime, result.models, modelId);
 		return runtime.probeModels
-			? modelOfferForListing(runtime, await runtime.probeModels(target, probeCtx), modelId)
+			? modelOfferForListing(runtime, await runtime.probeModels(connection, probeCtx), modelId)
 			: { kind: "unknown" };
 	} catch {
 		// No answer is no evidence: the request goes as it would have.
@@ -287,8 +287,8 @@ export function canonicalizeWireModelId(status: ConnectionStatus, requested: str
 		hasLiveModelCatalog(status)
 			? status.discoveredModels
 			: [
-					...(status.target.wireModels ?? []),
-					status.target.defaultModel ?? "",
+					...(status.connection.wireModels ?? []),
+					status.connection.defaultModel ?? "",
 					...(status.discoveredModelsSource === "cache" ? status.discoveredModels : []),
 				],
 	);

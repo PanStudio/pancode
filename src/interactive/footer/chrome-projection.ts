@@ -116,11 +116,11 @@ export function projectFooterRenderState(
 ): FooterDashboardRenderState {
 	const { route, autonomy, activity, context, work, telemetry, workspace, notices } = snapshot;
 	const frame = animationStep(ui.now);
-	const tierLabel = copilotContextTierLabel(route.targetStatus?.target);
+	const tierLabel = copilotContextTierLabel(route.connectionStatus?.connection);
 	const routeLabel = formatConnectionLabel(route.connectionId ?? undefined, route.modelId ?? undefined, {
 		abbreviate: false,
 	});
-	const target = tierLabel ? `${routeLabel} ${GLYPH.sep} ${tierLabel}` : routeLabel;
+	const connection = tierLabel ? `${routeLabel} ${GLYPH.sep} ${tierLabel}` : routeLabel;
 	const spend = footerTelemetry(telemetry.view);
 	const silenceNotes = activity.hasStatusProducer
 		? silenceNoteForms(
@@ -151,7 +151,7 @@ export function projectFooterRenderState(
 		workspace: workspaceFactsFrom(workspace.snapshot, workspace.branchFallback),
 		session: {
 			name: workspace.session.name,
-			target,
+			connection,
 			autonomy: autonomy.mode,
 			yoloConfinement: autonomy.yoloConfinement,
 			...(autonomy.window ? { autonomyWindow: autonomy.window } : {}),

@@ -268,8 +268,8 @@ test("standard doctor reads stored sign-in tokens without refreshing or changing
 		aliases: [],
 		auth: "oauth",
 		knownModels: ["m"],
-		probe: async (target, ctx) => {
-			assert.equal(Boolean(ctx.authToken), target.id === "valid-signin");
+		probe: async (connection, ctx) => {
+			assert.equal(Boolean(ctx.authToken), connection.id === "valid-signin");
 			return { ok: true, models: ["m"] };
 		},
 	});
@@ -314,7 +314,7 @@ test("doctor reads earlier model-cache evidence without rewriting it or claiming
 	t.after(() => home.restore());
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
-	const target = { id: "cached", runtime: "openai-compat", url: "http://127.0.0.1:1", defaultModel: "cached-model" };
+	const connection = { id: "cached", runtime: "openai-compat", url: "http://127.0.0.1:1", defaultModel: "cached-model" };
 	mkdirSync(join(home.dir, "config"), { recursive: true });
 	writeFileSync(
 		join(home.dir, "config/settings.yaml"),
@@ -324,8 +324,8 @@ test("doctor reads earlier model-cache evidence without rewriting it or claiming
  chat: { connection: cached, model: cached-model }
  `.replace(/^ /gm, ""),
 	);
-	assert.equal(recordConnectionModelSnapshot(target, ["cached-model"]), true);
-	const file = connectionModelSnapshotPath(target.id);
+	assert.equal(recordConnectionModelSnapshot(connection, ["cached-model"]), true);
+	const file = connectionModelSnapshotPath(connection.id);
 	const before = readFileSync(file, "utf8");
 	const findings = await runDoctorModelChecks();
 	assert.equal(findings.find((row) => row.name === "connection cached")?.ok, false);

@@ -71,13 +71,13 @@ const FILES: Record<string, string> = {
 };
 const READS = Object.keys(FILES);
 
-const target = {
+const connection = {
 	id: "litellm",
 	runtime: "litellm",
 	url: "http://fixture.invalid:4000",
 	cache: { retention: "none" as const },
 };
-const model = litellm.synthesizeModel(target, "cf3a-model", null) as Model<"openai-completions">;
+const model = litellm.synthesizeModel(connection, "cf3a-model", null) as Model<"openai-completions">;
 
 interface WireRequest {
 	maxTokens: number;
@@ -198,14 +198,14 @@ function harness(
 ) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = model.id;
 	settings.chat.thinkingLevel = "low";
 	settings.context.workingSet.protectLastSteps = protectLastSteps;
 	settings.context.workingSet.target = 0.6;
 	settings.context.compaction.threshold = 0.8;
 	settings.connections = [
-		{ ...target, defaultModel: model.id, capabilities: { contextWindow: window } },
+		{ ...connection, defaultModel: model.id, capabilities: { contextWindow: window } },
 	] as typeof settings.connections;
 	const runtime: RuntimeDescriptor = {
 		...litellm,
@@ -292,7 +292,7 @@ function harness(
 		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 		getSettings: () => settings,
 		providers,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => (session.current() ? session.readEntries() : []),
 		toolRegistry: registry,
@@ -641,7 +641,7 @@ function oldBuildTail(sliced: ReadonlyArray<Row>, sessionId: string, cwd: string
 				errorMessage: `Context window exceeded before the provider call: the request would leave ${leave} output tokens of a ${WINDOW}-token window (estimated input ${input}), below the usable minimum of 4096.\n\nLiteLLM route '${model.id}' on target 'litellm' failed. PanCode did not substitute another model; select a different route with /model, then resend.`,
 				failureRoute: {
 					connectionId: "litellm",
-					url: target.url,
+					url: connection.url,
 					stage: "admission",
 					errorClass: "admission_refused",
 					partialReply: false,

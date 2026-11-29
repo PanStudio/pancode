@@ -15,7 +15,7 @@ import type { EmbeddingInput, EmbeddingRequest, EmbeddingService } from "./types
 import { EMBEDDING_AUDIO_MIME_TYPES, EMBEDDING_IMAGE_MIME_TYPES, EmbeddingError } from "./types.js";
 
 export interface EmbeddingRoute {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	model: string;
 	/** Explicit qualified modalities; text is required. Video is intentionally unsupported. */
 	modalities: readonly SemanticModality[];
@@ -43,7 +43,7 @@ export function createEmbeddingService(options: { route: EmbeddingRoute }): Embe
 			const timeoutMs = request.timeoutMs ?? 30000;
 			if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 300000)
 				throw new EmbeddingError("invalid-input", "Embedding timeout must be between 0 and 300000ms");
-			const key = canonicalEndpointKey(route.target);
+			const key = canonicalEndpointKey(route.connection);
 			if (!key) throw new EmbeddingError("invalid-input", "Embedding route requires a scheduler identity");
 			const background = request.priority === "background";
 			if (busy || (background && (foregroundStreamUsage()[key] ?? 0) > 0))
@@ -79,7 +79,7 @@ export function createEmbeddingService(options: { route: EmbeddingRoute }): Embe
 									}
 								: input,
 				);
-				const result = await embedOpenAIInputs({ ...route.target, defaultModel: route.model }, inputs, {
+				const result = await embedOpenAIInputs({ ...route.connection, defaultModel: route.model }, inputs, {
 					httpTimeoutMs: timeoutMs,
 					credentialsPresent: new Set(),
 					signal: controller.signal,

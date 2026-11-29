@@ -455,9 +455,9 @@ export async function localIdentity(
 	if (workspace !== cwd) paths.push(cwd);
 	add("project", basename(workspace));
 
-	for (const target of settings.connections ?? []) {
-		add("target", target.id);
-		const targetHost = target.url ? hostOf(target.url) : null;
+	for (const connection of settings.connections ?? []) {
+		add("target", connection.id);
+		const targetHost = connection.url ? hostOf(connection.url) : null;
 		if (targetHost && !/^[\d.]+$/u.test(targetHost) && !targetHost.startsWith("[")) add("host", targetHost);
 	}
 	let packageRoot: string | null = null;

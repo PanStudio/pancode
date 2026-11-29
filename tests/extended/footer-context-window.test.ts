@@ -8,7 +8,7 @@ import { footerState } from "../harness/footer-fixture.js";
 
 it("live deck Route island retains the distinguishing model suffix", () => {
 	const state = footerState();
-	state.session.target = `blade · dynamo/${"long-model-".repeat(10)}FINAL_MODEL`;
+	state.session.connection = `blade · dynamo/${"long-model-".repeat(10)}FINAL_MODEL`;
 	for (const width of [80, 120, 200]) {
 		const rows = dashboardPageViewport(state, width, 40, "Alt+U");
 		match(stripTerminalSequences(rows[1] ?? ""), /FINAL_MODEL/);

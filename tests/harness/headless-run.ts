@@ -7,7 +7,7 @@
  * time, and a reader that returns the one sealed receipt with its ledger row.
  */
 import { ok, strictEqual } from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { copyFileSync, cpSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,10 +104,20 @@ export interface CliResult {
 	elapsedMs: number;
 }
 
-/** Spawn the built CLI with stdin closed; SIGKILL and reject after `timeoutMs`. `node` precedes the entry. */
+/**
+ * Spawn the built CLI with stdin closed; SIGKILL and reject after `timeoutMs`. `node` precedes the entry.
+ * `onSpawn` hands the child to a test that must stop it if the test ends first.
+ */
 export function runCli(
 	args: ReadonlyArray<string>,
-	options: { env: NodeJS.ProcessEnv; cwd: string; timeoutMs?: number; cli?: string; node?: ReadonlyArray<string> },
+	options: {
+		env: NodeJS.ProcessEnv;
+		cwd: string;
+		timeoutMs?: number;
+		cli?: string;
+		node?: ReadonlyArray<string>;
+		onSpawn?: (child: ChildProcess) => void;
+	},
 ): Promise<CliResult> {
 	const startedAt = Date.now();
 	const child = spawn(process.execPath, [...(options.node ?? []), options.cli ?? CLI, ...args], {
@@ -115,6 +125,7 @@ export function runCli(
 		env: options.env,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
+	options.onSpawn?.(child);
 	let stdout = "";
 	let stderr = "";
 	child.stdout.setEncoding("utf8");
@@ -148,7 +159,7 @@ export function runCli(
  */
 export function runSourceCli(
 	args: ReadonlyArray<string>,
-	options: { env: NodeJS.ProcessEnv; cwd: string; timeoutMs?: number },
+	options: { env: NodeJS.ProcessEnv; cwd: string; timeoutMs?: number; onSpawn?: (child: ChildProcess) => void },
 ): Promise<CliResult> {
 	return runCli(args, {
 		...options,

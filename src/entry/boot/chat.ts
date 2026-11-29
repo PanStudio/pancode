@@ -257,7 +257,7 @@ export function startBootChat(input: BootChatInput) {
 		// The pre-warm holds one slot on its endpoint while it runs, so dispatch
 		// admission (#250) sees it exactly as it sees the orchestrator's own turn.
 		registerPrewarmEndpointSlot: (runtime) => {
-			const key = modelEndpointKey(runtime.runtimeResolution.target, runtime.wireModelId);
+			const key = modelEndpointKey(runtime.runtimeResolution.connection, runtime.wireModelId);
 			return key === null ? null : registerForegroundStream(key);
 		},
 		getSettings: getCurrentSettings,
@@ -305,7 +305,7 @@ export function startBootChat(input: BootChatInput) {
 			replace: (state) => protectedArtifactsGuard.replaceState(state),
 			markDegraded: (reason) => protectedArtifactsGuard.markDegraded(reason),
 		},
-		knownTargets: () => new Set(providers.list().map((entry) => entry.target.id)),
+		knownTargets: () => new Set(providers.list().map((entry) => entry.connection.id)),
 		telemetry,
 		...(sessionScheduling ? { scheduling: sessionScheduling } : {}),
 		bus,
@@ -598,7 +598,7 @@ export function startBootChat(input: BootChatInput) {
 			bus,
 			chat,
 			sessionId: () => session?.current()?.id ?? null,
-			connectionId: () => options.headless?.target ?? getCurrentSettings().chat.connection ?? "",
+			connectionId: () => options.headless?.connection ?? getCurrentSettings().chat.connection ?? "",
 			frozenTools: toolRegistry.listAll().flatMap((tool) => tool.sourceInfo?.extension || []),
 			services: { providers, telemetry, session },
 			sandboxUnixSockets: () => getCurrentSettings().safety.sandboxUnixSockets,

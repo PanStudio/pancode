@@ -162,7 +162,7 @@ function boardFactLines(
 					],
 		],
 		[
-			"target",
+			"connection",
 			[
 				cardUnitsLine(
 					theme,

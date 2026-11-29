@@ -55,22 +55,22 @@ function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 	const connectionId = settings.chat.connection;
 	// A chat target naming an id that is not in `connections` cannot arrive here: the schema normalizes dangling
 	// routing references to null, so deleting a target reaches `setupStatus` as an unchosen route.
-	const target = connectionId ? settings.connections.find((entry) => entry.id === connectionId) : undefined;
-	if (!target) return { chat: settings.chat };
-	const runtime = findBuiltinRuntimeBootMetadata(target.runtime);
+	const connection = connectionId ? settings.connections.find((entry) => entry.id === connectionId) : undefined;
+	if (!connection) return { chat: settings.chat };
+	const runtime = findBuiltinRuntimeBootMetadata(connection.runtime);
 	const facts: SetupConnectionFacts = {
-		id: target.id,
-		runtime: target.runtime,
-		...(target.url !== undefined ? { url: target.url } : {}),
-		...(target.defaultModel !== undefined ? { defaultModel: target.defaultModel } : {}),
+		id: connection.id,
+		runtime: connection.runtime,
+		...(connection.url !== undefined ? { url: connection.url } : {}),
+		...(connection.defaultModel !== undefined ? { defaultModel: connection.defaultModel } : {}),
 		drivesChat: runtime?.kind === "http",
 	};
-	if (runtime?.kind !== "http") return { chat: settings.chat, target: facts };
-	const auth = bootAuthStatus(target, runtime);
-	const envVariable = target.auth?.apiKeyEnvVar?.trim();
+	if (runtime?.kind !== "http") return { chat: settings.chat, connection: facts };
+	const auth = bootAuthStatus(connection, runtime);
+	const envVariable = connection.auth?.apiKeyEnvVar?.trim();
 	if (auth.required) {
-		const projectKeyNamed = runtime.auth !== "oauth" && projectConnectionKeyVariable(target) !== null;
-		const projectUrl = projectKeyNamed ? null : projectChosenConnectionUrl(target, true);
+		const projectKeyNamed = runtime.auth !== "oauth" && projectConnectionKeyVariable(connection) !== null;
+		const projectUrl = projectKeyNamed ? null : projectChosenConnectionUrl(connection, true);
 		facts.credential = {
 			available: auth.available,
 			provider: auth.providerId,
@@ -79,7 +79,7 @@ function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 			...(auth.redeclared !== undefined ? { redeclared: auth.redeclared } : {}),
 		};
 	}
-	return { chat: settings.chat, target: facts };
+	return { chat: settings.chat, connection: facts };
 }
 
 export function classifyDefaultConnection(
@@ -99,7 +99,7 @@ export function classifyDefaultConnection(
 			return {
 				kind: "missing-credential",
 				connectionId: status.route.target,
-				store: facts.target?.credential?.provider ?? status.route.target,
+				store: facts.connection?.credential?.provider ?? status.route.target,
 			};
 	}
 }
@@ -143,8 +143,8 @@ export function describeKeptChatRoute(
 	settings: Readonly<PancodeSettings>,
 	verdict: Extract<DefaultConnectionVerdict, { kind: "missing-credential" }>,
 ): string {
-	const target = settings.connections.find((entry) => entry.id === verdict.connectionId);
-	const model = settings.chat.model ?? target?.defaultModel;
+	const connection = settings.connections.find((entry) => entry.id === verdict.connectionId);
+	const model = settings.chat.model ?? connection?.defaultModel;
 	const missing = firstMissing(settings) ?? {
 		kind: "credential",
 		target: verdict.connectionId,

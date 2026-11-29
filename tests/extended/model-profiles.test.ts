@@ -128,9 +128,9 @@ it("matches exact ids, anchored family prefixes, and runtime-qualified ties with
 const NEMOTRON = "dynamo/nvidia-nemotron-3.5-lightning-30b-a3b";
 
 function nemotronProviders(live?: Partial<ConnectionStatus>): ProvidersContract {
-	const target = { id: "blade", runtime: "litellm", url: "http://blade.invalid:4000", defaultModel: NEMOTRON };
+	const connection = { id: "blade", runtime: "litellm", url: "http://blade.invalid:4000", defaultModel: NEMOTRON };
 	const status: ConnectionStatus = {
-		target,
+		connection,
 		runtime: litellmRuntime,
 		available: true,
 		reason: "ready",
@@ -143,7 +143,7 @@ function nemotronProviders(live?: Partial<ConnectionStatus>): ProvidersContract 
 		...live,
 	};
 	return {
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => litellmRuntime,
 		getDetectedReasoning: () => null,
 		list: () => (live ? [status] : []),
@@ -194,15 +194,15 @@ it("resolves a model from its profile only where the server is silent, and never
 	});
 	strictEqual(silent.ok, true);
 	if (!silent.ok) return;
-	const window = silent.target.contextWindowDetails;
+	const window = silent.connection.contextWindowDetails;
 	strictEqual(window.modelMaximum.value, 1_048_576);
 	strictEqual(window.modelMaximum.kind, "model-maximum");
 	strictEqual(window.servingLimit.value, null);
 	// The model card publishes a context maximum, not an independent output cap.
-	strictEqual(silent.target.maxOutputTokensField.value, null);
-	strictEqual(silent.target.capabilities.tools, true);
-	strictEqual(silent.target.modelRuntime.thinking.mechanism, "on-off");
-	strictEqual(silent.target.modelRuntime.thinking.display, "on");
+	strictEqual(silent.connection.maxOutputTokensField.value, null);
+	strictEqual(silent.connection.capabilities.tools, true);
+	strictEqual(silent.connection.modelRuntime.thinking.mechanism, "on-off");
+	strictEqual(silent.connection.modelRuntime.thinking.display, "on");
 
 	const reported = resolveRuntimeConnection(
 		nemotronProviders({
@@ -215,10 +215,10 @@ it("resolves a model from its profile only where the server is silent, and never
 	);
 	strictEqual(reported.ok, true);
 	if (!reported.ok) return;
-	strictEqual(reported.target.contextWindowDetails.servingLimit.value, 131_072);
-	strictEqual(reported.target.contextWindowDetails.modelMaximum.value, 1_048_576);
-	strictEqual(reported.target.capabilities.tools, false);
-	deepStrictEqual([...reported.target.modelRuntime.thinking.supportedLevels], ["off", "low"]);
+	strictEqual(reported.connection.contextWindowDetails.servingLimit.value, 131_072);
+	strictEqual(reported.connection.contextWindowDetails.modelMaximum.value, 1_048_576);
+	strictEqual(reported.connection.capabilities.tools, false);
+	deepStrictEqual([...reported.connection.modelRuntime.thinking.supportedLevels], ["off", "low"]);
 
 	const noReasoning = resolveRuntimeConnection(
 		nemotronProviders({ probeModelCapabilities: { [NEMOTRON]: { reasoning: false } }, probeModelId: NEMOTRON }),
@@ -226,9 +226,9 @@ it("resolves a model from its profile only where the server is silent, and never
 	);
 	strictEqual(noReasoning.ok, true);
 	if (!noReasoning.ok) return;
-	strictEqual(noReasoning.target.capabilities.reasoning, false);
-	strictEqual(noReasoning.target.modelRuntime.thinking.mechanism, "none");
-	deepStrictEqual([...noReasoning.target.modelRuntime.thinking.supportedLevels], ["off"]);
+	strictEqual(noReasoning.connection.capabilities.reasoning, false);
+	strictEqual(noReasoning.connection.modelRuntime.thinking.mechanism, "none");
+	deepStrictEqual([...noReasoning.connection.modelRuntime.thinking.supportedLevels], ["off"]);
 
 	deepStrictEqual(lmStudioNativeReasoningLevels(["off", "on"]), ["off", "low"]);
 	deepStrictEqual(lmStudioNativeReasoningLevels(["off", "low", "medium", "high"]), ["off", "low", "medium", "high"]);
@@ -374,7 +374,7 @@ it("an unprofiled route keeps tools on until a report or a profile says otherwis
 			requestedThinkingLevel: "off",
 		});
 		strictEqual(resolved.ok, true);
-		return resolved.ok ? resolved.target.capabilities.tools : null;
+		return resolved.ok ? resolved.connection.capabilities.tools : null;
 	};
 	strictEqual(tools(), true, "no report at all, as after a failed first probe");
 	strictEqual(tools({ probeModelCapabilities: { [model]: { tools: false } }, probeModelId: model }), false);
@@ -384,18 +384,18 @@ it("dispatch applies the live tool report before the runtime default, and a lowe
 	const kb = { lookup: () => null } as unknown as ProvidersContract;
 	const status = (tools?: boolean) =>
 		({
-			target: { id: "t", runtime: "llamacpp", defaultModel: "m" },
+			connection: { id: "t", runtime: "llamacpp", defaultModel: "m" },
 			probeModelCapabilities: tools === undefined ? {} : { m: { tools } },
 			probeModelId: "m",
 		}) as unknown as ConnectionStatus;
 	const runtime = { defaultCapabilities: { tools: true }, apiFamily: "openai-completions" } as never;
 	const capability = (live: boolean | undefined, operator?: boolean) => {
-		const target = {
+		const connection = {
 			id: "t",
 			runtime: "llamacpp",
 			capabilities: operator === undefined ? undefined : { tools: operator },
 		};
-		const explicit = explicitToolCapability(kb, target as never, "m", status(live));
+		const explicit = explicitToolCapability(kb, connection as never, "m", status(live));
 		return connectionToolCapability({ toolsCapabilityExplicit: explicit, modelCapabilities: null, runtime });
 	};
 	strictEqual(capability(false), false, "a reported false beats the runtime default of true");

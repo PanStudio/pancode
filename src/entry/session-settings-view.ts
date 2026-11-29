@@ -86,39 +86,40 @@ function advanceThinkingLevel(current: ThinkingLevel, available: ReadonlyArray<T
  * ids or target/model refs. Absent scope is a no-op so unconfigured users
  * feel nothing.
  */
-function advanceScopedTarget(
+function advanceScopedConnection(
 	settings: Readonly<PancodeSettings>,
 	direction: "forward" | "backward",
-): { target: string; model: string | null } | null {
+): { connection: string; model: string | null } | null {
 	const scope = settings.chat.modelPicker.cycleSet ?? [];
 	if (scope.length === 0) return null;
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 	const filteredScope = scope.filter((entry) => {
 		const [connectionId] = entry.split("/");
-		const target = settings.connections.find((e) => e.id === connectionId);
-		if (!target) return false;
-		const runtime = registry.get(target.runtime);
+		const connection = settings.connections.find((e) => e.id === connectionId);
+		if (!connection) return false;
+		const runtime = registry.get(connection.runtime);
 		return runtime !== null && isOrchestratorEligibleRuntime(runtime);
 	});
 	if (filteredScope.length === 0) return null;
-	const activeTarget = settings.chat.connection ?? "";
+	const activeConnection = settings.chat.connection ?? "";
 	const activeModel = settings.chat.model ?? "";
-	const activeCombinedRef = activeTarget.length > 0 && activeModel.length > 0 ? `${activeTarget}/${activeModel}` : "";
-	const idx = filteredScope.findIndex((entry) => entry === activeCombinedRef || entry === activeTarget);
+	const activeCombinedRef =
+		activeConnection.length > 0 && activeModel.length > 0 ? `${activeConnection}/${activeModel}` : "";
+	const idx = filteredScope.findIndex((entry) => entry === activeCombinedRef || entry === activeConnection);
 	const base = idx === -1 ? 0 : idx + (direction === "forward" ? 1 : filteredScope.length - 1);
 	const next = filteredScope[base % filteredScope.length];
 	if (!next) return null;
 	const [connectionId, ...modelParts] = next.split("/");
 	if (!connectionId) return null;
 	if (modelParts.length > 0) {
-		return { target: connectionId, model: modelParts.join("/") };
+		return { connection: connectionId, model: modelParts.join("/") };
 	}
-	if (activeTarget === connectionId) {
-		return { target: connectionId, model: activeModel || null };
+	if (activeConnection === connectionId) {
+		return { connection: connectionId, model: activeModel || null };
 	}
 	const descriptor = settings.connections.find((entry) => entry.id === connectionId);
-	return { target: connectionId, model: descriptor?.defaultModel ?? null };
+	return { connection: connectionId, model: descriptor?.defaultModel ?? null };
 }
 
 export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
@@ -217,7 +218,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			session,
 			level,
 			session.leafId(meta.id),
-			resolved?.ok ? resolved.target.effectiveThinkingLevel : undefined,
+			resolved?.ok ? resolved.connection.effectiveThinkingLevel : undefined,
 		);
 	};
 	// Recomputed on every read from live state, so a compaction summary that
@@ -346,28 +347,32 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	};
 	/** Pick a target and model at a scope; an absent thinking level keeps the live one. */
 	const selectAtScope = (
-		choice: { target: string; model: string; thinkingLevel?: ThinkingLevel | undefined },
+		choice: { connection: string; model: string; thinkingLevel?: ThinkingLevel | undefined },
 		scope: SettingsScope,
 		source: ConfigChangeSource,
 	): void => {
 		const current = getCurrentSettings();
 		deps.selectModel(
 			providers,
-			{ target: choice.target, model: choice.model, thinkingLevel: choice.thinkingLevel ?? current.chat.thinkingLevel },
+			{
+				connection: choice.connection,
+				model: choice.model,
+				thinkingLevel: choice.thinkingLevel ?? current.chat.thinkingLevel,
+			},
 			(selected) => applyRoutingAtScope({ orchestrator: selected }, scope, source),
 			current.chat.modelPicker.recentLimit,
 		);
 	};
 	/** Apply a route patch at a scope with its thinking level clamped to what the patched route supports. */
 	const clampAtScope = (
-		patch: { target?: string; model?: string; thinkingLevel?: ThinkingLevel },
+		patch: { connection?: string; model?: string; thinkingLevel?: ThinkingLevel },
 		scope: SettingsScope,
 		source: ConfigChangeSource,
 	): void => {
 		const current = getCurrentSettings();
 		const thinkingLevel = deps.clampThinkingLevel(
 			providers,
-			patch.target ?? current.chat.connection,
+			patch.connection ?? current.chat.connection,
 			patch.model ?? current.chat.model,
 			patch.thinkingLevel ?? current.chat.thinkingLevel,
 		);
@@ -508,7 +513,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			const effectiveAvailable = thinking?.supportedLevels ?? (["off"] as ThinkingLevel[]);
 			return advanceThinkingLevel(thinking?.effectiveLevel ?? current.chat.thinkingLevel ?? "off", effectiveAvailable);
 		},
-		nextScopedConnection: (direction) => advanceScopedTarget(getCurrentSettings(), direction),
+		nextScopedConnection: (direction) => advanceScopedConnection(getCurrentSettings(), direction),
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),
 	});
 	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null =>

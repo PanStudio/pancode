@@ -122,7 +122,7 @@ export interface RuntimeListRow {
 	runtimeId: string;
 	label: string;
 	auth: string;
-	targets: number;
+	connections: number;
 	models: string;
 }
 
@@ -140,12 +140,13 @@ const LIST_MIN_MODELS = 16;
  */
 export function formatRuntimeList(rows: ReadonlyArray<RuntimeListRow>, width: number): string[] {
 	if (rows.length === 0) return [];
-	const targetCells = rows.map((row) => `connections=${row.targets}`);
+	const connectionCells = rows.map((row) => `connections=${row.connections}`);
 	const idWidth = maxLength(rows.map((row) => row.runtimeId));
 	const labelWidth = maxLength(rows.map((row) => row.label));
 	const authWidth = maxLength(rows.map((row) => row.auth));
-	const targetsWidth = maxLength(targetCells);
-	const alignedWidth = LIST_INDENT + idWidth + LIST_GAP + labelWidth + LIST_GAP + authWidth + LIST_GAP + targetsWidth;
+	const connectionsWidth = maxLength(connectionCells);
+	const alignedWidth =
+		LIST_INDENT + idWidth + LIST_GAP + labelWidth + LIST_GAP + authWidth + LIST_GAP + connectionsWidth;
 	const inline = width >= alignedWidth + LIST_GAP + LIST_MIN_MODELS;
 	const pad = " ".repeat(LIST_INDENT);
 	const detailPad = " ".repeat(LIST_INDENT + 2);
@@ -157,16 +158,18 @@ export function formatRuntimeList(rows: ReadonlyArray<RuntimeListRow>, width: nu
 			lastGroup = row.group;
 			lines.push(`${row.group}:`);
 		}
-		const targetCell = targetCells[index] ?? "";
+		const connectionCell = connectionCells[index] ?? "";
 		const models = `models=${row.models}`;
 		if (inline) {
 			const id = column(row.runtimeId, idWidth);
 			const label = column(row.label, labelWidth);
 			const auth = column(row.auth, authWidth);
-			lines.push(truncate(`${pad}${id} ${label} ${auth} ${column(targetCell, targetsWidth)} ${models}`, width));
+			lines.push(truncate(`${pad}${id} ${label} ${auth} ${column(connectionCell, connectionsWidth)} ${models}`, width));
 			continue;
 		}
-		lines.push(truncate(`${pad}${column(row.runtimeId, idWidth)} ${column(row.auth, authWidth)} ${targetCell}`, width));
+		lines.push(
+			truncate(`${pad}${column(row.runtimeId, idWidth)} ${column(row.auth, authWidth)} ${connectionCell}`, width),
+		);
 		lines.push(truncate(`${detailPad}${row.label} · ${models}`, width));
 	}
 	return lines;

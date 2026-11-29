@@ -553,12 +553,12 @@ export function chatHarness(options: ChatHarnessOptions) {
 	// The stub reports the runtime defaults for every target; each target's own facts win here, as a probe would.
 	const statuses = stubProviders
 		.list()
-		.map((status) => ({ ...status, capabilities: { ...status.capabilities, ...status.target.capabilities } }));
+		.map((status) => ({ ...status, capabilities: { ...status.capabilities, ...status.connection.capabilities } }));
 	const providers: ProvidersContract = {
 		...stubProviders,
 		list: () => statuses,
 		probeConnection: async (id) =>
-			statuses.find((status) => status.target.id === id) ?? stubProviders.probeConnection(id),
+			statuses.find((status) => status.connection.id === id) ?? stubProviders.probeConnection(id),
 		modelTierOverride: (id) => (id === CAPTURE_MODEL ? (route.tier ?? null) : null),
 	};
 	const session = createSessionBundle(context).contract;

@@ -230,13 +230,13 @@ describe("LM Studio load profile", () => {
 	it("a direct LM Studio target loads with the profile, then reuses the matching instance", async () => {
 		const server = await startLmStudio({ "qwen3.8-27b": [] });
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
 				lmstudio: { load: PROFILE },
 			};
-			const model = lmstudio.synthesizeModel(target, "qwen3.8-27b", null) as Model<"openai-completions">;
+			const model = lmstudio.synthesizeModel(connection, "qwen3.8-27b", null) as Model<"openai-completions">;
 			await turn(model);
 			strictEqual(server.loads.length, 1);
 			deepStrictEqual(pick(server.loads[0], WIRE_KEYS), PROFILE_WIRE);
@@ -251,13 +251,13 @@ describe("LM Studio load profile", () => {
 	it("a direct LM Studio target reloads an instance another client loaded with GUI defaults", async () => {
 		const server = await startLmStudio({ "qwen3.8-27b": [{ id: "qwen3.8-27b", config: GUI_DEFAULTS }] });
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
 				lmstudio: { load: PROFILE },
 			};
-			const model = lmstudio.synthesizeModel(target, "qwen3.8-27b", null) as Model<"openai-completions">;
+			const model = lmstudio.synthesizeModel(connection, "qwen3.8-27b", null) as Model<"openai-completions">;
 			await turn(model);
 			deepStrictEqual(server.unloads, ["qwen3.8-27b"]);
 			strictEqual(server.loads.length, 1);
@@ -277,13 +277,13 @@ describe("LM Studio load profile", () => {
 		const notices: ResidencyNotice[] = [];
 		setResidencyNoticeSink((notice) => notices.push(notice));
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
 				lmstudio: { load: PROFILE, models: { "qwen3.8-27b": { load: { contextLength: 262144 } } } },
 			};
-			await turn(lmstudio.synthesizeModel(target, "qwen3.8-27b", null) as Model<"openai-completions">);
+			await turn(lmstudio.synthesizeModel(connection, "qwen3.8-27b", null) as Model<"openai-completions">);
 			strictEqual(server.loads[0]?.context_length, 262144);
 			deepStrictEqual(server.unloads, []);
 			ok(
@@ -311,13 +311,13 @@ describe("LM Studio load profile", () => {
 			},
 		]);
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "blade",
 				runtime: "litellm",
 				url: gateway.url,
 				lmstudio: { load: PROFILE, models: { [alias]: { load: { contextLength: 262144 } } } },
 			};
-			const model = litellm.synthesizeModel(target, alias, null) as Model<"openai-completions">;
+			const model = litellm.synthesizeModel(connection, alias, null) as Model<"openai-completions">;
 			await turn(model);
 			deepStrictEqual(lm.unloads, ["qwen3.8-27b"], "131072 is below the pinned 262144, so it drifted");
 			strictEqual(lm.loads[0]?.context_length, 262144);
@@ -337,13 +337,13 @@ describe("LM Studio load profile", () => {
 		const notices: ResidencyNotice[] = [];
 		setResidencyNoticeSink((notice) => notices.push(notice));
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
 				lmstudio: { load: PROFILE, models: { "qwen3.8-27b": { load: { contextLength: 880000 } } } },
 			};
-			const model = lmstudio.synthesizeModel(target, "qwen3.8-27b", null) as Model<"openai-completions">;
+			const model = lmstudio.synthesizeModel(connection, "qwen3.8-27b", null) as Model<"openai-completions">;
 			await turn(model);
 			await turn(model);
 			deepStrictEqual(server.unloads, ["qwen3.8-27b"], "the second turn does not unload the restored instance again");
@@ -375,13 +375,13 @@ describe("LM Studio load profile", () => {
 		const notices: ResidencyNotice[] = [];
 		setResidencyNoticeSink((notice) => notices.push(notice));
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
 				lmstudio: { load: PROFILE, models: { "qwen3.8-27b": { load: { contextLength: 880000 } } } },
 			};
-			const model = lmstudio.synthesizeModel(target, "qwen3.8-27b", null) as Model<"openai-completions">;
+			const model = lmstudio.synthesizeModel(connection, "qwen3.8-27b", null) as Model<"openai-completions">;
 			await turn(model);
 			strictEqual(server.loads.length, 1);
 			strictEqual(model.contextWindow, 65536, "the request model follows the window the server actually serves");
@@ -401,13 +401,13 @@ describe("LM Studio load profile", () => {
 	it("a context inherited from the target profile is still clamped beside a neighbour", async () => {
 		const server = await startLmStudio({ "qwen3.8-27b": [], ...NEIGHBOUR });
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
 				lmstudio: { load: { ...PROFILE, contextLength: 262144 } },
 			};
-			const model = lmstudio.synthesizeModel(target, "qwen3.8-27b", null) as Model<"openai-completions">;
+			const model = lmstudio.synthesizeModel(connection, "qwen3.8-27b", null) as Model<"openai-completions">;
 			await turn(model);
 			strictEqual(server.loads[0]?.context_length, 131072);
 			await turn(model);
@@ -421,14 +421,14 @@ describe("LM Studio load profile", () => {
 	it("a user-managed target is never unloaded or loaded", async () => {
 		const server = await startLmStudio({ "qwen3.8-27b": [{ id: "qwen3.8-27b", config: GUI_DEFAULTS }] });
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "dynamo",
 				runtime: "lmstudio",
 				url: server.url,
 				lifecycle: "user-managed",
 				lmstudio: { load: PROFILE },
 			};
-			await turn(lmstudio.synthesizeModel(target, "qwen3.8-27b", null) as Model<"openai-completions">);
+			await turn(lmstudio.synthesizeModel(connection, "qwen3.8-27b", null) as Model<"openai-completions">);
 			deepStrictEqual(server.unloads, []);
 			deepStrictEqual(server.loads, []);
 		} finally {
@@ -449,13 +449,13 @@ describe("LM Studio load profile", () => {
 			},
 		]);
 		try {
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "blade",
 				runtime: "litellm",
 				url: gateway.url,
 				lmstudio: { load: PROFILE, models: { [alias]: { load: { parallel: 2 } } } },
 			};
-			const model = litellm.synthesizeModel(target, alias, null) as Model<"openai-completions">;
+			const model = litellm.synthesizeModel(connection, alias, null) as Model<"openai-completions">;
 			await turn(model, "gateway-secret");
 			deepStrictEqual(lm.unloads, ["qwopus3.8-27b-flash@q4_k_m"]);
 			strictEqual(lm.loads.length, 1);
@@ -485,8 +485,8 @@ describe("LM Studio load profile", () => {
 			},
 		]);
 		try {
-			const target: ConnectionDescriptor = { id: "blade", runtime: "litellm", url: gateway.url };
-			await turn(litellm.synthesizeModel(target, "dynamo/q", null) as Model<"openai-completions">);
+			const connection: ConnectionDescriptor = { id: "blade", runtime: "litellm", url: gateway.url };
+			await turn(litellm.synthesizeModel(connection, "dynamo/q", null) as Model<"openai-completions">);
 			deepStrictEqual(lm.controlAuth, [], "no LM Studio control call at all");
 			strictEqual(gateway.chats.length, 1);
 		} finally {

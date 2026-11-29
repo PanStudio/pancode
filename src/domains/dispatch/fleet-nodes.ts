@@ -101,13 +101,13 @@ async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflight
 			.map((profile) => profile.connection),
 	);
 	if (settings.fleet.defaultNode === nodeId) pinned.add(settings.fleet.default.connection);
-	const targets: FleetPreflightConnection[] = [];
-	for (const target of settings.connections) {
-		const runtime = registry.get(target.runtime);
-		const credentialed = pinned.has(target.id);
-		const headers: Record<string, string> = credentialed ? { ...target.auth?.headers } : {};
-		if (runtime && credentialed && connectionRequiresAuth(target, runtime)) {
-			const resolution = await auth.resolveForConnection(resolveAuthConnection(target, runtime), {
+	const connections: FleetPreflightConnection[] = [];
+	for (const connection of settings.connections) {
+		const runtime = registry.get(connection.runtime);
+		const credentialed = pinned.has(connection.id);
+		const headers: Record<string, string> = credentialed ? { ...connection.auth?.headers } : {};
+		if (runtime && credentialed && connectionRequiresAuth(connection, runtime)) {
+			const resolution = await auth.resolveForConnection(resolveAuthConnection(connection, runtime), {
 				includeFallback: false,
 				refresh: false,
 			});
@@ -121,16 +121,16 @@ async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflight
 				: family === "openai-completions" || family === "openai-responses"
 					? "openai"
 					: undefined;
-		targets.push({
-			id: target.id,
-			runtimeId: target.runtime,
+		connections.push({
+			id: connection.id,
+			runtimeId: connection.runtime,
 			headers,
-			...(target.url !== undefined ? { url: target.url } : {}),
-			...(target.defaultModel !== undefined ? { wireModelId: target.defaultModel } : {}),
+			...(connection.url !== undefined ? { url: connection.url } : {}),
+			...(connection.defaultModel !== undefined ? { wireModelId: connection.defaultModel } : {}),
 			...(listing !== undefined ? { listing } : {}),
 		});
 	}
-	return targets;
+	return connections;
 }
 
 export async function testFleetNode(
@@ -141,7 +141,7 @@ export async function testFleetNode(
 	const node = fleetNode(id);
 	const result = await runFleetNodePreflight(node, resolve(projectRoot), {
 		...options,
-		targets: options.targets ?? (await fleetPreflightConnections(id)),
+		connections: options.connections ?? (await fleetPreflightConnections(id)),
 	});
 	if (result.ok && options.verifyProject !== false) {
 		result.project = await verifyFleetProject(

@@ -27,8 +27,8 @@ function trimTrailingSlash(value: string): string {
  * a URL already ending in it is taken as the root it was meant to be rather
  * than posted to `/systemone/systemone`.
  */
-export function systemOneBaseUrl(target: ConnectionDescriptor, fallback: string): string {
-	const base = trimTrailingSlash(target.url ?? fallback);
+export function systemOneBaseUrl(connection: ConnectionDescriptor, fallback: string): string {
+	const base = trimTrailingSlash(connection.url ?? fallback);
 	return base.endsWith("/systemone") ? base.slice(0, -"/systemone".length) : base;
 }
 

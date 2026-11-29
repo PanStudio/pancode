@@ -161,11 +161,11 @@ export async function runBrowserConfigure(
 				// own step, never through the wizard's save.
 				initializePancodeHome();
 				const settings = readSettings();
-				const target =
+				const connection =
 					typeof answer.connectionId === "string"
 						? settings.connections.find((entry) => entry.id === answer.connectionId)
 						: undefined;
-				if (answer.connectionId && !target) {
+				if (answer.connectionId && !connection) {
 					send({ kind: "failed", text: "This connection no longer exists. Refresh and try again." });
 					resolve();
 					return;
@@ -175,7 +175,7 @@ export async function runBrowserConfigure(
 				// The terminal start gives a returning user the route it finds and lands in chat; so does the app. Only
 				// a saved route counts, because a session-only fallback has nowhere to live in the app.
 				const adopting =
-					!target && !hasChat && returning && classifyDefaultConnection(settings).kind !== "usable"
+					!connection && !hasChat && returning && classifyDefaultConnection(settings).kind !== "usable"
 						? adoptDetectedChatRoute(settings).catch(() => null)
 						: Promise.resolve(null);
 				result = adopting.then((adopted) => {
@@ -186,7 +186,7 @@ export async function runBrowserConfigure(
 					}
 					return runHostedConnectionWizard(
 						host,
-						target ? { mode: "edit", target: structuredClone(target) } : { mode: hasChat ? "add" : "first" },
+						connection ? { mode: "edit", connection: structuredClone(connection) } : { mode: hasChat ? "add" : "first" },
 					);
 				});
 				void result.then(

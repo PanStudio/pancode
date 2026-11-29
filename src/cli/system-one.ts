@@ -118,21 +118,21 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 	const getRuntime = (id: string) => BUILTIN_RUNTIMES.find((runtime) => runtime.id === id) ?? null;
 	const authPort = {
 		resolveForConnection: (
-			target: Parameters<typeof resolveAuthConnection>[0],
+			connection: Parameters<typeof resolveAuthConnection>[0],
 			runtime: Parameters<typeof resolveAuthConnection>[1],
 			options?: { signal?: AbortSignal },
-		) => auth.resolveForConnection(resolveAuthConnection(target, runtime), options ?? {}),
+		) => auth.resolveForConnection(resolveAuthConnection(connection, runtime), options ?? {}),
 	};
 	// A subscription target has no chat wire, so a check reaches it the way a session's engine does.
 	const oneShot: OneShotPort = async (request) => {
-		const target = getConnection(request.connectionId);
-		const runtime = target === null ? null : getRuntime(target.runtime);
-		const wireModelId = request.model ?? target?.defaultModel ?? null;
-		if (target === null || runtime === null || wireModelId === null) {
+		const connection = getConnection(request.connectionId);
+		const runtime = connection === null ? null : getRuntime(connection.runtime);
+		const wireModelId = request.model ?? connection?.defaultModel ?? null;
+		if (connection === null || runtime === null || wireModelId === null) {
 			throw new Error(`connection '${request.connectionId}' names no model to ask`);
 		}
 		const result = await runOutOfTurnRound({
-			model: runtime.synthesizeModel(target, wireModelId, null),
+			model: runtime.synthesizeModel(connection, wireModelId, null),
 			messages: [],
 			systemPrompt: request.system,
 			userText: request.user,
@@ -140,7 +140,7 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 			thinkingLevel: "off",
 			signal: request.signal,
 			runtimeId: runtime.id,
-			...(await resolveSideCallAuth(authPort as never, target, runtime, "pancode-local-target", request.signal)),
+			...(await resolveSideCallAuth(authPort as never, connection, runtime, "pancode-local-target", request.signal)),
 		});
 		if (result.aborted) throw new Error("the one-shot round was aborted");
 		return {

@@ -148,7 +148,7 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 		const rates =
 			"runtimeResolution" in runtime
 				? resolveEffectivePricing(
-						runtime.runtimeResolution.target,
+						runtime.runtimeResolution.connection,
 						runtime.runtimeResolution.runtime,
 						runtime.runtimeResolution.wireModelId,
 					).rates
@@ -494,7 +494,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 			}
 			const sideAuth = await resolveSideCallAuth(
 				deps.providers.auth,
-				resolution.target,
+				resolution.connection,
 				resolution.runtime,
 				LOCAL_SIDE_QUESTION_API_KEY,
 				signal,
@@ -508,7 +508,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 	};
 
 	const withEndpointSlot = async <T>(runtime: AgentRuntime, round: (slot: EndpointSlot) => Promise<T>): Promise<T> =>
-		withEndpointKeySlot(modelEndpointKey(runtime.runtimeResolution.target, runtime.wireModelId), round);
+		withEndpointKeySlot(modelEndpointKey(runtime.runtimeResolution.connection, runtime.wireModelId), round);
 
 	const sideCallAdmission = createSideCallAdmission(deps);
 	const sideCallJournal = createSideCallJournal(deps);

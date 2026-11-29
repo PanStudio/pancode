@@ -325,16 +325,19 @@ async function resolveInitialBootRoute(params: {
 		}
 		const selected = resolveModelReference(
 			routeRequest.model,
-			routeRequest.target === undefined
+			routeRequest.connection === undefined
 				? providers
-				: { ...providers, list: () => providers.list().filter((status) => status.target.id === routeRequest.target) },
+				: {
+						...providers,
+						list: () => providers.list().filter((status) => status.connection.id === routeRequest.connection),
+					},
 			{
 				use: "chat",
 				...(initialRoutingSettings.chat.connection ? { preferTarget: initialRoutingSettings.chat.connection } : {}),
 			},
 		);
 		if (selected.ref) {
-			initialRoutingSettings.chat.connection = selected.ref.target;
+			initialRoutingSettings.chat.connection = selected.ref.connection;
 			initialRoutingSettings.chat.model = selected.ref.model;
 			if (options.headless?.thinking === undefined && selected.ref.thinkingLevel) {
 				initialRoutingSettings.chat.thinkingLevel = selected.ref.thinkingLevel;
@@ -817,14 +820,14 @@ async function runBootRuntime(
 	cells.toolBootstrap = tools.toolBootstrap;
 
 	if (options.apiKey) {
-		const target = resolveConnection(providers, settings.getCurrentSettings().chat.connection);
-		const runtime = target ? providers.getRuntime(target.runtime) : null;
-		if (!target || !runtime) {
+		const connection = resolveConnection(providers, settings.getCurrentSettings().chat.connection);
+		const runtime = connection ? providers.getRuntime(connection.runtime) : null;
+		if (!connection || !runtime) {
 			bootStderr("PanCode: --api-key supplied but no active orchestrator connection could be resolved; refusing.\n");
 			await termination.shutdown(2);
 			return { kind: "exit", result: { exitCode: 2, bootTimeMs: timer.snapshot().totalMs } };
 		}
-		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(connection, runtime, options.apiKey);
 	}
 
 	const turnHooks = registerBootTurnHooks({

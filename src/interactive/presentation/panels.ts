@@ -135,7 +135,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		deps.isWatchPaneVisible?.() === true ||
 		deps.getOverlayState?.() === "dispatch-board";
 	const chatPanel = factories.createChatPanel({
-		getRunTarget: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
+		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		getOutputStyle: () => deps.getSettings?.().interface.outputDetail ?? "standard",
@@ -208,8 +208,8 @@ export function createPresentationPanels(scope: PresentationScope) {
 	const generationTiming = createAssistantGenerationTiming();
 	/** Routes that streamed reasoning this session, which the thinking rail then cannot deny. */
 	const reasoningRoutes = new Set<string>();
-	const routeKey = (target: string | null | undefined, model: string | null | undefined): string =>
-		`${target ?? ""}#${model ?? ""}`;
+	const routeKey = (connection: string | null | undefined, model: string | null | undefined): string =>
+		`${connection ?? ""}#${model ?? ""}`;
 	/** Route and asked level pairs a turn already ran under, so a level the route cannot honor is news once. */
 	const thinkingNotesDelivered = new Set<string>();
 	const thinkingNoteKey = (): string => {

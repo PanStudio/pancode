@@ -24,7 +24,7 @@ const PROMPT_RESERVE_TOKENS = 256;
 
 export interface LlmEngineInput {
 	readonly name: string;
-	readonly target: ConnectionDescriptor;
+	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string | null;
 	readonly host: EngineHost;
@@ -41,30 +41,30 @@ function hostOf(baseUrl: string): string {
 }
 
 /** The build a response is named under: the name and fingerprint this response reported. */
-function batchBuild(target: ConnectionDescriptor, runtimeId: string, answered: AnsweredIdentity): string {
-	const baseUrl = hasChatWire(runtimeId) ? chatBaseUrl(runtimeId, target) : null;
+function batchBuild(connection: ConnectionDescriptor, runtimeId: string, answered: AnsweredIdentity): string {
+	const baseUrl = hasChatWire(runtimeId) ? chatBaseUrl(runtimeId, connection) : null;
 	const fingerprint = answered.fingerprint === undefined ? "" : `~${answered.fingerprint}`;
 	return `llm:${runtimeId}@${baseUrl === null ? "oneshot" : hostOf(baseUrl)}/${answered.model}${fingerprint}#batch:${BATCH_PROMPT_VERSION}`;
 }
 
 /** Why an LLM engine over this target cannot answer, or null when it can. */
 export function llmEngineProblem(input: {
-	readonly target: ConnectionDescriptor;
+	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string | null;
 	readonly oneShot: boolean;
 }): string | null {
-	const { target, runtime } = input;
-	if (!runtime.defaultCapabilities.chat && target.capabilities?.chat !== true) {
+	const { connection, runtime } = input;
+	if (!runtime.defaultCapabilities.chat && connection.capabilities?.chat !== true) {
 		return `runtime '${runtime.id}' has no chat wire`;
 	}
 	if (hasChatWire(runtime.id)) {
-		if (chatBaseUrl(runtime.id, target) === null) return `connection '${target.id}' has no url`;
+		if (chatBaseUrl(runtime.id, connection) === null) return `connection '${connection.id}' has no url`;
 	} else if (!input.oneShot) {
 		return `runtime '${runtime.id}' has no HTTP chat wire and no one-shot port is available`;
 	}
-	if ((input.model ?? target.defaultModel) === undefined) {
-		return `no model: name one on the engine or give connection '${target.id}' a default model`;
+	if ((input.model ?? connection.defaultModel) === undefined) {
+		return `no model: name one on the engine or give connection '${connection.id}' a default model`;
 	}
 	return null;
 }
@@ -72,7 +72,7 @@ export function llmEngineProblem(input: {
 /** Every question of the call in one request. An unreadable reply is a failed call, never a guess. */
 async function decideBatch(
 	channel: Channel,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtimeId: string,
 	name: string,
 	request: EngineRequest,
@@ -95,7 +95,7 @@ async function decideBatch(
 	const read = batch.read(reply.text);
 	if (read === null) throw new Error(`llm engine '${name}' returned no JSON object`);
 	return {
-		build: batchBuild(target, runtimeId, reply.answered),
+		build: batchBuild(connection, runtimeId, reply.answered),
 		answers: { ...answers, ...read },
 		...(reply.usage ? { usage: reply.usage } : {}),
 	};
@@ -107,13 +107,13 @@ function promptWindow(declared: unknown): number | null {
 }
 
 export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
-	const { name, target, runtime, model, host } = input;
+	const { name, connection, runtime, model, host } = input;
 	const profile = PROFILES["llm-structured"];
 	const destination: EngineDestination = {
-		connectionId: target.id,
+		connectionId: connection.id,
 		runtimeId: runtime.id,
-		wireModelId: model ?? target.defaultModel ?? null,
-		...(target.url !== undefined ? { url: target.url } : {}),
+		wireModelId: model ?? connection.defaultModel ?? null,
+		...(connection.url !== undefined ? { url: connection.url } : {}),
 	};
 	return {
 		name,
@@ -122,18 +122,18 @@ export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
 		destination,
 		capabilities: engineCapabilities(
 			profile,
-			promptWindow(target.capabilities?.contextWindow ?? runtime.defaultCapabilities.contextWindow),
+			promptWindow(connection.capabilities?.contextWindow ?? runtime.defaultCapabilities.contextWindow),
 		),
 		async decide(request: EngineRequest): Promise<EngineReply> {
 			const wireModel = destination.wireModelId;
 			if (wireModel === null) throw new Error(`llm engine '${name}' has no model`);
-			const baseUrl = hasChatWire(runtime.id) ? chatBaseUrl(runtime.id, target) : null;
+			const baseUrl = hasChatWire(runtime.id) ? chatBaseUrl(runtime.id, connection) : null;
 			if (baseUrl === null && input.oneShot === undefined) {
 				throw new Error(`llm engine '${name}' has no chat wire and no one-shot port`);
 			}
 			const channel =
 				baseUrl !== null
-					? createHttpChannel({ engine: name, target, runtime, model: wireModel, baseUrl, host, signal: request.signal })
+					? createHttpChannel({ engine: name, connection, runtime, model: wireModel, baseUrl, host, signal: request.signal })
 					: createOneShotChannel({
 							engine: name,
 							connectionId: destination.connectionId,
@@ -143,10 +143,10 @@ export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
 						});
 			// An ask is something a caller waits on, so on a one-slot server it preempts
 			// background memory rather than queueing behind optional work.
-			const endpointKey = modelEndpointKey(target, wireModel);
+			const endpointKey = modelEndpointKey(connection, wireModel);
 			const release = endpointKey === null ? () => {} : registerForegroundStream(endpointKey);
 			try {
-				return await decideBatch(channel, target, runtime.id, name, request);
+				return await decideBatch(channel, connection, runtime.id, name, request);
 			} finally {
 				release();
 			}

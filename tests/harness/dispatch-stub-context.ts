@@ -39,27 +39,27 @@ export interface DispatchStubOptions {
 
 export function dispatchStubContext(options: DispatchStubOptions = {}): DomainContext {
 	const settings = options.settings ?? structuredClone(DEFAULT_SETTINGS);
-	const target: ConnectionDescriptor = settings.connections[0] ?? {
+	const connection: ConnectionDescriptor = settings.connections[0] ?? {
 		id: "default",
 		runtime: "openai",
 		defaultModel: "gpt-4o",
 	};
 	if (settings.connections.length === 0) {
-		settings.connections = [target];
-		settings.fleet.default.connection = target.id;
-		settings.fleet.default.model = target.defaultModel ?? "gpt-4o";
+		settings.connections = [connection];
+		settings.fleet.default.connection = connection.id;
+		settings.fleet.default.model = connection.defaultModel ?? "gpt-4o";
 	}
 	const runtime: RuntimeDescriptor = options.runtime ?? {
-		id: target.runtime,
+		id: connection.runtime,
 		displayName: "OpenAI",
 		kind: "http",
 		apiFamily: "openai-completions",
 		auth: "api-key",
 		defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true },
-		synthesizeModel: () => ({ id: target.defaultModel, provider: target.runtime }) as never,
+		synthesizeModel: () => ({ id: connection.defaultModel, provider: connection.runtime }) as never,
 	};
 	const statuses: ConnectionStatus[] = settings.connections.map((configuredTarget) => ({
-		target: configuredTarget,
+		connection: configuredTarget,
 		runtime,
 		available: true,
 		reason: "test",
@@ -75,7 +75,7 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 		getConnection: (id: string) => settings.connections.find((entry) => entry.id === id) ?? null,
 		getRuntime: (id: string) => (id === runtime.id ? runtime : null),
 		probeAllLive: async () => {},
-		probeConnection: async (id: string) => statuses.find((entry) => entry.target.id === id) ?? fallbackStatus,
+		probeConnection: async (id: string) => statuses.find((entry) => entry.connection.id === id) ?? fallbackStatus,
 		auth: {
 			statusForConnection: () => ({
 				providerId: runtime.id,

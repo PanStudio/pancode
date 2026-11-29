@@ -42,9 +42,9 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: 0,
 };
 
-function authHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
-	const headers: Record<string, string> = { ...(target.auth?.headers ?? {}) };
-	const envName = target.auth?.apiKeyEnvVar;
+function authHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
+	const headers: Record<string, string> = { ...(connection.auth?.headers ?? {}) };
+	const envName = connection.auth?.apiKeyEnvVar;
 	const key =
 		ctx.authToken ??
 		(envName !== undefined && ctx.credentialsPresent.has(envName) ? process.env[envName]?.trim() : undefined);
@@ -52,20 +52,20 @@ function authHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<st
 	return headers;
 }
 
-function baseUrl(target: ConnectionDescriptor): string | null {
-	if (!target.url) return null;
-	return systemOneBaseUrl(target, target.url);
+function baseUrl(connection: ConnectionDescriptor): string | null {
+	if (!connection.url) return null;
+	return systemOneBaseUrl(connection, connection.url);
 }
 
-async function probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-	const base = baseUrl(target);
-	if (base === null) return { ok: false, error: `systemone connection '${target.id}' needs a url` };
-	const headers = authHeaders(target, ctx);
+async function probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	const base = baseUrl(connection);
+	if (base === null) return { ok: false, error: `systemone connection '${connection.id}' needs a url` };
+	const headers = authHeaders(connection, ctx);
 	const get = <T>(url: string) => {
 		const opts = { url, timeoutMs: ctx.httpTimeoutMs, headers } as const;
 		return ctx.signal ? probeJson<T>({ ...opts, signal: ctx.signal }) : probeJson<T>(opts);
 	};
-	const configured = [...(target.wireModels ?? []), ...(target.defaultModel ? [target.defaultModel] : [])];
+	const configured = [...(connection.wireModels ?? []), ...(connection.defaultModel ? [connection.defaultModel] : [])];
 	const listed = await get<{ models?: Array<{ name?: unknown }> }>(`${base}/models`);
 	if (listed.ok) {
 		const models = (listed.data?.models ?? [])
@@ -96,13 +96,13 @@ const systemOneRuntime: RuntimeDescriptor = {
 	// Not a conversational target; the configure wizard must not offer it as one.
 	hidden: true,
 	probe,
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const result = await probe(target, ctx);
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const result = await probe(connection, ctx);
 		return result.ok && result.models ? [...result.models] : [];
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,
@@ -111,15 +111,15 @@ const systemOneRuntime: RuntimeDescriptor = {
 			baseUrlForConnection: withAsIs,
 		});
 	},
-	decide(target: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
-		const base = baseUrl(target);
-		if (base === null) return Promise.reject(new Error(`systemone connection '${target.id}' needs a url`));
+	decide(connection: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
+		const base = baseUrl(connection);
+		if (base === null) return Promise.reject(new Error(`systemone connection '${connection.id}' needs a url`));
 		return postSystemOne(
 			{
 				baseUrl: base,
-				headers: authHeaders(target, ctx),
-				model: opts.model ?? target.defaultModel,
-				label: `System One (${target.id})`,
+				headers: authHeaders(connection, ctx),
+				model: opts.model ?? connection.defaultModel,
+				label: `System One (${connection.id})`,
 			},
 			opts,
 			ctx,

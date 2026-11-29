@@ -126,12 +126,22 @@ describe("fleet node management", () => {
 			`#!/bin/sh\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok'\n`,
 		);
 		chmodSync(ssh, 0o755);
-		await testFleetNode("builder", process.cwd(), { sshBinary: ssh, targets: [], verifyProject: false });
+		await testFleetNode("builder", process.cwd(), { sshBinary: ssh, connections: [], verifyProject: false });
 		strictEqual(inspectFleetNodes()[0]?.readiness, "not checked");
-		await testFleetNode("builder", process.cwd(), { sshBinary: ssh, targets: [], verifyProject: false, record: true });
+		await testFleetNode("builder", process.cwd(), {
+			sshBinary: ssh,
+			connections: [],
+			verifyProject: false,
+			record: true,
+		});
 		strictEqual(inspectFleetNodes()[0]?.readiness, "ready for this project");
 		writeFileSync(ssh, "#!/bin/sh\nexit 255\n");
-		await testFleetNode("builder", process.cwd(), { sshBinary: ssh, targets: [], verifyProject: false, record: true });
+		await testFleetNode("builder", process.cwd(), {
+			sshBinary: ssh,
+			connections: [],
+			verifyProject: false,
+			record: true,
+		});
 		strictEqual(inspectFleetNodes()[0]?.readiness, "needs attention");
 	});
 
@@ -168,7 +178,12 @@ describe("fleet node management", () => {
 			`#!/bin/sh\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok' 'machine=0123456789abcdef0123456789abcdef'\n`,
 		);
 		chmodSync(ssh, 0o755);
-		await testFleetNode("builder", process.cwd(), { sshBinary: ssh, targets: [], verifyProject: false, record: true });
+		await testFleetNode("builder", process.cwd(), {
+			sshBinary: ssh,
+			connections: [],
+			verifyProject: false,
+			record: true,
+		});
 		addFleetNode({ id: "builder-lan", host: "192.0.2.10", maxWorkers: 1 });
 		const lines: string[] = [];
 		const result = await setupFleetNode("builder-lan", {
@@ -237,7 +252,7 @@ describe("fleet node management", () => {
 		chmodSync(ssh, 0o755);
 		const record = await testFleetNode("builder", process.cwd(), {
 			sshBinary: ssh,
-			targets: [],
+			connections: [],
 			verifyProject: false,
 			record: true,
 		});

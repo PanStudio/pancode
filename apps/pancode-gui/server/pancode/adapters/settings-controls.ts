@@ -187,7 +187,7 @@ function plainIssue(label: string, message: string): string {
 /** A null `cwd` is the user layer alone: no workspace is open, so no project layer applies. */
 export function readSettingsControls(cwd: string | null): SettingsControls {
 	const layered = readLayeredSettings(cwd);
-	const targets = layered.settings.connections.map((target) => target.id);
+	const connections = layered.settings.connections.map((connection) => connection.id);
 	const controls = SHARED_SETTINGS_AREAS.flatMap((area) => orderedAreaControls(area.id).map((entry) => entry.control))
 		.filter((control) => !hidden(control.path))
 		.map((control): SettingControl => {
@@ -207,7 +207,7 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 			const valueConfirm = CONFIRM_VALUE[control.path];
 			const suggestions =
 				control.path.endsWith(".connection") || ["fleet.profiles", "fleet.rosters"].includes(control.path)
-					? targets
+					? connections
 					: control.path === "fleet.default.node"
 						? ["local", ...layered.settings.fleet.nodes.map((node) => node.id)]
 						: undefined;

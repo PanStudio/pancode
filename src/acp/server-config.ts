@@ -73,7 +73,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	const listTargetModels = async (connectionId: string | null): Promise<void> => {
 		const providers = options.providers;
 		if (providers === undefined || connectionId === null) return;
-		const status = providers.list().find((item) => item.target.id === connectionId);
+		const status = providers.list().find((item) => item.connection.id === connectionId);
 		if (!status?.runtime?.listsModelCapabilities || typeof status.runtime.probe !== "function") return;
 		if (status.discoveredModelsSource === "probe" || listedLive(status)) return;
 		const probe = providers.probeConnection(connectionId, { reasoning: false }).then(
@@ -111,7 +111,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	const refreshThinkingOption = (session: AcpServerSession): void => {
 		const providers = options.providers;
 		const connectionId = session.target;
-		const runtime = providers?.list().find((item) => item.target.id === connectionId)?.runtime;
+		const runtime = providers?.list().find((item) => item.connection.id === connectionId)?.runtime;
 		if (!providers || connectionId === null || !runtime || typeof providers.probeConnection !== "function") return;
 		if (runtime.tier === "cloud" && typeof runtime.probeServingWindows !== "function") return;
 		const before = JSON.stringify(sessionThinking(options, session));
@@ -194,14 +194,14 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				}
 				if (!options.setSessionRouting || !options.providers)
 					throw new AcpRequestError(-32601, "model selection is unavailable", { code: "method_not_found" });
-				const target = request.configId === "connection" ? value : session.target;
-				if (request.configId === "connection" && target !== session.target) await listTargetModels(target);
-				const status = options.providers.list().find((item) => item.target.id === target);
-				if (!target || !status)
+				const connection = request.configId === "connection" ? value : session.target;
+				if (request.configId === "connection" && connection !== session.target) await listTargetModels(connection);
+				const status = options.providers.list().find((item) => item.connection.id === connection);
+				if (!connection || !status)
 					throw new AcpRequestError(-32602, "connection is not available", { code: "invalid_params" });
 				const models = connectionModelCandidates(status);
 				const defaultModel =
-					safeStoredIdentifier(status.target.defaultModel, ACP_MAX_MODEL_ID_BYTES) ??
+					safeStoredIdentifier(status.connection.defaultModel, ACP_MAX_MODEL_ID_BYTES) ??
 					safeStoredIdentifier(status.runtime?.defaultModel, ACP_MAX_MODEL_ID_BYTES) ??
 					undefined;
 				const model =
@@ -210,15 +210,15 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						: session.model && models.includes(session.model)
 							? session.model
 							: defaultModel;
-				if (!model || (!models.includes(model) && !(target === session.target && model === session.model)))
-					throw modelNotDeclared(target, model, models);
+				if (!model || (!models.includes(model) && !(connection === session.target && model === session.model)))
+					throw modelNotDeclared(connection, model, models);
 				try {
 					const selected = selectModel(
 						options.providers,
-						{ target, model, thinkingLevel: session.thinkingLevel },
+						{ connection, model, thinkingLevel: session.thinkingLevel },
 						(selected) => options.setSessionRouting?.(selected, scope.handshake.clientSurface),
 					);
-					session.target = selected.target;
+					session.target = selected.connection;
 					session.model = selected.model;
 					// The session keeps the level asked for; each model resolves what it does with it, shown as currentValue.
 				} catch (error) {
@@ -394,7 +394,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				});
 				const thinkingLevels = {
 					...bounded.thinkingLevels,
-					...(resolved.ok ? { [model]: Array.from(resolved.target.modelRuntime.thinking.supportedLevels) } : {}),
+					...(resolved.ok ? { [model]: Array.from(resolved.connection.modelRuntime.thinking.supportedLevels) } : {}),
 				};
 				const candidate = { ...bounded, models: candidateModels, thinkingLevels };
 				const candidateBytes = utf8Bytes(JSON.stringify(candidate));

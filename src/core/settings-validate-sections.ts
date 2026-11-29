@@ -54,7 +54,7 @@ export function validateRoute(
 	path: string,
 	value: unknown,
 	defaults: FleetRoute,
-	targets: ReadonlyArray<PancodeSettings["connections"][number]>,
+	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
 	options?: { nodeIds?: ReadonlySet<string> },
 ): FleetRoute {
 	const out = structuredClone(defaults);
@@ -72,7 +72,7 @@ export function validateRoute(
 		if (value.connection === null) out.connection = null;
 		else {
 			const parsed = expectString(issues, `${path}.connection`, value.connection);
-			if (parsed !== undefined) out.connection = targets.some((entry) => entry.id === parsed) ? parsed : null;
+			if (parsed !== undefined) out.connection = connections.some((entry) => entry.id === parsed) ? parsed : null;
 		}
 	}
 	if ("model" in value) {
@@ -94,15 +94,16 @@ export function validateRoute(
 		}
 	}
 	if (!out.connection) out.model = null;
-	else if (out.model === null) out.model = targets.find((entry) => entry.id === out.connection)?.defaultModel ?? null;
+	else if (out.model === null)
+		out.model = connections.find((entry) => entry.id === out.connection)?.defaultModel ?? null;
 	return out;
 }
 
 export function normalizeModelRefs(
 	refs: ReadonlyArray<string>,
-	targets: ReadonlyArray<PancodeSettings["connections"][number]>,
+	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
 ): string[] {
-	const connectionIds = new Set(targets.map((target) => target.id));
+	const connectionIds = new Set(connections.map((connection) => connection.id));
 	return refs.filter((ref) => {
 		const [connectionId, ...model] = ref.split("/");
 		return Boolean(connectionId && connectionIds.has(connectionId) && model.join("/").trim());

@@ -56,8 +56,8 @@ export function modelSelectionRefusal(problem: unknown): {
 }
 
 /** A refusal's replacements belong only to the exact connection that refused the request. */
-export function modelRefusalChoices(refusal: ReturnType<typeof modelSelectionRefusal>, target: string): string[] {
-	return refusal?.connectionId === target ? refusal.availableModels : [];
+export function modelRefusalChoices(refusal: ReturnType<typeof modelSelectionRefusal>, connection: string): string[] {
+	return refusal?.connectionId === connection ? refusal.availableModels : [];
 }
 
 /**

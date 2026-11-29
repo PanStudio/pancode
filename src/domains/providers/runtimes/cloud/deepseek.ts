@@ -32,9 +32,9 @@ const deepseekRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	credentialsEnvVar: "DEEPSEEK_API_KEY",
 	defaultCapabilities,
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

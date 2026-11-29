@@ -11,16 +11,16 @@ import type { BootOptions } from "./boot-options.js";
  */
 export function applyRouteOverlay(
 	settings: PancodeSettings,
-	overrides: Pick<NonNullable<BootOptions["headless"]>, "target" | "model" | "thinking" | "autonomy"> | undefined,
+	overrides: Pick<NonNullable<BootOptions["headless"]>, "connection" | "model" | "thinking" | "autonomy"> | undefined,
 ): PancodeSettings {
 	const next = structuredClone(settings);
 	if (!overrides) return next;
-	const previousTarget = next.chat.connection;
-	if (overrides.target !== undefined) {
-		next.chat.connection = overrides.target;
-		if (overrides.model === undefined && (previousTarget !== overrides.target || !next.chat.model)) {
-			const target = next.connections.find((entry) => entry.id === overrides.target);
-			if (target) next.chat.model = target.defaultModel ?? null;
+	const previousConnection = next.chat.connection;
+	if (overrides.connection !== undefined) {
+		next.chat.connection = overrides.connection;
+		if (overrides.model === undefined && (previousConnection !== overrides.connection || !next.chat.model)) {
+			const connection = next.connections.find((entry) => entry.id === overrides.connection);
+			if (connection) next.chat.model = connection.defaultModel ?? null;
 		}
 	}
 	if (overrides.model !== undefined) next.chat.model = overrides.model;

@@ -71,10 +71,10 @@ test("chat-loop turn hooks are told who started the turn and name it by the user
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	ok(target);
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	const entries: SessionEntry[] = [];
 	let leaf: string | null = null;
 	const session = {
@@ -105,7 +105,7 @@ test("chat-loop turn hooks are told who started the turn and name it by the user
 		getSettings: () => settings,
 		getAutonomy: () => "yolo",
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		bus: context.bus,
 		readSessionEntries: () => entries,

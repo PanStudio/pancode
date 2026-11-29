@@ -585,7 +585,7 @@ export class Supervisor {
 			this.configuring.delete(id);
 		}
 	}
-	async targets(id: string) {
+	async connections(id: string) {
 		const client = this.active(id).client;
 		if (!client.capabilities.connections?.list)
 			throw new AppProblem("unsupported", "This PanCode build does not expose connection inventory.");

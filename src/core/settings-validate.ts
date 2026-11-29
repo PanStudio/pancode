@@ -173,7 +173,7 @@ function validateSafetyReview(issues: Issues, review: unknown, settings: Pancode
 	}
 	if ("connection" in review && review.connection !== null) {
 		const parsed = expectString(issues, "safety.review.connection", review.connection);
-		if (parsed !== undefined && settings.connections.some((target) => target.id === parsed))
+		if (parsed !== undefined && settings.connections.some((connection) => connection.id === parsed))
 			settings.safety.review.connection = parsed;
 		else if (parsed !== undefined) issues.add("safety.review.connection", `unknown connection '${parsed}'`);
 	}
@@ -252,18 +252,18 @@ export function validateSettings(raw: unknown): SettingsValidationResult {
 		if (!Array.isArray(raw.connections)) issues.add("connections", `expected a list, got ${describe(raw.connections)}`);
 		else {
 			const seen = new Set<string>();
-			const targets: PancodeSettings["connections"] = [];
+			const connections: PancodeSettings["connections"] = [];
 			for (let index = 0; index < raw.connections.length; index += 1) {
-				const target = validateConnection(issues, `connections[${index}]`, raw.connections[index], settings.funding);
-				if (!target) continue;
-				if (seen.has(target.id)) {
-					issues.add(`connections[${index}].id`, `duplicate connection id '${target.id}'`);
+				const connection = validateConnection(issues, `connections[${index}]`, raw.connections[index], settings.funding);
+				if (!connection) continue;
+				if (seen.has(connection.id)) {
+					issues.add(`connections[${index}].id`, `duplicate connection id '${connection.id}'`);
 					continue;
 				}
-				seen.add(target.id);
-				targets.push(target);
+				seen.add(connection.id);
+				connections.push(connection);
 			}
-			settings.connections = targets;
+			settings.connections = connections;
 		}
 	}
 
@@ -942,7 +942,9 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					else {
 						const parsed = expectString(issues, "context.memory.connection", memory.connection);
 						if (parsed !== undefined)
-							settings.context.memory.connection = settings.connections.some((target) => target.id === parsed) ? parsed : null;
+							settings.context.memory.connection = settings.connections.some((connection) => connection.id === parsed)
+								? parsed
+								: null;
 					}
 				}
 				if ("model" in memory) {
@@ -955,7 +957,8 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 				if (!settings.context.memory.connection) settings.context.memory.model = null;
 				else if (settings.context.memory.model === null)
 					settings.context.memory.model =
-						settings.connections.find((target) => target.id === settings.context.memory.connection)?.defaultModel ?? null;
+						settings.connections.find((connection) => connection.id === settings.context.memory.connection)?.defaultModel ??
+						null;
 				if ("thinkingLevel" in memory) {
 					const parsed = expectEnum(issues, "context.memory.thinkingLevel", memory.thinkingLevel, THINKING_LEVELS);
 					if (parsed !== undefined) settings.context.memory.thinkingLevel = parsed;
@@ -1106,13 +1109,13 @@ function validateSafety(issues: Issues, value: unknown, settings: PancodeSetting
 				settings.safety.liveCheckConnections = [
 					...new Set(
 						parsed.filter((id) => {
-							const target = settings.connections.find((candidate) => candidate.id === id);
+							const connection = settings.connections.find((candidate) => candidate.id === id);
 							const problem =
-								target === undefined
+								connection === undefined
 									? "no connection with this id"
-									: LIVE_CHECK_LOGIN_RUNTIMES.has(target.runtime)
+									: LIVE_CHECK_LOGIN_RUNTIMES.has(connection.runtime)
 										? null
-										: `runtime ${target.runtime} has no login file PanCode can reveal (only ${[...LIVE_CHECK_LOGIN_RUNTIMES].join(", ")})`;
+										: `runtime ${connection.runtime} has no login file PanCode can reveal (only ${[...LIVE_CHECK_LOGIN_RUNTIMES].join(", ")})`;
 							if (problem !== null) issues.add("safety.liveCheckConnections", `${id}: ${problem}`);
 							return problem === null;
 						}),
@@ -1171,7 +1174,7 @@ function validateSafety(issues: Issues, value: unknown, settings: PancodeSetting
 				}
 				if ("connection" in judge && judge.connection !== null) {
 					const parsed = expectString(issues, "safety.judge.connection", judge.connection);
-					if (parsed !== undefined && settings.connections.some((target) => target.id === parsed))
+					if (parsed !== undefined && settings.connections.some((connection) => connection.id === parsed))
 						settings.safety.judge.connection = parsed;
 					else if (parsed !== undefined) issues.add("safety.judge.connection", `unknown connection '${parsed}'`);
 				}

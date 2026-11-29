@@ -17,7 +17,7 @@ export interface ConfigurePancodeDeps {
 
 export type ConfigurePancodeChange =
 	| { kind: "control"; path: string; value: string }
-	| { kind: "target"; id: string; target: ConnectionDescriptor };
+	| { kind: "target"; id: string; connection: ConnectionDescriptor };
 
 export interface ConfigurePancodeProposal {
 	id: string;

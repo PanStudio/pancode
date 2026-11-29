@@ -34,12 +34,12 @@ const base = makeOpenAICompatRuntime({
 	healthPath: "/health",
 });
 
-async function probeVersion(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string | undefined> {
-	const root = connectionRootUrl(target);
+async function probeVersion(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string | undefined> {
+	const root = connectionRootUrl(connection);
 	if (!root) return undefined;
 	const headers = {
 		...(ctx.authToken ? { Authorization: `Bearer ${ctx.authToken}` } : {}),
-		...target.auth?.headers,
+		...connection.auth?.headers,
 	};
 	const result = await probeJson<{ version?: unknown }>({
 		url: `${root}/version`,
@@ -56,13 +56,13 @@ if (baseProbe === undefined) throw new Error("vllm: the OpenAI-compatible runtim
 
 const vllm: RuntimeDescriptor = {
 	...base,
-	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const result = await baseProbe(target, ctx);
+	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		const result = await baseProbe(connection, ctx);
 		if (!result.ok) return result;
-		const version = await probeVersion(target, ctx);
+		const version = await probeVersion(connection, ctx);
 		const enriched: ProbeResult = { ...result };
 		if (version !== undefined && enriched.serverVersion === undefined) enriched.serverVersion = version;
-		const candidates = [target.defaultModel, ...(result.models ?? [])].filter(
+		const candidates = [connection.defaultModel, ...(result.models ?? [])].filter(
 			(id): id is string => typeof id === "string" && id.length > 0,
 		);
 		if (candidates.some((id) => isHarmonyModelId(id))) {

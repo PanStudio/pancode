@@ -367,7 +367,7 @@ test("configure_pancode sets a connection's routing fields, keeps the rest, and 
 	const proposalId = /proposalId="([^"]+)"/.exec(text)?.[1];
 	if (!proposalId) throw new Error(`preview omitted proposal id: ${text}`);
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "ok");
-	const saved = readSettings().connections.find((target) => target.id === "gw");
+	const saved = readSettings().connections.find((connection) => connection.id === "gw");
 	strictEqual(saved?.defaultModel, "mini/qwen");
 	strictEqual(saved?.auth?.apiKeyEnvVar, "LITELLM_API_KEY");
 	strictEqual(saved?.pricing, "free");

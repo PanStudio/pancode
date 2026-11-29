@@ -33,7 +33,7 @@ export interface PancodeLocalModelMetadata {
 }
 
 export interface LocalSynthesisInput {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -85,16 +85,21 @@ function localAnthropicCompat(): AnthropicMessagesCompat {
 }
 
 export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
-	const { target, wireModelId, kb, defaultCapabilities, apiFamily, provider } = input;
-	const caps = mergeCapabilities(defaultCapabilities, hintCapabilities(kb?.entry), null, target.capabilities ?? null);
-	const rawUrl = target.url ?? "";
+	const { connection, wireModelId, kb, defaultCapabilities, apiFamily, provider } = input;
+	const caps = mergeCapabilities(
+		defaultCapabilities,
+		hintCapabilities(kb?.entry),
+		null,
+		connection.capabilities ?? null,
+	);
+	const rawUrl = connection.url ?? "";
 	const baseUrl = rawUrl.length > 0 ? input.baseUrlForConnection(rawUrl) : "";
-	const pricing = target.pricing === "free" ? undefined : target.pricing;
-	const headers = target.auth?.headers;
+	const pricing = connection.pricing === "free" ? undefined : connection.pricing;
+	const headers = connection.auth?.headers;
 	const quirks = extractLocalModelQuirks(kb?.entry.quirks);
 	const model: Model<Api> & PancodeLocalModelMetadata = {
 		id: wireModelId,
-		name: `${wireModelId} (${target.id})`,
+		name: `${wireModelId} (${connection.id})`,
 		api: apiFamily,
 		provider,
 		baseUrl,
@@ -109,21 +114,21 @@ export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
 		contextWindow: caps.contextWindow,
 		maxTokens: caps.maxTokens,
 		pancode: {
-			connectionId: target.id,
-			runtimeId: target.runtime,
-			...(target.lifecycle ? { lifecycle: target.lifecycle } : {}),
-			...(target.modelRouter === true ? { modelRouter: true } : {}),
+			connectionId: connection.id,
+			runtimeId: connection.runtime,
+			...(connection.lifecycle ? { lifecycle: connection.lifecycle } : {}),
+			...(connection.modelRouter === true ? { modelRouter: true } : {}),
 			...(kb?.entry.family ? { family: kb.entry.family } : {}),
 			...(quirks ? { quirks } : {}),
-			...(target.lmstudio ? { lmstudio: target.lmstudio } : {}),
-			...(target.litellm ? { litellm: target.litellm } : {}),
-			...(target.ollama ? { ollama: target.ollama } : {}),
-			...(target.cache ? { cache: structuredClone(target.cache) } : {}),
+			...(connection.lmstudio ? { lmstudio: connection.lmstudio } : {}),
+			...(connection.litellm ? { litellm: connection.litellm } : {}),
+			...(connection.ollama ? { ollama: connection.ollama } : {}),
+			...(connection.cache ? { cache: structuredClone(connection.cache) } : {}),
 		},
 	};
 	if (headers) model.headers = headers;
 	if (apiFamily === "openai-completions") {
-		(model as Model<"openai-completions">).compat = localOpenAICompat(caps, target.runtime);
+		(model as Model<"openai-completions">).compat = localOpenAICompat(caps, connection.runtime);
 	}
 	if (apiFamily === "anthropic-messages") {
 		(model as Model<"anthropic-messages">).compat = localAnthropicCompat();
@@ -156,8 +161,8 @@ function stripRedundantV1(url: string): string {
 export const withV1 = (url: string): string => `${stripRedundantV1(stripTrailingSlash(url))}/v1`;
 export const withAsIs = (url: string): string => stripTrailingSlash(url);
 
-export function connectionBaseUrl(target: ConnectionDescriptor): string | null {
-	return target.url ? stripTrailingSlash(target.url) : null;
+export function connectionBaseUrl(connection: ConnectionDescriptor): string | null {
+	return connection.url ? stripTrailingSlash(connection.url) : null;
 }
 
 /**
@@ -169,6 +174,6 @@ export function connectionBaseUrl(target: ConnectionDescriptor): string | null {
  * and nothing else, which is why the health check passed and every other read
  * silently returned nothing.
  */
-export function connectionRootUrl(target: ConnectionDescriptor): string | null {
-	return target.url ? stripRedundantV1(stripTrailingSlash(target.url)) : null;
+export function connectionRootUrl(connection: ConnectionDescriptor): string | null {
+	return connection.url ? stripRedundantV1(stripTrailingSlash(connection.url)) : null;
 }

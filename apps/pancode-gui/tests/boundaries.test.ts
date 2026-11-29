@@ -52,6 +52,8 @@ const httpModules = new Map([
 	["src/core/state-file-lock.ts", new Set(["StateFileLockTimeoutError", "withStateFileLock"])],
 	// App state directories are made with the engine's bounded mkdir, so a removed home cannot hold shutdown.
 	["src/core/make-directory.ts", new Set(["makeDirectory"])],
+	// The GUI opens links with the CLI's opener choice and SSH rule; its loopback check, spawn and reaping stay its own.
+	["src/core/open-browser.ts", new Set(["isSshSession", "urlOpener"])],
 	["src/domains/install/install-method.ts", new Set(["readInstallerRecord"])],
 	["src/domains/install/version.ts", new Set(["getVersionInfo"])],
 	// The approval card reads the scope out of the session option the engine names with this prefix.

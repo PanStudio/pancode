@@ -236,7 +236,7 @@ export function createTranscriptStream(
 					? tracking.failure(terminal.errorMessage, terminal.stopReason === "aborted", reported)
 					: undefined;
 				const resolution = scope.localRuntime.runtimeResolution;
-				const { rates } = resolveEffectivePricing(resolution.target, resolution.runtime, resolution.wireModelId);
+				const { rates } = resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId);
 				const settlement = withCachePhysics(
 					callSettlementFromMessage({ ...message, ...(failure ? { failure } : {}) }, { ...resolution, rates }),
 					message,

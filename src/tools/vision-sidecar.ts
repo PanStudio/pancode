@@ -270,7 +270,7 @@ export function createVisionSidecar(input: {
 			if (!selected?.connection) throw new Error("fleet.profiles.vision is not configured");
 			// Only the interactive app warms worker targets, after its first paint. A headless run
 			// would otherwise resolve the sidecar from runtime defaults, which carry no image input.
-			const status = input.providers.list().find((entry) => entry.target.id === selected.connection);
+			const status = input.providers.list().find((entry) => entry.connection.id === selected.connection);
 			if (status && status.health.lastCheckAt === null) {
 				try {
 					await input.providers.probeConnection(selected.connection, {
@@ -296,19 +296,19 @@ export function createVisionSidecar(input: {
 					resolved.diagnostics.find((entry) => entry.severity === "error")?.message ?? "vision connection cannot resolve",
 				);
 			}
-			const route = resolved.target;
+			const route = resolved.connection;
 			if (route.runtimeId !== "llamacpp") throw new Error("vision sidecar currently requires a llama.cpp connection");
 			if (!route.capabilityDecisions.vision) throw new Error("vision connection does not advertise image input");
-			if (!route.target.url) throw new Error("vision connection has no URL");
-			const credential = connectionRequiresAuth(route.target, route.runtime)
-				? await input.providers.auth.resolveForConnection(route.target, route.runtime, signal ? { signal } : undefined)
+			if (!route.connection.url) throw new Error("vision connection has no URL");
+			const credential = connectionRequiresAuth(route.connection, route.runtime)
+				? await input.providers.auth.resolveForConnection(route.connection, route.runtime, signal ? { signal } : undefined)
 				: null;
 			if (credential?.refused)
 				throw new Error(credential.detail ?? `credential refused for connection '${route.connectionId}'`);
 			const binding: VisionBinding = {
 				connectionId: route.connectionId,
 				model: route.wireModelId,
-				url: route.target.url,
+				url: route.connection.url,
 				...(credential?.apiKey ? { apiKey: credential.apiKey } : {}),
 			};
 			const acquire = input.telemetry?.acquireTelemetrySession;
@@ -324,7 +324,7 @@ export function createVisionSidecar(input: {
 				},
 				{ api: route.runtime.apiFamily, id: route.wireModelId },
 			);
-			const endpoint = modelEndpointKey(route.target, route.wireModelId);
+			const endpoint = modelEndpointKey(route.connection, route.wireModelId);
 			const release = endpoint ? registerForegroundStream(endpoint) : () => {};
 			try {
 				return await analyzeVision(binding, images, question, {

@@ -9,7 +9,7 @@ import { formatTime } from "../api/clock.js";
 import { ACP_CONNECTION_MODEL_LIMIT, catalogMayBeCut, type ModelOption } from "../pages/model-picker-model.js";
 
 export type RouteScope = "conversation" | "every-project";
-export type RouteDraft = { target: string; model: string; thinking: string };
+export type RouteDraft = { connection: string; model: string; thinking: string };
 
 export function routeDraft(
 	settings: SafeSettings | undefined,
@@ -20,7 +20,8 @@ export function routeDraft(
 	if (scope === "conversation" && !config) return null;
 	const chat = settings?.settings.chat;
 	return {
-		target: (scope === "conversation" && config?.connection !== undefined ? config.connection : chat?.connection) ?? "",
+		connection:
+			(scope === "conversation" && config?.connection !== undefined ? config.connection : chat?.connection) ?? "",
 		model:
 			(scope === "conversation" ? config?.options.find((row) => row.id === "model")?.currentValue : chat?.model) ?? "",
 		thinking:
@@ -36,7 +37,7 @@ export function conversationChanges(
 	thinkingLevels?: readonly string[],
 ): SetConfigOption[] {
 	const changes: SetConfigOption[] = [];
-	if (draft.target !== reported.target) changes.push({ configId: "connection", value: draft.target });
+	if (draft.connection !== reported.connection) changes.push({ configId: "connection", value: draft.connection });
 	if (draft.model !== "" && draft.model !== reported.model) changes.push({ configId: "model", value: draft.model });
 	if (
 		draft.thinking !== "" &&
@@ -49,7 +50,7 @@ export function conversationChanges(
 
 export function savedRoutePatch(draft: RouteDraft, reported: RouteDraft): SafeSettingsPatch {
 	const patch: SafeSettingsPatch = {};
-	if (draft.target !== reported.target) patch["chat.connection"] = draft.target || null;
+	if (draft.connection !== reported.connection) patch["chat.connection"] = draft.connection || null;
 	if (draft.model !== reported.model) patch["chat.model"] = draft.model || null;
 	if (draft.thinking !== reported.thinking)
 		patch["chat.thinkingLevel"] = draft.thinking as NonNullable<SafeSettingsPatch["chat.thinkingLevel"]>;
@@ -83,35 +84,41 @@ export function routePickerChoices(
 	draft: RouteDraft,
 	inventory: ReadonlyArray<{ id: string; models: readonly string[] }> | undefined,
 ): {
-	targets: ModelOption[];
+	connections: ModelOption[];
 	models: ModelOption[];
-	targetEditable: boolean;
+	connectionEditable: boolean;
 	modelEditable: boolean;
 	needsConnectionSetup: boolean;
 } {
-	const targetControl = config?.options.find((option) => option.id === "connection");
+	const connectionControl = config?.options.find((option) => option.id === "connection");
 	const modelControl = config?.options.find((option) => option.id === "model");
-	const targets: ModelOption[] = (targetControl?.options ?? []).map((row) => ({ value: row.value, label: row.name }));
-	if (draft.target && !targets.some((row) => row.value === draft.target))
-		targets.unshift({ value: draft.target, label: draft.target });
-	if (!draft.target)
-		targets.unshift({
+	const connections: ModelOption[] = (connectionControl?.options ?? []).map((row) => ({
+		value: row.value,
+		label: row.name,
+	}));
+	if (draft.connection && !connections.some((row) => row.value === draft.connection))
+		connections.unshift({ value: draft.connection, label: draft.connection });
+	if (!draft.connection)
+		connections.unshift({
 			value: "",
 			label: config?.connection === null ? "No connection selected" : "Connection not reported",
 		});
-	const current = draft.target === (config?.connection ?? "");
+	const current = draft.connection === (config?.connection ?? "");
 	const models: ModelOption[] = current
 		? (modelControl?.options ?? []).map((row) => ({ value: row.value, label: row.name }))
-		: (inventory?.find((row) => row.id === draft.target)?.models ?? []).map((model) => ({ value: model, label: model }));
+		: (inventory?.find((row) => row.id === draft.connection)?.models ?? []).map((model) => ({
+				value: model,
+				label: model,
+			}));
 	if (draft.model && !models.some((row) => row.value === draft.model))
 		models.unshift({ value: draft.model, label: `${draft.model} · not in the reported choices` });
 	if (!draft.model) models.push({ value: "", label: "Use connection default" });
 	return {
-		targets,
+		connections,
 		models,
-		targetEditable: (targetControl?.options.length ?? 0) > 0,
+		connectionEditable: (connectionControl?.options.length ?? 0) > 0,
 		modelEditable: models.some((row) => row.value !== draft.model),
-		needsConnectionSetup: config?.connection === null && targetControl === undefined,
+		needsConnectionSetup: config?.connection === null && connectionControl === undefined,
 	};
 }
 
@@ -122,7 +129,7 @@ export function thinkingControlNote(
 	levels: readonly string[],
 ): string | null {
 	if (
-		draft.target === (config?.connection ?? "") &&
+		draft.connection === (config?.connection ?? "") &&
 		draft.model === config?.options.find((row) => row.id === "model")?.currentValue
 	) {
 		const control = config?.options.find((row) => row.id === "thinkingLevel");
@@ -153,9 +160,10 @@ export function thinkingChoices(draft: RouteDraft, levels: readonly string[]): M
  * Why the picker shows the remembered models instead of a fresh list. `unsupported` means the connection's runtime
  * cannot list its models at all, which said "did not answer" about a connection that answers chat fine.
  */
-export function catalogFallbackNote(target: string, reason: string | null | undefined): string {
-	if (reason === "unsupported") return `${target} cannot list its models. These are the models PanCode knows for it.`;
-	return `${target} did not answer (${reason ?? "no reason reported"}). These are the models PanCode last knew for it.`;
+export function catalogFallbackNote(connection: string, reason: string | null | undefined): string {
+	if (reason === "unsupported")
+		return `${connection} cannot list its models. These are the models PanCode knows for it.`;
+	return `${connection} did not answer (${reason ?? "no reason reported"}). These are the models PanCode last knew for it.`;
 }
 
 /**
@@ -164,7 +172,7 @@ export function catalogFallbackNote(target: string, reason: string | null | unde
  */
 export function catalogNote(input: {
 	/** The chosen connection; empty when none is chosen. */
-	readonly target: string;
+	readonly connection: string;
 	readonly models: readonly string[] | null;
 	readonly asking: boolean;
 	readonly answer: { readonly healthy: boolean; readonly reason?: string | null } | undefined;
@@ -172,18 +180,18 @@ export function catalogNote(input: {
 	/** The failed check's message, or null when it did not fail. */
 	readonly error: string | null;
 }): string {
-	const { target, models, answer } = input;
-	if (target === "") return "Select a connection before applying a model to this conversation.";
-	if (input.asking) return `Asking ${target} for its models…`;
+	const { connection, models, answer } = input;
+	if (connection === "") return "Select a connection before applying a model to this conversation.";
+	if (input.asking) return `Asking ${connection} for its models…`;
 	const cut =
 		models !== null && catalogMayBeCut(models)
 			? ` PanCode lists at most ${ACP_CONNECTION_MODEL_LIMIT} models per connection.`
 			: "";
 	const count = models === null ? "" : ` ${models.length} ${models.length === 1 ? "model" : "models"}.`;
 	if (answer?.healthy)
-		return `${target} answered at ${formatTime(new Date(input.answeredAt).toISOString())}.${count}${cut}`;
-	if (answer) return `${catalogFallbackNote(target, answer.reason)}${cut}`;
+		return `${connection} answered at ${formatTime(new Date(input.answeredAt).toISOString())}.${count}${cut}`;
+	if (answer) return `${catalogFallbackNote(connection, answer.reason)}${cut}`;
 	if (input.error !== null)
 		return `The check failed: ${input.error} These are the models PanCode last knew for it.${cut}`;
-	return `The models PanCode knows for ${target}.${count}${cut}`;
+	return `The models PanCode knows for ${connection}.${count}${cut}`;
 }

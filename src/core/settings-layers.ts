@@ -1180,9 +1180,10 @@ function userConnectionCredentials(
 ): Map<string, "stored" | "key-variable"> {
 	const credentials = new Map<string, "stored" | "key-variable">();
 	if (!Array.isArray(userBlob?.connections)) return credentials;
-	for (const target of validateSettings({ connections: userBlob.connections }).settings.connections) {
-		if (target.auth?.apiKeyRef?.trim() || target.auth?.oauthProfile?.trim()) credentials.set(target.id, "stored");
-		else if (target.auth?.apiKeyEnvVar?.trim()) credentials.set(target.id, "key-variable");
+	for (const connection of validateSettings({ connections: userBlob.connections }).settings.connections) {
+		if (connection.auth?.apiKeyRef?.trim() || connection.auth?.oauthProfile?.trim())
+			credentials.set(connection.id, "stored");
+		else if (connection.auth?.apiKeyEnvVar?.trim()) credentials.set(connection.id, "key-variable");
 	}
 	return credentials;
 }
@@ -1210,7 +1211,7 @@ function downgradeProjectRemovedConnections(
 			isRecord(entry) && typeof entry.id === "string" ? [entry.id] : [],
 		),
 	);
-	const effectiveIds = new Set(validation.settings.connections.map((target) => target.id));
+	const effectiveIds = new Set(validation.settings.connections.map((connection) => connection.id));
 	const removed = (path: string, value: unknown): value is string =>
 		typeof value === "string" &&
 		userIds.has(value) &&
@@ -1265,9 +1266,9 @@ function validateLayerStack(
 		const file = sources.connections === "project" ? prepared.projectFile : prepared.localFile;
 		const userCredentials = userConnectionCredentials(user.blob);
 		noteProjectConnections(validation.settings.connections);
-		for (const target of validation.settings.connections) {
-			const userCredential = userCredentials.get(target.id);
-			markProjectConnection(target, { file, ...(userCredential !== undefined ? { userCredential } : {}) });
+		for (const connection of validation.settings.connections) {
+			const userCredential = userCredentials.get(connection.id);
+			markProjectConnection(connection, { file, ...(userCredential !== undefined ? { userCredential } : {}) });
 		}
 		if (Array.isArray(user.blob?.connections) && user.blob.connections.length > 0)
 			issues.push({

@@ -33,7 +33,7 @@ export interface ConnectionHealth {
 }
 
 export interface ConnectionStatus {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	/**
 	 * Null when `target.runtime` does not resolve to a registered descriptor.
 	 * Callers treat null as "unknown runtime"; the target is still listed so
@@ -171,9 +171,9 @@ export interface ProvidersContract {
 	 * `auth.apiKeyRef` / `auth.oauthProfile`.
 	 */
 	auth: {
-		statusForConnection(target: ConnectionDescriptor, runtime: RuntimeDescriptor): AuthStatus;
+		statusForConnection(connection: ConnectionDescriptor, runtime: RuntimeDescriptor): AuthStatus;
 		resolveForConnection(
-			target: ConnectionDescriptor,
+			connection: ConnectionDescriptor,
 			runtime: RuntimeDescriptor,
 			options?: AuthOperationOptions & { rejectedApiKey?: string },
 		): Promise<AuthResolution>;
@@ -200,8 +200,8 @@ export interface ProvidersContract {
 		 * `target`. Used by the top-level `--api-key <key>` startup flag so a
 		 * one-shot run can authenticate without persisting credentials.
 		 */
-		setRuntimeOverrideForConnection(target: ConnectionDescriptor, runtime: RuntimeDescriptor, key: string): void;
-		clearRuntimeOverrideForConnection(target: ConnectionDescriptor, runtime: RuntimeDescriptor): void;
+		setRuntimeOverrideForConnection(connection: ConnectionDescriptor, runtime: RuntimeDescriptor, key: string): void;
+		clearRuntimeOverrideForConnection(connection: ConnectionDescriptor, runtime: RuntimeDescriptor): void;
 	};
 
 	/**

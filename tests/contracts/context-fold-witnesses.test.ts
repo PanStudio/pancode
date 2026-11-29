@@ -973,7 +973,7 @@ describe("W10 (F10 -> CF-10): the council peer briefing", () => {
 			});
 			ok(parentRoute.ok, "the parent's route resolves");
 			strictEqual(
-				parentRoute.target.promptCaching,
+				parentRoute.connection.promptCaching,
 				false,
 				"S0 acts only on an uncached route; a cached parent keeps c1's body and the seed must too",
 			);

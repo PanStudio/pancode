@@ -56,8 +56,9 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 		for (const status of deps.providers.list()) {
 			for (const candidate of modelCandidatesForStatus(status)) {
 				const caps = resolveModelCapabilities(status, candidate.id, deps.providers.knowledgeBase);
-				if (!acceptsImageInput({ runtimeId: status.runtime?.id ?? status.target.runtime, vision: caps.vision })) continue;
-				options.push(`${status.target.id}/${candidate.id}`);
+				if (!acceptsImageInput({ runtimeId: status.runtime?.id ?? status.connection.runtime, vision: caps.vision }))
+					continue;
+				options.push(`${status.connection.id}/${candidate.id}`);
 				if (options.length === 5) return options;
 			}
 		}

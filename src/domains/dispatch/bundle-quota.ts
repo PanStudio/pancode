@@ -19,10 +19,10 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	const { getEffectiveSettings, now, providers } = rt.core;
 
 	/** The quota adapter that reads the credential a route spends now, or why none does. */
-	function routeQuotaProvider(target: ConnectionDescriptor, runtime: RuntimeDescriptor): QuotaProvider | string {
+	function routeQuotaProvider(connection: ConnectionDescriptor, runtime: RuntimeDescriptor): QuotaProvider | string {
 		const providerId = quotaProviderIdForRuntime(runtime.id);
 		if (providerId === null) return `runtime ${runtime.id} reports no quota`;
-		if (resolveAuthConnection(target, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
+		if (resolveAuthConnection(connection, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
 			return "the route spends a credential the quota reader does not read";
 		return (
 			(options?.quotaProviders ?? buildQuotaProviders)().find((candidate) => candidate.id === providerId) ??
@@ -60,20 +60,20 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	 * now: a Codex stream event for the request's ChatGPT account, Anthropic headers for the OAuth profile (#423).
 	 */
 	function streamedRouteQuota(
-		target: ConnectionDescriptor,
+		connection: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
 		nowMs: number,
 	): { snapshot: UsageSnapshot; source: BudgetPoolView["source"] } | null {
 		if (runtime.id !== "openai-codex" && runtime.id !== "anthropic-max") return null;
-		const status = providers.auth.statusForConnection(target, runtime);
+		const status = providers.auth.statusForConnection(connection, runtime);
 		if (runtime.id === "anthropic-max") {
 			const profile = status.source === "stored-oauth" ? status.providerId : null;
-			const snapshot = observedAnthropicQuota(target.id, nowMs, profile)?.snapshot;
+			const snapshot = observedAnthropicQuota(connection.id, nowMs, profile)?.snapshot;
 			return snapshot ? { snapshot, source: "response-headers" } : null;
 		}
 		const stored = status.source === "stored-oauth" ? providers.auth.getStored(status.providerId) : null;
 		const scope = stored?.type === "oauth" ? codexAccountScope(stored.access) : null;
-		const snapshot = observedCodexQuota(target.id, scope, nowMs)?.snapshot;
+		const snapshot = observedCodexQuota(connection.id, scope, nowMs)?.snapshot;
 		return snapshot ? { snapshot, source: "stream-event" } : null;
 	}
 
@@ -136,10 +136,10 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	}
 
 	/** The chat route by the effective settings, or null when there is none. */
-	function chatQuotaRoute(): { target: ConnectionDescriptor; runtime: RuntimeDescriptor } | null {
-		const target = providers.getConnection(getEffectiveSettings()?.chat?.connection ?? "");
-		const runtime = target === null ? null : providers.getRuntime(target.runtime);
-		return target === null || runtime === null ? null : { target, runtime };
+	function chatQuotaRoute(): { connection: ConnectionDescriptor; runtime: RuntimeDescriptor } | null {
+		const connection = providers.getConnection(getEffectiveSettings()?.chat?.connection ?? "");
+		const runtime = connection === null ? null : providers.getRuntime(connection.runtime);
+		return connection === null || runtime === null ? null : { connection, runtime };
 	}
 
 	/**
@@ -148,7 +148,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	 */
 	function primeRouteQuota(): void {
 		const route = chatQuotaRoute();
-		const provider = route === null ? "no chat route" : routeQuotaProvider(route.target, route.runtime);
+		const provider = route === null ? "no chat route" : routeQuotaProvider(route.connection, route.runtime);
 		if (typeof provider === "string") return;
 		void quotaCredentialScope(provider).then((scope) => {
 			const shared = sharedRouteQuota(provider, scope, now());
@@ -164,10 +164,10 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	 * own as-of time, never from this read.
 	 */
 	async function routeQuotaPool(
-		target: ConnectionDescriptor,
+		connection: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
 	): Promise<BudgetPoolView | { status: "none"; reason: string }> {
-		const provider = routeQuotaProvider(target, runtime);
+		const provider = routeQuotaProvider(connection, runtime);
 		const held: BudgetPoolView[] = [];
 		let reason = typeof provider === "string" ? provider : "no quota reading";
 		const hold = (view: BudgetPoolView | string): BudgetPoolView | null => {
@@ -181,7 +181,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 			const shared = hold(sharedRouteQuota(provider, scope, now()));
 			if (shared !== null) return shared;
 		}
-		const streamed = streamedRouteQuota(target, runtime, now());
+		const streamed = streamedRouteQuota(connection, runtime, now());
 		if (streamed !== null) {
 			const view = budgetPoolView(streamed.snapshot, now(), STREAM_QUOTA_TTL_MS, streamed.source);
 			const fresh = hold(view.status === "reading" ? view : view.reason);

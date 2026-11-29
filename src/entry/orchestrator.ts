@@ -167,15 +167,15 @@ function printJsonSessionHeader(
  */
 function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmRequestAdmission): OneShotPort {
 	return async (request) => {
-		const target = providers.getConnection(request.connectionId);
-		const wireModelId = request.model ?? target?.defaultModel ?? null;
-		if (target === null || wireModelId === null) {
+		const connection = providers.getConnection(request.connectionId);
+		const wireModelId = request.model ?? connection?.defaultModel ?? null;
+		if (connection === null || wireModelId === null) {
 			throw new Error(`connection '${request.connectionId}' names no model to ask`);
 		}
 		const { model, refined } = prepareBackgroundMemoryModel(providers, request.connectionId, wireModelId);
 		const sideAuth = await resolveSideCallAuth(
 			providers.auth,
-			refined.target,
+			refined.connection,
 			refined.runtime,
 			LOCAL_API_KEY_FALLBACK,
 			request.signal,

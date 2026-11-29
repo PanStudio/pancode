@@ -35,7 +35,7 @@ for (const api of ["openai-completions", "ollama-native"]) {
 				contextWindow: 131072,
 				maxTokens: 131072,
 			};
-			const target = {
+			const connection = {
 				id: "local",
 				runtime: "local",
 				url: "https://fixture.invalid",
@@ -47,7 +47,7 @@ for (const api of ["openai-completions", "ollama-native"]) {
 				name: "local",
 				api,
 				provider: "local",
-				baseUrl: target.url,
+				baseUrl: connection.url,
 				reasoning: false,
 				input: ["text"],
 				contextWindow: 131072,
@@ -67,12 +67,12 @@ for (const api of ["openai-completions", "ollama-native"]) {
 				synthesizeModel: () => structuredClone(model),
 			};
 			const providers = {
-				getConnection: () => target,
+				getConnection: () => connection,
 				getRuntime: () => runtime,
 				getDetectedReasoning: () => false,
 				list: () => [
 					{
-						target,
+						connection,
 						runtime,
 						capabilities,
 						available: true,
