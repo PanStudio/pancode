@@ -152,6 +152,13 @@ The orchestrator side is a reconciler that ticks every 1000 ms and runs independ
 
 ACP delegations send no periodic heartbeat. They are bounded by an event-inactivity stall window instead, `stallTimeoutMs` on an `integrations.externalAgents.entries[]` entry, defaulting to 300000 ms. A parked escalation does not stall a worker, because the heartbeat timer runs independently of the parked call and the orchestrator keeps the ledger row fresh while it waits for an operator.
 
+
+### 3.1 Model stream stalls
+
+A heartbeat proves the worker process is alive, not that its model call is making progress. Native worker rounds, side calls and other model calls that no turn watchdog owns opt into a mid-stream silence bound ([stream-idle.ts](../../src/engine/stream-idle.ts)). Its window is `chat.retry.streamStallMs`, the same setting the main turn's watchdog reads (180000 ms by default; `0` waits forever). The bound arms at the call's first generation delta, and every later stream event pushes the deadline out. When it passes, the call is aborted and settles with the watchdog's stall wording, which the retry ladder reads as a transient timeout. Main turns and compaction summaries keep their own watchdogs, so each call runs one timer.
+
+A tool call whose arguments keep streaming more than 4 KiB past one complete JSON value is stopped through the same guard that bounds repeated and oversized arguments, and no tool from that response runs ([tool-argument-stream.ts](../../src/engine/tool-argument-stream.ts)).
+
 ---
 
 ## 4. Permission Escalation and Parking
