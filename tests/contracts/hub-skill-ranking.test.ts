@@ -86,6 +86,12 @@ describe("The hub skill ranking", () => {
 			score: 1,
 		};
 		for (const task of ["κανε ομαδοποιηση πελατων", "ΟΜΑΔΟΠΟΙΗΣΗ ΠΕΛΑΤΩΝ"]) ok(skillWorthOffering(match, task), task);
+		// Greek articles and prepositions are no trigger terms: a shared `με` never carries an offer.
+		const offers = (trigger: string, task: string) =>
+			skillWorthOffering({ id: "pack-skill", description: "A skill.", triggers: [trigger], score: 1 }, task);
+		strictEqual(offers("σύγκριση με tableau", "σύγκριση με το baseline"), false);
+		strictEqual(offers("γραμμές με ζημιά", "γραμμές με έκπτωση"), false);
+		strictEqual(offers("σύγκριση με tableau", "κανε συγκριση με το tableau"), true);
 	});
 
 	it("offers no hub skill for an ordinary edit or review, and each domain skill on its own request", () => {
