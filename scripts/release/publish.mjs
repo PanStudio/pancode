@@ -29,6 +29,8 @@ import { releaseVersionErrors } from "../release-version-policy.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const REPOSITORY = "PanStudio/pancode";
 const REGISTRY = "https://registry.npmjs.org/";
+/** The pancode-agent App's bot; matches `PANCODE_COMMIT_IDENTITY` in src/core/commit-attribution.ts. */
+const COMMITTER = { name: "PanCode", email: "361236557+pancode-agent[bot]@users.noreply.github.com" };
 
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -229,9 +231,9 @@ function deployPages(release, directory, remote) {
 		if (!git("status", "--porcelain")) return console.log("gh-pages: already serves this release");
 		git(
 			"-c",
-			"user.name=pancode-release[bot]",
+			`user.name=${COMMITTER.name}`,
 			"-c",
-			"user.email=pancode-release[bot]@users.noreply.github.com",
+			`user.email=${COMMITTER.email}`,
 			"commit",
 			"--quiet",
 			"-m",

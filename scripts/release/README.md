@@ -117,7 +117,7 @@ On the trusted publisher's settings on npmjs.com, tick Allow npm dist-tag, for w
 
 **The `release` environment** has the owner as required reviewer and admits a Tag rule `v*` and a Branch rule `v[0-9][0-9][0-9]`, so only a version branch reaches the approval. It holds the variable `RELEASE_APP_ID` and the secret `RELEASE_APP_PRIVATE_KEY`. On the GitHub Free and Team plans, GitHub enforces required reviewers only for a public repository. Leave Prevent self-review unchecked, because the owner also dispatches releases.
 
-**The GitHub App `pancode-release`** has Contents read and write, Workflows read and write and Metadata read, no webhook, is owned by the PanStudio organization and is installed on this repository only. `publish` mints its installation token after approval and uses it for the release, the tag, `main` and `gh-pages`. Workflows permission lets the `main` promotion carry workflow changes, and the App's `gh-pages` push starts the Pages build, which a `GITHUB_TOKEN` push does not.
+**The GitHub App `pancode-agent`** has Contents read and write, Workflows read and write and Metadata read, no webhook, is owned by the PanStudio organization and is installed on this repository only. Its bot is also the identity PanCode's commit attribution names, and `publish` commits to `gh-pages` as that bot. `publish` mints its installation token after approval and uses it for the release, the tag, `main` and `gh-pages`. Workflows permission lets the `main` promotion carry workflow changes, and the App's `gh-pages` push starts the Pages build, which a `GITHUB_TOKEN` push does not.
 
 **Rulesets.** `main` cannot be deleted or force-pushed by anyone. Changes reach `main` by pull request with `ci (22)` and `ci (24)`, and the App bypasses that to promote a release whose run passed them. Only the App creates `v*` tags. Nobody updates or deletes a `v*` tag.
 
@@ -137,11 +137,11 @@ repository. Set it up before the repository is made public:
 1. Publish the text of `CLA.md` as a public gist owned by `akougkas`.
 2. Sign in at cla-assistant.io as `akougkas` and link `PanStudio/pancode` to that
    gist.
-3. Allowlist the release GitHub App, so its pull requests and pushes need no
-   signature.
+3. Allowlist the `pancode-agent` GitHub App, so its pull requests and pushes
+   need no signature.
 4. Add `license/cla` as a required status check in the ruleset that protects
-   the version branches and `main`, with the owner and the release App on its
-   bypass list.
+   the version branches and `main`, with the owner and the `pancode-agent` App
+   on its bypass list.
 5. Open a test pull request from a second GitHub account and confirm the status
    goes from pending to success once that account signs.
 
