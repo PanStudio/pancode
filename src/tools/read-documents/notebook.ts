@@ -6,7 +6,7 @@ import { truncateUtf8 } from "../truncate-utf8.js";
 import type { Rendered } from "./shared.js";
 
 /**
- * Jupyter notebooks as text: each cell's source under a numbered heading,
+ * Jupyter notebooks as text: each cell's source under a heading with its number and id,
  * then its stream, result and error outputs. Image and other binary outputs
  * become a one-line placeholder naming their MIME type and size, so a plot
  * never spends the read budget on base64.
@@ -19,7 +19,7 @@ const NOTEBOOK_OUTPUT_CAP_BYTES = 8 * 1024;
 // point so no raw SGR sequence appears in source.
 const ANSI_CSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
 
-function joinSource(value: unknown): string {
+export function joinSource(value: unknown): string {
 	if (typeof value === "string") return value;
 	if (Array.isArray(value)) return value.filter((part) => typeof part === "string").join("");
 	return "";
@@ -70,13 +70,14 @@ export async function renderNotebook(handle: FileHandle, size: number): Promise<
 	const lines: string[] = [
 		`# Notebook (nbformat 4.${String(notebook.nbformat_minor ?? 0)}, ${notebook.cells.length} cells${
 			typeof kernel === "string" ? `, kernel ${kernel}` : ""
-		}${typeof language === "string" ? `, ${language}` : ""}); image and binary outputs are omitted`,
+		}${typeof language === "string" ? `, ${language}` : ""}); image and binary outputs are omitted. edit matches cell source as shown here; its cells argument replaces, inserts or deletes cells by number or id`,
 	];
 	notebook.cells.forEach((raw, index) => {
 		const cell = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
 		const type = typeof cell.cell_type === "string" ? cell.cell_type : "unknown";
+		const id = typeof cell.id === "string" ? ` id=${cell.id}` : "";
 		const count = typeof cell.execution_count === "number" ? ` [exec ${cell.execution_count}]` : "";
-		lines.push("", `## [${index + 1}] ${type}${count}`, joinSource(cell.source));
+		lines.push("", `## [${index + 1}] ${type}${id}${count}`, joinSource(cell.source));
 		if (!Array.isArray(cell.outputs)) return;
 		for (const rawOutput of cell.outputs) {
 			const output = (typeof rawOutput === "object" && rawOutput !== null ? rawOutput : {}) as Record<string, unknown>;
