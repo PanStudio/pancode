@@ -10,9 +10,9 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on Windows (best effort) in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; then run `pancode` for the terminal or `pancode gui --open` for the desktop alpha.
-- Current release: v0.9.2. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.3. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
-This file holds the public PanCode guides (documentation for v0.9.2), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
+This file holds the public PanCode guides (documentation for v0.9.3), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
 
 ---
 
@@ -288,7 +288,7 @@ Every connection names a runtime, which fixes how PanCode talks to the server. `
 
 A server that speaks the OpenAI or Anthropic API but has no runtime of its own usually works through `openai-compat` or `anthropic-compat`, or through a LiteLLM gateway. Local runtimes probe the server, report the loaded models, and price usage as free; the compatible runtimes make no local-server assumptions and are priced as free only when the connection declares it.
 
-When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/e3ed1b68f530e38f979f0ddb810dfe6d848f8e58/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
 
 ---
 
@@ -425,7 +425,7 @@ Tool results are bounded. Each reading tool has a size cap per call, and all of 
 
 Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/view` shows what the tools produced, a cut result in full included.
 
-The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/prompt-envelope-and-tools.md).
+The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/e3ed1b68f530e38f979f0ddb810dfe6d848f8e58/docs/architecture/prompt-envelope-and-tools.md).
 
 ---
 
@@ -889,7 +889,7 @@ Some failures retry automatically and some never do:
 - No attempt retries automatically after it ran a state-changing call, or when its records cannot prove the checkout unchanged.
 - Backoff starts at 500 ms, doubles, and stops at 60 seconds.
 
-A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
+A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/e3ed1b68f530e38f979f0ddb810dfe6d848f8e58/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
 
 ---
 
@@ -1138,13 +1138,13 @@ These launch options are the operator's limits; a client can narrow them but nev
 | `--delegate-tools NAMES` | Limits the tools the session's dispatched workers may hold. |
 | `--read-only` | Holds every session at the read-only ceiling. No file outside PanCode's own home changes. |
 
-`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
+`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/e3ed1b68f530e38f979f0ddb810dfe6d848f8e58/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
 
 ## Built on the Pi SDK
 
 PanCode's model connections, agent loop, and terminal interface are built on the Pi SDK. PanCode pins the Pi 1.5.2 packages to exact versions and bundles the one terminal package it patches, so an npm install needs no patch step. PanCode owns everything above that layer: permissions, workers, sessions, run records, and its own handling for local model servers.
 
-Pi's coding agent is also a delegation peer. With the `pi` command installed and signed in, a connection on the `pi-cli` runtime runs headless worker tasks under Pi's own login. Like other peers that run their own tool loop, it needs `trustedUnmediated: true` on the connection before it may take write-capable work. Developers upgrading the SDK can read the [Pi SDK boundary](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/pi-boundary.md).
+Pi's coding agent is also a delegation peer. With the `pi` command installed and signed in, a connection on the `pi-cli` runtime runs headless worker tasks under Pi's own login. Like other peers that run their own tool loop, it needs `trustedUnmediated: true` on the connection before it may take write-capable work. Developers upgrading the SDK can read the [Pi SDK boundary](https://github.com/PanStudio/pancode/blob/e3ed1b68f530e38f979f0ddb810dfe6d848f8e58/docs/architecture/pi-boundary.md).
 
 ---
 
@@ -1971,7 +1971,7 @@ Source: https://pancode.dev/hub.html
 
 > The PanHub marketplace: every pack in the index bundled with this PanCode release, with its tier, licence, source and the command that installs it.
 
-The 48 packs listed in the index bundled with PanCode v0.9.2, from `hub/index.yaml` (sha256 30329862c2321670b8c1fe936c75c206bf099175358d4199b666fc64509320ae). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
+The 48 packs listed in the index bundled with PanCode v0.9.3, from `hub/index.yaml` (sha256 48f18f84784e52a74bb9e27055fb2968c79ecb0e139b2fbba4c08da0f70f0083). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
 
 - `extension:arena` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings. Install: `pancode hub install extension:arena`
 - `extension:campaign` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens. Install: `pancode hub install extension:campaign`
@@ -1981,7 +1981,7 @@ The 48 packs listed in the index bundled with PanCode v0.9.2, from `hub/index.ya
 - `extension:wtfp` v0.9.0, verified, panstudio, MIT: The WTF-P writing desk for PanCode; paper state, gates and the write guard run in code. Install: `pancode hub install extension:wtfp`
 - `plugin:autotldr` v0.2.0, verified, panstudio, MIT: Point it at anything. Get back what it means, in the shape you asked for. Install: `pancode hub install plugin:autotldr`
 - `plugin:cite-nexus` v0.2.5, verified, panstudio, MIT: CiteNexus connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches. Install: `pancode hub install plugin:cite-nexus`
-- `plugin:hpc` v0.5.0, core, pancode, LicenseRef-PanCode-1.0: HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback. Install: `pancode hub install plugin:hpc`
+- `plugin:hpc` v0.5.1, core, pancode, LicenseRef-PanCode-1.0: HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback. Install: `pancode hub install plugin:hpc`
 - `plugin:life-science` v0.1.2, core, pancode, LicenseRef-PanCode-1.0: Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, and stamp each answer with the source's entry revision or release. Every lookup needs network; offline the skills say the source is unreachable. Install: `pancode hub install plugin:life-science`
 - `plugin:literature` v0.3.1, core, pancode, LicenseRef-PanCode-1.0: Literature pack: verifies citations and resolves DOIs and arXiv IDs through the CiteNexus MCP server from the cite-nexus pack (key-free Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow: cited grounding, independent council proposals, a testability ranking and the smallest experiment per hypothesis, ending at the operator's own choice. Extends arxiv-literature. Needs network for every lookup. Install: `pancode hub install plugin:literature`
 - `plugin:science-data` v0.5.0, core, pancode, LicenseRef-PanCode-1.0: Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and writes a read-only Python script through run_script only for analysis beyond it. Install: `pancode hub install plugin:science-data`
@@ -2711,7 +2711,7 @@ The three `commit` steps commit the plan, the code, and the docs on the branch y
 
 `pancode fleet land` is for something else: the task branch a worker dispatched with its own worktree keeps when its change was not merged.
 
-![Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, and scope, then the suite and review loops.](https://pancode.dev/assets/guides/cli-playbook-graph.webp)
+![Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, the route and model of each agent step, and scope, then the suite and review loops.](https://pancode.dev/assets/guides/cli-playbook-graph.webp)
 
 *validate runs the preflight and graph prints the compiled waves and loops, both without side effects.*
 
@@ -3403,7 +3403,7 @@ The model answering you need not handle every delegated task. The terminal `/set
 
 `pancode configure --settings` opens the shell menu, which uses eight sections instead: the conversation model is under **Chat** and worker defaults under **Fleet**. On the desktop, Settings has a **Models** page and a **Fleet routes** tab. Select a connection and model for conversation, then use worker defaults or profiles for delegated work.
 
-![Terminal Settings open on Models: the copilot connection is healthy and used by chat+fleet, with Add a target and Connect by URL below it; the chat connection is copilot, the chat model gpt-6-luna and the thinking level Low, and the side panel shows copilot's default model gpt-6-luna.](https://pancode.dev/assets/guides/tui-settings-models.webp)
+![Terminal Settings open on Models: the copilot connection is healthy and used by chat+fleet, with Add a connection and Connect by URL below it; the chat connection is copilot, the chat model gpt-6-luna and the thinking level Low, and the side panel shows copilot's default model gpt-6-luna.](https://pancode.dev/assets/guides/tui-settings-models.webp)
 
 *Settings: the model answering you, under Models.*
 
@@ -3581,7 +3581,7 @@ The codemap locates structural information without reading every file into the c
 
 In the terminal, `/context` shows usage, output reservation, remaining headroom, and any pending handoff. On the desktop alpha, the Session column has **Context** and **Branches** cards, and typing `/` in the composer offers `/context`, `/tree`, `/fork`, and `/handoff`.
 
-![Terminal /context panel after one turn: 12.9k / 272k tokens in use (4.7%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 226k of headroom.](https://pancode.dev/assets/guides/tui-context.webp)
+![Terminal /context panel after one turn: 12.3k / 272k tokens in use (4.5%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 227k of headroom.](https://pancode.dev/assets/guides/tui-context.webp)
 
 */context: the window size, the tokens in use, and what fills them.*
 
@@ -4413,7 +4413,7 @@ Native workers check each model request. Coding agents that make their own model
 **Next steps**
 
 - [Tools and permissions](https://pancode.dev/docs/guide/tool-usage.html)
-- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/guide/information-flow.md)
+- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/e3ed1b68f530e38f979f0ddb810dfe6d848f8e58/docs/guide/information-flow.md)
 - [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html)
 - [How protection works](https://pancode.dev/research/protection.html)
 

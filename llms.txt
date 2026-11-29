@@ -10,7 +10,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on Windows (best effort) in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; then run `pancode` for the terminal or `pancode gui --open` for the desktop alpha.
-- Current release: v0.9.2. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.3. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
 ## Start
 
