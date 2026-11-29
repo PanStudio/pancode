@@ -383,7 +383,8 @@ describe("dispatch member controls", () => {
 			await rejects(
 				f.contract.dispatch({
 					...f.request,
-					assignmentDeadlineAt: Date.now() + 50,
+					// Long enough that a loaded host still reaches the queue before the deadline, so the wait is what times out.
+					assignmentDeadlineAt: Date.now() + 500,
 					seat: { id: "queue-ledger", collective: peers.collective, task: peers.tasks[1] ?? "" },
 				}),
 				/timed out after \d+ms waiting for a worker slot/u,
