@@ -25,6 +25,14 @@ export interface BoardViewSource {
 const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/gu;
 
 /**
+ * `text` with tab, CR and LF as one space and every other control character as U+FFFD. A view built from workspace
+ * names, data and queries shows an odd one in its row instead of failing the whole document's validation.
+ */
+export function plainBoardText(text: string): string {
+	return text.replace(/[\t\r\n]+/gu, " ").replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/gu, "\uFFFD");
+}
+
+/**
  * Resolve a `/board <view>` argument to a source id: exact id wins; otherwise a case-insensitive match against a
  * view's short id (the segment after `/`) or title resolves when it names exactly one view. Several matches come back
  * as candidates so the operator is told which ids to use.

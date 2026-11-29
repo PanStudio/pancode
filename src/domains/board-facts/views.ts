@@ -4,7 +4,7 @@ import { existsSync, statSync } from "node:fs";
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import { wallClockLocal } from "../../core/format-time.js";
 import { sha256Hex } from "../../core/hash.js";
-import { type BoardViewSource, boardFailureDocument } from "../../core/views/board-source.js";
+import { type BoardViewSource, boardFailureDocument, plainBoardText } from "../../core/views/board-source.js";
 import {
 	BOARD_VIEW_LIMITS,
 	BOARD_VIEW_SCHEMA,
@@ -45,13 +45,22 @@ function projectPath(path: string): string | null {
 	return forward.split("/").some((part) => part === ".." || part === "") ? null : forward;
 }
 
+/** Every string inside `value` as plain board text: paths, column names, queries and fact strings come from the workspace. */
+function plainStrings<T>(value: T): T {
+	if (typeof value === "string") return plainBoardText(value) as T;
+	if (Array.isArray(value)) return value.map(plainStrings) as T;
+	if (typeof value === "object" && value !== null)
+		return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, plainStrings(entry)])) as T;
+	return value;
+}
+
 function document(title: string, subtitle: string, sections: BoardSection[], now: number): BoardViewDocument {
 	return {
 		schema: BOARD_VIEW_SCHEMA,
 		title,
-		subtitle: clip(subtitle, BOARD_VIEW_LIMITS.subtitleChars),
+		subtitle: plainBoardText(clip(subtitle, BOARD_VIEW_LIMITS.subtitleChars)),
 		updatedAt: new Date(now).toISOString(),
-		sections: sections.length > 0 ? sections : [{ kind: "text", text: "Nothing recorded yet." }],
+		sections: sections.length > 0 ? plainStrings(sections) : [{ kind: "text", text: "Nothing recorded yet." }],
 	};
 }
 
