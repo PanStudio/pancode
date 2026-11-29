@@ -28,7 +28,7 @@ PanCode 0.9.3 fixes a Linux sandbox failure in 0.9.2, makes `pancode doctor --fi
 ### Hub, extensions and the store
 
 - The `hpc` plugin 0.5.1 parses `darshan-parser --version` output in linear time; a malformed version line could stall 0.5.0.
-- `integrations.hub.index` defaults to `https://pancode.dev/hub-index/`, where the signed hub index is published. The GitHub release URL is gone.
+- `integrations.hub.index` defaults to `https://pancode.dev/hub-index/`, and the GitHub release URL is gone. No signed index is published there until hub signing is turned on.
 
 ### Releases
 
