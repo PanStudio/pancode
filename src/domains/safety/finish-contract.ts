@@ -29,6 +29,7 @@ import { collectLimitationEvidence, verifyFoundNoChecks } from "./finish-limitat
 import { mutatingReceipts } from "./finish-mutations.js";
 import { collectValidationEvidence } from "./finish-validation-evidence.js";
 import { type RunCheckFacts, runCheckFacts } from "./observed-checks.js";
+import { observedValidationCommand } from "./protected-artifacts.js";
 import type { Rigor } from "./rigor.js";
 
 export const FINISH_CONTRACT_ADVISORY_MESSAGE =
@@ -45,8 +46,9 @@ export const FINISH_CONTRACT_RUN_CHECKS_PREFIX = " Run checks: ";
 
 /**
  * Appended for changed files a successful command ran after their last edit,
- * such as `python3 src/clean.py`. Running a file is not a check, so the change
- * stays unverified, but the footer must not say nothing ran.
+ * such as `python3 src/clean.py`, when some other changed file was not run: the
+ * change stays unverified, but the footer must not say nothing ran. When every
+ * changed file ran, those runs are the turn's check (`ranEveryChangedFile`).
  */
 export const FINISH_CONTRACT_RAN_CHANGED_PREFIX = " Ran after the edit: ";
 
@@ -481,6 +483,19 @@ function assessMutationFinishContract(input: FinishContractInput, scope: Assessm
 	if (evidence.length > 0) {
 		return { kind: "ok", reason: "validation_evidence", evidence: [...evidence, ...limitations], mutatedPaths };
 	}
+	// A student's notebook or script has no test suite: running every file the turn changed, after its last edit and
+	// with exit 0, is the check for those files (an executed notebook, `python clean.py`). Prose needs no run.
+	const ran = changedFilesRunAfterEdit(window, mutatedPaths, input.workspaceRoot);
+	const ranPaths = new Set(ran.map((run) => run.path));
+	if (ran.length > 0 && mutatedPaths.every((path) => ranPaths.has(path) || isProsePath(path))) {
+		const runs: FinishContractEvidence[] = ran.map((run) => ({
+			kind: "validation_command",
+			summary: `ran ${run.path} after its last edit`,
+			check: observedValidationCommand(run.command),
+			paths: [run.path],
+		}));
+		return { kind: "ok", reason: "validation_evidence", evidence: [...runs, ...limitations], mutatedPaths };
+	}
 
 	if (limitations.length > 0) {
 		return { kind: "ok", reason: "explicit_limitation", evidence: limitations, mutatedPaths };
@@ -511,13 +526,12 @@ function assessMutationFinishContract(input: FinishContractInput, scope: Assessm
 		const ids = [...new Set(declared.filter((check) => check.session === session).map((check) => check.id))];
 		return ids.length > 0 ? `${prefix}${ids.join(", ")}.` : "";
 	};
-	const ran = changedFilesRunAfterEdit(window, mutatedPaths, input.workspaceRoot);
 	const failedAfterEdit = failedAfterEditLabels(input, scope);
 	const retiredBy = retiredLabels(input, scope);
 	return {
 		kind: "engage",
 		reason: "unvalidated_mutation",
-		message: `${FINISH_CONTRACT_ADVISORY_MESSAGE}${named(FINISH_CONTRACT_DECLARED_CHECKS_PREFIX, false)}${named(FINISH_CONTRACT_RUN_CHECKS_PREFIX, true)}${ran.length > 0 ? `${FINISH_CONTRACT_RAN_CHANGED_PREFIX}${ran.join(", ")}.` : ""}${retiredBy !== null ? FINISH_CONTRACT_RETIRED_SUFFIX : ""}`,
+		message: `${FINISH_CONTRACT_ADVISORY_MESSAGE}${named(FINISH_CONTRACT_DECLARED_CHECKS_PREFIX, false)}${named(FINISH_CONTRACT_RUN_CHECKS_PREFIX, true)}${ran.length > 0 ? `${FINISH_CONTRACT_RAN_CHANGED_PREFIX}${ran.map((run) => run.path).join(", ")}.` : ""}${retiredBy !== null ? FINISH_CONTRACT_RETIRED_SUFFIX : ""}`,
 		evidence: [],
 		mutatedPaths,
 		...(failedAfterEdit.length > 0 ? { failedAfterEdit } : {}),

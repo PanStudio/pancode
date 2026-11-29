@@ -73,11 +73,15 @@ interface VersionProbe {
 	timedOut?: boolean;
 }
 
-async function versionLine(binary: string, timeoutMs: number): Promise<VersionProbe> {
+async function versionLine(
+	binary: string,
+	timeoutMs: number,
+	prefixArgs: ReadonlyArray<string> = [],
+): Promise<VersionProbe> {
 	// A scratch cwd, as interop's version probe uses: a tool that reads config
 	// from its working directory must not pick up the workspace's.
 	const cwd = tmpdir();
-	const result = await runCommandVector(binary, ["--version"], {
+	const result = await runCommandVector(binary, [...prefixArgs, "--version"], {
 		cwd,
 		workspaceRoot: cwd,
 		timeoutMs,
@@ -105,27 +109,44 @@ async function versionLine(binary: string, timeoutMs: number): Promise<VersionPr
 	return { line };
 }
 
+function resolveHpcTool(tool: HpcToolSpec): {
+	presence: ReturnType<typeof resolveOnPath>["presence"];
+	binary?: string;
+	prefixArgs: ReadonlyArray<string>;
+} {
+	if (tool.name === "python3" && process.platform === "win32") {
+		const direct = resolveOnPath(["python3", "python"]);
+		if (direct.presence === "present" && direct.binary !== undefined) return { ...direct, prefixArgs: [] };
+		const launcher = resolveOnPath(["py"]);
+		if (launcher.presence === "present" && launcher.binary !== undefined) return { ...launcher, prefixArgs: ["-3"] };
+		return { ...direct, prefixArgs: [] };
+	}
+	return { ...resolveOnPath(tool.binaries), prefixArgs: [] };
+}
+
 async function probeTool(
 	tool: HpcToolSpec,
 	contract: ValidationContract | null,
 	timeoutMs: number,
 ): Promise<DoctorFinding> {
 	const name = `toolchain ${tool.name}`;
-	const resolved = resolveOnPath(tool.binaries);
+	const resolved = resolveHpcTool(tool);
 	if (resolved.presence === "present" && resolved.binary !== undefined) {
-		const version = await versionLine(resolved.binary, timeoutMs);
+		const version = await versionLine(resolved.binary, timeoutMs, resolved.prefixArgs);
+		const label =
+			resolved.prefixArgs.length > 0 ? `${resolved.binary} ${resolved.prefixArgs.join(" ")}` : resolved.binary;
 		if (tool.name === "sbatch" && version.timedOut) {
 			return {
 				ok: true,
 				name,
 				level: "warn",
-				detail: `${resolved.binary}: Slurm client version probe timed out: ${version.line}`,
+				detail: `${label}: Slurm client version probe timed out: ${version.line}`,
 			};
 		}
 		if (version.fault !== undefined) {
-			return { ok: true, name, level: "warn", detail: `${resolved.binary}: ${version.fault}: ${version.line}` };
+			return { ok: true, name, level: "warn", detail: `${label}: ${version.fault}: ${version.line}` };
 		}
-		return { ok: true, name, level: "ok", detail: `${resolved.binary}: ${version.line}` };
+		return { ok: true, name, level: "ok", detail: `${label}: ${version.line}` };
 	}
 	const where = resolved.presence === "unknown" ? "PATH could not be read" : "not on PATH";
 	const reason = requiredBy(contract, tool);

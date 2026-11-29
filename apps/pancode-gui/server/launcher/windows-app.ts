@@ -232,7 +232,7 @@ for($i=0; $i -lt 40 -and $window -eq [IntPtr]::Zero; $i++) {
 if($window -eq [IntPtr]::Zero) { throw 'The PanCode desktop window did not appear.' }
 $relaunch='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoP -W Hidden -EP Bypass -File "' + (Join-Path $PSScriptRoot 'open.ps1') + '"'
 $id=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'app-id')).Trim()
-foreach($p in (Get-CimInstance Win32_Process -Filter ("name='" + $name + "'") | Where-Object { [PancodeIdentity]::UsesProfile($_.CommandLine,$profile) -and -not $_.CommandLine.Contains('--type=') })) { foreach($w in [PancodeIdentity]::Windows($p.ProcessId)) { [PancodeIdentity]::SetWindow($w,$id,$relaunch,((Join-Path $PSScriptRoot 'pancode.ico') + ',0')) } }
+foreach($p in (Get-CimInstance Win32_Process -Filter ("name='" + $name + "'") | Where-Object { [PancodeIdentity]::UsesProfile($_.CommandLine,$profile) -and -not $_.CommandLine.Contains('--type=') })) { foreach($w in [PancodeIdentity]::Windows($p.ProcessId)) { [PancodeIdentity]::SetWindow($w,$id,$relaunch,$env:PANCODE_WIN_ICON) } }
 [IO.File]::WriteAllText($link,$address)
 [IO.File]::WriteAllText($modeFile,$mode)
 } finally { if($acquired) { $mutex.ReleaseMutex() }; $mutex.Dispose() }
