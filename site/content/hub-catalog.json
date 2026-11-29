@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "437b3679bf9b0732b805aa42863122be7e5eb888eba7af3a03c2316b5db89f26",
+		"sha256": "86953d3774703b3be0a63772c5be83f18108ce69d66e5f01bab636987a94ec8b",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -102,15 +102,15 @@
 			"kind": "plugin",
 			"name": "analytics-classroom",
 			"publisher": "pancode",
-			"version": "0.1.0",
-			"description": "Local Tableau CSV reconciliation and monthly forecasting skills, with an original retail dataset, a runnable Python notebook and four Greek business analytics labs. No Tableau server, MCP credentials or hosted notebook required.",
+			"version": "0.4.0",
+			"description": "Business analytics course kit: an original Superstore-shaped retail dataset (Greek cities, EUR) that reconciles with Tableau, a pinned uv Python project, Greek labs for pandas analysis, scikit-learn regression, classification and clustering, and time series forecasting, with skills that check every number against Tableau and the data's grain.",
 			"category": null,
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/plugins/analytics-classroom"
 			},
-			"sha256": "91f14d43ad50f442944e7f284143017a4cf3118d2724c85ee5210aae06c3e4a4",
+			"sha256": "b5fcef16a081fecbf3c534e208f46eef0de7778ddec84e2e3c4ec67c0848e253",
 			"install": "pancode hub install plugin:analytics-classroom"
 		},
 		{

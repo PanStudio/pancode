@@ -3,22 +3,17 @@ entries:
   - kind: plugin
     publisher: pancode
     name: analytics-classroom
-    description: Local Tableau CSV reconciliation and monthly forecasting skills,
-      with an original retail dataset, a runnable Python notebook and four Greek
-      business analytics labs. No Tableau server, MCP credentials or hosted
-      notebook required.
-    version: 0.1.0
+    description: "Business analytics course kit: an original Superstore-shaped
+      retail dataset (Greek cities, EUR) that reconciles with Tableau, a pinned
+      uv Python project, Greek labs for pandas analysis, scikit-learn
+      regression, classification and clustering, and time series forecasting,
+      with skills that check every number against Tableau and the data's grain."
+    version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: 91f14d43ad50f442944e7f284143017a4cf3118d2724c85ee5210aae06c3e4a4
+    sha256: b5fcef16a081fecbf3c534e208f46eef0de7778ddec84e2e3c4ec67c0848e253
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
-      - kind: skill
-        name: monthly-forecast
-        description: Evaluates a monthly sales forecast against last year's same-month
-          baseline on a chronological holdout using local CSV and Python. For
-          business analytics teaching, not automatic model selection or live
-          Tableau forecasting.
       - kind: skill
         name: tableau-reconcile
         description: Reproduces an aggregate Tableau CSV view in local Python and
