@@ -807,7 +807,7 @@ function limitedBudgetNote(reservation: ObservationReservation): string {
 			: "Use narrower arguments or continue in a follow-up turn for more content.";
 	return `[Per-turn observation budget: ${poolSpent(reservation)} of ${formatSize(
 		reservation.limitBytes,
-	)}${templateBound(reservation)}${reserveClause(reservation)} before this call. ${next}]`;
+	)}${templateBound(reservation)} before this call${reserveClause(reservation)}. ${next}]`;
 }
 
 /**

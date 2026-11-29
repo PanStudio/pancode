@@ -1015,7 +1015,9 @@ describe("read windowed reader", () => {
 				);
 			ok(
 				rangedOutputs.some((output) =>
-					output.includes("before this call. The turn continues automatically after this batch with a fresh budget:"),
+					output.includes(
+						"before this call; the last 24.0KB is kept for reads of workspace source and test files. The turn continues automatically after this batch with a fresh budget:",
+					),
 				),
 				"a pool-limited log range is told the next batch refills the pool",
 			);
@@ -1049,7 +1051,7 @@ describe("read windowed reader", () => {
 		try {
 			const log = await readTool.run({ path: "big.log" }, turn);
 			ok(log.kind === "ok");
-			match(log.output, /the last 4\.0KB is kept for reads of workspace source and test files before this call/);
+			match(log.output, /before this call; the last 4\.0KB is kept for reads of workspace source and test files\./);
 			for (const path of ["node_modules/dep/index.js", "src/link.py", "src/huge.py"]) {
 				const refused = await readTool.run({ path }, turn);
 				ok(refused.kind === "ok");
@@ -1117,11 +1119,11 @@ describe("read windowed reader", () => {
 		const spent = "12.0KB already returned of 16.0KB";
 		const reserve = "; the last 2.0KB is kept for reads of workspace source and test files";
 		deepStrictEqual(notes(false), {
-			note: `[Per-turn observation budget: ${spent}${reserve} before this call. Use narrower arguments or continue in a follow-up turn for more content.]`,
+			note: `[Per-turn observation budget: ${spent} before this call${reserve}. Use narrower arguments or continue in a follow-up turn for more content.]`,
 			stub: `per-turn observation budget nearly exhausted: ${spent} this turn${reserve}. Do not retry this call; answer from what you have gathered, or continue in a follow-up turn.`,
 		});
 		deepStrictEqual(notes(true), {
-			note: `[Per-turn observation budget: ${spent}${reserve} before this call. The turn continues automatically after this batch with a fresh budget: continue there with narrower arguments (offset/limit) for more content.]`,
+			note: `[Per-turn observation budget: ${spent} before this call${reserve}. The turn continues automatically after this batch with a fresh budget: continue there with narrower arguments (offset/limit) for more content.]`,
 			stub: `per-turn observation budget nearly exhausted: ${spent} this turn${reserve}. The turn continues automatically after this batch with a fresh budget: make this call again there with narrower arguments.`,
 		});
 	});
