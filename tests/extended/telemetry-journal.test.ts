@@ -871,25 +871,49 @@ test("a line a reader accepted reads back unvalidated only while its bytes are u
 	}
 });
 
-test("a filtered sync read of a journal this process folds returns every wanted record, appended ones included", async () => {
+test("a filtered sync read equals a cold read after appends and after an earlier line is rewritten at the same size", async () => {
 	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
-	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
+	const live = join(sessionDirectory, "journal.jsonl");
 	const wanted = (read: CallJournalRead) =>
 		read.records.filter(({ record }) => record.k === "session.resumed").map(({ record }) => record);
-	try {
-		telemetryHub().emit("session.opened", {}, context);
-		telemetryHub().emit("session.resumed", { via: "resume" }, context);
-		await journal.flush();
-		readCallJournalSync(sessionDirectory);
-		telemetryHub().emit("session.resumed", { via: "resume" }, context);
-		await journal.flush();
+	const same = async (label: string) => {
 		const filtered = readCallJournalSync(sessionDirectory, ["session.resumed"]);
 		const cold = await readCallJournal(sessionDirectory, ["session.resumed"]);
-		strictEqual(wanted(filtered).length, 2);
-		deepStrictEqual(wanted(filtered), wanted(cold));
+		deepStrictEqual(wanted(filtered), wanted(cold), label);
 		deepStrictEqual([filtered.damaged, filtered.modes, filtered.writer], [cold.damaged, cold.modes, cold.writer]);
+		return wanted(filtered);
+	};
+	try {
+		const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
+		try {
+			telemetryHub().emit("session.opened", {}, context);
+			telemetryHub().emit("session.resumed", { via: "resume" }, context);
+			await journal.flush();
+			readCallJournalSync(sessionDirectory);
+			telemetryHub().emit("session.resumed", { via: "resume" }, context);
+			await journal.flush();
+			strictEqual((await same("after an append to a folded journal")).length, 2);
+		} finally {
+			await journal.close();
+		}
+		// A fold of the whole file, then an earlier record's id rewritten in place: same size, valid checksum, and the
+		// file's last bytes unchanged, so only reading the earlier bytes again can see it.
+		readCallJournalSync(sessionDirectory);
+		const before = await readFile(live);
+		const lines = before.toString("utf8").split("\n");
+		const index = lines.findIndex((line) => line.includes('"k":"session.resumed"'));
+		const line = lines[index] as string;
+		const json = line.slice(0, line.lastIndexOf("\t#"));
+		const at = json.indexOf('"id":"rec_') + 10;
+		const edited = `${json.slice(0, at)}${json[at] === "0" ? "1" : "0"}${json.slice(at + 1)}`;
+		lines[index] = `${edited}\t#${crc32(Buffer.from(edited, "utf8"))}`;
+		const after = Buffer.from(lines.join("\n"), "utf8");
+		strictEqual(after.length, before.length);
+		ok(after.subarray(-64).equals(before.subarray(-64)), "the file's last 64 bytes are unchanged");
+		await writeFile(live, after);
+		const rewritten = await same("after an earlier line is rewritten at the same size");
+		strictEqual(rewritten[0]?.id, JSON.parse(edited).id);
 	} finally {
-		await journal.close();
 		await rm(sessionDirectory, { recursive: true, force: true });
 	}
 });
