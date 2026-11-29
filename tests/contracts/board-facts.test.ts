@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * The board's facts: `pancode.board.fact/v1` files analysis code writes under `.pancode/facts/`, and the collector
+ * that records the figures and datasets a turn produced.
+ */
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { FACT_FILE_MAX_BYTES } from "../../src/domains/board-facts/fact-files.js";
+import {
+	createBoardFactsRegistration,
+	readBoardFacts,
+	readBoardFactsStore,
+} from "../../src/domains/board-facts/index.js";
+
+let root = "";
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "board-facts-"));
+});
+afterEach(() => {
+	rmSync(root, { recursive: true, force: true });
+});
+
+const fact = (body: Record<string, unknown>): string =>
+	JSON.stringify({ schema: "pancode.board.fact/v1", at: new Date().toISOString(), ...body });
+
+test("fact files: valid records are kept, invalid ones counted, and a changed source marks a fact stale", async () => {
+	const dir = join(root, ".pancode", "facts");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(root, "model.py"), "print(1)\n");
+	writeFileSync(
+		join(dir, "dataset-orders.json"),
+		fact({
+			kind: "dataset",
+			id: "orders",
+			dataset: { name: "orders", path: "orders.csv", rows: 3, grain: { keys: ["Order ID"], holds: false, duplicates: 1 } },
+		}),
+	);
+	writeFileSync(
+		join(dir, "experiment-ridge.json"),
+		fact({
+			kind: "experiment",
+			id: "ridge",
+			at: "2026-01-01T00:00:00Z",
+			source: "model.py",
+			experiment: {
+				model: "Ridge",
+				target: "Profit",
+				features: ["Sales"],
+				split: "80/20, random_state=42",
+				metric: { name: "MAE", value: 12.5, better: "lower" },
+				baseline: { name: "mean", value: 20 },
+			},
+		}),
+	);
+	writeFileSync(join(dir, "wrong-schema.json"), JSON.stringify({ schema: "other/v1", kind: "dataset", id: "x" }));
+	writeFileSync(join(dir, "malformed.json"), "{");
+	writeFileSync(
+		join(dir, "too-large.json"),
+		fact({ kind: "dataset", id: "big", dataset: { name: "x".repeat(FACT_FILE_MAX_BYTES) } }),
+	);
+
+	const read = await readBoardFacts(dir);
+	strictEqual(read.ignored, 3);
+	deepStrictEqual(read.facts.map((entry) => [entry.kind, entry.id, entry.stale]).sort(), [
+		["dataset", "orders", false],
+		["experiment", "ridge", true],
+	]);
+	const experiment = read.facts.find((entry) => entry.kind === "experiment");
+	deepStrictEqual(experiment?.kind === "experiment" ? experiment.experiment.leakage : null, []);
+});
+
+test("collector: a turn's figures name the script or notebook cell that made them, and turns keep counting", async () => {
+	const store = join(root, "store.json");
+	const workspace = join(root, "project");
+	mkdirSync(workspace);
+	writeFileSync(join(workspace, "plot.py"), 'import pandas as pd\npd.read_csv("orders.csv")\n');
+	writeFileSync(join(workspace, "orders.csv"), "Order ID,Sales\nA,1.5\nB,NA\n");
+	// A fixed clock and set file times decide which command a write belongs to, never the time a test happens to take.
+	const base = Date.now();
+	let clock = base;
+	const at = (offset: number) => new Date(base + offset);
+	const registration = createBoardFactsRegistration({ cwd: () => workspace, storeFile: () => store, now: () => clock });
+	const tool = (toolName: string, toolArgs: Record<string, unknown>, actionClass = "execute") =>
+		registration.evaluate({
+			hook: "after_tool",
+			sessionId: "s1",
+			toolName,
+			toolArgs,
+			metadata: { resultKind: "ok", actionClass, userTurnId: "u1" },
+		});
+
+	registration.evaluate({ hook: "turn_start", sessionId: "s1", turnId: "u1" });
+	writeFileSync(join(workspace, "figure.png"), "png");
+	utimesSync(join(workspace, "figure.png"), at(100), at(100));
+	clock = base + 200;
+	tool("bash", { command: "uv run python plot.py" });
+	const notebook = {
+		cells: [
+			{ cell_type: "markdown", source: "# Lab" },
+			{
+				cell_type: "code",
+				id: "chart",
+				source: ["ax = df.plot()\n"],
+				outputs: [{ output_type: "display_data", data: { "image/png": "iVBORw0KGgo=", "text/plain": "<Figure>" } }],
+			},
+		],
+		metadata: {},
+		nbformat: 4,
+		nbformat_minor: 5,
+	};
+	writeFileSync(join(workspace, "lab.ipynb"), JSON.stringify(notebook));
+	utimesSync(join(workspace, "lab.ipynb"), at(5000), at(5000));
+	clock = base + 6000;
+	tool("bash", { command: "uv run jupyter nbconvert --to notebook --execute --inplace lab.ipynb" });
+	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u1" } });
+	registration.evaluate({ hook: "turn_start", sessionId: "s1", turnId: "u2" });
+	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u2" } });
+	await registration.whenIdle();
+
+	const facts = readBoardFactsStore(store);
+	strictEqual(facts.turns, 2);
+	const byPath = new Map(facts.figures.map((figure) => [figure.path, figure]));
+	strictEqual(byPath.get("figure.png")?.madeBy, "plot.py");
+	deepStrictEqual(byPath.get("lab.ipynb")?.cell, { number: 2, id: "chart", output: 0, mimeType: "image/png" });
+	const orders = facts.datasets.find((dataset) => dataset.path === "orders.csv");
+	ok(orders?.touches.includes("read"));
+	deepStrictEqual(orders?.profile?.columns, [
+		{ name: "Order ID", type: "string", nulls: 0 },
+		{ name: "Sales", type: "float", nulls: 1 },
+	]);
+});

@@ -8,6 +8,7 @@ import {
 	type CsvInspectResult,
 	type CsvSelectResult,
 	type CsvValidateResult,
+	detectCsvDelimiter,
 	inspectCsv,
 	selectCsv,
 	validateCsv,
@@ -72,6 +73,7 @@ export type {
 	JsonValidateResult,
 } from "./json.js";
 export type { JsonValueType } from "./json-stream-parser.js";
+export { type JsonEventSink, type JsonScalarEvent, JsonStreamParser } from "./json-stream-parser.js";
 export type {
 	JsonLiteralPlaceholder,
 	JsonSummaryPlaceholder,
@@ -116,6 +118,8 @@ export type {
 	SqliteSelectOptions,
 	SqliteSelectResult,
 } from "./sqlite-reader.js";
+/** The CSV and TSV reader alone: it needs no host runtime, so a profiler outside the data tool reads with it. */
+export { detectCsvDelimiter, inspectCsv };
 
 export interface ScidataOptions extends RunnerOptions {
 	/** Reads SQLite databases; without one a SQLite request is refused as `reader-unavailable`. */
