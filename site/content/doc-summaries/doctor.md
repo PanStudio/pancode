@@ -39,7 +39,7 @@ The first row, `chat`, says whether chat can run and what to run when it cannot.
 | `settings.yaml` | Invalid keys, named in the row | Edit those keys |
 | `credentials` | `credentials.yaml` is missing or not `0600` | `pancode doctor --fix` |
 | `lifecycle migrations` | Migrations are pending after an update | `pancode upgrade --post-install` |
-| `connection <id>` | Missing credential or no endpoint answer | Check the target and sign-in |
+| `connection <id>` | Missing credential or no endpoint answer | Check the connection and sign-in |
 | `model <id>` | The role model is missing from a live list | Pick a listed model |
 | `external tool <id>` | A pinned helper is missing | `pancode tools install <id>` |
 
@@ -61,6 +61,6 @@ pancode doctor --deep
 
 Deep checks send model requests and may consume tokens. Allow more time for a cold local model with `--tools-timeout <seconds>`. Use `--json` for structured findings.
 
-A `tools <target>` row is `OK` when the model streamed a valid tool call and `WARN` when the call was malformed or the target did not answer. A `validator <n>` row says whether each validator command would run without an approval ask; nothing is executed. In a session, use `/doctor --deep`.
+A `tools <connection>` row is `OK` when the model streamed a valid tool call and `WARN` when the call was malformed or the connection did not answer. A `validator <n>` row says whether each validator command would run without an approval ask; nothing is executed. In a session, use `/doctor --deep`.
 
 If a connection remains unavailable, follow [troubleshooting](/docs/guide/troubleshooting.html).

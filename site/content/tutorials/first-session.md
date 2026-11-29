@@ -24,7 +24,7 @@ pancode
 With no model configured, setup starts on its own:
 
 ```text
-No model target is configured. PanCode needs a model before it can do anything else, so setup starts now.
+No model connection is configured. PanCode needs a model before it can do anything else, so setup starts now.
 ```
 
 Setup looks for a provider key in your environment, a stored sign-in and a local model server, and lists what it found. Pick one, or choose **Set up something else** and answer what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team. Use a model that supports tool calling.
@@ -33,7 +33,7 @@ PanCode sends the model one short test request and saves only when it answers; a
 
 ```text
 ◇  Testing copilot-sdk / gpt-6-luna ... answered in 3.2 s.
-◇  target copilot-sdk saved, runtime copilot-sdk
+◇  connection copilot-sdk saved, runtime copilot-sdk
 ◇  chat runs on copilot-sdk, model gpt-6-luna
 ◇  fleet default is copilot-sdk
 ◇  settings written to ~/.config/pancode/settings.yaml
@@ -88,7 +88,7 @@ Use your project's real test name. Read the diff and the check output yourself b
 
 ## Keep going
 
-In the terminal, `/help` lists commands, `/model` selects a model, `/settings` opens the settings center, and `/config` opens your connections, where **Add a target** runs setup again without leaving the session.
+In the terminal, `/help` lists commands, `/model` selects a model, `/settings` opens the settings center, and `/config` opens your connections, where **Add a connection** runs setup again without leaving the session.
 
 When you quit, PanCode prints a summary of the session and a `pancode --resume <id>` line. Run that line to return to the conversation, `pancode --continue` to reopen the most recent one, or `pancode --resume` alone to pick from a list.
 

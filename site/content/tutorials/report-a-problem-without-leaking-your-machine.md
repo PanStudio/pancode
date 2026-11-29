@@ -50,7 +50,7 @@ Sending will, in this order:
 dry run: nothing sent
 ```
 
-The masks cover local paths, URLs other than PanCode's own, user, host, project, branch, remote and target names, e-mail and IP addresses, and secrets, including the API keys the process holds. The review then searches the text again for this machine's names, and refuses to send while one slipped past or the text holds hidden characters.
+The masks cover local paths, URLs other than PanCode's own, user, host, project, branch, remote and connection names, e-mail and IP addresses, and secrets, including the API keys the process holds. The review then searches the text again for this machine's names, and refuses to send while one slipped past or the text holds hidden characters.
 
 In the session, `e` edits the text in `$EDITOR` and masks the edit again, `m` masks or unmasks one value, Enter moves to the next step and Esc closes the review and keeps a draft.
 
@@ -74,7 +74,7 @@ Never kept:
   - Prompts, model text, thinking, tool arguments and output, unless the transcript is ticked.
   - File contents, diffs, commit messages.
   - Absolute or relative paths, repository names and remotes, branch names.
-  - Host and user names, endpoint URLs, target ids, agent, rule and hook names, environment variables.
+  - Host and user names, endpoint URLs, connection ids, agent, rule and hook names, environment variables.
   - Anything a schema does not bound.
 ```
 

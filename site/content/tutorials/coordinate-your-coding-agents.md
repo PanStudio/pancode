@@ -25,13 +25,13 @@ What PanCode detected on a machine with peer CLIs installed but not signed in.
 
 ## Choose managed work or an interactive handoff
 
-The three commands answer different needs. Pick by whether you want a recorded run or a place to work with the peer yourself. An ACP peer is one PanCode drives over the Agent Client Protocol; a headless target runs the peer's own CLI once for the task.
+The three commands answer different needs. Pick by whether you want a recorded run or a place to work with the peer yourself. An ACP peer is one PanCode drives over the Agent Client Protocol; a headless connection runs the peer's own CLI once for the task.
 
 ::: compare
 | Command | What happens | What PanCode records |
 | --- | --- | --- |
 | `/run <agent-id> <task>` | A configured ACP peer such as `antigravity` runs the task; `acp:<id>` names one explicitly | The result and a sealed run record |
-| `/run --target <target> <agent> <task>` | A configured headless target runs it | The result and a sealed run record |
+| `/run --connection <connection> <agent> <task>` | A configured headless connection runs it | The result and a sealed run record |
 | `/panes peer <agent> [brief]` | A pane opens beside the conversation for you to work in | No run record |
 :::
 

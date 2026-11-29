@@ -20,7 +20,7 @@ pancode configure
 
 On a first run, choose **Guided setup**. If PanCode lists routes it found, pick **Set up something else**. Choose **An API key** and type `$INCEPTION_API_KEY`; setup reads the provider from the variable name, picks `mercury-3`, and sends one short test message before saving. When you add Mercury to an existing setup instead, choose **A provider account or API**, then Inception.
 
-Or add the target directly:
+Or add the connection directly:
 
 ```sh
 pancode configure --id mercury --runtime inception --model mercury-3 --api-key-env INCEPTION_API_KEY
@@ -36,13 +36,13 @@ Tool calls, permission cards, `/view`, and run records work as they do with any 
 
 ## Where it fits
 
-A quick whole-answer model suits short, bounded requests: a commit message, an explanation of one function, a first draft to compare. `/draft` uses the active chat model, so with Mercury active it returns several candidates quickly. You can also keep another model for conversation and route selected workers to the Mercury target.
+A quick whole-answer model suits short, bounded requests: a commit message, an explanation of one function, a first draft to compare. `/draft` uses the active chat model, so with Mercury active it returns several candidates quickly. You can also keep another model for conversation and route selected workers to the Mercury connection.
 
 Try it on a task you can check before trusting it with a long one. This page makes no speed or quality claim; measure both on your own repository.
 
 ::: limits
 - Mercury runs without a thinking level. For `mercury-2.5`, `mercury-2` and `mercury-edit-2`, PanCode pins the provider's fastest reasoning setting, because their default spends the output budget on hidden reasoning and can return an empty answer. `mercury-3` needs no pin.
-- A provider content-filter refusal is shown as a refusal and does not count as a failed connection, so filtered workers do not take the target out of rotation.
+- A provider content-filter refusal is shown as a refusal and does not count as a failed connection, so filtered workers do not take the connection out of rotation.
 - Inception is a cloud provider. Input you send leaves your machine, and usage is billed by Inception.
 :::
 

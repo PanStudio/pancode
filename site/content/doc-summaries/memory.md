@@ -28,7 +28,7 @@ A lesson reaches the agent in the `# Memory` section of the prompt and, by defau
 
 ## Turn it off or route it elsewhere
 
-Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. Off means off: the `# Memory` section leaves main and worker prompts, and history review reads nothing from a session that ran with memory off. To run memory on its own route, set both `context.memory.target` and `context.memory.model`.
+Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. Off means off: the `# Memory` section leaves main and worker prompts, and history review reads nothing from a session that ran with memory off. To run memory on its own route, set both `context.memory.connection` and `context.memory.model`.
 
 ## Settings
 
@@ -37,7 +37,7 @@ All keys live under `context.memory` in `settings.yaml`, and `/settings` → **C
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `true` | Turns memory on or off. |
-| `target`, `model` | `null` | Dedicated memory route; unset uses the chat route. |
+| `connection`, `model` | `null` | Dedicated memory route; unset uses the chat route. |
 | `surfaces.lessons` | `agent` | Who writes notes: `off`, `rules`, `agent` or `side`. |
 | `surfaces.delivery` | `decision` | How lessons reach the agent: `off`, `section`, `decision` or `broadcast`. |
 | `surfaces.correct`, `surfaces.bank` | `rules` | `model` adds a model step for corrections or bank upkeep. |
@@ -56,11 +56,11 @@ Memory reads a short trajectory and writes a bounded result, so a small model us
 ```yaml
 context:
   memory:
-    target: memory-dedicated
+    connection: memory-dedicated
     model: memory-profile/qwen3.5-4b
 ```
 
-These IDs are examples; check yours with `pancode targets --probe`. Locally, both models and their caches must fit in memory.
+These IDs are examples; check yours with `pancode connections --probe`. Locally, both models and their caches must fit in memory.
 
 ## Cost and budget
 

@@ -31,7 +31,7 @@ Add `--output-format json` for one machine-readable result, or `--output-format 
 | `/help` | Commands and effective keybindings |
 | `/model` | Model picker; apply to this session or save for the project or globally |
 | `/settings` | Settings, grouped by area |
-| `/config` | Connections in Settings; **Add a target** runs setup inside the session |
+| `/config` | Connections in Settings; **Add a connection** runs setup inside the session |
 | `/hub` | PanHub: skills, prompts, agents, playbooks, plugins, and extensions |
 | `/context` | Context usage and pending handoffs |
 | `/usage` | Session usage and supported subscription quotas |

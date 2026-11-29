@@ -53,9 +53,9 @@ Supported providers can read their conventional credential variables, such as `O
 | `OPENROUTER_API_KEY` | OpenRouter |
 | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | Gemini |
 | `AWS_*` | Credentials for an existing Amazon Bedrock connection |
-| `OLLAMA_API_KEY` | An Ollama target at `https://ollama.com` |
+| `OLLAMA_API_KEY` | An Ollama connection at `https://ollama.com` |
 
-The managed alternative is `pancode auth`, with `auth login` and `auth status` per target.
+The managed alternative is `pancode auth`, with `auth login` and `auth status` per connection.
 
 `HTTPS_PROXY`, `HTTP_PROXY`, and their lowercase forms apply to model requests, discovery probes, sign-in refreshes, and web fetches. `localhost` and `127.0.0.1` always go direct; name any other local model server in `NO_PROXY`. `pancode doctor` shows the proxy in effect.
 
