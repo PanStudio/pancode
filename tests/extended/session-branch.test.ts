@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { DomainContext } from "../../src/core/domain-loader.js";
-import type { SessionContract } from "../../src/domains/session/contract.js";
+import type { SessionContract, SessionMeta } from "../../src/domains/session/contract.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import { readSessionMeta, sessionPaths } from "../../src/engine/session.js";
 import { type Component, stripTerminalSequences, type TUI } from "../../src/engine/tui.js";
@@ -287,6 +287,83 @@ describe("/fork session isolation", () => {
 		strictEqual(h.replayLeaf(), "t2", "Fork here must replay the forked branch up to its leaf");
 		// Original session on disk must keep its original cwd untouched.
 		strictEqual(readSessionMeta(original.id)?.cwd, goneDir);
+	});
+
+	it("Continue here runs the session in this terminal's directory for this process only (C2-U1)", async () => {
+		const goneDir = join(scratch.dir, "removed-project");
+		mkdirSync(goneDir, { recursive: true });
+		const original = session.create({ cwd: goneDir });
+		append("t1", null, "user");
+		append("t2", "t1", "assistant");
+		rmSync(goneDir, { recursive: true, force: true });
+		const here = session.create({ cwd: process.cwd() });
+
+		let continued: OpenCwdFallbackOverlayDeps | null = null;
+		const footerCwds: Array<string | undefined> = [];
+		const handle = {
+			hide() {},
+			setHidden() {},
+			isHidden: () => false,
+			focus() {},
+			unfocus() {},
+			isFocused: () => true,
+			getBounds: () => ({ row: 0, col: 0, width: 80, height: 24 }),
+		};
+		const transitions: OverlaySessionLifecycleDeps["transitions"] = {
+			state: "closed",
+			handle: null,
+			showPermission: () => false,
+			close() {
+				this.state = "closed";
+				this.handle = null;
+			},
+		};
+		const h = harness({
+			transitions,
+			refreshFooter: () => {
+				footerCwds.push(session.current()?.workspace?.cwd);
+			},
+			openCwdFallbackOverlay: (_tui, deps) => {
+				continued = deps;
+				return handle;
+			},
+		});
+		h.lifecycle.openResume(original.id);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		ok(continued !== null, "a gone directory offers the choice");
+		strictEqual(session.current()?.cwd, goneDir);
+		(continued as OpenCwdFallbackOverlayDeps).onContinue();
+
+		// One directory everywhere: the one the tools run in.
+		const bound = session.current();
+		strictEqual(bound?.id, original.id);
+		strictEqual(bound?.cwd, process.cwd());
+		strictEqual(bound?.workspace?.cwd, process.cwd());
+		strictEqual(footerCwds.at(-1), process.cwd(), "the footer redraws from the bound workspace");
+		ok(
+			session.history().some((meta) => meta.id === here.id),
+			"/resume lists this directory's sessions",
+		);
+
+		// A rename and a pin after Continue persist the recorded directory, never the binding.
+		session.setName("continued");
+		session.switchTurn("t1");
+		strictEqual(session.current()?.name, "continued");
+		strictEqual(session.current()?.cwd, process.cwd());
+		const persisted = readSessionMeta(original.id) as SessionMeta | null;
+		strictEqual(persisted?.cwd, goneDir);
+		strictEqual(persisted?.cwdHash, original.cwdHash);
+		strictEqual(persisted?.name, "continued");
+		strictEqual(persisted?.workspace?.cwd, goneDir);
+
+		// The binding ends with the session; the next resume asks again.
+		transitions.close();
+		session.resume(here.id);
+		session.resume(original.id);
+		strictEqual(session.current()?.cwd, goneDir);
+		continued = null;
+		h.lifecycle.probeBootResumeCwd();
+		ok(continued !== null, "the next resume offers the choice again");
 	});
 
 	it("/resume <id> and a boot resume reach a session whose directory is gone, which no picker lists (C199)", async () => {

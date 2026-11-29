@@ -425,7 +425,11 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			sessionCwd: args.sessionCwd,
 			currentCwd,
 			reason: args.reason,
-			onContinue: deps.refreshFooter,
+			// Tools already run here; every surface that reads the session's directory follows them.
+			onContinue: () => {
+				session.bindWorkingDirectory(currentCwd);
+				deps.refreshFooter();
+			},
 			...(resumedSessionId !== null && leafTurnId !== null
 				? {
 						onFork: () => forkSession(session, resumedSessionId, leafTurnId, undefined, currentCwd),

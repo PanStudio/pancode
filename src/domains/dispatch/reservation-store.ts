@@ -356,6 +356,7 @@ interface ReservationTransferInput {
 	limits: CapacityLimits;
 	nowMs?: number;
 	ttlMs?: number;
+	letGo?: ReadonlySet<string>;
 }
 
 /** Atomically convert one held plan member into the assignment's durable lease; the caller holds the capacity state lock. */
@@ -372,6 +373,7 @@ function reservationTransferLease(input: ReservationTransferInput): AcquireCapac
 		limits: input.limits,
 		nowMs,
 		...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
+		...(input.letGo !== undefined ? { letGo: input.letGo } : {}),
 		reservation: { ownerId: input.ownerId, memberId: input.memberId },
 		onAcquiredUnderLock: (state) => {
 			const records = expireRecords(parseReservations(state.reservations), nowMs, false);

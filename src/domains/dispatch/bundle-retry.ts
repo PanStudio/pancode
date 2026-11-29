@@ -34,7 +34,13 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		isLive: (run) => !rt.drain.draining && retryChainIsLive(run),
 		hold: (run, settled) => rt.control.trackMemberWork(run.runId, settled),
 		settle: (run, receipt, status, detail) =>
-			rt.runs.settleAssignmentDurably(asAssignmentId(run.lineage.rootRunId), receipt, status, detail),
+			rt.runs.settleAssignmentDurably(
+				asAssignmentId(run.lineage.rootRunId),
+				rt.control.controlRootOf(run.runId),
+				receipt,
+				status,
+				detail,
+			),
 		continueAttempt: (run, reason, continuation) =>
 			rt.retryRun.executeRetry(
 				run,
@@ -331,7 +337,13 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		if (retry.scheduled) return true;
 		const currentStatus = assignments.get(assignment.id)?.status;
 		const terminalStatus = currentStatus === "canceled" ? "canceled" : assignmentStatusForOutcome(outcome);
-		rt.runs.settleAssignmentDurably(assignment.id, receipt, terminalStatus, retry.settlementDetail);
+		rt.runs.settleAssignmentDurably(
+			assignment.id,
+			rt.control.controlRootOf(run.runId),
+			receipt,
+			terminalStatus,
+			retry.settlementDetail,
+		);
 		return false;
 	}
 
@@ -347,7 +359,12 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		retryQueue.delete(finishedRunId);
 		suppressRetrySeat(entry.ledgerSeat, "canceled", reason);
 		if (settleAssignment) {
-			rt.runs.settleAssignmentDurably(asAssignmentId(entry.rootRunId), entry.terminalCandidate, "canceled");
+			rt.runs.settleAssignmentDurably(
+				asAssignmentId(entry.rootRunId),
+				rt.control.controlRootOf(finishedRunId),
+				entry.terminalCandidate,
+				"canceled",
+			);
 		}
 		if (emitAborted) {
 			context.bus.emit(

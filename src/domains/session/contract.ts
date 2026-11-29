@@ -110,6 +110,13 @@ export interface SessionContract {
 	flushAppends?(): void;
 	/** Load an existing session and make it current. */
 	resume(sessionId: string): SessionMeta;
+	/**
+	 * Run the current session in `cwd` for this process (Continue here, when its recorded directory is gone):
+	 * `current()` reports `cwd` and a workspace probed there, and `history()`, `resolveId()` and a `fork()` without a
+	 * cwd use it, until another session becomes current. Nothing persisted changes; meta.json keeps the recorded
+	 * directory, so the next resume asks again.
+	 */
+	bindWorkingDirectory(cwd: string): SessionMeta;
 	/** Fork from a parent turn, producing a new session with parentId pointer. */
 	fork(parentTurnId: string, input?: { cwd?: string }): SessionMeta;
 	/**
@@ -160,7 +167,7 @@ export interface SessionContract {
 	setName(name: string, sessionId?: string): void;
 	/** Refuses the session that is open; `close()` it first. */
 	deleteSession(id: string, opts?: DeleteSessionOptions): void;
-	/** List sessions for current cwd (most-recent first). */
+	/** List sessions for the current session's working directory, else the process cwd (most-recent first). */
 	history(): ReadonlyArray<SessionMeta>;
 	/**
 	 * Resolve a session id or unique id prefix for the current cwd from session metadata alone. An exact id wins,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { createHash } from "node:crypto";
 import { type PancodeSettings, readSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
@@ -417,6 +418,38 @@ async function buildProbeContextForConnection(
 	return probeCtx;
 }
 
+/**
+ * Digest-only key for coalescing identical concurrent passive probes. Active (`reasoning`/`tools`) and signal-bearing
+ * probes never join and are never joined (`null`). Hashing the full tuple keeps `auth.headers`, tokens and env values
+ * out of `probesInFlight` keys.
+ */
+export function probeJoinKey(
+	connection: ConnectionDescriptor,
+	selectedModelId: string | null,
+	options: LiveProbeOptions | undefined,
+	ctx: ProbeContext,
+): string | null {
+	if (options?.signal || ctx.signal || options?.reasoning === true || options?.tools === true) return null;
+	const extraEnv: string[] = [];
+	if (connection.auth?.apiKeyEnvVar) extraEnv.push(connection.auth.apiKeyEnvVar);
+	if (connection.runtime === "google") extraEnv.push("GEMINI_API_KEY");
+	if (connection.runtime === "codex-cli") extraEnv.push("CODEX_HOME");
+	const envNames = ctx.credentialRefused === true ? [] : [...new Set([...ctx.credentialsPresent, ...extraEnv])].sort();
+	const envValues = envNames.map((name) => [name, process.env[name] ?? null] as const);
+	return createHash("sha256")
+		.update(
+			JSON.stringify([
+				connection,
+				selectedModelId,
+				options?.fresh === true,
+				ctx.authToken ?? null,
+				ctx.credentialRefused === true,
+				envValues,
+			]),
+		)
+		.digest("hex");
+}
+
 function buildConnectionStatus(
 	authStore: AuthStore,
 	kb: KnowledgeBase,
@@ -634,6 +667,10 @@ export function createProvidersBundle(
 	let lastProfileComparison: string | null = null;
 	const statuses = new Map<string, ConnectionStatus>();
 	const reasoningCache = new Map<string, true>();
+	const probesInFlight = new Map<
+		string,
+		{ previous: ConnectionStatus | undefined; promise: Promise<ConnectionStatus | null> }
+	>();
 	const unsubscribeConfigListeners: Array<() => void> = [];
 	let stopped = false;
 
@@ -700,133 +737,149 @@ export function createProvidersBundle(
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
-		options?.signal?.throwIfAborted();
-		if (!currentProbeConnection(connection)) return null;
-		let probeResult: ProbeResult;
-		try {
-			probeResult = await probeRuntime.call(desc, connection, probeCtx);
-		} catch (err) {
-			probeResult = { ok: false, error: err instanceof Error ? err.message : String(err) };
-		}
-		if (desc.probe === undefined && !probeResult.ok) {
-			probeResult = {
-				ok: true,
-				...(probeResult.latencyMs !== undefined ? { latencyMs: probeResult.latencyMs } : {}),
-				notes: [`Serving window unknown: ${probeResult.error ?? "the provider reported no window metadata"}.`],
-			};
-		}
-		// The capability rows describe the model the chat role runs on this target, not just its default.
-		const selectedModelId = probeResult.ok ? probeCandidateModelId(connection) : null;
-		const selectedCapabilities = selectedModelId ? probeResult.modelCapabilities?.[selectedModelId] : undefined;
-		if (selectedModelId && selectedCapabilities && probeResult.capabilityModelId !== selectedModelId) {
-			// Serving slots belong to the endpoint, not the model; per-model rows never carry them.
-			const slots = probeResult.discoveredCapabilities?.parallelSlots;
-			probeResult = {
-				...probeResult,
-				capabilityModelId: selectedModelId,
-				discoveredCapabilities: { ...(slots !== undefined ? { parallelSlots: slots } : {}), ...selectedCapabilities },
-			};
-		}
-		options?.signal?.throwIfAborted();
-		if (!currentProbeConnection(connection)) return null;
-		if (probeResult.ok && typeof desc.probeModels === "function" && !probeResult.models) {
-			try {
-				const ids = await desc.probeModels(connection, probeCtx);
-				probeResult = { ...probeResult, models: ids };
-			} catch {
-				// model discovery is best-effort; keep probe as-is.
-			}
-		}
-		options?.signal?.throwIfAborted();
-		if (!currentProbeConnection(connection)) return null;
-		if (options?.reasoning === true) {
-			const note = (outcome: string): void => {
-				probeResult = { ...probeResult, notes: [...(probeResult.notes ?? []), outcome] };
-			};
-			const candidateModelId = probeCandidateModelId(connection);
-			if (!probeResult.ok) {
-				note("Reasoning qualification not run: metadata probe failed.");
-			} else if (typeof desc.probeReasoning !== "function") {
-				note("Reasoning qualification not run: runtime has no reasoning qualification probe.");
-			} else if (!candidateModelId) {
-				note("Reasoning qualification not run: no chat or default model is configured.");
-			} else {
-				try {
-					const result = await desc.probeReasoning(connection, candidateModelId, probeCtx);
-					options?.signal?.throwIfAborted();
-					if (!currentProbeConnection(connection)) return null;
-					if (result.reasoning === true && !result.error) {
-						note(`Reasoning qualification observed reasoning output for '${candidateModelId}'.`);
-						reasoningCache.set(reasoningCacheKey(connection.id, candidateModelId), true);
-						const capabilityModelId = probeResult.capabilityModelId ?? null;
-						if (capabilityModelId === null || capabilityModelId === candidateModelId) {
-							probeResult = {
-								...probeResult,
-								discoveredCapabilities: { ...(probeResult.discoveredCapabilities ?? {}), reasoning: result.reasoning },
-								modelCapabilities: {
-									...(probeResult.modelCapabilities ?? {}),
-									[candidateModelId]: {
-										...(probeResult.modelCapabilities?.[candidateModelId] ?? {}),
-										reasoning: result.reasoning,
-									},
-								},
-								capabilityModelId: capabilityModelId ?? candidateModelId,
-							};
-						}
-					} else {
-						note(
-							result.error
-								? `Reasoning qualification error for '${candidateModelId}': ${result.error}; support remains unqualified by this check.`
-								: `Reasoning qualification inconclusive for '${candidateModelId}': no reasoning output observed; this does not establish lack of support.`,
-						);
-					}
-				} catch (err) {
-					note(
-						`Reasoning qualification error for '${candidateModelId}': ${err instanceof Error ? err.message : String(err)}; support remains unqualified by this check.`,
-					);
-				}
-			}
-		}
-		let toolProbe: ToolCallVerification | null = null;
-		if (probeResult.ok && options?.tools === true) {
-			toolProbe = await runToolProbeForConnection(
-				kb,
-				probeCandidateModelId(connection),
-				connection,
-				desc,
-				probeCtx,
-				options.toolsTimeoutMs ?? DEFAULT_TOOL_PROBE_TIMEOUT_MS,
-			);
-			options.signal?.throwIfAborted();
+		// Only passive, signal-free probes join in flight, and only when the caller started from the same `previous`
+		// status snapshot (so an intervening toolProbe or status publication is never lost). The key is a SHA-256 digest
+		// of the full tuple; the entry leaves on settlement or stop and nothing is cached afterward.
+		const joinKey = probeJoinKey(connection, probeCandidateModelId(connection), options, probeCtx);
+		const inFlight = joinKey === null ? undefined : probesInFlight.get(joinKey);
+		if (inFlight && inFlight.previous === previous) return inFlight.promise;
+		const remote = (async (): Promise<ConnectionStatus | null> => {
+			options?.signal?.throwIfAborted();
 			if (!currentProbeConnection(connection)) return null;
-			const modelId = toolProbe.modelId;
-			const capabilityModelId = probeResult.capabilityModelId ?? null;
-			if (toolProbe.status === "verified" && modelId && (capabilityModelId === null || capabilityModelId === modelId)) {
+			let probeResult: ProbeResult;
+			try {
+				probeResult = await probeRuntime.call(desc, connection, probeCtx);
+			} catch (err) {
+				probeResult = { ok: false, error: err instanceof Error ? err.message : String(err) };
+			}
+			if (desc.probe === undefined && !probeResult.ok) {
 				probeResult = {
-					...probeResult,
-					discoveredCapabilities: { ...(probeResult.discoveredCapabilities ?? {}), tools: true },
-					modelCapabilities: {
-						...(probeResult.modelCapabilities ?? {}),
-						[modelId]: { ...(probeResult.modelCapabilities?.[modelId] ?? {}), tools: true },
-					},
-					capabilityModelId: capabilityModelId ?? modelId,
+					ok: true,
+					...(probeResult.latencyMs !== undefined ? { latencyMs: probeResult.latencyMs } : {}),
+					notes: [`Serving window unknown: ${probeResult.error ?? "the provider reported no window metadata"}.`],
 				};
 			}
+			// The capability rows describe the model the chat role runs on this target, not just its default.
+			const selectedModelId = probeResult.ok ? probeCandidateModelId(connection) : null;
+			const selectedCapabilities = selectedModelId ? probeResult.modelCapabilities?.[selectedModelId] : undefined;
+			if (selectedModelId && selectedCapabilities && probeResult.capabilityModelId !== selectedModelId) {
+				// Serving slots belong to the endpoint, not the model; per-model rows never carry them.
+				const slots = probeResult.discoveredCapabilities?.parallelSlots;
+				probeResult = {
+					...probeResult,
+					capabilityModelId: selectedModelId,
+					discoveredCapabilities: { ...(slots !== undefined ? { parallelSlots: slots } : {}), ...selectedCapabilities },
+				};
+			}
+			options?.signal?.throwIfAborted();
+			if (!currentProbeConnection(connection)) return null;
+			if (probeResult.ok && typeof desc.probeModels === "function" && !probeResult.models) {
+				try {
+					const ids = await desc.probeModels(connection, probeCtx);
+					probeResult = { ...probeResult, models: ids };
+				} catch {
+					// model discovery is best-effort; keep probe as-is.
+				}
+			}
+			options?.signal?.throwIfAborted();
+			if (!currentProbeConnection(connection)) return null;
+			if (options?.reasoning === true) {
+				const note = (outcome: string): void => {
+					probeResult = { ...probeResult, notes: [...(probeResult.notes ?? []), outcome] };
+				};
+				const candidateModelId = probeCandidateModelId(connection);
+				if (!probeResult.ok) {
+					note("Reasoning qualification not run: metadata probe failed.");
+				} else if (typeof desc.probeReasoning !== "function") {
+					note("Reasoning qualification not run: runtime has no reasoning qualification probe.");
+				} else if (!candidateModelId) {
+					note("Reasoning qualification not run: no chat or default model is configured.");
+				} else {
+					try {
+						const result = await desc.probeReasoning(connection, candidateModelId, probeCtx);
+						options?.signal?.throwIfAborted();
+						if (!currentProbeConnection(connection)) return null;
+						if (result.reasoning === true && !result.error) {
+							note(`Reasoning qualification observed reasoning output for '${candidateModelId}'.`);
+							reasoningCache.set(reasoningCacheKey(connection.id, candidateModelId), true);
+							const capabilityModelId = probeResult.capabilityModelId ?? null;
+							if (capabilityModelId === null || capabilityModelId === candidateModelId) {
+								probeResult = {
+									...probeResult,
+									discoveredCapabilities: { ...(probeResult.discoveredCapabilities ?? {}), reasoning: result.reasoning },
+									modelCapabilities: {
+										...(probeResult.modelCapabilities ?? {}),
+										[candidateModelId]: {
+											...(probeResult.modelCapabilities?.[candidateModelId] ?? {}),
+											reasoning: result.reasoning,
+										},
+									},
+									capabilityModelId: capabilityModelId ?? candidateModelId,
+								};
+							}
+						} else {
+							note(
+								result.error
+									? `Reasoning qualification error for '${candidateModelId}': ${result.error}; support remains unqualified by this check.`
+									: `Reasoning qualification inconclusive for '${candidateModelId}': no reasoning output observed; this does not establish lack of support.`,
+							);
+						}
+					} catch (err) {
+						note(
+							`Reasoning qualification error for '${candidateModelId}': ${err instanceof Error ? err.message : String(err)}; support remains unqualified by this check.`,
+						);
+					}
+				}
+			}
+			let toolProbe: ToolCallVerification | null = null;
+			if (probeResult.ok && options?.tools === true) {
+				toolProbe = await runToolProbeForConnection(
+					kb,
+					probeCandidateModelId(connection),
+					connection,
+					desc,
+					probeCtx,
+					options.toolsTimeoutMs ?? DEFAULT_TOOL_PROBE_TIMEOUT_MS,
+				);
+				options.signal?.throwIfAborted();
+				if (!currentProbeConnection(connection)) return null;
+				const modelId = toolProbe.modelId;
+				const capabilityModelId = probeResult.capabilityModelId ?? null;
+				if (toolProbe.status === "verified" && modelId && (capabilityModelId === null || capabilityModelId === modelId)) {
+					probeResult = {
+						...probeResult,
+						discoveredCapabilities: { ...(probeResult.discoveredCapabilities ?? {}), tools: true },
+						modelCapabilities: {
+							...(probeResult.modelCapabilities ?? {}),
+							[modelId]: { ...(probeResult.modelCapabilities?.[modelId] ?? {}), tools: true },
+						},
+						capabilityModelId: capabilityModelId ?? modelId,
+					};
+				}
+			}
+			// Cancellation, target edits/removal, and shutdown revoke publication.
+			options?.signal?.throwIfAborted();
+			const current = currentProbeConnection(connection);
+			if (!current) return null;
+			const status = buildStatus(current, desc, probeResult, previous);
+			if (toolProbe) status.toolProbe = toolProbe;
+			statuses.set(connection.id, status);
+			recordProbedModelSnapshot(connection, desc, probeResult);
+			// Durable so the next process resolves this endpoint's real slot count
+			// instead of the conservative default. Fire and forget: the probe's answer
+			// is already in `statuses`, and a failed write must not fail the probe.
+			void recordEndpointSlotsFromStatus(status);
+			context.bus.emit("provider.health_changed", { id: connection.id, status });
+			return status;
+		})();
+		if (joinKey === null) return remote;
+		const entry = { previous, promise: remote };
+		probesInFlight.set(joinKey, entry);
+		try {
+			return await remote;
+		} finally {
+			if (probesInFlight.get(joinKey) === entry) probesInFlight.delete(joinKey);
 		}
-		// Cancellation, target edits/removal, and shutdown revoke publication.
-		options?.signal?.throwIfAborted();
-		const current = currentProbeConnection(connection);
-		if (!current) return null;
-		const status = buildStatus(current, desc, probeResult, previous);
-		if (toolProbe) status.toolProbe = toolProbe;
-		statuses.set(connection.id, status);
-		recordProbedModelSnapshot(connection, desc, probeResult);
-		// Durable so the next process resolves this endpoint's real slot count
-		// instead of the conservative default. Fire and forget: the probe's answer
-		// is already in `statuses`, and a failed write must not fail the probe.
-		void recordEndpointSlotsFromStatus(status);
-		context.bus.emit("provider.health_changed", { id: connection.id, status });
-		return status;
 	}
 
 	/** The only models an inference probe may touch: the chat model on this target, else its default. */
@@ -948,6 +1001,7 @@ export function createProvidersBundle(
 		},
 		async stop() {
 			stopped = true;
+			probesInFlight.clear();
 			for (const unsubscribe of unsubscribeConfigListeners.splice(0)) unsubscribe();
 		},
 	};

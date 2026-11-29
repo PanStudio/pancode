@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { strictEqual } from "node:assert/strict";
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import lemonadeRuntime from "../../src/domains/providers/runtimes/local-native/lemonade-openai.js";
 import lmstudioRuntime from "../../src/domains/providers/runtimes/local-native/lmstudio.js";
+import openaiCompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import type { ProbeContext } from "../../src/domains/providers/types/runtime-descriptor.js";
 
 const context: ProbeContext = { credentialsPresent: new Set(), httpTimeoutMs: 2_000 };
@@ -80,5 +81,82 @@ it("uses Lemonade's loaded instance ahead of a larger catalog maximum", async ()
 		strictEqual(probed?.modelStates?.lemon?.modelMaxContextLength, 262_144);
 	} finally {
 		await server.close();
+	}
+});
+
+it("asks an OpenAI-compatible server for its model list once, as both the health check and the listing", async () => {
+	const seen: string[] = [];
+	const listing = { status: 200, body: JSON.stringify({ data: [{ id: "m1" }, { id: "m2" }] }) };
+	let models: Array<{ status: number; body: string }> = [];
+	const server = createServer((request, response) => {
+		seen.push(request.url ?? "");
+		const answer =
+			request.url === "/v1/models"
+				? (models.shift() ?? listing)
+				: request.url === "/api/v0/models"
+					? {
+							status: 200,
+							body: JSON.stringify({
+								data: [{ id: "m1", state: "loaded", loaded_context_length: 8192, max_context_length: 32768 }],
+							}),
+						}
+					: { status: 404, body: JSON.stringify({ error: "not found" }) };
+		response.writeHead(answer.status, { "content-type": "application/json" });
+		response.end(answer.body);
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+	const connection = { id: "compat", runtime: "openai-compat", url, defaultModel: "m1" };
+	const probe = async () => ({ ...(await openaiCompatRuntime.probe?.(connection, context)), latencyMs: 0 });
+	try {
+		const healthy = await probe();
+		deepStrictEqual(seen.splice(0), ["/v1/models", "/api/v0/models"]);
+		deepStrictEqual(healthy.models, ["m1", "m2"]);
+		strictEqual(healthy.modelStates?.m1?.contextLength, 8192);
+		strictEqual(healthy.modelStates?.m1?.modelMaxContextLength, 32_768);
+		// A healthy head whose body is no listing is asked for the catalog again, so the vendor details still land.
+		models = [{ status: 200, body: "<html>proxy</html>" }];
+		deepStrictEqual(await probe(), healthy);
+		deepStrictEqual(seen.splice(0), ["/v1/models", "/v1/models", "/api/v0/models"]);
+		models = [{ status: 503, body: "{}" }];
+		deepStrictEqual(await probe(), { ok: false, latencyMs: 0, status: 503, error: "HTTP 503: Service Unavailable" });
+		deepStrictEqual(seen.splice(0), ["/v1/models"]);
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});
+
+it("does not refetch /v1/models after a healthy head whose body times out or aborts", async () => {
+	const seen: string[] = [];
+	const server = createServer((request, response) => {
+		seen.push(request.url ?? "");
+		response.writeHead(200, { "content-type": "application/json" });
+		response.write('{"data":[');
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+	const connection = { id: "compat", runtime: "openai-compat", url, defaultModel: "m1" };
+	try {
+		const timedOut = await openaiCompatRuntime.probe?.(connection, {
+			credentialsPresent: new Set(),
+			httpTimeoutMs: 120,
+		});
+		strictEqual(timedOut?.ok, true);
+		strictEqual(timedOut?.models, undefined);
+		deepStrictEqual(seen.splice(0), ["/v1/models"]);
+
+		const caller = new AbortController();
+		setTimeout(() => caller.abort(), 50);
+		const aborted = await openaiCompatRuntime.probe?.(connection, {
+			credentialsPresent: new Set(),
+			httpTimeoutMs: 2_000,
+			signal: caller.signal,
+		});
+		strictEqual(aborted?.ok, true);
+		strictEqual(aborted?.models, undefined);
+		deepStrictEqual(seen.splice(0), ["/v1/models"]);
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}
 });

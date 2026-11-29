@@ -78,6 +78,10 @@ export interface CapacityAdmissionController {
 	rename(leaseId: string, assignmentId: string): CapacityLease;
 	release(leaseId: string): boolean;
 	releaseAssignment(assignmentId: string): boolean;
+	/**
+	 * Free the assignment's slot now and delete its lease durably; a second call while that delete is in flight
+	 * returns the same promise.
+	 */
 	releaseAssignmentAsync(assignmentId: string): Promise<boolean>;
 	/** Requests this process admitted for a plan and has not settled yet. */
 	activePlanCount(planId: string): number;
@@ -286,11 +290,15 @@ type QueuedAdmission = {
 	usage: AdmissionUsage | null;
 };
 
-/** Take the slot for one queued request; runs inside admitUnderLock, which already holds the shared lock. */
+/**
+ * Take the slot for one queued request; runs inside admitUnderLock, which already holds the shared lock. The same
+ * write deletes every lease in `letGo`.
+ */
 function acquireAdmittedLeaseUnsafe(
 	input: Parameters<CapacityAdmissionController["admit"]>[0],
 	limits: CapacityLimits,
 	nowMs: number,
+	letGo: ReadonlySet<string>,
 ): CapacityLease {
 	return input.reservation
 		? transferDispatchReservationToLeaseUnsafe({
@@ -301,6 +309,7 @@ function acquireAdmittedLeaseUnsafe(
 				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
 				limits,
 				nowMs,
+				letGo,
 			})
 		: acquireCapacityLeaseUnsafe({
 				assignmentId: input.assignmentId,
@@ -308,7 +317,39 @@ function acquireAdmittedLeaseUnsafe(
 				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
 				limits,
 				nowMs,
+				letGo,
 			});
+}
+
+/** A durable lease delete in flight; `dropped` once a grant's write deleted the lease first. */
+interface LandingRelease {
+	assignmentId: string;
+	release: Promise<boolean>;
+	dropped: boolean;
+}
+
+/**
+ * Every lease this process let go whose durable delete has not landed. A grant's write deletes them all, so a dead
+ * lease never fills a slot a grant needs, and an assignment re-admitted before its release landed gets a fresh lease
+ * instead of the one that release is deleting.
+ */
+function letGoLeases(pending: ReadonlySet<string>, releasing: ReadonlyMap<string, LandingRelease>): Set<string> {
+	const letGo = new Set(pending);
+	for (const [leaseId, entry] of releasing) if (!entry.dropped) letGo.add(leaseId);
+	return letGo;
+}
+
+/** After a grant's write landed: its let-go leases are gone, so no retry or failed release tracks them again. */
+function droppedByGrant(
+	letGo: ReadonlySet<string>,
+	pending: Set<string>,
+	releasing: ReadonlyMap<string, LandingRelease>,
+): void {
+	for (const leaseId of letGo) {
+		pending.delete(leaseId);
+		const entry = releasing.get(leaseId);
+		if (entry !== undefined) entry.dropped = true;
+	}
 }
 
 /**
@@ -392,7 +433,7 @@ export function createCapacityAdmissionController(options: {
 }): CapacityAdmissionController {
 	const now = options.now ?? Date.now;
 	const leases = new Map<string, CapacityLease>();
-	const releases = new Map<string, Promise<boolean>>();
+	const releasing = new Map<string, LandingRelease>();
 	/**
 	 * Leases whose durable release failed. A sibling never reclaims a lease whose
 	 * owner is alive with a matching birth token, whatever its expiry, so an
@@ -421,7 +462,7 @@ export function createCapacityAdmissionController(options: {
 			releaseRetry = null;
 		});
 	};
-	/** Queued request ids by assignment; fleet members share their root's assignment and wait together. */
+	/** Queued request ids by assignment; requests under one assignment, such as a member's retries, wait together. */
 	const pending = new Map<string, Set<string>>();
 	const forgetPending = (assignmentId: string, requestId: string): void => {
 		const ids = pending.get(assignmentId);
@@ -684,14 +725,6 @@ export function createCapacityAdmissionController(options: {
 	const controller: CapacityAdmissionController = {
 		async admit(input) {
 			if (draining) throw new Error("dispatch: admission denied: this process is shutting down");
-			// Fleet steps share their root's assignment id. Admitted before the last
-			// step's durable release lands, this one would share the lease that release
-			// then deletes, and the next heartbeat would stop it as capacity lost.
-			const releasing = releases.get(input.assignmentId);
-			if (releasing !== undefined) {
-				await releasing;
-				if (draining) throw new Error("dispatch: admission denied: this process is shutting down");
-			}
 			const queuedAt = now();
 			const startedAt = performance.now();
 			const requestId = `admit-${queuedAt.toString(36)}-${randomBytes(5).toString("hex")}`;
@@ -718,7 +751,12 @@ export function createCapacityAdmissionController(options: {
 					...(input.deadlineAt === undefined ? {} : { deadlineAt: input.deadlineAt }),
 					planId: input.planId ?? null,
 					planOrder: input.planOrder ?? null,
-					value: (limits) => acquireAdmittedLeaseUnsafe(input, limits, now()),
+					value: (limits) => {
+						const letGo = letGoLeases(pendingReleases, releasing);
+						const lease = acquireAdmittedLeaseUnsafe(input, limits, now(), letGo);
+						droppedByGrant(letGo, pendingReleases, releasing);
+						return lease;
+					},
 				});
 				pumpNow();
 				const outcome = await outcomePromise;
@@ -800,31 +838,35 @@ export function createCapacityAdmissionController(options: {
 			return controller.release(lease.leaseId);
 		},
 		releaseAssignmentAsync(assignmentId) {
-			const pendingRelease = releases.get(assignmentId);
-			if (pendingRelease) return pendingRelease;
 			const lease = [...leases.values()].find((entry) => entry.assignmentId === assignmentId);
 			if (!lease) {
+				const inFlight = [...releasing.values()].find((entry) => entry.assignmentId === assignmentId);
+				if (inFlight !== undefined) return inFlight.release;
 				queue.complete(assignmentId);
 				return Promise.resolve(false);
 			}
-			leases.delete(lease.leaseId);
-			lost.delete(lease.leaseId);
+			const { leaseId } = lease;
+			leases.delete(leaseId);
+			lost.delete(leaseId);
 			if (leases.size === 0) renewalFault = null;
-			// The local slot frees even when the durable release fails; the shared
-			// record then waits in pendingReleases for the heartbeat to retry (#428).
-			const release = releaseCapacityLeaseAsync(lease.leaseId)
+			// The local slot frees now, its plan slot with it; a later grant of the same assignment holds a new one.
+			queue.complete(assignmentId);
+			// When the durable release fails, the shared record waits in pendingReleases for the heartbeat to retry
+			// (#428), unless a grant's write already deleted it.
+			const entry: LandingRelease = { assignmentId, release: Promise.resolve(false), dropped: false };
+			entry.release = releaseCapacityLeaseAsync(leaseId)
 				.catch((error: unknown) => {
-					pendingReleases.add(lease.leaseId);
-					reportReleaseError(lease.leaseId, error);
+					if (entry.dropped) return false;
+					pendingReleases.add(leaseId);
+					reportReleaseError(leaseId, error);
 					return false;
 				})
 				.finally(() => {
-					releases.delete(assignmentId);
-					queue.complete(assignmentId);
+					releasing.delete(leaseId);
 					pumpNow();
 				});
-			releases.set(assignmentId, release);
-			return release;
+			releasing.set(leaseId, entry);
+			return entry.release;
 		},
 
 		activePlanCount(planId) {
@@ -849,9 +891,8 @@ export function createCapacityAdmissionController(options: {
 				pumpTimer = null;
 			}
 			clearInterval(heartbeatTimer);
-			return Promise.allSettled([pumpRun, heartbeatRun, transactions, releaseRetry, ...releases.values()]).then(
-				() => undefined,
-			);
+			const inFlight = [...releasing.values()].map((entry) => entry.release);
+			return Promise.allSettled([pumpRun, heartbeatRun, transactions, releaseRetry, ...inFlight]).then(() => undefined);
 		},
 	};
 	return controller;

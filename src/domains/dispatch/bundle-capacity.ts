@@ -51,12 +51,12 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			reportDispatchDiagnostic(`release capacity lease ${leaseId}; retrying at the next heartbeat`, error),
 		onLeaseLost: (lease, detail) => {
 			reportDispatchDiagnostic("capacity lease lost", new Error(detail));
-			rt.control.stopLostCapacityOwners(lease.assignmentId, detail);
+			rt.control.stopLostCapacityOwner(lease.assignmentId, detail);
 			// A member whose only remaining work was a retry in backoff settles no
 			// assignment when that retry is canceled, so with no run left under the
 			// lease nothing would ever release it and local admission would stay
 			// refused. The store already lacks it; this clears the local record.
-			if (![...rt.runs.active.values()].some((run) => run.lineage.rootRunId === lease.assignmentId))
+			if (![...rt.runs.active.values()].some((run) => rt.control.controlRootOf(run.runId) === lease.assignmentId))
 				capacityAdmission.release(lease.leaseId);
 		},
 	});
@@ -229,8 +229,15 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	) {
 		const queuedAt = now();
 		timing.queuedAt = new Date(queuedAt).toISOString();
-		const assignmentId =
-			req.lineage?.rootRunId ?? req.runIdHint ?? `pending-${queuedAt.toString(36)}-${randomBytes(6).toString("hex")}`;
+		// One lease per member: a top-level run's chain or a fleet member's chain holds one slot under its control
+		// root, so siblings never share a lease that one of them releases.
+		const assignmentId = capacityKey(req) ?? `pending-${queuedAt.toString(36)}-${randomBytes(6).toString("hex")}`;
+		// A retry whose earlier attempt this process never ran consumed its member wherever that attempt ran.
+		const parentRunId = req.lineage?.parentRunId ?? null;
+		const consumesMember =
+			req.lineage === undefined ||
+			(assignmentId === req.runIdHint &&
+				(req.lineage.attempt === 0 || (parentRunId !== null && rt.control.controlAttempts.has(parentRunId))));
 		const requestedAt = Date.parse(timing.requestedAt ?? timing.queuedAt);
 		const deadlineAt =
 			req.assignmentDeadlineAt ??
@@ -252,19 +259,23 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			...(endpoint !== null && endpoint !== undefined ? { endpointKey: endpoint.key } : {}),
 			...(deadlineAt === undefined ? {} : { deadlineAt }),
 			...plan,
-			// A fleet's first attempt carries lineage and still owns the held
-			// reservation member that admission must transfer into its lease.
-			// Retries carry the same reservation identity after that member was
-			// consumed, so they reacquire/rebind the assignment lease normally.
-			...(req.reservation !== undefined && (req.lineage === undefined || req.lineage.attempt === 0)
-				? { reservation: req.reservation }
-				: {}),
+			// The attempt that starts a member still owns its held reservation
+			// member, which admission transfers into the member's lease. Its retries
+			// carry the same reservation identity after that member was consumed, so
+			// they renew the member's lease normally.
+			...(req.reservation !== undefined && consumesMember ? { reservation: req.reservation } : {}),
 			...(req.requestOrigin === "user" ? { operatorStarted: true } : {}),
-			// This attempt's own signal; siblings sharing the assignment keep waiting.
+			// This attempt's own signal; other requests queued under its key keep waiting.
 			...(signal !== undefined ? { signal } : {}),
 		});
 		timing.admittedAt = new Date(admitted.admittedAt).toISOString();
 		return admitted.lease;
+	}
+
+	/** The lease key of `req`'s member, known before it launches; absent for a top-level run with no run id yet. */
+	function capacityKey(req: DispatchRequest): string | undefined {
+		if (req.lineage === undefined) return req.runIdHint;
+		return req.runIdHint === undefined ? req.lineage.rootRunId : rt.control.controlRootForAttempt(req, req.runIdHint);
 	}
 
 	/** Native and ACP launches both queue, admit and resolve the ledger here; `fail` releases what a later launch failure holds. */
@@ -291,6 +302,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			controller: capacityAdmission,
 			requireLedger: rt.runs.requireLedger,
 			ownsAssignment: req.lineage === undefined,
+			startsMember: req.lineage !== undefined && req.runIdHint !== undefined && capacityKey(req) === req.runIdHint,
 			signal,
 		});
 	}

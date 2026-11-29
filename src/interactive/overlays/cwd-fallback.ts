@@ -5,7 +5,8 @@
  *
  * Choice overlay shown after `session.resume(...)` when the recorded cwd no
  * longer exists on disk (see src/domains/session/cwd-fallback.ts). Continue
- * uses the terminal's current cwd without modifying the session; Fork copies
+ * binds the terminal's current cwd as the session's working directory for this
+ * process without modifying the session on disk; Fork copies
  * the session into a new session whose recorded cwd is this terminal's cwd;
  * Cancel returns the user to whatever session was current before the resume
  * and closes the overlay.
