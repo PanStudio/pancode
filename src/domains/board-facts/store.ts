@@ -20,7 +20,7 @@ export function boardFactsFile(sessionId: string): string | null {
 	}
 }
 
-function emptyBoardFacts(): BoardFactsStore {
+export function emptyBoardFacts(): BoardFactsStore {
 	return { version: 1, turns: 0, figures: [], datasets: [] };
 }
 
