@@ -12,9 +12,9 @@ import type { AutonomyExposure } from "../lib/autonomy/autonomy.js";
  */
 export interface MutationFacts {
 	kind: "write" | "edit";
-	/** Bytes of proposed content (write), or of the replacement text across every edit. */
+	/** Bytes of proposed content (write), or of the replacement text across every edit and notebook cell operation. */
 	bytes: number;
-	/** Replacements in the edit list. One for a write. */
+	/** Replacements in the edit list plus notebook cell operations. One for a write. */
 	replacements: number;
 	/** Truncated SHA-256 over the exact call arguments this decision applies to. */
 	digest: string;

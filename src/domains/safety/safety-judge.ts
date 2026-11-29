@@ -1214,6 +1214,23 @@ function renderCallArguments(tool: string, args: Readonly<Record<string, unknown
 			left -= shownOld.length + shownNew.length;
 			lines.push(`edit ${index + 1} replaces:`, shownOld, `edit ${index + 1} with:`, shownNew);
 		}
+		// A notebook edit's whole-cell operations carry code the judge must see like any replacement text.
+		const cells = Array.isArray(source.cells) ? source.cells : [];
+		if (cells.length > 0) lines.push(`notebook cell operations: ${cells.length}`);
+		for (const [index, cell] of cells.entries()) {
+			if (left <= 0) {
+				lines.push(`(${cells.length - index} more cell operations not shown)`);
+				break;
+			}
+			const record = cell !== null && typeof cell === "object" ? (cell as Record<string, unknown>) : {};
+			const text = typeof record.source === "string" ? record.source : textOrDigest(record.source);
+			const shown = clip(redactSecretString(text), left);
+			left -= shown.length;
+			lines.push(
+				`cell operation ${index + 1}: ${String(record.op)} ${record.op === "insert" ? "after " : ""}cell ${String(record.cell)}${typeof record.type === "string" ? ` as ${record.type}` : ""}`,
+				...(record.source !== undefined ? [shown] : []),
+			);
+		}
 		return lines;
 	}
 	// Admission's replace marker is PanCode's own fact, read as a consequence line, not an argument the model sent.

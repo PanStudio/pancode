@@ -28,6 +28,7 @@ import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import { askUserExposure } from "../tools/ask-user.js";
 import type { Edit } from "../tools/edit-diff.js";
+import { readCellOperations } from "../tools/notebook-edit.js";
 import type { PermissionRequiredMeta } from "../tools/registry/contract.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../tools/verify/surface.js";
@@ -73,10 +74,13 @@ export function mutationFacts(tool: string, args: Record<string, unknown> | unde
 		};
 	}
 	if (tool === ToolNames.Edit) {
-		const edits = readEdits(args.edits);
-		if (edits === null || edits.length === 0) return null;
-		const bytes = edits.reduce((total, edit) => total + Buffer.byteLength(edit.newText, "utf8"), 0);
-		return { kind: "edit", bytes, replacements: edits.length, digest: callArgumentsDigest(args) };
+		const edits = args.edits === undefined ? [] : readEdits(args.edits);
+		const cells = args.cells === undefined ? [] : readCellOperations(args.cells);
+		if (edits === null || cells === null || edits.length + cells.length === 0) return null;
+		const bytes =
+			edits.reduce((total, edit) => total + Buffer.byteLength(edit.newText, "utf8"), 0) +
+			cells.reduce((total, cell) => total + Buffer.byteLength(cell.source ?? "", "utf8"), 0);
+		return { kind: "edit", bytes, replacements: edits.length + cells.length, digest: callArgumentsDigest(args) };
 	}
 	return null;
 }
