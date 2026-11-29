@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
+import { openFileInEditor, resolveEditorCli } from "../core/editor-opener.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { foldRecallTelemetry } from "../domains/session/recall-telemetry.js";
 import { foldSessionArtifacts } from "../domains/session/session-artifacts.js";
@@ -218,6 +219,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	const openView = (initialFilter?: string): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "view";
+		const editorCli = resolveEditorCli();
 		const boardContext = {
 			cwd: process.cwd(),
 			stateDir: deps.stateDir,
@@ -243,6 +245,12 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 				boardArtifactProvider({ sources: () => boardViewSources(boardContext), render: renderBoardDocument }),
 			],
 			...(initialFilter ? { initialFilter } : {}),
+			...(editorCli !== null
+				? {
+						editorName: editorCli.label,
+						openInEditor: (filePath: string) => openFileInEditor(filePath, { cli: editorCli }),
+					}
+				: {}),
 			notice: deps.notify,
 			onClose: deps.closeOverlay,
 		});
