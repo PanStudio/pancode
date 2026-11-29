@@ -230,7 +230,7 @@ counts as a call to it. A malformed policy, a bare `turnPolicy: step` included,
 makes the template unavailable.
 
 `when` scopes the policy to the routes where it pays off. It lists one or more
-of the [model tiers](configuration-and-connections.md#model-tiers) `small`,
+of the [model tiers](configuration-and-targets.md#model-tiers) `small`,
 `standard` and `frontier`, plus `uncached` for a route that does not cache
 prompts:
 
@@ -266,7 +266,7 @@ hook sees it. A prompt-template `when`, a `variants` body, an extension hook's
 resolved facts; selecting one does not change the others.
 
 On a route whose model tier is `small`, or that does not cache prompts
-([model tiers](configuration-and-connections.md#model-tiers)), each step turn after
+([model tiers](configuration-and-targets.md#model-tiers)), each step turn after
 the first starts from a compact state instead of the full history. Before the
 turn's request PanCode writes a step checkpoint with no summarizer call, and
 the turn starts from the previous step turn's final text, the template body,
@@ -311,7 +311,7 @@ outside a package. A variant file's own frontmatter is dropped, and package
 references resolve as they do in the main body. Expansion uses the variant for
 the session chat model's tier, then the `standard` variant, then the main body.
 The tier is the `models.<id>.tier` setting or PanCode's heuristic (see
-[Model tiers](configuration-and-connections.md#model-tiers)) and settles once per
+[Model tiers](configuration-and-targets.md#model-tiers)) and settles once per
 model in a process, so a template sends the same body on every turn of one
 model.
 

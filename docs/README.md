@@ -27,7 +27,7 @@ and the source disagree, the source in `src/` is authoritative.
 
 | Goal | Guide |
 | --- | --- |
-| Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Connections](guide/configuration-and-connections.md) |
+| Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Connections](guide/configuration-and-targets.md) |
 | Install on an HPC cluster: no root, old glibc, proxies, airgapped mirrors | [HPC clusters](guide/hpc-clusters.md) |
 | Learn the terminal interface, slash commands and `pancode` commands | [Commands and Modes](guide/commands-and-modes.md) |
 | Understand what PanCode may read, change, or execute | [Sandbox and Safety](guide/sandbox-and-safety.md) → [Safety Model](architecture/safety-model.md) |
@@ -43,7 +43,7 @@ and the source disagree, the source in `src/` is authoritative.
    then sends one short test request before saving. A model server on a local
    port is used only after you say yes. The first connection you save serves
    chat and workers.
-   Read [First-run flow](guide/configuration-and-connections.md#first-run-flow);
+   Read [First-run flow](guide/configuration-and-targets.md#first-run-flow);
    if it fails, see [Install and startup](guide/troubleshooting.md#install-and-startup).
 2. **Check the install.** `pancode doctor` lists problems first and
    `doctor --fix` makes only the repairs it reports. See [Doctor](guide/doctor.md).
@@ -60,7 +60,7 @@ and the source disagree, the source in `src/` is authoritative.
    each changed path needs. See [Project quality policies](guide/quality-policy.md).
 6. **Use a second model.** Add another connection with `/config` → **Add a connection**, switch chat with
    `/model`, or send workers elsewhere: see
-   [Configure a different model for workers](guide/configuration-and-connections.md#configure-a-different-model-for-workers).
+   [Configure a different model for workers](guide/configuration-and-targets.md#configure-a-different-model-for-workers).
 7. **Add your field's tools.** `pancode hub search <topic>` finds packs
    such as `plugin:hpc`. See [Science packs](guide/panhub.md#science-packs).
 
@@ -74,7 +74,7 @@ in your browser.
 
 | Topic | Guide |
 | --- | --- |
-| Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-connections.md) |
+| Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-targets.md) |
 | Settings keys with defaults, project files, local stdio MCP trust, and CLI flag and tool argument contracts | [Configuration Reference](guide/configuration-reference.md) |
 | Runtime discovery, model capabilities, local overlays, and field notes | [Model Catalog](architecture/model-catalog.md) |
 | Argonne ALCF Sophia and Metis connections over Globus OAuth | [ALCF Provider](architecture/alcf-provider.md) |
