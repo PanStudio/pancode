@@ -96,10 +96,13 @@ export function createBoardImages(options: { cwd: string; depth: ColorDepth; onR
 				if (!drawn.has(key)) {
 					drawn.set(key, await draw(file, image, width).catch(() => null));
 					if (drawn.size > CACHE_LIMIT) drawn.delete(drawn.keys().next().value as string);
+				}
+				// A cached picture found again after a refresh changes the layout as much as a new one does.
+				if (lastKey.get(ask) !== key) {
+					lastKey.set(ask, key);
 					version += 1;
 					options.onReady();
 				}
-				lastKey.set(ask, key);
 			} catch {
 				// A file removed or unreadable since the view was written keeps its text rows.
 			} finally {
@@ -120,7 +123,12 @@ export function createBoardImages(options: { cwd: string; depth: ColorDepth; onR
 		/** The laid-out rows with each drawable image section's first row replaced by its picture. */
 		expand(rows: ReadonlyArray<BoardRow>, width: number): BoardPaneRow[] {
 			const out: BoardPaneRow[] = [];
+			let skip = 0;
 			for (const row of rows) {
+				if (skip > 0) {
+					skip -= 1;
+					continue;
+				}
 				const image = row.image;
 				if (image === undefined) {
 					out.push(row);
@@ -131,7 +139,11 @@ export function createBoardImages(options: { cwd: string; depth: ColorDepth; onR
 				const lines = key === undefined ? undefined : drawn.get(key);
 				if (key === undefined) request(image, width);
 				if (lines === undefined || lines === null) out.push(row);
-				else for (const line of lines) out.push({ painted: line });
+				else {
+					for (const line of lines) out.push({ painted: line });
+					// The picture stands in for its whole caption, not only the row that carried its address.
+					skip = image.captionRows - 1;
+				}
 			}
 			return out;
 		},

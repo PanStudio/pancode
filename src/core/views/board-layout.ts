@@ -24,8 +24,11 @@ export interface BoardRow {
 	spans: BoardSpan[];
 	/** Set on the first row of a status or table row that drills down; the cursor stops only on these. */
 	open?: string;
-	/** Set on the first row of an image section's caption, so a surface that draws pictures can put one there. */
-	image?: { path: string; output?: BoardImageOutput };
+	/**
+	 * Set on the first row of an image section's caption, so a surface that draws pictures can put one there;
+	 * `captionRows` is how many rows, this one included, the caption takes and a drawn picture replaces.
+	 */
+	image?: { path: string; output?: BoardImageOutput; captionRows: number };
 }
 
 export interface BoardGlyphs {
@@ -213,8 +216,30 @@ function tableRows(section: Extract<BoardSection, { kind: "table" }>, options: B
 	return rows;
 }
 
+/** An image section's caption, wrapped; its first row carries the picture's address for a surface that draws one. */
+function captionRows(
+	section: Extract<BoardSection, { kind: "image" }>,
+	width: number,
+	options: BoardLayoutOptions,
+): BoardRow[] {
+	const { measure, glyphs } = options;
+	const lines = measure.wrap(section.alt, Math.max(1, width - 2));
+	return lines.map((line, index) => ({
+		spans: [span(index === 0 ? `${glyphs.image} ` : "  ", "artifactAction"), span(line, "body")],
+		...(index === 0
+			? {
+					image: {
+						path: section.path,
+						...(section.output !== undefined ? { output: section.output } : {}),
+						captionRows: lines.length,
+					},
+				}
+			: {}),
+	}));
+}
+
 function sectionRows(section: BoardSection, options: BoardLayoutOptions): BoardRow[] {
-	const { width, measure, glyphs } = options;
+	const { width, measure } = options;
 	switch (section.kind) {
 		case "status":
 			return statusRows(section, options);
@@ -224,26 +249,15 @@ function sectionRows(section: BoardSection, options: BoardLayoutOptions): BoardR
 			return tableRows(section, options);
 		case "image":
 			return [
-				...measure.wrap(section.alt, Math.max(1, width - 2)).map((line, index) => ({
-					spans: [span(index === 0 ? `${glyphs.image} ` : "  ", "artifactAction"), span(line, "body")],
-					...(index === 0
-						? { image: { path: section.path, ...(section.output !== undefined ? { output: section.output } : {}) } }
-						: {}),
-				})),
-				{
-					spans: [
-						span("  ", "workspacePath"),
-						span(
-							measure.fit(
-								section.output === undefined
-									? section.path
-									: `${section.path} cell ${section.output.cell} output ${section.output.index}`,
-								Math.max(1, width - 2),
-							),
-							"workspacePath",
-						),
-					],
-				},
+				...captionRows(section, width, options),
+				...measure
+					.wrap(
+						section.output === undefined
+							? section.path
+							: `${section.path} cell ${section.output.cell} output ${section.output.index}`,
+						Math.max(1, width - 2),
+					)
+					.map((line) => ({ spans: [span("  ", "workspacePath"), span(line, "workspacePath")] })),
 			];
 		case "text":
 			return section.text

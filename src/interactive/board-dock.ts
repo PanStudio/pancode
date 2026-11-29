@@ -265,6 +265,8 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 			return { status: "shown" };
 		}
 		await deps.mux.unzoomSelf();
+		// A new pane starts from fresh documents: what this host loaded for a closed pane may be hours old.
+		for (const state of states.values()) state.stale = true;
 		const opened = await openPane();
 		if (!("opened" in opened)) return { status: "unavailable", reason: opened.reason };
 		notifyVisibility();
