@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { resolve } from "node:path";
 import { readDispatchScopeNotice } from "../../core/dispatch-scope-notice.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { flushPackActivities, PLUGIN_RESOURCE_USE, recordPackActivity } from "../../core/pack-activity.js";
@@ -28,7 +30,7 @@ import { forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
 import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
 import { buildEntryPreviews } from "./tree/preview.js";
-import { probeWorkspace, WORKSPACE_PROBE_REUSE_MS } from "./workspace/index.js";
+import { probeWorkspace, WORKSPACE_PROBE_REUSE_MS, type WorkspaceSnapshot } from "./workspace/index.js";
 
 // The workspace hash rides on lifecycle events so the call journal can record them (#434). The meta's own hash
 // names the directory the session is filed under; a session written by another build may not rehash to it.
@@ -168,6 +170,16 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	let currentTurnId: string | null = null;
 	/** `run --name` before the run's session exists: `create()` writes it with the session (SPEC L3). */
 	let pendingName: string | null = null;
+	/**
+	 * Continue here (C2-U1): the directory the current session runs in for this process, when its recorded one is
+	 * gone. Never persisted; every meta write still carries the recorded cwd, so the next resume asks again.
+	 */
+	let binding: { cwd: string; workspace: WorkspaceSnapshot } | null = null;
+
+	/** The current session as this process runs it: the recorded meta, with a bound directory over its own. */
+	function presented(meta: SessionMeta): SessionMeta {
+		return binding ? { ...meta, cwd: binding.cwd, workspace: binding.workspace } : meta;
+	}
 
 	function emitPark(sessionId: string, reason: ParkReason, meta?: { cwd?: string; cwdHash?: string }): void {
 		context.bus.emit(
@@ -190,6 +202,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		const s = state;
 		emitPark(s.meta.id, reason, s.meta);
 		state = null;
+		binding = null;
 		currentTurnId = null;
 		await s.writer.close();
 	}
@@ -204,7 +217,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	}
 
 	const contract: SessionContract = {
-		current: () => state?.meta ?? null,
+		current: () => (state ? presented(state.meta) : null),
 		readEntries: () => (state ? readCurrentEntries(state) : []),
 		create(input) {
 			const cwd = input?.cwd ?? process.cwd();
@@ -225,6 +238,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			next.meta.workspace = probeWorkspace(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS });
 			persistSessionMeta(next);
 			state = next;
+			binding = null;
 			currentTurnId = null;
 			flushPackActivities();
 			if (pendingName !== null) {
@@ -302,7 +316,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			state.writer.flushAppends();
 		},
 		resume(sessionId) {
-			if (state && state.meta.id === sessionId) return state.meta;
+			if (state && state.meta.id === sessionId) return presented(state.meta);
 			// Open the target before touching the current session: resumeSessionState
 			// reads the target's meta.json and can throw (unsupported format version,
 			// unreadable entries, missing files). Closing the prior session first would
@@ -317,6 +331,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			}
 			context.bus.emit("session.resume_started", { sessionId, at: Date.now() });
 			state = resumed.state;
+			binding = null;
 			currentTurnId = leafTurnId;
 			if (pendingName !== null) {
 				const name = pendingName;
@@ -338,13 +353,16 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// good and before it closes the parent: park listeners append to the
 			// parent's ledger (System One's pending rows) and a closed writer refuses
 			// them, which is what dropped those rows on a fork.
+			// A child of a session continued elsewhere records the directory it ran in.
+			const cwd = input?.cwd ?? binding?.cwd;
 			const { next, nodes } = forkFromState({
 				from: prior,
 				parentTurnId,
-				...(input?.cwd !== undefined ? { cwd: input.cwd } : {}),
+				...(cwd !== undefined ? { cwd } : {}),
 				beforeClose: () => emitPark(prior.meta.id, "fork", prior.meta),
 			});
 			state = next;
+			binding = null;
 			currentTurnId = computeLeafId(nodes);
 			// The child opens its own telemetry scope after the seeded session.forked record, so its settings changes
 			// and its close at exit are journaled like any created session's (#434, A9).
@@ -368,6 +386,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				void prior.writer.close();
 			}
 			state = next;
+			binding = null;
 			currentTurnId = computeLeafId(nodes);
 			const opened = hashOf(next.meta).cwdHash;
 			if (opened !== undefined)
@@ -401,7 +420,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// contract method so telemetry or chat-loop rewiring can be layered on
 			// without changing resume's semantics. Same open-before-close ordering
 			// as resume() above and for the same reason.
-			if (state?.meta.id === sessionId) return state.meta;
+			if (state?.meta.id === sessionId) return presented(state.meta);
 			const resumed = resumeSessionState(sessionId);
 			const leafTurnId = resolveLeafOnOpen(resumed);
 			if (state) {
@@ -411,6 +430,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			}
 			context.bus.emit("session.resume_started", { sessionId, at: Date.now() });
 			state = resumed.state;
+			binding = null;
 			currentTurnId = leafTurnId;
 			emitResume(resumed.state.meta.id, "switch_branch", resumed.state.meta);
 			return resumed.state.meta;
@@ -430,7 +450,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			state.meta.pinnedLeafTurnId = turnId;
 			persistSessionMeta(state);
 			emitTurnSwitched(state.meta.id, turnId);
-			return state.meta;
+			return presented(state.meta);
 		},
 		editLabel(turnId, label, sessionId) {
 			const targetId = sessionId ?? state?.meta.id;
@@ -496,12 +516,17 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				removeSessionDirectory(id);
 			}
 		},
+		bindWorkingDirectory(cwd) {
+			if (!state) throw new Error("session.bindWorkingDirectory: no current session");
+			const resolved = resolve(cwd);
+			binding = { cwd: resolved, workspace: probeWorkspace(resolved, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS }) };
+			return presented(state.meta);
+		},
 		history(): ReadonlyArray<SessionMeta> {
-			const cwd = state?.meta.cwd ?? process.cwd();
-			return listSessionsForCwd(cwd);
+			return listSessionsForCwd(contract.current()?.cwd ?? process.cwd());
 		},
 		resolveId(idOrPrefix) {
-			return resolveSessionIdForCwd(state?.meta.cwd ?? process.cwd(), idOrPrefix);
+			return resolveSessionIdForCwd(contract.current()?.cwd ?? process.cwd(), idOrPrefix);
 		},
 		async close() {
 			await closeCurrent();
