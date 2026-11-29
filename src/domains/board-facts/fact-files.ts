@@ -145,7 +145,7 @@ async function changedAfter(path: string, at: number): Promise<boolean> {
  * One fact file's record, or null when it does not validate. Paths inside it resolve against the folder holding
  * `.pancode/`, which is where the scripts that write facts run from.
  */
-export async function parseFactFile(file: string, raw: string): Promise<BoardFact | null> {
+async function parseFactFile(file: string, raw: string): Promise<BoardFact | null> {
 	let value: unknown;
 	try {
 		value = JSON.parse(raw);
