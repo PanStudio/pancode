@@ -275,6 +275,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	["session fork", "", "session fork <session> [--at <turnId>] [--name <name>] [--json]"],
 	["session history", "", "session history [--all-projects] [--limit N] [--json]"],
 	["session list", "", "session list [--json] [--stale]"],
+	["session prompts", "", "session prompts [<session>] [--out <path>] [--all-projects] [--json]"],
 	["session rename", "", "session rename <session> <name> [--json]"],
 	["session remove", "", "session remove <session> [--yes] [--json]"],
 	["session show", "", "session show <session> [--all-projects] [--transcript] [--json]"],
