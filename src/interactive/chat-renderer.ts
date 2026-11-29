@@ -678,13 +678,7 @@ function operatorCommandText(data: unknown): string | null {
 function renderReminderMessageEntry(entry: CustomEntry, width: number, full: boolean): string[] {
 	const data = payloadObject(entry.data);
 	const message = typeof data?.message === "string" && data.message.length > 0 ? data.message : "middleware reminder";
-	// A reminder is an advisory. Entries written before the source was stored
-	// have none, and a memory note among them still carries its `Memory:` prefix.
-	const source: NoticeSource = isNoticeSource(data?.source)
-		? data.source
-		: message.startsWith("Memory:")
-			? "memory"
-			: "reminder";
+	const source: NoticeSource = isNoticeSource(data?.source) ? data.source : "reminder";
 	return renderTranscriptNotice(message, reminderMark(data?.severity), width, source, full);
 }
 
