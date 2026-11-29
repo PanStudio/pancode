@@ -21,6 +21,8 @@ import {
 	toolCandidateNote,
 	toolResolution,
 } from "./programs-model.js";
+// .settings-filter rules live in settings.css; import them here so a direct load does not depend on Settings loading first.
+import "./settings.css";
 import "./programs.css";
 export function ProgramsPage({
 	client,
