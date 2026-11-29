@@ -78,15 +78,6 @@ export function fleetRunsDir(): string {
 	return join(pancodeStateDir(), "fleet-runs");
 }
 
-/**
- * Read defensively. A fleet-run record is written by an older or newer build
- * than the one reading it, and a missing field must cost the index one column,
- * never the whole listing.
- */
-function stepResultOf(value: unknown): Partial<ExecutionStepResult> {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as ExecutionStepResult) : {};
-}
-
 export function loadFleetRunViewModel(
 	rootId: string,
 	options: { now?: () => number; scope?: ReturnType<typeof fleetInspectionScope> } = {},
@@ -96,26 +87,22 @@ export function loadFleetRunViewModel(
 	const ledger = openRunRegistry();
 	if (options.scope !== undefined && !options.scope.seesRoot(record, (id) => ledger.get(id))) return null;
 	const now = options.now ?? (() => Date.now());
-	const settled = new Map<string, Partial<ExecutionStepResult>>();
-	for (const entry of record.steps ?? []) {
-		if (typeof entry?.stepId === "string") settled.set(entry.stepId, stepResultOf(entry.result));
-	}
+	const settled = new Map<string, ExecutionStepResult>();
+	for (const entry of record.steps) settled.set(entry.stepId, entry.result);
 	// Planned order, not settle order: it is the order the operator wrote the
 	// fleet in, and a step that never ran still belongs on the index.
-	const stepIds = record.stepIds?.length > 0 ? record.stepIds : [...settled.keys()];
+	const stepIds = record.stepIds.length > 0 ? record.stepIds : [...settled.keys()];
 	const steps: FleetRunStepRow[] = stepIds.map((stepId) => {
 		const result = settled.get(stepId);
-		const runId = typeof result?.terminalRunId === "string" ? result.terminalRunId : null;
-		if (result === undefined || runId === null) {
-			return { stepId, runId: null, agentId: null, outcome: "not run", detail: undefined };
-		}
+		if (result === undefined) return { stepId, runId: null, agentId: null, outcome: "not run", detail: undefined };
+		const runId = result.terminalRunId;
 		const envelope = ledger.get(runId);
 		// The row is the step's verdict. A run that succeeded can still fail its
 		// step (a gate baseline, a write-boundary rollback), and then the run's own
 		// "succeeded" is not the step's outcome.
 		const runOutcome = envelope?.outcome ?? null;
 		const outcome =
-			result.succeeded === true
+			result.succeeded
 				? (runOutcome ?? "succeeded")
 				: runOutcome === null || runOutcome === "succeeded"
 					? "failed"
@@ -127,7 +114,7 @@ export function loadFleetRunViewModel(
 			runId,
 			agentId: envelope?.agentId ?? null,
 			outcome,
-			detail: typeof detail === "string" && detail.length > 0 ? detail : undefined,
+			detail: detail !== undefined && detail.length > 0 ? detail : undefined,
 			...(task.length > 0 ? { task } : {}),
 		};
 	});
