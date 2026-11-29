@@ -2,7 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	closeSync,
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { type AddressInfo, createServer, Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -158,6 +168,8 @@ test("the helper refuses any answer but an ACK per listener and then the ready",
 		{ answer: READY, reason: /the host sent an unexpected message/u },
 		{ answer: `${ACK}{"t":"something else"}\n`, reason: /the host sent an unexpected message/u },
 		{ answer: "not json\n", reason: /the host sent an unexpected message/u },
+		// A NUL where the expected line ends is not that line, and the comparison stops at its own terminator.
+		{ answer: `${ACK.slice(0, -1)}\u0000\n`, reason: /the host sent an unexpected message/u },
 		{ answer: null, reason: /the host closed the channel/u },
 	];
 	for (const { answer, reason } of cases) {
@@ -196,6 +208,52 @@ test("the helper refuses a bad port list, a missing channel and a port it cannot
 	} finally {
 		taken.close();
 	}
+});
+
+test("a clock the helper cannot read stops the setup instead of waiting forever", async (t) => {
+	const availability = sandboxAvailability();
+	if (!supported || !availability.available || availability.backend !== "bwrap") {
+		t.skip("bubblewrap is not available");
+		return;
+	}
+	// A seccomp program that fails clock_gettime with EPERM and allows everything else; the helper calls it directly.
+	const [audit, clockGettime] = process.arch === "x64" ? [0xc000003e, 228] : [0xc00000b7, 113];
+	const program = Buffer.alloc(6 * 8);
+	const steps: Array<[number, number, number, number]> = [
+		[0x20, 0, 0, 4], // load the arch
+		[0x15, 0, 3, audit],
+		[0x20, 0, 0, 0], // load the syscall number
+		[0x15, 0, 1, clockGettime],
+		[0x06, 0, 0, 0x00050001], // SECCOMP_RET_ERRNO | EPERM
+		[0x06, 0, 0, 0x7fff0000], // SECCOMP_RET_ALLOW
+	];
+	steps.forEach(([code, jt, jf, k], index) => {
+		program.writeUInt16LE(code, index * 8);
+		program.writeUInt8(jt, index * 8 + 2);
+		program.writeUInt8(jf, index * 8 + 3);
+		program.writeUInt32LE(k >>> 0, index * 8 + 4);
+	});
+	const directory = mkdtempSync(join(tmpdir(), "pancode-egress-clock-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const filter = join(directory, "clock.bpf");
+	writeFileSync(filter, program);
+	const fd = openSync(filter, "r");
+	t.after(() => closeSync(fd));
+	const child = spawn(
+		availability.executable as string,
+		["--ro-bind", "/", "/", "--dev", "/dev", "--seccomp", "3", "--", helper(), "3128"],
+		{ stdio: ["ignore", "pipe", "pipe", fd] },
+	);
+	let stderr = "";
+	child.stderr?.on("data", (chunk) => {
+		stderr += chunk;
+	});
+	const [code] = await Promise.all([
+		new Promise<number | null>((resolve) => child.on("exit", (exit) => resolve(exit))),
+		new Promise((resolve) => child.stderr?.on("close", resolve)),
+	]);
+	assert.equal(stderr, "pancode: egress proxy setup failed: no clock\n");
+	assert.equal(code, 1);
 });
 
 test("a proxied launch takes only the pinned helper and names why it cannot", { skip }, async () => {

@@ -167,7 +167,7 @@ static size_t length(const char *text) {
 static int same(const char *a, size_t size, const char *b) {
 	size_t i = 0;
 	for (; i < size; i++)
-		if (a[i] != b[i]) return 0;
+		if (b[i] == 0 || a[i] != b[i]) return 0;
 	return b[i] == 0;
 }
 
@@ -202,7 +202,7 @@ static __attribute__((noreturn)) void fail(const char *reason, const char *detai
 
 static long now_ms(void) {
 	struct timespec now;
-	if (syscall6(SYS_clock_gettime, CLOCK_MONOTONIC, (long)&now, 0, 0, 0, 0) != 0) return 0;
+	if (syscall6(SYS_clock_gettime, CLOCK_MONOTONIC, (long)&now, 0, 0, 0, 0) != 0) fail("no clock", 0);
 	return now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
