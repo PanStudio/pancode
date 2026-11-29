@@ -25,6 +25,7 @@ import {
 	type Model,
 	parseToolCallArguments,
 	type SimpleStreamOptions,
+	type StreamOptions,
 } from "@earendil-works/pi-ai";
 import type { ProgramStatus, Terminal } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -35,12 +36,13 @@ import type { StatusPhase } from "../../src/core/telemetry/live-events.js";
 import { PANCODE_APP_KEYBINDINGS, PANCODE_KEYBINDINGS } from "../../src/domains/config/keybindings.js";
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { createEngineAgent, type EngineStreamFn as StreamFn } from "../../src/engine/agent.js";
-import { StringEnum, validateEngineToolArguments } from "../../src/engine/ai.js";
+import { isEngineRetryableAssistantError, StringEnum, validateEngineToolArguments } from "../../src/engine/ai.js";
 import {
 	InstrumentedTuiAltScreen,
 	type TuiRenderObserver,
 	type TuiRenderPhase,
 } from "../../src/engine/instrumented-tui.js";
+import { boundStreamIdle, type StreamIdleClock, streamStallMessage } from "../../src/engine/stream-idle.js";
 import { guardToolArgumentStream } from "../../src/engine/tool-argument-stream.js";
 import { Text, TUI_KEYBINDINGS } from "../../src/engine/tui.js";
 import { PassiveProcessTerminal } from "../../src/engine/tui-primitives.js";
@@ -381,6 +383,88 @@ describe("tool argument generation bounds", () => {
 		const guarded = guardToolArgumentStream(MODEL, { messages: [] }, undefined, () => source);
 		source.push({ type: "done", reason: "toolUse", message: toolTurn("large", { value: "界".repeat(12000) }) });
 		strictEqual((await guarded.result()).stopReason, "aborted");
+	});
+});
+
+describe("engine stream idle bound", () => {
+	function manualClock() {
+		let now = 0;
+		const timers: Array<{ at: number; callback: () => void } | null> = [];
+		const clock: StreamIdleClock = {
+			now: () => now,
+			setTimeout: (callback, ms) => timers.push({ at: now + ms, callback }) - 1,
+			clearTimeout: (handle) => {
+				timers[handle as number] = null;
+			},
+		};
+		const advance = (ms: number) => {
+			now += ms;
+			for (const [index, timer] of timers.entries())
+				if (timer !== null && timer.at <= now) {
+					timers[index] = null;
+					timer.callback();
+				}
+		};
+		return { clock, advance, pending: () => timers.filter((timer) => timer !== null).length };
+	}
+	const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+	it("arms at the first delta, slides with output, and settles a silent stream as a retryable stall", async () => {
+		const { clock, advance, pending } = manualClock();
+		const source = createAssistantMessageEventStream();
+		let observed: (StreamOptions & { streamIdle?: unknown }) | undefined;
+		const bounded = boundStreamIdle(
+			MODEL,
+			{ streamIdle: { ms: 1000, connectionId: "codex" } } as StreamOptions & {
+				streamIdle: { ms: number; connectionId: string };
+			},
+			(options) => {
+				observed = options;
+				return source;
+			},
+			clock,
+		);
+		strictEqual(observed !== undefined && "streamIdle" in observed, false, "the bound never reaches the provider");
+		const partial = finalTurn("part");
+		source.push({ type: "start", partial });
+		await tick();
+		strictEqual(pending(), 0, "silence before the first token belongs to the watchdogs");
+		source.push({ type: "text_delta", contentIndex: 0, delta: "pa", partial });
+		await tick();
+		advance(600);
+		source.push({ type: "text_delta", contentIndex: 0, delta: "rt", partial });
+		await tick();
+		advance(600);
+		await tick();
+		strictEqual(observed?.signal?.aborted, false, "output 600 ms ago pushed the deadline out");
+		advance(400);
+		const result = (await bounded.result()) as AssistantMessage & { pancodeAbortReason?: string };
+		strictEqual(result.stopReason, "error");
+		strictEqual(result.errorMessage, streamStallMessage("codex", 1000, false));
+		strictEqual(result.pancodeAbortReason, "stream_stall");
+		strictEqual(observed?.signal?.aborted, true);
+		ok(isEngineRetryableAssistantError(result.errorMessage ?? ""));
+		deepStrictEqual(callSettlementFromMessage(result, "none").stop, { reason: "error", failure: "stall_mid_stream" });
+		// A late provider success cannot replace the stall.
+		source.push({ type: "done", reason: "stop", message: partial });
+		strictEqual(await bounded.result(), result);
+	});
+
+	it("passes a disabled bound straight through without the option", () => {
+		const source = createAssistantMessageEventStream();
+		let observed: object | undefined;
+		const out = boundStreamIdle(
+			MODEL,
+			{ maxTokens: 5, streamIdle: { ms: 0, connectionId: "c" } } as StreamOptions & {
+				streamIdle: { ms: number; connectionId: string };
+			},
+			(options) => {
+				observed = options;
+				return source;
+			},
+		);
+		strictEqual(out, source);
+		deepStrictEqual(observed, { maxTokens: 5 });
 	});
 });
 

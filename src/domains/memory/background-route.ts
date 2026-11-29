@@ -645,6 +645,7 @@ function prepareBackgroundMemoryRoute(
 								deterministicRuntimeId: refined.runtimeId,
 								signal: request.signal,
 								timeoutMs: decision.timeoutMs,
+								...(budget === undefined ? {} : { streamIdle: { ms: budget.settings.chat.retry.streamStallMs, connectionId } }),
 								onUsage: (observation) => {
 									usageObserved = true;
 									observedUsage = mapUsage(observation);

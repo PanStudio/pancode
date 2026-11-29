@@ -46,6 +46,7 @@ import { onFirstGeneration } from "./generation-delta.js";
 import { observePayloadBytes } from "./payload-bytes.js";
 import { instrumentProviderCall, type ProviderCallScope } from "./provider-diagnostics.js";
 import { researchCaptureFor } from "./research-capture.js";
+import { boundStreamIdle, type StreamIdleOption } from "./stream-idle.js";
 import { guardToolArgumentStream } from "./tool-argument-stream.js";
 import { zeroUsage } from "./types.js";
 
@@ -189,30 +190,32 @@ function dispatchEngineStreamSimple(
 export function engineStream(
 	model: Model<Api>,
 	context: Context,
-	options?: StreamOptions,
+	options?: StreamOptions & StreamIdleOption,
 ): AssistantMessageEventStream {
 	return filterAssistantProseStream(
-		guardToolArgumentStream(model, context, options, (guarded) =>
-			observeResponsesCacheDiagnostics(model, context, guarded, (diagnosed) =>
-				instrumentProviderCall(
-					model,
-					withProviderCheckpoint(
+		boundStreamIdle(model, options, (idleBounded) =>
+			guardToolArgumentStream(model, context, idleBounded, (guarded) =>
+				observeResponsesCacheDiagnostics(model, context, guarded, (diagnosed) =>
+					instrumentProviderCall(
 						model,
-						withAnthropicDiagnostics(
+						withProviderCheckpoint(
 							model,
+							withAnthropicDiagnostics(
+								model,
+								context,
+								withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
+							),
 							context,
-							withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
 						),
-						context,
-					),
-					(effective) =>
-						observeAnthropicResponse(model, effective, (anthropic) =>
-							observeResponsesTransport(model, anthropic, (transport) =>
-								observeResponsesModelId(model, transport, (observed) =>
-									observePayloadBytes(model, observed, (sized) => dispatchEngineStream(model, context, sized)),
+						(effective) =>
+							observeAnthropicResponse(model, effective, (anthropic) =>
+								observeResponsesTransport(model, anthropic, (transport) =>
+									observeResponsesModelId(model, transport, (observed) =>
+										observePayloadBytes(model, observed, (sized) => dispatchEngineStream(model, context, sized)),
+									),
 								),
 							),
-						),
+					),
 				),
 			),
 		),
@@ -223,7 +226,7 @@ export function engineStream(
 export function engineStreamSimple(
 	model: Model<Api>,
 	context: Context,
-	options?: SimpleStreamOptions,
+	options?: SimpleStreamOptions & StreamIdleOption,
 ): AssistantMessageEventStream {
 	return scopedEngineStreamSimple(model, context, options, "side");
 }
@@ -236,7 +239,7 @@ export function engineStreamSimple(
 export function engineMainStreamSimple(
 	model: Model<Api>,
 	context: Context,
-	options?: SimpleStreamOptions,
+	options?: SimpleStreamOptions & StreamIdleOption,
 ): AssistantMessageEventStream {
 	return scopedEngineStreamSimple(model, context, options, "main");
 }
@@ -244,7 +247,7 @@ export function engineMainStreamSimple(
 function scopedEngineStreamSimple(
 	model: Model<Api>,
 	context: Context,
-	requested: SimpleStreamOptions | undefined,
+	requested: (SimpleStreamOptions & StreamIdleOption) | undefined,
 	scope: ProviderCallScope,
 ): AssistantMessageEventStream {
 	// The session's own turns route to the cache of their pinned head; workers and side calls bring their own id (M-11).
@@ -255,7 +258,7 @@ function scopedEngineStreamSimple(
 	call?.stage("send", "start");
 	const research = researchCaptureFor(call, telemetryContext());
 	// The one place a call sees its provider's HTTP response; the caller's own hook still runs after it (#434).
-	const withResponse: SimpleStreamOptions | undefined = call?.observeResponse
+	const withResponse: (SimpleStreamOptions & StreamIdleOption) | undefined = call?.observeResponse
 		? {
 				...options,
 				onResponse: async (response, responseModel) => {
@@ -265,33 +268,35 @@ function scopedEngineStreamSimple(
 			}
 		: options;
 	const stream = filterAssistantProseStream(
-		guardToolArgumentStream(model, context, withResponse, (guarded) =>
-			observeResponsesCacheDiagnostics(model, context, guarded, (diagnosed) =>
-				instrumentProviderCall(
-					model,
-					withProviderCheckpoint(
+		boundStreamIdle(model, withResponse, (idleBounded) =>
+			guardToolArgumentStream(model, context, idleBounded, (guarded) =>
+				observeResponsesCacheDiagnostics(model, context, guarded, (diagnosed) =>
+					instrumentProviderCall(
 						model,
-						withAnthropicDiagnostics(
+						withProviderCheckpoint(
 							model,
+							withAnthropicDiagnostics(
+								model,
+								context,
+								withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
+							),
 							context,
-							withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
 						),
-						context,
-					),
-					(effective) =>
-						observeAnthropicResponse(model, effective, (anthropic) =>
-							observeResponsesTransport(model, anthropic, (transport) =>
-								observeResponsesModelId(model, transport, (observed) =>
-									observePayloadBytes(
-										model,
-										observed,
-										(sized) => dispatchEngineStreamSimple(model, context, sized),
-										research?.settle,
+						(effective) =>
+							observeAnthropicResponse(model, effective, (anthropic) =>
+								observeResponsesTransport(model, anthropic, (transport) =>
+									observeResponsesModelId(model, transport, (observed) =>
+										observePayloadBytes(
+											model,
+											observed,
+											(sized) => dispatchEngineStreamSimple(model, context, sized),
+											research?.settle,
+										),
 									),
 								),
 							),
-						),
-					scope,
+						scope,
+					),
 				),
 			),
 		),
@@ -306,7 +311,7 @@ function scopedEngineStreamSimple(
 export async function completeEngineSimple(
 	model: Model<Api>,
 	context: Context,
-	options?: SimpleStreamOptions,
+	options?: SimpleStreamOptions & StreamIdleOption,
 ): Promise<AssistantMessage> {
 	return engineStreamSimple(model, context, options).result();
 }

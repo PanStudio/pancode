@@ -62,6 +62,7 @@ interface HandoffRoundInput extends SideCallAuth {
 	goal: string;
 	apiKey?: string;
 	signal?: AbortSignal;
+	streamIdle?: NonNullable<SideQuestionInput["streamIdle"]>;
 	maxTokens?: number;
 	/** Resolved runtime id, which decides whether the schema can be bound on the wire. */
 	runtimeId?: string;
