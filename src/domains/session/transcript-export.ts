@@ -252,7 +252,7 @@ function localMinute(iso: string): string {
  * reasoning stay out, which is what a course deliverable or a review of how work was steered needs. A path inside
  * `cwd` shows relative to it, so the file carries no home directory.
  */
-export function renderPromptList(input: {
+function renderPromptList(input: {
 	exportedAt: string;
 	cwd: string;
 	sessions: ReadonlyArray<PromptListSession>;
