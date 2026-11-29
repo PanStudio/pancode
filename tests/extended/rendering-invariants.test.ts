@@ -2296,6 +2296,8 @@ describe("Pi TUI compatibility", () => {
 		try {
 			tui.renderNow(true);
 			drain();
+			// The frame the last idle step asks for, which joins the history the first frame left to it.
+			tui.renderNow(true);
 			scroll.scrollTo(scroll.scrollTop - 400, { disableFollow: true });
 			tui.renderNow(true);
 			const reading = top();
@@ -2320,6 +2322,149 @@ describe("Pi TUI compatibility", () => {
 		} finally {
 			tui.stop();
 		}
+	});
+
+	it("paints a long transcript's first fullscreen frame from its end and joins the history in idle steps", () => {
+		const session = (deferRelayout: boolean) => {
+			const terminal = new RenderingTerminal();
+			terminal.columns = 100;
+			terminal.rows = 30;
+			const tui = new TuiAltScreen(terminal);
+			const idle: Array<() => boolean> = [];
+			const rendered: number[] = [];
+			const panel = createChatPanel({
+				now: () => 0,
+				getTerminalRows: () => terminal.rows,
+				copyMarks: true,
+				deferRelayout,
+				scheduleIdle: (step) => idle.push(step),
+				onRenderMetrics: (metrics) => rendered.push(metrics.entriesRendered),
+			});
+			for (let turn = 0; turn < 150; turn += 1) {
+				const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(5)}END`;
+				panel.appendUser(`Question ${turn}`);
+				streamAnswer(panel, text);
+				settleAnswer(panel, text);
+			}
+			const root = buildLayout(
+				{
+					banner: new Text("banner", 0, 0),
+					chat: panel,
+					editor: new Text("editor", 0, 0),
+					footer: new Text("footer", 0, 0),
+				},
+				{ mode: "fullscreen" },
+			);
+			ok(root instanceof VStack);
+			const scroll = root.children[0];
+			ok(scroll instanceof ScrollView);
+			tui.setLayoutRoot(root);
+			tui.start();
+			const screen = () => tui.getScreenLines().map(stripTerminalSequences).join("\n");
+			const drain = (): void => {
+				for (let step = idle[0]; step !== undefined; step = idle[0]) if (!step()) idle.shift();
+			};
+			rendered.length = 0;
+			tui.renderNow(true);
+			return { tui, panel, scroll, screen, drain, rendered };
+		};
+		const eager = session(false);
+		const expected = eager.screen();
+		eager.scroll.scrollTo(eager.scroll.scrollTop - 5, { disableFollow: true });
+		eager.tui.renderNow(true);
+		const expectedScrolled = eager.screen();
+		eager.tui.stop();
+
+		const cold = session(true);
+		try {
+			ok(Math.max(...cold.rendered) < 100, `the first frame rendered ${Math.max(...cold.rendered)} of 300 entries`);
+			strictEqual(cold.screen(), expected, "the first frame shows what an eager layout shows");
+			cold.drain();
+			cold.tui.renderNow(true);
+			strictEqual(cold.screen(), expected, "the history joined without moving the view");
+			strictEqual(cold.scroll.isFollowingEnd, true);
+			cold.scroll.scrollTo(0, { disableFollow: true });
+			cold.tui.renderNow(true);
+			ok(/Row-0000/u.test(cold.screen()), "the whole history is there after the idle steps");
+		} finally {
+			cold.tui.stop();
+		}
+
+		const scrolled = session(true);
+		try {
+			scrolled.scroll.scrollTo(scrolled.scroll.scrollTop - 5, { disableFollow: true });
+			scrolled.tui.renderNow(true);
+			strictEqual(scrolled.screen(), expectedScrolled, "scrolling before idle joins history on the exact rows seen");
+			scrolled.tui.renderNow(true);
+			strictEqual(scrolled.screen(), expectedScrolled, "the reader stays on their rows after the join");
+			scrolled.scroll.scrollTo(0, { disableFollow: true });
+			scrolled.tui.renderNow(true);
+			ok(/Row-0000/u.test(scrolled.screen()), "scrolling away from the end laid the history out without idle steps");
+		} finally {
+			scrolled.tui.stop();
+		}
+
+		const changed = session(true);
+		try {
+			changed.panel.appendUser("One more question");
+			changed.tui.renderNow(true);
+			ok(/One more question/u.test(changed.screen()), "the end-of-stream user append is visible immediately");
+			changed.scroll.scrollTo(0, { disableFollow: true });
+			changed.tui.renderNow(true);
+			ok(/Row-0000/u.test(changed.screen()), "a user append laid the history out without idle steps");
+		} finally {
+			changed.tui.stop();
+		}
+
+		const streamed = session(true);
+		try {
+			streamAnswer(streamed.panel, "Late-arriving streamed reply.");
+			streamed.tui.renderNow(true);
+			ok(/Late-arriving streamed reply/u.test(streamed.screen()), "the end-of-stream assistant append is visible");
+			settleAnswer(streamed.panel, "Late-arriving streamed reply.");
+			streamed.tui.renderNow(true);
+			ok(/Late-arriving streamed reply\./u.test(streamed.screen()), "the settled assistant append stays visible");
+			streamed.scroll.scrollTo(0, { disableFollow: true });
+			streamed.tui.renderNow(true);
+			ok(/Row-0000/u.test(streamed.screen()), "an end-of-stream assistant append laid the history out without idle steps");
+		} finally {
+			streamed.tui.stop();
+		}
+	});
+
+	it("renders every entry in a regular-mode first frame, where history above the screen is terminal scrollback", () => {
+		const fill = () => {
+			const rendered: number[] = [];
+			const panel = createChatPanel({
+				now: () => 0,
+				getTerminalRows: () => 30,
+				deferRelayout: true,
+				scheduleIdle: () => {},
+				onRenderMetrics: (metrics) => rendered.push(metrics.entriesRendered),
+			});
+			for (let turn = 0; turn < 150; turn += 1) {
+				panel.appendUser(`Question ${turn}`);
+				streamAnswer(panel, `Answer ${turn}`);
+				settleAnswer(panel, `Answer ${turn}`);
+			}
+			return { panel, rendered };
+		};
+		const direct = fill();
+		ok(direct.panel.render(100).some((row) => row.includes("Question 0")));
+		strictEqual(direct.rendered.at(-1), 300);
+
+		const viaLayout = fill();
+		const root = buildLayout(
+			{
+				banner: new Text("banner", 0, 0),
+				chat: viaLayout.panel,
+				editor: new Text("editor", 0, 0),
+				footer: new Text("footer", 0, 0),
+			},
+			{ mode: "regular" },
+		);
+		ok(root.render(100).some((row) => row.includes("Question 0")));
+		strictEqual(viaLayout.rendered.at(-1), 300);
 	});
 
 	it("keeps a scrolled-up reader at their place when the width changes", () => {

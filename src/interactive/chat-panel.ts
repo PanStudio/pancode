@@ -182,8 +182,10 @@ export interface ChatPanelOptions {
 	/**
 	 * Re-lay out history viewport-first when the width, height budget or output style changes: the entries within a
 	 * screen of the viewport render in that frame, every other settled row keeps its old layout, and idle steps
-	 * through `scheduleIdle` re-lay out the rest, swapped in together, with the viewport kept on its row. Without it,
-	 * or without `scheduleIdle`, a layout change renders every entry in its frame.
+	 * through `scheduleIdle` re-lay out the rest, swapped in together, with the viewport kept on its row. The first
+	 * fullscreen layout of a transcript (a resume) goes the same way: the screens at its end render in that frame and
+	 * the history above them joins in idle steps, at once when the transcript changes or the viewport leaves the end.
+	 * Without it, or without `scheduleIdle`, a layout change renders every entry in its frame.
 	 */
 	deferRelayout?: boolean;
 	/** Ask for a frame when the panel changes outside an event, as when an edit's diff finishes computing. */
@@ -359,7 +361,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const toolEvents = createChatToolEvents(scope);
 	const runSettle = createChatRunSettle(scope);
 	const frame = createChatFrame(scope);
-	const { renderFrame, render } = frame;
+	const { render } = frame;
 	const events = createChatEvents(scope);
 	const { applyEvent } = events;
 
@@ -492,7 +494,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		},
 		applyEvent,
 		render,
-		renderRegions: renderFrame,
+		renderRegions: frame.renderFrame,
 		invalidate(): void {
 			markDirty();
 		},
