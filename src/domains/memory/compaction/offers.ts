@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { outputClampMargin } from "../../../engine/ai.js";
 import type { codeReadSkeletons, SerializeConversationOptions, SessionEntry } from "../../session/index.js";
 import { estimateAgentContextTokens, serializeConversation, TOOL_RESULT_MAX_CHARS } from "../../session/index.js";
 import { buildTurnPrefixUserText, buildUserText } from "../compaction-prompts.js";
@@ -82,11 +83,14 @@ export function createFoldOffers(
 	// read's opening even with the window nearly empty, so a checkpoint written
 	// between two reads and the answer lost every value past it and the answer
 	// filled the gap from the other file. The margin covers the chars/4 estimate
-	// running under real tokenization of code.
+	// running under real tokenization of code. A capped summary on a small window
+	// also leaves the room Pi's clamp keeps past the input: sized to the window's
+	// edge, the wire cut its output below the budget the request names.
 	const summaryWindow = input.model.contextWindow;
+	const clampMargin = input.summaryOutputCap !== undefined ? outputClampMargin(input.model.api) : 0;
 	const summaryInputBudget =
 		summaryWindow > 0
-			? Math.floor((summaryWindow - Math.min(maxTokens ?? summaryRoom, Math.floor(summaryWindow / 2))) * 0.8)
+			? Math.floor((summaryWindow - Math.min(maxTokens ?? summaryRoom, Math.floor(summaryWindow / 2)) - clampMargin) * 0.8)
 			: 0;
 	interface Serialized {
 		text: string;

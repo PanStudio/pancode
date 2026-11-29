@@ -157,7 +157,15 @@ const UNCAPPED_OUTPUT_APIS: ReadonlySet<string> = new Set(["copilot-sdk"]);
 export function admissibleOutputReserve(window: number, api: string | undefined): number {
 	const share = Number.isFinite(window) && window > 0 ? Math.floor(window * MIN_ADMITTED_OUTPUT_SHARE) : 4_096;
 	const reply = Math.min(4_096, Math.max(MIN_USEFUL_REPLY_TOKENS, share));
-	return reply + (UNCAPPED_OUTPUT_APIS.has(api ?? "") ? 0 : CONTEXT_BUDGET_SAFETY_TOKENS);
+	return reply + outputClampMargin(api);
+}
+
+/**
+ * The room Pi's clamp keeps free past a request's input on a small or nearly full window before it allocates output:
+ * its fixed margin on a route whose request carries an output cap, none on one that takes no cap.
+ */
+export function outputClampMargin(api: string | undefined): number {
+	return UNCAPPED_OUTPUT_APIS.has(api ?? "") ? 0 : CONTEXT_BUDGET_SAFETY_TOKENS;
 }
 
 /**
@@ -433,7 +441,7 @@ export function remainingContextMaxTokens(
 ): number {
 	const inputTokens = requestInputTokens(context, options);
 	const contextWindow = model.contextWindow > 0 ? model.contextWindow : Number.POSITIVE_INFINITY;
-	const margin = UNCAPPED_OUTPUT_APIS.has(model.api ?? "") ? 0 : CONTEXT_BUDGET_SAFETY_TOKENS;
+	const margin = outputClampMargin(model.api);
 	const resolved = clampOutputToRemainingContext(
 		requestedOutputCeiling(model, options),
 		contextWindow,
