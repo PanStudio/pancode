@@ -205,7 +205,10 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			rt.control.canceledControlRoots.add(rootRunId);
 			if (reason?.cause === "steer") rt.control.steerCanceledRoots.add(rootRunId);
 			const queued = rt.capacity.pendingCapacity.get(rootRunId);
-			if (queued !== undefined && rt.capacity.capacityAdmission.cancel(rootRunId)) {
+			// A fleet member waits for its own slot under its control root without a queued row; with no live
+			// attempt, its admission request is the only thing to cancel.
+			if (queued === undefined && run === null) rt.capacity.capacityAdmission.cancel(rootRunId);
+			else if (queued !== undefined && rt.capacity.capacityAdmission.cancel(rootRunId)) {
 				context.bus.emit(
 					"run.aborted",
 					{

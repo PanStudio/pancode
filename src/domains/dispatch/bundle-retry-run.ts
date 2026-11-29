@@ -294,7 +294,13 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			// The last completed attempt remains the immutable terminal evidence.
 			try {
 				const previousReceipt = await run.finalPromise;
-				rt.runs.settleAssignmentDurably(asAssignmentId(run.lineage.rootRunId), previousReceipt, "failed", denial);
+				rt.runs.settleAssignmentDurably(
+					asAssignmentId(run.lineage.rootRunId),
+					rt.control.controlRootOf(run.runId),
+					previousReceipt,
+					"failed",
+					denial,
+				);
 			} catch (finalizationError) {
 				assignments.reject(asAssignmentId(run.lineage.rootRunId), finalizationError);
 			}

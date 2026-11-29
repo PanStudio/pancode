@@ -16,10 +16,16 @@ import {
 	openPeerCollective,
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
-import { capacityLeaseUsage } from "../../src/domains/dispatch/capacity-lease.js";
+import { AdmissionCanceledError } from "../../src/domains/dispatch/admission-error.js";
+import {
+	capacityLeaseUsage,
+	readCapacityStateUnsafe,
+	releaseCapacityLease,
+} from "../../src/domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import { LEASE_HEARTBEAT_MS } from "../../src/domains/dispatch/lease-clock.js";
 import { getDispatchReservation } from "../../src/domains/dispatch/reservation-store.js";
 import type { SpawnedWorker, SpawnedWorkerResult, WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
@@ -107,6 +113,25 @@ function holdRetries(context: TestContext) {
 		},
 	};
 }
+
+/** Run the capacity heartbeat on demand: every interval at its period is captured as it is set. */
+function captureCapacityHeartbeat(context: TestContext): () => void {
+	const beats: Array<() => void> = [];
+	const realSetInterval = globalThis.setInterval;
+	context.mock.method(
+		globalThis,
+		"setInterval",
+		(callback: (...args: unknown[]) => void, delay: number, ...args: unknown[]) => {
+			if (delay === LEASE_HEARTBEAT_MS) beats.push(() => callback(...args));
+			return realSetInterval(callback, delay, ...args);
+		},
+	);
+	return () => {
+		ok(beats.length > 0, "the capacity heartbeat was captured");
+		for (const beat of beats) beat();
+	};
+}
+const storedLeases = () => readCapacityStateUnsafe().leases;
 
 describe("dispatch member controls", () => {
 	let scratch: IsolatedPancodeEnv;
@@ -460,6 +485,168 @@ describe("dispatch member controls", () => {
 			deepStrictEqual(
 				f.workers.map((worker) => worker.aborts()),
 				[0, 0, 1],
+			);
+		} finally {
+			await f.stop();
+		}
+	});
+	it("parallel fleet members each hold a lease and a reservation member of their own", async () => {
+		const f = await fixture();
+		try {
+			const resolution = f.contract.preview?.(f.request);
+			ok(resolution);
+			const reservation = f.contract.reservations?.prepare({
+				topology: "parallel",
+				tasks: ["first", "second"].map((memberId) => ({ memberId, wave: 0, resolution })),
+			});
+			ok(reservation);
+			const member = (memberId: string) =>
+				f.contract.dispatch({ ...f.request, lineage, reservation: { ownerId: reservation.ownerId, memberId } });
+			const first = await member("first");
+			const second = await member("second");
+			deepStrictEqual(
+				storedLeases().map((lease) => [lease.assignmentId, lease.reservationMemberId]),
+				[
+					[first.runId, "first"],
+					[second.runId, "second"],
+				],
+			);
+			strictEqual(capacityLeaseUsage().global, 2);
+			deepStrictEqual(
+				getDispatchReservation(reservation.ownerId)?.members.map((entry) => entry.status),
+				["consumed", "consumed"],
+			);
+			const secondLease = storedLeases()[1]?.leaseId;
+			f.workers[0]?.finish();
+			await first.finalPromise;
+			await f.contract.assignments?.flushWrites?.();
+			deepStrictEqual(
+				storedLeases().map((lease) => lease.leaseId),
+				[secondLease],
+				"a settled member releases its own lease, never its running sibling's",
+			);
+		} finally {
+			await f.stop();
+		}
+	});
+
+	it("a fleet's next step admitted before the last step's release lands keeps its own lease through a heartbeat", async (context) => {
+		const beat = captureCapacityHeartbeat(context);
+		const f = await fixture();
+		try {
+			const build = await f.contract.dispatch({ ...f.request, lineage });
+			const buildLease = storedLeases()[0]?.leaseId;
+			f.workers[0]?.finish();
+			await build.finalPromise;
+			// The build's durable release is still in flight when the review is admitted.
+			const review = await f.contract.dispatch({ ...f.request, lineage });
+			await f.contract.assignments?.flushWrites?.();
+			const [reviewLease] = storedLeases();
+			strictEqual(reviewLease?.assignmentId, review.runId);
+			ok(reviewLease.leaseId !== buildLease);
+			beat();
+			f.workers[1]?.finish();
+			strictEqual((await review.finalPromise).outcome, "succeeded", "the review is never stopped as capacity lost");
+		} finally {
+			await f.stop();
+		}
+	});
+
+	it("a member's retry after backoff renews the member's lease instead of taking a second slot", async (context) => {
+		const timers = holdRetries(context);
+		const f = await fixture(1);
+		const retryStarted = deferred<string>();
+		const completed = new Map<string, ReturnType<typeof deferred<void>>>();
+		const completion = (runId: string) => {
+			const entry = completed.get(runId) ?? deferred<void>();
+			completed.set(runId, entry);
+			return entry;
+		};
+		f.ctx.bus.subscribe("run.progressed", (event) => {
+			if (isProgressEvent(event.event) && event.event.type === "attempt_start" && typeof event.event.runId === "string")
+				retryStarted.resolve(event.event.runId);
+		});
+		f.ctx.bus.subscribe("run.completed", (event) => completion(event.runId).resolve());
+		try {
+			const first = await f.contract.dispatch({ ...f.request, lineage });
+			const [held] = storedLeases();
+			strictEqual(held?.assignmentId, first.runId);
+			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+			const failed = await first.finalPromise;
+			strictEqual(failed.outcome, "failed");
+			deepStrictEqual(storedLeases(), [held], "the member keeps its slot through the backoff");
+			timers.runNext();
+			const retryId = await retryStarted.promise;
+			deepStrictEqual(
+				storedLeases().map((lease) => [lease.leaseId, lease.assignmentId]),
+				[[held.leaseId, first.runId]],
+			);
+			strictEqual(capacityLeaseUsage().global, 1);
+			f.workers[1]?.finish();
+			await completion(retryId).promise;
+			await f.contract.assignments?.flushWrites?.();
+			strictEqual(capacityLeaseUsage().global, 0);
+		} finally {
+			await f.stop();
+		}
+	});
+
+	it("a member whose first launch fails releases its own lease", async () => {
+		const f = await fixture(0, (_worker, count) => {
+			if (count === 1) throw new Error("fixture spawn refused");
+		});
+		try {
+			await rejects(f.contract.dispatch({ ...f.request, lineage }), /fixture spawn refused/u);
+			strictEqual(capacityLeaseUsage().global, 0);
+		} finally {
+			await f.stop();
+		}
+	});
+
+	it("aborting a fleet member that waits for capacity cancels its own admission request", async () => {
+		const f = await fixture(0, undefined, (settings) => {
+			settings.fleet.concurrency = 1;
+		});
+		try {
+			await f.contract.dispatch({ ...f.request, lineage });
+			let settled = false;
+			const queued = f.contract.dispatch({ ...f.request, lineage, runIdHint: "queued-member" });
+			const outcome = queued.then(
+				() => "admitted",
+				(error: unknown) => error,
+			);
+			void outcome.finally(() => {
+				settled = true;
+			});
+			// The sibling holds the only slot, so the member cannot be admitted; abort until it reaches the queue.
+			while (!settled) {
+				f.contract.abort("queued-member");
+				await setImmediate();
+			}
+			ok((await outcome) instanceof AdmissionCanceledError);
+			strictEqual(capacityLeaseUsage().global, 1);
+			strictEqual(f.workers.length, 1, "the canceled member never launched");
+		} finally {
+			await f.stop();
+		}
+	});
+
+	it("a lost member lease stops that member alone", async (context) => {
+		const beat = captureCapacityHeartbeat(context);
+		const f = await fixture();
+		try {
+			const first = await f.contract.dispatch({ ...f.request, lineage });
+			await f.contract.dispatch({ ...f.request, lineage });
+			const lost = storedLeases().find((lease) => lease.assignmentId === first.runId);
+			ok(lost);
+			releaseCapacityLease(lost.leaseId);
+			beat();
+			const receipt = await first.finalPromise;
+			strictEqual(receipt.outcome, "canceled");
+			match(receipt.outcomeDetail ?? "", /capacity lost/u);
+			deepStrictEqual(
+				f.workers.map((worker) => worker.aborts()),
+				[1, 0],
 			);
 		} finally {
 			await f.stop();

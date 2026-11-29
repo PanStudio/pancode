@@ -40,9 +40,8 @@ export function createControlRoots(rt: DispatchRuntime) {
 		operation.then(settled, settled);
 	}
 
-	function lineageFor(req: DispatchRequest, runId: string): RunLineage {
-		const lineage = req.lineage ? { ...req.lineage } : { parentRunId: null, rootRunId: runId, attempt: 0, depth: 0 };
-		assignmentRootsByAttempt.set(runId, lineage.rootRunId);
+	/** The attempt `lineage` continues, if any. */
+	function continuedAttempt(req: DispatchRequest, lineage: RunLineage) {
 		const parent = lineage.parentRunId === null ? undefined : controlAttempts.get(lineage.parentRunId);
 		// Repair ordinals and fleet ancestry do not establish a retry. Only a
 		// known consecutive attempt of the same reservation member can do so.
@@ -53,13 +52,29 @@ export function createControlRoots(rt: DispatchRuntime) {
 			parent.lineage.attempt + 1 === lineage.attempt &&
 			parent.reservation?.ownerId === req.reservation?.ownerId &&
 			parent.reservation?.memberId === req.reservation?.memberId;
-		const priorControl =
-			continuesParent && lineage.parentRunId !== null ? controlRootsByAttempt.get(lineage.parentRunId) : undefined;
-		controlRootsByAttempt.set(runId, priorControl ?? runId);
+		return continuesParent ? parent : undefined;
+	}
+
+	/**
+	 * The control root attempt `runId` of `req` runs under, known before it launches: its parent's when it continues
+	 * a member, else its own id. A member's capacity lease is keyed by it.
+	 */
+	function controlRootForAttempt(req: DispatchRequest, runId: string): string {
+		const parentRunId = req.lineage?.parentRunId ?? null;
+		if (req.lineage === undefined || parentRunId === null || continuedAttempt(req, req.lineage) === undefined)
+			return runId;
+		return controlRootsByAttempt.get(parentRunId) ?? runId;
+	}
+
+	function lineageFor(req: DispatchRequest, runId: string): RunLineage {
+		const lineage = req.lineage ? { ...req.lineage } : { parentRunId: null, rootRunId: runId, attempt: 0, depth: 0 };
+		assignmentRootsByAttempt.set(runId, lineage.rootRunId);
+		const parent = continuedAttempt(req, lineage);
+		controlRootsByAttempt.set(runId, controlRootForAttempt(req, runId));
 		controlAttempts.set(runId, {
 			lineage,
 			reservation: req.reservation,
-			maxRetries: continuesParent ? parent.maxRetries : rt.retry.assignmentPolicyFor(req).maxRetries,
+			maxRetries: parent !== undefined ? parent.maxRetries : rt.retry.assignmentPolicyFor(req).maxRetries,
 		});
 		return lineage;
 	}
@@ -77,34 +92,26 @@ export function createControlRoots(rt: DispatchRuntime) {
 	}
 
 	/**
-	 * A renewal found an assignment's lease gone from the shared store, so its
-	 * slot may already run someone else's worker. Every member that owns the
-	 * assignment is stopped through its own control root: the assignment id of
-	 * a fleet names several members and `abort` refuses it, while a control
-	 * root reaches the member's live attempt, its queued retry and a retry
+	 * A renewal found a member's lease gone from the shared store, so its slot
+	 * may already run someone else's worker. The lease is keyed by the member's
+	 * control root, which reaches its live attempt, its queued retry and a retry
 	 * still in admission, and leaves finalization, receipts and settlement to
-	 * their usual owners. A run that starts after this sweep is stopped where
-	 * it enters `active`, through `lostLeaseDetail`.
+	 * their usual owners; its siblings hold leases of their own and keep running.
+	 * A run that starts after this is stopped where it enters `active`, through
+	 * `lostLeaseDetail`.
 	 */
-	function stopLostCapacityOwners(assignmentId: string, detail: string): void {
-		const roots = new Set<string>();
-		for (const [attempt, root] of assignmentRootsByAttempt) {
-			if (root === assignmentId) roots.add(controlRootOf(attempt));
-		}
-		for (const run of rt.runs.active.values()) {
-			if (run.lineage.rootRunId === assignmentId) roots.add(controlRootOf(run.runId));
-		}
-		for (const root of roots) {
-			// An aborted or stall-killed run already carries its own cause and its
-			// retries are already refused; a run on its merge card has no worker left.
-			// Aborting again would relabel or cancel work that holds no endpoint slot.
-			const current = currentAssignmentRun(root);
-			if (current !== null && (current.aborted || current.stallKilled || current.awaitingOperator === true)) continue;
-			try {
-				rt.contract.contract.abort(root, { cause: "capacity", detail });
-			} catch (error) {
-				reportDispatchDiagnostic(`stop member ${root} after lost capacity`, error);
-			}
+	function stopLostCapacityOwner(controlRoot: string, detail: string): void {
+		// A member whose first attempt never reached a run has nothing to stop.
+		if (!controlAttempts.has(controlRoot)) return;
+		// An aborted or stall-killed run already carries its own cause and its
+		// retries are already refused; a run on its merge card has no worker left.
+		// Aborting again would relabel or cancel work that holds no endpoint slot.
+		const current = currentAssignmentRun(controlRoot);
+		if (current !== null && (current.aborted || current.stallKilled || current.awaitingOperator === true)) return;
+		try {
+			rt.contract.contract.abort(controlRoot, { cause: "capacity", detail });
+		} catch (error) {
+			reportDispatchDiagnostic(`stop member ${controlRoot} after lost capacity`, error);
 		}
 	}
 
@@ -155,6 +162,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 		canceledControlRoots,
 		controlAttempts,
 		controlRootFor,
+		controlRootForAttempt,
 		controlRootOf,
 		controlRootsByAttempt,
 		currentAssignmentRun,
@@ -162,7 +170,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 		memberWork,
 		ownerAncestors,
 		steerCanceledRoots,
-		stopLostCapacityOwners,
+		stopLostCapacityOwner,
 		trackMemberWork,
 	};
 }

@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainName } from "../../src/core/domain-loader.js";
@@ -122,6 +123,87 @@ function holdCapacityLockAsPeer(): () => void {
 	mkdirSync(dirname(lockPath), { recursive: true });
 	writeFileSync(lockPath, `${JSON.stringify({ host: hostname(), pid: process.ppid, at: new Date().toISOString() })}\n`);
 	return () => rmSync(lockPath, { force: true });
+}
+
+const CAPTURED_HEARTBEAT_MS = 3_600_000;
+
+/** The controller's heartbeat, run on demand: its interval is captured so no test waits on a timer. */
+function captureHeartbeat(t: TestContext): () => void {
+	const beats: Array<() => void> = [];
+	const realSetInterval = globalThis.setInterval;
+	t.mock.method(
+		globalThis,
+		"setInterval",
+		(callback: (...args: unknown[]) => void, delay: number, ...args: unknown[]) => {
+			if (delay === CAPTURED_HEARTBEAT_MS) beats.push(() => callback(...args));
+			return realSetInterval(callback, delay, ...args);
+		},
+	);
+	return () => {
+		strictEqual(beats.length, 1, "one controller heartbeat was captured");
+		beats[0]?.();
+	};
+}
+
+function storedLeaseIds(): string[] {
+	return readCapacityStateUnsafe().leases.map((lease) => lease.leaseId);
+}
+
+/** Hold the next async write of the capacity store before it prepares its file, after it read its snapshot. */
+function gateNextCapacityStoreWrite(): { reached: Promise<void>; open: () => void; restore: () => void } {
+	const realOpen = fsPromises.open;
+	const storeDir = dirname(capacityStateLockPath());
+	let reach = (): void => {};
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	let open = (): void => {};
+	const opened = new Promise<void>((resolve) => {
+		open = resolve;
+	});
+	let armed = true;
+	fsPromises.open = (async (...args: Parameters<typeof fsPromises.open>) => {
+		if (armed && dirname(String(args[0])) === storeDir) {
+			armed = false;
+			reach();
+			await opened;
+		}
+		return realOpen(...args);
+	}) as typeof fsPromises.open;
+	syncBuiltinESMExports();
+	return {
+		reached,
+		open,
+		restore: () => {
+			open();
+			fsPromises.open = realOpen;
+			syncBuiltinESMExports();
+		},
+	};
+}
+
+/** Fail the capacity store's next rename once with EIO, once armed. */
+function failNextCapacityStoreRename(): { arm: () => void; restore: () => void } {
+	const realRename = fs.renameSync;
+	const statePath = capacityStateLockPath();
+	let armed = false;
+	fs.renameSync = (from: fs.PathLike, to: fs.PathLike): void => {
+		if (armed && String(to) === statePath) {
+			armed = false;
+			throw Object.assign(new Error("EIO: i/o error, rename"), { code: "EIO" });
+		}
+		realRename(from, to);
+	};
+	syncBuiltinESMExports();
+	return {
+		arm: () => {
+			armed = true;
+		},
+		restore: () => {
+			fs.renameSync = realRename;
+			syncBuiltinESMExports();
+		},
+	};
 }
 
 async function settledWithin<T>(promise: Promise<T>, turns: number): Promise<boolean> {
@@ -2589,31 +2671,117 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
-	it("admits a fleet's next step on a lease of its own while the previous step's durable release is still landing", async () => {
-		// Fleet steps share their root's assignment id. The settled step's release
-		// is async; a step admitted before it lands would share the doomed lease and
-		// be stopped as "capacity lost" at the next heartbeat.
+	it("grants a re-admitted assignment a fresh lease while its release is landing; that release then deletes nothing", async (t) => {
+		// Deliberate change from c6db8924a: admission no longer waits for the release. The grant's own write deletes
+		// the let-go lease, so the release's commit conflicts, retries, finds nothing and resolves false.
+		const beat = captureHeartbeat(t);
 		const lost: string[] = [];
 		const controller = createCapacityAdmissionController({
 			limits: () => ({ global: 2, nodes: { local: 2 }, endpoints: {} }),
-			heartbeatMs: 5,
+			heartbeatMs: CAPTURED_HEARTBEAT_MS,
 			onLeaseLost: (lease) => lost.push(lease.leaseId),
 		});
+		const gate = gateNextCapacityStoreWrite();
 		try {
-			const build = await controller.admit({ assignmentId: "fleet-root", nodeId: "local" });
-			const releasing = controller.releaseAssignmentAsync("fleet-root");
-			const review = await controller.admit({ assignmentId: "fleet-root", nodeId: "local" });
-			strictEqual(await releasing, true);
-			ok(review.lease.leaseId !== build.lease.leaseId, "the next step holds a fresh lease");
-			deepStrictEqual(
-				readCapacityStateUnsafe().leases.map((lease) => lease.leaseId),
-				[review.lease.leaseId],
-			);
-			await sleep(40);
-			deepStrictEqual(lost, []);
-			strictEqual(controller.lostLeaseDetail(review.lease.leaseId), null);
-			strictEqual(controller.releaseAssignment("fleet-root"), true);
+			const first = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			const releasing = controller.releaseAssignmentAsync("member");
+			await gate.reached;
+			const second = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			ok(second.lease.leaseId !== first.lease.leaseId, "the re-admitted assignment holds a fresh lease");
+			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId], "the grant deleted the let-go lease");
+			gate.open();
+			strictEqual(await releasing, false, "the release found nothing left to delete");
+			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId]);
+			// A second release after the re-grant frees the new lease, not the settled one.
+			strictEqual(await controller.releaseAssignmentAsync("member"), true);
+			deepStrictEqual(storedLeaseIds(), []);
+			const third = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			beat();
+			await controller.stop();
+			deepStrictEqual(lost, [], "no heartbeat loses the live lease");
+			deepStrictEqual(storedLeaseIds(), [third.lease.leaseId]);
 		} finally {
+			gate.restore();
+			await controller.stop();
+		}
+	});
+
+	it("deletes a lease whose durable release failed in the next grant's write, so a full host admits at once", async (t) => {
+		const beat = captureHeartbeat(t);
+		const lost: string[] = [];
+		const releaseErrors: string[] = [];
+		const controller = createCapacityAdmissionController({
+			limits: () => ({ global: 1, nodes: { local: 1 }, endpoints: {} }),
+			heartbeatMs: CAPTURED_HEARTBEAT_MS,
+			onLeaseLost: (lease) => lost.push(lease.leaseId),
+			onReleaseError: (leaseId) => releaseErrors.push(leaseId),
+		});
+		const failRename = failNextCapacityStoreRename();
+		try {
+			const a = await controller.admit({ assignmentId: "a", nodeId: "local" });
+			failRename.arm();
+			strictEqual(await controller.releaseAssignmentAsync("a"), false, "the durable release failed");
+			deepStrictEqual(releaseErrors, [a.lease.leaseId]);
+			deepStrictEqual(storedLeaseIds(), [a.lease.leaseId], "the dead lease still fills the only slot");
+			const b = await controller.admit({ assignmentId: "b", nodeId: "local" });
+			deepStrictEqual(storedLeaseIds(), [b.lease.leaseId], "the grant deleted the dead lease");
+			beat();
+			await controller.stop();
+			deepStrictEqual(storedLeaseIds(), [b.lease.leaseId], "the heartbeat's retry deleted nothing");
+			deepStrictEqual(lost, []);
+			deepStrictEqual(releaseErrors, [a.lease.leaseId]);
+		} finally {
+			failRename.restore();
+			await controller.stop();
+		}
+	});
+
+	it("never re-adopts a lease whose durable release failed when its assignment is admitted again", async (t) => {
+		const beat = captureHeartbeat(t);
+		const lost: string[] = [];
+		const controller = createCapacityAdmissionController({
+			limits: () => ({ global: 2, nodes: { local: 2 }, endpoints: {} }),
+			heartbeatMs: CAPTURED_HEARTBEAT_MS,
+			onLeaseLost: (lease) => lost.push(lease.leaseId),
+		});
+		const failRename = failNextCapacityStoreRename();
+		try {
+			const first = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			failRename.arm();
+			strictEqual(await controller.releaseAssignmentAsync("member"), false);
+			const second = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			ok(second.lease.leaseId !== first.lease.leaseId, "the stored dead lease is not renewed for the new attempt");
+			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId]);
+			beat();
+			await controller.stop();
+			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId], "the heartbeat's retry deleted nothing");
+			deepStrictEqual(lost, []);
+		} finally {
+			failRename.restore();
+			await controller.stop();
+		}
+	});
+
+	it("keeps a re-granted assignment's plan slot when its earlier release lands late", async () => {
+		const controller = createCapacityAdmissionController({
+			limits: () => ({ global: 4, nodes: { local: 4 }, endpoints: {} }),
+			reservedPlanPeak: () => 1,
+		});
+		const gate = gateNextCapacityStoreWrite();
+		try {
+			await controller.admit({ assignmentId: "member", nodeId: "local", planId: "plan" });
+			const releasing = controller.releaseAssignmentAsync("member");
+			await gate.reached;
+			await controller.admit({ assignmentId: "member", nodeId: "local", planId: "plan" });
+			const sibling = controller.admit({ assignmentId: "sibling", nodeId: "local", planId: "plan" });
+			gate.open();
+			strictEqual(await releasing, false);
+			strictEqual(await settledWithin(sibling, 4), false, "the plan's one slot stays with the re-granted member");
+			strictEqual(await controller.releaseAssignmentAsync("member"), true);
+			strictEqual((await sibling).lease.assignmentId, "sibling");
+			strictEqual(controller.releaseAssignment("sibling"), true);
+		} finally {
+			gate.restore();
 			await controller.stop();
 		}
 	});
