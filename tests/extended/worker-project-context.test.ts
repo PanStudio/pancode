@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { ok, rejects, strictEqual } from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { match, ok, rejects, strictEqual } from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainName } from "../../src/core/domain-loader.js";
 import { sha256Hex } from "../../src/core/hash.js";
+import { projectPythonLine } from "../../src/core/project-python.js";
 import type { ContextContract } from "../../src/domains/context/contract.js";
 import { renderPromptContext } from "../../src/domains/context/prompt-context.js";
-import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
+import {
+	buildDynamicPromptMessages,
+	readWorkspaceRootFacts,
+} from "../../src/domains/dispatch/worker-dynamic-prompt.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -151,6 +155,30 @@ test("derived verification remains gated while authored verification prose is un
 			strictEqual(raw[0]?.body.includes("Derived convention"), false);
 			strictEqual(raw[0]?.body.includes("DERIVED CHECK"), false);
 		}
+	} finally {
+		env.restore();
+	}
+});
+
+test("workspace facts name the project's Python runner: uv first, then the .venv interpreter, else nothing", async () => {
+	const env = await isolatePancodeEnv("pancode-project-python-");
+	try {
+		const root = join(env.dir, "classroom");
+		mkdirSync(join(root, ".venv", "bin"), { recursive: true });
+		mkdirSync(join(root, ".venv", "Scripts"), { recursive: true });
+		strictEqual(readWorkspaceRootFacts(root).python, null);
+		writeFileSync(join(root, ".venv", "bin", "python"), "");
+		writeFileSync(join(root, ".venv", "Scripts", "python.exe"), "");
+		match(projectPythonLine(root, "linux") ?? "", /interpreter is `\.venv\/bin\/python`/u);
+		match(projectPythonLine(root, "win32") ?? "", /interpreter is `\.venv\\Scripts\\python\.exe`/u);
+		writeFileSync(join(root, "pyproject.toml"), "");
+		match(
+			projectPythonLine(root, "linux") ?? "",
+			/\.venv\/bin\/python/u,
+			"a pyproject without uv.lock is not a uv project",
+		);
+		writeFileSync(join(root, "uv.lock"), "");
+		match(readWorkspaceRootFacts(root).python ?? "", /^Python: a uv project .*`uv run python \.\.\.`/u);
 	} finally {
 		env.restore();
 	}

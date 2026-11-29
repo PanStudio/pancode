@@ -118,7 +118,8 @@ export interface ToolPresentation {
 	readonly took: string | null;
 	readonly failed: boolean;
 	/**
-	 * The call ended without breaking: it was not approved, or it delegated a run that was stopped.
+	 * The call ended without breaking: it was not approved, it delegated a run that was stopped, or it was a verify in a
+	 * workspace that declares no check.
 	 * Its row reads that outcome in the neutral tone with a dash, never as a failure.
 	 */
 	readonly ended: boolean;
@@ -361,6 +362,14 @@ export function stoppedRun(
 	if (item.status === "cancelled") return true;
 	const outcome = str(wire.details?.outcome);
 	return (item.status === "failed" || wire.isError) && (outcome === "canceled" || outcome === "cancelled");
+}
+
+/**
+ * Whether a `verify` call found no check declared or derivable in the workspace. Its result stays an error so it never
+ * reads as a pass (`src/tools/verify/index.ts`), but nothing ran and nothing failed.
+ */
+export function noChecksDeclared(name: string, wire: Pick<ToolWire, "details">): boolean {
+	return name === "verify" && wire.details?.noChecksDeclared === true;
 }
 
 /**
@@ -834,7 +843,8 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 				);
 	const headline = truncateHeadline(presentable(rawHeadline, options.workspaceRoot)) || (fallback as string);
 	const settled = isSettledStatus(item.status);
-	const failed = item.status === "failed" || wire.isError;
+	const noChecks = noChecksDeclared(name, wire);
+	const failed = (item.status === "failed" || wire.isError) && !noChecks;
 
 	const facts: ToolFact[] = [];
 	let note: string | null = null;
@@ -944,22 +954,24 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 		steps,
 		headline,
 		body: kind.body,
-		tone: refused || stopped ? "neutral" : awaiting ? "warn" : toneFor(item.status, wire.isError),
+		tone: refused || stopped || noChecks ? "neutral" : awaiting ? "warn" : toneFor(item.status, wire.isError),
 		// A result that reports an error is a failure even when its frame said completed.
 		statusLabel: refused
 			? declinedLabel(options.decision)
 			: stopped
 				? "Canceled"
-				: wire.isError && item.status === "completed"
-					? "Failed"
-					: // A call held for the operator's answer is not queued or running: it waits on them.
-						awaiting
-						? "Waiting for approval"
-						: (STATUS_LABEL[item.status] ?? item.status),
+				: noChecks
+					? "No checks declared"
+					: wire.isError && item.status === "completed"
+						? "Failed"
+						: // A call held for the operator's answer is not queued or running: it waits on them.
+							awaiting
+							? "Waiting for approval"
+							: (STATUS_LABEL[item.status] ?? item.status),
 		settled,
 		took: settled && item.durationMs !== undefined ? formatDuration(item.durationMs) : null,
 		failed,
-		ended: refused || stopped,
+		ended: refused || stopped || noChecks,
 		facts,
 		note,
 		locations: (item.locations ?? []).map((location) => ({
