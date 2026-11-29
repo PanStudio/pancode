@@ -55,7 +55,9 @@ class RepeatedArgumentRun {
 
 // Pi's argument parser stops reading at the end of the first complete JSON value, so a model that keeps decoding
 // after it closed the object streams text nobody reads; one ran 190 KB past a 1.9 KB call for 23 minutes, under the
-// repeat and byte bounds. Whitespace or a stray newline after the value fits well inside this slack.
+// repeat and byte bounds. Whitespace or a stray newline after the value fits well inside this slack. A model that
+// emits two concatenated JSON values in one call is stopped too once the second passes the slack; Pi used to run the
+// first and drop the rest.
 const TRAILING_ARGUMENT_SLACK_BYTES = 4 * 1024;
 
 /**
