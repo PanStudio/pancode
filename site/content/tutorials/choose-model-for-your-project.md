@@ -25,7 +25,7 @@ On first setup, Guided setup asks what you have. Choose by where the model input
 | A setup file from my lab or team | The connections the file names | A path or https address someone gave you |
 :::
 
-When setup finds a route first, such as a provider key in your environment or a model server on a default local port, it lists that route before asking. A subscription-backed route has its own authentication and usage conditions; it is not interchangeable with an API account. The [connection guide](/docs/guide/configuration-and-targets.html) covers each route.
+When setup finds a route first, such as a provider key in your environment or a model server on a default local port, it lists that route before asking. A subscription-backed route has its own authentication and usage conditions; it is not interchangeable with an API account. The [connection guide](/docs/guide/configuration-and-connections.html) covers each route.
 
 ::: diagram model-placement
 :::
@@ -107,7 +107,7 @@ Vision support depends on the model and the route. A model advertised as multimo
 
 ::: next
 - [See what a session cost and what a run did](/tutorials/see-what-a-session-cost-and-what-a-run-did.html)
-- [Connection guide](/docs/guide/configuration-and-targets.html)
+- [Connection guide](/docs/guide/configuration-and-connections.html)
 - [Install PanCode](/#start)
 - [How the drivers work](/research/drivers.html)
 :::

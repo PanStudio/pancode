@@ -236,7 +236,7 @@ delegation agents ignore native routing, so `fleet.agentProfiles` cannot bind
 them, and a dispatch to one that carries an agent profile or agent runtime is
 refused rather than dropped. `pancode connections profile` lists, sets,
 removes, renames, binds and unbinds profiles from the shell
-([connections.ts](../../src/cli/connections.ts)); [configuration-and-targets.md](configuration-and-targets.md) owns the
+([connections.ts](../../src/cli/connections.ts)); [configuration-and-connections.md](configuration-and-connections.md) owns the
 settings layers.
 
 Saved fleet routing is operator-owned. `fleet.default`, `fleet.profiles`,
@@ -777,7 +777,7 @@ Native workers of one batch that share a prompt prefix do not all start at once.
 first one starts, and the others start when it streams its first token, when it settles
 or after 15 seconds, whichever comes first, so they read the prompt cache it wrote. Every
 handle of the batch still returns at once. `fleet.staggerSharedPrefix: false` turns the
-wait off ([configuration-and-targets.md](configuration-and-targets.md)).
+wait off ([configuration-and-connections.md](configuration-and-connections.md)).
 
 ### Job table and the reviewer recipe
 

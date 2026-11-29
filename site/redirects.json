@@ -25,7 +25,7 @@
 	"/docs/architecture/worker-context.html": "/docs/guide/fleet-dispatch.html",
 	"/docs/architecture/worker-dispatch-mechanics.html": "/docs/guide/fleet-dispatch.html#when-a-worker-stops-or-fails",
 	"/docs/architecture/prompt-envelope-and-tools.html": "/docs/guide/tool-usage.html#how-tools-reach-the-model",
-	"/docs/architecture/provider-adapter-cookbook.html": "/docs/guide/configuration-and-targets.html#servers-without-a-built-in-runtime",
+	"/docs/architecture/provider-adapter-cookbook.html": "/docs/guide/configuration-and-connections.html#servers-without-a-built-in-runtime",
 	"/docs/architecture/pi-boundary.html": "/docs/guide/interop.html#built-on-the-pi-sdk",
 	"/docs/architecture/acp.html": "/docs/guide/interop.html#connect-an-acp-frontend",
 	"/docs/architecture/architecture.html": "/#what",
@@ -34,8 +34,8 @@
 	"/docs/architecture/dispatch-architecture-rationale.html": "/docs/guide/fleet-dispatch.html",
 	"/docs/architecture/observability.html": "/tutorials/see-what-a-session-cost-and-what-a-run-did.html",
 	"/docs/architecture/context-working-set.html": "/docs/guide/context-continuity.html",
-	"/docs/architecture/model-catalog.html": "/docs/guide/configuration-and-targets.html",
-	"/docs/architecture/alcf-provider.html": "/docs/guide/configuration-and-targets.html",
+	"/docs/architecture/model-catalog.html": "/docs/guide/configuration-and-connections.html",
+	"/docs/architecture/alcf-provider.html": "/docs/guide/configuration-and-connections.html",
 	"/docs/architecture/middleware-and-components.html": "/docs/guide/harness-extensions.html",
 	"/docs/architecture/dispatch-typed-intent.html": "/docs/guide/fleet-dispatch.html",
 	"/docs/architecture/artifact-placement.html": "/docs/guide/environment-variables.html",
@@ -45,5 +45,6 @@
 	"/docs/guide/authoring-plugins.html": "/docs/guide/plugins.html",
 	"/docs/guide/extensions-and-sharing.html": "/docs/guide/harness-extensions.html",
 	"/docs/guide/slurm.html": "/docs/guide/hpc-clusters.html",
-	"/tutorials/submit-a-slurm-job.html": "/docs/guide/hpc-clusters.html"
+	"/tutorials/submit-a-slurm-job.html": "/docs/guide/hpc-clusters.html",
+	"/docs/guide/configuration-and-targets.html": "/docs/guide/configuration-and-connections.html"
 }

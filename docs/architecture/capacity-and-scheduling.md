@@ -219,7 +219,7 @@ The setting is a finite number of at least 0. Settings validation rejects a nega
 
 A headless `pancode run --max-cost-usd N` adds a run-local cap measured from that run's starting priced spend. [budget.ts](../../src/domains/scheduling/budget.ts) resolves it against any lower positive configured session ceiling; `sessionCostUsd: 0` does not disable the explicit run cap. Main-agent, compaction and dispatched-worker paid requests are admitted below that cap, and running workers are stopped when it is reached. Calls already in flight can overshoot it, and unpriced routes are not bounded by it ([run.ts](../../src/cli/run.ts)). This admission gate is separate from advisory whole-plan reservation cost estimates.
 
-The settings contract is in [safety-model.md](safety-model.md), and pricing provenance is in [configuration-and-targets.md](../guide/configuration-and-targets.md).
+The settings contract is in [safety-model.md](safety-model.md), and pricing provenance is in [configuration-and-connections.md](../guide/configuration-and-connections.md).
 
 ---
 

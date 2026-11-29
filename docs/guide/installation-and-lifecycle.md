@@ -421,7 +421,7 @@ for 24 hours; `pancode panes install` retries at any time.
 
 A returning user whose home already exists but has no saved chat route is not
 sent back through configure when a route can be detected; the contract is in
-[configuration and connections](configuration-and-targets.md), and the code is
+[configuration and connections](configuration-and-connections.md), and the code is
 [detect-chat-routes.ts](../../src/cli/detect-chat-routes.ts). A saved chat route
 that cannot be used is kept: with no model or a runtime that cannot drive the main
 agent, startup exits 2 and names `pancode configure`, and with a missing
@@ -1144,7 +1144,7 @@ whatever is left. A partial delete never reports global success.
 `pancode configure` is the guided setup and the settings editor. Its launcher
 (**Guided setup**, **Connect by endpoint**, **Settings**), the
 seven settings areas and the first-run, add-connection, edit-connection and
-cancellation paths are described in [configuration and connections](configuration-and-targets.md).
+cancellation paths are described in [configuration and connections](configuration-and-connections.md).
 An unconfigured interactive `pancode` opens this launcher and continues into
 chat after a successful setup.
 
