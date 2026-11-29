@@ -220,7 +220,7 @@ test("export reaches the host, and says so when the host has no transcript", asy
 	const wired = await invokeAcpCommand(
 		{ command: "export", argv: ["out.md"] },
 		host({
-			exportTranscript: (path) => {
+			exportTranscript: ({ path }) => {
 				seen.push(path);
 			},
 		}),

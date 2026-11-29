@@ -14,6 +14,7 @@ import { makeDirectory } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import { runOperatorRecall } from "../../domains/context/working-set/operator-recall.js";
+import { writePromptExport } from "../../domains/session/transcript-export.js";
 import { stripTerminalSequences } from "../../engine/tui.js";
 import { withContinuityReplay } from "../../session-control/model-session-replay.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
@@ -70,10 +71,31 @@ export function createSlashOperations(
 	const { submitExpanded, admitChat } = scope.submit;
 	let activeContextInit = false;
 	return {
-		exportTranscript: (pathArg) => {
+		exportTranscript: ({ path: pathArg, prompts }) => {
 			const sessionId = deps.chat.getSessionId();
 			if (!sessionId) {
 				appendCommandNotice("error", "[/export] no active session to export");
+				return;
+			}
+			if (prompts) {
+				try {
+					const result = writePromptExport({
+						sessions: [
+							{
+								sessionId,
+								name: deps.session?.current()?.name ?? null,
+								entries: deps.readStructuredEntries(sessionId),
+								leafTurnId: deps.session?.leafId(sessionId) ?? null,
+							},
+						],
+						cwd: cwd(),
+						...(deps.now ? { now: deps.now } : {}),
+						...(pathArg === undefined ? {} : { path: pathArg }),
+					});
+					appendCommandNotice(result.level, `[/export] ${result.text}`);
+				} catch (err) {
+					appendCommandNotice("error", `[/export] ${err instanceof Error ? err.message : String(err)}`);
+				}
 				return;
 			}
 			// The async body runs synchronously up to its first await, so the capture below still happens at dispatch and a

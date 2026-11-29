@@ -18,6 +18,7 @@ import { pageColorVars } from "../../core/page-palette.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { expandChainMessages } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { displayToolCall } from "../../tools/gateway-display.js";
@@ -27,11 +28,13 @@ import { filterEntriesToActivePath } from "./tree/active-path.js";
 
 const MAX_ARGS_CHARS = 4000;
 const MAX_RESULT_CHARS = 8000;
+const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set([ToolNames.Write, ToolNames.Edit]);
 
 export type TranscriptBlock =
-	| { kind: "request"; text: string }
+	| { kind: "request"; text: string; at: string }
 	| { kind: "response"; text: string; reasoning: boolean; model: string | null }
-	| { kind: "tool"; name: string; args: string; viaGateway: boolean }
+	/** `changed` is the file a `write` or `edit` call named, as the call named it. */
+	| { kind: "tool"; name: string; args: string; viaGateway: boolean; changed: string | null }
 	| { kind: "result"; name: string; text: string; failed: boolean; viaGateway: boolean }
 	| { kind: "note"; title: string; text: string };
 
@@ -130,7 +133,7 @@ export function transcriptBlocks(input: TranscriptExportInput): { blocks: Transc
 			// Middleware continuations are provider context, not the operator's words.
 			if (payload?.synthetic === true) continue;
 			turns += 1;
-			blocks.push({ kind: "request", text: messageText(entry).text });
+			blocks.push({ kind: "request", text: messageText(entry).text, at: entry.timestamp });
 			continue;
 		}
 		if (entry.role === "assistant") {
@@ -151,10 +154,15 @@ export function transcriptBlocks(input: TranscriptExportInput): { blocks: Transc
 						: "tool";
 			const call = displayToolCall(wireName, payload?.args);
 			const shown = { name: call.toolName, viaGateway: call.viaGateway || chainStep };
+			const callArgs = call.viaGateway ? call.args : payload?.args;
 			const block: TranscriptBlock = {
 				kind: "tool",
 				...shown,
-				args: clip(JSON.stringify((call.viaGateway ? call.args : payload?.args) ?? {}, null, 2), MAX_ARGS_CHARS),
+				args: clip(JSON.stringify(callArgs ?? {}, null, 2), MAX_ARGS_CHARS),
+				changed:
+					FILE_CHANGE_TOOLS.has(call.toolName) && isRecord(callArgs) && typeof callArgs.path === "string"
+						? callArgs.path
+						: null,
 			};
 			if (toolCallId !== null) {
 				shownCalls.set(toolCallId, shown);
@@ -217,6 +225,117 @@ export function renderTranscriptMarkdown(input: TranscriptExportInput): { text: 
 		if (block.kind === "note") lines.push(`> **${block.title}**`, "", fenced(block.text, "text"), "");
 	}
 	return { text: `${lines.join("\n")}\n`, turns };
+}
+
+export interface PromptListSession {
+	sessionId: string;
+	name: string | null;
+	entries: ReadonlyArray<SessionEntry>;
+	/** The leaf the session is on; null replays the whole file. */
+	leafTurnId: string | null;
+}
+
+/** The operator's calendar date, `YYYY-MM-DD`. */
+function localDate(at: Date): string {
+	return [at.getFullYear(), String(at.getMonth() + 1).padStart(2, "0"), String(at.getDate()).padStart(2, "0")].join("-");
+}
+
+function localMinute(iso: string): string {
+	const at = new Date(iso);
+	if (Number.isNaN(at.getTime())) return iso;
+	return `${localDate(at)} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * The operator's own requests on each session's active branch, numbered across sessions so an appendix can cite
+ * "P7": when it was asked, the model that answered and the files that turn wrote or edited. Replies, tool output and
+ * reasoning stay out, which is what a course deliverable or a review of how work was steered needs. A path inside
+ * `cwd` shows relative to it, so the file carries no home directory.
+ */
+export function renderPromptList(input: {
+	exportedAt: string;
+	cwd: string;
+	sessions: ReadonlyArray<PromptListSession>;
+}): { text: string; prompts: number; sessions: number } {
+	const body: string[] = [];
+	let prompts = 0;
+	let sessions = 0;
+	for (const session of input.sessions) {
+		const { blocks } = transcriptBlocks({
+			sessionId: session.sessionId,
+			exportedAt: input.exportedAt,
+			entries: session.entries,
+			leafTurnId: session.leafTurnId,
+		});
+		const requests = blocks.filter((block) => block.kind === "request");
+		if (requests.length === 0) continue;
+		sessions += 1;
+		body.push(`## Session ${session.name ?? session.sessionId} · ${localMinute(requests[0]?.at ?? "").slice(0, 10)}`, "");
+		for (let index = 0; index < blocks.length; index += 1) {
+			const block = blocks[index];
+			if (block?.kind !== "request") continue;
+			prompts += 1;
+			let model: string | null = null;
+			const changed = new Set<string>();
+			for (let next = index + 1; next < blocks.length && blocks[next]?.kind !== "request"; next += 1) {
+				const later = blocks[next];
+				if (later?.kind === "response" && model === null) model = later.model;
+				if (later?.kind === "tool" && later.changed !== null) {
+					const shown = relative(input.cwd, resolve(input.cwd, later.changed));
+					changed.add(relativePathEscapes(shown) ? later.changed : shown);
+				}
+			}
+			body.push(`### P${prompts} · ${localMinute(block.at)}${model === null ? "" : ` · ${model}`}`, "");
+			body.push(fenced(block.text, "text"), "");
+			if (changed.size > 0) body.push(`Files changed: ${[...changed].map((path) => `\`${path}\``).join(", ")}`, "");
+		}
+	}
+	const header = [
+		"# PanCode prompts",
+		"",
+		`Exported ${input.exportedAt} · ${prompts} ${prompts === 1 ? "prompt" : "prompts"} from ${sessions} ${sessions === 1 ? "session" : "sessions"}`,
+		"",
+	];
+	return { text: `${[...header, ...body].join("\n")}\n`, prompts, sessions };
+}
+
+/**
+ * `/export --prompts` and `pancode session prompts`: write {@link renderPromptList} where a transcript export goes,
+ * `.pancode/exports/`, unless a path is named. One session names the file after itself; several share the day.
+ */
+export function writePromptExport(input: {
+	sessions: ReadonlyArray<PromptListSession>;
+	cwd: string;
+	path?: string;
+	now?: () => Date;
+}): { level: "success" | "error"; text: string; path: string | null; prompts: number } {
+	const only = input.sessions.length === 1 ? input.sessions[0] : undefined;
+	if (input.sessions.length === 0) return { level: "error", text: "no session to export", path: null, prompts: 0 };
+	const exportedAt = input.now?.() ?? new Date();
+	const requested = input.path?.trim() ?? "";
+	const target = resolve(
+		input.cwd,
+		requested.length > 0
+			? requested
+			: join(
+					".pancode",
+					"exports",
+					only ? `${only.sessionId}-${localDate(exportedAt)}-prompts.md` : `prompts-${localDate(exportedAt)}.md`,
+				),
+	);
+	const rendered = renderPromptList({ exportedAt: exportedAt.toISOString(), cwd: input.cwd, sessions: input.sessions });
+	if (requested.length === 0) ensureProjectIgnore(input.cwd);
+	// Prompts are as private as the session files they come from.
+	safeResourceWrite(target, rendered.text, { encoding: "utf8", mode: 0o600 });
+	const shown = relative(input.cwd, target);
+	return {
+		level: "success",
+		text: `wrote ${rendered.prompts} ${rendered.prompts === 1 ? "prompt" : "prompts"} from ${rendered.sessions} ${
+			rendered.sessions === 1 ? "session" : "sessions"
+		} to ${relativePathEscapes(shown) ? target : shown}`,
+		path: target,
+		prompts: rendered.prompts,
+	};
 }
 
 const escapeHtml = (text: string): string =>
@@ -316,11 +435,7 @@ export function writeTranscriptExport(input: {
 	const { sessionId } = input;
 	if (sessionId === null) return { level: "error", text: "no active session to export" };
 	const exportedAt = input.now?.() ?? new Date();
-	const date = [
-		exportedAt.getFullYear(),
-		String(exportedAt.getMonth() + 1).padStart(2, "0"),
-		String(exportedAt.getDate()).padStart(2, "0"),
-	].join("-");
+	const date = localDate(exportedAt);
 	const requested = input.path?.trim() ?? "";
 	const target = resolve(
 		input.cwd,
