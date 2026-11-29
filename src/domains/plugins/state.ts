@@ -40,7 +40,7 @@ import {
 import { readPluginManifest } from "./discovery.js";
 import { passPluginCandidate } from "./discovery-pass.js";
 import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";
-import { isHubKind } from "./hub-types.js";
+import { isHubKind, isPackRequirementRef } from "./hub-types.js";
 import { pluginContentDigest } from "./integrity.js";
 import { pluginBaseDir, pluginDataDir } from "./paths.js";
 import type {
@@ -94,6 +94,11 @@ function readInstallRecord(id: string, entry: unknown): PluginInstallRecord {
 	if (entry.kind !== undefined && !isHubKind(entry.kind)) throw new Error("kind is not a pack kind");
 	if (entry.trust !== undefined && entry.trust !== "trusted" && entry.trust !== "foreign")
 		throw new Error("trust must be trusted or foreign");
+	if (
+		entry.requiredBy !== undefined &&
+		(!Array.isArray(entry.requiredBy) || !entry.requiredBy.every(isPackRequirementRef))
+	)
+		throw new Error("requiredBy must list plugin:<name> or skill:<name> references");
 	readPublisher(entry.publisher);
 	return entry as unknown as PluginInstallRecord;
 }
@@ -699,6 +704,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 						? "foreign"
 						: (options.trust ?? state.installed[manifest.name]?.trust ?? "trusted");
 			const kind = manifest.pancode.kind ?? "plugin";
+			const requiredBy = options.requiredBy ?? state.installed[manifest.name]?.requiredBy;
 			state.installed[manifest.name] = {
 				kind,
 				installedAt: new Date().toISOString(),
@@ -707,6 +713,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				contentDigest: digest,
 				trust,
 				publisher,
+				...(requiredBy?.length ? { requiredBy } : {}),
 			};
 			if (!previouslyInstalled) state.disabled = state.disabled.filter((id) => id !== manifest.name);
 			writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);

@@ -108,10 +108,6 @@ export function effectSentence(step: PlanStep): string {
 	return `${note} Afterwards the ${after.scope} copy is the one in effect, and ${state}.`.trim();
 }
 
-/** True when the only thing stopping the plan is requirements the catalog can supply. */
-export const needsRequirements = (plan: Plan) =>
-	!plan.applicable && plan.steps.some((step) => step.refusal?.startsWith("hub_requirement_missing"));
-
 export function diskSentence(outcome: Outcome): string {
 	const v = outcome.verification;
 	if (!v) return "Nothing was read back from disk.";

@@ -421,16 +421,16 @@ test("with the compiled empty root, refresh refuses without a fetch and discover
 	match(status.out, /"rootKey": false/u);
 });
 
-test("a dry run of an install missing its requirements says it would be refused, in the CLI's words", async (t) => {
+test("a dry run of an install plans its missing requirements first and says which pack requires them", async (t) => {
 	const env = await isolatePancodeEnv("pancode-hub-dry-requires-");
 	t.after(() => env.restore());
 	const preview = await captureHub(["install", "plugin:literature", "--dry-run"]);
 	match(
 		preview.out,
-		/^would refuse install plugin:literature \(user\): .*; rerun with --with-requirements to install skill:arxiv-literature too$/mu,
+		/^planned install skill:arxiv-literature \(user\); required by plugin:literature\nplanned install plugin:literature \(user\)$/mu,
 		preview.out,
 	);
-	doesNotMatch(preview.out, /planned|plan with requirements/u, preview.out);
+	doesNotMatch(preview.out, /would refuse/u, preview.out);
 });
 
 test("after expiry remote rows are withdrawn while installed packs load and stored revocations apply", async (t) => {

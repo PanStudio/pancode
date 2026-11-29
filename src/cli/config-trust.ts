@@ -44,7 +44,7 @@ function packageLines(surface: ProjectTrustSurface, packages: ReadonlyArray<Proj
 	const text = (value: string | null): string => (value === null ? "(none)" : printable(value));
 	const lines = packages.map(
 		(item) =>
-			`  ${item.enabled ? "enabled " : "disabled"}  ${printable(item.id)}  source ${text(item.source)}  origin ${item.origin === null ? "(none)" : escapeC1(item.origin)}  trust ${text(item.trust)}${surface === "plugins" ? `  kind ${text(item.kind)}` : ""}  content ${item.contentDigest?.slice(0, 12) ?? "(unpinned)"}  envelope ${item.envelopeDigest?.slice(0, 12) ?? "(none)"}`,
+			`  ${item.enabled ? "enabled " : "disabled"}  ${printable(item.id)}  source ${text(item.source)}  origin ${item.origin === null ? "(none)" : escapeC1(item.origin)}  trust ${text(item.trust)}${surface === "plugins" ? `  kind ${text(item.kind)}` : ""}  content ${item.contentDigest?.slice(0, 12) ?? "(unpinned)"}  envelope ${item.envelopeDigest?.slice(0, 12) ?? "(none)"}${item.requiredBy.length > 0 ? `  required by ${printable(item.requiredBy.join(", "))}` : ""}`,
 	);
 	// A disabled record can still shadow a user copy of its id, so approval covers it too.
 	return `Project ${surface} to approve. Approval covers every package listed, the disabled ones included:\n${lines.join("\n")}\n`;
