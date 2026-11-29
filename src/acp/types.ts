@@ -241,7 +241,7 @@ export const ACP_TELEMETRY_METHODS = {
 /** A coalesced `telemetry_update` notice, at most 10 Hz and never per token; a client re-reads the topics it shows. */
 export const ACP_TELEMETRY_UPDATE_NOTIFICATION = "_pancode/telemetry/update";
 
-/** Wire bounds on `_pancode/targets/list`: targets per response and model ids per target. */
+/** Wire bounds on `_pancode/connections/list`: connections per response and model ids per connection. */
 export const ACP_MAX_CONNECTIONS = 64;
 export const ACP_CONNECTION_MODEL_LIMIT = 64;
 export const ACP_MAX_CONNECTION_ID_BYTES = 128;
@@ -463,7 +463,7 @@ export const noControls = "^[^\\u0000-\\u001f\\u007f]+$";
 /**
  * The admission reasons this server puts on the wire (CONTRACT C001 §4). The
  * engine's runtime-resolution diagnostics are a larger and faster-moving set
- * (`runtime-target-unsupported`, `runtime-use-unsupported`,
+ * (`runtime-connection-unsupported`, `runtime-use-unsupported`,
  * `required-capability-missing`, …), and a client cannot branch on codes the
  * profile never promised, so anything outside this set is reported as
  * `admission-failed` rather than leaking an engine-internal identifier.

@@ -4,11 +4,11 @@
  * Session-owned live routing state.
  *
  * Saved settings (settings.yaml) are defaults shared by every PanCode process.
- * Live routing for a running session — active orchestrator target/model/
+ * Live routing for a running session — active orchestrator connection/model/
  * thinking, the fleet default used by /run, and the configured model-cycle scope list —
  * is owned by the process that is running the session. Each process seeds its
  * routing from saved settings at boot and afterwards reads everything through
- * an effective view: the shared snapshot (targets, theme, safety, retry, …)
+ * an effective view: the shared snapshot (connections, theme, safety, retry, …)
  * with the session's routing fields overlaid.
  *
  * Interactive routing changes update the session state first (immediate
@@ -86,7 +86,7 @@ export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRou
 
 /**
  * Effective settings view: the shared snapshot with the session's routing
- * overlaid. Everything that resolves a chat or dispatch target, and every UI
+ * overlaid. Everything that resolves a chat or dispatch connection, and every UI
  * surface that displays routing, must read through this view.
  */
 export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: SessionRoutingState): PancodeSettings {
@@ -195,7 +195,7 @@ interface ResumedRoutingPlan {
  * another project, so a resumed session that took it would silently continue
  * on a model it never ran on. The plan restores the session's recorded route
  * instead, field by field: `pinned.route` and `pinned.thinking` mark what an
- * explicit CLI flag already chose, and a recorded target that is no longer
+ * explicit CLI flag already chose, and a recorded connection that is no longer
  * configured keeps the current route and says so rather than failing the turn.
  */
 export function planResumedRouting(
@@ -274,11 +274,11 @@ export function getAtPath(source: Readonly<PancodeSettings>, path: string): unkn
  * id targets a leaf under a known schema object, so this never has to create
  * containers.
  */
-export function setAtPath(connection: PancodeSettings, path: string, value: unknown): void {
+export function setAtPath(target: PancodeSettings, path: string, value: unknown): void {
 	const keys = path.split(".");
 	const last = keys.pop();
 	if (last === undefined) return;
-	let cursor: Record<string, unknown> = connection as unknown as Record<string, unknown>;
+	let cursor: Record<string, unknown> = target as unknown as Record<string, unknown>;
 	for (const key of keys) {
 		const nextCursor = cursor[key];
 		if (nextCursor === null || typeof nextCursor !== "object") return;
@@ -315,10 +315,10 @@ export function mergeRoutingPatchIntoSettings(settings: PancodeSettings, patch: 
  * scoped /settings commit instead of a live diff: a session-only apply moves the
  * routing state first, which would zero out a subsequent diff and make a global
  * save no-op. Only the touched fields are included, so a global save never
- * rewrites routing fields the operator did not change. Target and model travel
- * as a pair in both directions: changing a target carries its rebased model,
- * and changing a model carries the target it was picked on, because a model
- * merged alone into settings.yaml lands beside whatever target the file holds
+ * rewrites routing fields the operator did not change. Connection and model travel
+ * as a pair in both directions: changing a connection carries its rebased model,
+ * and changing a model carries the connection it was picked on, because a model
+ * merged alone into settings.yaml lands beside whatever connection the file holds
  * and names a route that was never chosen. Returns null for non-routing ids.
  */
 export function routingPatchForId(path: string, settings: Readonly<PancodeSettings>): RoutingPatch | null {
@@ -389,16 +389,16 @@ export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<Panc
  * so a /settings edit to, say, retry.maxRetries does not silently rewrite the
  * saved routing defaults with this session's live routing.
  */
-export function restoreRoutingFields(connection: PancodeSettings, source: Readonly<PancodeSettings>): void {
-	connection.chat.connection = source.chat.connection;
-	connection.chat.model = source.chat.model;
-	connection.chat.thinkingLevel = source.chat.thinkingLevel;
-	connection.context.memory.connection = source.context.memory.connection;
-	connection.context.memory.model = source.context.memory.model;
-	connection.fleet.default.connection = source.fleet.default.connection;
-	connection.fleet.default.model = source.fleet.default.model;
-	connection.fleet.default.thinkingLevel = source.fleet.default.thinkingLevel;
-	connection.chat.modelPicker.cycleSet = [...source.chat.modelPicker.cycleSet];
+export function restoreRoutingFields(target: PancodeSettings, source: Readonly<PancodeSettings>): void {
+	target.chat.connection = source.chat.connection;
+	target.chat.model = source.chat.model;
+	target.chat.thinkingLevel = source.chat.thinkingLevel;
+	target.context.memory.connection = source.context.memory.connection;
+	target.context.memory.model = source.context.memory.model;
+	target.fleet.default.connection = source.fleet.default.connection;
+	target.fleet.default.model = source.fleet.default.model;
+	target.fleet.default.thinkingLevel = source.fleet.default.thinkingLevel;
+	target.chat.modelPicker.cycleSet = [...source.chat.modelPicker.cycleSet];
 }
 
 const ROUTING_FIELD_LABELS: ReadonlyArray<{

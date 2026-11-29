@@ -60,6 +60,49 @@ test("ready settles once a lane listens, and a host closed while booting rejects
 	await assert.rejects(ready, /closed before it was ready/);
 });
 
+test("a waiting read takes the lane that frees first, not the cold lane warmed for it", async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const worker = new WorkerHost("reads", { fixture: true, readDelayMs: 50, readLanes: 2 }, home.env);
+	t.after(() => worker.close());
+	await worker.ready();
+	const [first, second] = await Promise.all([worker.call("programs.list", {}), worker.call("programs.list", {})]);
+	assert.equal(worker.laneCount, 2);
+	assert.equal(first.threadId, worker.threadId);
+	assert.equal(second.threadId, worker.threadId);
+});
+
+test("a background read never warms a lane, behind a request or ahead of one", async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const worker = new WorkerHost("reads", { fixture: true, readDelayMs: 50, readLanes: 2 }, home.env);
+	t.after(() => worker.close());
+	await worker.ready();
+	await Promise.all([worker.call("programs.list", {}), worker.call("programs.list", {}, { background: true })]);
+	await Promise.all([worker.call("programs.list", {}, { background: true }), worker.call("programs.list", {})]);
+	assert.equal(worker.laneCount, 1);
+});
+
+test("a background read still lands while requests keep every lane busy", { timeout: 20000 }, async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const worker = new WorkerHost("reads", { fixture: true, readDelayMs: 50, readLanes: 1 }, home.env);
+	t.after(() => worker.close());
+	await worker.ready();
+	// Two requests always in flight on one lane: whenever it frees, a request is already waiting.
+	let streaming = true;
+	const stream = async () => {
+		while (streaming) await worker.call("programs.list", {});
+	};
+	const streams = [stream(), stream()];
+	const started = Date.now();
+	await worker.call("programs.list", {}, { background: true });
+	const waited = Date.now() - started;
+	streaming = false;
+	await Promise.all(streams);
+	assert.ok(waited >= 1500 && waited < 6000, `background read waited ${waited} ms`);
+});
+
 test("warm read lanes overlap, so one slow adapter no longer holds the next read", async (t) => {
 	const home = await scratchHome();
 	t.after(home.close);

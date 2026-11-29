@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import type { SessionContract, SessionMeta } from "../../src/domains/session/contract.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
+import {
+	emptyWorkspaceSnapshot,
+	type GitStatusProbeResult,
+	type WorkspaceSnapshot,
+} from "../../src/domains/session/workspace/index.js";
 import { readSessionMeta, sessionPaths } from "../../src/engine/session.js";
 import { type Component, stripTerminalSequences, type TUI } from "../../src/engine/tui.js";
 import { createChatPanel } from "../../src/interactive/chat-panel.js";
@@ -18,6 +23,8 @@ import {
 	openCwdFallbackOverlay,
 } from "../../src/interactive/overlays/cwd-fallback.js";
 import { buildMessagePickerRows } from "../../src/interactive/overlays/message-picker.js";
+import { TreeOverlayView } from "../../src/interactive/overlays/tree-selector.js";
+import { createWorkspaceFacts } from "../../src/interactive/workspace-facts.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { dispatchSlashCommand } from "../../src/session-control/slash-dispatch.js";
@@ -340,6 +347,12 @@ describe("/fork session isolation", () => {
 		strictEqual(bound?.cwd, process.cwd());
 		strictEqual(bound?.workspace?.cwd, process.cwd());
 		strictEqual(footerCwds.at(-1), process.cwd(), "the footer redraws from the bound workspace");
+		const tree = session.tree();
+		strictEqual(tree.meta.cwd, process.cwd(), "/tree snapshot presents the bound working directory");
+		const treeView = new TreeOverlayView({ session, cwd: process.cwd(), onSwitchTurn() {}, onClose() {} }, tree);
+		treeView.handleInput("p");
+		const filteredTree = stripTerminalSequences(treeView.render(88).join("\n"));
+		match(filteredTree, /t1/u, "/tree current-cwd filter keeps the continued session's turns");
 		ok(
 			session.history().some((meta) => meta.id === here.id),
 			"/resume lists this directory's sessions",
@@ -441,5 +454,65 @@ describe("/fork session isolation", () => {
 		session.resume(original.id);
 		h.lifecycle.probeBootResumeCwd();
 		deepStrictEqual(reasons, [`missing:${goneDir}:fork`, `missing:${goneDir}:fork`]);
+	});
+
+	it("does not let an in-flight git probe for a gone directory clobber a newly bound directory's footer workspace", async () => {
+		const goneDir = join(scratch.dir, "removed-project");
+		const termDir = join(scratch.dir, "terminal-repo");
+		let currentWorkspace: WorkspaceSnapshot = {
+			...emptyWorkspaceSnapshot(goneDir),
+			capturedAt: "2026-01-01T00:00:00.000Z",
+		};
+		const pending = new Map<string, Array<(git: GitStatusProbeResult) => void>>();
+		const probedCwds: string[] = [];
+		const facts = createWorkspaceFacts({
+			cwd: termDir,
+			getSessionWorkspace: () => currentWorkspace,
+			probeWorkspace: async (cwd) => emptyWorkspaceSnapshot(cwd),
+			probeGitStatus: (cwd) => {
+				probedCwds.push(cwd);
+				return new Promise<GitStatusProbeResult>((resolve) => {
+					const list = pending.get(cwd) ?? [];
+					list.push(resolve);
+					pending.set(cwd, list);
+				});
+			},
+		});
+
+		// Footer refresh right after resuming the removed-directory session starts a git probe for goneDir.
+		const goneProbe = facts.refreshLiveWorkspaceGit(true);
+		deepStrictEqual(probedCwds, [goneDir]);
+
+		// Continue here binds the terminal repository while the goneDir probe is still in flight.
+		currentWorkspace = {
+			...emptyWorkspaceSnapshot(termDir),
+			capturedAt: "2026-01-01T00:00:01.000Z",
+			isGit: true,
+			branch: "main",
+			dirty: false,
+		};
+		const immediate = facts.getLiveWorkspaceSnapshot();
+		strictEqual(immediate.cwd, termDir);
+		strictEqual(immediate.branch, "main");
+		deepStrictEqual(probedCwds, [goneDir, termDir], "switching directories must probe the newly bound directory");
+
+		// The stale goneDir probe settles late with no repository; it must not overwrite termDir's git state.
+		pending.get(goneDir)?.shift()?.({ isGit: false, branch: null, dirty: false, remoteUrl: null });
+		await goneProbe;
+		const afterStale = facts.getLiveWorkspaceSnapshot();
+		strictEqual(afterStale.cwd, termDir);
+		strictEqual(afterStale.isGit, true);
+		strictEqual(afterStale.branch, "main");
+
+		// The bound directory's own probe joins same-directory callers and updates the live snapshot normally.
+		const termProbe = facts.refreshLiveWorkspaceGit(true);
+		deepStrictEqual(probedCwds, [goneDir, termDir], "same-directory refresh joins the in-flight probe");
+		pending.get(termDir)?.shift()?.({ isGit: true, branch: "main", dirty: true, remoteUrl: null });
+		await termProbe;
+		const afterFresh = facts.getLiveWorkspaceSnapshot();
+		strictEqual(afterFresh.cwd, termDir);
+		strictEqual(afterFresh.isGit, true);
+		strictEqual(afterFresh.branch, "main");
+		strictEqual(afterFresh.dirty, true);
 	});
 });

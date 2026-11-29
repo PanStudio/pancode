@@ -30,7 +30,7 @@ const COPILOT_SDK_RUNTIME = "copilot-sdk";
 const COPILOT_SDK_KEY_PREFIX = `${COPILOT_SDK_RUNTIME}://`;
 
 /**
- * Requests a copilot-sdk target admits at once unless `maxConcurrentRequests`
+ * Requests a copilot-sdk connection admits at once unless `maxConcurrentRequests`
  * says otherwise. Copilot serves each request in the cloud, so one seat
  * refused every dispatch from a Copilot chat to a Copilot worker: the
  * foreground stream held the only slot (TC-1 QL1).
@@ -51,12 +51,12 @@ export type EndpointSlotPriors = Readonly<Record<string, DiscoveredEndpointSlots
 const UNBOUNDED_LOCAL_NATIVE_RUNTIMES = new Set(["vllm", "sglang"]);
 
 /**
- * Canonical identity of the inference scheduler behind a configured target.
+ * Canonical identity of the inference scheduler behind a configured connection.
  * Scheme, normalized host and port, and normalized base path participate. DNS
  * aliases do not collapse because PanCode cannot prove they reach the same server.
  */
 export function canonicalEndpointKey(value: ConnectionDescriptor | string): string | null {
-	// A copilot-sdk target has no URL; the seat behind the target is its scheduler.
+	// A copilot-sdk connection has no URL; the seat behind the connection is its scheduler.
 	if (typeof value !== "string" && value.runtime === COPILOT_SDK_RUNTIME && value.url === undefined)
 		return `${COPILOT_SDK_KEY_PREFIX}${encodeURIComponent(value.id)}`;
 	return canonicalEndpointUrl(typeof value === "string" ? value : value.url);
@@ -81,7 +81,7 @@ export function backgroundSlotKey(
 }
 
 /**
- * Slot identity of one model's requests on a target: the endpoint key, with
+ * Slot identity of one model's requests on a connection: the endpoint key, with
  * the model appended behind a model router. Every stream counted
  * under a model key also counts under its router key (`countStream`), so a
  * reader keyed by the router URL, dispatch admission included, sees the same
@@ -133,8 +133,8 @@ export function endpointLabel(endpointKey: string): string {
 
 /**
  * How a capacity denial tells the reader to raise the bound. A copilot-sdk key
- * is one target, so the denial names it and its default; a URL endpoint may
- * serve several targets, so `urlRemedy` speaks of the target that dispatched.
+ * is one connection, so the denial names it and its default; a URL endpoint may
+ * serve several connections, so `urlRemedy` speaks of the connection that dispatched.
  */
 export function maxConcurrentRequestsRemedy(endpointKey: string, urlRemedy: string): string {
 	const router = routerEndpointKey(endpointKey);
@@ -152,7 +152,7 @@ export type EndpointRuntimeIdentity = Pick<RuntimeDescriptor, "id" | "tier">;
 
 export interface EndpointCapacityInput {
 	connection: ConnectionDescriptor;
-	/** Null when no runtime descriptor has resolved yet for `target.runtime`. */
+	/** Null when no runtime descriptor has resolved yet for `connection.runtime`. */
 	runtime: EndpointRuntimeIdentity | null;
 	/** Slot count a probe in this process discovered, if one has landed. */
 	discoveredSlots?: number | undefined;
@@ -164,11 +164,11 @@ export interface EndpointCapacityInput {
  * The order is the whole contract, because it is what makes the answer
  * independent of when it is asked:
  *
- *   1. `maxConcurrentRequests` on the target. The operator said so.
+ *   1. `maxConcurrentRequests` on the connection. The operator said so.
  *   2. A probe this process ran.
  *   3. A probe a previous process ran and persisted, still inside its
  *      staleness bound and still describing the same runtime.
- *   4. The runtime default: four requests for a copilot-sdk target, else
+ *   4. The runtime default: four requests for a copilot-sdk connection, else
  *      the conservative local-native default of one slot.
  *
  * Steps 2 and 3 answer with the same number for the same server, so a dispatch
@@ -258,7 +258,7 @@ export function endpointCapacitiesForStatuses(
  * limit, and a capacity check with no limit is not a conservative check, it is
  * no check: a plan needing two slots on a one-slot server was admitted whole
  * when it was typed before the provider domain had finished building statuses,
- * and denied afterwards. Configured targets fill the gap so the set is the same
+ * and denied afterwards. Configured connections fill the gap so the set is the same
  * at both moments.
  */
 export function resolveEndpointCapacities(input: {
@@ -284,7 +284,7 @@ export function resolveEndpointCapacities(input: {
 }
 
 /**
- * Persist what a live probe just learned about this target's endpoint so the
+ * Persist what a live probe just learned about this connection's endpoint so the
  * next process starts with the count instead of the blind default. A status
  * with no probed slot count writes nothing: absence is not an observation, and
  * overwriting a good record with silence would lose the fact this exists to

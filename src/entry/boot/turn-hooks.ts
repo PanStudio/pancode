@@ -279,6 +279,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	middlewareRegistrar.registerHook(
 		createWatchdogRegistration({
 			firesOnThisSurface: interactive,
+			cwd: () => process.cwd(),
 			getSettings: () => (effectiveSettingsForDispatch?.() ?? getCurrentSettings()).safety.review,
 			getScope: () => {
 				const board = taskBoard.snapshot();

@@ -494,7 +494,7 @@ function disputePost(entry: AgentLedgerPostView, withhold: boolean): ClaimDisput
 /**
  * Keep a worker disagreement past its dispatch (#406): when an agent-ledger `review` that did not pass lands, the
  * review and the entry it targets are written to the project's claims log as one `dispute`. The agent ledger itself
- * is a machine-wide ring of recent dispatches; this line is what a later session reads. Both posts are model-authored,
+ * belongs to the session or standalone dispatch that wrote it; this line is what a later session reads. Both posts are model-authored,
  * so the record is inferred: no verdict is merged, no edge or memory backing ever comes from it. A post the
  * information-flow policy restricted keeps its ids and agents but not its text or path. Returns the dispute written,
  * or null when the review passed, its target is not on the ledger, or the checkout is not one claims record in.

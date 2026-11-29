@@ -76,7 +76,7 @@ function yaziProfileFinding(enabled: boolean, fix: boolean): DoctorFinding {
  * optional: a missing one is a WARN with the command that installs it only
  * while an enabled integration needs it; otherwise it is INFO. A fresh home used to show a
  * missing croc, which nothing uses yet, as its one warning, above a missing
- * chat target that doctor did not mention at all.
+ * chat connection that doctor did not mention at all.
  *
  * A PATH copy PanCode rejected for being below the registry floor is never
  * reported as an absent one. The row says which binary was found, what version

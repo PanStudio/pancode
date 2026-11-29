@@ -58,7 +58,7 @@ export interface OverlayAskUserLifecycleDeps {
 	onRoundAnswered?(questions: ReadonlyArray<AskUserQuestion>, answers: ReadonlyArray<AskUserAnswer>): void;
 	/**
 	 * How long a model's ask_user round waits before it closes as timed out and
-	 * PanCode answers for the operator (`safety.unattendedAfterSeconds`, #421).
+	 * PanCode answers for the operator (`safety.unattendedAfterMs`, #421).
 	 * Read per round; 0 or absent waits forever.
 	 */
 	getUnattendedWindowMs?(questions: ReadonlyArray<AskUserQuestion>): number;

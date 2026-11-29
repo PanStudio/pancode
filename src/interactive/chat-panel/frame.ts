@@ -62,8 +62,6 @@ export function createChatFrame(scope: ChatPanelScope) {
 	const copyMarks = options.copyMarks === true && !bareFences;
 	let prerenderScheduled = false;
 	const PRERENDER_STEP_MS = 3;
-	/** Entries `coldTail` rendered for the frame under way, counted into its metrics. */
-	let coldRendered = 0;
 
 	/**
 	 * One frame: every row the transcript shows, as row pieces. Each run of settled entries is one piece, handed on
@@ -96,27 +94,24 @@ export function createChatFrame(scope: ChatPanelScope) {
 			liveReplayBlocks.delete(live);
 			scope.dirty = true;
 		}
-		// History a first layout left for idle steps is laid out at once when the transcript changes or the reader
-		// scrolls toward it, and the viewport stays on its rows.
+		// History a first layout left for idle steps is laid out at once when the transcript or layout changes, a
+		// full-transcript render is asked for, the reader scrolls toward it, or a cold run splits after idle finished.
+		const layoutChanged =
+			cachedWidth !== width || cachedTerminalRows !== terminalRows || cachedDetail !== detail || cachedDay !== day;
 		let holdViewport = false;
 		if (
 			scope.relayout?.cold === true &&
-			!scope.relayout.ready &&
-			(scope.dirty || (viewport !== undefined && viewport.fromEnd > 0))
+			(layoutChanged ||
+				(!scope.relayout.ready
+					? scope.dirty || viewport === undefined || viewport.fromEnd > 0
+					: runs.list.some((run) => run.key === COLD_KEY && !scope.relayout?.replacements.has(run))))
 		) {
 			scope.relayout = null;
-			runs.replace(runs.list.filter((run) => run.key !== COLD_KEY));
+			runs.replace(layoutChanged ? [] : runs.list.filter((run) => run.key !== COLD_KEY));
 			scope.dirty = true;
 			holdViewport = true;
 		}
-		if (
-			!scope.dirty &&
-			cachedWidth === width &&
-			cachedTerminalRows === terminalRows &&
-			cachedDetail === detail &&
-			cachedTick === tick &&
-			cachedDay === day
-		) {
+		if (!scope.dirty && !layoutChanged && cachedTick === tick) {
 			options.onRenderMetrics?.({
 				durationMs: performance.now() - startedAt,
 				cacheHit: true,
@@ -160,6 +155,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 				cold,
 			};
 		};
+		let entriesRendered = 0;
 		if (deferring && scope.relayout === null && runs.list.some((run) => !valid(run))) {
 			const window = around();
 			anchor = window.anchor;
@@ -167,7 +163,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			freshTo = window.hi;
 			runs.splitAt(freshFrom);
 			runs.splitAt(freshTo);
-			startRelayout(runs.list.some((run) => run.key === COLD_KEY));
+			startRelayout(false);
 		} else if (scope.relayout?.ready === true || holdViewport) {
 			// The swap: every row above the viewport takes its new layout at once.
 			anchor = around().anchor;
@@ -180,7 +176,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		) {
 			// A first layout, as on a resume: the screens at the end now, the history above them in idle steps.
 			const { tail, rendered } = coldTail(scope, width, nowMs, detail, terminalRows, baseKey, heightKey, viewport);
-			coldRendered = rendered;
+			entriesRendered += rendered;
 			if (tail > 0) {
 				runs.replace([{ from: 0, to: tail, rows: [], starts: new Array<number>(tail).fill(0), key: COLD_KEY }]);
 				freshFrom = tail;
@@ -236,8 +232,6 @@ export function createChatFrame(scope: ChatPanelScope) {
 			}
 			stretch = null;
 		};
-		let entriesRendered = coldRendered;
-		coldRendered = 0;
 		const walkedBefore = segmentsWalked;
 		// Entries inside a run are settled, so only the entries this frame walks can hold a running tool.
 		let sawRunningTool = false;
@@ -561,6 +555,7 @@ function coldTail(
 		tail -= 1;
 		const entry = transcript[tail] as TranscriptEntry;
 		if (!entryIsStable(entry) || tail < transcript.length - capacity) continue;
+		const previous = tail > 0 ? transcript[tail - 1] : undefined;
 		const key = entry.role === "replayBlock" ? heightKey : baseKey;
 		let lines = entryRenderCache.get(entry)?.get(key);
 		if (lines === undefined) {
@@ -574,7 +569,7 @@ function coldTail(
 				options.copyMarks === true && options.bareCodeFences !== true,
 				detail,
 				terminalRows,
-				tail > 0 ? transcript[tail - 1] : undefined,
+				previous,
 				workerRenderOptions(entry),
 				options.getStopRequestedAt?.() ?? null,
 				split,
@@ -583,7 +578,7 @@ function coldTail(
 			rendered += 1;
 			if (split.heads === undefined) rememberRender(entry, key, lines);
 		}
-		rows += lines.length + 1;
+		if (lines.length > 0) rows += lines.length + (tail > 0 && !stacksUnder(entry, previous, detail) ? 1 : 0);
 	}
 	for (let index = 0; index < tail; index += 1)
 		if (!entryIsStable(transcript[index] as TranscriptEntry)) return { tail: 0, rendered };

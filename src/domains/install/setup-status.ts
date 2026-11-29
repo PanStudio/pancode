@@ -12,7 +12,7 @@ import { unsetKeyVariableSentence } from "../../core/project-connection-urls.js"
  * the desktop app's worker too.
  */
 
-/** The chat route a home has chosen: the settings name a chat target. */
+/** The chat route a home has chosen: the settings name a chat connection. */
 export interface RouteFact {
 	connection: string;
 	runtime: string;
@@ -22,13 +22,13 @@ export interface RouteFact {
 
 export type Missing =
 	/**
-	 * No stored key or sign-in for the provider the target authenticates as. With `projectUrl` the target points at
+	 * No stored key or sign-in for the provider the connection authenticates as. With `projectUrl` the connection points at
 	 * an address a project chose, which never receives the operator's keys, so only defining it in user settings helps.
 	 * No key variable is suggested for it: the project picked the address, so naming the variable its settings or the
 	 * runtime read would steer the operator's real key there. `redeclared` is the refusal for a project's redeclaration
-	 * of a target the user settings give a credential, naming that project file. With `sendsNone` the target declares
+	 * of a connection the user settings give a credential, naming that project file. With `sendsNone` the connection declares
 	 * no credential, so its endpoint got PanCode's local placeholder key and refused it; `projectFile` is the project
-	 * settings file that declares the target, which user settings cannot change.
+	 * settings file that declares the connection, which user settings cannot change.
 	 */
 	| {
 			kind: "credential";
@@ -41,18 +41,18 @@ export type Missing =
 			keyless?: true;
 	  }
 	/**
-	 * The target names the environment variable its key comes from, and it is not set. `projectFile` is the project
-	 * settings file that declares the target, when a caller that read the layers knows it.
+	 * The connection names the environment variable its key comes from, and it is not set. `projectFile` is the project
+	 * settings file that declares the connection, when a caller that read the layers knows it.
 	 */
 	| { kind: "env"; connection: string; variable: string; projectFile?: string }
 	| { kind: "unreachable"; connection: string; url: string; detail: string }
-	/** With `model` the endpoint does not offer it; without one the target has no chat model at all. */
+	/** With `model` the endpoint does not offer it; without one the connection has no chat model at all. */
 	| { kind: "model"; connection: string; model?: string }
-	/** The target's runtime cannot drive a chat session. */
+	/** The connection's runtime cannot drive a chat session. */
 	| { kind: "runtime"; connection: string; runtime: string }
 	| { kind: "untested"; connection: string };
 
-/** A route PanCode found that the user has not chosen yet. `target` is the draft entry choosing it would save. */
+/** A route PanCode found that the user has not chosen yet. `connection` is the draft entry choosing it would save. */
 export interface Candidate<TargetDraft = unknown> {
 	source: "env-key" | "stored-login" | "configured-connection" | "local-server" | "project";
 	label: string;
@@ -67,7 +67,7 @@ export type SetupStatus<TargetDraft = unknown> =
 	| { stage: "needs"; route: RouteFact; missing: Missing[] }
 	| { stage: "choose"; candidates: Candidate<TargetDraft>[] };
 
-/** What the caller knows about the chat target, gathered without sending a prompt. */
+/** What the caller knows about the chat connection, gathered without sending a prompt. */
 export interface SetupConnectionFacts {
 	id: string;
 	runtime: string;
@@ -75,7 +75,7 @@ export interface SetupConnectionFacts {
 	defaultModel?: string;
 	/** False when the runtime is unknown or cannot drive the main agent. */
 	drivesChat: boolean;
-	/** Absent when the target needs no credential. */
+	/** Absent when the connection needs no credential. */
 	credential?: {
 		available: boolean;
 		provider: string;
@@ -93,13 +93,13 @@ export interface SetupConnectionFacts {
 
 export interface SetupFacts<TargetDraft = unknown> {
 	chat: { connection?: string | null; model?: string | null };
-	/** Facts for the target `chat.connection` names; absent when it names none. */
+	/** Facts for the connection `chat.connection` names; absent when it names none. */
 	connection?: SetupConnectionFacts;
 	candidates?: ReadonlyArray<Candidate<TargetDraft>>;
 }
 
 /**
- * A route is chosen when the settings name a chat target (S-42's rule); the home's existence means nothing.
+ * A route is chosen when the settings name a chat connection (S-42's rule); the home's existence means nothing.
  * Missing items come in the order a user has to fix them: a route that cannot drive chat, then the model,
  * the credential, the address and finally the first answer.
  */
@@ -224,7 +224,7 @@ export function describeMissing(
 }
 
 /**
- * The first missing item for a target the providers domain has already checked, for the terminal's model banner.
+ * The first missing item for a connection the providers domain has already checked, for the terminal's model banner.
  * Reads only the status fields: `reason` is the domain's `missing auth (ENV or store:PROVIDER)` text.
  */
 export function missingFromConnectionStatus(status: {

@@ -234,7 +234,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		retryBackoff.set(controlRoot, backoffAttempt);
 		const backoffDelayMs = engineRetryDelayMs(RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_CAP_MS, backoffAttempt);
 		// An in-flight assignment is governed by maxRetries and backoff alone. The
-		// target cooldown it just created protects new work, not this chain.
+		// connection cooldown it just created protects new work, not this chain.
 		const delayMs = Math.max(backoffDelayMs, decision.retryAfterMs ?? 0);
 		const attempt = run.lineage.attempt + 1;
 		const reason = overflowReason ?? (detail !== null ? `${outcome}: ${detail}` : outcome);

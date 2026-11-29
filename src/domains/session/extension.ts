@@ -110,14 +110,14 @@ function structuralTreeNodes(
 
 function snapshotForSession(
 	sessionId: string,
-	state: SessionManagerState | null,
+	currentMeta: SessionMeta | null,
 	currentTurnId: string | null,
 ): TreeSnapshot {
 	const bundle = readTreeBundle(sessionId);
-	// Prefer the live in-memory meta when we are looking at the current
-	// session so checkpoint/fork pointers are fresh; otherwise fall back
-	// to the on-disk read.
-	const meta: SessionMeta = state?.meta.id === sessionId ? state.meta : bundle.meta;
+	// Prefer the presented live meta when we are looking at the current
+	// session so checkpoint/fork pointers and any working-directory binding
+	// are fresh; otherwise fall back to the on-disk read.
+	const meta: SessionMeta = currentMeta?.id === sessionId ? currentMeta : bundle.meta;
 	// Build a turnId → preview map so /tree rows show distinguishing
 	// payload slices. Reading turns is cheap (single jsonl scan) and
 	// happens only when the overlay opens.
@@ -151,7 +151,7 @@ function snapshotForSession(
 		// The leaf is the next append point, so it is computed over turn nodes
 		// only: a structural node marks a moment in the timeline, never a place
 		// the session continues from.
-		leafId: state?.meta.id === sessionId ? currentTurnId : persistedLeaf,
+		leafId: currentMeta?.id === sessionId ? currentTurnId : persistedLeaf,
 	});
 }
 
@@ -233,6 +233,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				const prior = state;
 				emitPark(prior.meta.id, "create_new", prior.meta);
 				state = null;
+				binding = null;
 				void prior.writer.close();
 			}
 			const workspace = probeWorkspace(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS });
@@ -407,13 +408,13 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// it below. The void-discarded Promise is settled on the next
 			// microtask and carries no return value we care about.
 			if (state?.meta.id === id) void flushIfCurrent(id);
-			return snapshotForSession(id, state, currentTurnId);
+			return snapshotForSession(id, state ? presented(state.meta) : null, currentTurnId);
 		},
 		leafId(sessionId) {
 			const id = sessionId ?? state?.meta.id;
 			if (!id) throw new Error("session.leafId: no sessionId provided and no current session");
 			if (state?.meta.id === id) return currentTurnId;
-			return snapshotForSession(id, state, currentTurnId).leafId;
+			return snapshotForSession(id, state ? presented(state.meta) : null, currentTurnId).leafId;
 		},
 		switchBranch(sessionId) {
 			// /tree-driven branch switch delegates to resume. Kept as a distinct

@@ -528,7 +528,7 @@ export function parseWorkerHookResult(value: unknown): WorkerHookResultFrame | n
  * release of worker loads (#379), so the worker reports each one and the
  * orchestrator releases it when it exits. Only ids cross the wire: the
  * orchestrator resolves the endpoint and any headers from its own settings for
- * the admitted target, so no credential ever travels on the control lane.
+ * the admitted connection, so no credential ever travels on the control lane.
  */
 export interface WorkerModelLoad {
 	connectionId: string;
@@ -580,7 +580,7 @@ export type WorkerControlFrame =
 	| { kind: "announce"; attestation: WorkerAttestation }
 	| { kind: "heartbeat" }
 	| { kind: "cancel_ack"; at: number }
-	/** The proposal is checked where it is admitted, so a malformed one still earns an `invalid-body` ack. */
+	/** The proposal is checked where it is admitted, so a malformed one still earns an `invalid` ack. */
 	| { kind: "ledger_propose"; p: number; proposal: unknown; flow?: unknown }
 	| { kind: "ledger_cursor"; cursor: number }
 	| { kind: "model_loaded"; load: WorkerModelLoad }
@@ -646,7 +646,7 @@ export function workerEnvelopeDigest(body: unknown): string {
 export interface WorkerStaticHeadInput {
 	/** The runtime id, which fixes the wire API. */
 	api: string;
-	/** The target the route resolved, which fixes the provider endpoint. */
+	/** The connection the route resolved, which fixes the provider endpoint. */
 	provider: string;
 	model: string;
 	thinking: string | null;

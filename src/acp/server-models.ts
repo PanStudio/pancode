@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Settings, target and model projections the ACP server returns: the safe
- * settings view, target lists, a session's mode and config options, and the
+ * Settings, connection and model projections the ACP server returns: the safe
+ * settings view, connection lists, a session's mode and config options, and the
  * model selection errors.
  */
 
@@ -42,7 +42,7 @@ import { ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
 export const ACP_THINKING_LEVEL_SET = new Set<ThinkingLevel>(THINKING_LEVELS);
 // The frozen client reader ceiling is 256 KiB per JSON-RPC line. Reserve
 // 16 KiB for the response envelope/request id and keep this result a stable
-// prefix of whole targets/model ids.
+// prefix of whole connections/model ids.
 export const ACP_MAX_CONNECTION_LIST_RESULT_BYTES = 240 * 1024;
 export const ACP_EMPTY_TRUNCATED_CONNECTION_LIST_BYTES = utf8Bytes(
 	JSON.stringify({ connections: [], _meta: { [ACP_TRUNCATED_META_KEY]: true } }),
@@ -230,12 +230,12 @@ export function safeProbeReason(
 		return "not-configured";
 	}
 	// Degraded is reachable with a default the server does not serve; a client
-	// that names its own model can still use the target.
+	// that names its own model can still use the connection.
 	const reachable = status.health.status === "healthy" || status.health.status === "degraded";
 	return status.available && reachable ? null : "unreachable";
 }
 
-/** The component a probed target's runtime could not load, from the host's own unavailable-component wording. */
+/** The component a probed connection's runtime could not load, from the host's own unavailable-component wording. */
 export function probeMissingComponent(status: ReturnType<ProvidersContract["list"]>[number]) {
 	return missingRuntimeComponent(status.reason) ?? missingRuntimeComponent(status.health.lastError);
 }
@@ -306,7 +306,7 @@ export const configOptions = (
 			name: "Connection",
 			// Custom categories start with an underscore. Keeping `model` for the model
 			// option alone stops a peer that takes the first model-category option from
-			// choosing a target as the model.
+			// choosing a connection as the model.
 			category: "_connection",
 			type: "select",
 			currentValue: session.connection,

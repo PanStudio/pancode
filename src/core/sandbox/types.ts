@@ -216,11 +216,11 @@ export interface WorkerSandboxSpec {
 	egress?: WorkerEgressSpec;
 	/** `safety.sandboxPassEnv`: variables the environment scrub keeps. Absent when empty. */
 	passEnv?: ReadonlyArray<string>;
-	/** Credential variables PanCode's own targets read, scrubbed whatever their names. Absent when empty. */
+	/** Credential variables PanCode's own connections read, scrubbed whatever their names. Absent when empty. */
 	secretEnv?: ReadonlyArray<string>;
 	/** `safety.sandboxUnixSockets` other than `block`. Absent blocks Unix-domain sockets (unix-sockets.ts). */
 	unixSockets?: "owned" | "allow";
-	/** A target declares `auth.headers`, so the worker's sandbox masks PanCode's settings.yaml as the main session's does. */
+	/** A connection declares `auth.headers`, so the worker's sandbox masks PanCode's settings.yaml as the main session's does. */
 	maskSettings?: true;
 	/**
 	 * The orchestrator found the backend usable where the worker runs: its own
@@ -256,12 +256,12 @@ export interface WorkerSandboxSpec {
 export interface SandboxEnvPolicy {
 	/** `safety.sandboxPassEnv`: names kept even when they look like credentials. */
 	passEnv: ReadonlyArray<string>;
-	/** Credential variables PanCode's own targets read (`auth.apiKeyEnvVar`), removed whatever they are named. */
+	/** Credential variables PanCode's own connections read (`auth.apiKeyEnvVar`), removed whatever they are named. */
 	secretNames: ReadonlyArray<string>;
-	/** A target declares `auth.headers`, so PanCode's settings.yaml holds literal keys and the main-session sandbox masks it. */
+	/** A connection declares `auth.headers`, so PanCode's settings.yaml holds literal keys and the main-session sandbox masks it. */
 	maskSettings?: true;
 	/**
-	 * Main session only: credential files its contained commands may read, the login files of the targets
+	 * Main session only: credential files its contained commands may read, the login files of the connections
 	 * `safety.liveCheckConnections` names. Their masks are left off, so they show read-only; every other mask stays.
 	 */
 	revealFiles?: ReadonlyArray<string>;

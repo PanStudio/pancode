@@ -116,12 +116,12 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
 }
 
 /**
- * True when an explicit --connection override names a target that is not in
+ * True when an explicit --connection override names a connection that is not in
  * effective settings.connections. Include project overlays just as the runtime
- * resolver does (providers.getConnection), so this mirrors its `target-not-found`
+ * resolver does (providers.getConnection), so this mirrors its `connection-not-found`
  * verdict without booting the providers domain. Unreadable/invalid settings
  * fall through (returns false) so the normal boot path surfaces that error
- * instead of a misleading "target not found".
+ * instead of a misleading "connection not found".
  */
 export function explicitConnectionMissing(connectionId: string): boolean {
 	try {
@@ -147,13 +147,13 @@ export async function borrowHeadlessRoute(
 	try {
 		const layered = readStrictLayeredSettings(process.cwd());
 		settings = layered.settings;
-		// `connections` replaces wholesale across layers, so a project origin means every saved target is the project's.
+		// `connections` replaces wholesale across layers, so a project origin means every saved connection is the project's.
 		projectConnections = settingsSourceFor(layered.sources, "connections").startsWith("project");
 	} catch {
 		// The boot path reports unreadable settings with its own diagnostic.
 		return null;
 	}
-	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
+	// A project that chose its connections chose the route too; borrowing anything else would override that choice.
 	if (projectConnections) return null;
 	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
 	if (connectionId !== undefined && settings.connections.some((connection) => connection.id === connectionId))
@@ -164,7 +164,7 @@ export async function borrowHeadlessRoute(
 		projectConnections,
 	});
 	if (found.kind === "none") {
-		// The memory refusal is the whole answer; booting on would add the generic no-target line after it.
+		// The memory refusal is the whole answer; booting on would add the generic no-connection line after it.
 		if (found.reservedForMemory !== undefined && model === undefined) {
 			writeRunDiagnostic(
 				`pancode run: the only usable saved connection, ${found.reservedForMemory}, is reserved for memory (context.memory.connection); add a chat connection or pass --connection <id>\n`,
@@ -631,7 +631,7 @@ async function executeRunCommand(
 						writeLocalAnswer(preflight.display, parsed.json === true);
 						return 0;
 					}
-					// An explicit --connection override is a one-run target; a missing id is an
+					// An explicit --connection override is a one-run connection; a missing id is an
 					// operator config error, not an assistant response. Reject it before the
 					// headless turn so the resolver diagnostic never streams to stdout as a
 					// message_end/agent_end assistant turn.
@@ -1004,7 +1004,7 @@ async function runDispatch(
 			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${connectionId}' not found\n`);
 			return await stopDomains(2);
 		}
-		// Dispatch refuses this target the same way, with exit 1, when no key is supplied.
+		// Dispatch refuses this connection the same way, with exit 1, when no key is supplied.
 		const runtime = providers.getRuntime(connection.runtime);
 		if (!runtime) {
 			const reason = runtimeNotRegistered(connection.runtime);

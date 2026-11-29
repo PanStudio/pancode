@@ -46,7 +46,7 @@ function toolProbeFinding(status: ConnectionStatus): DoctorFinding {
 }
 
 /**
- * The live tool-call probe on every configured target, one row each. The
+ * The live tool-call probe on every configured connection, one row each. The
  * probe loads a cold local model when it has to and releases only the model it
  * loaded, so it is safe in a process that is also running chat turns.
  */

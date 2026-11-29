@@ -39,7 +39,7 @@ function describeNewerHome(newer: NewerHome): string {
 	return `This home was last used by PanCode ${newer.version}; you are running ${readPancodeVersion()} (${process.argv[1] ?? process.execPath}). Run the newer one, or continue at your own risk.`;
 }
 
-/** Whether the user settings name a chat target, read without creating or migrating the home. */
+/** Whether the user settings name a chat connection, read without creating or migrating the home. */
 function chatRouteChosen(): boolean {
 	const { settings, issues } = validateSettingsFile();
 	return issues.length > 0 || Boolean(settings.chat.connection);
@@ -196,7 +196,7 @@ export async function runPancodeCommand(
 		);
 		let detected = false;
 		// A saved chat route stays the user's choice when it cannot be used: no
-		// other target is borrowed for the session. One that only lacks its
+		// other connection is borrowed for the session. One that only lacks its
 		// credential still opens, unavailable; one that cannot drive a session at
 		// all stops here with the reason. An unset route keeps discovery below.
 		const keptRoute = existingHome && verdict.kind !== "usable" && verdict.kind !== "no-connection";
@@ -274,7 +274,7 @@ export async function runPancodeCommand(
 		// Quitting the card opens no session, like declining the workspace check.
 		if (outcome === "quit") return 1;
 		if (outcome === "trusted") {
-			// The layers the card just trusted can replace the user's targets; that notice was not printed untrusted.
+			// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
 			const trusted = readStrictLayeredSettings(process.cwd());
 			const warning = formatSettingsLayerWarning(trusted);
 			if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);

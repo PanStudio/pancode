@@ -10,29 +10,46 @@ import type { WorkspaceService } from "./workspaces.js";
 /** The setting that bounds how many turns the app runs at once; the supervisor reads it. */
 const TURN_CAPACITY_SETTING = "interface.guiTurnCapacity";
 /** The effective turn limit in a controls projection, or undefined when the projection does not carry it. */
-export function turnCapacitySetting(controls: SettingsControls): number | undefined {
+function turnCapacitySetting(controls: SettingsControls): number | undefined {
 	const control = controls.controls.find((entry) => entry.path === TURN_CAPACITY_SETTING);
 	return control ? Number(control.value) : undefined;
 }
+
+/** Where the app's own turn limit resolves, and what applies it. */
+export type TurnLimit = {
+	/** One server runs turns for every workspace, so the limit resolves where no project layer applies. */
+	cwd: () => Promise<string>;
+	apply: (capacity: number) => void;
+	/** A read that fails leaves the limit as it was. */
+	failed: (error: unknown) => void;
+};
 
 export class SettingsService {
 	constructor(
 		private readonly reads: WorkerHost,
 		private readonly workspaces: WorkspaceService,
 		private readonly ops?: WorkerHost,
-		/** Told when a write changes the turn limit; the write is acknowledged only after it settles. */
-		private readonly turnCapacityChanged?: () => Promise<void>,
+		private readonly turnLimit?: TurnLimit,
 	) {}
-	/** Controls as they resolve for `cwd`, which the app server uses for its own settings at startup. */
-	async controlsAt(cwd: string) {
-		return this.readControls({ cwd });
+	/**
+	 * Reads the app's turn limit and applies it. The startup read is `background`: nobody waits on it, so it must
+	 * not cost a request a cold reads lane. A write's re-read is a request, since its 200 waits for it.
+	 */
+	async applyTurnCapacity(options: { background?: boolean } = {}) {
+		if (!this.turnLimit) return;
+		try {
+			const capacity = turnCapacitySetting(await this.readControls({ cwd: await this.turnLimit.cwd() }, options));
+			if (capacity !== undefined) this.turnLimit.apply(capacity);
+		} catch (error) {
+			this.turnLimit.failed(error);
+		}
 	}
 	/** The workspace's layered controls, or the user layer alone when none is named. */
 	async controls(workspaceId?: string) {
 		return this.readControls(await this.scope(workspaceId));
 	}
-	private async readControls(scope: { cwd?: string }) {
-		const report = await this.reads.call("settings.controls", scope);
+	private async readControls(scope: { cwd?: string }, options: { background?: boolean } = {}) {
+		const report = await this.reads.call("settings.controls", scope, options);
 		if (!Value.Check(SettingsControls, report))
 			throw new AppProblem("unavailable", "Settings controls returned an invalid projection.");
 		return report;
@@ -48,7 +65,7 @@ export class SettingsService {
 		if (!Value.Check(SettingWritten, result))
 			throw new AppProblem("unavailable", "Settings write returned an invalid projection.");
 		// The next turn after a 200 must already see the new limit, so the supervisor is updated first.
-		if (result.changed.some((row) => row.path === TURN_CAPACITY_SETTING)) await this.turnCapacityChanged?.();
+		if (result.changed.some((row) => row.path === TURN_CAPACITY_SETTING)) await this.applyTurnCapacity();
 		return result;
 	}
 	async settings(workspaceId?: string) {
