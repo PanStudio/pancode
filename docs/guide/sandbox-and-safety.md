@@ -57,7 +57,8 @@ can read the filesystem, reach the network through PanCode's egress proxy (see
 - the scratch roots: the temp directories (`$TMPDIR`, `/tmp`, `/var/tmp`, and
   `/var/folders` on macOS) and any directory listed in `safety.scratchRoots`;
 - a private tool cache that `XDG_CACHE_HOME`, `npm_config_cache`,
-  `PIP_CACHE_DIR`, `UV_CACHE_DIR` and `PLAYWRIGHT_BROWSERS_PATH` point at;
+  `PIP_CACHE_DIR`, `UV_CACHE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`,
+  `JUPYTER_CONFIG_DIR`, `IPYTHONDIR` and `MPLCONFIGDIR` point at;
 - the repository's git directories, so `git commit`, `fetch` and `checkout`
   work.
 
