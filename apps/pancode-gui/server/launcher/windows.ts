@@ -187,7 +187,8 @@ function icoFromPng(png: Buffer) {
 }
 
 async function readManifest(directory: string): Promise<Manifest | null> {
-	const text = await bytes(join(directory, manifestName));
+	const file = join(directory, manifestName);
+	const text = await bytes(file);
 	if (text === null) return null;
 	try {
 		const value = JSON.parse(text.toString("utf8"));
@@ -203,7 +204,9 @@ async function readManifest(directory: string): Promise<Manifest | null> {
 	} catch {
 		/* A malformed record never grants ownership. */
 	}
-	throw new Error("Windows launcher record is invalid; no Windows files were changed.");
+	throw new Error(
+		`Windows launcher record at ${file} is invalid; no Windows files were changed. Delete ${file} or run pancode gui background install.`,
+	);
 }
 /** The scripts a launch runs, as this version writes them. */
 const appScripts: Readonly<Record<string, string>> = {

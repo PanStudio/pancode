@@ -113,7 +113,12 @@ test("background setup preserves its stable identity, starts explicitly, and rem
 	await writeFile(join(directory, "keep.txt"), "keep");
 	await writeFile(files.unitFile, `${unit}# user edit\n`);
 	const before = calls.length;
-	await assert.rejects(uninstallBackground(directory, control), /ownership/);
+	await assert.rejects(uninstallBackground(directory, control), (error: unknown) => {
+		const message = error instanceof Error ? error.message : String(error);
+		assert.match(message, /ownership/);
+		assert.ok(message.includes(directory), message);
+		return true;
+	});
 	await assert.rejects(tryStartBackground(directory, config.packageRoot, control, ready), /ownership/);
 	assert.equal(calls.length, before);
 	await writeFile(files.unitFile, unit);

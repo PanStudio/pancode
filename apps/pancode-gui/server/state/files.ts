@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { readdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { makeDirectory, ownerIdentity, ownerState, relativePathEscapes } from "../pancode/http-shims.js";
+import {
+	makeDirectory,
+	ownerIdentity,
+	ownerState,
+	processBirthToken,
+	relativePathEscapes,
+} from "../pancode/http-shims.js";
 import { AppProblem } from "../services/problem.js";
 
 /** A bakery claim. */
@@ -57,12 +64,72 @@ export function ownerDead(owner: {
 		}) === "gone"
 	);
 }
+function sanitizeInline(raw: string, maxLength: number): string | null {
+	let out = "";
+	for (const ch of raw) {
+		const code = ch.charCodeAt(0);
+		out += code < 32 || code === 127 ? " " : ch;
+	}
+	const collapsed = out.replace(/\s+/g, " ").trim();
+	if (!collapsed) return null;
+	return collapsed.length > maxLength ? `${collapsed.slice(0, maxLength - 3)}...` : collapsed;
+}
+
+/**
+ * Best-effort summary of a pid from an invalid durable state record, for operator recovery copy.
+ * Never signals the pid, and reads `/proc/<pid>/cmdline` only when the process belongs to this host,
+ * boot, pid namespace, user and (when recorded) birth token so a reused or foreign pid is never misdescribed.
+ */
+export function describeRecordedPid(
+	pid: unknown,
+	options: { birthToken?: unknown; host?: unknown; pidNs?: unknown; bootId?: unknown } = {},
+): string | null {
+	if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return null;
+	const local = ownerIdentity();
+	const host = typeof options.host === "string" ? sanitizeInline(options.host, 64) : null;
+	if (host !== null && host !== local.host) return `pid ${pid} on ${host}`;
+	const pidNs = typeof options.pidNs === "string" && options.pidNs.length > 0 ? options.pidNs : null;
+	if (pidNs !== null && local.pidNs !== null && pidNs !== local.pidNs) return `pid ${pid}`;
+	const bootId = typeof options.bootId === "string" && options.bootId.length > 0 ? options.bootId : null;
+	if (bootId !== null && local.bootId !== null && bootId !== local.bootId) return `pid ${pid}`;
+	const birth = typeof options.birthToken === "string" && options.birthToken.length > 0 ? options.birthToken : null;
+	if (birth !== null && !birth.startsWith("pid-") && processBirthToken(pid) !== birth) return `pid ${pid}`;
+	let command: string | null = null;
+	try {
+		if (!process.getuid || statSync(`/proc/${pid}`).uid === process.getuid()) {
+			const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean).join(" ");
+			command = sanitizeInline(raw, 160);
+		}
+	} catch {
+		// Process exited, /proc is absent on this platform, or the entry is unreadable.
+	}
+	return command !== null ? `pid ${pid} (${command})` : `pid ${pid}`;
+}
+
+function invalidLockMessage(lockPath: string, value: unknown): string {
+	const record = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+	const holder = record
+		? describeRecordedPid(record.pid, {
+				birthToken: record.birth,
+				host: record.host,
+				pidNs: record.pidNs,
+				bootId: record.bootId,
+			})
+		: null;
+	const summary = holder !== null ? ` Recorded owner: ${holder}.` : "";
+	return `Web state lock ${lockPath} is invalid.${summary} Stop any running PanCode desktop app, delete ${lockPath}, then start PanCode again.`;
+}
+
 export class AppFiles {
 	constructor(private readonly state: string) {}
 	/** The state directory itself: no project claims it, so user-level reads run here when no workspace is open. */
 	async neutral() {
 		await makeDirectory(this.state);
 		return realpath(this.state);
+	}
+	/** Canonical absolute path to a GUI state JSON file under `<state>/gui/`. */
+	async filePath(name: "workspaces" | "children"): Promise<string> {
+		return join(await this.directory(), `${name}.json`);
 	}
 	private async directory() {
 		await makeDirectory(this.state);
@@ -72,31 +139,38 @@ export class AppFiles {
 		const root = await realpath(path),
 			part = relative(state, root);
 		if (relativePathEscapes(part))
-			throw new AppProblem("validation", "Application state directory escapes its configured root.");
+			throw new AppProblem("validation", `Application state directory ${path} escapes its configured root ${state}.`);
 		return root;
 	}
 	async read(name: "workspaces" | "children"): Promise<unknown> {
 		const root = await this.directory();
+		const target = join(root, `${name}.json`);
 		try {
-			const file = await realpath(join(root, `${name}.json`)),
+			const file = await realpath(target),
 				part = relative(root, file);
-			if (relativePathEscapes(part)) throw new AppProblem("validation", "Web state file escapes its directory.");
+			if (relativePathEscapes(part))
+				throw new AppProblem("validation", `Web state file ${target} escapes its directory ${root}.`);
 			return JSON.parse(await readFile(file, "utf8")) as unknown;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
 			if (error instanceof AppProblem) throw error;
-			throw new AppProblem("unavailable", "Web state file cannot be read.");
+			const message =
+				name === "children"
+					? `ACP ownership file ${target} cannot be read; no process was signalled. Stop any running PanCode desktop app and any pancode acp processes it started, delete ${target}, then start PanCode again.`
+					: `Recent workspace state file ${target} cannot be read. Stop any running PanCode desktop app, delete ${target}, then start PanCode again.`;
+			throw new AppProblem("unavailable", message);
 		}
 	}
 	async update<T>(
 		name: "workspaces" | "children",
-		change: (current: unknown) => { value: unknown; result: T },
+		change: (current: unknown, file: string) => { value: unknown; result: T },
 	): Promise<T> {
 		const root = await this.directory(),
+			target = join(root, `${name}.json`),
 			lockDirectory = join(root, `${name}.locks`);
 		await makeDirectory(lockDirectory);
 		if ((await realpath(lockDirectory)) !== lockDirectory)
-			throw new AppProblem("validation", "Web lock directory must not be a symlink.");
+			throw new AppProblem("validation", `Web lock directory ${lockDirectory} must not be a symlink.`);
 		const { host, birthToken, pidNs, bootId } = ownerIdentity();
 		const token: Owner = {
 			id: randomUUID(),
@@ -118,18 +192,22 @@ export class AppFiles {
 			const result: Owner[] = [];
 			for (const file of await readdir(lockDirectory)) {
 				if (!/^[a-f0-9-]+\.json$/.test(file)) continue;
+				const lockPath = join(lockDirectory, file);
 				let value: unknown;
 				try {
-					value = JSON.parse(await readFile(join(lockDirectory, file), "utf8"));
+					value = JSON.parse(await readFile(lockPath, "utf8"));
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-					throw new AppProblem("unavailable", "Web state lock cannot be read.");
+					throw new AppProblem(
+						"unavailable",
+						`Web state lock ${lockPath} cannot be read. Stop any running PanCode desktop app, delete ${lockPath}, then start PanCode again.`,
+					);
 				}
-				if (!owner(value)) throw new AppProblem("unavailable", "Web state lock is invalid.");
+				if (!owner(value)) throw new AppProblem("unavailable", invalidLockMessage(lockPath, value));
 				// Each contender has a unique filename, never reused. Dead-owner cleanup
 				// cannot unlink a new owner's claim (unlike replacing one shared lock file).
 				if (ownerDead(value)) {
-					await unlink(join(lockDirectory, file)).catch(() => undefined);
+					await unlink(lockPath).catch(() => undefined);
 					continue;
 				}
 				result.push(value);
@@ -155,11 +233,11 @@ export class AppFiles {
 				if (Date.now() >= deadline) throw new AppProblem("unavailable", "Web state is busy; retry shortly.");
 				await setTimeout(10);
 			}
-			const changed = change(await this.read(name)),
+			const changed = change(await this.read(name), target),
 				temporary = join(root, `.${token.id}.json`);
 			try {
 				await writeFile(temporary, JSON.stringify(changed.value), { mode: 0o600, flag: "wx" });
-				await rename(temporary, join(root, `${name}.json`));
+				await rename(temporary, target);
 			} finally {
 				await unlink(temporary).catch(() => undefined);
 			}

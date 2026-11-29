@@ -8,7 +8,7 @@ import { Id } from "../../contracts/common.js";
 import { ownerIdentity, processBirthToken } from "../pancode/http-shims.js";
 import { childRunning, signalRecordedChild } from "../process-policy.js";
 import { AppProblem } from "../services/problem.js";
-import { type AppFiles, ownerDead } from "../state/files.js";
+import { type AppFiles, describeRecordedPid, ownerDead } from "../state/files.js";
 
 const nullableToken = Type.Union([Type.String(), Type.Null()]);
 const Row = Type.Object(
@@ -29,6 +29,56 @@ const Row = Type.Object(
 );
 export type ChildRow = Static<typeof Row>;
 const Rows = Type.Array(Row);
+const MAX_REPORTED_PIDS = 10;
+
+function formatPidList(entries: string[]): string {
+	if (entries.length <= MAX_REPORTED_PIDS) return entries.join(", ");
+	return `${entries.slice(0, MAX_REPORTED_PIDS).join(", ")} (and ${entries.length - MAX_REPORTED_PIDS} more)`;
+}
+
+function invalidChildrenMessage(file: string, raw: unknown): string {
+	const childPids = new Map<string, string>();
+	const ownerPids = new Map<string, string>();
+	if (Array.isArray(raw)) {
+		for (const item of raw) {
+			if (!item || typeof item !== "object") continue;
+			const row = item as Record<string, unknown>;
+			const hostKey = typeof row.ownerHost === "string" ? row.ownerHost : "";
+			const child = describeRecordedPid(row.pid, {
+				birthToken: row.birthToken,
+				host: row.ownerHost,
+				pidNs: row.ownerPidNs,
+				bootId: row.ownerBootId,
+			});
+			if (child !== null) {
+				const key = `${hostKey}:${row.pid}`;
+				if (!childPids.has(key)) childPids.set(key, child);
+			}
+			const owner = describeRecordedPid(row.ownerPid, {
+				birthToken: row.ownerBirthToken,
+				host: row.ownerHost,
+				pidNs: row.ownerPidNs,
+				bootId: row.ownerBootId,
+			});
+			if (owner !== null) {
+				const key = `${hostKey}:${row.ownerPid}`;
+				if (!ownerPids.has(key)) ownerPids.set(key, owner);
+			}
+		}
+	}
+	for (const key of childPids.keys()) ownerPids.delete(key);
+	const details: string[] = [];
+	if (childPids.size > 0) details.push(`Recorded ACP processes: ${formatPidList([...childPids.values()])}`);
+	if (ownerPids.size > 0)
+		details.push(`${details.length === 0 ? "Recorded" : "recorded"} owners: ${formatPidList([...ownerPids.values()])}`);
+	const summary = details.length > 0 ? ` ${details.join("; ")}.` : "";
+	const target =
+		childPids.size > 0
+			? "Stop any running PanCode desktop app and those pancode acp processes"
+			: "Stop any running PanCode desktop app and any pancode acp processes it started";
+	return `ACP ownership records in ${file} are invalid; no process was signalled.${summary} ${target}, delete ${file}, then start PanCode again.`;
+}
+
 export class ChildrenFile {
 	readonly owner: {
 		ownerId: string;
@@ -52,7 +102,7 @@ export class ChildrenFile {
 	async rows() {
 		const rows = await this.files.read("children");
 		if (!Value.Check(Rows, rows))
-			throw new AppProblem("unavailable", "ACP ownership records are invalid; no process was signalled.");
+			throw new AppProblem("unavailable", invalidChildrenMessage(await this.files.filePath("children"), rows));
 		return rows;
 	}
 	async record(pid: number, sessionId: string, workspaceId: string, control = false): Promise<ChildRow> {
@@ -83,8 +133,8 @@ export class ChildrenFile {
 		);
 	}
 	private change(update: (rows: ChildRow[]) => ChildRow[]) {
-		return this.files.update("children", (current) => {
-			if (!Value.Check(Rows, current)) throw new AppProblem("unavailable", "ACP ownership records are invalid.");
+		return this.files.update("children", (current, file) => {
+			if (!Value.Check(Rows, current)) throw new AppProblem("unavailable", invalidChildrenMessage(file, current));
 			return { value: update(current), result: undefined };
 		});
 	}
