@@ -15,7 +15,7 @@
  */
 
 import { asciiOnly, colorDepth } from "../core/terminal-preferences.js";
-import type { BoardViewSource } from "../core/views/board-source.js";
+import { type BoardViewSource, resolveBoardViewId } from "../core/views/board-source.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -249,17 +249,18 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 	const reveal = async (request: string | null): Promise<PanesBoardResult> => {
 		if (disposed) return { status: "unavailable", reason: "the board dock is closed for this session" };
 		sources = deps.sources();
-		if (request !== null && !sources.some((source) => source.id === request))
+		const target = request === null ? null : resolveBoardViewId(sources, request);
+		if (request !== null && target === null)
 			return { status: "not-found", view: request, views: sources.map((source) => source.id) };
 		if (record() === null) await adopt();
 		const state = visibility();
 		if (state === "visible") {
-			writeSelection(request);
+			writeSelection(target);
 			return { status: "shown" };
 		}
 		if (deps.yieldSlot && !(await deps.yieldSlot()))
 			return { status: "unavailable", reason: "the workers dock did not leave the right-hand column" };
-		writeSelection(request);
+		writeSelection(target);
 		if (state === "hidden") {
 			let reason: string | null = null;
 			const ref = await deps.mux.showDock("board", {
