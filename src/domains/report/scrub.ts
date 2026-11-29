@@ -83,7 +83,7 @@ export const CANARY_MIN_LENGTH = 4;
 
 /**
  * Product vocabulary: settings field names, the runtime ids and billing providers PanCode ships, and each of their
- * words of canary length. A project directory called `project` or a target called `copilot` (the `copilot-sdk` default)
+ * words of canary length. A project directory called `project` or a connection called `copilot` (the `copilot-sdk` default)
  * names nothing on this machine, while every bundle carries those words in section ids, fragment ids such as
  * `model.copilot-claude` and record keys, so matching them as names refused every real session (R2-F16). Such a name is
  * still found where it is precise: inside the workspace path, which is matched exactly.
@@ -323,7 +323,7 @@ function scrubOnce(
 /**
  * Remove this machine's identifiers from free text: secrets first, then remotes, URLs that are not PanCode's own,
  * e-mail addresses, paths (PanCode's own keep their package-relative tail), IP literals, and the user, host, project,
- * branch, remote and target names as whole words. Every pattern starts only at a boundary, so the work stays
+ * branch, remote and connection names as whole words. Every pattern starts only at a boundary, so the work stays
  * linear in the text. The result is scrubbed again until nothing changes, so it is a fixed point.
  */
 export function scrubText(text: string, identity: LocalIdentity, unmasked: ReadonlyArray<string> = []): ScrubResult {
@@ -380,7 +380,7 @@ export interface IdentitySettings {
 /**
  * Gather what this machine knows about itself: user names, host name long and short, home directory, workspace root
  * and its base name, git remotes with their hosts, owners and repository names, git `user.name` and `user.email`, the
- * current branch, and the host and id of every configured target. Nothing here leaves the machine.
+ * current branch, and the host and id of every configured connection. Nothing here leaves the machine.
  */
 export async function localIdentity(
 	cwd: string,

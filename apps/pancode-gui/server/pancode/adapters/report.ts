@@ -45,7 +45,7 @@ function identitySettings(cwd: string) {
 	try {
 		return { connections: readLayeredSettings(cwd).settings.connections };
 	} catch {
-		// Unreadable settings mask no target names; every other identity value still applies.
+		// Unreadable settings mask no connection names; every other identity value still applies.
 		return {};
 	}
 }

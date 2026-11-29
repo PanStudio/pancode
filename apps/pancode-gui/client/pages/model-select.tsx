@@ -5,7 +5,7 @@ import { type ModelOption, modelOptions, OTHER_MODEL } from "./model-picker-mode
 import "./model-select.css";
 
 /**
- * A model field that offers the target's catalog as a select. Without a catalog, or after the
+ * A model field that offers the connection's catalog as a select. Without a catalog, or after the
  * operator picks "Advanced: unverified model id…", it is a text field for an exact id, with a way back to the
  * list. The label is the caller's, pointed at `id` with `htmlFor`, because the field is one of two
  * elements.
@@ -23,7 +23,7 @@ export function ModelSelect({
 }: {
 	id: string;
 	value: string;
-	/** The target's catalog, or null when there is no target or it has not been read. */
+	/** The connection's catalog, or null when there is no connection or it has not been read. */
 	models: readonly string[] | null;
 	defaultModel?: string | null;
 	/** Replaces "Use connection default" as the empty choice's words. */

@@ -68,7 +68,7 @@ export type RuntimeNoticeKind = (typeof RUNTIME_NOTICE_KINDS)[number];
  * `degraded` reports a live turn whose token rate collapsed (see
  * src/engine/apis/degraded-inference.ts), which is how a silent spill to CPU
  * becomes visible while it is happening. `route-fallback` reports a background
- * step, such as a memory step, served by the chat target because its own
+ * step, such as a memory step, served by the chat connection because its own
  * route was unavailable. `cache-lane-fallback` reports a main conversation routed on this process's own prompt cache
  * lane because the cross-process lane store could not take its claim (src/engine/apis/cache-family.ts).
  */
@@ -98,7 +98,7 @@ export type DeclaredRuntimeNotice = RuntimeNoticePayload & { readonly [declaredR
  * `memory.step_completed`. It carries the endpoint the step
  * called and nothing about what the step decided: the only consumer is the
  * turn context, which stamps an expected-cold reason when a step ran between
- * turns on the endpoint the chat target streams against.
+ * turns on the endpoint the chat connection streams against.
  */
 export interface MemoryStepCompletedPayload {
 	endpointKey: string;
@@ -117,7 +117,7 @@ export interface MemoryGuardianChangedPayload {
 
 /** A successful model load or eviction on one residency-managed endpoint. */
 export interface ResidencyMutationPayload {
-	targetKey: string;
+	connectionKey: string;
 	connectionId: string;
 	runtimeId: string;
 	model: string;
@@ -637,7 +637,7 @@ export interface PermissionResolvedPayload {
 // Providers
 // ---------------------------------------------------------------------------
 
-/** Published on `provider.health_changed` after every target probe/disconnect. */
+/** Published on `provider.health_changed` after every connection probe/disconnect. */
 export interface ProviderHealthPayload {
 	id: string;
 	status: ConnectionStatus;

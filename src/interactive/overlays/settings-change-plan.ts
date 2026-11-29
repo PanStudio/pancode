@@ -172,7 +172,7 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "safety.review.enabled":
 			if (value === "true" || value === "false") settings.safety.review.enabled = value === "true";
 			return;
-		// The watchdog target is absent by default, and an empty submission is
+		// The watchdog connection is absent by default, and an empty submission is
 		// how the operator says "go back to the default" from a text row. Deleting
 		// the key rather than storing a blank keeps settings.yaml matching what the
 		// config validator accepts.
@@ -193,7 +193,7 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 			return;
 		case "chat.connection": {
 			const connection = value === "(unset)" || value === "" ? null : value;
-			// Switching targets re-bases the model on the new target default.
+			// Switching connections re-bases the model on the new connection default.
 			if (connection !== settings.chat.connection) {
 				settings.chat.model = connection
 					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
@@ -287,7 +287,7 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 /** Per-entry rows route to the same mutations the `pancode connections` CLI applies. */
 function applyEntrySettingChange(settings: PancodeSettings, id: string, value: string): boolean {
 	if (id === "fleet.profiles" || id === "fleet.agentProfiles") {
-		// `name -> target` / `agent -> profile`: the encoding the chained add pickers produce.
+		// `name -> connection` / `agent -> profile`: the encoding the chained add pickers produce.
 		const [head = "", tail = ""] = value.split(" -> ").map((part) => part.trim());
 		if (!head || !tail) return true;
 		if (id === "fleet.profiles") setFleetProfileInSettings(settings, head, tail);

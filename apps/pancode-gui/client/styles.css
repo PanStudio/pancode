@@ -1279,13 +1279,6 @@ nav a:hover {
 	min-width: 0;
 	padding: var(--space-3);
 }
-.target-card {
-	display: flex;
-	justify-content: space-between;
-	gap: var(--space-4);
-	align-items: center;
-	overflow-wrap: anywhere;
-}
 .fleet-run-record {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
@@ -1358,10 +1351,6 @@ nav a:hover {
 	}
 	.home-note {
 		margin-top: var(--space-8);
-	}
-	.target-card {
-		flex-direction: column;
-		align-items: start;
 	}
 }
 

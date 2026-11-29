@@ -60,14 +60,14 @@ import { pickSamplingProfile, samplingParamsFromProfile } from "./sampling-overr
 import type { EngineApiProvider } from "./types.js";
 
 const ownedModelsByConnection = new Map<string, Set<string>>();
-/** How to reach each target that holds an owned model, for the release on exit. */
+/** How to reach each connection that holds an owned model, for the release on exit. */
 const ownedEndpointsByConnection = new Map<string, { baseUrl: string; headers: Record<string, string> }>();
 
 interface PancodeRuntimeMetadata {
 	pancode?: {
 		connectionId: string;
 		runtimeId: string;
-		/** Present only when settings set the target lifecycle explicitly. */
+		/** Present only when settings set the connection lifecycle explicitly. */
 		lifecycle?: "user-managed" | "pancode-managed";
 		modelRouter?: boolean;
 		family?: string;
@@ -105,7 +105,7 @@ async function reconcileOllamaResidency(
 	if (!residencyManagedFor(metadata?.lifecycle)) return false;
 	let resident: ResidentModelInfo[] = [];
 	const adapter: ResidencyAdapter = {
-		targetKey: residencyConnectionKey("ollama", baseUrl),
+		connectionKey: residencyConnectionKey("ollama", baseUrl),
 		connectionId: ollamaConnectionId(model),
 		runtimeId: "ollama",
 		keepModelId: model.id,
@@ -125,7 +125,7 @@ async function reconcileOllamaResidency(
 		const ids = ollamaModelIds(model.id, ...(keep ? [keep.modelId, ...(keep.aliasIds ?? [])] : []));
 		return (
 			plan.decision === "reconcile" &&
-			(!plan.keepResident || ids.some((id) => ownedModelsByConnection.get(adapter.targetKey)?.has(id)))
+			(!plan.keepResident || ids.some((id) => ownedModelsByConnection.get(adapter.connectionKey)?.has(id)))
 		);
 	} catch {
 		signal?.throwIfAborted();
@@ -322,8 +322,8 @@ async function unloadOllamaModel(
 	headers?: Record<string, string>,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const targetKey = residencyConnectionKey("ollama", baseUrl);
-	const owned = ownedModelsByConnection.get(targetKey);
+	const connectionKey = residencyConnectionKey("ollama", baseUrl);
+	const owned = ownedModelsByConnection.get(connectionKey);
 	const ids = [entry.modelId, ...(entry.aliasIds ?? [])];
 	if (!ids.some((id) => owned?.has(id))) throw new Error("Ollama model ownership is unknown");
 	await ollamaJson(
@@ -334,7 +334,7 @@ async function unloadOllamaModel(
 	);
 	for (const id of ids) {
 		owned?.delete(id);
-		forgetReleasedModel(targetKey, id);
+		forgetReleasedModel(connectionKey, id);
 	}
 }
 
@@ -361,19 +361,19 @@ export async function releasePancodeLoadedOllamaModels(
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? EXIT_RELEASE_MS);
 	timer.unref();
-	const releaseTarget = async (targetKey: string, owned: Set<string>): Promise<void> => {
-		const endpoint = ownedEndpointsByConnection.get(targetKey);
+	const releaseConnection = async (connectionKey: string, owned: Set<string>): Promise<void> => {
+		const endpoint = ownedEndpointsByConnection.get(connectionKey);
 		if (!endpoint || owned.size === 0) return;
 		const resident = await listResidentOllamaModels(endpoint.baseUrl, endpoint.headers, controller.signal);
 		for (const entry of resident) {
 			const ids = [entry.modelId, ...(entry.aliasIds ?? [])];
-			if (!ids.some((id) => owned.has(id)) || !isPancodeLoaded(targetKey, entry)) continue;
-			if (options.scope && !options.scope(targetKey, ids)) continue;
+			if (!ids.some((id) => owned.has(id)) || !isPancodeLoaded(connectionKey, entry)) continue;
+			if (options.scope && !options.scope(connectionKey, ids)) continue;
 			await unloadOllamaModel(endpoint.baseUrl, entry, endpoint.headers, controller.signal);
 		}
 	};
-	const releases = [...ownedModelsByConnection].map(([targetKey, owned]) =>
-		releaseTarget(targetKey, owned).catch(() => {
+	const releases = [...ownedModelsByConnection].map(([connectionKey, owned]) =>
+		releaseConnection(connectionKey, owned).catch(() => {
 			// Best-effort: an unreachable server keeps the model pinned.
 		}),
 	);
@@ -391,15 +391,15 @@ export async function releasePancodeLoadedOllamaModels(
 registerExitRelease((scope) => releasePancodeLoadedOllamaModels(scope ? { scope } : {}));
 
 // A dispatched worker's load becomes this process's to release (#379). The
-// endpoint comes from this process's own settings for the admitted target.
-registerWorkerLoadAdopter("ollama", (targetKey, endpoint, modelIds) => {
-	let owned = ownedModelsByConnection.get(targetKey);
+// endpoint comes from this process's own settings for the admitted connection.
+registerWorkerLoadAdopter("ollama", (connectionKey, endpoint, modelIds) => {
+	let owned = ownedModelsByConnection.get(connectionKey);
 	if (!owned) {
 		owned = new Set<string>();
-		ownedModelsByConnection.set(targetKey, owned);
+		ownedModelsByConnection.set(connectionKey, owned);
 	}
 	for (const id of modelIds) owned.add(id);
-	ownedEndpointsByConnection.set(targetKey, { baseUrl: endpoint.baseUrl, headers: endpoint.headers });
+	ownedEndpointsByConnection.set(connectionKey, { baseUrl: endpoint.baseUrl, headers: endpoint.headers });
 });
 
 function mapStopReason(reason: string | undefined, hadToolCall: boolean): AssistantMessage["stopReason"] {
@@ -587,19 +587,19 @@ function runStream(
 					started = true;
 				}
 				if (pin && !recordedOwnership && model.baseUrl) {
-					const targetKey = residencyConnectionKey("ollama", model.baseUrl);
-					let owned = ownedModelsByConnection.get(targetKey);
+					const connectionKey = residencyConnectionKey("ollama", model.baseUrl);
+					let owned = ownedModelsByConnection.get(connectionKey);
 					if (!owned) {
 						owned = new Set<string>();
-						ownedModelsByConnection.set(targetKey, owned);
+						ownedModelsByConnection.set(connectionKey, owned);
 					}
 					const loadedId = response.model || model.id;
 					const firstRecord = !owned.has(loadedId);
 					for (const id of ollamaModelIds(model.id, loadedId)) {
 						owned.add(id);
-						markPancodeLoaded(targetKey, id);
+						markPancodeLoaded(connectionKey, id);
 					}
-					ownedEndpointsByConnection.set(targetKey, { baseUrl: model.baseUrl, headers });
+					ownedEndpointsByConnection.set(connectionKey, { baseUrl: model.baseUrl, headers });
 					recordedOwnership = true;
 					// In a dispatched worker this hands the load to the orchestrator,
 					// which owns its release (#379). Elsewhere no sink is installed.
@@ -611,7 +611,7 @@ function runStream(
 								modelId: model.id,
 								aliasIds: loadedId === model.id ? [] : [loadedId],
 							},
-							targetKey,
+							connectionKey,
 						);
 					}
 				}

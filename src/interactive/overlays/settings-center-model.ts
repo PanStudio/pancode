@@ -88,7 +88,7 @@ export const SETTINGS_SECTION_DESCRIPTIONS = Object.fromEntries(
 ) as Record<SettingsSectionId, string>;
 
 /**
- * Entry rows (one per fleet profile field, agent binding, target, fleet node)
+ * Entry rows (one per fleet profile field, agent binding, connection, fleet node)
  * are keyed by the config path they edit; SSH node rows also open management actions.
  */
 export type EntrySettingId =
@@ -165,7 +165,7 @@ export interface SettingsCenterItem extends SettingItem {
 	defaultValue?: string;
 	/**
 	 * What a free-text editor opens with when it differs from the rendered
-	 * value. A row that renders its absence as prose such as `(session target)`
+	 * value. A row that renders its absence as prose such as `(session connection)`
 	 * must not hand that prose to the editor, or the operator's typing lands
 	 * behind it and the placeholder is written into settings.yaml.
 	 */
@@ -194,7 +194,7 @@ export interface BuildSettingItemsOptions {
 	/**
 	 * Live settings source for submenus. The static `settings` snapshot is
 	 * captured when the overlay opens; submenus must read through this so
-	 * changing target, then picking model lists models for the new target.
+	 * changing connection, then picking model lists models for the new connection.
 	 */
 	getSettings?: () => Readonly<PancodeSettings>;
 	/** Re-derive rows after an action that changes what they show without a commit (a health probe). */
@@ -203,10 +203,10 @@ export interface BuildSettingItemsOptions {
 	getFleetNodes?: () => ReadonlyArray<FleetNodeSnapshot>;
 	/** Live in-process dispatch breaker state per route; absent shows no breaker state. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
-	/** Run the API-key / OAuth connect flow for a target; absent hides the action. `replaceKey` asks for a new key first. */
+	/** Run the API-key / OAuth connect flow for a connection; absent hides the action. `replaceKey` asks for a new key first. */
 	connectConnection?: (connectionId: string, options?: { replaceKey?: boolean }) => Promise<void> | void;
 	editConnection?: (connectionId: string) => void;
-	/** The connect/probe operation currently acting on a target, if any. */
+	/** The connect/probe operation currently acting on a connection, if any. */
 	getConnectionOperation?: (connectionId: string) => "connect" | "probe" | null;
 	/** Keeps the row grammar synchronized with the lifetime of connect/probe work. */
 	onConnectionOperationChange?: (

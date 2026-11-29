@@ -70,7 +70,7 @@ export interface SessionPromptInputs {
 	/** The session renders in the terminal UI, not ACP, the GUI or a headless run. */
 	terminal?: boolean;
 	provider?: string | null;
-	/** The route's runtime id (`copilot-sdk`), which a target id does not name. */
+	/** The route's runtime id (`copilot-sdk`), which a connection id does not name. */
 	runtime?: string | null;
 	model?: string | null;
 	/** Live source of each active route, recomputed per compile so compaction cannot lose it (DF-7). */
@@ -161,8 +161,8 @@ export interface WorkerPromptInputs {
 	/** Dispatch-owned restriction on this worker run. */
 	readOnly?: boolean;
 	/**
-	 * Whether the selected target can attach canonical PanCode tool schemas.
-	 * `null` means the delegated target's inventory is not observable.
+	 * Whether the selected connection can attach canonical PanCode tool schemas.
+	 * `null` means the delegated connection's inventory is not observable.
 	 */
 	providerSupportsTools: boolean | null;
 	/** Final canonical names used to attach worker schemas. */
@@ -1336,7 +1336,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 			: "Suggest matching skills as /skill <name> (in order when several compose), then continue without them; only the operator activates skills.";
 
 	// A model with vendor-published working notes gets them in the runtime
-	// section, which already varies only with the model. A target that cannot
+	// section, which already varies only with the model. A connection that cannot
 	// call tools gets none, since the notes are about acting between tool calls.
 	const modelNotesId = session.providerSupportsTools === false ? null : modelGuidanceFragmentId(session.model);
 	const modelNotes = modelNotesId === null ? undefined : picker.pick(modelNotesId);

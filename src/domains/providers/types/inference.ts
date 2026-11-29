@@ -81,7 +81,7 @@ export interface DecideOptions {
 	state: string | object | ReadonlyArray<unknown>;
 	/** Questions keyed by caller-chosen id; answers come back under the same ids. */
 	questions: Record<string, DecisionQuestion>;
-	/** Overrides the target's default model (e.g. `jev-preview`). */
+	/** Overrides the connection's default model (e.g. `jev-preview`). */
 	model?: string;
 	signal?: AbortSignal;
 }

@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "43a18e7b9fac240b1500f0ab752ace66b979a425dd25439e478025787b486ee0",
+		"sha256": "e0e67fb6e6e2ec012f3d9f6a5e084d8ec61050ccaed2cac2b542035401be1efd",
 		"rows": 48,
 		"revoked": 0
 	},
@@ -18,7 +18,7 @@
 			"source": {
 				"path": "hub/packs/extensions/arena"
 			},
-			"sha256": "ea626328afb24ba3476d757244e0146c4ead56413596c8e1a82999c1af9a6d27",
+			"sha256": "77e7c8e0722664e41c05d491616b35cb492b63531bbda0d78b8dfa134ed1eee1",
 			"install": "pancode hub install extension:arena"
 		},
 		{
@@ -78,7 +78,7 @@
 			"source": {
 				"path": "hub/packs/extensions/research"
 			},
-			"sha256": "098fa987d9d16163dd359afba12bf4209ae9a2a87bfa661601f7f0a507b862a6",
+			"sha256": "84e60e024056e1ec9b3889e454bb1290d695bd49bd7933e54257b2759100c663",
 			"install": "pancode hub install extension:research"
 		},
 		{
@@ -350,7 +350,7 @@
 			"kind": "skill",
 			"name": "credentials",
 			"publisher": "pancode",
-			"version": "0.2.3",
+			"version": "0.2.4",
 			"description": "Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings.",
 			"category": "meta",
 			"tier": "core",
@@ -358,14 +358,14 @@
 			"source": {
 				"path": "hub/packs/skills/meta/credentials"
 			},
-			"sha256": "3dcbedb839b687230f87f8fb606505446dfdd1455c9aadb1f763135442562ff8",
+			"sha256": "0c79bb18c5518ac39ea173f05447e73f609a25ea58cfa3b3edc44abdcec7afa7",
 			"install": "pancode hub install skill:credentials"
 		},
 		{
 			"kind": "skill",
 			"name": "design-council",
 			"publisher": "pancode",
-			"version": "0.6.6",
+			"version": "0.6.7",
 			"description": "Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly.",
 			"category": "workflow",
 			"tier": "core",
@@ -373,7 +373,7 @@
 			"source": {
 				"path": "hub/packs/skills/workflow/design-council"
 			},
-			"sha256": "2eb47a30176d450ba2326b7ac794f14631ff31217a81826ffd3b3300ae9a5f46",
+			"sha256": "cc41d821d5bc63a09202e079ede6b5bdddf1867a564b167779a3dce4fcd5a91c",
 			"install": "pancode hub install skill:design-council"
 		},
 		{

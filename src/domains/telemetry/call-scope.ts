@@ -27,7 +27,7 @@ export interface CallJournalOptions {
 	runtimeId: string;
 	pricedBy: EffectivePricing["pricedBy"];
 	freeRule?: EffectivePricing["freeRule"];
-	/** The route's rates, so a target-rates call is priced from its settled counts (#434). */
+	/** The route's rates, so a connection-rates call is priced from its settled counts (#434). */
 	rates?: EffectivePricing["rates"];
 	onSettled?: (facts: CallSettled) => void;
 }

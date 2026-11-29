@@ -23,15 +23,15 @@ export type ModelAdmissionEvent =
 	/** A release made so the requested model can take its place. */
 	| { stage: "switching"; from: string; to: string }
 	/**
-	 * `requested` means a load was asked for and the target has said nothing since. `reported` is the target's own word,
-	 * and `startedElsewhere` is a load already running when PanCode looked.
+	 * `requested` means a load was asked for and the connection has said nothing since. `reported` is the connection's
+	 * own word, and `startedElsewhere` is a load already running when PanCode looked.
 	 */
 	| { stage: "loading"; model: string; evidence: "requested" | "reported"; startedElsewhere?: boolean }
 	/** PanCode itself holds this request at the session's cost ceiling; nothing has reached a provider. */
 	| { stage: "ceiling"; spentUsd: number; ceilingUsd: number; pricing?: { estimated: boolean; unpriced: boolean } }
 	/** Putting back a model an abandoned load evicted, which survives the cancel by design. */
 	| { stage: "restoring"; model: string }
-	/** The target loads on demand and said just now that the model is not serving, so this request pays for it. */
+	/** The connection loads on demand and said just now that the model is not serving, so this request pays for it. */
 	| { stage: "cold"; state: "absent" | "sleeping" }
 	/** A reconcile looked and found the model serving, which outranks whatever an older probe said. */
 	| { stage: "resident" }
@@ -56,11 +56,11 @@ export interface ModelAdmissionFacts {
 	admission?: ModelAdmissionWait | null | undefined;
 	/** How long the load this request waited for took. */
 	loadedInMs?: number | undefined;
-	/** The target's word, just before the send, that the model was not serving. */
+	/** The connection's word, just before the send, that the model was not serving. */
 	coldAtSend?: "absent" | "sleeping" | undefined;
 	/** Epoch ms this request first stood behind a step, which says `sentAt` was re-stamped at admission. */
 	admissionBeganAt?: number | undefined;
-	/** A load PanCode asked for was left behind by this request, and nothing stops the target finishing it. */
+	/** A load PanCode asked for was left behind by this request, and nothing stops the connection finishing it. */
 	abandonedLoad?: boolean | undefined;
 	/** A probe's last word on this model before the request, standing only until a reconcile looks for itself. */
 	probedResidency?: "absent" | "loading" | undefined;

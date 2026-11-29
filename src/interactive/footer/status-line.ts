@@ -61,7 +61,7 @@ const FOOTER_NARROW_CELLS = 60;
 const AUTONOMY_DEFAULT_MIN_COLS = 96;
 /** Below this width, shell commands drop the `bash ` prefix so the command stays whole. */
 const COMMAND_SPACIOUS_COLS = 104;
-/** From this width, Row 1 keeps the `<target> · ` prefix and elided `~/…/` or `<parent>/<dir>` cwd. */
+/** From this width, Row 1 keeps the `<connection> · ` prefix and elided `~/…/` or `<parent>/<dir>` cwd. */
 const ROUTE_CONNECTION_MIN_COLS = 112;
 /** Minimum alert text cells kept before right-aligned `+N` / dismiss keys ride along (copy.md §11). */
 const ALERT_MIN_CELLS_WIDE = 36;
@@ -416,8 +416,8 @@ function renderStatusBar(
 	const survival = width < FOOTER_W1_CELLS;
 
 	// Build right side candidates matching copy.md §3 step-downs:
-	// - standard/detailed idle: 120+ marks+target, 96 marks, 80 word, 60 ctx-bar only
-	// - standard/detailed busy: 120+ target (no thinking), 96/80 ctx-bar (no thinking), 60 percent-only (no `ctx `)
+	// - standard/detailed idle: 120+ marks+connection, 96 marks, 80 word, 60 ctx-bar only
+	// - standard/detailed busy: 120+ connection (no thinking), 96/80 ctx-bar (no thinking), 60 percent-only (no `ctx `)
 	// - compact (idle & busy Row 2): 120+/96 word, 80 ctx-bar only, 60 percent-only (no `ctx `)
 	const contextFacts = contextOccupancyFrom(state);
 	const thinking = state.thinking;
@@ -565,7 +565,7 @@ function renderStatusBar(
 		const rank = { bar: 3, bare: 2, percent: 1, none: 0 } as const;
 		return rank[initialCtx] <= rank[target] ? initialCtx : target;
 	};
-	// Elide long cwd paths (`~/…/<parent>/<dir>`, then `<dir>`) BEFORE dropping `<target>` at >= 112 cols.
+	// Elide long cwd paths (`~/…/<parent>/<dir>`, then `<dir>`) BEFORE dropping `<connection>` at >= 112 cols.
 	const plans: Plan[] = [
 		{
 			connection: includeConnection,

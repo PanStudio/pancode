@@ -93,7 +93,7 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 				? auth.statusForConnection(resolveRuntimeAuthConnection(runtime), { includeFallback: false })
 				: null;
 			// configure stores a connection's key under its own `apiKeyRef` (`connection:<id>`),
-			// which the runtime's credential never reads. A connected target connects
+			// which the runtime's credential never reads. A connected connection connects
 			// the runtime.
 			if (runtime && status && !status.available) {
 				for (const connection of connections) {
@@ -111,11 +111,11 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 		});
 }
 
-/** The spelling `auth logout` accepts for a runtime whose id a target also uses. */
+/** The spelling `auth logout` accepts for a runtime whose id a connection also uses. */
 export const RUNTIME_LOGOUT_PREFIX = "runtime:";
 
 /**
- * Resolve an `auth logout` argument. A bare id names the target when a target
+ * Resolve an `auth logout` argument. A bare id names the connection when a connection
  * has that id; `runtime:<id>` always names the runtime's own credential.
  */
 export function resolveLogoutReference(input: string): ResolvedProviderReference | null {
@@ -128,20 +128,20 @@ export function resolveLogoutReference(input: string): ResolvedProviderReference
 
 /** One stored credential `auth logout` can remove, named by an id that removes exactly it. */
 export interface LogoutChoice {
-	/** A runtime id (`runtime:<id>` when a target has the same id) or a target id. */
+	/** A runtime id (`runtime:<id>` when a connection has the same id) or a connection id. */
 	id: string;
 	label: string;
 	group: ProviderSupportEntry["group"];
 	source: "stored-api-key" | "stored-oauth";
 	/** The credential removing this choice drops. */
 	authConnection: AuthConnection;
-	/** The storage key that credential lives under: a stored copy of the target's key variable, else `authConnection.providerId`. */
+	/** The storage key that credential lives under: a stored copy of the connection's key variable, else `authConnection.providerId`. */
 	entry: string;
 }
 
 /**
  * The stored credentials `auth logout` can remove, one row per stored key. A
- * key several targets point at is listed once and names the targets that also
+ * key several connections point at is listed once and names the connections that also
  * use it, because removing it signs all of them out.
  */
 export function listLogoutChoices(): LogoutChoice[] {
@@ -152,7 +152,7 @@ export function listLogoutChoices(): LogoutChoice[] {
 	const stored = (status: AuthStatus): LogoutChoice["source"] | null =>
 		status.available && (status.source === "stored-api-key" || status.source === "stored-oauth") ? status.source : null;
 	const byKey = new Map<string, { choice: LogoutChoice; sharedWith: string[] }>();
-	// Rows are keyed by the entry logout would remove: a target's stored copy of its key variable is its own.
+	// Rows are keyed by the entry logout would remove: a connection's stored copy of its key variable is its own.
 	const add = (choice: Omit<LogoutChoice, "source" | "entry">, status: AuthStatus): void => {
 		const key = status.storedRef ?? choice.authConnection.providerId;
 		const existing = byKey.get(key);
@@ -204,7 +204,7 @@ export function renderLogoutChoices(choices: ReadonlyArray<LogoutChoice>, number
 
 /**
  * The rows with the own-login runtime's state asked of the runtime itself. It may offer the keychain prompt only when a
- * target uses the runtime; otherwise it reports the login headless runs see.
+ * connection uses the runtime; otherwise it reports the login headless runs see.
  */
 export async function withOwnLogin(
 	rows: ReadonlyArray<ConnectableProviderRow>,

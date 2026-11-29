@@ -63,7 +63,7 @@ function millisBetween(startIso: string, endIso: string): number {
 	return Math.max(0, rawDurationMs(start, end));
 }
 
-/** The message rows of the newest turn on the branch, plus the target it ran under. */
+/** The message rows of the newest turn on the branch, plus the connection it ran under. */
 interface BranchTurn {
 	rows: MessageEntry[];
 	/** The turn id of the user message that opened the turn; null for a turn with none. */

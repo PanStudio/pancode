@@ -67,7 +67,7 @@ const ADAPTIVE_FIRST_TOKEN_FACTOR = 10;
 /** The newest first tokens kept per route; older ones stop describing it. */
 const FIRST_TOKEN_SAMPLES_KEPT = 64;
 
-/** Time to first token per route (target and wire model) observed by this process's main turns (MD11). */
+/** Time to first token per route (connection and wire model) observed by this process's main turns (MD11). */
 const firstTokenSamples = new Map<string, number[]>();
 
 function firstTokenRouteKey(connectionId: string, modelId: string): string {
@@ -143,7 +143,7 @@ const MODEL_LOADING_PATTERN =
 const MODEL_LOADING_MIN_DELAY_MS = 15000;
 
 /**
- * True when the error says the target is loading the model, so the wait should
+ * True when the error says the connection is loading the model, so the wait should
  * be sized for disk and VRAM rather than for a provider backing off.
  */
 function isModelLoadingErrorMessage(errorMessage: string | null | undefined): boolean {
@@ -153,7 +153,7 @@ function isModelLoadingErrorMessage(errorMessage: string | null | undefined): bo
 
 /**
  * True when an error message looks like a transient failure worth retrying:
- * a provider backing off, or a self-hosted target loading the model.
+ * a provider backing off, or a self-hosted connection loading the model.
  * Context-overflow errors are intentionally excluded: those route through
  * compaction + one-shot recovery, not this retry loop.
  *
@@ -260,7 +260,7 @@ export function isRateLimitErrorMessage(errorMessage: string | null | undefined)
 	return isTransientProviderMessage(errorMessage) && NAMED_RATE_LIMIT_PATTERN.test(errorMessage);
 }
 
-/** What a target's refusal says it is waiting on. Only its own words count: a bare 503 names nothing. */
+/** What a connection's refusal says it is waiting on. Only its own words count: a bare 503 names nothing. */
 export type RetryWaitCause = "model-loading" | "capacity" | "rate-limit";
 
 export function retryWaitCause(failure: RecoveryFailure): RetryWaitCause | null {

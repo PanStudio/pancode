@@ -3,7 +3,7 @@
 /**
  * Publishing and accounting for the endpoint a background memory step uses.
  *
- * A proactive-memory step that runs on the chat target's own endpoint moves
+ * A proactive-memory step that runs on the chat connection's own endpoint moves
  * that server's prefix cache, so the next turn is cold for a reason PanCode caused
  * and can name. The turn context turns `memory.step_completed`
  * into the `background_memory` expected-cold reason; without it `/context`

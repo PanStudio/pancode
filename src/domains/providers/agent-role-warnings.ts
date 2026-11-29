@@ -27,7 +27,7 @@ export function agentRoleToolWarnings(providers: ProvidersContract, settings: Re
 			if (!status) continue;
 			const capabilities = resolveModelCapabilities(status, wireModelId, providers.knowledgeBase);
 			if (supportsAgentRoleTools(capabilities)) continue;
-			// A target that was never probed has reported nothing about this model:
+			// A connection that was never probed has reported nothing about this model:
 			// the flag is only the runtime's conservative floor. Dispatch admission
 			// probes the route itself before it refuses a worker.
 			const declared =

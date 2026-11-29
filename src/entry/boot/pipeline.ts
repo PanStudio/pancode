@@ -311,7 +311,7 @@ async function resolveInitialBootRoute(params: {
 	// (with any headless CLI overrides baked in); from here on every consumer
 	// reads the effective view — shared snapshot + session routing overlay — so
 	// another process writing settings.yaml can update defaults and the
-	// target catalog but never redirect this session's routing.
+	// connection catalog but never redirect this session's routing.
 	// `run --connection/--model` and the interactive `pancode --connection/--model` seed the session route the same way.
 	const routeRequest = options.headless ?? options.route;
 	const initialRoutingSettings = applyRouteOverlay(config?.get() ?? readSettings(), routeRequest);

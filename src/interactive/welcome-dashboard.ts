@@ -47,7 +47,7 @@ const SESSION_TAGLINE = WELCOME_TAGLINES[Math.floor(Math.random() * WELCOME_TAGL
  * What the route can honestly be said to be.
  *
  * `checking` is its own state and is never spelled as ready or unavailable. A
- * target that is configured but not yet probed reports
+ * connection that is configured but not yet probed reports
  * `health.status === "unknown"` with `available` still true, and printing that
  * as either verdict is a claim the process has not earned. `available === false`
  * is a different thing: it is a configuration or auth-level refusal that holds
@@ -229,11 +229,11 @@ function deriveRoute(
 	connectionLabel: string | null,
 	modelLabel: string | null,
 ): { route: WelcomeRouteState; routeReason: string | null } {
-	// A route needs both halves. A configured target with no model and no default
+	// A route needs both halves. A configured connection with no model and no default
 	// model cannot answer a prompt, so it is unset rather than ready: the previous
 	// header advertised `dynamo · no model · ready`, which was never true.
 	if (connectionLabel === null || modelLabel === null) return { route: "unset", routeReason: null };
-	// A target id that matches no listed target is a real misconfiguration, not an
+	// A connection id that matches no listed connection is a real misconfiguration, not an
 	// unprobed one.
 	if (current === null) return { route: "unavailable", routeReason: "no such connection in settings" };
 	// `available: false` is decided from configuration and auth without probing.
@@ -403,7 +403,7 @@ function stepText(theme: PancodeTheme, step: NextStep, room: number): string {
 	return `${lead}${fitByPriority(theme, units, Math.max(1, room - visibleWidth(lead)))}`;
 }
 
-/** Route health verdict for `detailed` without repeating raw `target · model` or context window. */
+/** Route health verdict for `detailed` without repeating raw `connection · model` or context window. */
 function healthValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: number): string {
 	const connection = stats.connectionLabel ? plainOneLine(stats.connectionLabel) : null;
 	const reason = stats.routeReason ? [{ text: theme.fg("body", plainOneLine(stats.routeReason)), rank: 2 }] : [];

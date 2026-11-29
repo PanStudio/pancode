@@ -409,7 +409,7 @@ function standingsCommand(args: string[], host: ArenaHost, out: Out): number {
 		return 0;
 	}
 	const table = [
-		["TARGET/MODEL", "VOTES", "WINS", "LOSSES", "TIES", "BOTH-BAD", "ELO"],
+		["CONNECTION/MODEL", "VOTES", "WINS", "LOSSES", "TIES", "BOTH-BAD", "ELO"],
 		...standings.standings.map((s) => [
 			s.identity,
 			String(s.votes),

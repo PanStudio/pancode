@@ -192,7 +192,7 @@ export interface ExtensionCliPathDeclaration {
 
 /**
  * A model the operator assigns after install. The package names only the
- * spend it may reach; the target and model are the operator's choice.
+ * spend it may reach; the connection and model are the operator's choice.
  */
 export interface ExtensionModelServiceDeclaration {
 	/** Input plus output tokens one session may spend across every completion. */

@@ -1080,7 +1080,7 @@ export interface ValueRowOptions {
 	mark?: string;
 	/** Dim note after the value (where the value came from); the first thing dropped. */
 	origin?: string;
-	/** `clip` cuts the value's end (the default); `identity` keeps its tail, for a model or target ref. */
+	/** `clip` cuts the value's end (the default); `identity` keeps its tail, for a model or connection ref. */
 	fit?: "clip" | "identity";
 	disabled?: boolean;
 	width: number;

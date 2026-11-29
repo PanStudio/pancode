@@ -34,7 +34,7 @@ interface AnthropicModelsPage {
 	last_id?: unknown;
 }
 
-/** #416: discovery uses the same refreshed target token as inference, never API-key auth. */
+/** #416: discovery uses the same refreshed connection token as inference, never API-key auth. */
 async function listAnthropicMaxModels(
 	_connection: ConnectionDescriptor,
 	ctx: ProbeContext,
@@ -118,7 +118,7 @@ async function listAnthropicMaxModels(
  * `anthropic`, but the subscription credential must never share the API-key
  * runtime's storage slot.
  *
- * #416: the account's Models API supplies discovery. The shared target-model
+ * #416: the account's Models API supplies discovery. The shared connection-model
  * snapshot cache and catalog remain labeled fallbacks when that request fails.
  */
 const anthropicMaxRuntime = {

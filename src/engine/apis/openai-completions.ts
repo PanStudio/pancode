@@ -102,7 +102,7 @@ interface PancodeRuntimeMetadata {
 	pancode?: {
 		connectionId: string;
 		runtimeId: string;
-		/** Present only when settings set the target lifecycle explicitly. */
+		/** Present only when settings set the connection lifecycle explicitly. */
 		lifecycle?: "user-managed" | "pancode-managed";
 		modelRouter?: boolean;
 		quirks?: LocalModelQuirks;
@@ -679,7 +679,7 @@ function lmStudioWireEffort(model: Model<Api>, resolved: ResolvedModelRuntimeCap
 }
 
 /**
- * Body fields the runtime reads for one request on a local runtime target.
+ * Body fields the runtime reads for one request on a local runtime connection.
  * Only `synthLocalModel` sets `pancode.runtimeId`, and that id is the gate.
  * Pi merges `StreamOptions.samplingParams` into the request body after its own
  * fields, so these ride that public pass-through instead of a payload rewrite,
@@ -691,7 +691,7 @@ function lmStudioWireEffort(model: Model<Api>, resolved: ResolvedModelRuntimeCap
  * `none` and `always-on` leave `reasoning_effort` to the backend or to
  * model.samplingParams (Mercury's pinned `instant`). A model without a runtime
  * id keeps Pi's thinking handling. That includes Pi catalog models and
- * catalog-backed targets, which can carry `pancode` cache metadata but never
+ * catalog-backed connections, which can carry `pancode` cache metadata but never
  * a runtime id.
  */
 function runtimeBodyFields(
@@ -772,7 +772,7 @@ function withSamplingOverrides<TOptions extends StreamOptions>(
 
 /**
  * A never-reasoning model's replies stay out of its own history, which is why the settled message and every partial
- * lose their thinking. The deltas still pass: reasoning the provider streamed was observed whatever the target
+ * lose their thinking. The deltas still pass: reasoning the provider streamed was observed whatever the connection
  * declared, and hiding it would present real work as silence.
  */
 function stripNeverReasoningFromStream(
@@ -1281,7 +1281,7 @@ function streamCompletions<TOptions extends StreamOptions>(
 		? stripThinkingFromContext(context)
 		: qwopusToolTurnsWithoutReasoning(harmonyToolTurnsWithOneAnalysis(context, resolved), resolved);
 	// Pi's credential check reads request headers, while its HTTP client also
-	// reads model headers. Forward both so header-authenticated targets pass both.
+	// reads model headers. Forward both so header-authenticated connections pass both.
 	const transportOptions = model.headers
 		? ({
 				...options,

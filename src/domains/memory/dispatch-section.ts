@@ -22,8 +22,8 @@ export interface DispatchMemoryRoute {
 /**
  * The memory section is compiled before fleet routing settles. Admit a
  * runtime-scoped record only when every permitted initial and fallback route is
- * constrained to the same runtime: a pinned target, or a bound profile whose
- * target runtime the request also names.
+ * constrained to the same runtime: a pinned connection, or a bound profile whose
+ * connection runtime the request also names.
  */
 function dispatchMemoryRuntimeId(
 	settings: Pick<PancodeSettings, "connections" | "fleet">,

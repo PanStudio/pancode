@@ -18,7 +18,7 @@ export interface FleetPlanStepView {
 	detail?: string;
 	/** The worker run an agent step started, so the board can read the step beside that run's own row. */
 	runId?: string;
-	/** The target and model an agent step calls: the route the operator approved, or its recorded run's own. */
+	/** The connection and model an agent step calls: the route the operator approved, or its recorded run's own. */
 	route?: { connectionId: string; model: string };
 	/**
 	 * What the step's worker run says of itself, joined on by the board: whether it has ended, and the caveat its

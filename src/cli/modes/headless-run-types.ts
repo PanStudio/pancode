@@ -199,7 +199,7 @@ export interface HeadlessMainAgentResult {
 	callsNotRun: string | null;
 	/**
 	 * The chat loop refused the turn before any request (an admission notice):
-	 * no target, no model, a context window it cannot fit, an image the route
+	 * no connection, no model, a context window it cannot fit, an image the route
 	 * cannot read. Its notice is the failure, and text mode has already printed it.
 	 */
 	admissionRefused: boolean;

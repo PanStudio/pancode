@@ -257,7 +257,7 @@ export function Home({ client }: { client: Client }) {
 	const summary = setup.data?.connectionId
 		? ready
 			? `${setup.data.connectionId} · ${setup.data.model ?? "Model not reported"}`
-			: // The status sentence usually names the target already ("openai-codex has no key…"); naming it twice reads as an echo.
+			: // The status sentence usually names the connection already ("openai-codex has no key…"); naming it twice reads as an echo.
 				setup.data.message.includes(setup.data.connectionId)
 				? setup.data.message
 				: `${setup.data.connectionId}: ${setup.data.message}`

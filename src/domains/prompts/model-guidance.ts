@@ -30,7 +30,7 @@ const COPILOT_CLAUDE_FRAGMENT_ID = "model.copilot-claude";
 /**
  * The Copilot route note for a session, or null when none applies. Claude on runtime `copilot-sdk` can deliver the
  * prose beside a tool call only as a summary, so the note says where content the operator must read goes. Keyed
- * on the runtime id, not the target id, so every Copilot target gets it.
+ * on the runtime id, not the connection id, so every Copilot connection gets it.
  */
 export function copilotRouteFragmentId(
 	runtimeId: string | null | undefined,

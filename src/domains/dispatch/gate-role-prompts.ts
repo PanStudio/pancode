@@ -25,7 +25,7 @@ export const COUNCIL_MIN_MEMBERS = 2;
 export const COUNCIL_MAX_MEMBERS = 5;
 
 /**
- * A seat whose target the providers domain reports unusable right now (health
+ * A seat whose connection the providers domain reports unusable right now (health
  * down, not available) sits as a failed seat rather than refusing the council,
  * and the live seats still deliberate. The reason is admission's own words.
  * Null for any other refusal, which still refuses the whole council.
@@ -113,7 +113,7 @@ export const COUNCIL_JUDGE_PROMPT = [
  * this directive existed nothing ever asked a member for one (#230). It rides
  * on the member's task rather than on a system prompt, so the seated recipe
  * keeps its own persona: a council's point is running *that* agent across
- * several targets, and replacing its body with a ballot prompt would run a
+ * several connections, and replacing its body with a ballot prompt would run a
  * different agent under the same name. The matching `council-ballot` contract
  * travels with it as a `resultContractOverride`, so the postcondition the run
  * seals is the one this text asks for, and a member that answers in its

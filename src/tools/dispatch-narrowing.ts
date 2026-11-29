@@ -223,7 +223,7 @@ export function dispatchInputChangesOnlyIntent(
 /**
  * Whether a hook's rewrite of an approved dispatch only narrows what the
  * operator approved (WX2): the same tasks run by the same agents on the same
- * targets, runtimes and placements, inside the approved write roots, with no
+ * connections, runtimes and placements, inside the approved write roots, with no
  * read-only task made writable and no tool or delegation ceiling widened.
  * Both snapshots are the trusted ones admission sealed for each argument set.
  */

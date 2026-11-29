@@ -98,7 +98,7 @@ async function probeResidentModelStates(
  * the trained maximum as `<architecture>.context_length`; a `num_ctx` baked
  * into the Modelfile `parameters` caps what Ollama loads it at when a request
  * does not ask for more, so the smaller of the two is the model's window.
- * A target that sends its own `num_ctx` replaces the baked one, so `baked`
+ * A connection that sends its own `num_ctx` replaces the baked one, so `baked`
  * is false there and only the trained maximum bounds it. Undefined when the
  * server does not report the maximum.
  */

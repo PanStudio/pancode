@@ -62,7 +62,7 @@ export interface RunApprovalFacts {
 	cardDocked?: boolean;
 }
 
-/** Telemetry for the sub-line, in the order it prints: target and model, calls, tokens, last action. */
+/** Telemetry for the sub-line, in the order it prints: connection and model, calls, tokens, last action. */
 export interface RunTelemetryFacts {
 	/** `copilot · gpt-6-luna`. */
 	route?: string;

@@ -1963,7 +1963,7 @@ async function handle(frame) {
 								models: [(savedChat.connection === id && savedChat.model) || "fixture-model"],
 								isOrchestrator: true,
 							})),
-						// A second target with a catalog, so choosing one in the route picker changes the model list.
+						// A second connection with a catalog, so choosing one in the route picker changes the model list.
 						...(ROUTE
 							? [
 									{

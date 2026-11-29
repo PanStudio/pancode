@@ -372,7 +372,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		...(input.dynamicHash !== null ? { dynamicHash: input.dynamicHash } : {}),
 		agentId: input.req.agentId,
 		task: input.req.task,
-		// The configured target may name its runtime by a plugin alias. The attested
+		// The configured connection may name its runtime by a plugin alias. The attested
 		// document records the resolved runtime instead, so what the worker reads
 		// and what the orchestrator routed on are the same id.
 		connection: { ...input.connection.connection, runtime: input.connection.runtime.id },
@@ -481,7 +481,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		if (protectedModels.length > 0) spec.protectedModels = protectedModels;
 	}
 	if (input.modelRoute !== undefined) {
-		// The route injects the key and the target's auth headers on the host; the worker holds neither (D14).
+		// The route injects the key and the connection's auth headers on the host; the worker holds neither (D14).
 		spec.modelRoute = { ...input.modelRoute };
 		if (spec.connection.auth?.headers !== undefined) {
 			const { headers: _routed, ...auth } = spec.connection.auth;

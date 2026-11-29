@@ -7,7 +7,7 @@ triggers:
   - get multiple expert perspectives
   - weigh the architecture options
   - what would experts say
-version: 0.6.6
+version: 0.6.7
 license: LicenseRef-PanCode-1.0
 allowed-tools:
   - dispatch
@@ -51,7 +51,7 @@ to raise if the topic seems to deserve more.
 
 **Dispatch call shape.** Compose the round's perspectives, then make exactly
 one `dispatch` call with all of them in `tasks` and `mode="parallel"`. If
-that call comes back admission-denied for endpoint or target capacity, retry
+that call comes back admission-denied for endpoint or connection capacity, retry
 the identical `tasks` batch in one dispatch call with `mode="sequential"`
 instead; the tool runs them one after another itself. Never split a round
 into several separate one-task `dispatch` calls made one at a time waiting on

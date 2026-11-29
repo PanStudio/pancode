@@ -231,7 +231,7 @@ export function assertPlainWorktreeParent(parent: { root: string; dir: string })
 }
 
 /**
- * Hide PanCode's settings.yaml, which can hold target auth headers, and every copy beside it. The whole config directory is
+ * Hide PanCode's settings.yaml, which can hold connection auth headers, and every copy beside it. The whole config directory is
  * masked: a settings save renames a new file over settings.yaml, which would drop a mask mounted on the old file, and a
  * backup written after launch would never have had one. The child reads nothing there, so only a config directory that
  * holds one of its own roots falls back to masking the files present at launch.
@@ -378,7 +378,7 @@ function planLaunch(input: {
 	for (const grant of grants) if (grant.access === "write") writable.add(grant.canonical);
 	let invocation: ReturnType<typeof composeWorkerSandboxInvocation>;
 	try {
-		// An extension never reads PanCode's settings, which can hold target auth headers, so they are masked always.
+		// An extension never reads PanCode's settings, which can hold connection auth headers, so they are masked always.
 		// `.pancode/data/` and `.pancode/worktrees/` are masked to hide sibling extensions' data and worktrees,
 		// revealing only this extension's own directories when declared.
 		const base = [

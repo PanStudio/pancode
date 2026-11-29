@@ -282,8 +282,8 @@ const SUBSCRIPTION_RUNTIME_PROVIDER: Readonly<Record<string, string>> = {
 };
 
 /**
- * The quota accounts a route or a session's targets draw from: an account whose provider owns the runtime's local
- * credential, or whose credential names one of the targets (a streamed Codex reading is keyed `codex:<target>`). A
+ * The quota accounts a route or a session's connections draw from: an account whose provider owns the runtime's local
+ * credential, or whose credential names one of the connections (a streamed Codex reading is keyed `codex:<connection>`). A
  * remote node's credential is not this machine's, so it links none.
  */
 export function linkedQuotaAccounts(

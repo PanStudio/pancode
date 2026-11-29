@@ -529,7 +529,7 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 			values: ["false", "true"],
 		}),
 		// Both optional keys render their absence rather than a fabricated value:
-		// an unset target means the session's own, and an unset cadence means the
+		// an unset connection means the session's own, and an unset cadence means the
 		// watchdog fires at turn end only. Submitting an empty value clears them.
 		settingItem("safety.review.connection", watchdog.connection ?? "(session connection)", {
 			submenu: editTextSubmenu("Edit watchdog connection; blank uses the session's active connection"),
@@ -770,7 +770,7 @@ function agentBindingRows(
 		});
 }
 
-/** The one System One row. Choosing a hosted target is the operator's consent to that evidence leaving the machine. */
+/** The one System One row. Choosing a hosted connection is the operator's consent to that evidence leaving the machine. */
 function systemOneRows(
 	settings: Readonly<PancodeSettings>,
 	live: () => Readonly<PancodeSettings>,

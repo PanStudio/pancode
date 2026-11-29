@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * An engine over any target whose runtime implements `decide()`: TypeSafe's
+ * An engine over any connection whose runtime implements `decide()`: TypeSafe's
  * hosted Jev, `laya-serve`, `clm-serve`, OpenJev, Kev. The wire parsing lives
  * in `postSystemOne`; this converts what it returns into contract answers.
  */

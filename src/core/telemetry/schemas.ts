@@ -80,8 +80,9 @@ export const UsageSchema = Type.Object(
 );
 export type CallUsage = Static<typeof UsageSchema>;
 /**
- * Which rule made a call free: the target declared `pricing: free`, the target's declared rates are all zero, or the
- * runtime is local by kind. Optional beside `pricedBy: free`: a sum whose free parts state different rules names none.
+ * Which rule made a call free: the connection declared `pricing: free`, the connection's declared rates are all zero,
+ * or the runtime is local by kind. Optional beside `pricedBy: free`: a sum whose free parts state different rules names
+ * none.
  */
 export const FreeRuleSchema = vocabulary(["declared", "zero-rates", "local-native"]);
 export type FreeRule = Static<typeof FreeRuleSchema>;

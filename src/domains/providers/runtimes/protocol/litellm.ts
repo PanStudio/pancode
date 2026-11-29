@@ -3,7 +3,7 @@
 /**
  * LiteLLM proxy: an OpenAI-compatible gateway that fronts a fleet.
  *
- * This is a separate runtime from `openai-compat` rather than a target flag on
+ * This is a separate runtime from `openai-compat` rather than a connection flag on
  * it, because a gateway answers two questions the generic protocol cannot.
  *
  * First, capability discovery. A gateway may publish aliases or truthful
@@ -335,7 +335,7 @@ const litellmRuntime: RuntimeDescriptor = {
 			notes.push(`configured model '${configured}' is not in the gateway catalog`);
 		}
 		// A node/model catalog already names placement. Summarize those one-to-one
-		// routes instead of flooding target diagnostics with dozens of tautologies;
+		// routes instead of flooding connection diagnostics with dozens of tautologies;
 		// retain the explicit mapping for genuine aliases and multi-deployments.
 		const routeEntries = Object.entries(catalog.deployments);
 		const physical = routeEntries.filter(([alias, deployments]) => {
@@ -367,7 +367,7 @@ const litellmRuntime: RuntimeDescriptor = {
 
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
-			// A LiteLLM target is a model router whether or not settings said so. The
+			// A LiteLLM connection is a model router whether or not settings said so. The
 			// residency layer reads this to stay observe-only: the models behind an
 			// alias are the proxy's to load and evict, and a PanCode stream that tried
 			// to manage them would be issuing load commands to a host that does not

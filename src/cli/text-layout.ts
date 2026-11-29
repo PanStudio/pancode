@@ -23,7 +23,7 @@ export function terminalColumns(
 	const columns = stream.columns;
 	if (typeof columns === "number" && Number.isFinite(columns)) return Math.max(20, Math.floor(columns));
 	// A pipe reports no width, and the fallback used to end there: `pancode
-	// targets | less` was pinned to 80 with no way to widen it, which cut the
+	// connections | less` was pinned to 80 with no way to widen it, which cut the
 	// port off every url and ellipsized the model column, the two the table
 	// exists to tell apart. $COLUMNS is what a shell exports for exactly this,
 	// so an operator or a CI job can say how wide the capture is.

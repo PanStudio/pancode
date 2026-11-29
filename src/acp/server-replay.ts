@@ -208,7 +208,7 @@ export function prepareAcpReplay(
 	createdConnection: string | null = null,
 ): PreparedAcpReplay {
 	const branch = filterEntriesToActivePath(entries, leafTurnId ?? undefined);
-	// The header names the target the session was created on; each `modelChange` on the branch moves it.
+	// The header names the connection the session was created on; each `modelChange` on the branch moves it.
 	let routeConnection = createdConnection;
 	const turns: AcpReplayTurn[] = [];
 	const ids = createActivePromptState();

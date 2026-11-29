@@ -195,7 +195,7 @@ export function createConfigBundle(
 			const previous = snapshot;
 			// Apply the effective-view delta to the user document under one lock,
 			// then validate it with the project layers before writing. In particular,
-			// a route may name a target supplied only by this workspace.
+			// a route may name a connection supplied only by this workspace.
 			const normalized = updateLayeredSettings(process.cwd(), (candidate) => {
 				const next = mutate(candidate) ?? candidate;
 				assertAgentNamespace(next);

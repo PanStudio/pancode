@@ -30,7 +30,7 @@ function RouteCaret() {
 	);
 }
 
-/** The chip's face: the reported route with the target's health as its glyph. */
+/** The chip's face: the reported route with the connection's health as its glyph. */
 function RouteFace({ route, choosable }: { route: RouteFacts; choosable: boolean }) {
 	return (
 		<>

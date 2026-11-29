@@ -215,7 +215,7 @@ export interface DispatchRequest extends JobSpec {
 	 */
 	mainGrantRoute?: { kind: "yield" } | { kind: "refused"; reason: string };
 	/**
-	 * The arguments named no target, model or node and no approval sealed the route, so admission chooses it. Set only
+	 * The arguments named no connection, model or node and no approval sealed the route, so admission chooses it. Set only
 	 * by the argument parser and dropped under an authenticated approval; absent means pinned.
 	 */
 	routeFree?: true;
@@ -348,7 +348,7 @@ export interface DispatchPlanTaskResolution {
 	 * workspace.
 	 */
 	writes?: string;
-	/** Which setting chose this route (`fleet default`, a fleet profile, a target named in the call). */
+	/** Which setting chose this route (`fleet default`, a fleet profile, a connection named in the call). */
 	route?: string;
 	/** One line per capability the run's envelope withheld, with why and what would keep it (M7). */
 	withheld?: ReadonlyArray<string>;

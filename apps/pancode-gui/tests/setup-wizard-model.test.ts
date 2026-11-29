@@ -62,7 +62,7 @@ test("the routes PanCode found and the test-request failure are steps of their o
 	const review = stepFor(
 		select(
 			["Review what PanCode could verify", "Connection: anthropic", "Save sends one short test message first."],
-			["Save target", "Connection and machine details", "Back", "Cancel setup"],
+			["Save connection", "Connection and machine details", "Back", "Cancel setup"],
 		),
 	);
 	assert.equal(review.kind === "review" && review.tests, true);

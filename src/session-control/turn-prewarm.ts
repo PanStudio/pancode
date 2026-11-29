@@ -51,7 +51,7 @@ export type PrewarmOutcome =
 			ran: false;
 			reason: PrewarmSkipReason;
 			detail?: string;
-			/** Set with `deployment-unbound` on a runtime a binding could warm: the target this round observed. */
+			/** Set with `deployment-unbound` on a runtime a binding could warm: the connection this round observed. */
 			unbound?: { connectionId: string; backend: WarmableBackend };
 	  };
 
@@ -93,7 +93,7 @@ interface TurnPrewarmDeps {
 	 * fills: on a merged tree the chat loop passes
 	 *
 	 *   (runtime) => {
-	 *     const key = canonicalEndpointKey(runtime.runtimeResolution.target);
+	 *     const key = canonicalEndpointKey(runtime.runtimeResolution.connection);
 	 *     return key === null ? null : registerForegroundStream(key);
 	 *   }
 	 *
@@ -104,7 +104,7 @@ interface TurnPrewarmDeps {
 	registerEndpointSlot?: (runtime: AgentRuntime) => (() => void) | null;
 	/**
 	 * Information-flow admission of the context-bearing round: the block reason
-	 * when the session's restricted history may not reach this runtime's target,
+	 * when the session's restricted history may not reach this runtime's connection,
 	 * or null. The empty-context wake request sends no history and is not asked.
 	 */
 	admitRuntimeFlow?: (runtime: AgentRuntime) => string | null;
@@ -112,7 +112,7 @@ interface TurnPrewarmDeps {
 	runPrewarm?: typeof runPrewarmRound;
 	observeDeployment?: typeof observeCacheDeployment;
 	/**
-	 * A transcript notice. The one pre-warm says out loud: `chat.prewarm` is on and the target binds no
+	 * A transcript notice. The one pre-warm says out loud: `chat.prewarm` is on and the connection binds no
 	 * `cache.deployment`, which no round can fix, so a skip that is otherwise diagnostics would read as a silent no-op.
 	 */
 	notice?: (text: string) => void;
@@ -160,7 +160,7 @@ interface TurnPrewarm {
 const ABORT_ROUND_ON_SUBMIT = false;
 
 /**
- * Input budget when the target sets no `cache.warm.maxInputTokens`. The attended
+ * Input budget when the connection sets no `cache.warm.maxInputTokens`. The attended
  * surface's system prompt and tool schemas alone estimate near 11,000 tokens, so
  * the old 8,192 refused the ordinary first warm. The cap never exceeds a known
  * serving window; an unknown one gets the same budget and the server judges the
@@ -170,7 +170,7 @@ function defaultWarmInputTokens(contextWindow: number): number {
 	return contextWindow > 0 && Number.isFinite(contextWindow) ? Math.min(16_384, contextWindow) : 16_384;
 }
 
-/** What a target on this runtime must bind before a pre-warm can run against it. */
+/** What a connection on this runtime must bind before a pre-warm can run against it. */
 function unboundNotice(connectionId: string, backend: WarmableBackend): string {
 	const requirement =
 		backend === "lmstudio"
@@ -191,7 +191,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 	let lastFinished = 0;
 	let lastPrefix: string | null = null;
 	let lastSkip: string | null = null;
-	// Targets already told that pre-warm needs their `cache.deployment` binding: once per target per session.
+	// Connections already told that pre-warm needs their `cache.deployment` binding: once per connection per session.
 	const unboundNoticed = new Set<string>();
 	// Rounds a submit or a session switch let go of. Their result is still
 	// recorded, but it no longer describes the prefix the next turn will send, so
@@ -228,7 +228,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		// this blanket skip narrows to "the endpoint is at its bound".
 		if (dispatchActive()) return "dispatch-active";
 		// The tier is settled from configuration before anything is resolved. The
-		// resolved runtime is checked again below, but asking here means a target
+		// resolved runtime is checked again below, but asking here means a connection
 		// that was never eligible costs no capability probe, no agent, and no
 		// notice from either.
 		const connectionId = deps.getSettings().chat?.connection?.trim();
@@ -283,7 +283,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				connection.cache?.warm?.startup === true
 			)
 		) {
-			// A round a submit or a switch let go of no longer speaks for the selected target.
+			// A round a submit or a switch let go of no longer speaks for the selected connection.
 			if (detached.has(controller) || controller.signal.aborted || !stillSelected())
 				return { ran: false, reason: "superseded" };
 			const backend = deployment.reason === "deployment-unbound" ? warmableBackend(connection.runtime) : null;
@@ -392,7 +392,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 			return { ran: false, reason: "superseded" };
 		if (Date.now() - started > 30000) return { ran: false, reason: "expired" };
 		// The round below sends the live history; a restricted history that this
-		// target may not receive skips the pre-warm rather than sending it.
+		// connection may not receive skips the pre-warm rather than sending it.
 		const flowRefusal = deps.admitRuntimeFlow?.(runtime) ?? null;
 		if (flowRefusal !== null) return { ran: false, reason: "flow", detail: flowRefusal };
 		// This includes shared dispatch leases/reservations and this process's

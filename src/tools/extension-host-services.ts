@@ -95,7 +95,7 @@ function estimateInputTokens(request: ExtensionCompletionRequest): number {
 	return Math.ceil(chars / 4) + 8 * (request.messages.length + 1);
 }
 
-/** The route a target and model resolve to now, and the endpoint that names where calls go. */
+/** The route a connection and model resolve to now, and the endpoint that names where calls go. */
 function resolveModelRoute(
 	providers: ProvidersContract,
 	connectionId: string,

@@ -3,7 +3,7 @@
 /**
  * PLAN+EDIT: one headless main-agent run in the iteration's worktree, through the host's runs service (a `run
  * --output-format stream-json` of the host's own build). PanCode's own agent both plans and edits. The run resolves the
- * operator's target and model as a headless run would unless the campaign names both; it runs at the campaign's
+ * operator's connection and model as a headless run would unless the campaign names both; it runs at the campaign's
  * autonomy (`default`, or contained `yolo`) with dispatch off, under the campaign's remaining wall time, and under its
  * remaining spend when the campaign has a cost cap. A yolo run's audit comes back on the `autonomy` frame.
  */

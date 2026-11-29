@@ -32,13 +32,13 @@ export interface PollCommandOptions {
 	participants: number;
 	question: string;
 	options?: ReadonlyArray<string>;
-	/** `--models` entries, `target` or `target/model`. */
+	/** `--models` entries, `connection` or `connection/model`. */
 	models?: ReadonlyArray<string>;
 	rationale?: boolean;
 	memberDeadlineMs?: number;
 }
 
-/** `target` or `target/model`, split at the first slash so a model id may itself hold slashes. */
+/** `connection` or `connection/model`, split at the first slash so a model id may itself hold slashes. */
 function parsePollSeat(entry: string): PollSeat | undefined {
 	const trimmed = entry.trim();
 	if (trimmed.length === 0) return undefined;
@@ -90,7 +90,7 @@ type PollDispatchArgs = { ok: true; args: Record<string, unknown> } | { ok: fals
 
 /**
  * The dispatch-tool arguments this poll becomes. Seats cycle over `--models`;
- * without it every participant runs on the chat target and model.
+ * without it every participant runs on the chat connection and model.
  */
 export function buildPollDispatchArgs(options: PollCommandOptions, chat: Partial<PollSeat>): PollDispatchArgs {
 	const n = options.participants;
@@ -173,7 +173,7 @@ function councilFinalSeats(
 
 /**
  * The final-round members that failed while at least one other answered, from a council result's `details.council`.
- * Undefined when every member answered or none did: only the mixed case is a partial council. A seat whose target was
+ * Undefined when every member answered or none did: only the mixed case is a partial council. A seat whose connection was
  * down never ran, so it is neither an answer nor a failure here and the counts are of the seats that ran (FX-20).
  */
 export function councilShortfall(
@@ -190,7 +190,7 @@ export function councilShortfall(
 }
 
 /**
- * The final-round seats admission skipped because their target was down, with how many of the seats that ran
+ * The final-round seats admission skipped because their connection was down, with how many of the seats that ran
  * answered, so `/council` names a skipped seat without calling the council partial. Undefined when none was skipped.
  */
 export function councilSkippedSeats(

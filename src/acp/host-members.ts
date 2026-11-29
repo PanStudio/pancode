@@ -91,7 +91,7 @@ function partialOf(details: Readonly<Record<string, unknown>> | undefined): {
 	return partial !== undefined ? { partial } : {};
 }
 
-/** Seats skipped because their target was down, named as the TUI names them rather than counted as failures. */
+/** Seats skipped because their connection was down, named as the TUI names them rather than counted as failures. */
 function skippedOf(details: Readonly<Record<string, unknown>> | undefined): {
 	skipped?: { answered: number; ran: number; labels: string[] };
 } {

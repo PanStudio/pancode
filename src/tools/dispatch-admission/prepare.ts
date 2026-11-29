@@ -397,7 +397,7 @@ export function prepareStrippedArguments(
 			if (council === undefined || base === undefined)
 				throw new Error("dispatch: council admission settings are unavailable");
 			const subjects: Array<{ runId: string; digest: null }> = [];
-			// A seat whose target is down in round 1 sits out every round as a failed seat (FL-4).
+			// A seat whose connection is down in round 1 sits out every round as a failed seat (FL-4).
 			const downSeats: Array<{ label: string; reason: string }> = [];
 			for (let round = 1; round <= council.rounds; round += 1) {
 				for (const [index, member] of council.members.entries()) {

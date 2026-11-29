@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
-/* The model picker: a select of the target's catalog, or a text field for an exact id. */
+/* The model picker: a select of the connection's catalog, or a text field for an exact id. */
 .model-select {
 	display: grid;
 	gap: var(--space-1);

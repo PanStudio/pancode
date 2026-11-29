@@ -63,7 +63,7 @@ export interface WatchdogTrigger {
 /** The live settings view the registration reads on every boundary, so a hot reload lands immediately. */
 export interface WatchdogSettingsView {
 	enabled: boolean;
-	target?: string;
+	connection?: string;
 	cadenceToolCalls?: number;
 }
 

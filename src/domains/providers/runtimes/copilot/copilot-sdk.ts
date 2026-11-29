@@ -67,7 +67,7 @@ function rowCapabilities(row: ListedRow, contextWindow = row.contextWindow): Par
 }
 
 /**
- * The capabilities a listed model has on a target's tier: the long-context window when the target opts into
+ * The capabilities a listed model has on a connection's tier: the long-context window when the connection opts into
  * `contextTier: long_context` and the listing publishes that tier, else the default window.
  */
 export function copilotTierCapabilities(
@@ -82,7 +82,7 @@ export function copilotTierCapabilities(
 /**
  * A cached listing stands in for one this process has not made when it kept every model's capabilities. Each
  * tier's window comes from the snapshot's per-tier record; a snapshot without that record does not
- * say which tier its one window belongs to, so every target lists afresh instead.
+ * say which tier its one window belongs to, so every connection lists afresh instead.
  */
 function adoptCachedCapabilities(snapshot: ConnectionModelSnapshot | null): boolean {
 	const cached = snapshot?.modelCapabilities;

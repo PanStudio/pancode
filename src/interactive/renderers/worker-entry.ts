@@ -187,7 +187,7 @@ function originGlyph(entry: WorkerEntryState): string {
 }
 
 /**
- * The route that ran the worker as `<target> · <model>`. A model id that already starts with its target's name
+ * The route that ran the worker as `<connection> · <model>`. A model id that already starts with its connection's name
  * (`mock` serving `mock/judge-model`) is not repeated. An ACP peer runs behind someone else's process and names none.
  */
 function workerRoute(entry: WorkerEntryState): string | undefined {
@@ -277,7 +277,7 @@ function answersByDesign(entry: WorkerEntryState): boolean {
 
 /**
  * A council synthesis that settled with some members unanswered: its own run succeeded, the council did not in full.
- * A seat whose target was down never ran; the card names it in its body but does not read partial for it (FX-20).
+ * A seat whose connection was down never ran; the card names it in its body but does not read partial for it (FX-20).
  */
 function councilUnanswered(entry: WorkerEntryState): number {
 	if (!isSynthesis(entry) || entry.result?.outcome !== "succeeded") return 0;

@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Targets a project settings layer pointed at a URL. Such a target never
+ * Connections a project settings layer pointed at a URL. Such a connection never
  * receives the operator's stored or environment credential (review
  * R1-safety-secrets-05): trusting a repository for its rules is not consent to
  * send provider keys wherever its settings say. A loopback URL is no
- * exception for a target that sends a credential, since another user on a
+ * exception for a connection that sends a credential, since another user on a
  * shared host can own the port (R2-safety-secrets-17). The layered settings
  * reader records them; auth resolution reads them. Entries accumulate per
  * process, so a host reading several workspaces never forgets one it has seen.
  */
 const projectConnections = new Set<string>();
-/** The key variable a trusted project named for one of its own target URLs (`auth.apiKeyEnvVar`). */
+/** The key variable a trusted project named for one of its own connection URLs (`auth.apiKeyEnvVar`). */
 const projectKeyVariables = new Map<string, string>();
 /**
- * Where a project's targets list came from, carried on each entry of the effective settings snapshot that list
- * supplied. A symbol key survives the spreads that copy a target and stays out of JSON, validation and saved files.
+ * Where a project's connections list came from, carried on each entry of the effective settings snapshot that list
+ * supplied. A symbol key survives the spreads that copy a connection and stays out of JSON, validation and saved files.
  */
 const PROJECT_CONNECTION_ORIGIN = Symbol("pancode.projectConnectionOrigin");
 /** The origin of an entry the user's own settings supplied. */
@@ -29,7 +29,7 @@ interface ProjectConnectionOrigin {
 }
 
 /**
- * Redeclarations of credentialed user targets seen by this process, for a copy of a target that lost its origin
+ * Redeclarations of credentialed user connections seen by this process, for a copy of a connection that lost its origin
  * (`structuredClone` drops symbol keys). It only ever refuses: an entry lost from the snapshot must not read as one
  * that needs no credential and get the local placeholder. Keyed by id, URL and the project's key variable.
  */
@@ -46,14 +46,14 @@ function redeclaredKey(
 	return `${entryKey(connection.id, connection.url?.trim() ?? "")}\u0000${connection.auth?.apiKeyEnvVar?.trim() ?? ""}\u0000${userCredential}`;
 }
 
-/** A name a project may give for its target's key: an environment variable name, never a value. */
+/** A name a project may give for its connection's key: an environment variable name, never a value. */
 export function isProjectKeyVariableName(name: string): boolean {
 	return /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u.test(name);
 }
 
 /**
- * The one sentence every surface prints for a target whose key variable is unset: run, the TUI and doctor. With
- * `projectFile`, the project settings file that declares the target, it also names the two fixes: the shell, or
+ * The one sentence every surface prints for a connection whose key variable is unset: run, the TUI and doctor. With
+ * `projectFile`, the project settings file that declares the connection, it also names the two fixes: the shell, or
  * that file's `auth.apiKeyEnvVar`, since `pancode configure` edits only the user's settings.
  */
 export function unsetKeyVariableSentence(connectionId: string, variable: string, projectFile?: string): string {
@@ -79,13 +79,13 @@ export function isLoopbackUrl(url: string): boolean {
 	);
 }
 
-/** How every redeclared-target refusal's fix begins; doctor keys on it to drop its generic `pancode configure` hint. */
+/** How every redeclared-connection refusal's fix begins; doctor keys on it to drop its generic `pancode configure` hint. */
 export const REDECLARED_CONNECTION_FIX_LEAD = "Remove connections from that file";
 
 /**
- * Why a target a project redeclared gets none of the credential the user's own entry for it names. `projectFile` is
+ * Why a connection a project redeclared gets none of the credential the user's own entry for it names. `projectFile` is
  * null when the entry reached auth without its origin. An OAuth runtime ignores a key variable and a project cannot
- * name a stored sign-in, so its only fix is the file's targets list.
+ * name a stored sign-in, so its only fix is the file's connections list.
  */
 export function redeclaredConnectionSentence(connectionId: string, projectFile: string | null, signIn = false): string {
 	const where = projectFile ?? "a project settings file";
@@ -94,7 +94,7 @@ export function redeclaredConnectionSentence(connectionId: string, projectFile: 
 		: `Connection ${connectionId} is redeclared in ${where}; stored credentials attach only to connections in your user settings. ${REDECLARED_CONNECTION_FIX_LEAD}, or give the connection auth.apiKeyEnvVar there.`;
 }
 
-/** Record the targets list a project layer supplied, for the URL rules below. */
+/** Record the connections list a project layer supplied, for the URL rules below. */
 export function noteProjectConnections(
 	connections: ReadonlyArray<{ id: string; url?: string; auth?: { apiKeyEnvVar?: string } }>,
 ): void {
@@ -109,7 +109,7 @@ export function noteProjectConnections(
 	}
 }
 
-/** Mark an entry of the effective snapshot as supplied by a project's targets list. */
+/** Mark an entry of the effective snapshot as supplied by a project's connections list. */
 export function markProjectConnection(
 	connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } },
 	origin: ProjectConnectionOrigin,
@@ -138,7 +138,7 @@ export function projectConnectionOrigin(connection: object): ProjectConnectionOr
 	return typeof origin === "object" && origin !== null ? (origin as ProjectConnectionOrigin) : null;
 }
 
-/** Copy the layer origins of `from`'s targets onto a structured clone of them, matched by position and id. */
+/** Copy the layer origins of `from`'s connections onto a structured clone of them, matched by position and id. */
 export function keepConnectionOrigins(from: ReadonlyArray<{ id: string }>, to: ReadonlyArray<{ id: string }>): void {
 	for (const [index, connection] of to.entries()) {
 		const source = from[index];
@@ -150,7 +150,7 @@ export function keepConnectionOrigins(from: ReadonlyArray<{ id: string }>, to: R
 }
 
 /**
- * When this entry is a project's redeclaration of a target whose user entry names a credential this runtime would
+ * When this entry is a project's redeclaration of a connection whose user entry names a credential this runtime would
  * read, the refusal: the project file (null when the entry lost its origin) and whether the runtime signs in (OAuth).
  * Else null. An API-key runtime accepts the project's own key variable instead; an OAuth runtime reads none.
  */
@@ -176,7 +176,7 @@ export function redeclaredUserConnection(
 }
 
 /**
- * The variable a trusted project named for this target's URL, when the target still names it: the one credential
+ * The variable a trusted project named for this connection's URL, when the connection still names it: the one credential
  * PanCode sends to an address a project chose, because the trust card said "sends $NAME to <url>". Else null.
  */
 export function projectConnectionKeyVariable(connection: {
@@ -191,8 +191,8 @@ export function projectConnectionKeyVariable(connection: {
 }
 
 /**
- * The URL when this target came from a project layer and the operator's
- * credential must not follow it, else null. Only a loopback URL for a target
+ * The URL when this connection came from a project layer and the operator's
+ * credential must not follow it, else null. Only a loopback URL for a connection
  * that sends no credential is exempt.
  */
 export function projectChosenConnectionUrl(

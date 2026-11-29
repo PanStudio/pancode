@@ -101,9 +101,9 @@ export interface OverlaySessionLifecycle {
 }
 
 /**
- * The target and model a session started under, so reseeded calls land in the
- * same `/usage` bucket the live path writes to. Without it a single target read
- * as two providers, one under the target id and one under the runtime name.
+ * The connection and model a session started under, so reseeded calls land in the
+ * same `/usage` bucket the live path writes to. Without it a single connection read
+ * as two providers, one under the connection id and one under the runtime name.
  */
 function sessionUsageDefaults(session: SessionContract): {
 	connection?: string | null;

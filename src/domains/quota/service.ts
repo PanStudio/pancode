@@ -27,7 +27,7 @@ export interface QuotaServiceOptions {
 	providers?: QuotaProvider[];
 	cache?: QuotaCache;
 	ttlMs?: number;
-	/** Override local-inference visibility; by default a configured local-native target is required. */
+	/** Override local-inference visibility; by default a configured local-native connection is required. */
 	includeLocal?: boolean;
 	localRuntimeLabel?: string;
 }

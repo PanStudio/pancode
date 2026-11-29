@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Node-target route facts and their admission evaluation.
+ * Node-connection route facts and their admission evaluation.
  *
  * A fact is always scoped to the node it was observed from. A `localhost`
  * endpoint means a different machine on every node, so an orchestrator-local
  * probe can never stand in for a fact about a remote node: `evaluateRouteFacts`
- * looks up the exact node-target tuple and refuses when the store has no fact
+ * looks up the exact node-connection tuple and refuses when the store has no fact
  * for it.
  *
  * Truth here has three states, not two. `false` is a proven negative, `true` a
@@ -18,7 +18,7 @@
 /** Explicit tri-state. Unknown is never coerced toward either verdict. */
 export type FactState = "true" | "false" | "unknown";
 
-/** Facts one node observed about one target endpoint. */
+/** Facts one node observed about one connection endpoint. */
 export interface NodeConnectionFact {
 	nodeId: string;
 	connectionId: string;
@@ -27,7 +27,7 @@ export interface NodeConnectionFact {
 	/** Successful listing access is distinct from a server answering HTTP. */
 	authentication?: FactState;
 	httpStatus?: number | null;
-	/** The node's runtime can speak this target's API family. */
+	/** The node's runtime can speak this connection's API family. */
 	runtimeCompatible: FactState;
 	/** The requested wire model is servable by this endpoint. */
 	modelAvailable: FactState;
@@ -51,7 +51,7 @@ export interface NodeResourceFact {
 	observedAt: string;
 }
 
-/** What a route demands of the node-target tuple it wants to run on. */
+/** What a route demands of the node-connection tuple it wants to run on. */
 export interface RouteFactRequirement {
 	nodeId: string;
 	connectionId: string;
@@ -86,7 +86,7 @@ export interface RouteFactEvaluationOptions {
 }
 
 /**
- * Evaluate one node-target tuple against a route's hard requirements. Returns
+ * Evaluate one node-connection tuple against a route's hard requirements. Returns
  * the unmet unknowns alongside the verdict so a shadow decision can report
  * exactly what evidence activation still needs.
  */

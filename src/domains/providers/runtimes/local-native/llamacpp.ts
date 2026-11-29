@@ -60,7 +60,7 @@ const llamacppRuntime: RuntimeDescriptor = {
 		const status = await probeLlamaCppModelStatus(base, connection, ctx);
 		// A router answers /props?model=<id> by loading that model, and with
 		// --models-max 1 that evicts whatever is resident: every probe of a
-		// fleet target's default model unloaded the chat model, so the next turn
+		// fleet connection's default model unloaded the chat model, so the next turn
 		// prefilled from zero (11,601 tokens, cache_n 0, on the round-3 resume
 		// run on mini). The router's model list already carries the worker's
 		// flags (--parallel, --ctx-size) for an unloaded model, so the worker is

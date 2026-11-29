@@ -205,7 +205,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				connections.connectionOrder,
 				providers,
 			);
-		// The route the listing serves is the one resolution would pick now, else the named target.
+		// The route the listing serves is the one resolution would pick now, else the named connection.
 		const listingConnectionId = (): string | null => {
 			try {
 				return resolveConnection().connection.id;
@@ -498,14 +498,14 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				? await resolveClaudeLaunchCredential(connection.connection.auth, process.env, signal ? { signal } : {})
 				: null;
 		// pi-ai's openai-completions provider refuses to stream without an apiKey
-		// even when the target is a local server that ignores Authorization headers.
+		// even when the connection is a local server that ignores Authorization headers.
 		// Match chat-loop's LOCAL_API_KEY_FALLBACK so dispatch-spawned workers can
 		// reach openai-compat local endpoints (LM Studio, llama.cpp) without
 		// requiring the user to invent a credential.
 		const apiKey =
 			claudeCredential?.apiKey ??
 			auth?.apiKey ??
-			(auth === null && connection.runtime.kind === "http" ? "pancode-local-target" : undefined);
+			(auth === null && connection.runtime.kind === "http" ? "pancode-local-connection" : undefined);
 		const authProfile =
 			(claudeCredential && !claudeCredential.profile.startsWith("env:") ? claudeCredential.profile : undefined) ??
 			(auth?.credentialType === "oauth" && auth.source === "stored-oauth" ? auth.providerId : undefined);

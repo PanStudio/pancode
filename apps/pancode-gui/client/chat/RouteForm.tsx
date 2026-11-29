@@ -76,7 +76,7 @@ export function RouteForm({
 	);
 	const draft = draftWithSupportedThinking(requested, thinkingLevels);
 	const chosenConnection = draft?.connection ?? "";
-	// The chosen target is asked for its catalog at most every five minutes, so the list is what the
+	// The chosen connection is asked for its catalog at most every five minutes, so the list is what the
 	// endpoint offers rather than what the configuration last recorded.
 	const catalogCheck = useQuery({
 		queryKey: ["session-connection-probe", sessionId, chosenConnection],

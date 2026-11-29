@@ -290,7 +290,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 			deps.refreshFooter();
 			deps.requestRender();
 		}),
-		// The rail and a notice about the route both read the target's health, so a verdict repaints them on that frame.
+		// The rail and a notice about the route both read the connection's health, so a verdict repaints them on that frame.
 		deps.bus.subscribe("provider.health_changed", () => {
 			deps.refreshFooter();
 			deps.requestRender();

@@ -59,7 +59,7 @@ export interface AcpServerScope {
 	/** A forked parent's id, mapped to the child that took its place in this process. */
 	readonly replacedSessions: Map<string, string>;
 	readonly closingSessions: Map<string, Promise<Record<string, never>>>;
-	/** Why a target's model choices are its configured ones and not the account's live listing. */
+	/** Why a connection's model choices are its configured ones and not the account's live listing. */
 	readonly listingFallbacks: Map<string, string>;
 
 	activeSessionId: string | null;

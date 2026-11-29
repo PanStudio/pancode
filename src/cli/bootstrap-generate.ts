@@ -363,7 +363,7 @@ async function attemptBootstrapDispatch(
 		if (deadline.timedOut()) throw new Error(deadline.message());
 		// The receipt outranks the empty transcript. A run the server rejected
 		// produces no assistant text by construction, and reporting the silence
-		// instead of the rejection described a healthy target as a mute model.
+		// instead of the rejection described a healthy connection as a mute model.
 		if (receipt.exitCode !== 0) throw new Error(receiptFailure(receipt));
 		// The context-handbook result contract seals the handbook from a submit
 		// tool call, so the transcript may carry no text or only narration. The
@@ -634,7 +634,7 @@ async function loadBootstrapDispatch(): Promise<{
 }
 
 /**
- * Wrap model-driven generation so any failure (no configured target, offline
+ * Wrap model-driven generation so any failure (no configured connection, offline
  * endpoint, malformed output) degrades cleanly. Existing valid PANCODE.md content
  * is preserved when possible; otherwise the deterministic heuristic is used.
  */

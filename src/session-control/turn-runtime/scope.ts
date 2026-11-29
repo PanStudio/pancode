@@ -53,9 +53,9 @@ export interface TurnRuntimeScope {
 	readonly middleware: TurnRuntimeDeps["middleware"];
 	readonly middlewareToolChoice: TurnRuntimeDeps["middlewareToolChoice"];
 	disposed: boolean;
-	/** The last probe's word on the selected model when it was not serving, until the target answers a request on it. */
+	/** The last probe's word on the selected model when it was not serving, until the connection answers a request on it. */
 	coldAtProbe: { connectionId: string; modelId: string; state: "absent" | "loading" } | null;
-	// A target id/model names the selection, not its current URL, auth, pricing
+	// A connection id/model names the selection, not its current URL, auth, pricing
 	// or cache policy. Keep the constructed descriptor identity across calls.
 	runtimeConnectionSettings: string | null;
 	readonly toolOutcomes: Map<string, SettledToolOutcome>;

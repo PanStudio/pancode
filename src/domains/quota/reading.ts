@@ -27,7 +27,7 @@ export type QuotaReading = EventPayload<"quota.read">;
 
 /**
  * The journaled account of a call's reading: a digest of the runtime's already hashed account scope, so two accounts on
- * one target never fold into each other and the journal never holds the scope a provider request was keyed on.
+ * one connection never fold into each other and the journal never holds the scope a provider request was keyed on.
  */
 function readingAccount(scope: string | null | undefined): { account: string } | Record<string, never> {
 	return scope ? { account: sha256Hex(`quota-account\0${scope}`).slice(0, 16) } : {};

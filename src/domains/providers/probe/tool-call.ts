@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Live tool-call probe. A target can list its models and still break on the
+ * Live tool-call probe. A connection can list its models and still break on the
  * first streamed tool call, which is the most common local-model failure. This
  * probe sends one bounded request through the engine dispatcher a turn runs on,
  * with the runtime's synthesized model, so it cannot pass while a turn fails.

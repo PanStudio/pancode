@@ -114,7 +114,7 @@ function modelRunInfo(facts: ModelRunFacts, contextWindow: number): ModelRunInfo
 	};
 }
 
-/** A resolved runtime target's model, as the session's own hooks receive it. */
+/** A resolved runtime connection's model, as the session's own hooks receive it. */
 export function runtimeModelInfo(
 	resolved: ModelRunFacts & { contextWindowDetails: { effectiveContextWindow: number } },
 ): ModelRunInfo {

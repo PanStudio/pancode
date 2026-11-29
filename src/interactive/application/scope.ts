@@ -85,7 +85,7 @@ export interface ApplicationScope {
 	// R-11: the report offer watcher loads after the first frame; until then nothing can be offered.
 	reportOffers: import("../../domains/report/extension.js").ReportOfferWatcher | null;
 	lastOperatorInputAt: number;
-	/** The idle worker-target preparation, armed a second after the first painted frame. */
+	/** The idle worker-connection preparation, armed a second after the first painted frame. */
 	startupTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/**

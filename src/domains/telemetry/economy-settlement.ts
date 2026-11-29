@@ -45,7 +45,7 @@ const notObserved: Missing = { kind: "unknown", reason: "not-observed" };
 const unsupported: Missing = { kind: "unknown", reason: "unsupported" };
 const notApplicable: Missing = { kind: "absent", reason: "not-applicable" };
 
-/** The seat's prices for one model on the target's tier, in AI credits per `batchSize` tokens, as its listing states. */
+/** The seat's prices for one model on the connection's tier, in AI credits per `batchSize` tokens, as its listing states. */
 export interface SeatTariff {
 	prices: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cacheWrite1h?: number };
 	batchSize: number | undefined;
@@ -699,7 +699,7 @@ function remember(callId: string, attemptId: string, settled: Settled): void {
 
 type ConnectionFunding = { connection: ConnectionDescriptor | undefined; funding: FundingResolution };
 
-/** The target and the pool it draws on, as the user's settings bind them now. */
+/** The connection and the pool it draws on, as the user's settings bind them now. */
 function connectionFundingOf(connectionId: string, runtimeId: string): ConnectionFunding {
 	const settings = currentSettings();
 	const connection = settings?.connections.find((candidate) => candidate.id === connectionId);

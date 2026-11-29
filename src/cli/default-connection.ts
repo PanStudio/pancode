@@ -17,7 +17,7 @@ import {
 import { bootAuthStatus } from "../domains/providers/auth/boot-status.js";
 
 /**
- * Why the configured chat target cannot be used, in the operator's terms
+ * Why the configured chat connection cannot be used, in the operator's terms
  * rather than as one boolean.
  *
  * This stays a cheap credential-presence check. Only an unusable verdict
@@ -35,8 +35,8 @@ export type DefaultConnectionVerdict =
  *
  * The file's existence cannot say so: the installer's post-install step,
  * `doctor --fix` and a non-TTY first boot all write the scaffold. A choice
- * leaves a target or a chat route behind, so the raw file is read for either;
- * adopting a detected route adds a target, so a home that adopted once stays
+ * leaves a connection or a chat route behind, so the raw file is read for either;
+ * adopting a detected route adds a connection, so a home that adopted once stays
  * returning. Call this before `initializePancodeHome()`, which writes the file.
  */
 export function homeIsReturning(): boolean {
@@ -53,8 +53,8 @@ export function homeIsReturning(): boolean {
  */
 function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 	const connectionId = settings.chat.connection;
-	// A chat target naming an id that is not in `connections` cannot arrive here: the schema normalizes dangling
-	// routing references to null, so deleting a target reaches `setupStatus` as an unchosen route.
+	// A chat connection naming an id that is not in `connections` cannot arrive here: the schema normalizes dangling
+	// routing references to null, so deleting a connection reaches `setupStatus` as an unchosen route.
 	const connection = connectionId ? settings.connections.find((entry) => entry.id === connectionId) : undefined;
 	if (!connection) return { chat: settings.chat };
 	const runtime = findBuiltinRuntimeBootMetadata(connection.runtime);
@@ -104,20 +104,20 @@ export function classifyDefaultConnection(
 	}
 }
 
-/** The first thing the saved chat route lacks, for a verdict that is not usable and names a target. */
+/** The first thing the saved chat route lacks, for a verdict that is not usable and names a connection. */
 export function firstMissing(settings: Readonly<PancodeSettings>): Missing | null {
 	const status = setupStatus(setupFactsFor(settings));
 	return status.stage === "needs" ? (status.missing[0] ?? null) : null;
 }
 
-/** The key or sign-in a saved target still needs from this shell, or null when it has what it needs. */
+/** The key or sign-in a saved connection still needs from this shell, or null when it has what it needs. */
 export function credentialMissing(settings: Readonly<PancodeSettings>, connectionId: string): Missing | null {
 	const status = setupStatus(setupFactsFor({ ...settings, chat: { ...settings.chat, connection: connectionId } }));
 	if (status.stage !== "needs") return null;
 	return status.missing.find((missing) => missing.kind === "credential" || missing.kind === "env") ?? null;
 }
 
-/** One sentence naming what is wrong, for the causes target selection can fix. */
+/** One sentence naming what is wrong, for the causes connection selection can fix. */
 export function describeVerdict(verdict: DefaultConnectionVerdict): string {
 	switch (verdict.kind) {
 		case "no-connection":
@@ -136,8 +136,8 @@ export function describeVerdict(verdict: DefaultConnectionVerdict): string {
  *
  * The route is the user's explicit choice, so startup keeps it and says what
  * is wrong with it. Discovery used to replace it for the session with the first
- * reachable target, which could be the endpoint dedicated to background memory.
- * Only names are printed: the target, its model, and where a credential is read.
+ * reachable connection, which could be the endpoint dedicated to background memory.
+ * Only names are printed: the connection, its model, and where a credential is read.
  */
 export function describeKeptChatRoute(
 	settings: Readonly<PancodeSettings>,

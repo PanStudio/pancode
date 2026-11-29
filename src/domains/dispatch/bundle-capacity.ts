@@ -72,8 +72,8 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	/**
 	 * Every endpoint the configured fleet can reach.
 	 *
-	 * Deliberately resolved from the configured targets as well as the probed
-	 * statuses. A target whose status has not been built yet contributed no key,
+	 * Deliberately resolved from the configured connections as well as the probed
+	 * statuses. A connection whose status has not been built yet contributed no key,
 	 * an absent key carries no limit, and reservation planning skips a dimension
 	 * it has no limit for, so admission against a single-slot server used to fail
 	 * open for whoever asked first after boot.

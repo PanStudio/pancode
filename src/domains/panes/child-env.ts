@@ -10,10 +10,10 @@
  * home, cannot see the key, and reads a different state directory from the one
  * the peer inbox is written under.
  *
- * Only what decides where PanCode keeps its files and how its configured targets
+ * Only what decides where PanCode keeps its files and how its configured connections
  * authenticate is passed: PanCode's own variables, the temp and XDG base
  * directories when the parent defines them, and the credential variables its
- * targets name. Nothing else is set, so the pane's HOME, PATH and shell stay
+ * connections name. Nothing else is set, so the pane's HOME, PATH and shell stay
  * the host's. The parent's `HERDR_*` coordinates are never passed: the host
  * gives the new pane its own identity, and a forwarded pane id would make the
  * child report and listen as its parent.
@@ -25,13 +25,13 @@ const BASE_DIRECTORY_VARS = ["TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_
 
 export function pancodePaneEnv(
 	env: NodeJS.ProcessEnv,
-	targets: ReadonlyArray<{ runtime: string; auth?: { apiKeyEnvVar?: string } }>,
+	connections: ReadonlyArray<{ runtime: string; auth?: { apiKeyEnvVar?: string } }>,
 ): Record<string, string> {
 	const names = new Set<string>(BASE_DIRECTORY_VARS);
 	for (const name of Object.keys(env)) {
 		if (name.startsWith("PANCODE_")) names.add(name);
 	}
-	for (const connection of targets) {
+	for (const connection of connections) {
 		const declared = connection.auth?.apiKeyEnvVar?.trim();
 		if (declared) names.add(declared);
 		const runtimeDefault = findBuiltinRuntimeBootMetadata(connection.runtime)?.credentialsEnvVar;

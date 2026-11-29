@@ -67,7 +67,7 @@ function resourceCliMutatesSkills(
 	// options so a catalog path called --yes or --help is not treated as a flag.
 	const valueOptions =
 		resource === "skills"
-			? ["--name", "--category", "--scenario", "--target", "--workspace", "--timeout"]
+			? ["--name", "--category", "--scenario", "--workspace", "--timeout"]
 			: resource === "archive"
 				? ["--out"]
 				: ["--kind", "--from"];

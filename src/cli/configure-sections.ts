@@ -66,7 +66,7 @@ export interface SectionIo {
 	/** Confirm one change on the transcript, in the presenter's voice. */
 	ok: (text: string) => void;
 	warn: (text: string) => void;
-	/** Target setup sends its test request before saving; off with `--no-verify`. */
+	/** Connection setup sends its test request before saving; off with `--no-verify`. */
 	verify: boolean;
 }
 

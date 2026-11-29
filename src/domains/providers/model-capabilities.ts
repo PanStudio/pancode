@@ -78,7 +78,7 @@ export function applyModelCapabilityPatch<T extends ModelCapabilityPatchTarget>(
 
 export interface ResolveModelCapabilitiesOptions {
 	/**
-	 * Per-(target, model) reasoning detection result, typically supplied by
+	 * Per-(connection, model) reasoning detection result, typically supplied by
 	 * `providers.getDetectedReasoning(connectionId, modelId)`. When true or
 	 * false, the returned caps preserve that exact live result. Null leaves
 	 * the merged value untouched.
@@ -110,20 +110,20 @@ function applyImageTransportResolution(caps: CapabilityFlags, runtimeId: string)
 }
 
 /**
- * Resolve the effective capability set for one target/model pair.
+ * Resolve the effective capability set for one connection/model pair.
  *
- * ConnectionStatus stores a merged target-level view in `capabilities`, which
+ * ConnectionStatus stores a merged connection-level view in `capabilities`, which
  * is adequate for health/readiness, but the model picker and thinking controls
  * need the selected row's own profile hit. When model-keyed
  * `probeCapabilities` are present for this same wire model, rebuild the stack as:
  *
- *   runtime defaults + profile(model) + live probe + target override
+ *   runtime defaults + profile(model) + live probe + connection override
  *
  * ranked by `mergeCapabilities`: a live yes or no decides tools, vision and
  * reasoning, and an operator value only fills what the server left silent.
  *
  * When older test doubles do not provide `probeCapabilities`, fall back to the
- * pre-merged `status.capabilities` for the target-default model.
+ * pre-merged `status.capabilities` for the connection-default model.
  *
  * `options.detectedReasoning` lets callers feed in a per-model reasoning probe
  * result so /thinking and the model picker reflect what the loaded model can
