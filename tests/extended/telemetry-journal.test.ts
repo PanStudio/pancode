@@ -842,6 +842,35 @@ test("a line this process wrote reads back unvalidated only while its bytes are 
 	}
 });
 
+test("a line a reader accepted reads back unvalidated only while its bytes are unchanged, and a rejected one never does", async () => {
+	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
+	try {
+		telemetryHub().emit("session.opened", {}, context);
+		await journal.flush();
+		const lines = (await readFile(join(sessionDirectory, "journal.jsonl"))).toString("utf8").split("\n").slice(0, -1);
+		const index = lines.findIndex((line) => line.includes('"k":"session.opened"'));
+		ok(index > 0);
+		// A text this process never wrote: still valid, so a reader validates and accepts it.
+		const frame = (json: string) => `${json}\t#${crc32(Buffer.from(json, "utf8"))}`;
+		const json = (lines[index] as string).slice(0, -10).replace('"k":"session.opened"', '"k":"session.opened" ');
+		const valid = [...lines];
+		valid[index] = frame(json);
+		const invalid = [...lines];
+		invalid[index] = frame(json.replace('"v":1', '"v":0'));
+		for (let read = 0; read < 2; read += 1) {
+			strictEqual(scanTelemetrySegment(Buffer.from(`${valid.join("\n")}\n`, "utf8")).rows[index]?.kind, "record");
+			deepStrictEqual(scanTelemetrySegment(Buffer.from(`${invalid.join("\n")}\n`, "utf8")).rows[index], {
+				kind: "skipped",
+				reason: "invalid-record",
+			});
+		}
+	} finally {
+		await journal.close();
+		await rm(sessionDirectory, { recursive: true, force: true });
+	}
+});
+
 test("a filtered sync read of a journal this process folds returns every wanted record, appended ones included", async () => {
 	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
 	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });

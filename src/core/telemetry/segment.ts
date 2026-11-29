@@ -35,11 +35,13 @@ export function unframeLine(line: Buffer): Buffer | null {
 }
 
 /**
- * The exact JSON text of records this process's writer already accepted through `readTelemetryRecord`. Schema
- * validation costs one to five milliseconds a record, and every journal this process writes is read back by the
- * same process (the live fold, run usage, seal checks), so a line whose text is byte-identical to one accepted here
- * reads without validating again. Any other text, including an edit of an accepted line, takes the full check.
- * The JSON round trip keeps an accepted record accepted: the schemas hold only JSON types and finite numbers.
+ * The exact JSON text of records this process already accepted through `readTelemetryRecord`, as its writer or as a
+ * reader. Schema validation costs one to five milliseconds a record, and every journal this process writes is read
+ * back by the same process (the live fold, run usage, seal checks), as a resumed session's journal is read by several
+ * cold readers (the reopened segment and its seal check, context snapshots, prompt compiles), so a line whose text is
+ * byte-identical to one accepted here reads without validating again. The verdict is a function of the text alone;
+ * any other text, including an edit of an accepted line, takes the full check. The JSON round trip keeps an accepted
+ * record accepted: the schemas hold only JSON types and finite numbers.
  */
 const acceptedLines = new Set<string>();
 let acceptedChars = 0;
@@ -51,21 +53,26 @@ const ACCEPTED_CHARS_MAX = 1024 * 1024;
 /** Encode a record `readTelemetryRecord` has just accepted, and remember its text for this process's readers. */
 export function encodeAcceptedTelemetryLine(record: TelemetryRecord): Buffer {
 	const text = JSON.stringify(record);
-	if (!acceptedLines.has(text) && text.length <= ACCEPTED_CHARS_MAX) {
-		acceptedLines.add(text);
-		acceptedChars += text.length;
-		for (const oldest of acceptedLines) {
-			if (acceptedChars <= ACCEPTED_CHARS_MAX) break;
-			acceptedLines.delete(oldest);
-			acceptedChars -= oldest.length;
-		}
-	}
+	rememberAccepted(text);
 	return frameJsonLine(text);
+}
+
+function rememberAccepted(text: string): void {
+	if (acceptedLines.has(text) || text.length > ACCEPTED_CHARS_MAX) return;
+	acceptedLines.add(text);
+	acceptedChars += text.length;
+	for (const oldest of acceptedLines) {
+		if (acceptedChars <= ACCEPTED_CHARS_MAX) break;
+		acceptedLines.delete(oldest);
+		acceptedChars -= oldest.length;
+	}
 }
 
 function readTelemetryLine(text: string): RecordRead {
 	if (acceptedLines.has(text)) return { kind: "record", record: JSON.parse(text) as TelemetryRecord };
-	return readTelemetryRecord(JSON.parse(text));
+	const read = readTelemetryRecord(JSON.parse(text));
+	if (read.kind === "record") rememberAccepted(text);
+	return read;
 }
 
 export interface SegmentScan {
