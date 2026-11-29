@@ -4,11 +4,11 @@ Search your project by meaning with a local embedding route.
 
 ## What it does
 
-Semantic context is a beta local search index for code maps, wiki pages, approved memory, authorized evidence, recorded worker output, and folders you register. It uses a separate embedding target. It starts disabled, and ordinary startup scans and embeds nothing until you configure it.
+Semantic context is a beta local search index for code maps, wiki pages, approved memory, authorized evidence, recorded worker output, and folders you register. It uses a separate embedding connection. It starts disabled, and ordinary startup scans and embeds nothing until you configure it.
 
 ## Set it up and search
 
-Create a target for an embedding route you already run. PanCode does not start a server for it. Then configure, refresh, and search:
+Create a connection for an embedding route you already run. PanCode does not start a server for it. Then configure, refresh, and search:
 
 ```sh
 pancode semantic configure --help
@@ -25,11 +25,11 @@ Follow [the tutorial](/tutorials/semantic-context-and-recordings.html) for a ful
 
 ## Configure the embedding model
 
-`configure` pins a target, model, and asset identity. Prefer a `sha256:<hash>` of the model file; a plain label is reported as unverified.
+`configure` pins a connection, model, and asset identity. Prefer a `sha256:<hash>` of the model file; a plain label is reported as unverified.
 
 ```sh
 pancode semantic configure \
-  --target embeddings --model embeddinggemma-300m \
+  --connection embeddings --model embeddinggemma-300m \
   --asset-identity sha256:<gguf-sha256> \
   --modality text --modality image \
   --qualify

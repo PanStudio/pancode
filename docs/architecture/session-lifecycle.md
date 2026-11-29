@@ -72,7 +72,7 @@ session publishes in one atomic metadata write.
 
 ### Checkpoints
 
-`performCheckpoint` ([checkpoint.ts](../../src/domains/session/checkpoint.ts)) is a three-stage write: the ledger appends are `fsync`ed and `tree.json` is persisted through the writer, then `meta.json` is rewritten with `lastCheckpointAt` and `lastCheckpointReason`. Reasons in use are `shutdown` (session extension stop), `context-summary` (after a compaction summary lands), `context-handoff` (continuity transaction barriers), `restart` (before an interactive restart), and `close`, `fork` and `handoff`, which the ACP server writes before `session/close`, a fork or a handoff commit closes the live session's ledger. Nothing is written once `pancode uninstall` has removed the state root, so a late checkpoint cannot rebuild a deleted tree.
+`performCheckpoint` ([checkpoint.ts](../../src/domains/session/checkpoint.ts)) is a three-stage write: the ledger appends are `fsync`ed and `tree.json` is persisted through the writer, then `meta.json` is rewritten with `lastCheckpointAt` and `lastCheckpointReason`. Reasons in use are `shutdown` (session extension stop), `context-summary` (after a compaction summary lands), `context-handoff` (continuity transaction barriers), `restart` (before an interactive restart), and `close`, `fork` and `handoff`, which the ACP server writes before `session/close`, a fork or a handoff commit closes the live session's ledger. Nothing is written once `pancode uninstall` has removed the state root, so a late checkpoint cannot rebuild a deleted tree. The `shutdown` checkpoint shares the session's closing write: stop persists `tree.json`, and the one `meta.json` rewrite that stamps `endedAt` carries `lastCheckpointAt` and `lastCheckpointReason` with it. A new session's first `meta.json` write already holds its workspace snapshot.
 
 ### Recovery on open
 
@@ -248,7 +248,10 @@ When resuming a session via `/resume` or a headless `pancode run --resume <id>` 
    - `no-cwd`: `meta.cwd` is missing or empty.
    - `missing`: The directory no longer exists on disk.
    - `not-a-directory`: The path points to a non-directory file or broken symlink.
-4. The TUI displays the `cwd-fallback` overlay to choose a valid directory. A headless caller cannot display that overlay and fails the resume instead.
+4. The TUI displays the `cwd-fallback` overlay ([cwd-fallback.ts](../../src/interactive/overlays/cwd-fallback.ts)) to choose a valid directory. A headless caller cannot display that overlay and fails the resume instead.
+   - **Continue here** runs the session in the terminal's directory for this process (`bindWorkingDirectory`): the footer, `/tree` snapshots, session history and a fork that names no directory follow it. `meta.json` keeps the recorded directory, so the next resume asks again.
+   - **Fork here** copies the session into a new session recorded in the terminal's directory.
+   - **Cancel** switches back to the session that was current before the resume. With no other session to return to, it reopens the session picker, and closing that picker without switching keeps the resumed session as Continue here leaves it.
 
 ### What a resume restores
 

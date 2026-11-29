@@ -64,7 +64,7 @@ Campaigns live in `.pancode/research/<id>/` and arena matches in `.pancode/arena
 
 ## Compare models blind
 
-`pancode arena run` gives one prompt to 2 to 4 target/model pairs, each in its own worktree. `arena show` hides which model produced which answer until you vote with `arena vote`. `arena standings` counts the votes and adds an Elo rating once a model has 5 votes. PanCode never grades a contender. The desktop app's Arena page runs the same commands.
+`pancode arena run` gives one prompt to 2 to 4 connection/model pairs, each in its own worktree. `arena show` hides which model produced which answer until you vote with `arena vote`. `arena standings` counts the votes and adds an Elo rating once a model has 5 votes. PanCode never grades a contender. The desktop app's Arena page runs the same commands.
 
 ```sh
 pancode arena run --check unit \
@@ -75,7 +75,7 @@ pancode arena vote <match-id> A --note "smaller diff"
 pancode arena show <match-id> --reveal
 ```
 
-Before a vote, `show` hides each target, model, cost, and duration, and `--reveal` is refused. Vote with a label, `tie`, or `both-bad`; `--replace` changes your vote.
+Before a vote, `show` hides each connection, model, cost, and duration, and `--reveal` is refused. Vote with a label, `tie`, or `both-bad`; `--replace` changes your vote.
 
 To run one seeded project against several models, `pancode campaign run --fixture <dir> --roster <roster.yaml> --answers <answers.yaml> --prompt <text> --out <dir>` runs it once per roster entry and reports how each run ended, its tokens, and its wall time.
 

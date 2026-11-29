@@ -18,7 +18,7 @@ The output below is from PanCode run against a fresh PanCode home and a one-file
 /poll --options node:test|vitest|jest --rationale --models anthropic-max/claude-haiku-5-5,openai-codex/gpt-6-luna 3 Which test runner should a small dependency-free ES module package like this one use?
 ```
 
-Without `--models`, every participant runs on your chat model. `--models` takes a comma-separated list of `target` or `target/model` routes and seats participants on them in turn, so here p1 and p3 ran on Claude Haiku 5.5 and p2 on GPT-6 Luna. Each participant answers alone: no one sees another's answer.
+Without `--models`, every participant runs on your chat model. `--models` takes a comma-separated list of `connection` or `connection/model` routes and seats participants on them in turn, so here p1 and p3 ran on Claude Haiku 5.5 and p2 on GPT-6 Luna. Each participant answers alone: no one sees another's answer.
 
 ## Approve the plan
 
@@ -54,21 +54,21 @@ Here all three chose `node:test` in about two seconds each, on both models, and 
 A council needs a roster. Without one, `/council` stops and says where to add it:
 
 ```text
-/council needs a roster. Declare one under fleet.rosters in settings.yaml, for example fleet.rosters.default with two to five members, each with a label and a target, then run /council <task> or name another roster with --roster <name>.
+/council needs a roster. Declare one under fleet.rosters in settings.yaml, for example fleet.rosters.default with two to five members, each with a label and a connection, then run /council <task> or name another roster with --roster <name>.
 ```
 
-Each member has a label and a target, and can name a model and an agent. This roster seats one plain reader and one `tester`:
+Each member has a label and a connection, and can name a model and an agent. This roster seats one plain reader and one `tester`:
 
 ```yaml title=settings.yaml
 fleet:
   rosters:
     default:
       members:
-        - { label: reader, target: anthropic-max, model: claude-haiku-5-5 }
-        - { label: tester, target: openai-codex, model: gpt-6-luna, agent: tester }
+        - { label: reader, connection: anthropic-max, model: claude-haiku-5-5 }
+        - { label: tester, connection: openai-codex, model: gpt-6-luna, agent: tester }
 ```
 
-The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member whose target runs on an SSH fleet node, or on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.
+The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member whose connection runs on an SSH fleet node, or on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.
 
 ## Ask the council, with a judge
 
@@ -92,7 +92,7 @@ A council does not hide a weak member. `/view` shows each member's answer beside
 
 `--synthesis vote` tallies the members' votes instead, and `none`, the default, returns each answer as it is. `--rounds 2` or `3` shows each member the others' previous answers before it answers again. `--deadline 90s` stops a member that runs too long, and the council returns the rest marked partial.
 
-A member whose target is down is reported as not run while the others deliberate, and a council with fewer than two live members is refused.
+A member whose connection is down is reported as not run while the others deliberate, and a council with fewer than two live members is refused.
 
 ::: result What you have
 A spread of independent answers to one question, and for a council either a tally or one written answer with every member's answer behind it. Each member's run has its own sealed run record, and no file in the project changed.

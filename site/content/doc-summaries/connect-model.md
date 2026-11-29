@@ -13,7 +13,7 @@ Already know the URL? Use `pancode configure --quick` for endpoint-first setup. 
 
 ## Use a local model server
 
-Start LM Studio, Ollama, llama.cpp, vLLM, SGLang or Lemonade with a model that can call tools, then run `pancode`. It finds a server on its default port, such as Ollama on 11434, and offers it. On another address, run `pancode configure` and choose **A model server or gateway**. `pancode targets --probe --tools --target <id>` checks that the model really calls tools.
+Start LM Studio, Ollama, llama.cpp, vLLM, SGLang or Lemonade with a model that can call tools, then run `pancode`. It finds a server on its default port, such as Ollama on 11434, and offers it. On another address, run `pancode configure` and choose **A model server or gateway**. `pancode connections --probe --tools --connection <id>` checks that the model really calls tools.
 
 ## Settings Center
 
@@ -38,7 +38,7 @@ Terminal `/settings` groups the same controls into its own areas: Recent & Pinne
 
 ```sh
 pancode doctor
-pancode targets --probe
+pancode connections --probe
 ```
 
 If setup fails, check credentials, the endpoint address, and whether the local model is loaded. See [troubleshooting](/docs/guide/troubleshooting.html) for the next step.

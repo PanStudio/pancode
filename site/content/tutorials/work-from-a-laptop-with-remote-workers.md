@@ -16,9 +16,9 @@ Remote workers use your existing SSH access. They do not grant access to institu
 ::: diagram remote-placement
 :::
 
-Worker placement and inference are separate. A local worker calling a remote model endpoint runs tools locally. An SSH worker runs tools on the selected node. A target URL containing `localhost` refers to the worker's machine.
+Worker placement and inference are separate. A local worker calling a remote model endpoint runs tools locally. An SSH worker runs tools on the selected node. A connection URL containing `localhost` refers to the worker's machine.
 
-Choose a node for the compiler, filesystem, data or capacity the task needs. Declared labels such as `gpu` help describe it, but they do not prove observed hardware or available memory. A remote worker using a cloud target can send model input to that provider under the existing information policy.
+Choose a node for the compiler, filesystem, data or capacity the task needs. Declared labels such as `gpu` help describe it, but they do not prove observed hardware or available memory. A remote worker using a cloud connection can send model input to that provider under the existing information policy.
 
 ## Add one SSH node
 

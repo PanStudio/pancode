@@ -178,9 +178,11 @@ compatible with models that do not support strict sampling.
 | pi-tui `PI_TUI_ESC_TIMEOUT` (how long a lone ESC waits for the rest of a key sequence) | pi-tui reads it; per the comment in [interactive-shell.ts](../../src/interactive/interactive-shell.ts) its local default is 10 ms and over SSH it waits 100 ms. Before starting the interactive TUI, `applyEscapeTimeoutDefault` sets it to `50` in `process.env` when it is unset and neither `SSH_CONNECTION` nor `SSH_TTY` is set, so a laggy local terminal does not split an arrow key into Escape (which interrupts the turn) plus `[A` in the composer. An operator-set value always wins. |
 | OpenAI-compatible `vllmPriority` | Available through Pi's compatibility setting; PanCode has no scheduler-priority setting. |
 
-Environment-key parity includes `qwen-token-plan-individual` →
-`QWEN_TOKEN_PLAN_API_KEY`, without Pi 1.7.0's per-plan
-`QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY`; PanCode has no built-in Qwen runtime.
+Environment-key parity follows Pi 1.7.0's per-plan precedence for Qwen Token Plan
+([env-api-keys.ts](../../src/engine/env-api-keys.ts)): `QWEN_TOKEN_PLAN_TEAM_API_KEY`,
+`QWEN_TOKEN_PLAN_TEAM_CN_API_KEY`, `QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY` and
+`QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY` come ahead of the shared region variables
+`QWEN_TOKEN_PLAN_API_KEY` and `QWEN_TOKEN_PLAN_CN_API_KEY`. PanCode has no built-in Qwen runtime.
 
 PanCode uses its own session persistence. Worker event projection strips cumulative
 snapshots from deltas while retaining terminal messages. The reference agent's compaction file-list helpers are not public SDK exports, so PanCode owns its

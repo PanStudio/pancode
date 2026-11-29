@@ -22,7 +22,7 @@ pancode run --dry-run --output-format json \
   "Fix the failing parser test." | jq '.plan'
 ```
 
-The plan names the route, the tools the agent may use, the sandbox mode, the limits, and the checks. Put this in a pull request job to catch a bad flag before anything is spent. Check that `.plan.route.target` is set.
+The plan names the route, the tools the agent may use, the sandbox mode, the limits, and the checks. Put this in a pull request job to catch a bad flag before anything is spent. Check that `.plan.route.connection` is set.
 
 ### Ask for one result document
 
@@ -169,7 +169,7 @@ jobs:
           jq -r '.result.text' result.json >> "$GITHUB_STEP_SUMMARY"
 ```
 
-Replace `<model>` with a model id from `pancode models --target ci`. The key stays in the secret: `--api-key-env` names the variable, and PanCode reads it when it calls the model. If the installer put the launcher somewhere else, `command -v pancode` after the install step shows where.
+Replace `<model>` with a model id from `pancode models --connection ci`. The key stays in the secret: `--api-key-env` names the variable, and PanCode reads it when it calls the model. If the installer put the launcher somewhere else, `command -v pancode` after the install step shows where.
 
 ## Limits to know
 

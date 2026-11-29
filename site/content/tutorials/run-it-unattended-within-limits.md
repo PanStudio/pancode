@@ -66,7 +66,7 @@ A finished turn with its exit code, not a parked prompt. An exit of 4 means a li
 
 Stderr names the session and prints an `observed:` line that counts tool calls, refusals, writes, and checks, plus a one-line summary of the outcome, requests, tokens, and cost. A script should read the exit code or the `run_end` frame, not the prose answer.
 
-When `--max-cost-usd` meets a route with no price, stderr says the cap cannot bound it; declare `targets[].pricing` to fix that.
+When `--max-cost-usd` meets a route with no price, stderr says the cap cannot bound it; declare `connections[].pricing` to fix that.
 
 In a separate run of the first step, made for this guide apart from the session at the top of the page, Claude Haiku 5.5 on the `anthropic-max` route worked on a repository with one failing parser test. It split each line at the first `=`, ran the test check, committed on the branch, and pushed nothing.
 
@@ -77,7 +77,7 @@ pancode run: session n5iuvnc76u7o
 pancode run: observed: 8 tool calls, 0 refused · 1 write · checks passed: npm run test, git status
 ```
 
-On a route with no price, such as a gateway target without `targets[].pricing`, the same command first prints `pancode run: --max-cost-usd does not bound unpriced routes: <target>/<model>; declare targets[].pricing to bound them`.
+On a route with no price, such as a gateway connection without `connections[].pricing`, the same command first prints `pancode run: --max-cost-usd does not bound unpriced routes: <connection>/<model>; declare connections[].pricing to bound them`.
 
 The `run_end` frame of the third step has this shape. `causes` is empty on success and lists every reason, most important first, when the run failed or was stopped:
 
