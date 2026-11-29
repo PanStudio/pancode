@@ -12,7 +12,10 @@ summing them over rows counts the same thing several times.
 """
 
 import argparse
+import json
+import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -35,6 +38,53 @@ def describe(frame, key):
             lines.append(f"  fixed within one {key}: {', '.join(level)}")
             lines.append(f"  so count {key} with nunique(), and do not sum or average these over rows")
     return lines
+
+
+def facts_root(start):
+    """The folder whose .pancode/facts/ PanCode's board reads: the nearest one already holding it, else the
+    repository root, else the nearest folder marked with .pancode or PANCODE.md, else the nearest Python project
+    (pyproject.toml), else the working directory."""
+    folders = [start, *start.parents]
+    for test in (lambda d: (d / ".pancode" / "facts").is_dir(), lambda d: (d / ".git").exists(),
+                 lambda d: (d / ".pancode").is_dir() or (d / "PANCODE.md").is_file(),
+                 lambda d: (d / "pyproject.toml").is_file()):
+        found = next((folder for folder in folders if test(folder)), None)
+        if found is not None:
+            return found
+    return start
+
+
+def column_type(dtype):
+    kind = dtype.kind
+    return {"i": "integer", "u": "integer", "f": "float", "b": "boolean", "M": "date"}.get(kind, "string")
+
+
+def write_dataset_fact(path, frame, keys):
+    """Record this table for the board's Data view as a pancode.board.fact/v1 file: rows, columns with type and
+    null count, and the grain the keys declare. Column names and counts only, never cell values."""
+    root = facts_root(Path.cwd().resolve())
+    target = path.resolve()
+    shown = target.relative_to(root).as_posix() if target.is_relative_to(root) else str(target)
+    dataset = {
+        "name": path.stem,
+        "path": shown,
+        "rows": len(frame),
+        "columns": [{"name": str(column)[:200], "type": column_type(frame[column].dtype), "nulls": int(frame[column].isna().sum())}
+                    for column in frame.columns[:512]],
+    }
+    if keys:
+        duplicates = int(frame.duplicated(subset=keys).sum())
+        dataset["grain"] = {"keys": keys, "holds": duplicates == 0, "duplicates": duplicates}
+    fact_id = re.sub(r"[^A-Za-z0-9._-]", "-", path.stem)[:80] or "dataset"
+    fact = {"schema": "pancode.board.fact/v1", "kind": "dataset", "id": fact_id,
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "dataset": dataset}
+    folder = root / ".pancode" / "facts"
+    folder.mkdir(parents=True, exist_ok=True)
+    written = folder / f"dataset-{fact_id}.json"
+    temporary = written.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(fact), encoding="utf-8")
+    temporary.replace(written)
+    return written
 
 
 def main():
@@ -64,6 +114,9 @@ def main():
         print("  no identifier column; ask what one row represents before aggregating")
     for key in keys:
         print("\n".join(describe(frame, key)))
+    # The declared grain is the --key columns together; without them, the first identifier unique on its own.
+    grain = args.key or next(([key] for key in keys if frame[key].nunique(dropna=False) == len(frame)), [])
+    print(f"board fact: {write_dataset_fact(args.csv, frame, grain)}")
 
 
 if __name__ == "__main__":

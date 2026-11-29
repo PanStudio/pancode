@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "196a8219f7c3180de9acf6ce06ea821fecd459f9fcfb2a935899094d225dc456",
+		"sha256": "fb11a49397911b90caa4a48e4267d9a20a851a26cc5011bc48a1729a896e0e47",
 		"rows": 50,
 		"revoked": 0
 	},
@@ -162,7 +162,7 @@
 			"source": {
 				"path": "hub/packs/plugins/data-analytics"
 			},
-			"sha256": "6db6beaacaf1ac19c1f344a505170615ccb3856e18e3ac0d550103ab0698f199",
+			"sha256": "13945d0410ddd8f49c18d242478dc08e863ce93632283b4bc38c0886191d31c7",
 			"install": "pancode hub install plugin:data-analytics"
 		},
 		{
