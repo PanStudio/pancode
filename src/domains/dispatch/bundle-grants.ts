@@ -63,7 +63,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		// today's order, with the slot held until the card settles. The later settle
 		// releases by the same member key and finds nothing left when released.
 		const siblingsShareCheckout =
-			rt.capacity.pendingCapacity.size > 0 || [...rt.runs.active.values()].some((other) => other.runId !== run.runId);
+			rt.capacity.pendingCapacity.size > 0 ||
+			rt.capacity.capacityAdmission.queuedCount() > 0 ||
+			[...rt.runs.active.values()].some((other) => other.runId !== run.runId);
 		if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
 		const canceled = new AbortController();
 		const watch = setInterval(() => {

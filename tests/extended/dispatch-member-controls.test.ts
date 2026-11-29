@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -17,6 +19,7 @@ import {
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
 import { AdmissionCanceledError } from "../../src/domains/dispatch/admission-error.js";
+import type { DispatchBundleOptions } from "../../src/domains/dispatch/bundle-types.js";
 import {
 	capacityLeaseUsage,
 	readCapacityStateUnsafe,
@@ -29,6 +32,7 @@ import { LEASE_HEARTBEAT_MS } from "../../src/domains/dispatch/lease-clock.js";
 import { getDispatchReservation } from "../../src/domains/dispatch/reservation-store.js";
 import type { SpawnedWorker, SpawnedWorkerResult, WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
+import { createTaskWorktree } from "../../src/tools/task-worktree.js";
 import { makeDispatchBundle, observedCheckEvents, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
@@ -143,6 +147,7 @@ describe("dispatch member controls", () => {
 		maxRetries = 0,
 		onSpawn?: (worker: ReturnType<typeof controlledWorker>, count: number, spec: WorkerSpec) => void,
 		tune?: (settings: typeof DEFAULT_SETTINGS) => void,
+		extraOptions?: Partial<DispatchBundleOptions>,
 	) {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.fleet.retry.maxRetries = maxRetries;
@@ -155,6 +160,7 @@ describe("dispatch member controls", () => {
 			...(typeof concurrency === "number" ? { scheduling: { maxWorkers: () => concurrency } } : {}),
 		});
 		const bundle = makeDispatchBundle(ctx, {
+			...extraOptions,
 			spawnWorker: (spec) => {
 				const worker = controlledWorker();
 				workers.push(worker);
@@ -591,6 +597,56 @@ describe("dispatch member controls", () => {
 		}
 	});
 
+	it("aborting a fleet member in retry backoff or ending its chain releases its capacity lease", async (context) => {
+		const timers = holdRetries(context);
+		const f = await fixture(1);
+		try {
+			const resolution = f.contract.preview?.(f.request);
+			const reservations = f.contract.reservations;
+			ok(resolution);
+			ok(reservations);
+			const reservation = reservations.prepare({
+				topology: "parallel",
+				tasks: ["first", "second"].map((memberId) => ({ memberId, wave: 0, resolution })),
+			});
+			const first = await f.contract.dispatch({
+				...f.request,
+				lineage,
+				reservation: { ownerId: reservation.ownerId, memberId: "first" },
+			});
+			const second = await f.contract.dispatch({
+				...f.request,
+				lineage,
+				reservation: { ownerId: reservation.ownerId, memberId: "second" },
+			});
+			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+			await first.finalPromise;
+			f.workers[1]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+			await second.finalPromise;
+			strictEqual(timers.callbacks.size, 2);
+			strictEqual(capacityLeaseUsage().global, 2);
+
+			// Aborting a fleet member while its retry waits in backoff releases only its lease.
+			f.contract.abort(first.runId);
+			await f.contract.assignments?.flushWrites?.();
+			deepStrictEqual(
+				storedLeases().map((lease) => lease.assignmentId),
+				[second.runId],
+				"aborting first in backoff releases its lease while second keeps its own",
+			);
+			strictEqual(capacityLeaseUsage().global, 1);
+
+			// Releasing the plan reservation while second's retry waits ends its chain; when the timer fires, its lease frees.
+			reservations.release(reservation.ownerId);
+			timers.runNext();
+			await f.contract.assignments?.flushWrites?.();
+			deepStrictEqual(storedLeases(), [], "ended retry chain releases its lease when its timer fires");
+			strictEqual(capacityLeaseUsage().global, 0);
+		} finally {
+			await f.stop();
+		}
+	});
+
 	it("a member whose first launch fails releases its own lease", async () => {
 		const f = await fixture(0, (_worker, count) => {
 			if (count === 1) throw new Error("fixture spawn refused");
@@ -627,6 +683,84 @@ describe("dispatch member controls", () => {
 			strictEqual(capacityLeaseUsage().global, 1);
 			strictEqual(f.workers.length, 1, "the canceled member never launched");
 		} finally {
+			await f.stop();
+		}
+	});
+
+	it("withheld merge card keeps a fleet member's lease while a sibling fleet member is queued for capacity", async () => {
+		const repo = join(scratch.dir, "merge-card-repo");
+		mkdirSync(repo, { recursive: true });
+		writeFileSync(join(repo, "a.test.ts"), 'test("keeps behavior", () => {});\n');
+		const git = (...args: string[]) => {
+			execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+		};
+		git("init", "-q", "-b", "main");
+		git("config", "user.email", "t@local");
+		git("config", "user.name", "t");
+		git("add", ".");
+		git("commit", "-q", "-m", "init");
+		const worktree = createTaskWorktree(repo, "member-withheld");
+		const cardOpened = deferred<void>();
+		const cardAnswer = deferred<void>();
+		const f = await fixture(
+			0,
+			undefined,
+			(settings) => {
+				settings.fleet.concurrency = 1;
+			},
+			{
+				operatorAsk: {
+					available: () => true,
+					ask: async () => {
+						cardOpened.resolve();
+						await cardAnswer.promise;
+						return { answers: [{ question: "q", answer: "Keep branch", options: ["Keep branch"] }] };
+					},
+				},
+			},
+		);
+		try {
+			const first = await f.contract.dispatch({
+				agentId: "coder",
+				executionRole: "builder",
+				task: "Update a.test.ts.",
+				cwd: repo,
+				requestOrigin: "internal",
+				taskWorktree: worktree,
+				worktree: true,
+				apply: "merge",
+				resultContractOverride: { kind: "provenance-report" },
+				lineage,
+			});
+			writeFileSync(join(worktree.path, "a.test.ts"), "// updated\n");
+			// Queue a sibling fleet member behind the only slot before first finishes into a withheld merge card.
+			let siblingAdmitted = false;
+			const secondPromise = f.contract.dispatch({ ...f.request, cwd: repo, lineage }).then((handle) => {
+				siblingAdmitted = true;
+				return handle;
+			});
+			void secondPromise.catch(() => {});
+			await setImmediate();
+			f.workers[0]?.finish();
+			await cardOpened.promise;
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			strictEqual(
+				siblingAdmitted,
+				false,
+				"the queued fleet sibling must not be admitted while the withheld merge card is open",
+			);
+			deepStrictEqual(
+				storedLeases().map((lease) => lease.assignmentId),
+				[first.runId],
+			);
+			cardAnswer.resolve();
+			await first.finalPromise;
+			const second = await secondPromise;
+			strictEqual(siblingAdmitted, true);
+			f.workers[1]?.finish();
+			await second.finalPromise;
+		} finally {
+			cardAnswer.resolve();
 			await f.stop();
 		}
 	});
@@ -759,6 +893,49 @@ describe("dispatch member controls", () => {
 			}
 		});
 	}
+
+	it("static loop repairs consume their held reservation members at full reserved capacity", async () => {
+		const f = await fixture(0, undefined, (settings) => {
+			settings.fleet.concurrency = 2;
+		});
+		try {
+			const resolution = f.contract.preview?.(f.request);
+			const reservations = f.contract.reservations;
+			ok(resolution);
+			ok(reservations);
+			const reservation = reservations.prepare({
+				topology: "parallel",
+				tasks: ["repair-a", "repair-b"].map((memberId) => ({ memberId, wave: 0, resolution })),
+			});
+			const repairReq = (memberId: string): DispatchRequest => ({
+				...f.request,
+				lineage: { ...lineage, attempt: 1 },
+				reservation: { ownerId: reservation.ownerId, memberId },
+				assignmentDeadlineAt: Date.now() + 500,
+			});
+			const a = await f.contract.dispatch(repairReq("repair-a"));
+			const b = await f.contract.dispatch(repairReq("repair-b"));
+			deepStrictEqual(
+				storedLeases().map((lease) => [lease.assignmentId, lease.reservationMemberId]),
+				[
+					[a.runId, "repair-a"],
+					[b.runId, "repair-b"],
+				],
+			);
+			strictEqual(capacityLeaseUsage().global, 2);
+			deepStrictEqual(
+				getDispatchReservation(reservation.ownerId)?.members.map((entry) => entry.status),
+				["consumed", "consumed"],
+			);
+			f.workers[0]?.finish();
+			f.workers[1]?.finish();
+			await Promise.all([a.finalPromise, b.finalPromise]);
+			await f.contract.assignments?.flushWrites?.();
+			strictEqual(capacityLeaseUsage().global, 0);
+		} finally {
+			await f.stop();
+		}
+	});
 
 	it("canceling one repair's queued retry preserves its sibling's continuation", async (context) => {
 		const timers = holdRetries(context);

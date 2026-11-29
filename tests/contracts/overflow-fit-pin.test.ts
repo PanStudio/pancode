@@ -1239,6 +1239,7 @@ async function logBatchReplay(window: number, cutFirstBelow: number | null) {
 		);
 		return {
 			summaries: live.summaries(),
+			folds: live.folds,
 			batchCut: live.folds.flatMap((fold) =>
 				fold.stages.flatMap(({ stage, outcome, reason }) => (stage === "batch_cut" ? [{ stage, outcome, reason }] : [])),
 			),
@@ -1273,6 +1274,64 @@ it("o7 overflow shrink at 32768: a batch no summary makes room for is cut first,
 	ok(summary.summaries >= 1, "with the gate shut the summary runs first, as before");
 	deepStrictEqual(summary.batchCut, []);
 	strictEqual(summary.settled.at(-1)?.stopReason, "stop");
+});
+
+it("o7 overflow shrink: batch_cut updates context.fold tokensAfter when an earlier stage already committed in the same fold", {
+	timeout: 30_000,
+}, async () => {
+	const window = 45_000;
+	const files: Record<string, string> = {
+		"notes/station-1.md": body("Station 1", 40_000),
+		"notes/station-2.md": body("Station 2", 40_000),
+		"logs/incident-1.log": body("Incident 1 log", 45_000),
+		"logs/incident-2.log": body("Incident 2 log", 45_000),
+		"logs/incident-3.log": body("Incident 3 log", 45_000),
+	};
+	const wire = transport([], {
+		charsPerToken: 10,
+		rounds: [
+			["notes/station-1.md", "notes/station-2.md"],
+			["logs/incident-1.log", "logs/incident-2.log", "logs/incident-3.log"],
+		],
+	});
+	const live = harness(wire, files, { window, protectLastSteps: 1 });
+	try {
+		await live.loop.submit("Read notes/station-1.md, then read both incident logs, then say done.");
+		await live.loop.whenSettled();
+		const cutFold = live.folds.find((fold) => fold.stages.some((entry) => entry.stage === "batch_cut"));
+		ok(
+			cutFold,
+			`context.fold recorded the batch_cut pass; folds=${JSON.stringify(live.folds)} notices=${JSON.stringify(live.notices())}`,
+		);
+		ok(
+			cutFold.stages.some(
+				(entry) => (entry.stage === "working_set" || entry.stage === "superseded") && entry.outcome === "committed",
+			),
+			`expected an earlier eviction stage to commit in the same fold: fold=${JSON.stringify(cutFold)} notices=${JSON.stringify(live.notices())}`,
+		);
+		ok(
+			cutFold.stages.some((entry) => entry.stage === "batch_cut" && entry.outcome === "committed"),
+			"batch_cut committed",
+		);
+		// Without decision.committed(...), tokensAfter stays stuck at the earlier stage's pre-cut tokensAfter
+		// instead of recording batch_cut's cutAfter (which the persisted context-operation entry records in tokens.after).
+		const cutOperation = live.session
+			.readEntries()
+			.flatMap((entry) =>
+				entry.kind === "custom" && entry.customType === "pancode.context-operation"
+					? [entry.data as { tokens?: { before: number; after: number } }]
+					: [],
+			)
+			.find((op) => op.tokens !== undefined);
+		ok(cutOperation?.tokens, "persisted context-operation entry recorded batch_cut tokens");
+		strictEqual(
+			cutFold.tokensAfter,
+			cutOperation.tokens.after,
+			`context.fold tokensAfter (${cutFold.tokensAfter}) must equal batch_cut's cutAfter (${cutOperation.tokens.after}), not the earlier eviction stage's tokensAfter`,
+		);
+	} finally {
+		await live.close();
+	}
 });
 
 it("o7 overflow shrink at 64000: above the gate the summary still runs first; cut first is one gate away", {
