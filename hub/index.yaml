@@ -12,7 +12,7 @@ entries:
       MCP servers."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: a781b766292d3f8c43123b81c8e2ea4713567b7c703dcb179d06d5c84529f42a
+    sha256: 7787865c038c47df5729b2292bf51ca8130c29b8fac6e6037876e75873407f8f
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
@@ -340,10 +340,10 @@ entries:
       with three analytics agents and a pinned uv starter project."
     version: 0.1.0
     sourceUrl: packs/plugins/data-analytics
-    sha256: e14548a8ca72c0a9ff99c3d3628ab464c3e746654bcce3f1f4ef93a3efee4ecb
+    sha256: 6491d0b5f3efb963f87ec219c6f7f6608be29d7fcc4f14473cd332817bd02541
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: b172d4c6a8e51923acc9a30880b94edfe3b757b78e124bb0b12c0da9c98e1e19
+    mcpDigest: f62f91d25a2abb284cca03a9ac4f864cfe69fda4b35145ba6d33334ed8e1833e
     provides:
       - kind: agent
         name: chart-reviewer

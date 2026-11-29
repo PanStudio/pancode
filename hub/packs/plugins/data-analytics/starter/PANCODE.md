@@ -17,6 +17,7 @@ Follow **Prompt -> Code -> Result -> Check -> Interpret** on every analytical qu
 - `data/`: place raw input datasets here (CSV, Parquet, Excel). Treat `data/` as read-only; never edit raw input files in place.
 - `out/`: write all generated artifacts here (charts, cleaned tables, exported spreadsheets, executed notebooks, reports).
 - Do not modify `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md` or files under `.pancode/` without explicit user approval.
+- `.pancode-board/` holds the records the pack's scripts write for PanCode's board (`grain_report.py`, the `ml-baseline` recording cell); running them is expected, and nothing else writes there.
 - Never include API keys, credentials or personal data in notebooks, scripts or reports.
 
 ## Skills, agents and MCP servers (`plugin:data-analytics`)

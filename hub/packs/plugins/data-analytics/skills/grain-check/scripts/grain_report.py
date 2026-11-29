@@ -41,11 +41,11 @@ def describe(frame, key):
 
 
 def facts_root(start):
-    """The folder whose .pancode/facts/ PanCode's board reads: the nearest one already holding it, else the
+    """The folder whose .pancode-board/facts/ PanCode's board reads: the nearest one already holding .pancode-board/, else the
     repository root, else the nearest folder marked with .pancode or PANCODE.md, else the nearest Python project
     (pyproject.toml), else the working directory."""
     folders = [start, *start.parents]
-    for test in (lambda d: (d / ".pancode" / "facts").is_dir(), lambda d: (d / ".git").exists(),
+    for test in (lambda d: (d / ".pancode-board").is_dir(), lambda d: (d / ".git").exists(),
                  lambda d: (d / ".pancode").is_dir() or (d / "PANCODE.md").is_file(),
                  lambda d: (d / "pyproject.toml").is_file()):
         found = next((folder for folder in folders if test(folder)), None)
@@ -78,8 +78,12 @@ def write_dataset_fact(path, frame, keys):
     fact_id = re.sub(r"[^A-Za-z0-9._-]", "-", path.stem)[:80] or "dataset"
     fact = {"schema": "pancode.board.fact/v1", "kind": "dataset", "id": fact_id,
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "dataset": dataset}
-    folder = root / ".pancode" / "facts"
+    folder = root / ".pancode-board" / "facts"
     folder.mkdir(parents=True, exist_ok=True)
+    # The folder keeps itself out of Git, so the project's own .gitignore is never touched.
+    ignore = folder.parent / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("*\n", encoding="utf-8")
     written = folder / f"dataset-{fact_id}.json"
     temporary = written.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(fact), encoding="utf-8")

@@ -70,15 +70,17 @@ run = {
     "leakage": [],
 }
 here = pathlib.Path.cwd().resolve()
-root = next((d for test in (lambda d: (d / ".pancode" / "facts").is_dir(), lambda d: (d / ".git").exists(),
+root = next((d for test in (lambda d: (d / ".pancode-board").is_dir(), lambda d: (d / ".git").exists(),
                             lambda d: (d / ".pancode").is_dir() or (d / "PANCODE.md").is_file(),
                             lambda d: (d / "pyproject.toml").is_file())
              for d in [here, *here.parents] if test(d)), here)
 key = hashlib.sha1(json.dumps([run["model"], run["target"], sorted(run["features"])]).encode()).hexdigest()[:10]
 fact = {"schema": "pancode.board.fact/v1", "kind": "experiment", "id": f"{run['model'][:40]}-{key}",
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "experiment": run}
-folder = root / ".pancode" / "facts"
+folder = root / ".pancode-board" / "facts"
 folder.mkdir(parents=True, exist_ok=True)
+if not (folder.parent / ".gitignore").exists():  # the folder keeps itself out of Git
+    (folder.parent / ".gitignore").write_text("*\n", encoding="utf-8")
 (folder / "experiment.tmp").write_text(json.dumps(fact), encoding="utf-8")
 (folder / "experiment.tmp").replace(folder / f"experiment-{fact['id']}.json")
 ```
