@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { relativeWithin } from "../../core/path-containment.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
-import { ToolNames } from "../../core/tool-names.js";
-import { effectiveToolCall } from "../../core/tool-surface.js";
+import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareHookRegistration } from "../middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../middleware/types.js";
 import { executedFiles } from "../safety/index.js";
 import { factsDirectory } from "./fact-files.js";
 import { profileDataset } from "./profile.js";
 import {
+	type ChangedFile,
 	changedWorkspaceFiles,
 	DATASET_EXTENSIONS,
 	datasetPathsInQuery,
 	datasetPathsNamedIn,
 	IMAGE_EXTENSIONS,
-	notebookImageOutputs,
+	type NotebookCells,
+	readNotebookCells,
 } from "./scan.js";
 import { boardFactsFile, mergeDatasets, mergeFigures, readBoardFactsStore, writeBoardFactsStore } from "./store.js";
 import type { BoardDataset, BoardFigure, BoardQuery, DatasetTouch } from "./types.js";
@@ -37,7 +38,11 @@ const COMMAND_DATA_PATH =
 interface ToolRun {
 	/** When the call that ran these files returned, so a file written before it and after the run before it is its. */
 	endMs: number;
+	cwd: string;
+	/** Scripts and notebooks the call ran. */
 	files: string[];
+	/** Dataset paths its command line names. */
+	named: string[];
 }
 
 interface TurnFacts {
@@ -48,6 +53,8 @@ interface TurnFacts {
 	/** A call that can write files ran, so the pass walks the workspace. */
 	acted: boolean;
 	runs: ToolRun[];
+	/** Paths write and edit changed; datasets among them count as written. */
+	written: string[];
 	touches: Map<string, Set<DatasetTouch>>;
 	queries: Map<string, BoardQuery>;
 	lastQuery?: BoardQuery;
@@ -63,6 +70,15 @@ export interface BoardFactsDeps {
 export interface BoardFactsRegistration extends MiddlewareHookRegistration {
 	/** Settles once the passes turn ends started have written the store. */
 	whenIdle(): Promise<void>;
+}
+
+async function exists(path: string): Promise<boolean> {
+	try {
+		await stat(path);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function hasExtension(path: string, extensions: ReadonlySet<string>): boolean {
@@ -95,6 +111,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			turn: lastTurn,
 			acted: false,
 			runs: [],
+			written: [],
 			touches: new Map(),
 			queries: new Map(),
 		};
@@ -113,38 +130,32 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 	};
 
 	const recordCall = (input: MiddlewareHookInput): void => {
-		if (input.toolName === undefined) return;
+		const name = input.toolName;
+		// A gateway call is recorded once, under the capability it ran: that inner call fires its own after_tool.
+		if (name === undefined || name === ToolNames.Gateway) return;
 		const turn = turnFor(input);
 		const root = resolve(deps.cwd());
-		const call = effectiveToolCall(input.toolName, input.toolArgs, input.toolResultDetails);
-		const args = call.args ?? {};
+		const args = input.toolArgs ?? {};
 		const ok = input.metadata?.resultKind === "ok";
-		if (call.toolName !== ToolNames.Read) turn.acted = true;
-		const path = typeof args.path === "string" ? resolve(root, args.path) : null;
-		if (call.toolName === ToolNames.Read && ok && path !== null && hasExtension(path, DATASET_EXTENSIONS))
-			touch(turn, path, "read");
-		else if (
-			(call.toolName === ToolNames.Write || call.toolName === ToolNames.Edit) &&
-			ok &&
-			path !== null &&
-			hasExtension(path, DATASET_EXTENSIONS)
+		// Only a call that can write files PanCode cannot name walks the workspace; write and edit name their paths.
+		if (
+			name === ToolNames.Bash ||
+			name === ToolNames.RunScript ||
+			(isMcpToolName(name) && input.metadata?.actionClass !== "read")
 		)
-			touch(turn, path, "written");
-		else if (call.toolName === ToolNames.Bash && typeof args.command === "string") {
+			turn.acted = true;
+		const path = typeof args.path === "string" ? resolve(root, args.path) : null;
+		if (name === ToolNames.Read && ok && path !== null && hasExtension(path, DATASET_EXTENSIONS))
+			touch(turn, path, "read");
+		else if ((name === ToolNames.Write || name === ToolNames.Edit) && ok && path !== null) turn.written.push(path);
+		else if (name === ToolNames.Bash && typeof args.command === "string") {
 			const cwd = resolve(root, typeof args.cwd === "string" ? args.cwd : ".");
-			const files = executedFiles(args.command, args.cwd, root);
-			turn.runs.push({ endMs: now(), files });
-			for (const match of args.command.matchAll(COMMAND_DATA_PATH)) {
-				const named = resolve(cwd, match[1] as string);
-				if (existsSync(named)) touch(turn, named, "read");
-			}
-			for (const file of files) touchNamedDatasets(turn, file, cwd);
-		} else if (call.toolName === ToolNames.RunScript && typeof args.script === "string") {
+			const named = [...args.command.matchAll(COMMAND_DATA_PATH)].map((match) => resolve(cwd, match[1] as string));
+			turn.runs.push({ endMs: now(), cwd, files: executedFiles(args.command, args.cwd, root), named });
+		} else if (name === ToolNames.RunScript && typeof args.script === "string") {
 			const cwd = resolve(root, typeof args.cwd === "string" ? args.cwd : ".");
-			const script = resolve(cwd, args.script);
-			turn.runs.push({ endMs: now(), files: [script] });
-			touchNamedDatasets(turn, script, cwd);
-		} else if (DUCKDB_QUERY_TOOL.test(call.toolName)) {
+			turn.runs.push({ endMs: now(), cwd, files: [resolve(cwd, args.script)], named: [] });
+		} else if (DUCKDB_QUERY_TOOL.test(name)) {
 			const sql = typeof args.query === "string" ? args.query : typeof args.sql === "string" ? args.sql : null;
 			if (sql === null) return;
 			const query: BoardQuery = { sql: sql.slice(0, QUERY_TEXT_MAX), turn: turn.turn, at: new Date(now()).toISOString() };
@@ -157,11 +168,22 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		}
 	};
 
-	/** The datasets a script or notebook names, resolved against where it ran, then its own folder. */
-	const touchNamedDatasets = (turn: TurnFacts, file: string, cwd: string): void => {
-		for (const named of datasetPathsNamedIn(file)) {
-			const found = [resolve(cwd, named), resolve(dirname(file), named)].find((candidate) => existsSync(candidate));
-			if (found !== undefined) touch(turn, found, "read");
+	/**
+	 * The datasets a run read: the paths its command names, and those its scripts or notebooks name, each resolved
+	 * against where it ran, then the script's own folder. Notebooks already read for figures are not read again.
+	 */
+	const touchRunDatasets = async (turn: TurnFacts, notebooks: ReadonlyMap<string, NotebookCells | null>) => {
+		for (const run of turn.runs) {
+			for (const named of run.named) if (await exists(named)) touch(turn, named, "read");
+			for (const file of run.files) {
+				for (const named of await datasetPathsNamedIn(file, notebooks.get(file))) {
+					for (const candidate of [resolve(run.cwd, named), resolve(dirname(file), named)]) {
+						if (!(await exists(candidate))) continue;
+						touch(turn, candidate, "read");
+						break;
+					}
+				}
+			}
 		}
 	};
 
@@ -172,23 +194,38 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		const root = resolve(deps.cwd());
 		// Analysis code creates .pancode/facts/ itself; PanCode's generated-entries ignore file keeps it out of Git.
 		const factsDir = factsDirectory(root);
-		if (existsSync(factsDir)) ensureProjectIgnore(dirname(dirname(factsDir)));
+		if (await exists(factsDir)) ensureProjectIgnore(dirname(dirname(factsDir)));
 		const shown = (path: string): string => relativeWithin(path, root) ?? path;
 		const madeBy = (mtimeMs: number): string | undefined => {
 			const run = turn.runs.find((candidate) => candidate.endMs + MTIME_SLACK_MS >= mtimeMs);
 			const ran = run?.files[0];
 			return ran === undefined ? undefined : shown(ran);
 		};
+		const changedFiles = new Map<string, ChangedFile>();
+		if (turn.acted)
+			for (const changed of await changedWorkspaceFiles(root, turn.startMs - MTIME_SLACK_MS, now))
+				changedFiles.set(changed.path, changed);
+		for (const path of turn.written) {
+			if (changedFiles.has(path)) continue;
+			try {
+				const info = await stat(path);
+				changedFiles.set(path, { path, mtimeMs: info.mtimeMs, size: info.size });
+			} catch {
+				// Written and removed again within the turn.
+			}
+		}
 		const figures: BoardFigure[] = [];
-		const changedFiles = turn.acted ? changedWorkspaceFiles(root, turn.startMs - MTIME_SLACK_MS, now) : [];
-		for (const changed of changedFiles) {
+		const notebooks = new Map<string, NotebookCells | null>();
+		for (const changed of changedFiles.values()) {
 			const at = new Date(changed.mtimeMs).toISOString();
 			if (hasExtension(changed.path, IMAGE_EXTENSIONS)) {
 				const by = madeBy(changed.mtimeMs);
 				figures.push({ path: shown(changed.path), turn: turn.turn, at, ...(by !== undefined ? { madeBy: by } : {}) });
 			} else if (changed.path.toLowerCase().endsWith(".ipynb")) {
 				const by = madeBy(changed.mtimeMs) ?? shown(changed.path);
-				for (const output of notebookImageOutputs(changed.path))
+				const notebook = await readNotebookCells(changed.path);
+				notebooks.set(changed.path, notebook);
+				for (const output of notebook?.images ?? [])
 					figures.push({
 						path: shown(changed.path),
 						cell: {
@@ -201,8 +238,9 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 						at,
 						madeBy: by,
 					});
-			} else touch(turn, changed.path, "written");
+			} else if (hasExtension(changed.path, DATASET_EXTENSIONS)) touch(turn, changed.path, "written");
 		}
+		await touchRunDatasets(turn, notebooks);
 		const datasets: BoardDataset[] = [];
 		for (const [index, [path, kinds]] of [...turn.touches].entries()) {
 			const outcome = index < PROFILES_PER_TURN ? await profileDataset(path) : null;
@@ -248,7 +286,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			if (input.hook !== "turn_end" || current === null) return NO_EFFECTS;
 			const turn = current;
 			// A continuation of this user turn starts a fresh window: what this pass finds is already recorded.
-			current = { ...turn, startMs: now(), acted: false, runs: [], touches: new Map(), queries: new Map() };
+			current = { ...turn, startMs: now(), acted: false, runs: [], written: [], touches: new Map(), queries: new Map() };
 			delete current.lastQuery;
 			queue = queue.then(() =>
 				collect(turn).catch(() => {

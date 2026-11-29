@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -133,9 +133,9 @@ function experimentFact(value: unknown): ExperimentFact | null {
 	return fact;
 }
 
-function changedAfter(path: string, at: number): boolean {
+async function changedAfter(path: string, at: number): Promise<boolean> {
 	try {
-		return statSync(path).mtimeMs > at + STALE_TOLERANCE_MS;
+		return (await stat(path)).mtimeMs > at + STALE_TOLERANCE_MS;
 	} catch {
 		return false;
 	}
@@ -145,7 +145,7 @@ function changedAfter(path: string, at: number): boolean {
  * One fact file's record, or null when it does not validate. Paths inside it resolve against the folder holding
  * `.pancode/`, which is where the scripts that write facts run from.
  */
-export function parseFactFile(file: string, raw: string): BoardFact | null {
+export async function parseFactFile(file: string, raw: string): Promise<BoardFact | null> {
 	let value: unknown;
 	try {
 		value = JSON.parse(raw);
@@ -160,12 +160,12 @@ export function parseFactFile(file: string, raw: string): BoardFact | null {
 	const source = value.source === undefined ? undefined : text(value.source);
 	if (source === null) return null;
 	const root = dirname(dirname(dirname(file)));
-	const sourceStale = source !== undefined && changedAfter(resolve(root, source), atMs);
+	const sourceStale = source !== undefined && (await changedAfter(resolve(root, source), atMs));
 	const base = { id, at, file, ...(source !== undefined ? { source } : {}) };
 	if (value.kind === "dataset") {
 		const dataset = datasetFact(value.dataset);
 		if (dataset === null) return null;
-		const dataStale = dataset.path !== undefined && changedAfter(resolve(root, dataset.path), atMs);
+		const dataStale = dataset.path !== undefined && (await changedAfter(resolve(root, dataset.path), atMs));
 		return { ...base, kind: "dataset", dataset, stale: sourceStale || dataStale };
 	}
 	if (value.kind === "experiment") {
@@ -181,10 +181,10 @@ export function parseFactFile(file: string, raw: string): BoardFact | null {
  * FACT_FILES_MAX files of at most FACT_FILE_MAX_BYTES each; a file that is too large or does not validate is counted
  * in `ignored` and left out. A missing directory holds no facts.
  */
-export function readBoardFacts(directory: string): BoardFactsRead {
+export async function readBoardFacts(directory: string): Promise<BoardFactsRead> {
 	let names: string[];
 	try {
-		names = readdirSync(directory).filter((name) => name.endsWith(".json"));
+		names = (await readdir(directory)).filter((name) => name.endsWith(".json"));
 	} catch {
 		return { facts: [], ignored: 0 };
 	}
@@ -192,8 +192,8 @@ export function readBoardFacts(directory: string): BoardFactsRead {
 	for (const name of names) {
 		const path = join(directory, name);
 		try {
-			const stat = statSync(path);
-			if (stat.isFile()) files.push({ path, mtimeMs: stat.mtimeMs, size: stat.size });
+			const info = await stat(path);
+			if (info.isFile()) files.push({ path, mtimeMs: info.mtimeMs, size: info.size });
 		} catch {
 			// Removed between the listing and the stat: not a fact any more.
 		}
@@ -205,7 +205,7 @@ export function readBoardFacts(directory: string): BoardFactsRead {
 		let fact: BoardFact | null = null;
 		if (file.size <= FACT_FILE_MAX_BYTES) {
 			try {
-				fact = parseFactFile(file.path, readFileSync(file.path, "utf8"));
+				fact = await parseFactFile(file.path, await readFile(file.path, "utf8"));
 			} catch {
 				fact = null;
 			}

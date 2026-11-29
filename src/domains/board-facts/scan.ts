@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, type Dirent } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
+import { type JsonEventSink, JsonStreamParser } from "@pancode/scidata";
 import { isRecord } from "../../core/type-guards.js";
 
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp"]);
@@ -34,9 +36,14 @@ export interface ChangedFile {
 /**
  * Image, notebook and dataset files under `root` written at or after `sinceMs`. The walk skips dot folders and
  * package or cache folders, and stops at WALK_MAX_ENTRIES entries, WALK_MAX_DEPTH levels or WALK_MAX_MS, so a huge
- * tree costs a bounded pass and yields what it reached.
+ * tree costs a bounded pass and yields what it reached. Every directory listing and stat is awaited, so the session's
+ * event loop runs between them.
  */
-export function changedWorkspaceFiles(root: string, sinceMs: number, now: () => number = Date.now): ChangedFile[] {
+export async function changedWorkspaceFiles(
+	root: string,
+	sinceMs: number,
+	now: () => number = Date.now,
+): Promise<ChangedFile[]> {
 	const deadline = now() + WALK_MAX_MS;
 	const found: ChangedFile[] = [];
 	const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
@@ -46,7 +53,7 @@ export function changedWorkspaceFiles(root: string, sinceMs: number, now: () => 
 		if (next === undefined || entries >= WALK_MAX_ENTRIES || now() > deadline) break;
 		let listing: Dirent[];
 		try {
-			listing = readdirSync(next.dir, { withFileTypes: true });
+			listing = await readdir(next.dir, { withFileTypes: true });
 		} catch {
 			continue;
 		}
@@ -62,8 +69,8 @@ export function changedWorkspaceFiles(root: string, sinceMs: number, now: () => 
 			const extension = extname(entry.name).toLowerCase();
 			if (!IMAGE_EXTENSIONS.has(extension) && !DATASET_EXTENSIONS.has(extension) && extension !== ".ipynb") continue;
 			try {
-				const stat = statSync(path);
-				if (stat.mtimeMs >= sinceMs) found.push({ path, mtimeMs: stat.mtimeMs, size: stat.size });
+				const info = await stat(path);
+				if (info.mtimeMs >= sinceMs) found.push({ path, mtimeMs: info.mtimeMs, size: info.size });
 			} catch {
 				// Removed while the walk ran.
 			}
@@ -80,37 +87,105 @@ export interface NotebookImageOutput {
 	mimeType: string;
 }
 
-interface NotebookCells {
+export interface NotebookCells {
 	images: NotebookImageOutput[];
 	/** The code cells' source text. */
 	code: string[];
 }
 
-function readNotebook(path: string): NotebookCells | null {
-	try {
-		if (statSync(path).size > NOTEBOOK_MAX_BYTES) return null;
-		const value: unknown = JSON.parse(readFileSync(path, "utf8"));
-		if (!isRecord(value) || !Array.isArray(value.cells)) return null;
-		const images: NotebookImageOutput[] = [];
-		const code: string[] = [];
-		for (const [index, cell] of value.cells.entries()) {
-			if (!isRecord(cell) || cell.cell_type !== "code") continue;
-			const source = Array.isArray(cell.source) ? cell.source.join("") : cell.source;
-			if (typeof source === "string") code.push(source);
-			if (!Array.isArray(cell.outputs)) continue;
-			for (const [output, entry] of cell.outputs.entries()) {
-				const data = isRecord(entry) && isRecord(entry.data) ? entry.data : null;
-				const mimeType = data === null ? undefined : NOTEBOOK_IMAGE_TYPES.find((type) => data[type] !== undefined);
-				if (mimeType === undefined) continue;
-				images.push({
-					cell: index + 1,
-					...(typeof cell.id === "string" && cell.id.length > 0 ? { cellId: cell.id } : {}),
-					output,
-					mimeType,
-				});
+interface CellState {
+	number: number;
+	type: string | null;
+	id: string | null;
+	source: string[];
+	images: NotebookImageOutput[];
+	output: number;
+	mimeTypes: Set<string>;
+}
+
+/**
+ * A notebook's code cell sources and image outputs, read as a stream through the data tool's incremental JSON parser:
+ * image payloads are measured, never held, and each 64 KiB chunk is parsed on its own turn of the event loop, so a
+ * large executed notebook never holds the session. Depths follow the nbformat layout: the root object is 0, `cells`
+ * 1, a cell 2, its members 3, an output 4, an output's members 5 and the MIME keys of its `data` 6. Null when the
+ * notebook is missing, over NOTEBOOK_MAX_BYTES or not valid JSON.
+ */
+export async function readNotebookCells(path: string): Promise<NotebookCells | null> {
+	const keys: string[] = [];
+	const result: NotebookCells = { images: [], code: [] };
+	let inCells = false;
+	let cellCount = 0;
+	let cell: CellState | null = null;
+	const inCell = (depth: number) => inCells && cell !== null && depth >= 3;
+	const sink: JsonEventSink = {
+		onStartObject(depth) {
+			if (inCells && depth === 2) {
+				cellCount += 1;
+				cell = { number: cellCount, type: null, id: null, source: [], images: [], output: -1, mimeTypes: new Set() };
+			} else if (inCell(depth) && depth === 4 && keys[3] === "outputs" && cell !== null) {
+				cell.output += 1;
+				cell.mimeTypes.clear();
 			}
+			return undefined;
+		},
+		onKey(key, depth) {
+			keys[depth] = key;
+			if (inCell(depth) && depth === 6 && keys[3] === "outputs" && keys[5] === "data") cell?.mimeTypes.add(key);
+			return undefined;
+		},
+		onEndObject(depth) {
+			if (!inCells || cell === null) return undefined;
+			if (depth === 4 && keys[3] === "outputs") {
+				const held = cell;
+				const mimeType = NOTEBOOK_IMAGE_TYPES.find((type) => held.mimeTypes.has(type));
+				if (mimeType !== undefined)
+					held.images.push({
+						cell: held.number,
+						...(held.id !== null ? { cellId: held.id } : {}),
+						output: held.output,
+						mimeType,
+					});
+			} else if (depth === 2) {
+				if (cell.type === "code") {
+					result.code.push(cell.source.join(""));
+					result.images.push(...cell.images);
+				}
+				cell = null;
+			}
+			return undefined;
+		},
+		onStartArray(depth) {
+			if (depth === 1 && keys[1] === "cells") inCells = true;
+			return undefined;
+		},
+		onEndArray(depth) {
+			if (depth === 1 && inCells) inCells = false;
+			return undefined;
+		},
+		onScalar(scalar, depth) {
+			if (!inCell(depth) || cell === null || typeof scalar.value !== "string") return undefined;
+			if (depth === 3 && keys[3] === "cell_type") cell.type = scalar.value;
+			else if (depth === 3 && keys[3] === "id") cell.id = scalar.value.length > 0 ? scalar.value : null;
+			else if ((depth === 3 || depth === 4) && keys[3] === "source") cell.source.push(scalar.value);
+			return undefined;
+		},
+		captureStrings(depth) {
+			if (!inCells || cell === null) return false;
+			return (
+				(depth === 3 && (keys[3] === "cell_type" || keys[3] === "id" || keys[3] === "source")) ||
+				(depth === 4 && keys[3] === "source")
+			);
+		},
+	};
+	try {
+		if ((await stat(path)).size > NOTEBOOK_MAX_BYTES) return null;
+		const parser = new JsonStreamParser(sink);
+		for await (const chunk of createReadStream(path, { encoding: "utf8", highWaterMark: 64 * 1024 })) {
+			parser.push(chunk as string);
+			await new Promise<void>((done) => setImmediate(done));
 		}
-		return { images, code };
+		parser.end();
+		return result;
 	} catch {
 		return null;
 	}
@@ -118,16 +193,17 @@ function readNotebook(path: string): NotebookCells | null {
 
 /**
  * The image one notebook output holds, by 1-based cell number and output index, decoded from the notebook itself so
- * the board never keeps a copy. Null when the notebook, the cell or an image in that output is missing.
+ * the board never keeps a copy. The whole notebook is parsed on the caller's thread, so only the board pane's own
+ * process calls it, never a session. Null when the notebook, the cell or an image in that output is missing.
  */
-export function notebookOutputImage(
+export async function notebookOutputImage(
 	path: string,
 	cell: number,
 	output: number,
-): { mimeType: string; bytes: Uint8Array } | null {
+): Promise<{ mimeType: string; bytes: Uint8Array } | null> {
 	try {
-		if (statSync(path).size > NOTEBOOK_MAX_BYTES) return null;
-		const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+		if ((await stat(path)).size > NOTEBOOK_MAX_BYTES) return null;
+		const value: unknown = JSON.parse(await readFile(path, "utf8"));
 		const cells = isRecord(value) && Array.isArray(value.cells) ? value.cells : [];
 		const entry: unknown = cells[cell - 1];
 		const outputs = isRecord(entry) && Array.isArray(entry.outputs) ? entry.outputs : [];
@@ -144,24 +220,20 @@ export function notebookOutputImage(
 	}
 }
 
-/** The image outputs a notebook holds, in cell order; none when it cannot be read or is over NOTEBOOK_MAX_BYTES. */
-export function notebookImageOutputs(path: string): NotebookImageOutput[] {
-	return readNotebook(path)?.images ?? [];
-}
-
 const QUOTED_DATA_PATH = /["']([^"'\n\r]{1,300}?\.(?:csv|tsv|parquet|xlsx|xls|jsonl|feather))["']/giu;
 
 /**
  * The dataset paths a script or notebook names in string literals (`pd.read_csv("data/orders.csv")`), as written.
- * A notebook contributes its code cells; any other file up to SCRIPT_MAX_BYTES its whole text.
+ * A notebook contributes its code cells (pass `notebook` when it was already read); any other file up to
+ * SCRIPT_MAX_BYTES its whole text.
  */
-export function datasetPathsNamedIn(path: string): string[] {
+export async function datasetPathsNamedIn(path: string, notebook?: NotebookCells | null): Promise<string[]> {
 	let sources: string[];
-	if (path.toLowerCase().endsWith(".ipynb")) sources = readNotebook(path)?.code ?? [];
+	if (path.toLowerCase().endsWith(".ipynb")) sources = (notebook ?? (await readNotebookCells(path)))?.code ?? [];
 	else {
 		try {
-			if (statSync(path).size > SCRIPT_MAX_BYTES) return [];
-			sources = [readFileSync(path, "utf8")];
+			if ((await stat(path)).size > SCRIPT_MAX_BYTES) return [];
+			sources = [await readFile(path, "utf8")];
 		} catch {
 			return [];
 		}

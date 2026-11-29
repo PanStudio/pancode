@@ -1,14 +1,32 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Stats, statSync } from "node:fs";
+import type { Stats } from "node:fs";
+import { open, stat as statFile } from "node:fs/promises";
 import { extname } from "node:path";
-import { inspectCsv } from "@pancode/scidata";
+import { detectCsvDelimiter, inspectCsv } from "@pancode/scidata";
 import type { DatasetProfile } from "./types.js";
 
 /** Rows the profiler parses before `rows` becomes a lower bound. */
 const PROFILE_MAX_ROWS = 200_000;
 /** Time one profile may take; past it the file reads as not profiled. */
 const PROFILE_MAX_MS = 2000;
+/** Bytes parsed per step, so no step holds the session's event loop for more than a few milliseconds. */
+const PROFILE_STEP_BYTES = 16 * 1024;
+
+/**
+ * The delimiter a CSV file uses, judged from its first step of text. Passing it to the reader skips the 64 KiB sample
+ * the reader would otherwise hold back and parse in one go.
+ */
+async function csvDelimiter(path: string, size: number): Promise<string> {
+	const handle = await open(path, "r");
+	try {
+		const head = Buffer.alloc(Math.min(size, PROFILE_STEP_BYTES));
+		const { bytesRead } = await handle.read(head, 0, head.length, 0);
+		return detectCsvDelimiter(head.subarray(0, bytesRead).toString("utf8"), bytesRead === size).delimiter;
+	} finally {
+		await handle.close();
+	}
+}
 
 export type ProfileOutcome =
 	| { profile: DatasetProfile; bytes: number; note?: string }
@@ -22,7 +40,7 @@ export type ProfileOutcome =
 export async function profileDataset(path: string): Promise<ProfileOutcome> {
 	let stat: Stats;
 	try {
-		stat = statSync(path);
+		stat = await statFile(path);
 	} catch {
 		return { note: "missing" };
 	}
@@ -33,6 +51,8 @@ export async function profileDataset(path: string): Promise<ProfileOutcome> {
 	const signal = AbortSignal.timeout(PROFILE_MAX_MS);
 	const result = await inspectCsv(path, {
 		format: extension === ".tsv" ? "tsv" : "csv",
+		...(extension === ".csv" ? { delimiter: await csvDelimiter(path, stat.size) } : {}),
+		highWaterMark: PROFILE_STEP_BYTES,
 		maxRows: PROFILE_MAX_ROWS,
 		sampleRows: 0,
 		signal,
