@@ -94,7 +94,7 @@ function figureSection(figure: BoardFigure, now: number): BoardSection {
 }
 
 /** Every figure the session produced, newest first, the newest drawn; `f<n>` opens figure n. */
-export function chartView(input: BoardFactsInput, arg?: string): BoardViewDocument {
+function chartView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	const { store, cwd, now } = input;
 	const present = (figure: BoardFigure) => existsSync(resolve(cwd, figure.path));
 	const pick = arg === undefined ? null : /^f(\d+)$/u.exec(arg);
@@ -200,7 +200,7 @@ function datasetDrill(dataset: BoardDataset, fact: BoardFact | undefined, input:
 }
 
 /** Every dataset the session touched, then frames only the analysis code reported; `d<n>` opens dataset n. */
-export function dataView(input: BoardFactsInput, arg?: string): BoardViewDocument {
+function dataView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	const { store, facts, cwd, now } = input;
 	const datasetFacts = facts.facts.filter((fact) => fact.kind === "dataset");
 	const pick = arg === undefined ? null : /^d(\d+)$/u.exec(arg);
@@ -276,7 +276,7 @@ function metricNumber(value: number): number {
 }
 
 /** Model runs in this project, newest first; ★ marks the best run per target and metric, the newest best is highlighted. */
-export function experimentView(input: BoardFactsInput): BoardViewDocument {
+function experimentView(input: BoardFactsInput): BoardViewDocument {
 	const { facts, now } = input;
 	const runs = facts.facts.flatMap((fact) =>
 		fact.kind === "experiment" ? [{ fact, experiment: fact.experiment }] : [],
