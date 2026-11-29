@@ -9,6 +9,7 @@ import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { AgentsContract } from "../../domains/agents/contract.js";
+import { createBoardFactsRegistration } from "../../domains/board-facts/index.js";
 import {
 	createClaimCaptureRegistration,
 	createClaimsDeliveryRegistrations,
@@ -297,6 +298,8 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 				}),
 		}),
 	);
+	// The board's Chart and Data views read what this records; it emits no effects and never holds a turn.
+	middlewareRegistrar.registerHook(createBoardFactsRegistration({ cwd: () => process.cwd() }));
 	// `run --verify` checks the last finish decision credited to the agent's own run after its last edit.
 	const runVerifyChecks = options.headless?.verify?.checks ?? [];
 	let creditedRunChecks: ReadonlySet<string> = new Set();
