@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+import { crc32, deflateRawSync } from "node:zlib";
+import { inspectXlsx } from "../src/index.js";
+
+/** A zip of the named members, deflated, with flags set on every member (bit 0 marks encryption). */
+function zip(members: Record<string, string>, flags = 0): Buffer {
+	const locals: Buffer[] = [];
+	const centrals: Buffer[] = [];
+	let offset = 0;
+	for (const [name, text] of Object.entries(members)) {
+		const raw = Buffer.from(text, "utf8");
+		const data = deflateRawSync(raw);
+		const fileName = Buffer.from(name, "utf8");
+		const local = Buffer.alloc(30);
+		local.writeUInt32LE(0x04034b50, 0);
+		local.writeUInt16LE(20, 4);
+		local.writeUInt16LE(flags, 6);
+		local.writeUInt16LE(8, 8);
+		local.writeUInt32LE(crc32(raw), 14);
+		local.writeUInt32LE(data.length, 18);
+		local.writeUInt32LE(raw.length, 22);
+		local.writeUInt16LE(fileName.length, 26);
+		const central = Buffer.alloc(46);
+		central.writeUInt32LE(0x02014b50, 0);
+		central.writeUInt16LE(20, 4);
+		central.writeUInt16LE(20, 6);
+		central.writeUInt16LE(flags, 8);
+		central.writeUInt16LE(8, 10);
+		central.writeUInt32LE(crc32(raw), 16);
+		central.writeUInt32LE(data.length, 20);
+		central.writeUInt32LE(raw.length, 24);
+		central.writeUInt16LE(fileName.length, 28);
+		central.writeUInt32LE(offset, 42);
+		locals.push(local, fileName, data);
+		centrals.push(central, fileName);
+		offset += local.length + fileName.length + data.length;
+	}
+	const directory = Buffer.concat(centrals);
+	const end = Buffer.alloc(22);
+	end.writeUInt32LE(0x06054b50, 0);
+	end.writeUInt16LE(Object.keys(members).length, 8);
+	end.writeUInt16LE(Object.keys(members).length, 10);
+	end.writeUInt32LE(directory.length, 12);
+	end.writeUInt32LE(offset, 16);
+	return Buffer.concat([...locals, directory, end]);
+}
+
+const workbook = {
+	"xl/workbook.xml":
+		'<workbook xmlns:r="r"><sheets><sheet name="Orders" sheetId="1" r:id="rId1"/><sheet name="Returns" sheetId="2" r:id="rId2"/></sheets></workbook>',
+	"xl/_rels/workbook.xml.rels":
+		'<Relationships><Relationship Id="rId2" Type="x/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId3" Type="x/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId4" Type="x/styles" Target="styles.xml"/></Relationships>',
+	"xl/sharedStrings.xml":
+		'<sst><si><t>Order ID</t></si><si><t>Day</t></si><si><t>Region</t></si><si><t>Sales</t></si><si><t>Paid</t></si><si><r><t>Att</t></r><r><t xml:space="preserve">ica &amp; co</t></r></si><si><t>NA</t></si></sst>',
+	"xl/styles.xml":
+		'<styleSheet><numFmts><numFmt numFmtId="164" formatCode="&quot;Day&quot; yyyy-mm-dd"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="14"/></cellXfs></styleSheet>',
+	"xl/worksheets/sheet1.xml": `<worksheet><sheetData>
+<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c></row>
+<row r="2"><c r="A2" t="inlineStr"><is><t>CA-1</t></is></c><c r="B2" s="1"><v>45659</v></c><c r="C2" t="s"><v>5</v></c><c r="D2"><v>3.5</v></c><c r="E2" t="b"><v>1</v></c></row>
+<row r="4"><c r="A4" t="str"><v>CA-3</v></c><c r="B4" s="2"><v>45661</v></c><c r="C4" t="s"><v>6</v></c><c r="D4"><v>12</v></c><c r="E4" t="e"><v>#N/A</v></c></row>
+</sheetData></worksheet>`,
+	"xl/worksheets/sheet2.xml": '<worksheet><sheetData><row r="1"><c r="A1"><v>99</v></c></row></sheetData></worksheet>',
+};
+
+it("an xlsx workbook reads its first sheet with types, blanks and dates kept as serials, and refuses what it cannot read", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "xlsx-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const path = join(dir, "orders.xlsx");
+	writeFileSync(path, zip(workbook));
+	const read = await inspectXlsx(path, { sampleRows: 5 });
+	if (!read.ok) throw new Error(read.message);
+	strictEqual(read.sheet, "Orders");
+	deepStrictEqual(read.sheets, ["Orders", "Returns"]);
+	deepStrictEqual(read.header, ["Order ID", "Day", "Region", "Sales", "Paid"]);
+	strictEqual(read.rowCount, 3);
+	deepStrictEqual(read.sample, [
+		["CA-1", "45659", "Attica & co", "3.5", "TRUE"],
+		[],
+		["CA-3", "45661", "NA", "12", "#N/A"],
+	]);
+	deepStrictEqual(
+		read.columns.map((column) => [column.inferredType, column.dateSerial, column.empty, column.sentinels]),
+		[
+			["string", false, 1, {}],
+			["date", true, 1, {}],
+			["string", false, 1, { NA: 1 }],
+			["float", false, 1, {}],
+			["mixed", false, 1, {}],
+		],
+	);
+	const cut = await inspectXlsx(path, { maxRows: 1 });
+	strictEqual(cut.ok && cut.rowCount, null);
+
+	const encrypted = join(dir, "locked.xlsx");
+	writeFileSync(encrypted, zip(workbook, 1));
+	const locked = await inspectXlsx(encrypted);
+	strictEqual(locked.ok === false && locked.reason, "unsupported-format");
+	writeFileSync(join(dir, "plain.xlsx"), "Order ID,Day\n");
+	const plain = await inspectXlsx(join(dir, "plain.xlsx"));
+	strictEqual(plain.ok === false && plain.reason, "unsupported-format");
+});
