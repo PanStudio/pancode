@@ -5,8 +5,8 @@
 /**
  * Parse bash-style quoted arguments. Unquoted whitespace of any kind, including newlines, separates arguments.
  * A quoted empty string (`""` or `''`) is an argument, so later positions do not shift and `${N:-default}` applies.
- * Quotes only open at token start, escaped quotes and backslashes inside a quoted string are unescaped, and an unclosed
- * quote is kept literally instead of swallowing the rest of the line.
+ * Quotes only open at token start, an escaped quote inside a quoted string or an escaped backslash inside double quotes
+ * is unescaped, and an unclosed quote is kept literally instead of swallowing the rest of the line.
  */
 export function parseCommandArgs(argsString: string): string[] {
 	const args: string[] = [];
@@ -19,7 +19,7 @@ export function parseCommandArgs(argsString: string): string[] {
 		const char = argsString.charAt(i);
 		if (inQuote) {
 			const next = argsString[i + 1];
-			if (char === "\\" && (next === inQuote || next === "\\")) {
+			if (char === "\\" && (next === inQuote || (inQuote === '"' && next === "\\"))) {
 				current += next;
 				i++;
 			} else if (char === inQuote) {

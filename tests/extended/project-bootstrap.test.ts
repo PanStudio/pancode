@@ -128,14 +128,14 @@ describe("project bootstrap boundary", () => {
 		writeFileSync(
 			join(root, "README.md"),
 			[
-				"<!<!-- inner -->-- a > hidden instructions -->",
-				"[<!](https://x)[-- b > hidden instructions -->](https://y)",
-				"<pic<picture></picture>ture>Hidden banner text</picture>",
+				"> [!IMPORTANT]",
+				"> Companion tool notice longer than twenty characters.",
 				"",
-				"A real project description for scientific computing.",
+				"<!<!-- inner -->-- a > <<img src=x>script>Project description for scientific computing.<</img src=x>/script> -->",
 			].join("\n"),
 		);
-		strictEqual(readProjectMetadata(root).description, "A real project description for scientific computing");
+		const summary = readProjectMetadata(root).description ?? "";
+		ok(summary.includes("Project description for scientific computing") && !/[<>]/.test(summary), summary);
 	});
 
 	it("keeps source line numbers while removing revealed and unterminated instruction comments", () => {

@@ -368,26 +368,16 @@ function findReadme(cwd: string): { path: string; content: string } | null {
  * because the constructs being removed do not collide across the three.
  */
 function stripReadmeMarkup(raw: string): string {
-	let text = raw;
-	let previous: string;
-	do {
-		previous = text;
-		let unwrapped: string;
-		do {
-			unwrapped = text;
-			text = text
-				.replace(/<!--[\s\S]*?-->/gu, "")
-				.replace(/<picture\b[\s\S]*?<\/picture>/giu, "")
-				.replace(/^\s*<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>\s*$/gimu, "")
-				.replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/gu, "")
-				.replace(/!\[[^\]]*\]\([^)]*\)/gu, "")
-				.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
-				.replace(/<img\b[^>]*>/giu, "");
-		} while (text !== unwrapped);
-		text = text.replace(/<[^>]+>/gu, "");
-	} while (text !== previous);
 	return (
-		text
+		raw
+			.replace(/<!--[\s\S]*?-->/gu, "")
+			.replace(/<picture\b[\s\S]*?<\/picture>/giu, "")
+			.replace(/^\s*<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>\s*$/gimu, "")
+			.replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/gu, "")
+			.replace(/!\[[^\]]*\]\([^)]*\)/gu, "")
+			.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
+			.replace(/<img\b[^>]*>/giu, "")
+			.replace(/<[^>]+>/gu, "")
 			// reStructuredText directives and roles: `.. image::`, `|badge|`, `:ref:`.
 			.replace(/^\s*\.\.\s+\S+::.*(?:\n(?:[ \t]+.*)?)*/gmu, "")
 			.replace(/^\s*\.\.\s+_?\|?[^\n]*\|?:.*$/gmu, "")
@@ -397,6 +387,8 @@ function stripReadmeMarkup(raw: string): string {
 			.replace(/^\s*:[A-Za-z0-9_-]+:.*$/gmu, "")
 			.replace(/^\s*image:{1,2}[^\n]*$/gmu, "")
 			.replace(/[*_~`]/gu, "")
+			// Single pass; drop remaining `<` here and `>` after the blockquote callout filter so runtime stays linear.
+			.replace(/</gu, "")
 	);
 }
 
@@ -438,6 +430,7 @@ export function readmeSummary(content: string): string | null {
 			lines
 				.filter((line) => !isStructuralLine(line))
 				.join(" ")
+				.replace(/[<>]/gu, "")
 				.trim(),
 		)
 		.filter(
@@ -459,9 +452,9 @@ export function readmeTitle(content: string): string | null {
 		const line = (lines[index] ?? "").trim();
 		if (line.length === 0) continue;
 		const hash = /^#{1,3}\s+(.+?)\s*$/u.exec(line)?.[1] ?? /^={1,3}\s+(.+?)\s*$/u.exec(line)?.[1];
-		if (hash) return name(hash);
+		if (hash) return name(hash.replace(/[<>]/gu, ""));
 		const next = (lines[index + 1] ?? "").trim();
-		if (/^[=\-~^]{3,}$/u.test(next) && !isStructuralLine(line)) return name(line);
+		if (/^[=\-~^]{3,}$/u.test(next) && !isStructuralLine(line)) return name(line.replace(/[<>]/gu, ""));
 		return null;
 	}
 	return null;
