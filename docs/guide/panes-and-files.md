@@ -309,12 +309,10 @@ When Herdr declines a move, the notice names the reason (`the files pane did not
 
 ## The board dock
 
-The board is one pane to the right of the session that shows views: titled documents of status rows, key and value rows, tables, image references and text. A pack declares a view in its manifest as a command whose output is a [`pancode.board.view/v1`](../architecture/board-views.md) document, such as a course overview printed by `tools/check.py --json` ([Board views](authoring-plugins.md#board-views)). The board runs a pack's view only for a loadable, non-foreign plugin copy. PanCode also records the figures, datasets and queries each turn produced ([Board facts](analytics.md#board-facts)).
-
-| Surface | What it does |
+The board is one pane to the right of the session that shows views: titled documents of status rows, key and value rows, tables, image references and text. Three views are PanCode's own: Data (the datasets the session read, wrote or queried, with their shape and grain), Chart (the figures its turns produced) and Experiment (the project's model runs against their baselines), built from the [board facts](analytics.md#board-facts) PanCode records and analysis code writes. A pack declares a view in its manifest as a command whose output is a [`pancode.board.view/v1`](../architecture/board-views.md) document, such as a course overview printed by `tools/check.py --json` ([Board views](authoring-plugins.md#board-views)). The board runs a pack's view only for a loadable, non-foreign plugin copy. | Surface | What it does |
 | --- | --- |
 | `/board` | Show the board, or park it when it is visible. |
-| `/board <view>` | Show the board on that view, by its id: `plugin:<name>/<id>` for a pack view. An unknown id lists the ids there are. |
+| `/board <view>` | Show the board on that view, by its id: `data`, `chart`, `experiment`, or `plugin:<name>/<id>` for a pack view. An unknown id lists the ids there are. |
 | `/board hide` | Park the board; its views keep their place. |
 | `/board close` | Close the board and end its pane. |
 | `Alt+K` | The same single tap as `/board` (`pancode.board.toggle`; `Ctrl+G` then `k` on terminals without Alt). Two taps within 400 ms close the board. |
@@ -328,7 +326,7 @@ The board and the workers dock share the right-hand column. Showing one parks th
 | `1` to `9` | Jump to that view |
 | `Up`, `Down` (`k`, `j`) | Move between rows that open; scroll when the view has none |
 | `PgUp`, `PgDn` (`Ctrl+U`, `Ctrl+D`), `Home`, `End` (`g`, `G`) | Scroll |
-| `Enter`, `Right` (`l`) | Open the row under the cursor one level down, such as one lab of a course overview |
+| `Enter`, `Right` (`l`) | Open the status or table row under the cursor one level down, such as one lab of a course overview or one dataset |
 | `Left`, `Backspace` (`h`) | Back up one level |
 | `r` | Run the view again |
 | `q` | Park the board and return the keyboard to PanCode |
@@ -336,7 +334,7 @@ The board and the workers dock share the right-hand column. Showing one parks th
 
 The pane only draws. PanCode runs the views and writes each document under the state directory (`board-selection.json` and `board/<session>/`, see [Artifact placement](../architecture/artifact-placement.md)), and the pane validates every file again before drawing it. A view loads when the pane first shows it and again on `r`. After a turn in which the main agent ran a tool that can change files (anything but the read, search and interact tools), the shown view runs again if it declares `refresh: turn`, and the other such views are marked stale and load when you turn to them. A new or resumed session, and `/reload hub`, refresh the list of views. A view that fails, such as a command that exits 1, shows one failed row with the reason instead of its content. The pane reads at 40 columns: a status row moves its detail to the next line, and the footer drops key words before keys.
 
-Without a pane host, `/board` and `Alt+K` answer `the board dock is inactive: ...` with the reason (in an editor terminal, the editor's name and the override) and point to `/view board`, which lists the same views and previews each one with the same layout. In this build `/view board` shows a view's top level; opening rows one level down works in the dock.
+Without a pane host, `/board` and `Alt+K` answer `the board dock is inactive: ...` with the reason (in an editor terminal, the editor's name and the override) and point to `/view board`, which lists the same views and previews each one with the same layout. Opening a view there lists each of its rows that opens as an entry below it, so every level the dock reaches is reachable in `/view` too.
 
 ## Dock geometry
 

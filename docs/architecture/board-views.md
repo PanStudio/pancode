@@ -16,7 +16,8 @@ pack command (stdout) ─┐
 core builder ──────────┘
 ```
 
-- **Sources.** A view is a `BoardViewSource` ([board-source.ts](../../src/core/views/board-source.ts)): an id, a title, its origin (`core` or the declaring `plugin:<name>`), a refresh rule (`turn` or `manual`) and `load(arg?)`, which returns a document and never throws. `boardViewSources` ([board-views.ts](../../src/session-control/board-views.ts)) is the one list the dock and `/view` read: each loadable plugin's views in declaration order.
+- **Sources.** A view is a `BoardViewSource` ([board-source.ts](../../src/core/views/board-source.ts)): an id, a title, its origin (`core` or the declaring `plugin:<name>`), a refresh rule (`turn` or `manual`) and `load(arg?)`, which returns a document and never throws. `boardViewSources` ([board-views.ts](../../src/session-control/board-views.ts)) is the one list the dock and `/view` read: the core views Data, Chart and Experiment first, then each loadable plugin's views in declaration order.
+- **Core views.** `boardFactViews` ([views.ts](../../src/domains/board-facts/views.ts)) builds Data, Chart and Experiment from the session's board-facts store and the project's fact files on every load; see [The core views](#the-core-views).
 - **Pack views.** `pluginBoardViewSources` ([board-views.ts](../../src/domains/plugins/board-views.ts)) turns each `extensions["dev.pancode"].board.views` entry of a loadable, non-foreign plugin into a source whose `load` runs the declared command from the workspace root through `runCommandVector` (`src/core/safe-exec.ts`), with a 30 second limit, and parses its stdout. The manifest rules are in [Board views](../guide/authoring-plugins.md#board-views).
 - **Failures.** A load that cannot produce a valid document returns `boardFailureDocument`: the view's title and one `fail` status row whose detail names the reason (the command did not start, ran past its limit, exited non-zero with its last error line, printed too much, or printed an invalid document with the validator's reason). A foreign plugin's row is labelled `not run`.
 - **Layout.** `layoutBoardView` ([board-layout.ts](../../src/core/views/board-layout.ts)) turns a document and a width into rows of spans tagged with theme roles. It imports no terminal or React code, so the dock pane (`pancode board view`, [board-view.ts](../../src/cli/board-view.ts)), `/view` ([board-render.ts](../../src/interactive/board-render.ts)) and other surfaces paint the same rows with their own colors.
@@ -40,7 +41,8 @@ The validator is `validateBoardView` and `parseBoardView` in [board-view.ts](../
     ] },
     { "kind": "keyValue", "rows": [ { "key": "Dataset", "value": "data/orders.csv" } ] },
     { "kind": "table", "columns": ["Region", "Sales", "Profit"],
-      "rows": [["North", 120540.5, 18233], ["South", 98112, null]], "highlight": 0 },
+      "rows": [["North", 120540.5, 18233], ["South", 98112, null], ["Total", 218652.5, 18233]],
+      "highlight": 0, "open": ["north", "south", null] },
     { "kind": "image", "path": "out/sales_by_region.png", "alt": "Sales by region" },
     { "kind": "image", "path": "lab.ipynb", "alt": "Monthly sales", "output": { "cell": 4, "index": 1 } },
     { "kind": "text", "title": "Notes", "text": "Profit is a ratio of sums.\nReturns are joined by Order ID." }
@@ -60,9 +62,11 @@ The validator is `validateBoardView` and `parseBoardView` in [board-view.ts](../
 | --- | --- |
 | `status` | `rows`: at most 500 of `{label, state, detail?, open?}`. `state` is `ok`, `fail`, `pending` or `skipped`. `label` at most 200 characters, `detail` at most 400. `open` is one word of letters, digits, `.`, `_`, `:` and `-` (at most 120 characters): opening the row loads the same view one level down, by appending the word to a pack view's command or passing it to a core builder. |
 | `keyValue` | `rows`: at most 500 of `{key, value}`; `key` at most 120 characters, `value` at most 2,000 and may be empty. |
-| `table` | `columns`: 1 to 16 names of at most 80 characters. `rows`: at most 1,000, each holding exactly one cell per column: a string of at most 400 characters, a finite number, or `null`. Numbers are right-aligned. `highlight`: the index of one row to mark, such as the best model. |
+| `table` | `columns`: 1 to 16 names of at most 80 characters. `rows`: at most 1,000, each holding exactly one cell per column: a string of at most 400 characters, a finite number, or `null`. Numbers are right-aligned. `highlight`: the index of one row to mark, such as the best model. `open`: exactly one entry per row, each an `open` word as for a status row or `null` for a row that does not open, such as a totals row; a row that opens ends with an opens mark. |
 | `image` | `path`: relative to the session's working directory, forward slashes, no leading `/`, drive letter, `..` or empty part (at most 400 characters). `alt`: required text (at most 400). `output`: for a notebook path, `{cell, index}`, both counted from 1: which image output of which cell. |
 | `text` | `text`: at most 16,000 characters, newlines allowed. |
+
+`/view board` lists each view, and once a view is opened it lists every distinct `open` word of its status and table rows as a child entry titled `<view> › <row label or first cell>`, so every level is reachable without the dock ([board-views.ts](../../src/session-control/board-views.ts)).
 
 The whole document is at most 512 KiB. A command that prints more is refused, not cut. In this build the layout draws an image section as its `alt` text above its path (and cell and output for a notebook), not as a picture.
 
@@ -79,6 +83,18 @@ The `observer.board-facts` middleware (registered in `src/entry/boot/turn-hooks.
 - **Figures.** An image file is attributed to the script or notebook whose run covers its write time (`madeBy`). A changed notebook yields one figure per image output, by cell number, cell id and output index (both counted from 1).
 - **Datasets.** Each touched dataset records how it was touched (`read`, `written`, `queried`). Up to 20 a turn get a streaming profile of a delimited text file (CSV, TSV): rows (exact, or a lower bound when a size or time bound stopped the scan), and each column's name, type and null count. Other formats record their size.
 - **Bounds.** The store keeps the newest 200 figures and 100 datasets, the turn count and the last query. A resumed session continues it, a fork copies it, and deleting the session removes it.
+
+### The core views
+
+Each core view reads the store and the fact files when it loads, refreshes after turns, and reads `Nothing recorded yet.` when there is nothing to show. Data and Experiment end with a note counting the fact files that did not validate.
+
+| View | Shows | Opens |
+| --- | --- | --- |
+| `data` (Data) | One status row per dataset the session touched, newest first: its shape (rows, `≥` when the count is a lower bound, and columns), how it was touched, the grain a dataset fact reports for the same file, `changed since profiled`, and the turn and time. A broken grain is `fail` and a dataset without a profile `pending`. Dataset facts that name no touched file follow under Reported by analysis code, then the last query. | `d<n>`: one dataset's path, shape, size, touches, grain, staleness and last query, and its columns with type and null count. |
+| `chart` (Chart) | The newest figure as an image section, then one row per figure: the file, or the notebook and cell, with turn, time, the script that made it and the cell id. A figure whose file is gone is `skipped`. | `f<n>`: that figure alone. |
+| `experiment` (Experiment) | One row per experiment fact in the project, newest first: model and target, metric against baseline, the feature count, leakage flags and `stale`. `★` marks the best run per target and metric. A run that does not beat its baseline or carries leakage flags is `fail`; one with no baseline is `pending`. | `e<n>`: model, target, score with its direction, whether the baseline was beaten on the test data, split, leakage, source and time, and the feature list. |
+
+Data and Chart follow the session's store, with Data adding the project's dataset facts; Experiment reads only the project's fact files, so it shows runs from every session.
 
 ### Board fact files
 
