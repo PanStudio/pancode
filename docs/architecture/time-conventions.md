@@ -162,7 +162,7 @@ when set, else the zone `Intl` resolves for the process.
   ([compiler.ts](../../src/domains/prompts/compiler.ts)). It carries the date
   only, so the cached prefix changes at most once a day; a turn submitted after
   the local date changed recompiles it
-  ([turn-context-prompt.ts](../../src/session-control/turn-context-prompt.ts)).
+  ([turn-context-prompt.ts](../../src/session-control/turn-context/prompt.ts)).
 - The `observer.local-clock` middleware registration
   ([local-clock-reminder.ts](../../src/domains/middleware/local-clock-reminder.ts))
   states the local date, weekday, `HH:MM` and zone in a `[Clock]` reminder at

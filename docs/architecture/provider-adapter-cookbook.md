@@ -8,7 +8,7 @@ Source of truth:
 - Runtime descriptor types: [src/domains/providers/types/runtime-descriptor.ts](../../src/domains/providers/types/runtime-descriptor.ts)
 - Registry loader and descriptor validation: [src/domains/providers/registry.ts](../../src/domains/providers/registry.ts)
 - Plugin loading: [src/domains/providers/plugins.ts](../../src/domains/providers/plugins.ts)
-- Built-in registry and boot manifest: [src/domains/providers/runtimes/builtins.ts](../../src/domains/providers/runtimes/builtins.ts), [src/domains/providers/runtimes/boot-manifest.ts](../../src/domains/providers/runtimes/boot-manifest.ts)
+- Built-in registry and boot manifest: [src/domains/providers/runtimes/builtins.ts](../../src/domains/providers/runtimes/builtins.ts), [src/core/runtimes/boot-manifest.ts](../../src/core/runtimes/boot-manifest.ts)
 - Model profiles: [src/domains/providers/model-profiles.ts](../../src/domains/providers/model-profiles.ts)
 - Probe reasoning helpers: [src/domains/providers/probe/reasoning.ts](../../src/domains/providers/probe/reasoning.ts)
 - Model capabilities resolver: [src/domains/providers/model-capabilities.ts](../../src/domains/providers/model-capabilities.ts)
@@ -238,7 +238,7 @@ const BUILTIN_RUNTIMES: ReadonlyArray<RuntimeDescriptor> = [
 ];
 ```
 
-Add a matching row to `BUILTIN_RUNTIME_BOOT_MANIFEST` in [boot-manifest.ts](../../src/domains/providers/runtimes/boot-manifest.ts). That data-only projection (`id`, `aliases`, `kind`, `tier`, `auth`, `credentialsEnvVar`, `oauthProviderId`, and `decides` plus `decisionAlias` for a runtime that implements `decide`) lets the first interactive frame classify the saved chat target without importing every descriptor, and a contract test compares it with the canonical descriptors. A user-facing runtime may add a one-line summary to `SUMMARY_BY_RUNTIME_ID` in [support.ts](../../src/domains/providers/support.ts); without one the wizard shows the descriptor's `displayName`. A runtime whose models PanCode should offer in a stable order sets `knownModels`, and one with a curated chat choice sets `defaultModel`.
+Add a matching row to `BUILTIN_RUNTIME_BOOT_MANIFEST` in [boot-manifest.ts](../../src/core/runtimes/boot-manifest.ts). That data-only projection (`id`, `aliases`, `kind`, `tier`, `auth`, `credentialsEnvVar`, `oauthProviderId`, and `decides` plus `decisionAlias` for a runtime that implements `decide`) lets the first interactive frame classify the saved chat target without importing every descriptor, and a contract test compares it with the canonical descriptors. A user-facing runtime may add a one-line summary to `SUMMARY_BY_RUNTIME_ID` in [support.ts](../../src/domains/providers/support.ts); without one the wizard shows the descriptor's `displayName`. A runtime whose models PanCode should offer in a stable order sets `knownModels`, and one with a curated chat choice sets `defaultModel`.
 
 ### 5.2 Dynamic Plugin Loading
 PanCode's `RuntimeRegistry` can load custom runtimes dynamically at startup:

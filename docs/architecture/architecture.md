@@ -31,26 +31,26 @@ tests/
 
 `src/domains/` holds 38 directories. Not every one is a loaded `DomainModule`. The orchestrator loads config, extensions, plugins, interop, resources, share, context, providers, safety, prompts, agents, middleware, memory, session, telemetry, scheduling, and dispatch, plus mux when the pane tier is active. Each of those except memory has a `manifest.ts` naming its `dependsOn` list. Memory is declared inline in [orchestrator.ts](../../src/entry/orchestrator.ts) with no dependencies: its module wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots. The `evolution` directory also has a `manifest.ts`, but it is the change-manifest schema for `pancode evolve`, not a domain manifest.
 
-System One is not a loaded domain. The orchestrator builds it with `createSystemOne` and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop ([orchestrator.ts](../../src/entry/orchestrator.ts)). The remaining directories, which are attach, claims, components, evidence, evolution, gateway, lifecycle, quota, report, research, semantic, semantic-app, store, system-one, toolchain, turn-control, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, attach, gateway (`src/domains/gateway/mcp/`) and user-tasks have no domain-level `index.ts`, so callers import their files.
+System One is not a loaded domain. The orchestrator builds it with `createSystemOne` and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop ([orchestrator.ts](../../src/entry/orchestrator.ts)). The remaining directories, which are attach, claims, components, evidence, evolution, gateway, lifecycle, quota, report, research, semantic, semantic-app, store, system-one, toolchain, turn-control, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, attach, gateway (`src/domains/mcp/`) and user-tasks have no domain-level `index.ts`, so callers import their files.
 
 | Domain | Primary source | Public surface |
 | --- | --- | --- |
 | agents | `src/domains/agents/**` | Built-in, plugin, user, and project agent recipes, playbooks, and result contracts. |
 | attach | `src/domains/attach/**` | The attach wire, host hub and Unix-socket transport that let a second terminal observe, approve in, or pair with a running session (`/attach`, `pancode session attach`). |
 | claims | `src/domains/claims/**` | The project-scoped, append-only claims log: capture of judged `verify` verdicts and hypotheses, derived contradiction and supersede edges, memory regressions, and the claims reminders offered to the main agent. See [Artifact placement](artifact-placement.md#state-root-machine-produced-state). |
-| components | `src/domains/components/**` | Component snapshots, diffs, and classification. |
-| config | `src/domains/config/**`, [config.ts](../../src/core/config.ts), [settings-validate.ts](../../src/core/settings-validate.ts), [settings-validate-target.ts](../../src/core/settings-validate-target.ts), [settings-validate-sections.ts](../../src/core/settings-validate-sections.ts), [settings-issues.ts](../../src/core/settings-issues.ts) | `settings.yaml`, keybindings, effect-timing classification, hot reload. |
+| components | `src/cli/dev/components/**` | Component snapshots, diffs, and classification. |
+| config | `src/domains/config/**`, [config.ts](../../src/core/config.ts), [settings-validate.ts](../../src/core/settings-validate.ts), [settings-validate-target.ts](../../src/core/settings-validate-connection.ts), [settings-validate-sections.ts](../../src/core/settings-validate-sections.ts), [settings-issues.ts](../../src/core/settings-issues.ts) | `settings.yaml`, keybindings, effect-timing classification, hot reload. |
 | context | `src/domains/context/**` | Layered `PANCODE.md` and subtree `PANCODE.override.md` guidance, codemap indexer, working set, bootstrap, repository context. |
 | dispatch | `src/domains/dispatch/**` | Fleet-agent jobs, run ledger, run settlement, route policy, worker spawning, admission. |
 | evidence | `src/domains/evidence/**` | Forensic evidence bundles, failure attribution, trust projection. |
-| evolution | `src/domains/evolution/**` | Authority-tiered self-edit change manifests and their validation. |
+| evolution | `src/cli/dev/evolution/**` | Authority-tiered self-edit change manifests and their validation. |
 | extensions | `src/domains/extensions/**` | Extension packages, which run code in their own process: discovery, capability envelope review, runtime api 2, and lifecycle. |
-| gateway | `src/domains/gateway/mcp/**` | The local stdio MCP client, strict configuration loading, and explicit trust. |
+| gateway | `src/domains/mcp/**` | The local stdio MCP client, strict configuration loading, and explicit trust. |
 | interop | `src/domains/interop/**` | The agent-kind registry, bounded detection of other coding agents, and consent to wire one as a delegation peer. |
-| lifecycle | `src/domains/lifecycle/**` | Doctor diagnostics, upgrade mechanics, Claude Agent SDK install, uninstallation. |
+| lifecycle | `src/domains/install/**` | Doctor diagnostics, upgrade mechanics, Claude Agent SDK install, uninstallation. |
 | memory | `src/domains/memory/**` | Approved long-term memory, task bank, proactive task intervention, and the memory runtime contract the inline domain module publishes. |
 | middleware | `src/domains/middleware/**` | Declarative and programmatic lifecycle hooks and budgets. |
-| mux | `src/domains/mux/**` | Optional interactive pane-host integration: Herdr guest mode, the Yazi file pane, and the `extension` dock slot that extension panes open in. |
+| mux | `src/domains/panes/**` | Optional interactive pane-host integration: Herdr guest mode, the Yazi file pane, and the `extension` dock slot that extension panes open in. |
 | telemetry | `src/domains/telemetry/**` | Per-scope journals, content-addressed objects, seals and bundles, the read model and its folds (route history included), share, import, verify and retention. See [Telemetry](telemetry.md). |
 | plugins | `src/domains/plugins/**` | Plugin packages, which are Agent Plugins carrying content: discovery, catalog, and lifecycle. Installing one never runs code; the MCP servers its `mcp.json` declares run only after the operator trusts them. |
 | prompts | `src/domains/prompts/**` | Prompt fragments, system prompt compiler, template hashing. |
@@ -58,22 +58,22 @@ System One is not a loaded domain. The orchestrator builds it with `createSystem
 | quota | `src/domains/quota/**` | Read-only subscription and credit readings from connected provider accounts, cached and normalized for the usage surfaces. |
 | report | `src/domains/report/**` | Reports to the maintainers: scrubbed drafts, the review plan, diagnostic bundles, the duplicate search, encrypted shares and their receipts, and the report offer watcher. Nothing is sent without the operator's review. |
 | research | `src/domains/research/**` | Research campaigns behind `pancode research`: the iteration loop, measurement, grading, budgets and the campaign journal. |
-| resources | `src/domains/resources/**` | PanHub packs, skills loader, prompts loader. |
+| resources | `src/domains/hub/**` | PanHub packs, skills loader, prompts loader. |
 | safety | `src/domains/safety/**` | Ordered policy engine, path policy, zero-access rails, journaled decisions. |
 | scheduling | `src/domains/scheduling/**` | Budget ceilings, node cluster states, local capacity, batch capacity checks. |
 | semantic | `src/domains/semantic/**` | The optional semantic context index: source extraction, embedding records and their per-profile storage generations. |
-| semantic-app | `src/domains/semantic-app/**` | The application boundary of the semantic index: the embedding service, search for the `context` tool and CLI, the extension embedding capability, and the session-scoped background refresh. No model is contacted at startup. |
+| semantic-app | `src/domains/semantic/**` | The application boundary of the semantic index: the embedding service, search for the `context` tool and CLI, the extension embedding capability, and the session-scoped background refresh. No model is contacted at startup. |
 | session | `src/domains/session/**` | Append-only JSONL transcripts, tree navigation, compaction, handoff, `/view` artifact providers. |
 | share | `src/domains/share/**` | Portable workspace and resource archive export/import. |
 | store | `src/domains/store/**` | The project store behind the `store` tool and `pancode store`: tags and blobs outside the working tree, their records and provenance, cross-process locks, and the local backend. See [the store guide](../guide/panstore.md). |
 | system-one | `src/domains/system-one/**` | The opt-in decision layer: typed questions about one object, pluggable engines and the runner. See [System One](system-one.md). |
-| toolchain | `src/domains/toolchain/**` | Pinned external-tool discovery, installation, and resolution (`asciinema`, `herdr`, `yazi`, `croc`). |
-| turn-control | `src/domains/turn-control/**` | Pure turn facts, the detached-collection decision and turn outcome reduction. |
+| toolchain | `src/lib/programs/**` | Pinned external-tool discovery, installation, and resolution (`asciinema`, `herdr`, `yazi`, `croc`). |
+| turn-control | `src/lib/turn-control/**` | Pure turn facts, the detached-collection decision and turn outcome reduction. |
 | user-tasks | `src/domains/user-tasks/**` | Library and CLI-owned durable user task list plus board handoff state. |
 | workspace-snapshots | `src/domains/workspace-snapshots/**` | Git snapshots of the worktree taken before mutating calls, built in a private per-session index under `refs/pancode/snapshots/`, and the `/rewind` plan and restore. |
 
 The `interop` domain owns one question: which other coding agents are on this
-machine and in this project. [registry.ts](../../src/domains/interop/registry.ts) is pure data, one
+machine and in this project. [registry.ts](../../src/core/interop-agents.ts) is pure data, one
 entry per known agent carrying its binaries, the directories it owns, its skill
 and prompt roots, its instruction filenames, and the ACP launch recipe when it
 has one. Consumers derive their agent-specific behavior from this table: the skills loader and the prompts loader take their compatibility
@@ -132,7 +132,7 @@ Around the loader, `bootOrchestrator` does the work that must precede or follow 
 - Ensures the state directories and reports untrusted project safety, settings, extensions and plugins surfaces.
 - Prepares recovery of the compete-group and task worktrees a hard-killed coordinator left behind ([boot-recovery.ts](../../src/domains/dispatch/boot-recovery.ts)). It starts once the first frame is up on an interactive boot and with the session on a headless or ACP boot, and dispatch holds its ledger scan and every admission until it settles.
 - Emits the `session.started` bus event, then composes the tool registry, System One, safety wiring, and chat.
-- Hands off to one surface. Interactive boot imports `startInteractive` from `src/interactive/index.ts`. A headless run calls `runHeadlessMainAgent` in [print.ts](../../src/cli/modes/print.ts). An ACP boot serves the protocol through `src/engine/acp/server.ts`.
+- Hands off to one surface. Interactive boot imports `startInteractive` from `src/interactive/index.ts`. A headless run calls `runHeadlessMainAgent` in [print.ts](../../src/cli/modes/print.ts). An ACP boot serves the protocol through `src/acp/server.ts`.
 
 ---
 
@@ -318,11 +318,11 @@ Turn modules and state machine files in the chat loop (`src/session-control/turn
 
 The instant shell's Stage 0 owner is `src/interactive/terminal-lease.ts`. Its static value-import closure is what a cold `pancode` start pays before it can draw anything. Value importers outside that computed closure and outside the `src/interactive/**`, `src/session-control/**`, and `src/engine/**` trees may enter those protected trees only through a module declared in `STAGE0_SEAMS` in `tests/boundaries/check-boundaries.ts`. Every `src/cli/**` import into the protected trees needs a declaration, type-only included. Each declaration carries a reason. A declared seam may not lead back into the Stage 0 closure unless the existing composition-root overlap is explicitly recorded in its `allowStage0OverlapFrom` list, and each exception names its permitted composition-root importer.
 
-The rule exists because a second, disjoint reacher into a module in the closure makes esbuild split that module out of the chunk it shared with its neighbours. [instant-shell-import-graph.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/contracts/instant-shell-import-graph.test.ts) walks the built chunk that contains the Stage 0 owner and holds its static closure to 32 chunks, 1,400,000 total bytes, and 400,000 PanCode source bytes. That test fails only after a full build, so the lint-time rule is the early warning.
+The rule exists because a second, disjoint reacher into a module in the closure makes esbuild split that module out of the chunk it shared with its neighbours. [instant-shell-import-graph.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/extended/instant-shell-import-graph.test.ts) walks the built chunk that contains the Stage 0 owner and holds its static closure to 32 chunks, 1,400,000 total bytes, and 400,000 PanCode source bytes. That test fails only after a full build, so the lint-time rule is the early warning.
 
 ### Rule 7: `turn-control` is pure
 
-Files under `src/domains/turn-control/**` import no `src/interactive/**`, `src/engine/**`, `src/tools/**`, or `src/worker/**` module. They reach other domains only through that domain's `index.ts`. The rule holds for type-only imports too.
+Files under `src/lib/turn-control/**` import no `src/interactive/**`, `src/engine/**`, `src/tools/**`, or `src/worker/**` module. They reach other domains only through that domain's `index.ts`. The rule holds for type-only imports too.
 
 ### Rules 8 and 9: Session control and engine do not depend on terminal rendering
 
@@ -346,8 +346,8 @@ The graphical application is a separate workspace package, `pancode-gui`, under 
 
 The root checker in `tests/boundaries/check-boundaries.ts` does not scan it. Its own `apps/pancode-gui/tests/boundaries.test.ts` allows exactly six ways to reach root `src/`:
 
-- `server/pancode/wire-shims.ts` re-exports the browser-safe ACP wire declarations: everything in `src/engine/acp/types.ts` and its `types-*.ts` modules, plus the context-operation types from `src/core/context-operation.ts` and `src/core/telemetry/live-events.ts` as type-only exports, and the telemetry read model's wire types and schemas from `src/core/telemetry/dto.ts`. It evaluates no process transport.
-- `server/pancode/wire-runtime.ts` takes only `ACP_MAX_JOBS` from `src/engine/acp/runtime.ts`.
+- `server/pancode/wire-shims.ts` re-exports the browser-safe ACP wire declarations: everything in `src/acp/types.ts` and its `types-*.ts` modules, plus the context-operation types from `src/core/context-operation.ts` and `src/core/telemetry/live-events.ts` as type-only exports, and the telemetry read model's wire types and schemas from `src/core/telemetry/dto.ts`. It evaluates no process transport.
+- `server/pancode/wire-runtime.ts` takes only `ACP_MAX_JOBS` from `src/acp/runtime.ts`.
 - `server/pancode/http-shims.ts` re-exports a fixed allowlist for the HTTP process: the ACP stdio transport, errors, and wire types, the XDG directory helpers, `resolvePackageRoot`, process-identity probes, the running-build helpers and `runningBuildId`, the canonical telemetry renderer, `WORKSPACE_SECRET_PATHS`, and `getVersionInfo`. The wire types must be type-only.
 - `server/pancode/adapters/*.ts` import an allowlist of root domain and core modules, such as the telemetry read model, evidence projections, settings layers, provider registry, and dispatch state types. Adapters are blocking readers, so only the worker entries (`server/worker/reads-main.ts` and `ops-main.ts`) and the test harness's adapter may import them, which keeps their work off the HTTP event loop.
 - `client/` modules import `src/core/views/` directly: the approval, count, diff-row, hub, run lifecycle, slash, tool and usage words the terminal also renders from, so both surfaces word a view from one source. The same test holds that tree, like `contracts/`, free of any Node builtin through its value imports.
@@ -398,7 +398,7 @@ Core data paths:
 
 PanCode uses one in-process telemetry hub for status and accountability surfaces, but safety is not delegated to events. The hard gate lives in code:
 
-- Provider capability resolution decides whether tool schemas are sent at all. A tool-capable session gets the complete registry as one deterministic surface, with each tool placed `direct` (schema attached to every request) or behind the `gateway` tool (found and called on demand). Placement changes what the model sees and never what a call is allowed to do ([surface.ts](../../src/tools/surface.ts)).
+- Provider capability resolution decides whether tool schemas are sent at all. A tool-capable session gets the complete registry as one deterministic surface, with each tool placed `direct` (schema attached to every request) or behind the `gateway` tool (found and called on demand). Placement changes what the model sees and never what a call is allowed to do ([surface.ts](../../src/core/tool-surface.ts)).
 - [policy-engine.ts](../../src/domains/safety/policy-engine.ts) evaluates damage-control rules, project policy, Bash default-deny, and path policy. Playbook step write boundaries are detect-and-rollback mechanisms (change tracking and rollbacks) with no OS-level confinement. The policy engine blocks writes outside dispatch `write_roots`.
 - The OS sandbox (`safety.sandbox`, `src/core/sandbox/`) contains shell commands in two places. A dispatched worker's own `bash`, `run_script` and verification commands run in the worker sandbox, bound to its write roots. At autonomy `default`, and at contained `yolo`, the main session's `bash` and `run_script` also run contained in the main-session sandbox, which writes the workspace, the repository's git directories with their hooks and config kept read-only, the temp roots, `safety.scratchRoots` and its own `sandbox-cache` under the cache root. Credential variables and secret files are hidden inside either sandbox, and `safety.sandboxUnixSockets: block` refuses new Unix-domain sockets.
 - [registry.ts](../../src/tools/registry.ts) is the admission point for every tool invocation.

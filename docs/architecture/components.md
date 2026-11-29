@@ -2,7 +2,7 @@
 
 PanCode is one product. This page describes the components inside it, the workspace packages that hold their code, where each boundary lies, and how PanCode reaches them.
 
-PanCode reaches the packages under `packages/` through `openStoreBackend` in [store/index.ts](../../src/domains/store/index.ts), the hub engine in [hub.ts](../../src/domains/resources/hub.ts) and the extension host in [sdk-compat.ts](../../src/domains/extensions/sdk-compat.ts).
+PanCode reaches the packages under `packages/` through `openStoreBackend` in [store/index.ts](../../src/domains/store/index.ts), the hub engine in [hub.ts](../../src/domains/hub/hub.ts) and the extension host in [sdk-compat.ts](../../src/domains/extensions/sdk-compat.ts).
 
 ## The components
 
@@ -36,5 +36,5 @@ So the installer, or `npm install -g @panstudio/pancode`, installs every compone
 ## How they plug into the harness
 
 - **The store adapter.** [store-paths.ts](../../src/core/store-paths.ts) turns settings (`store.roots`, `store.placement`) and PanCode's directories into the options `@pancode/store` takes; [store/index.ts](../../src/domains/store/index.ts) opens the backend, and the `store` tool, `pancode store` and MCP store references all use it.
-- **The hub engines.** [hub.ts](../../src/domains/resources/hub.ts) and its neighbours read the bundled index, hold the verifier for a signed remote index (this build ships no root key, so none verifies), apply revocations, and hand installs to the plugin and extension engines, which keep digests, workspace trust and `hub-receipts.json`. Detail in [PanHub architecture](panhub.md).
+- **The hub engines.** [hub.ts](../../src/domains/hub/hub.ts) and its neighbours read the bundled index, hold the verifier for a signed remote index (this build ships no root key, so none verifies), apply revocations, and hand installs to the plugin and extension engines, which keep digests, workspace trust and `hub-receipts.json`. Detail in [PanHub architecture](panhub.md).
 - **The extension API contract.** `src/domains/extensions/` imports the contract from `@pancode/sdk`, and [sdk-compat.ts](../../src/domains/extensions/sdk-compat.ts) fails the typecheck when PanCode's own types and the API's wire types drift apart in either direction. `pancode extensions init` scaffolds a project against the installed `dist/sdk/`.

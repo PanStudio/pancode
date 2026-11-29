@@ -18,13 +18,13 @@ Operator-facing text has no reader in a run without an operator and would be res
 
 ## Fragment authoring rules
 
-Fragments are Markdown files under `src/domains/prompts/fragments/`, loaded by `loadFragments` in [fragment-loader.ts](../../src/domains/prompts/fragment-loader.ts).
+Fragments are Markdown files under `src/domains/prompts/fragments/`, loaded by `loadFragments` in [fragment-loader.ts](../../src/lib/fragments/fragment-loader.ts).
 
 - The frontmatter `id` is a dotted namespace matching `^[a-z0-9-]+(\.[a-z0-9-]+)+$` and is unique across the tree. A duplicate id fails the load with both paths named.
 - `version` must be exactly `1`.
 - `description` must be a non-empty string.
 - `dynamic` is optional and must be a boolean when present. It sets the `dynamic` flag recorded in the manifest.
-- `requires`, `surfaces` and `when` are optional preconditions ([preconditions.ts](../../src/domains/prompts/preconditions.ts)). `requires` lists capabilities that must be reachable, directly or through the gateway. `surfaces` lists the tiers the fragment renders on (`attended`, `headless`, `worker`); without it the fragment renders on every tier. `when` takes `sandbox: active|absent` and `autonomy: default|yolo|yolo-unconfined`. An unknown name fails the load. The preconditions that held for a compile are recorded on the fragment's manifest entry.
+- `requires`, `surfaces` and `when` are optional preconditions ([preconditions.ts](../../src/lib/fragments/preconditions.ts)). `requires` lists capabilities that must be reachable, directly or through the gateway. `surfaces` lists the tiers the fragment renders on (`attended`, `headless`, `worker`); without it the fragment renders on every tier. `when` takes `sandbox: active|absent` and `autonomy: default|yolo|yolo-unconfined`. An unknown name fails the load. The preconditions that held for a compile are recorded on the fragment's manifest entry.
 - A body row can carry its own condition as a `{name}` marker, where the name is a builtin tool, a tier, or one of `sandbox`, `demo`, `terminal` and `peers`. A list item that opens with a marker is kept or dropped whole, and an inline marker keeps or drops the text up to the end of its sentence. A marker with an unknown name fails the load.
 - A file name does not have to match its id. `identity/pancode-worker.md` carries `identity.pancode-worker`.
 - A missing or malformed frontmatter block fails the whole load with a path-qualified error, so the compiler never sees a partial table. If the first load fails, the domain starts with an empty table and every compile throws `prompts: no fragments loaded`; the chat reports `prompt compile failed; using fallback identity`.
@@ -256,7 +256,7 @@ A change of autonomy level during a session does not recompile the prompt. The h
 
 ### Project context
 
-The prompts extension captures the project handbook once per session through the context domain. `selectProjectPreload` renders it in full when it fits 24,000 UTF-16 code units and 220 lines. Otherwise it renders the largest safe prefix of each handbook, nearest handbook first, under a `<project-preload>` notice that lists the included and omitted physical line ranges and how to read the rest. The result is classified as `full`, `partial` or `none` and recorded on the compiled prompt as `projectPreload`. The class follows the handbook sources, so with no handbook loaded it is `none` (reason `no-pancode-md`) even though the support fragments still put text under `# Project` ([preload.ts](../../src/domains/prompts/preload.ts)). `--no-context-files` (`-nc`) suppresses project context entirely. Handbook selection and discovery are in [Project Context](project-context.md).
+The prompts extension captures the project handbook once per session through the context domain. `selectProjectPreload` renders it in full when it fits 24,000 UTF-16 code units and 220 lines. Otherwise it renders the largest safe prefix of each handbook, nearest handbook first, under a `<project-preload>` notice that lists the included and omitted physical line ranges and how to read the rest. The result is classified as `full`, `partial` or `none` and recorded on the compiled prompt as `projectPreload`. The class follows the handbook sources, so with no handbook loaded it is `none` (reason `no-pancode-md`) even though the support fragments still put text under `# Project` ([preload.ts](../../src/domains/context/preload.ts)). `--no-context-files` (`-nc`) suppresses project context entirely. Handbook selection and discovery are in [Project Context](project-context.md).
 
 ### Operator notes
 

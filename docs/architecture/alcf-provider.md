@@ -20,7 +20,7 @@ Authenticate first:
 pancode auth login alcf
 ```
 
-The interactive `configure` wizard asks for the gateway URL. `offeredUrlFor` in [configure-target.ts](../../src/cli/configure-target.ts) leaves it blank for ALCF, and `gatewayUrlGuidance` shows a Sophia example plus a note that the correct URL and model depend on the cluster or resource. Supply the cluster URL explicitly. The wizard's reachability line for ALCF reads `ALCF catalog reachable; inference URL not checked`.
+The interactive `configure` wizard asks for the gateway URL. `offeredUrlFor` in [configure-target.ts](../../src/cli/configure-connection.ts) leaves it blank for ALCF, and `gatewayUrlGuidance` shows a Sophia example plus a note that the correct URL and model depend on the cluster or resource. Supply the cluster URL explicitly. The wizard's reachability line for ALCF reads `ALCF catalog reachable; inference URL not checked`.
 
 Then register one or both cluster targets:
 

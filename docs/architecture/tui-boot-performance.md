@@ -17,7 +17,7 @@ The CLI selects an interactive start when stdin is a TTY and no headless or ACP 
 
 ### Stage 0 import budget
 
-Stage 0 draws before the application loads, so its static module closure is kept small. `tests/contracts/instant-shell-import-graph.test.ts` walks the built chunk that contains `src/interactive/terminal-lease.ts` and fails when that closure exceeds 32 chunks, 1,400,000 total bytes or 400,000 PanCode source bytes. It needs a full build. Rule 6 of `tests/boundaries/check-boundaries.ts` stops a second importer from splitting that chunk. Modules the first frame needs, such as the welcome, the composer and the context rail, therefore stay leaves that do not import the footer dashboard, task, dispatch or worker modules.
+Stage 0 draws before the application loads, so its static module closure is kept small. `tests/extended/instant-shell-import-graph.test.ts` walks the built chunk that contains `src/interactive/terminal-lease.ts` and fails when that closure exceeds 32 chunks, 1,400,000 total bytes or 400,000 PanCode source bytes. It needs a full build. Rule 6 of `tests/boundaries/check-boundaries.ts` stops a second importer from splitting that chunk. Modules the first frame needs, such as the welcome, the composer and the context rail, therefore stay leaves that do not import the footer dashboard, task, dispatch or worker modules.
 
 ### Stage 1 work in slices
 
@@ -29,7 +29,7 @@ Boot does not stat the tool outputs earlier sessions spilled to scratch files. T
 
 ### Skill frontmatter cache
 
-Loading the skill catalog parses each `SKILL.md` file's YAML frontmatter, which boot and every `context(scope="skills")` call repeat. Parsed frontmatter is cached across processes in `skill-frontmatter.json` under PanCode's cache directory ([frontmatter-cache.ts](../../src/domains/resources/skills/frontmatter-cache.ts)). An entry is keyed by file path and is used only when the file's mtime and size match and the frontmatter text is byte-identical to what was parsed, so an edit within one mtime tick still reparses. The whole file is dropped when the PanCode version changes, the cache holds at most 2,048 entries, and frontmatter whose parsed value JSON cannot carry exactly is parsed every time. Without a usable cache directory, parsing runs uncached.
+Loading the skill catalog parses each `SKILL.md` file's YAML frontmatter, which boot and every `context(scope="skills")` call repeat. Parsed frontmatter is cached across processes in `skill-frontmatter.json` under PanCode's cache directory ([frontmatter-cache.ts](../../src/domains/agents/frontmatter-cache.ts)). An entry is keyed by file path and is used only when the file's mtime and size match and the frontmatter text is byte-identical to what was parsed, so an edit within one mtime tick still reparses. The whole file is dropped when the PanCode version changes, the cache holds at most 2,048 entries, and frontmatter whose parsed value JSON cannot carry exactly is parsed every time. Without a usable cache directory, parsing runs uncached.
 
 ### Preparsed package YAML
 
@@ -67,4 +67,4 @@ PanCode exposes boot and render traces; it ships no standalone boot/welcome benc
 
 Compare the `Stage 0 shell commit`, `Stage 1 hydration` and `Stage 0 input blocked` trace points under the same terminal geometry, renderer, workspace, route and plugin inventory. Record whether the Node compile cache was enabled and whether filesystem caches were warm. A startup trace measures that boot; it does not establish keystroke echo latency or actual glyph painting in a terminal emulator.
 
-The source-owned deterministic guards are [instant-shell-import-graph.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/contracts/instant-shell-import-graph.test.ts) for the built Stage 0 import budget and [plugin-discovery-fs-scaling.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/contracts/plugin-discovery-fs-scaling.test.ts) for discovery filesystem-call growth. Neither promises a wall-clock startup threshold.
+The source-owned deterministic guards are [instant-shell-import-graph.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/extended/instant-shell-import-graph.test.ts) for the built Stage 0 import budget and [plugin-discovery-fs-scaling.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/contracts/plugin-discovery-fs-scaling.test.ts) for discovery filesystem-call growth. Neither promises a wall-clock startup threshold.

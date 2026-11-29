@@ -123,7 +123,7 @@ The screen and triage are the only places PanCode itself asks System One. Nothin
 | Profiles and renderers | [profiles.ts](../../src/domains/system-one/profiles.ts), [julia-tokenizer.ts](../../src/domains/system-one/julia-tokenizer.ts) | `PROFILES`, `render`, `engineWindow` |
 | Points | [consult.ts](../../src/domains/system-one/points/consult.ts), [judge-screen.ts](../../src/domains/system-one/points/judge-screen.ts), [triage.ts](../../src/domains/system-one/points/triage.ts) | `consultPoint`, `consultFilterPoint`, `JUDGE_SCREEN_POINT`, `triagePoint` |
 | Wire | [systemone-wire.ts](../../src/domains/providers/runtimes/common/systemone-wire.ts), [systemone.ts](../../src/domains/providers/runtimes/protocol/systemone.ts), [inception.ts](../../src/domains/providers/runtimes/cloud/inception.ts) | `postSystemOne`, `postTypedDecisions`, the `systemone` runtime, `mercury-decide` |
-| Doctor rows | [doctor.ts](../../src/domains/lifecycle/doctor.ts) | `systemOneFindings`, `systemOneEngineFindings` |
+| Doctor rows | [doctor.ts](../../src/domains/install/doctor.ts) | `systemOneFindings`, `systemOneEngineFindings` |
 | Opt-in | [selection.ts](../../src/domains/system-one/selection.ts) | `routeNames`, `resolveChoice`, `effectiveSystemOne` |
 | Consult tool | [consult.ts](../../src/tools/consult.ts) | `createConsultTool`, `CONSULT_LIMITS` |
 | CLI and status | [system-one.ts](../../src/cli/system-one.ts), [status.ts](../../src/domains/system-one/status.ts), [system-one-control.ts](../../src/entry/system-one-control.ts) | `systemone status`, `use`, `off`, `check`, `describeStatus`, `/usage health` |
