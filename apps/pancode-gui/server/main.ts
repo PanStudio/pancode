@@ -365,6 +365,8 @@ export async function main(args = process.argv.slice(2)) {
 		process.removeListener("SIGINT", stop);
 		process.removeListener("SIGTERM", stop);
 		process.removeListener("SIGHUP", stop);
+		// The launcher's stdin, read for its end, would keep the process alive after a signal stopped everything else.
+		if (values.tokenStdin) process.stdin.destroy();
 		server.close();
 		if ("closeAllConnections" in server) server.closeAllConnections();
 		sessions.board.close();
