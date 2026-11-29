@@ -75,8 +75,10 @@ A skill in the package can confine itself to those server tools: its `allowed-to
 | `manifestVersion` | Must be `1` whenever the object is present. |
 | `kind` | `plugin` (default) or `skill`. |
 | `requires` | Package dependencies as `kind:name` references (see [Package dependencies](#package-dependencies)). |
+| `skillTriggers` | Trigger phrases this package adds to skills of the packages it requires (see [Added skill triggers](#added-skill-triggers)). |
 | `compatibility.pancode` | Optional SemVer range. Install and load refuse a package whose range excludes the running PanCode. |
 | `project` | Plugin only: `{path, sha256, pancode?}` naming one top-level folder of the package, such as a course kit or a starter project, that [`pancode hub new`](panhub.md#start-a-project-from-a-plugin) copies into a new project. The folder may not hold a resource directory. The optional `pancode` names a relative folder inside it (no `..`) whose `settings.yaml` and `safety.yaml` `hub new` writes to the new project's `.pancode/`, untrusted until `/trust`; validation refuses a `pancode` folder that does not exist. `pnpm run hub:pin` writes its `sha256`, validation refuses a folder that does not match it, an install leaves the folder out, and the plugin's content digest excludes it, so pins, installs, drift and integrity checks agree. |
+| `board` | Plugin only: `{views: [...]}`, one to eight board views whose command prints a `pancode.board.view/v1` document (see [Board views](#board-views)). |
 | `resources` | Map from `skills`, `prompts`, `agents` or `playbooks` to a relative directory inside the package. |
 | `components` | Up to 1024 component declarations (see [Components and references](#components-and-references)). |
 
@@ -149,7 +151,53 @@ Prompt names follow their path beneath the prompts root, with directory separato
 
 ### Package dependencies
 
-Package dependencies live in `extensions["dev.pancode"].requires` as typed references such as `["skill:ship"]`, matching `kind:name` with a lowercase name. Copy the same requirements into the hub index row, because install refuses a package whose manifest and index rows disagree. They name packages, while component `requires` names files within one package. Neither declares an execution hook. The dependency rules (acyclic, installed, enabled, loadable) are invariant 6 of the [hub architecture](../architecture/panhub.md).
+Package dependencies live in `extensions["dev.pancode"].requires` as typed references such as `["plugin:data-analytics"]` or `["skill:ship"]`: `plugin:` or `skill:`, a lowercase name and no version. Validation refuses an entry that is not such a reference, one that names the package itself and one listed twice, naming `requires[<i>]` and the reason. Copy the same requirements into the hub index row, because install refuses a package whose manifest and index rows disagree; `pnpm hub:pin` and `pnpm hub:check` refuse a reference the index does not hold, and the site catalog row shows it under Requires. They name packages, while component `requires` names files within one package. Neither declares an execution hook. `pancode hub install` and `hub new` install every missing requirement first, in the same scope, and record which package required it ([Install a pack](panhub.md#install-a-pack)). The dependency rules (acyclic, installed, enabled, loadable) are invariant 6 of the [hub architecture](../architecture/panhub.md).
+
+### Added skill triggers
+
+A package that requires another may add trigger phrases to that package's skills, so its own users' words reach them without changing the required package. The course kit `plugin:analytics-classroom` adds Greek phrases to the English skills of `plugin:data-analytics` this way:
+
+```json
+"extensions": {
+  "dev.pancode": {
+    "manifestVersion": 1,
+    "requires": ["plugin:data-analytics"],
+    "skillTriggers": {
+      "plugin:data-analytics/pandas-descriptive": ["περιγραφική ανάλυση", "συγκεντρωτικός πίνακας"]
+    }
+  }
+}
+```
+
+A key is `<plugin|skill>:<pack>/<skill>`, and its `<plugin|skill>:<pack>` part must be in the same manifest's `requires`. At most 64 keys, each with 1 to 32 phrases of 1 to 120 characters after trimming, none repeated within a key. Validation refuses anything else, naming `skillTriggers["<key>"]` and the reason, such as `plugin:other is not in requires`. `pnpm hub:check` also refuses a key whose required pack under `hub/packs/` ships no skill of that name.
+
+The skill loader adds the phrases only while the adding package loads (enabled, the effective copy, valid, compatible and, at project scope, workspace-trusted) and is not foreign; a key naming a skill the required package did not load gives one loader warning. Added phrases feed the ranked skills reminder, the `context` tool's skill filter, `pancode hub components` and the inventory search, with the same folding of case, accents and the Greek final sigma as a skill's own `triggers`. The skill's description, its `triggers` and its catalog row never change. `pancode hub inspect` of the adding package lists `adds triggers: plugin:data-analytics/pandas-descriptive (2), ...`, `hub inspect` of the required package notes `+2 triggers from plugin:analytics-classroom` on each skill, and the TUI `/hub` member detail shows them as Added triggers. Source: `skillTriggerGrants` in [resources.ts](../../src/domains/plugins/resources.ts) and `skillTriggerPhrases` in [loader.ts](../../src/domains/hub/skills/loader.ts).
+
+### Board views
+
+A plugin may add views to the [board](panes-and-files.md#the-board-dock), the dock and `/view` category that show analysis results beside a session. A pack ships no interface code: each view is a command whose standard output is one [`pancode.board.view/v1`](../architecture/board-views.md) document, which PanCode validates and draws.
+
+```json
+"extensions": {
+  "dev.pancode": {
+    "manifestVersion": 1,
+    "board": {
+      "views": [
+        { "id": "lab", "title": "Lab", "command": ["uv", "run", "python", "tools/check.py", "--json"], "refresh": "turn" }
+      ]
+    }
+  }
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `id` | Lowercase letters, digits and hyphens, starting with a letter or digit, at most 40 characters, unique in the plugin. The board names the view `plugin:<name>/<id>`. |
+| `title` | Plain text of 1 to 60 characters. |
+| `command` | An argv of 1 to 32 plain strings. `command[0]` is a program name looked up on `PATH` or a workspace-relative path (no absolute path, backslash or `..`). |
+| `refresh` | `turn` (default) reruns the view after a turn that may have changed workspace files while the view is shown; `manual` reruns it only on the board's refresh key. |
+
+Only a `plugin` package declares views, and validation refuses an unknown key or any other value. PanCode runs a view only for a loadable copy (valid, compatible, enabled, the effective copy and, at project scope, workspace-trusted) whose install record is not foreign. A copy from `hub import`, `interop adopt` or a `listed` community row is foreign, and its view shows one failed `not run` row that says why. The command runs from the workspace root through PanCode's safe launcher, with a 30 second limit and a 512 KiB document limit. A command that does not start, runs too long, exits non-zero (the row quotes the last stderr line that names an error), prints too much or prints an invalid document becomes a view with one failed row naming the reason, never a half-drawn view. When the user opens a status row that carries an `open` word, the board runs the same command with that word appended to its argv, which is how a course overview opens one lab. Source: [board-views.ts](../../src/domains/plugins/board-views.ts).
 
 ## Validation
 
