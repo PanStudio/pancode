@@ -197,12 +197,20 @@ test("a lowered turn limit holds the next turn as soon as the write is acknowled
 	t.after(h.close);
 	const workspace = await json(await h.post("/api/workspaces", { path: h.home.path }), Workspace);
 	assert.equal(h.supervisor.turnCapacity, 4);
+	// The 200 waits on the re-read, so it is a request, never a background read that yields to others.
+	const call = h.reads.call.bind(h.reads);
+	const rereads: boolean[] = [];
+	h.reads.call = ((method, params, options) => {
+		if (method === "settings.controls") rereads.push(options?.background === true);
+		return call(method, params, options);
+	}) as typeof h.reads.call;
 	const written = await h.request(`/api/settings/controls?workspace=${workspace.id}`, {
 		method: "PATCH",
 		headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
 		body: JSON.stringify({ path: "interface.guiTurnCapacity", value: "1" }),
 	});
 	assert.equal(written.status, 200);
+	assert.deepEqual(rereads, [false]);
 	const first = await h.supervisor.open(workspace.id);
 	const second = await h.supervisor.open(workspace.id);
 	const a = h.supervisor.startTurn(first.id, "[hold] First");

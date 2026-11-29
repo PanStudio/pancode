@@ -25,6 +25,8 @@ const READ_LANES = Math.max(2, Math.min(4, availableParallelism() - 1));
  * before its adapter ever ran.
  */
 const QUEUE_WAIT_MS = 30_000;
+/** How long a background call yields before it queues as a request in its arrival place. */
+const BACKGROUND_YIELD_MS = 2_000;
 
 /** `ready` once the entry has evaluated and listens; only a ready lane is handed a call. */
 type Lane = { worker: Worker; active: string | undefined; ready: boolean };
@@ -34,6 +36,8 @@ type Pending = {
 	timer: NodeJS.Timeout;
 	/** The lane the call was posted to, so its budget is running; until then only the queue wait is. */
 	lane: Lane | undefined;
+	/** Yields to every other call and never warms a lane of its own, until it has waited `BACKGROUND_YIELD_MS`. */
+	background: boolean;
 	expired: boolean;
 	resolve: (result: Methods[Method]["result"]) => void;
 	reject: (error: unknown) => void;
@@ -81,7 +85,12 @@ export class WorkerHost {
 	call<M extends Method>(
 		method: M,
 		params: Methods[M]["params"],
-		options: { deadlineMs?: number; progress?: (message: string) => void } = {},
+		/**
+		 * `background` is for a short read nobody is waiting on: it runs only on a lane no other call wants and
+		 * never warms one, so it cannot cost a thread or delay a request (a host with no lane still starts one).
+		 * Requests that keep every lane busy cannot starve it: after `BACKGROUND_YIELD_MS` it queues as one.
+		 */
+		options: { deadlineMs?: number; progress?: (message: string) => void; background?: boolean } = {},
 	): Promise<Methods[M]["result"]> {
 		if (this.closed || this.pending.size >= 64)
 			return Promise.reject(new AppProblem("unavailable", "Domain worker queue is full or closed. Retry shortly."));
@@ -97,11 +106,19 @@ export class WorkerHost {
 				// forever; the full budget is re-armed once the work starts.
 				timer: this.arm(id, Math.max(budgetMs, QUEUE_WAIT_MS)),
 				lane: undefined,
+				background: options.background ?? false,
 				expired: false,
 				resolve: (result) => resolve(result as Methods[M]["result"]),
 				reject,
 				...(options.progress ? { progress: options.progress } : {}),
 			});
+			if (options.background)
+				setTimeout(() => {
+					const pending = this.pending.get(id);
+					if (!pending || pending.lane) return;
+					pending.background = false;
+					this.dispatch();
+				}, BACKGROUND_YIELD_MS).unref();
 			this.dispatch();
 		});
 	}
@@ -184,30 +201,35 @@ export class WorkerHost {
 		return lane;
 	}
 	/**
-	 * Hands waiting calls to ready idle lanes in arrival order, then warms lanes for
-	 * the calls still waiting. A call is never handed to a lane that is still
-	 * booting: a thread takes hundreds of milliseconds to boot, so the lane that
-	 * frees or listens first takes it, and only real concurrency pays for another
-	 * thread.
+	 * Hands waiting calls to ready idle lanes, foreground calls first, then warms
+	 * lanes for the foreground calls still waiting. A call is never handed to a lane
+	 * that is still booting: a thread takes hundreds of milliseconds to boot, so the
+	 * lane that frees or listens first takes it, and only real concurrency pays for
+	 * another thread.
 	 */
 	private dispatch() {
 		if (this.closed) return;
-		let unbound = 0;
+		let foreground = 0,
+			background = 0;
 		for (const pending of this.waiting()) {
 			const lane = this.lanes.find((candidate) => candidate.ready && !candidate.active);
 			if (lane) this.start(lane, pending);
-			else unbound++;
+			else if (pending.background) background++;
+			else foreground++;
 		}
-		// A booting lane takes a waiting call without another thread.
-		let coming = this.lanes.filter((lane) => !lane.ready).length;
-		while (this.lanes.length < this.limit && unbound > coming) {
+		// A booting lane, or one a background call is borrowing, takes a waiting call without another thread.
+		let coming = this.lanes.filter(
+			(lane) => !lane.ready || (lane.active && this.pending.get(lane.active)?.background),
+		).length;
+		while (this.lanes.length < this.limit && (foreground > coming || (background > 0 && this.lanes.length === 0))) {
 			this.spawn();
 			coming++;
 		}
 	}
-	/** Calls no lane holds yet, in arrival order. */
+	/** Calls no lane holds yet, foreground first, each kind in arrival order. */
 	private waiting() {
-		return [...this.pending.values()].filter((pending) => !pending.lane);
+		const waiting = [...this.pending.values()].filter((pending) => !pending.lane);
+		return [...waiting.filter((pending) => !pending.background), ...waiting.filter((pending) => pending.background)];
 	}
 	/**
 	 * Posts a call to a ready lane. The deadline an operator is promised is on the

@@ -43,7 +43,7 @@ import { ProjectReviewService } from "./services/project-review.js";
 import { ReportsService } from "./services/reports.js";
 import { ResearchService } from "./services/research.js";
 import { SessionService } from "./services/sessions.js";
-import { SettingsService, turnCapacitySetting } from "./services/settings.js";
+import { SettingsService } from "./services/settings.js";
 import { SetupService } from "./services/setup.js";
 import { SystemService } from "./services/system.js";
 import { TelemetryService } from "./services/telemetry.js";
@@ -226,22 +226,16 @@ export async function main(args = process.argv.slice(2)) {
 	const sessions = new SessionService(supervisor, workspaces, reads, cli);
 	const arena = new ArenaService(cli, workspaces, operations, env);
 	const research = new ResearchService(cli, workspaces, operations, env);
-	const settingsService = new SettingsService(reads, workspaces, ops, () => applyTurnCapacity());
-	// The user's limit, resolved where no project layer applies, since one server runs turns for every
-	// workspace. Read at startup and after the app writes it; until the first read the default holds.
-	const applyTurnCapacity = () =>
-		realpath(stateRoot)
-			.then((cwd) => settingsService.controlsAt(cwd))
-			.then((controls) => {
-				const capacity = turnCapacitySetting(controls);
-				if (capacity !== undefined) supervisor.setTurnCapacity(capacity);
-			})
-			.catch((error: unknown) =>
-				console.error(
-					`[pancode:gui] Could not read interface.guiTurnCapacity; keeping ${supervisor.turnCapacity}: ${error instanceof Error ? error.message : String(error)}`,
-				),
-			);
-	void applyTurnCapacity();
+	// The user's turn limit, read at startup and after the app writes it; until the first read the default holds.
+	const settingsService = new SettingsService(reads, workspaces, ops, {
+		cwd: () => realpath(stateRoot),
+		apply: (capacity) => supervisor.setTurnCapacity(capacity),
+		failed: (error) =>
+			console.error(
+				`[pancode:gui] Could not read interface.guiTurnCapacity; keeping ${supervisor.turnCapacity}: ${error instanceof Error ? error.message : String(error)}`,
+			),
+	});
+	void settingsService.applyTurnCapacity({ background: true });
 	const setup = new SetupService(reads, env, workspaces);
 	const token = persistent?.token ?? stdinToken ?? randomBytes(32).toString("base64url");
 	let log: Awaited<ReturnType<typeof lifecycleLog>>;
