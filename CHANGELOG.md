@@ -1,6 +1,39 @@
 # Changelog
 
-## Unreleased
+## 0.9.3 - 2026-11-29
+
+PanCode 0.9.3 fixes a Linux sandbox failure in 0.9.2, makes `pancode doctor --fix` say what it repaired, and moves the signed hub index to pancode.dev. A stable release now also moves the npm `beta` tag.
+
+### Sandbox and safety
+
+- On Linux, a sandboxed command no longer fails with `Can't remount readonly` when a path PanCode hides from it is deleted between the secret scan and the launch. A hidden path that no longer exists has nothing left to hide, so the launch skips it; a path that still exists is hidden exactly as before.
+- The secret scan reads shallow directories before deep ones and skips directories that are already masked, so one large tree under `/tmp` no longer uses up its budget.
+- `pancode doctor` reports a secret-scan limit reached only inside a scratch root (`/tmp`, `/var/tmp`, `safety.scratchRoots`) as information instead of a warning. A limit reached in the workspace, or the mask limit, still warns.
+
+### Headless runs and the CLI
+
+- `pancode doctor --fix` marks each row it repaired and ends with one line: how many rows it repaired, or that it changed nothing and which local state it can repair. The rows it cannot repair keep the command that fixes each one. `--json` findings carry `repaired: true`.
+
+### Prompts and MCP
+
+- Inside a double-quoted prompt-template argument, `\\` now reads as one backslash, as `\"` already read as a quote. Single-quoted arguments keep backslashes as written, so `'\\server\share'` stays a UNC path, and `"C:\dir\file"` keeps its backslashes.
+- An MCP argument completion that ends in a backslash or holds a quote is quoted so it arrives as one value; before, a trailing backslash could split it into extra named arguments.
+- A remote MCP server's cached catalog is tied to the identity and save time of its stored header credentials, never to their values; the cache misses once after the upgrade.
+
+### Context
+
+- Project metadata read from a README strips nested HTML comments and markup completely before it enters the prompt.
+- The stub that replaces an evicted tool result escapes backslashes as well as quotes in its preview, so a preview ending in a backslash no longer runs past its quoted field.
+
+### Hub, extensions and the store
+
+- The `hpc` plugin 0.5.1 parses `darshan-parser --version` output in linear time; a malformed version line could stall 0.5.0.
+- `integrations.hub.index` defaults to `https://pancode.dev/hub-index/`, where the signed hub index is published. The GitHub release URL is gone.
+
+### Releases
+
+- A stable release moves npm's `beta` dist-tag to the same version as `latest`, so `npm install -g @panstudio/pancode@beta` installs the newest release of either kind.
+- Releases are published by PanCode's GitHub App, the same identity that signs PanCode's commit attribution.
 
 ## 0.9.2 - 2026-11-29
 
