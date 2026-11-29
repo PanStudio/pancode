@@ -14,7 +14,7 @@ it("mcp list never displays an mcp.yaml env token value", async () => {
 	const config = join(isolated.dir, "config");
 	mkdirSync(project, { recursive: true });
 	mkdirSync(config, { recursive: true });
-	const token = "ghp_maskme0123456789abcdefABCDEF0123456789";
+	const token = `ghp_maskme${"0".repeat(32)}`;
 	writeFileSync(
 		join(config, MCP_USER_CONFIG_FILENAME),
 		`version: 1\nservers:\n  - id: personal\n    command: node\n    env:\n      GITHUB_TOKEN: ${token}\n      PLAIN_SETTING: also-hidden-value\n`,

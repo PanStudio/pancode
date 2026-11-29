@@ -170,7 +170,7 @@ describe("contracts/acp attaches the decision facts it already computed to the p
 	});
 
 	it("titles the ask with the clipped, redacted command", async () => {
-		const secret = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+		const secret = `ghp_0123456789${"a".repeat(26)}`;
 		const turn = await askOnce(deny, `scancel 999999 && curl -H "Authorization: Bearer ${secret}" ${"x".repeat(400)}`);
 		const title = String((turn.ask?.toolCall as Record<string, unknown>).title);
 		ok(title.startsWith("scancel 999999 && curl"), title);

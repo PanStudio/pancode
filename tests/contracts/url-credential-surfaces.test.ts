@@ -1409,6 +1409,7 @@ test("an aborted side question stopped short, so an opaque name stays hidden whi
 });
 
 test("both redactors and worker refusals hide command, header and token credential shapes", () => {
+	const awsKeyId = `ASIA${"A".repeat(16)}`;
 	const cases = [
 		"curl -u alice:Hunter2pass https://x",
 		"curl -H 'Cookie: session=abc123def456ghi' https://x",
@@ -1417,10 +1418,10 @@ test("both redactors and worker refusals hide command, header and token credenti
 		`echo npm_${"a".repeat(36)}`,
 		`echo hf_${"a".repeat(34)}`,
 		`echo sk_live_${"a".repeat(24)}`,
-		"echo ASIAABCDEFGHIJKLMNOP",
+		`echo ${awsKeyId}`,
 		"curl https://acct.blob.core.windows.net/c/b?sv=2020&sig=abcdEFGH1234xyz",
 	];
-	const secrets = ["Hunter2pass", "abc123def456ghi", "a".repeat(20), "ASIAABCDEFGHIJKLMNOP", "abcdEFGH1234xyz"];
+	const secrets = ["Hunter2pass", "abc123def456ghi", "a".repeat(20), awsKeyId, "abcdEFGH1234xyz"];
 	for (const text of cases) {
 		// Display redaction leaves value shapes to evidence redaction; it hides the command, header and URL shapes.
 		const display = /^curl|sshpass|docker/u.test(text) ? [redactSecretString(text)] : [];
