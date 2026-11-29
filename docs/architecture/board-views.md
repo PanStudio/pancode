@@ -100,7 +100,7 @@ Data and Chart follow the session's store, with Data adding the project's datase
 
 ### Board fact files
 
-Analysis code records what the session store cannot see, such as a dataset's grain or a model's score, as one JSON file per fact in `.pancode/facts/`. PanCode reads them with `readBoardFacts` ([fact-files.ts](../../src/domains/board-facts/fact-files.ts)) from `factsDirectory(cwd)`: the nearest folder above the working directory that already holds `.pancode/facts/`, else the project root. The collector writes `.pancode/.gitignore` beside it when missing, so the folder stays out of Git. The `grain_report.py` script and the `ml-baseline` skill of `plugin:data-analytics` write these files.
+Analysis code records what the session store cannot see, such as a dataset's grain or a model's score, as one JSON file per fact in `.pancode-board/facts/`. PanCode reads them with `readBoardFacts` ([fact-files.ts](../../src/domains/board-facts/fact-files.ts)) from `factsDirectory(cwd)`: the nearest folder from the working directory up that already holds `.pancode-board/`, else the project root. The folder sits beside `.pancode/`, not in it, because the main session's sandbox mounts the project's `.pancode/` read-only, so a sandboxed script could not write there. It keeps itself out of Git: when `.pancode-board/` has no `.gitignore`, the collector writes one holding `*` inside it (`ensureFactsIgnore`), so the project's own `.gitignore` is never touched. A script that creates the folder should write the same file. The `grain_report.py` script and the `ml-baseline` skill of `plugin:data-analytics` write these files.
 
 ```json
 {
