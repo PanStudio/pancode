@@ -137,12 +137,12 @@ Then `pancode mcp list` shows the server, `pancode mcp trust notes --surface` pr
 ## Scaffold, validate and test
 
 ```bash
-pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--dir <path>]
+pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]
 pancode extensions validate <path> [--json]
 pancode extensions test <path>
 ```
 
-`init` writes a package from a template, by default `status`, into `.pancode/dev/extensions/<id>` under the current directory or into `--dir`; it refuses a directory that is not empty. Each template has a YAML manifest, a TypeScript entrypoint and a test; `workspace` also has a skin. The package also gets a `package.json` and a tsconfig whose `paths` name the installed PanCode's `dist/sdk/extension.d.ts` and `dist/sdk/testing.d.ts`, so `tsc -p <path>` type-checks it with no `node_modules`.
+`init` writes a package from a template, by default `status`, into `.pancode/dev/extensions/<id>` under the current directory or into `--out`; it refuses a directory that is not empty. Each template has a YAML manifest, a TypeScript entrypoint and a test; `workspace` also has a skin. The package also gets a `package.json` and a tsconfig whose `paths` name the installed PanCode's `dist/sdk/extension.d.ts` and `dist/sdk/testing.d.ts`, so `tsc -p <path>` type-checks it with no `node_modules`.
 
 ```text
 $ pancode extensions init lab-hello

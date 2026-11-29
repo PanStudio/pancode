@@ -985,7 +985,7 @@ roots and files that survive are listed too (`Survives: ...`). After a `--settin
 `pancode configure --section models`.
 
 *   `--state`: Deletes the state root only. It holds every session transcript and the telemetry journals beside it, so a reset is the end of `resume`, `/view`, and their history. Project approvals live in the config root and survive it. Its preview carries that note.
-*   `--data`: Deletes the data root only: memory, the project store (`store/`, every tag's blobs and records) and any vendored external tools (durable products). Stored blobs and records are not recoverable once deleted, so copy out what you need first; the [`store` tool's](tool-usage.md#store-keep-results-and-datasets-outside-the-working-tree) `get` gives each blob's path. Vendored tools can be fetched again: `pancode tools install <id>` downloads them again.
+*   `--data`: Deletes the data root only: memory, the project store (`store/`, every tag's blobs and records) and any vendored external tools (durable products). Stored blobs and records are not recoverable once deleted, so copy out what you need first; the [`store` tool's](tool-usage.md#store-keep-results-and-datasets-outside-the-working-tree) `get` gives each blob's path. Vendored tools can be fetched again: `pancode programs install <id>` downloads them again.
 *   `--cache`: Deletes the cache root only.
 *   `--auth`: Deletes `credentials.yaml` only. Removes all saved keys.
 *   `--settings`: Deletes `settings.yaml` only, which reverts preferences to default. Credentials stay.

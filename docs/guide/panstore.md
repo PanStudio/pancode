@@ -18,14 +18,14 @@ Each command below runs as `pancode store <command>`. Changing the backend does 
 | Command | What it does |
 | --- | --- |
 | `tags` | List this project's tags with class, blob count, bytes and description, then the backend's facts and file system free space. |
-| `ls <tag> [pattern]` | List blobs in a tag with size, modification time and whether a record exists. `pattern` is a regular expression matched against the whole name, at most 256 characters, with no backreferences and no quantified group that contains another quantifier (such as `(a+)+`). |
+| `list <tag> [pattern]` | List blobs in a tag with size, modification time and whether a record exists. `pattern` is a regular expression matched against the whole name, at most 256 characters, with no backreferences and no quantified group that contains another quantifier (such as `(a+)+`). |
 | `stat <tag>:<blob>` | Show the blob, its drift (`none`, `changed`, `missing` or `unrecorded`), its sha256, the producing run and who put it. |
 | `history <tag>:<blob>` | Show every record of the blob in order. |
 | `verify <tag> [pattern] [--hash-large] [--record-unrecorded]` | Compare each recorded blob's size and modification time with its record, and its sha256 when the record holds one. `--hash-large` also hashes blobs whose record omitted the hash and records the digest as a note. `--record-unrecorded` appends a put record, marked recovered, for each blob stored without one, from its bytes as they are now. Exits 1 unless every blob is ok or recorded. |
 | `put <tag> <file> [--blob <name>] [--note <text>] [--link]` | Store a file and append its put record. Creates the tag (class `input`) when it does not exist. `--link` shares the file's blocks by a reflink where the file system supports it and copies otherwise; the output ends with `(copy)` when it copied. |
 | `get <tag>:<blob> [--to <path>]` | Print the path of a read-only (0400) copy of the blob under the cache, or copy it to `--to`. Edits to that path never reach the stored blob. |
-| `rm <tag>:<blob> --yes` | Delete one blob and append a remove record. Without `--yes` it deletes nothing, prints what it would delete and exits 0. |
-| `rm-tag <tag> --yes` | Delete a tag. Without `--yes` it deletes nothing, prints what it would delete and exits 0. |
+| `remove <tag>:<blob> --yes` | Delete one blob and append a remove record. Without `--yes` it deletes nothing, prints what it would delete and exits 0. |
+| `remove-tag <tag> --yes` | Delete a tag. Without `--yes` it deletes nothing, prints what it would delete and exits 0. |
 | `adopt [<projectKey>]` | Without a key, list store directories whose project root no longer exists and that carry no project id. With a key, move that store to this project; refuses when this project already has one. |
 | `where` | Print the store root, project root, project id, project key, project directory, and each root's id. With a project id, it also names a store still left under the path key, which `adopt <key>` moves. |
 | `usage [tag]` | Count blobs and bytes per tag and per root by walking the store, with each root's file system free space. |
@@ -191,7 +191,7 @@ There is no host-local index and no free-space figure; `put --link` copies.
 
 ## The index
 
-`tags`, `ls` and `history` answer from a host-local index, a `node:sqlite` database at `<cache>/store/index/<key>.db`, when it is current. Before each answer the index checks the directories it answers for by `stat` and rescans any that changed. Nothing that writes, checks a grant or decides whether a tag or blob exists reads it, and every command scans the store directly when the index cannot answer, so the store works with the database deleted.
+`tags`, `list` and `history` answer from a host-local index, a `node:sqlite` database at `<cache>/store/index/<key>.db`, when it is current. Before each answer the index checks the directories it answers for by `stat` and rescans any that changed. Nothing that writes, checks a grant or decides whether a tag or blob exists reads it, and every command scans the store directly when the index cannot answer, so the store works with the database deleted.
 
 ## The model's `store` tool
 
