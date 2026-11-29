@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { BOARD_VIEW_LIMITS, BOARD_VIEW_SCHEMA, type BoardViewDocument } from "./board-view.js";
+
+/**
+ * One view the board can show. Core views and pack views both arrive through this shape, so the dock, `/view` and
+ * the GUI never ask where a document came from.
+ */
+export interface BoardViewSource {
+	/** Stable across sessions: a core view's word (`data`), a pack view's `plugin:<name>/<id>`. */
+	id: string;
+	title: string;
+	/** `core`, or the plugin ref that declared it. */
+	origin: string;
+	/** `turn` reruns after a turn that changed workspace files; `manual` only on the refresh key. */
+	refresh: "turn" | "manual";
+	/**
+	 * The document for this view, or one level down when `arg` is a status row's `open` word. A load never throws:
+	 * a failure comes back as {@link boardFailureDocument}.
+	 */
+	load(arg?: string): Promise<BoardViewDocument>;
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: A reason quotes stderr, which may carry terminal controls.
+const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/gu;
+
+/** A view that could not be loaded: one failed status row that names why, valid whatever the reason holds. */
+export function boardFailureDocument(title: string, reason: string, label = "not loaded"): BoardViewDocument {
+	const plain = (text: string, max: number): string => text.replace(CONTROL, " ").trim().slice(0, max) || "unknown";
+	return {
+		schema: BOARD_VIEW_SCHEMA,
+		title: plain(title, BOARD_VIEW_LIMITS.titleChars),
+		updatedAt: new Date().toISOString(),
+		sections: [
+			{
+				kind: "status",
+				rows: [
+					{
+						label: plain(label, BOARD_VIEW_LIMITS.labelChars),
+						state: "fail",
+						detail: plain(reason, BOARD_VIEW_LIMITS.detailChars),
+					},
+				],
+			},
+		],
+	};
+}

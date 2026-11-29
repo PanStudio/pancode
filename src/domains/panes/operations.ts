@@ -18,6 +18,7 @@
 
 import type { PanePeerId } from "../../core/pane-peers.js";
 import type { DockSlot } from "./dock-controller.js";
+import type { MuxPanePurpose } from "./types.js";
 
 /**
  * Utility pane presets, in the order `/panes open` lists them.
@@ -74,7 +75,7 @@ export function resolvePanesPresetId(value: string): PanesPresetId | null {
 export interface PanesInventoryEntry {
 	paneId: string;
 	tabId: string;
-	purpose: "watch" | "utility" | "extension";
+	purpose: MuxPanePurpose;
 	label: string;
 	adopted: boolean;
 	/** An open operation admitted locally but not yet reconciled into the mux registry. */

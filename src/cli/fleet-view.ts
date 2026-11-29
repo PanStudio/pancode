@@ -35,7 +35,7 @@
 
 import { readFileSync } from "node:fs";
 import { GLYPH } from "../core/glyphs.js";
-import type { ColorDepth } from "../core/terminal-preferences.js";
+import { COLOR_DEPTHS, type ColorDepth } from "../core/terminal-preferences.js";
 import { pancodeStateDir, resetXdgCache } from "../core/xdg.js";
 import type { LedgerSnapshot } from "../domains/dispatch/state.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
@@ -49,7 +49,6 @@ import {
 } from "./fleet-view-collective.js";
 import { DEFAULT_WIDTH, loadRunViewModel, MIN_WIDTH, resolveRunId, truncatePlain } from "./fleet-view-model.js";
 import {
-	COLOR_DEPTHS,
 	createPanePaint,
 	type LogsPaneScroll,
 	type LogsPaneView,
