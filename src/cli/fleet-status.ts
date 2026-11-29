@@ -148,6 +148,8 @@ function emptyFleetTotals() {
  * records load.
  */
 async function runningRoots(all: boolean): Promise<RunningRootRow[]> {
+	// listFleetRuns answers [] when it cannot read this directory, so a home with no fleet run loads no dispatch state.
+	if (!existsSync(join(pancodeStateDir(), "fleet-runs"))) return [];
 	const { listFleetRuns } = await import("../domains/dispatch/state.js");
 	const open = listFleetRuns().filter((record) => record.endedAt === null);
 	if (open.length === 0) return [];
@@ -181,7 +183,9 @@ async function runningRoots(all: boolean): Promise<RunningRootRow[]> {
 /**
  * The snapshot with no ledger rows: the settings read (a settings warning still prints; the project scope needs the
  * worktree root only to place a run, so a failure is ignored), then the admission gate through its owner, which
- * takes the state lock and clears an expired drain.
+ * takes the state lock and clears an expired drain. With no admission file there is no drain to read or clear
+ * (src/domains/dispatch/capacity-lease.ts readCapacityStateRepairUnsafe), so the gate is open without loading the
+ * store. That absence is read under the same lock, so a first drain still being written is waited out.
  */
 async function emptySnapshot(all: boolean, nowMs: number): Promise<StatusSnapshot> {
 	// Loaded here, not imported: the settings schema and the admission store share build chunks with provider and
@@ -192,10 +196,15 @@ async function emptySnapshot(all: boolean, nowMs: number): Promise<StatusSnapsho
 	} catch {
 		// A ledger with no rows needs no worktree root.
 	}
-	const { capacityDrain } = await import("../domains/dispatch/capacity-lease.js");
+	let drain: CapacityDrain | null = null;
+	const { capacityStateExistsLocked } = await import("../domains/dispatch/admission-store-path.js");
+	if (capacityStateExistsLocked()) {
+		const { capacityDrain } = await import("../domains/dispatch/capacity-lease.js");
+		drain = capacityDrain(nowMs);
+	}
 	return {
 		generatedAt: new Date(nowMs).toISOString(),
-		admission: admissionStatus(capacityDrain(nowMs)),
+		admission: admissionStatus(drain),
 		running: [],
 		roots: await runningRoots(all),
 		retrying: [],

@@ -13,10 +13,11 @@ import {
 	withStateFileLockSection,
 	withStateFileLockSync,
 } from "../../core/state-file-lock.js";
-import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
+import { pancodeStatePath } from "../../core/xdg.js";
 import { atomicWrite } from "../../engine/session.js";
 import { endpointLabel, foregroundStreamUsage, maxConcurrentRequestsRemedy } from "../providers/endpoint-capacity.js";
 import { AdmissionLockBusyError } from "./admission-error.js";
+import { capacityStatePath } from "./admission-store-path.js";
 import { isLeaseInstant, LEASE_TTL_MS, leaseInstant, leaseLapsed, leaseRenewal } from "./lease-clock.js";
 import type { DispatchReservationRecord } from "./reservation-store.js";
 
@@ -141,9 +142,6 @@ function leaseOnEndpoint(lease: CapacityLease, endpointKey: string): boolean {
 	return lease.endpointKey === endpointKey && countsOnThisEndpoint(lease.host, lease.nodeId, endpointKey);
 }
 
-function capacityStatePath(): string {
-	return join(pancodeStateDir(), "dispatch-admission.json");
-}
 /** Whether the store exists, without creating the state root the way `pancodeStateDir` does; doctor must not. */
 function capacityStateExists(): boolean {
 	return existsSync(join(pancodeStatePath(), "dispatch-admission.json"));
