@@ -54,7 +54,12 @@ export function dispatchAdmissionFindings(options: { fix?: boolean; nowMs?: numb
 	if (audit.problem !== null) {
 		return [
 			options.fix === true
-				? { ok: true, name: "dispatch admission store", detail: `reset ${audit.path}: ${audit.problem}` }
+				? {
+						ok: true,
+						name: "dispatch admission store",
+						detail: `reset ${audit.path}: ${audit.problem}`,
+						repaired: true,
+					}
 				: { ok: false, name: "dispatch admission store", detail: `${audit.problem}; pancode doctor --fix resets it` },
 		];
 	}
@@ -73,6 +78,7 @@ export function dispatchAdmissionFindings(options: { fix?: boolean; nowMs?: numb
 				ok: true,
 				name,
 				detail: `${valid}; dropped ${plural(invalid.length, "invalid record")} (${labels(invalid)})`,
+				repaired: true,
 			};
 		}
 		const live = invalid.filter((record) => record.live);

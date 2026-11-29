@@ -35,6 +35,7 @@ function yaziProfileFinding(enabled: boolean, fix: boolean): DoctorFinding {
 	}
 	try {
 		let profile = inspectCurrentYaziProfile();
+		let repaired = false;
 		if (fix && profile.state !== "current") {
 			const yazi = resolveProgramBinary("yazi").binaryPath;
 			const ya = resolveProgramBinary("ya").binaryPath;
@@ -47,6 +48,7 @@ function yaziProfileFinding(enabled: boolean, fix: boolean): DoctorFinding {
 						detail: "managed profile regeneration failed Yazi validation",
 					};
 				}
+				repaired = true;
 				profile = inspectCurrentYaziProfile();
 			}
 		}
@@ -55,6 +57,7 @@ function yaziProfileFinding(enabled: boolean, fix: boolean): DoctorFinding {
 			name: "files pane profile",
 			detail: describeYaziProfile(profile),
 			level: profile.state === "current" ? "ok" : profile.state === "missing" ? "info" : "warn",
+			...(repaired ? { repaired: true } : {}),
 		};
 	} catch (error) {
 		return {

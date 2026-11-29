@@ -59,6 +59,7 @@ export function installRecordFindings(options: { fix?: boolean; cwd?: string } =
 					level: "warn",
 					name: `${store.kind} install record ${entry.id} (${scope})`,
 					detail: droppedDetail(path, entry),
+					repaired: true,
 				});
 			for (const entry of invalid)
 				findings.push({

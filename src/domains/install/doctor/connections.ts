@@ -515,6 +515,7 @@ export async function runDoctorModelChecks(
 	}
 	for (const row of new Set(proposals.map((entry) => entry.row))) {
 		const changes = proposals.filter((entry) => entry.row === row);
+		if (changes.some((entry) => applied.has(entry.repair))) row.repaired = true;
 		if (changes.every((entry) => applied.has(entry.repair))) {
 			row.ok = true;
 			delete row.level;

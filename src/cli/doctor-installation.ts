@@ -32,6 +32,7 @@ export async function installationFindings(fix: boolean): Promise<DoctorFinding[
 			installation.kind === "source" ? `pnpm --dir ${shellQuote(installation.root)} run build` : "pancode upgrade";
 		let repair = "";
 		let rebuildFailed = false;
+		let rebuilt = false;
 		if (fix && missing.length && installation.kind === "source") {
 			try {
 				const build = packageManagerLaunch("pnpm", ["run", "build"]);
@@ -43,6 +44,7 @@ export async function installationFindings(fix: boolean): Promise<DoctorFinding[
 				});
 				missing = missingBuildFiles(installation.root);
 				rebuildFailed = result.exitCode !== 0;
+				rebuilt = !rebuildFailed;
 				repair = rebuildFailed ? "rebuild failed. " : "rebuilt; restart existing PanCode sessions. ";
 			} catch (error) {
 				rebuildFailed = true;
@@ -53,6 +55,7 @@ export async function installationFindings(fix: boolean): Promise<DoctorFinding[
 			ok: missing.length === 0 && !rebuildFailed,
 			name: "installation files",
 			detail: `${repair}${missing.length ? `missing ${missing.slice(0, 8).join(", ")}` : "build outputs present"}${missing.length || rebuildFailed ? `; run \`${command}\` (\`pancode doctor --fix\` rebuilds a checkout)` : ""}`,
+			...(rebuilt ? { repaired: true } : {}),
 		});
 	}
 	for (const process of staleRunningBuilds()) {

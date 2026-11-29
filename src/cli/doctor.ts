@@ -17,6 +17,7 @@ import {
 	mainSandboxPolicy,
 	mainSandboxWritableRoots,
 	mainShellContained,
+	secretFilesWarn,
 	yoloScriptSandboxState,
 	yoloShellState,
 } from "../core/sandbox/main-session.js";
@@ -251,25 +252,38 @@ export function shellSandboxFinding(workspaceRoot: string): DoctorFinding {
 	const unixSockets = configuredUnixSockets();
 	// Masks stand in for a filter bubblewrap could not load, and abstract sockets stay reachable.
 	const socketFallback = !uncontained && unixSocketHostState(unixSockets, availability).kind === "masks";
+	const secretFiles =
+		secrets === null
+			? undefined
+			: {
+					count: secrets.masks.length,
+					capped: secrets.capped,
+					cappedRoots: secrets.cappedRoots,
+					cappedWorkspaceRoots: secrets.cappedWorkspaceRoots,
+					maskLimitHit: secrets.maskLimitHit,
+					workspace,
+				};
+	const secretsWarn = secretFilesWarn(secretFiles);
+	const secretsScratchOnlyCap = secrets?.capped === true && !secretsWarn;
 	return {
 		ok: true,
 		name: "shell sandbox",
 		level:
 			uncontained ||
-			secrets?.capped === true ||
+			secretsWarn ||
 			socketFallback ||
 			availability.degraded !== undefined ||
 			yoloShellState(confinement, mode, availability) === "refused"
 				? "warn"
-				: "ok",
+				: secretsScratchOnlyCap
+					? "info"
+					: "ok",
 		detail: mainSandboxLine(
 			mode,
 			availability,
 			roots,
 			confinement,
-			secrets === null
-				? undefined
-				: { count: secrets.masks.length, capped: secrets.capped, cappedRoots: secrets.cappedRoots, workspace },
+			secretFiles,
 			unixSockets,
 			mainEgressFacts(availability),
 		),
@@ -548,17 +562,40 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	};
 }
 
+const FIX_SCOPE =
+	"local state: dirs, permissions, YAML booleans, stores, sandbox cache, stale claims, Yazi profile, GUI launchers, checkout build, fleet preflight recording, and confirmed model IDs";
+
+function isAttentionFinding(row: DoctorFinding): boolean {
+	return !row.ok || row.level === "warn" || row.level === "error";
+}
+
+function fixOutcomeLine(findings: ReadonlyArray<DoctorFinding>, remainingAttention: number): string {
+	const repaired = findings.filter((row) => row.repaired === true).length;
+	const itemCount = `${repaired} ${repaired === 1 ? "item" : "items"}`;
+	const remainingText = `${remainingAttention} remaining ${remainingAttention === 1 ? "row needs" : "rows need"} operator action; run the command named on each row`;
+	if (repaired > 0) {
+		return remainingAttention > 0
+			? `doctor --fix repaired ${itemCount}; ${remainingText}`
+			: `doctor --fix repaired ${itemCount}; nothing else needs attention`;
+	}
+	return remainingAttention > 0
+		? `doctor --fix made no changes (it repairs ${FIX_SCOPE}); ${remainingText}`
+		: "doctor --fix made no changes; nothing needed repair";
+}
+
 /**
- * The plain text report: the chat verdict, the version, and every row that needs attention, then one line counting
- * the rest. A configured home printed 60 rows, most of them compilers, store roots and state plumbing a reader had
- * no reason to read; `--verbose` and `--json` keep every row.
+ * The plain text report: the chat verdict, the version, every row that needs
+ * attention (plus any row `--fix` repaired), then the outcome and counts. A
+ * configured home prints ~60 rows in full; `--verbose` and `--json` keep every row.
  */
-function attentionReport(findings: ReadonlyArray<DoctorFinding>): string {
-	const attention = (row: DoctorFinding) => !row.ok || row.level === "warn" || row.level === "error";
-	const shown = findings.filter((row) => row.name === "chat" || row.name === "PanCode version" || attention(row));
+function attentionReport(findings: ReadonlyArray<DoctorFinding>, fix = false): string {
+	const shown = findings.filter(
+		(row) =>
+			row.name === "chat" || row.name === "PanCode version" || isAttentionFinding(row) || (fix && row.repaired === true),
+	);
 	const passed = findings.filter((row) => row.ok && (row.level === undefined || row.level === "ok")).length;
 	const notes = findings.filter((row) => row.ok && row.level === "info").length;
-	const needs = shown.filter(attention).length;
+	const needs = shown.filter(isAttentionFinding).length;
 	const summary = [
 		needs === 0 ? "nothing needs attention" : `${needs} ${needs === 1 ? "row needs" : "rows need"} attention`,
 		`${passed} ${passed === 1 ? "check" : "checks"} passed`,
@@ -567,7 +604,8 @@ function attentionReport(findings: ReadonlyArray<DoctorFinding>): string {
 	const setup = findings.some((row) => row.name === "chat" && row.detail === UNCONFIGURED)
 		? "chat is not set up: run `pancode configure`\n"
 		: "";
-	return `${formatDoctorReport([...shown])}\n${setup}${summary}; \`pancode doctor --verbose\` prints every row\n`;
+	const fixSummary = fix ? `${fixOutcomeLine(findings, needs)}\n` : "";
+	return `${formatDoctorReport([...shown])}\n${fixSummary}${setup}${summary}; \`pancode doctor --verbose\` prints every row\n`;
 }
 
 /**
@@ -789,11 +827,12 @@ export async function runDoctorCommand(args: ReadonlyArray<string> = []): Promis
 	if (json) {
 		process.stdout.write(`${JSON.stringify({ ok, fix, deep: parsed.deep, findings: all }, null, 2)}\n`);
 	} else if (parsed.verbose) {
-		process.stdout.write(`${formatDoctorReport(all)}\n`);
+		const fixSummary = fix ? `${fixOutcomeLine(all, all.filter(isAttentionFinding).length)}\n` : "";
+		process.stdout.write(`${formatDoctorReport(all)}\n${fixSummary}`);
 	} else {
 		// One write: a reader such as `| head` that closes the pipe after the
 		// first rows would turn a second write into an EPIPE crash.
-		process.stdout.write(attentionReport(all));
+		process.stdout.write(attentionReport(all, fix));
 	}
 	return ok ? 0 : 1;
 }

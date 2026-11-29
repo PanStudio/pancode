@@ -1567,6 +1567,21 @@ export interface MainSandboxSecretFiles {
 	cappedRoots: ReadonlyArray<string>;
 	/** The physical workspace, to tell it from the scratch roots among `cappedRoots`. */
 	workspace: string;
+	/** The subset of `cappedRoots` belonging to the workspace (nested linked worktrees included). */
+	cappedWorkspaceRoots?: ReadonlyArray<string>;
+	/** True when discovery hit the per-launch mask limit. */
+	maskLimitHit?: boolean;
+}
+
+function secretFilesCappedWorkspace(found: MainSandboxSecretFiles): ReadonlyArray<string> {
+	return found.cappedWorkspaceRoots ?? found.cappedRoots.filter((root) => root === found.workspace);
+}
+
+/** Workspace walk caps and the 512-mask cap warn; scratch-root-only walk caps stay informational. */
+export function secretFilesWarn(found: MainSandboxSecretFiles | undefined): boolean {
+	if (found === undefined || !found.capped) return false;
+	const maskLimitHit = found.maskLimitHit ?? found.cappedRoots.length === 0;
+	return maskLimitHit || secretFilesCappedWorkspace(found).length > 0;
 }
 
 /** Doctor's clause on secret files: how many are masked and, when the search stopped, where and what to do. */
@@ -1574,9 +1589,10 @@ function secretFilesLine(found: MainSandboxSecretFiles): string {
 	const masked = `${found.count} secret ${found.count === 1 ? "file" : "files"} in the workspace and scratch roots ${found.count === 1 ? "is" : "are"} masked`;
 	if (!found.capped) return masked;
 	if (found.cappedRoots.length === 0) return `${masked}, the most one launch masks, so others stay readable`;
-	const scratch = found.cappedRoots.filter((root) => root !== found.workspace);
+	const workspaceCapped = new Set(secretFilesCappedWorkspace(found));
+	const scratch = found.cappedRoots.filter((root) => !workspaceCapped.has(root));
 	const advice = [
-		...(scratch.length < found.cappedRoots.length
+		...(workspaceCapped.size > 0
 			? [`start PanCode in the project's own directory or move bulk data out of ${found.workspace}`]
 			: []),
 		...(scratch.length > 0
@@ -1586,7 +1602,8 @@ function secretFilesLine(found: MainSandboxSecretFiles): string {
 			: []),
 	];
 	const limit = `${renderCount(SECRET_SCAN_LIMITS.directoryBudget)} directories or ${renderCount(SECRET_SCAN_LIMITS.entryBudget)} names`;
-	return `${masked}, but the search of ${found.cappedRoots.join(", ")} stopped at its limit of ${limit} per root, so secret files further in stay readable: ${advice.join("; ")}`;
+	const maskLimit = found.maskLimitHit === true ? ", and the per-launch mask limit was also reached" : "";
+	return `${masked}${maskLimit}, but the search of ${found.cappedRoots.join(", ")} stopped at its limit of ${limit} per root, so secret files further in stay readable: ${advice.join("; ")}`;
 }
 
 /** One line for doctor: how the main session's shell calls run on this host, and where a contained one can write. */
@@ -1650,7 +1667,7 @@ export function mainSandboxLine(
 			"package managers use PanCode's sandbox cache (pnpm's store through PNPM_HOME and pnpm_config_store_dir unless the operator chose one) and read an empty NPM_CONFIG_USERCONFIG in place of a masked ~/.npmrc",
 		];
 		const masked = secretFiles === undefined ? "" : secretFilesLine(secretFiles);
-		if (masked) (secretFiles?.capped ? warnings : details).push(masked);
+		if (masked) (secretFilesWarn(secretFiles) ? warnings : details).push(masked);
 		if (availability.degraded !== undefined) warnings.push(missingBaselineLine(availability.degraded));
 		const socketState = unixSocketHostState(unixSockets, availability);
 		(socketState.kind === "masks" ? warnings : details).push(unixSocketStateLine(socketState));
