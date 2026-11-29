@@ -118,6 +118,13 @@ export type {
 	SqliteSelectOptions,
 	SqliteSelectResult,
 } from "./sqlite-reader.js";
+export {
+	inspectXlsx,
+	XLSX_MAX_BYTES,
+	type XlsxColumnReport,
+	type XlsxInspectOptions,
+	type XlsxInspectResult,
+} from "./xlsx.js";
 /** The CSV and TSV reader alone: it needs no host runtime, so a profiler outside the data tool reads with it. */
 export { detectCsvDelimiter, inspectCsv };
 
