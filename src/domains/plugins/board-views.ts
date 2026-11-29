@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Board views a plugin declares (`extensions["dev.pancode"].board.views`). Each runs its command from the workspace
- * root and reads one `pancode.board.view/v1` document from stdout. Only an effective plugin whose install record
+ * root and reads one `pancode.board.view/v1` document from stdout. Only a loadable plugin whose install record
  * trusts it runs anything; every other outcome is a document with one failed row that says why, so the board never
  * shows half a view and never throws.
  */
@@ -79,11 +79,12 @@ async function loadPluginView(
 	}
 }
 
-/** The board views of every effective plugin, in plugin then declaration order. */
+/** The board views of every loadable plugin, in plugin then declaration order. */
 export function pluginBoardViewSources(deps: PluginBoardViewDeps): BoardViewSource[] {
 	const sources: BoardViewSource[] = [];
 	for (const plugin of listInstalledPlugins(deps.cwd)) {
-		const views = plugin.effective ? plugin.manifest?.pancode.board?.views : undefined;
+		// Loadable is the gate every other plugin resource passes: valid, compatible, enabled and the effective copy.
+		const views = plugin.loadable ? plugin.manifest?.pancode.board?.views : undefined;
 		for (const view of views ?? []) {
 			sources.push({
 				id: `plugin:${plugin.id}/${view.id}`,

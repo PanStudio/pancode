@@ -909,18 +909,22 @@ function memberDetail(
 		value: `${safe(subject.owner.ref)} (${subject.owner.scope} scope, ${copyStateWords(subject.owner.state)})`,
 	};
 	const path: Fact = { label: "Path", value: safe(subject.member.path) };
+	const added: Fact[] = (subject.member.addedTriggers ?? []).map((item) => ({
+		label: "Added triggers",
+		value: `${item.phrases.length} from ${safe(item.from)}: ${item.phrases.map(safe).join(", ")}`,
+	}));
 	if (pick === "facts")
 		return {
 			head,
 			rest: [
 				"",
-				...factRows(theme, [kind, owner, path, ...warningFacts(subject.member.diagnostics)], width, FACT_OPTIONS),
+				...factRows(theme, [kind, owner, path, ...added, ...warningFacts(subject.member.diagnostics)], width, FACT_OPTIONS),
 				...proseRows(subject.member.description, width),
 			],
 		};
 	const facts: Fact[] = [kind, owner];
 	if (subject.member.componentId) facts.push({ label: "Declared component", value: safe(subject.member.componentId) });
-	facts.push(path);
+	facts.push(path, ...added);
 	facts.push({ label: "Origin", value: hubOriginLabel(subject.owner.origin) });
 	if (subject.owner.version) facts.push({ label: "Owner version", value: safe(subject.owner.version) });
 	for (const diagnostic of subject.member.diagnostics)

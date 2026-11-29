@@ -78,6 +78,7 @@ export {
 	type SkillCatalogInvalidReason,
 	type SkillMcpOrigin,
 	skillCatalogValidity,
+	skillTriggerPhrases,
 	suggestableSkills,
 } from "./skills/loader.js";
 export {

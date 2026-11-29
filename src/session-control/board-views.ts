@@ -3,7 +3,7 @@
 /**
  * Every board view a session offers, and the `/view` provider that lists them. The board dock, `/view` and the GUI
  * read this one list, so a view a pack declares shows the same document on every surface. Core views (the board
- * facts builders) come first, then each effective plugin's views in declaration order.
+ * facts builders) come first, then each loadable plugin's views in declaration order.
  */
 
 import type { BoardViewSource } from "../core/views/board-source.js";
