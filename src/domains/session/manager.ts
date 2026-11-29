@@ -56,6 +56,7 @@ export function startSession(input: {
 	cwd: string;
 	model?: string | null;
 	connection?: string | null;
+	workspace?: SessionMeta["workspace"];
 	initialEntries?: ReadonlyArray<unknown>;
 	initialTree?: ReadonlyArray<SessionTreeNode>;
 	parentSession?: string;
@@ -65,6 +66,7 @@ export function startSession(input: {
 		cwd: input.cwd,
 		model: input.model ?? null,
 		connection: input.connection ?? null,
+		...(input.workspace !== undefined ? { metaExtras: { workspace: input.workspace } } : {}),
 		...(input.initialEntries !== undefined ? { initialEntries: input.initialEntries } : {}),
 		...(input.initialTree !== undefined ? { initialTree: input.initialTree } : {}),
 		...(input.parentSession !== undefined ? { parentSession: input.parentSession } : {}),
@@ -77,9 +79,9 @@ export function startSession(input: {
 function withHeartbeat(meta: PancodeSessionMeta, writer: PancodeSessionWriter): PancodeSessionWriter {
 	const stop = startSessionHeartbeat({ meta, writer });
 	const close = writer.close;
-	writer.close = async () => {
+	writer.close = async (options) => {
 		try {
-			await close();
+			await close(options);
 		} finally {
 			stop();
 		}

@@ -52,6 +52,8 @@ interface LoadedCache {
 }
 
 let loaded: LoadedCache | null = null;
+/** Nesting depth of active `withFrontmatterCache` passes; only the outermost pass opens and flushes. */
+let passDepth = 0;
 /** Nonzero while a caller that promises to leave the home unchanged runs; parses stay in memory, unflushed. */
 let readOnlyDepth = 0;
 /** Set by repo scripts: the cache never reads or writes the user's cache root, only this process's memory. */
@@ -156,13 +158,17 @@ function openCache(): void {
 /**
  * Run one catalog load against the cache: reopen it if its file changed, then
  * persist new parses and drop entries for skill files that no longer exist.
+ * Nested passes (such as agent recipe discovery loading skills) share the outer
+ * pass so the cache opens and flushes once instead of rewriting mid-pass.
  */
 export function withFrontmatterCache<T>(load: () => T): T {
-	openCache();
+	if (passDepth === 0) openCache();
+	passDepth += 1;
 	try {
 		return load();
 	} finally {
-		flushFrontmatterCache();
+		passDepth -= 1;
+		if (passDepth === 0) flushFrontmatterCache();
 	}
 }
 

@@ -262,7 +262,9 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 				openingSnapshots.delete(origin.id);
 			}
 		},
-		() => healthWindows.start(),
+		() => {
+			if (!stopping) healthWindows.start();
+		},
 	);
 	const telemetry = createLiveTelemetryModel({ stateDir: pancodeStateDir, process: () => processJournal });
 	// Every host that boots this domain (TUI, ACP, headless run, fleet) owns one process journal, opened lazily (#434).
@@ -456,14 +458,23 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 			stopping = true;
 			clearTimeout(sweepTimer);
 			healthWindows.stop();
-			if (liveSession) recordLifecycle(liveSession, "session.closed", { reason: "shutdown" });
+			const closingSession = liveSession;
 			liveSession = null;
+			// Drain pre-existing pending records (such as an in-flight session.opened carrying a pre-bind hold) and
+			// release any remaining unbound hold while the process journal still accepts records.
 			await Promise.all(pendingRecords);
-			// No session bound: what was held goes where it went before the hold, while the process journal is open.
 			detachPreBind()?.release(null);
-			await journals.closeAll();
+			// Session and process journals live in disjoint directories and closing/sealing sessions emits nothing to
+			// process scope, so they overlap while each scope keeps its RL-7 seal ordering.
+			const closeSessions = async () => {
+				if (closingSession) {
+					recordLifecycle(closingSession, "session.closed", { reason: "shutdown" });
+					await Promise.all(pendingRecords);
+				}
+				await journals.closeAll();
+			};
 			// A process that recorded nothing process-scoped never opened a journal, and closing it writes nothing.
-			await processJournal?.close(processExitStatus());
+			await Promise.all([closeSessions(), processJournal?.close(processExitStatus())]);
 			processJournal = undefined;
 			telemetry.stop();
 			for (const off of unsubscribes) off();
