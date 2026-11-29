@@ -361,7 +361,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const toolEvents = createChatToolEvents(scope);
 	const runSettle = createChatRunSettle(scope);
 	const frame = createChatFrame(scope);
-	const { render } = frame;
+	const { render, renderFrame } = frame;
 	const events = createChatEvents(scope);
 	const { applyEvent } = events;
 
@@ -494,7 +494,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		},
 		applyEvent,
 		render,
-		renderRegions: frame.renderFrame,
+		renderRegions: renderFrame,
 		invalidate(): void {
 			markDirty();
 		},
