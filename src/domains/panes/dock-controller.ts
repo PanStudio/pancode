@@ -5,8 +5,8 @@
  *
  * A dock is a pane in a fixed position relative to PanCode's anchor pane with a
  * target share of the anchor's axis, a minimum size in cells, and a managed
- * lifecycle. Three slots exist: `workers` to the right of the anchor, and
- * `files` and `extension` below it. Ad-hoc utility panes are not docks: only their placement
+ * lifecycle. Four slots exist: `workers` and `board` to the right of the anchor, sharing that column (the TUI shows
+ * one and parks the other), and `files` and `extension` below it. Ad-hoc utility panes are not docks: only their placement
  * ({@link planUtilityPlacement}) is decided here, against the anchor's width and the dock column.
  *
  * The controller owns geometry only. Ownership stays in the pane registry,
@@ -43,7 +43,7 @@ import {
 } from "./types.js";
 
 /** The managed dock positions, in the order the dock report lists them. */
-export const DOCK_SLOTS = ["files", "workers", "extension"] as const;
+export const DOCK_SLOTS = ["files", "workers", "board", "extension"] as const;
 export type DockSlot = (typeof DOCK_SLOTS)[number];
 
 export interface DockSpec {
@@ -65,6 +65,8 @@ const DOCK_SPECS: Readonly<Record<DockSlot, DockSpec>> = {
 	// task, then the model, never the state or clock), which is half of an
 	// 80-column terminal.
 	workers: { slot: "workers", direction: "right", defaultShare: 0.34, minCells: 40 },
+	// The board pane reads at 40 columns too: a status row sheds its detail onto the next line first.
+	board: { slot: "board", direction: "right", defaultShare: 0.34, minCells: 40 },
 	// Views need rows; splitting down preserves the workers dock to the right.
 	extension: { slot: "extension", direction: "down", defaultShare: 0.3, minCells: 12 },
 	files: { slot: "files", direction: "down", defaultShare: 0.3, minCells: 12 },

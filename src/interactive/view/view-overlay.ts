@@ -119,6 +119,8 @@ function categoryLabel(category: ViewArtifactCategory): string {
 	switch (category) {
 		case "changes":
 			return "Diffs & checks";
+		case "board":
+			return "Board views";
 		case "transcript":
 			return "Transcript details";
 		case "message-path":
@@ -153,6 +155,7 @@ function categoryLabel(category: ViewArtifactCategory): string {
 const VIEW_ARTIFACT_CATEGORY_SET = new Set<ViewArtifactCategory>(VIEW_ARTIFACT_CATEGORIES);
 const BARE_CATEGORY_FILTERS = new Set<ViewArtifactCategory>([
 	"changes",
+	"board",
 	"transcript",
 	"message-path",
 	"task-ledger",

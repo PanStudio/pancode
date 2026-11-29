@@ -11,6 +11,7 @@ numbers that pandas reads with no options.
     uv run python <this script> export.csv
     uv run python <this script> export.csv --out out/tableau_sales_by_region.csv
     uv run python <this script> export.xlsx --decimal ,
+    uv run python <this script> export.csv --total-label "Subtotal" --total-label "All"
     uv run python <this script> export.csv --melt Region --name Year --value Sales
 """
 
@@ -21,18 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-TOTAL_WORDS = {
-    "grand total",
-    "total",
-    "gesamtergebnis",
-    "total général",
-    "total general",
-    "totale complessivo",
-    "γενικό σύνολο",
-    "σύνολο",
-    "γενικο συνολο",
-    "συνολο",
-}
+TOTAL_WORDS = {"grand total", "total"}
 CURRENCY = re.compile(r"[€$£]|\bEUR\b|\bUSD\b", re.IGNORECASE)
 SPACES = re.compile(r"[\s\u00a0\u202f']")
 
@@ -96,12 +86,12 @@ def guess_decimal(cells):
     return "," if comma > dot else "."
 
 
-def clean(rows, decimal_override):
+def clean(rows, decimal_override, total_words=TOTAL_WORDS):
     rows = [row for row in rows if any(str(cell).strip() for cell in row)]
     header, body = [str(cell).strip() for cell in rows[0]], rows[1:]
     notes, kept = [], []
     for row in body:
-        if any(str(cell).strip().lower() in TOTAL_WORDS for cell in row):
+        if any(str(cell).strip().lower() in total_words for cell in row):
             notes.append(f"dropped a total row: {[str(cell) for cell in row]}")
         else:
             kept.append(list(row) + [""] * (len(header) - len(row)))
@@ -145,6 +135,13 @@ def main():
     parser.add_argument("export", type=Path, help="the file Tableau exported (.csv, .txt or .xlsx)")
     parser.add_argument("--out", type=Path, help="write the clean table here (UTF-8 CSV) instead of printing it")
     parser.add_argument("--decimal", choices=[".", ","], help="decimal separator, when the guess is wrong")
+    parser.add_argument(
+        "--total-label",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="extra case-insensitive total-row label to drop (repeatable)",
+    )
     parser.add_argument("--melt", nargs="+", metavar="COLUMN",
                         help="wide crosstab: keep these columns, turn every other column into rows")
     parser.add_argument("--name", default="Column", help="with --melt: the name for the former column headers")
@@ -153,7 +150,8 @@ def main():
     rows, source = read_rows(args.export)
     if not rows:
         parser.exit(2, f"{args.export}: empty file\n")
-    header, table, columns, notes = clean(rows, args.decimal)
+    total_words = TOTAL_WORDS | {label.strip().lower() for label in args.total_label if label.strip()}
+    header, table, columns, notes = clean(rows, args.decimal, total_words)
     print(f"read {args.export.name}: {source}; {len(table)} rows, {len(header)} columns", file=sys.stderr)
     for name, numeric, _ in columns:
         print(f"  {name!r}: {'number' if numeric else 'text'}", file=sys.stderr)

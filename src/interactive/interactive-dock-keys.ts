@@ -46,3 +46,37 @@ export const pressFilesKey = (
 		},
 	});
 };
+
+/** The board key: a first tap shows or parks the board dock, a second inside the window closes it. */
+export const pressBoardKey = (
+	deps: InteractiveDeps,
+	notify: InteractivePresentation["notify"],
+	dockKeys: DockKeyGate,
+	origin: DockKeyOrigin,
+): void => {
+	const panes = deps.panes;
+	if (!panes) {
+		notify(
+			"info",
+			`${panesInactiveWords("the board dock is inactive")}. /view board shows the same views here`,
+			"board:info",
+		);
+		return;
+	}
+	void dockKeys.press("board", {
+		single: async () => {
+			const result = await panes.board("toggle");
+			if (result.status === "opened" || result.status === "shown")
+				notify("success", `board dock ${result.status}`, "board:open");
+			else if (result.status === "hidden") {
+				if (origin === "dock") await deps.mux?.focusSelf();
+				notify("info", "board dock hidden; the key shows it again, twice quickly closes it", "board:hide");
+			} else if (result.status === "unavailable") notify("warning", result.reason, "board:refused");
+		},
+		double: async () => {
+			await panes.board("close");
+			await deps.mux?.focusSelf();
+			notify("info", "board dock closed", "board:close");
+		},
+	});
+};
