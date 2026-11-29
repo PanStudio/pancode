@@ -4,8 +4,9 @@ PanCode has two ways to compare work by evidence instead of by impression:
 
 - **`pancode research`** improves one measured number in your project, such as wall time, an error or a score. It
   runs PanCode's own agent again and again and keeps a change only when the measurement shows a real improvement and every
-  correctness check still passes.
-- **`pancode arena`** gives one prompt to 2 to 4 target/model pairs side by side. You see their answers and diffs
+  correctness check still passes. It is the first-party `extension:research` pack, installed with PanCode; its
+  [README](../../hub/packs/extensions/research/README.md) is its reference.
+- **`pancode arena`** gives one prompt to 2 to 4 connection/model pairs side by side. You see their answers and diffs
   without knowing which model produced which, vote, and get standings from your votes. It is the first-party
   `extension:arena` pack, installed with PanCode; its [README](../../hub/packs/extensions/arena/README.md) is its guide.
 
@@ -28,7 +29,7 @@ A kept change lands on the branch `pancode/research/<id>`, never on yours.
 | --- | --- |
 | Make code faster, or move any numeric metric, without breaking an answer | `research start` |
 | Know whether a gain is real or measurement noise | `research start` (its A/A check and bootstrap interval), then `research report` |
-| Pick a model or target for a kind of task in your own repository | `arena run`, then `arena vote` and `arena standings` |
+| Pick a model or connection for a kind of task in your own repository | `arena run`, then `arena vote` and `arena standings` |
 | See how two models approach the same bug before trusting either | `arena run --check <id>` |
 
 Neither judges quality with a model. Research decides from your checks and the measurements. The arena records your
@@ -89,8 +90,8 @@ pancode research start --check bench --metric wall_ms --direction min \
   --goal "make stats.py faster without changing any answer"
 ```
 
-`--max-iterations` is required. Add `--max-cost-usd` for a spend cap and `--target`/`--model` to choose the agent's
-model. The campaign prints one line per step and ends with a summary:
+`--max-iterations` is required. Add `--max-cost-usd` for a spend cap and `--connection` with `--model` to choose the agent's
+model; name both or neither. The campaign prints one line per step and ends with a summary:
 
 ```text
 A/A: inconclusive (too few trials to judge the noise; raise --trials); inconclusive, median delta +5.15%, 95% CI [-14.69%, +21.51%]
@@ -114,7 +115,7 @@ git diff HEAD pancode/research/<id>
    move whose interval still spans zero reads `inconclusive (too few trials to judge the noise; raise --trials)`, and
    the campaign goes on.
 2. **Agent run.** Each iteration runs `pancode run` at the campaign's `--autonomy` (`default` unless you choose
-   `yolo`), with dispatch off, in a fresh worktree at the current best commit. The agent is told the objective, the
+   `yolo`), with dispatch off, in a fresh worktree at the current best commit, and with a `--timeout` of the wall time left. The agent is told the objective, the
    gates, the scope and what earlier iterations tried.
 3. **Rules before measuring.** The change is archived without measuring when it:
    - is a no-op;
@@ -128,8 +129,8 @@ git diff HEAD pancode/research/<id>
    - the median moves by at least `--min-improvement` (default 5%) in the right direction;
    - a seeded bootstrap 95% interval (2,000 resamples) excludes zero.
 5. **Gates.** Every `--gate` check, and a `numeric-compare` objective itself, must pass in the candidate's worktree.
-   The objective and every gate, on the base and on the candidate, run inside the main-session sandbox rooted at their
-   worktree, as host verification's checks do: credentials and secret files are hidden and writes stay in the worktree,
+   The objective and every gate, on the base and on the candidate, run as `pancode verify` runs them, under the host
+   verification sandbox rooted at their worktree: credentials and secret files are hidden and writes stay in the worktree,
    the scratch roots and package caches. `safety.sandbox: off` runs them bare, as does `auto` on a host with no backend;
    `required` without a backend refuses them.
 6. **Ratchet.** A kept change moves `pancode/research/<id>` by compare-and-swap. If that fails because the ref moved, the
@@ -138,7 +139,9 @@ git diff HEAD pancode/research/<id>
 ### Budgets and stopping
 
 - `--max-iterations`, `--max-wall-minutes` and `--max-cost-usd` are hard stops. The wall deadline also cuts off the
-  agent run, measurement or gate in flight, and nothing graded after it is kept.
+  agent run in flight; a measurement or gate already running finishes within its check's `timeoutMs`, and nothing
+  graded after the deadline is kept. One start or resume runs at most 23 hours 55 minutes, then stops so `resume` can
+  continue it.
 - Spend is summed from each run's cost. **Unknown spend is never counted as zero.** With `--max-cost-usd` and without
   `--allow-unpriced`, one unpriced run stops the campaign as `budget-unenforceable`. Local and gateway models without a
   price are unpriced.
@@ -154,8 +157,8 @@ nobody is there to answer. Each refused call is kept in the journal as an open d
 `research report` list them under "open decisions left for you". A run that its caps or the judge paused is archived as
 `agent-failed`. The campaign records its autonomy in `campaign.json`.
 
-Research refuses `--autonomy yolo` when your settings choose unconfined yolo (`safety.yoloConfinement: unconfined`),
-and as root outside a container, the same as `pancode run`.
+Research refuses `--autonomy yolo` with exit 2, before anything opens, when your settings choose unconfined yolo
+(`safety.yoloConfinement: unconfined`) and as root outside a container, the same as `pancode run`.
 
 ### Read and check a campaign
 
@@ -166,8 +169,8 @@ pancode research report <id>       # regrade every verdict from the raw samples
 ```
 
 `research report` regrades the A/A check and every measured iteration from the stored samples with the recorded seed. It
-exits 1 when any grade disagrees with the journal, so a campaign can be audited after the fact. In the terminal UI,
-`/research` shows the same campaigns and timelines read-only.
+exits 1 when any grade disagrees with the journal, so a campaign can be audited after the fact. In a session,
+`/research` opens the same campaigns and timelines in a panel.
 
 ### Resume a stopped campaign
 
@@ -180,7 +183,7 @@ one whose process died. The spec and budget stay the same, and the iterations, s
 against it. The A/A check is not run again; the objective runs once on the best commit and every gate runs there too, so
 the output the checks create is known before the next iteration commits. An iteration no run finished is archived as
 `interrupted`, and the journal gets a `resumed` event. Resume is refused while another process runs the campaign
-(`.pancode/research/<id>/run.lock`), when its A/A check called a change, when its budget is already spent, and when
+(`.pancode/data/research/<id>/run.lock`), when its A/A check called a change, when its budget is already spent, and when
 something other than the campaign moved `pancode/research/<id>`.
 
 Research also writes to the [claims ledger](../architecture/evidence-and-memory.md#claims-ledger):
@@ -212,11 +215,13 @@ codes. `pancode hub remove extension:campaign` removes it, and `pancode hub inst
 
 | What | Where |
 | --- | --- |
-| Research campaigns | `.pancode/research/<id>/`: `campaign.json` (the frozen spec, checks with their digest, seed and PanCode version), `journal.jsonl`, `samples/`, `slate.json` and, while a run holds it, `run.lock` |
-| Research worktrees | `.pancode/worktrees/research-<id>-base/` and `research-<id>-it-NNNN/`, removed after grading unless `--keep` |
+| Research campaigns | `.pancode/data/research/<id>/` at the top of the repository: `campaign.json` (the frozen spec, checks with their digest, seed and PanCode version), `journal.jsonl`, `samples/`, `slate.json` and, while a run holds it, `run.lock` |
+| Research worktrees | Under `.pancode/worktrees/ext-research/`, removed after grading unless `--keep` |
 | Research results | The branch `pancode/research/<id>` |
 
-The full list is in [Artifact placement](../architecture/artifact-placement.md).
+Campaigns opened by PanCode 0.9.1 and earlier live under `.pancode/research/<id>/` and are not read; moving the
+directory to `.pancode/data/research/` makes them readable and resumable again. The full list is in
+[Artifact placement](../architecture/artifact-placement.md).
 
 ## Limits
 
@@ -228,12 +233,12 @@ The full list is in [Artifact placement](../architecture/artifact-placement.md).
   environment. Each gets the safe command variables (`PATH`, `HOME`, `USER`,
   `LANG`, `TMPDIR`, the XDG base dirs), PanCode's own `PANCODE_*`, `LC_*`, `TERM`, `SHELL`, `TZ`, `NODE_OPTIONS`, proxy
   and CA variables, git author and committer names and emails, and the names in `safety.sandboxPassEnv`. From the credentials it
-  gets only its own target's: the target's `auth.apiKeyEnvVar`, its runtime's default key variable, and that runtime's
+  gets only its own connection's: the connection's `auth.apiKeyEnvVar`, its runtime's default key variable, and that runtime's
   own variables (`CLAUDE_CONFIG_DIR` and the Anthropic selectors for `claude-code`, also every `ANTHROPIC_*` and
   `CLAUDE_CODE_*` for `claude-sdk`; `CODEX_HOME` for `codex-cli`; `OPENCODE_CONFIG*` and the keys its config names for
   `opencode-cli`; `PI_CODING_AGENT_DIR` for `pi-cli`; `COPILOT_*`, `GH_HOST`, `GH_CONFIG_DIR` and the D-Bus address for
   `copilot-sdk`; the Google key, project and credentials file for `google`). It loses
-  everything else: other targets' keys, `GITHUB_TOKEN`/`GH_TOKEN`, `SSH_AUTH_SOCK`, cloud logins its runtime does not
+  everything else: other connections' keys, `GITHUB_TOKEN`/`GH_TOKEN`, `SSH_AUTH_SOCK`, cloud logins its runtime does not
   read, `HERDR_*`, `DISPLAY`, `EDITOR`, and toolchain variables such as `VIRTUAL_ENV`. Add a name it needs to
   `safety.sandboxPassEnv`.
 - A research measurement is only as good as its check. Run `research report` and look at the A/A line before you trust
@@ -243,7 +248,9 @@ The full list is in [Artifact placement](../architecture/artifact-placement.md).
 
 | Command | 0 | 1 | 2 | Signals |
 | --- | --- | --- | --- | --- |
-| `research start`, `research resume` | A budget cap ended the campaign | An error, a noisy A/A check, unenforceable spend, or a refused resume | Usage | 130 SIGINT, 143 SIGTERM, 129 SIGHUP |
+| `research start`, `research resume` | A budget cap ended the campaign | An error, a noisy A/A check, unenforceable spend, the 23 hour 55 minute stop, or a refused resume | Usage, unconfined yolo, or the pack not installed | 130 SIGINT, 143 SIGTERM, 129 SIGHUP |
 | `research report` | Every regrade agrees with the journal | A regrade disagrees, or the campaign is missing | Usage | |
+| `research status`, `research list` | Done | The campaign is missing | Usage | |
 
-Implementation: [research](../../src/domains/research/index.ts) and [research CLI](../../src/cli/research.ts).
+Implementation: the `extension:research` pack's [runtime](../../hub/packs/extensions/research/runtime/extension.ts),
+with its command line in [cli.ts](../../hub/packs/extensions/research/runtime/cli.ts).
