@@ -230,9 +230,21 @@ export async function runBoardView(argv: ReadonlyArray<string>): Promise<number>
 		if (cursor >= 0) hints.push([GLYPH.right, "open"]);
 		if (file?.arg !== undefined) hints.push([GLYPH.left, "back"]);
 		hints.push(["r", "refresh"], ["q", parsed.taps === null ? "quit" : "hide"]);
-		const keys = ` ${hints.map(([key, word]) => `${paint.fg("keyboardHint", `[${key}]`)} ${paint.fg("annotation", word)}`).join(" ")}`;
-		if (total <= bodyRows) return truncateToWidth(keys, width, "");
-		const span = `${top + 1}-${Math.min(total, top + bodyRows)}/${total}`;
+		const span = total <= bodyRows ? "" : `${top + 1}-${Math.min(total, top + bodyRows)}/${total}`;
+		const room = width - visibleWidth(span) - 1;
+		// Words go first from the right, so every key stays readable at 40 columns.
+		let keys = "";
+		for (let bare = 0; bare <= hints.length; bare++) {
+			keys = ` ${hints
+				.map(([key, word], index) =>
+					index >= hints.length - bare
+						? paint.fg("keyboardHint", `[${key}]`)
+						: `${paint.fg("keyboardHint", `[${key}]`)} ${paint.fg("annotation", word)}`,
+				)
+				.join(" ")}`;
+			if (visibleWidth(keys) <= room) break;
+		}
+		if (span.length === 0) return truncateToWidth(keys, width, "");
 		const gap = width - visibleWidth(keys) - visibleWidth(span) - 1;
 		return truncateToWidth(gap > 0 ? `${keys}${" ".repeat(gap)}${paint.fg("scrollMarker", span)}` : keys, width, "");
 	};

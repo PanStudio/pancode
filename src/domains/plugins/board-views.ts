@@ -37,7 +37,13 @@ function commandFailure(result: SafeCommandResult): string | null {
 	if (result.outputCapped || (result.stdoutBytes ?? 0) > BOARD_VIEW_LIMITS.documentBytes)
 		return `the command printed more than ${BOARD_VIEW_LIMITS.documentBytes} bytes`;
 	if (result.exitCode !== 0) {
-		const tail = result.stderr.trim().split("\n").at(-1) ?? "";
+		// The line naming the error: Python ends its traceback with it, Node prints its version after it.
+		const lines = result.stderr
+			.trim()
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0);
+		const tail = [...lines].reverse().find((line) => /error/iu.test(line)) ?? lines.at(-1) ?? "";
 		return `the command exited ${result.exitCode ?? result.signal ?? "abnormally"}${tail ? `: ${tail}` : ""}`;
 	}
 	return null;
