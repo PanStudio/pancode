@@ -161,6 +161,7 @@ describe("win32 PATH, PATHEXT, WindowsApps stub, and python3 resolution", () => 
 		for (const dir of [winApps, npmDir, pyDir, launcherDir]) mkdirSync(dir, { recursive: true });
 		writeFileSync(path.join(winApps, "python3.exe"), "stub");
 		writeFileSync(path.join(winApps, "python.exe"), "stub");
+		writeFileSync(path.join(winApps, "pwsh.exe"), "app");
 		writeFileSync(path.join(npmDir, "codex"), "#!/bin/sh\n");
 		writeFileSync(path.join(npmDir, "codex.cmd"), "@echo off\r\n");
 		writeFileSync(path.join(pyDir, "python.exe"), "pe");
@@ -171,6 +172,7 @@ describe("win32 PATH, PATHEXT, WindowsApps stub, and python3 resolution", () => 
 			env: { PATH: `${winApps};${npmDir};${pyDir};${launcherDir}`, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
 		};
 		deepStrictEqual(resolveOnPath(["codex"], host), { presence: "present", binary: path.join(npmDir, "codex.cmd") });
+		deepStrictEqual(resolveOnPath(["pwsh"], host), { presence: "present", binary: path.join(winApps, "pwsh.exe") });
 		deepStrictEqual(resolveOnPath(["python3"], host), { presence: "absent" });
 		deepStrictEqual(resolvePython3Command(host), { file: path.join(pyDir, "python.exe"), prefixArgs: [] });
 		deepStrictEqual(
