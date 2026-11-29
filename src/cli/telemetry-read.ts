@@ -9,13 +9,13 @@ import type {
 	CallsReportV1,
 	CostReportV1,
 	ExplanationV1,
-	Quantity,
 	RunTelemetryV1,
 	SessionTelemetryV1,
 	TimelineV1,
 	WhyStoppedV1,
 } from "../core/telemetry/dto.js";
-import { parseFactRef } from "../core/telemetry/dto.js";
+import type { Quantity } from "../core/telemetry/dto-quantities.js";
+import { parseFactRef } from "../core/telemetry/dto-refs.js";
 import type { EconomyProjection, EconomyQuantities } from "../core/telemetry/economy.js";
 import { AgentRole, Disposition } from "../core/telemetry/enums.js";
 import { TELEMETRY_INSTALL_ID, telemetryImportedStateDir, telemetrySessionDirectory } from "../core/telemetry/paths.js";

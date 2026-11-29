@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { processIdentityAlive } from "../../core/process-identity.js";
-import type {
-	CallFilter,
-	CallRowV1,
-	CallsReportV1,
-	FactMetric,
-	ParsedFactRef,
-	RunRowV1,
-	SessionTelemetryV1,
-} from "../../core/telemetry/dto.js";
+import type { CallFilter, CallRowV1, CallsReportV1, RunRowV1, SessionTelemetryV1 } from "../../core/telemetry/dto.js";
+import type { FactMetric, ParsedFactRef } from "../../core/telemetry/dto-refs.js";
 import { callEconomicsOf } from "../../core/telemetry/economy.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";

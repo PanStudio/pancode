@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /** The dispatch board store: telemetry runs and fleet plans folded into ordered board rows. */
-import type { FactMetric } from "../core/telemetry/dto.js";
-import { factRef } from "../core/telemetry/dto.js";
+import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
 import type { TelemetryContract, TelemetryRunSummary, TelemetryView } from "../domains/telemetry/contract.js";
 import { isHelperRun } from "../session-control/worker-stream.js";

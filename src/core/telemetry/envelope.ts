@@ -130,11 +130,11 @@ export function readTelemetryRecord(value: unknown): RecordRead {
 		};
 	}
 	if (raw.k === "segment.open") {
-		return checkRecordSchema(SegmentHeaderSchema, raw)
+		return checkRecordSchema(SegmentHeaderSchema, raw, 1)
 			? { kind: "header", header: raw }
 			: { kind: "skipped", reason: "invalid-record", segment: true };
 	}
-	if (!checkRecordSchema(EnvelopeSchema, value)) return { kind: "skipped", reason: "invalid-record" };
+	if (!checkRecordSchema(EnvelopeSchema, value, 1)) return { kind: "skipped", reason: "invalid-record" };
 	if (!isJournalEvent(value.k)) return { kind: "skipped", reason: "unknown-kind" };
 	const definition = journalDefinition(value.k);
 	if (value.kv !== definition.version) return { kind: "skipped", reason: "unknown-version" };

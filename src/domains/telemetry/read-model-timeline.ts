@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type {
 	CallRowV1,
-	FactMetric,
 	RunTimelineEntry,
 	RunTimelineV1,
 	TimelineEntry,
 	TimelineV1,
 } from "../../core/telemetry/dto.js";
+import type { FactMetric } from "../../core/telemetry/dto-refs.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact, FactSum } from "../../core/telemetry/fact.js";
 import { renderCount, renderCountSum, renderFact, renderUsdLimit, renderUsdSum } from "../../core/telemetry/render.js";

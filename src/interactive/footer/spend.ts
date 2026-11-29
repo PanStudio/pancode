@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { CallRowV1, FactMetric, Quantity } from "../../core/telemetry/dto.js";
+import type { CallRowV1 } from "../../core/telemetry/dto.js";
+import type { Quantity } from "../../core/telemetry/dto-quantities.js";
+import type { FactMetric } from "../../core/telemetry/dto-refs.js";
 import type { EconomyQuantities } from "../../core/telemetry/economy.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { renderCompactCount, renderCount } from "../../core/telemetry/render.js";

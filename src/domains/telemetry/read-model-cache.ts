@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { CacheReportV1, CallRowV1, FactMetric } from "../../core/telemetry/dto.js";
+import type { CacheReportV1, CallRowV1 } from "../../core/telemetry/dto.js";
+import type { FactMetric } from "../../core/telemetry/dto-refs.js";
 import { type Analysis, analyze } from "./read-model/analysis.js";
 import {
 	cacheBreaks,
