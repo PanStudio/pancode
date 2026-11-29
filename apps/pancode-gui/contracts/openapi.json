@@ -3054,9 +3054,6 @@
 									},
 									"force": {
 										"type": "boolean"
-									},
-									"withRequirements": {
-										"type": "boolean"
 									}
 								},
 								"additionalProperties": false
@@ -3187,6 +3184,12 @@
 															}
 														},
 														"additionalProperties": false
+													},
+													"requiredBy": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
 													},
 													"dependents": {
 														"type": "object",
@@ -4492,9 +4495,6 @@
 									},
 									"force": {
 										"type": "boolean"
-									},
-									"withRequirements": {
-										"type": "boolean"
 									}
 								},
 								"additionalProperties": false
@@ -4625,6 +4625,12 @@
 															}
 														},
 														"additionalProperties": false
+													},
+													"requiredBy": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
 													},
 													"dependents": {
 														"type": "object",

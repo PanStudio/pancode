@@ -12,10 +12,8 @@ import {
 	type HubPack,
 	matchesHubPack,
 	missingScopes,
-	needsRequirements,
 	type Outcome,
 	outcomeHeadline,
-	type Plan,
 	type PlanStep,
 	stepTitle,
 } from "../client/pages/hub-plan.js";
@@ -90,21 +88,6 @@ test("a plan step says what changes, where, and which copy is in effect afterwar
 		effectSentence(step({ fallbackNote: "no other copy exists; the package will be absent" })),
 		"No other copy exists; the package will be absent.",
 	);
-});
-
-test("only a missing-requirement refusal offers a second plan", () => {
-	const plan = (refusal?: string): Plan => ({
-		id: "0".repeat(16),
-		createdAt: "",
-		expiresAt: "",
-		operation: "install",
-		applicable: !refusal,
-		steps: [step(refusal ? { refusal } : {})],
-		diagnostics: [],
-	});
-	assert.equal(needsRequirements(plan("hub_requirement_missing: skill:base; plan with requirements")), true);
-	assert.equal(needsRequirements(plan("skill:demo is already installed in user scope; use update or force")), false);
-	assert.equal(needsRequirements(plan()), false);
 });
 
 test("disk, recipe admission and the headline stay separate facts", () => {

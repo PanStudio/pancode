@@ -99,6 +99,11 @@ export async function deriveCatalog(indexFile = defaultIndex) {
 	}
 	if (diagnostics.length > 0) throw new Refusal(diagnostics[0]);
 	if (rows.length !== entries.length) throw new Refusal("the row validator dropped a row without naming it");
+	const refs = new Set(entries.map((item) => `${item.kind}:${item.name}`));
+	for (const item of entries)
+		for (const ref of item.requires ?? [])
+			if (!refs.has(ref))
+				throw new Refusal(`${item.kind}:${item.name} requires ${ref}, which hub/index.yaml does not hold`);
 	const revoked = new Set(parseHubRevocations(parsed.revoked).map((item) => item.sha256));
 	const kept = entries
 		.filter((item) => !revoked.has(item.sha256))
@@ -112,6 +117,7 @@ export async function deriveCatalog(indexFile = defaultIndex) {
 			tier: item.tier,
 			licence: item.license ?? null,
 			source: rowSource(item),
+			...(item.requires?.length ? { requires: item.requires } : {}),
 			sha256: item.sha256,
 			install: `pancode hub install ${item.kind}:${item.name}`,
 		}))

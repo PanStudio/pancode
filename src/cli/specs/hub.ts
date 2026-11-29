@@ -45,8 +45,7 @@ export const leaves = [
 		path: ["hub", "install"],
 		summary: "",
 		hidden: false,
-		usage:
-			"hub install <path|kind:name|name> [--user|--project] [--from <index.yaml>] [--force] [--with-requirements] [--dry-run] [--json]",
+		usage: "hub install <path|kind:name|name> [--user|--project] [--from <index.yaml>] [--force] [--dry-run] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "new"],

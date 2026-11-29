@@ -6,6 +6,11 @@ import { HUB_COMPONENT_KINDS, type HubComponentKind } from "../../core/views/hub
 export type HubEntryKind = "skill" | "plugin" | "extension";
 export type HubRequirementRef = `${HubEntryKind}:${string}`;
 
+/** A plugin manifest's `requires` entry: a plugin-backed pack by kind and name, no version. */
+export function isPackRequirementRef(value: unknown): value is HubRequirementRef {
+	return typeof value === "string" && /^(?:plugin|skill):[a-z0-9][a-z0-9.-]*$/u.test(value);
+}
+
 /** Plugin-backed package formats: they install through the plugin writer. A standalone extension has its own manifest and writer. */
 export const HUB_PLUGIN_BACKED_KINDS: readonly Exclude<HubEntryKind, "extension">[] = ["plugin", "skill"];
 
