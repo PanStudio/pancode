@@ -241,17 +241,19 @@ function harness(
 			uiLabel: "Read",
 			resultSizePolicy: { kind: "bounded", maxBytes: 196_608 },
 		},
+		// The production read's readRange rides along, so a cut can name the lines it removed.
 		run: async (args) => {
 			const text = files[String(args.path)] ?? "missing";
-			if (typeof args.offset !== "number") return { kind: "ok", output: text };
-			const start = args.offset - 1;
-			return {
-				kind: "ok",
-				output: text
-					.split("\n")
-					.slice(start, start + Number(args.limit))
-					.join("\n"),
-			};
+			const start = typeof args.offset === "number" ? args.offset : 1;
+			const output =
+				typeof args.offset === "number"
+					? text
+							.split("\n")
+							.slice(start - 1, start - 1 + Number(args.limit))
+							.join("\n")
+					: text;
+			const endLine = start + output.split("\n").length - 1;
+			return { kind: "ok", output, details: { readRange: { startLine: start, endLine, partialLine: false } } };
 		},
 	});
 	let inspectLiveBudget: (() => BudgetInspection) | undefined;
@@ -847,7 +849,24 @@ it("drv-cf3a D-A: a protected read larger than the window is cut to fit and the 
 		deepStrictEqual(refusals(live.notices()), []);
 		strictEqual(wire.requests.length, 3, "both reads and the answer reach the provider");
 		const last = wire.requests.at(-1);
-		ok(last?.body.includes("[PanCode cut this read bignotes/manual.md result from 140000 to "), "the model is told");
+		// The model is told which lines were cut, on line ends, so it can read exactly those again (o7 live w64k run).
+		const told =
+			/\[PanCode cut lines (\d+)-(\d+) out of this read bignotes\/manual\.md result, keeping (\d+) of its 140000 characters /u.exec(
+				last?.body ?? "",
+			);
+		ok(told, "the model is told which lines were cut");
+		const [first, cutLast, shown] = [Number(told[1]), Number(told[2]), told[3]];
+		ok(first > 3 && cutLast > first, `lines ${first}-${cutLast}`);
+		const entry = (line: number) => {
+			const n = line - 2;
+			return `- entry ${String(n).padStart(3, "0")}: reading ${(n * 7919) % 100_000} on sensor kernel mesh latency`;
+		};
+		ok(
+			last?.body.includes(
+				`${entry(first - 1)}\\n\\n[PanCode cut lines ${first}-${cutLast} out of this read bignotes/manual.md result, keeping ${shown} of its 140000 characters from its start and end, so the request fits the ${WINDOW}-token context window. Nothing was refused: read lines ${first}-${cutLast} in your next calls with offset=${first} and a smaller limit instead of repeating this call. Any line counts or next offset below describe the read before this cut.]\\n\\n${entry(cutLast + 1)}\\n`,
+			),
+			"the note sits between the last line kept from the start and the first line kept from the end",
+		);
 		ok((last?.maxTokens ?? 0) >= OUTPUT_SAFETY, `max_tokens ${last?.maxTokens}`);
 		ok(
 			live
@@ -862,6 +881,28 @@ it("drv-cf3a D-A: a protected read larger than the window is cut to fit and the 
 			.readEntries()
 			.some((entry) => entry.kind === "message" && entry.role === "tool_result" && JSON.stringify(entry).length > 140_000);
 		ok(kept, "the session keeps the full result");
+	} finally {
+		await live.close();
+	}
+});
+
+it("a cut result with no line ends to cut on keeps its start and end by characters and says so", {
+	timeout: 30_000,
+}, async () => {
+	const files = { ...FILES, "bignotes/manual.md": "0123456789".repeat(14_000) };
+	const wire = transport(["notes/station-1.md", "bignotes/manual.md"]);
+	const live = harness(wire, files);
+	live.settings.context.toolResultMaxBytes = 262_144;
+	try {
+		await live.loop.submit("Read notes/station-1.md, then bignotes/manual.md in full, then say done.");
+		await live.loop.whenSettled();
+		const told =
+			/\[PanCode cut this read bignotes\/manual\.md result from 140000 to (\d+) characters, keeping its start and end, so the request fits the 32768-token context window\. Nothing was refused: ask for the part you need in narrower ranges \(an offset and limit, or filtered output\) in your next calls instead of repeating this call\. Any counts or next offset below describe the result before this cut\.\]/u.exec(
+				wire.requests.at(-1)?.body ?? "",
+			);
+		ok(told && Number(told[1]) < 140_000, "the model is told the characters kept");
+		const [settled] = await live.settledTurns();
+		strictEqual(settled?.stopReason, "stop");
 	} finally {
 		await live.close();
 	}
@@ -885,7 +926,7 @@ it("bt-r5 R4: one batch of 8 parallel reads larger than a 25000-token window is 
 		deepStrictEqual(stops, [], "the guard bounds the batch instead of ending the turn");
 		strictEqual(wire.requests.length, 2, "the batch and the answer reach the provider");
 		const cut = Object.keys(files).filter((path) =>
-			wire.requests.at(-1)?.body.includes(`[PanCode cut this read ${path} result from 15700 to `),
+			wire.requests.at(-1)?.body.includes(`out of this read ${path} result, keeping `),
 		);
 		ok(cut.length > 4, `more than four reads cut: ${cut.join(", ")}`);
 		const [settled] = await live.settledTurns();
