@@ -118,7 +118,10 @@ function readBootId(): string | null {
 const PID_NAMESPACE = readPidNamespace("self");
 const BOOT_ID = readBootId();
 
-/** The owner fields a durable record carries so another process can adjudicate it. */
+/**
+ * The owner fields a durable record carries so another process can adjudicate it. `pidNs` and `bootId` are null where
+ * /proc does not expose them.
+ */
 export interface OwnerIdentity {
 	host: string;
 	pid: number;
@@ -129,15 +132,6 @@ export interface OwnerIdentity {
 
 export function ownerIdentity(): OwnerIdentity {
 	return { host: hostname(), pid: process.pid, birthToken: processBirthToken(), pidNs: PID_NAMESPACE, bootId: BOOT_ID };
-}
-
-/** A recorded owner as a reader sees it; `host` null and absent `pidNs`/`bootId` are records from before those fields. */
-export interface RecordedOwner {
-	host: string | null;
-	pid: number;
-	birthToken: string | null;
-	pidNs?: string | null;
-	bootId?: string | null;
 }
 
 export type OwnerState = "alive" | "gone" | "unknown";
@@ -214,13 +208,13 @@ function findInNamespace(pidNs: string, pid: number, birthToken: string | null):
 
 /**
  * Whether a recorded owner still runs: `alive`, `gone`, or `unknown` when it cannot be probed from here. Another host
- * is unknown. On this host a record from another boot is gone. A record from our own pid namespace, or one written
- * before the namespace was recorded, takes the pid and birth-token probe. A record from another namespace (an
+ * is unknown. On this host a record from another boot is gone. A record from our own pid namespace, or one from a
+ * host whose /proc names no namespace, takes the pid and birth-token probe. A record from another namespace (an
  * Apptainer `--pid`/`--containall` container, or the host seen from inside one) is never judged by a local pid: its
  * pid is looked up inside that namespace when the namespace is visible here, and is unknown otherwise.
  */
-export function ownerState(owner: RecordedOwner): OwnerState {
-	if (owner.host !== null && owner.host !== hostname()) return "unknown";
+export function ownerState(owner: OwnerIdentity): OwnerState {
+	if (owner.host !== hostname()) return "unknown";
 	if (owner.bootId && BOOT_ID !== null && owner.bootId !== BOOT_ID) return "gone";
 	let pid = owner.pid;
 	if (owner.pidNs && PID_NAMESPACE !== null && owner.pidNs !== PID_NAMESPACE) {
@@ -235,7 +229,7 @@ export function ownerState(owner: RecordedOwner): OwnerState {
 }
 
 /** Whether a recorded owner is this very process: same host, pid and (when both are known) pid namespace. */
-export function ownerIsThisProcess(owner: RecordedOwner): boolean {
-	if (owner.pid !== process.pid || (owner.host !== null && owner.host !== hostname())) return false;
+export function ownerIsThisProcess(owner: OwnerIdentity): boolean {
+	if (owner.pid !== process.pid || owner.host !== hostname()) return false;
 	return !owner.pidNs || PID_NAMESPACE === null || owner.pidNs === PID_NAMESPACE;
 }
