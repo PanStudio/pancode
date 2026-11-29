@@ -43,6 +43,8 @@ const HOT_RELOAD_FIELDS = new Set<string>([
 	// The workers dock reads its share through getWorkersRatio each time the
 	// pane opens, so a new ratio applies to the next dock without a restart.
 	"interface.panes.workers",
+	// The board dock reads its share each time the pane opens, as the workers dock does.
+	"interface.panes.board",
 	// The watchdog registration reads its settings live on every trigger, so
 	// enabling it, changing its connection, or changing its cadence takes effect on the
 	// next turn boundary without a restart or a session-routing patch.

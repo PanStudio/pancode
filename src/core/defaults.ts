@@ -304,11 +304,16 @@ export interface PanesSettings {
 	/**
 	 * What composes itself at interactive boot in guest mode. `off` opens
 	 * nothing (docks still open on demand); `workers` opens the workers dock;
-	 * `cockpit` opens workers and files both.
+	 * `board` opens the board dock; `cockpit` opens workers and files both.
 	 */
-	layout: "off" | "workers" | "cockpit";
+	layout: "off" | "workers" | "board" | "cockpit";
 	/** Workers dock: the live run viewer split right of the PanCode pane. */
 	workers: {
+		/** Share of the width the dock takes, clamped to at most half. */
+		ratio: number;
+	};
+	/** Board dock: the analysis views, in the right-hand column it shares with the workers dock. */
+	board: {
 		/** Share of the width the dock takes, clamped to at most half. */
 		ratio: number;
 	};
@@ -1208,6 +1213,7 @@ export const DEFAULT_SETTINGS = {
 			notifications: "failures",
 			layout: "off",
 			workers: { ratio: 0.34 },
+			board: { ratio: 0.34 },
 			files: {
 				enabled: false,
 				mode: "companion",

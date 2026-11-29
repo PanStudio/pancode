@@ -105,6 +105,7 @@ export interface InteractiveInputRuntimeDeps {
 		toggleFilesPane(): void;
 		/** The workers key: the workers dock with a pane host, the Fleet Runs board without one. */
 		toggleWorkersDock?(): void;
+		toggleBoard?(): void;
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
 	};
@@ -227,6 +228,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		openDecisions: deps.overlay.openDecisionsOverlayState,
 		backgroundDispatch: deps.actions.backgroundActiveDispatch,
 		toggleFilesPane: deps.actions.toggleFilesPane,
+		...(deps.actions.toggleBoard ? { toggleBoard: deps.actions.toggleBoard } : {}),
 		openModelSelector: deps.overlay.openModelOverlayState,
 		openHub: deps.overlay.openSkillsHubState,
 		openTree: deps.overlay.openTreeOverlayState,

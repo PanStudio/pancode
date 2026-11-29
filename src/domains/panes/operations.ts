@@ -199,6 +199,31 @@ export interface PanesWatchController {
 	dispose(): void;
 }
 
+export type PanesBoardResult =
+	| { status: "opened" }
+	| { status: "shown" }
+	| { status: "hidden" }
+	| { status: "closed" }
+	| { status: "not-found"; view: string; views: ReadonlyArray<string> }
+	| { status: "unavailable"; reason: string };
+
+/** Interactive-only board dock controller, structural here for the reason {@link PanesWatchController} gives. */
+export interface PanesBoardController {
+	/** Open (or adopt) the board for boot composition under `interface.panes.layout`; false when refused. */
+	ensureOpen(): Promise<boolean>;
+	/** The board key's single tap: open or show the dock, or park a visible one. The keyboard stays in PanCode. */
+	toggle(): Promise<PanesBoardResult>;
+	/** Bring the dock into the layout on one view. */
+	show(viewId: string): Promise<PanesBoardResult>;
+	hide(): Promise<boolean>;
+	close(): Promise<boolean>;
+	visibility(): "visible" | "hidden" | "closed";
+	views(): ReadonlyArray<{ id: string; title: string }>;
+	/** A key meant for PanCode was pressed in the pane: `hide` is its `q`, `key` is the board key. */
+	onDockKey(handler: (key: "hide" | "key") => void): () => void;
+	dispose(): void;
+}
+
 export type PanesOpenResult =
 	/** `existing` is true when the preset already had a live pane and it was focused instead of split again. */
 	| { status: "opened"; label: string; paneId: string | null; existing?: boolean; revealed?: boolean; cwd?: string }
@@ -340,4 +365,7 @@ export interface PanesOperations {
 	attachYazi(controller: PanesYaziController): () => void;
 	/** Bind the workers-view watch controller; `show` routes runs through it. */
 	attachWatch(controller: PanesWatchController): () => void;
+	/** The board dock as one operator verb: toggle, hide, close, or show one view. */
+	board(action: "toggle" | "hide" | "close" | { view: string }): Promise<PanesBoardResult>;
+	attachBoard(controller: PanesBoardController): () => void;
 }

@@ -18,7 +18,7 @@ import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "..
 import type { InteropContract } from "../domains/interop/index.js";
 import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
 import type { MuxContract } from "../domains/panes/index.js";
-import type { PanesOperations, PanesWatchController } from "../domains/panes/operations.js";
+import type { PanesBoardController, PanesOperations, PanesWatchController } from "../domains/panes/operations.js";
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
 import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
 import type { FleetNodeSnapshot } from "../domains/scheduling/cluster.js";
@@ -41,6 +41,7 @@ import type {
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
+import type { createBoardDockController } from "./board-dock.js";
 import type { createMuxBridge } from "./mux-bridge.js";
 import type { createPeerInbox } from "./peer-inbox.js";
 import type { BootInteractivity, TerminalLease } from "./terminal-lease.js";
@@ -130,6 +131,10 @@ export interface InteractiveDeps {
 	createWatchPane?: typeof createWatchPaneController;
 	/** Bind the watch controller into the shared PanesOperations for `/panes show`. */
 	attachWatchPane?: (controller: PanesWatchController) => () => void;
+	/** Board-dock factory from the same composition root; absent on a plain boot, where `/view board` stands in. */
+	createBoardDock?: typeof createBoardDockController;
+	/** Bind the board controller into the shared PanesOperations for `/board`. */
+	attachBoardDock?: (controller: PanesBoardController) => () => void;
 	/**
 	 * File-pane factory. Supplied by the `--with-panes` composition root (or a
 	 * contract test); absent on a plain boot, which therefore loads no yazi code.

@@ -212,7 +212,20 @@ function sectionRows(section: BoardSection, options: BoardLayoutOptions): BoardR
 		case "image":
 			return [
 				{ spans: [span(`${glyphs.image} `, "artifactAction"), span(measure.fit(section.alt, width - 2), "body")] },
-				{ spans: [span("  ", "workspacePath"), span(measure.fit(section.path, Math.max(1, width - 2)), "workspacePath")] },
+				{
+					spans: [
+						span("  ", "workspacePath"),
+						span(
+							measure.fit(
+								section.output === undefined
+									? section.path
+									: `${section.path} cell ${section.output.cell} output ${section.output.index}`,
+								Math.max(1, width - 2),
+							),
+							"workspacePath",
+						),
+					],
+				},
 			];
 		case "text":
 			return section.text

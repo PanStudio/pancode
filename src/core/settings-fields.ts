@@ -36,6 +36,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"bank",
 	"baseDelayMs",
 	"bashIdleTimeoutMs",
+	"board",
 	"breakerThreshold",
 	"bucket",
 	"build",

@@ -117,7 +117,8 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 			if (value === "failures" || value === "all" || value === "off") settings.interface.panes.notifications = value;
 			return;
 		case "interface.panes.layout":
-			if (value === "off" || value === "workers" || value === "cockpit") settings.interface.panes.layout = value;
+			if (value === "off" || value === "workers" || value === "board" || value === "cockpit")
+				settings.interface.panes.layout = value;
 			return;
 		case "fleet.history.journal":
 			if (value === "true" || value === "false") settings.fleet.history.journal = value === "true";

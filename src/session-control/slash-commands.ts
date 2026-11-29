@@ -460,6 +460,50 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			});
 		},
 	},
+	{
+		name: "board",
+		rank: 3,
+		acp: false,
+		description: "Show or hide the board dock: the analysis views beside the chat",
+		group: "PanCode",
+		kinds: ["board"],
+		args: { positionals: [{ name: "view", required: false }], subcommands: { hide: {}, close: {} } },
+		subcommandDescriptions: {
+			hide: "Park the board dock; its views keep their place",
+			close: "Close the board dock",
+		},
+		fromArgs(parsed) {
+			if (parsed.error) return usageError("board", parsed.error);
+			if (parsed.subcommand === "hide" || parsed.subcommand === "close")
+				return { kind: "board", action: parsed.subcommand };
+			const view = parsed.positionals[0];
+			return { kind: "board", action: view === undefined ? "toggle" : { view } };
+		},
+		handle(command, ctx) {
+			if (command.kind !== "board") return;
+			const panes = ctx.panes;
+			if (!panes) {
+				ctx.notice("info", `${panesInactiveWords("the board dock is inactive")}. /view board shows the same views here`);
+				return;
+			}
+			const runLocal = ctx.runLocalOperation ?? ((operation: () => Promise<void>) => void operation());
+			runLocal(async () => {
+				const result = await panes.board(command.action);
+				if (result.status === "opened" || result.status === "shown")
+					ctx.notice("success", `Board dock ${result.status}. Tab cycles views in it; /board hides it.`);
+				else if (result.status === "hidden") ctx.notice("info", "Board dock hidden; /board shows it again.");
+				else if (result.status === "closed") ctx.notice("info", "Board dock closed.");
+				else if (result.status === "not-found")
+					ctx.notice(
+						"warn",
+						result.views.length === 0
+							? `No board view is called ${result.view}; no plugin declares a board view yet.`
+							: `No board view is called ${result.view}. Views: ${result.views.join(", ")}.`,
+					);
+				else ctx.notice("warn", result.reason);
+			});
+		},
+	},
 ];
 
 const CANONICAL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [

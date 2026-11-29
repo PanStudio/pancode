@@ -32,6 +32,11 @@ export interface BoardKeyValueRow {
 
 export type BoardTableCell = string | number | null;
 
+export interface BoardImageOutput {
+	cell: number;
+	index: number;
+}
+
 export type BoardSection =
 	| { kind: "status"; title?: string; rows: BoardStatusRow[] }
 	| { kind: "keyValue"; title?: string; rows: BoardKeyValueRow[] }
@@ -46,9 +51,11 @@ export type BoardSection =
 	| {
 			kind: "image";
 			title?: string;
-			/** Relative to the project root, forward slashes, never leaving it. */
+			/** Relative to the session's working directory, forward slashes, never leaving it. */
 			path: string;
 			alt: string;
+			/** Set when `path` is a notebook: which image output of which cell (both 1-based) the figure is. */
+			output?: BoardImageOutput;
 	  }
 	| { kind: "text"; title?: string; text: string };
 
@@ -205,12 +212,23 @@ function section(value: unknown, at: string): BoardSection {
 			return { kind, ...title(raw), columns, rows, ...(highlight !== undefined ? { highlight } : {}) };
 		}
 		case "image": {
-			const raw = record(value, at, ["kind", "title", "path", "alt"]);
+			const raw = record(value, at, ["kind", "title", "path", "alt", "output"]);
+			let output: BoardImageOutput | undefined;
+			if (raw.output !== undefined) {
+				const locator = record(raw.output, `${at}.output`, ["cell", "index"]);
+				for (const key of ["cell", "index"] as const) {
+					const number = locator[key];
+					if (typeof number !== "number" || !Number.isInteger(number) || number < 1 || number > 100_000)
+						refuse(`${at}.output.${key}`, "must be a whole number from 1");
+				}
+				output = { cell: locator.cell as number, index: locator.index as number };
+			}
 			return {
 				kind,
 				...title(raw),
 				path: relativePath(raw.path, `${at}.path`),
 				alt: text(raw.alt, `${at}.alt`, BOARD_VIEW_LIMITS.altChars),
+				...(output !== undefined ? { output } : {}),
 			};
 		}
 		case "text": {

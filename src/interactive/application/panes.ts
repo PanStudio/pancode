@@ -10,10 +10,11 @@ import type { PancodeSettings } from "../../core/config.js";
 import { nextOutputStyle } from "../../core/defaults.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
+import { boardViewSources, toolMayChangeFiles } from "../../session-control/board-views.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { appendNotice, appendOperatorAside } from "../command-output.js";
 import { createDetachedBatchWake, detachedBatchDecisions } from "../detached-batch-wake.js";
-import type { DockKeyOrigin } from "../interactive-dock-keys.js";
+import { type DockKeyOrigin, pressBoardKey } from "../interactive-dock-keys.js";
 import { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
 import { paneWatchDecision } from "../pane-policy.js";
 import { renderContextOperationResult } from "../renderers/context-operation.js";
@@ -106,6 +107,8 @@ export function createAppPanes(scope: ApplicationScope) {
 					getCwd: () => process.cwd(),
 					getWorkersRatio: () => deps.getSettings?.().interface.panes.workers.ratio ?? 0.34,
 					getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
+					// The board shares the right-hand column: it parks before the workers dock comes in.
+					yieldSlot: async (): Promise<boolean> => boardDock?.visibility() !== "visible" || (await boardDock.hide()),
 					onVisibilityChange: () => {
 						presentation.harnessFacts.bump();
 						footer.refresh();
@@ -115,6 +118,55 @@ export function createAppPanes(scope: ApplicationScope) {
 			: null;
 	scope.watchPaneRef = watchPane;
 	const detachWatchPane = watchPane ? deps.attachWatchPane?.(watchPane) : undefined;
+	// The board dock: the analysis views in the right-hand column, which the workers dock parks to give it.
+	const boardDock =
+		mux && mux.mode !== "none" && deps.createBoardDock
+			? deps.createBoardDock({
+					mux,
+					getCwd: () => process.cwd(),
+					getBoardRatio: () => deps.getSettings?.().interface.panes.board.ratio ?? 0.34,
+					getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
+					sources: () =>
+						boardViewSources({
+							cwd: process.cwd(),
+							stateDir: deps.stateDir,
+							sessionId: deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
+						}),
+					yieldSlot: async (): Promise<boolean> => watchPane?.visibility() !== "visible" || (await watchPane.hide()),
+					onVisibilityChange: () => {
+						footer.refresh();
+						tui.requestRender();
+					},
+					log: (message) => notify("warning", message, "board:log"),
+					stateDir: deps.stateDir,
+				})
+			: null;
+	const detachBoardDock = boardDock ? deps.attachBoardDock?.(boardDock) : undefined;
+	const detachBoardDockKey = boardDock?.onDockKey((key) => {
+		if (key === "key") {
+			pressBoardKey(deps, notify, dockKeys, "dock");
+			return;
+		}
+		void boardDock.hide().then(() => mux?.focusSelf());
+	});
+	// A turn whose main agent ran a tool that can change files reruns the board's shown view at turn end.
+	let turnMayHaveWritten = false;
+	const stopBoardTurnWatch = boardDock
+		? [
+				deps.bus.subscribe("tool.settled", (payload, context) => {
+					if (context?.agent.role === "main" && payload.outcome === "ok" && toolMayChangeFiles(payload.tool))
+						turnMayHaveWritten = true;
+				}),
+				deps.bus.subscribe("turn.settled", (_payload, context) => {
+					if (context?.agent.role !== "main" || !turnMayHaveWritten) return;
+					turnMayHaveWritten = false;
+					boardDock.turnChangedFiles();
+				}),
+				deps.bus.subscribe("plugin.reloaded", () => boardDock.reloadViews()),
+				// A new or resumed session keeps its own documents; the pane follows it.
+				deps.bus.subscribe("session.started", () => boardDock.reloadViews()),
+			]
+		: [];
 	// The workers key. With a pane host it drives the workers dock the way the
 	// files key drives its own, and Alt+W or q pressed inside the
 	// dashboard arrive through its tap file. Without one it opens the Fleet Runs
@@ -178,7 +230,8 @@ export function createAppPanes(scope: ApplicationScope) {
 	{
 		const bootSettings = deps.getSettings?.();
 		const layout = bootSettings?.interface.panes.layout ?? "off";
-		if (layout !== "off" && mux?.available()) {
+		if (layout === "board" && mux?.available()) void boardDock?.ensureOpen();
+		else if (layout !== "off" && mux?.available()) {
 			void watchPane?.ensureOpen();
 			if (layout === "cockpit" && bootSettings?.interface.panes.files.enabled) void yaziBridge?.open();
 		}
@@ -291,6 +344,10 @@ export function createAppPanes(scope: ApplicationScope) {
 		detachedBatchWake,
 		watchPane,
 		detachWatchPane,
+		boardDock,
+		detachBoardDock,
+		detachBoardDockKey,
+		stopBoardTurnWatch,
 		pressWorkersKey,
 		cycleOutputStyle,
 		detachWorkersDockKey,

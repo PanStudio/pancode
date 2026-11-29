@@ -41,6 +41,7 @@ export const SETTINGS_LABELS_BY_ID = {
 	"interface.panes.notifications": "Pane notifications",
 	"interface.panes.layout": "Startup layout",
 	"interface.panes.workers.ratio": "Workers dock share",
+	"interface.panes.board.ratio": "Board dock share",
 	"fleet.history.journal": "Run event journal",
 	"interface.panes.files.enabled": "Files pane",
 	"interface.panes.files.mode": "Files pane mode",
@@ -146,6 +147,7 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"interface.panes.notifications": "Choose which worker updates show a pane notification.",
 	"interface.panes.layout": "Choose which companion panes open when PanCode starts.",
 	"interface.panes.workers.ratio": "Share of the width the workers dock takes, at most half.",
+	"interface.panes.board.ratio": "Share of the width the board dock takes, at most half.",
 	"fleet.history.journal": "Save worker activity so you can inspect finished runs later.",
 	"interface.panes.files.enabled":
 		"Whether `/files`, its key, and `/panes open files` may open the files pane or the one-shot pick.",
