@@ -98,7 +98,7 @@ After the service is ready, `install` writes `$XDG_DATA_HOME/applications/dev.pa
 
 ### WSL shortcuts
 
-Under WSL with Windows interop, `install` also creates `PanCode.lnk` in the Windows Start Menu Programs folder and `PanCode (background).lnk` in the Windows Startup folder, plus a `pancode.ico` under `%LOCALAPPDATA%\pancode\gui\`. The Start Menu shortcut wakes WSL, runs `background open`, starts the service and opens the app, or focuses its window when one is open (see [One app window](#one-app-window)). The Startup shortcut runs `background start`, which only wakes WSL and starts the service. A shortcut that already exists and is not PanCode's is left alone. A failure here is reported in the install output and does not fail the install.
+Under WSL with Windows interop, `install` also creates `PanCode.lnk` in the Windows Start Menu Programs folder and `PanCode (background).lnk` in the Windows Startup folder, plus a `pancode-<hash>.ico` under `%LOCALAPPDATA%\pancode\gui\`, named after the first eight hex digits of its content hash so Windows shows a new icon after an update instead of a cached one; a reinstall points the shortcuts at the new file and deletes the old one. The Start Menu shortcut wakes WSL, runs `background open`, starts the service and opens the app, or focuses its window when one is open (see [One app window](#one-app-window)). The Startup shortcut runs `background start`, which only wakes WSL and starts the service. A shortcut that already exists and is not PanCode's is left alone. A failure here is reported in the install output and does not fail the install.
 
 ## Standalone desktop launcher
 
