@@ -17,7 +17,7 @@ export interface ObservationSourceUnit {
 	readonly exact: readonly { ref: string; text: string }[];
 	readonly toolCallIds: readonly string[];
 	readonly successfulResultRefs: readonly string[];
-	/** Refs of the operator's own messages; only these ground a constraint or decision. Absent in older artifacts. */
+	/** Refs of the operator's own messages; only these ground a constraint or decision. Absent when there are none. */
 	readonly operatorRefs?: readonly string[];
 	readonly complete: boolean;
 	/** Estimated tokens of the unit's ordinary compaction representation; an observation must beat it. */

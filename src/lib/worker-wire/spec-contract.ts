@@ -177,7 +177,7 @@ interface WorkerSpecFields {
 	task: string;
 	connection: ConnectionDescriptor;
 	runtime: SerializedWorkerRuntimeDescriptor;
-	/** Runtime id kept as a direct lookup key for older dispatch tests and receipts. */
+	/** The id the worker resolves its runtime by. */
 	runtimeId: string;
 	wireModelId: string;
 	modelCapabilities?: Partial<CapabilityFlags>;
@@ -256,10 +256,9 @@ interface WorkerSpecFields {
 	 * Wire model ids the operator's configuration references, each tagged with
 	 * the role it serves (chat, memory, worker, connection default). The worker
 	 * seeds its residency layer with these so it never evicts another profile's
-	 * model, or the memory plane, from a shared local server. A bare string is
-	 * accepted for an id whose role the sender did not resolve.
+	 * model, or the memory plane, from a shared local server.
 	 */
-	protectedModels?: ReadonlyArray<string | ProtectedModelRef>;
+	protectedModels?: ReadonlyArray<ProtectedModelRef>;
 	trustProjectCompatRoots?: boolean;
 	/** Effective commit-attribution setting inherited from the dispatching session. */
 	gitCommitAttribution?: boolean;
@@ -506,20 +505,12 @@ function readOptionalStringArray(record: Record<string, unknown>, key: string, s
 	if (record[key] !== undefined) readStringArray(record[key], `${source}.${key}`);
 }
 
-/**
- * Configured residency protections. Each entry is either a bare wire model id
- * or an id tagged with the configured role that references it; both spellings
- * are accepted so a spec written by an older orchestrator still validates.
- */
+/** Configured residency protections: each wire model id tagged with the configured role that references it. */
 function validateProtectedModels(value: unknown): void {
 	if (value === undefined) return;
 	if (!Array.isArray(value)) throw new Error("WorkerSpec.protectedModels must be an array");
 	value.forEach((item, index) => {
 		const source = `WorkerSpec.protectedModels[${index}]`;
-		if (typeof item === "string") {
-			readString(item, source);
-			return;
-		}
 		const ref = readRecord(item, source);
 		readString(ref.modelId, `${source}.modelId`);
 		readEnum(ref.role, `${source}.role`, RESIDENCY_ROLES);

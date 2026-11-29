@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { posix } from "node:path";
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import {
@@ -70,7 +69,7 @@ export interface ClaimEdgeSubject {
 	kind: ClaimRecord["kind"];
 	verdict: ClaimRecord["verdict"];
 	worktree?: string;
-	keys: { check: string; command: string[]; run?: string };
+	keys: { check: string; run?: string };
 	/** `claimConditionsKey`, computed once. */
 	pins: string | null;
 }
@@ -83,75 +82,20 @@ export function claimEdgeSubject(claim: ClaimRecord): ClaimEdgeSubject {
 		...(claim.worktree !== undefined ? { worktree: claim.worktree } : {}),
 		keys: {
 			check: claim.keys.check,
-			command: [...claim.keys.command],
 			...(claim.keys.run !== undefined ? { run: claim.keys.run } : {}),
 		},
 		pins: claimConditionsKey(claim),
 	};
 }
 
-type Keyed = { keys: { check: string; command: ReadonlyArray<string>; run?: string } };
-
-/** Where a sweep check's runs sit, both as its argv names them and as the repository-relative runs directory. */
-export interface SweepRunLayout {
-	argumentDir: string;
-	runsDir: string;
-}
-
-const RUN_NAME = /^[A-Za-z0-9._-]+$/u;
-
-/**
- * Each sweep check's run layout, learned from claims that recorded their run: verify appends the run directory,
- * relative to the check's cwd, as the last argument. Null when the claims disagree or the argument has no directory
- * part, because then a run cannot be told from any other argument.
- */
-function sweepRunLayouts(claims: ReadonlyArray<Keyed>): Map<string, SweepRunLayout | null> {
-	const layouts = new Map<string, SweepRunLayout | null>();
-	for (const claim of claims) foldSweepRunLayout(layouts, claim);
-	return layouts;
-}
-
-/** Fold one claim into the layouts, as `sweepRunLayouts` does for each claim in log order. */
-export function foldSweepRunLayout(layouts: Map<string, SweepRunLayout | null>, claim: Keyed): void {
-	{
-		const run = claim.keys.run;
-		const last = claim.keys.command.at(-1);
-		const known = layouts.get(claim.keys.check);
-		if (run === undefined || last === undefined || known === null) return;
-		const argument = posix.normalize(last);
-		const layout = { argumentDir: posix.dirname(argument), runsDir: posix.dirname(run) };
-		const usable = layout.argumentDir !== "." && posix.basename(argument) === posix.basename(run);
-		const agrees = known === undefined || (known.argumentDir === layout.argumentDir && known.runsDir === layout.runsDir);
-		layouts.set(claim.keys.check, usable && agrees ? layout : null);
-	}
-}
-
-/**
- * The run a claim judged. A claim recorded before runs were keyed has none, but its argv still names the run: take it
- * when the command names exactly one directory under the check's runs directory. Used for edges only; the stored claim
- * and its id are unchanged. Any other run-less claim stays keyed by its check alone.
- */
-function claimRun(claim: Keyed, layouts: ReadonlyMap<string, SweepRunLayout | null>): string | undefined {
-	if (claim.keys.run !== undefined) return claim.keys.run;
-	const layout = layouts.get(claim.keys.check);
-	if (!layout) return undefined;
-	const named = new Set<string>();
-	for (const value of claim.keys.command) {
-		const argument = posix.normalize(value);
-		const name = posix.basename(argument);
-		if (posix.dirname(argument) === layout.argumentDir && RUN_NAME.test(name) && name !== "." && name !== "..")
-			named.add(name);
-	}
-	const [only] = named;
-	return named.size === 1 && only !== undefined ? posix.join(layout.runsDir, only) : undefined;
-}
+type Keyed = { keys: { check: string; run?: string } };
 
 /**
  * What edges treat as one check: the check id, and for a sweep check the run it judged. Sibling runs of one sweep are
  * separate subjects, so they never supersede or contradict each other; a rerun of the same run still does (Q7).
  */
-function edgeIdentity(claim: Keyed, layouts: ReadonlyMap<string, SweepRunLayout | null>): string {
-	const run = claimRun(claim, layouts);
+function edgeIdentity(claim: Keyed): string {
+	const run = claim.keys.run;
 	return run === undefined ? claim.keys.check : `${claim.keys.check}\0${run}`;
 }
 
@@ -251,36 +195,32 @@ export function deriveClaimEdges(
 	const state: ClaimEdgeState = {
 		subjects,
 		superseded: new Set(history.edges.filter((item) => item.kind === "supersedes").map((item) => item.to)),
-		layouts: sweepRunLayouts(subjects),
 		known: new Set(subjects.map((subject) => subject.id)),
 	};
 	return deriveClaimEdgesFrom(state, incoming);
 }
 
-/** The state edge derivation runs against: the log's claims as subjects, the superseded set and the run layouts. */
+/** The state edge derivation runs against: the log's claims as subjects and the superseded set. */
 export interface ClaimEdgeState {
 	subjects: ClaimEdgeSubject[];
 	superseded: Set<string>;
-	layouts: Map<string, SweepRunLayout | null>;
 	/** Claim ids already in the log, so a repeated append derives nothing. */
 	known: Set<string>;
 }
 
 /**
  * `deriveClaimEdges` over a prepared state, which it advances: each incoming claim joins the subjects, its supersede
- * targets join the superseded set, and the layouts fold it in. The index-backed append calls this directly.
+ * targets join the superseded set. The index-backed append calls this directly.
  */
 export function deriveClaimEdgesFrom(state: ClaimEdgeState, incoming: ReadonlyArray<ClaimRecord>): ClaimEdgeRecordV1[] {
-	for (const claim of incoming) foldSweepRunLayout(state.layouts, claim);
-	const layouts = state.layouts;
 	const added: ClaimEdgeRecordV1[] = [];
 	for (const claim of incoming) {
 		if (state.known.has(claim.id)) continue;
 		const subject = claimEdgeSubject(claim);
 		const key = subject.pins;
-		const identity = edgeIdentity(claim, layouts);
+		const identity = edgeIdentity(claim);
 		const sameCheck = state.subjects.filter(
-			(earlier) => earlier.kind === claim.kind && edgeIdentity(earlier, layouts) === identity,
+			(earlier) => earlier.kind === claim.kind && edgeIdentity(earlier) === identity,
 		);
 		const latest = key === null ? undefined : sameCheck.filter((earlier) => earlier.pins === key).at(-1);
 		if (latest !== undefined && latest.verdict !== claim.verdict) added.push(edge("contradicts", claim, latest));
@@ -348,14 +288,13 @@ export function overturnedAgreements(
 	const key = claimConditionsKey(later);
 	const superseded = new Set(edges.filter((item) => item.kind === "supersedes").map((item) => item.to));
 	const laterIndex = claims.indexOf(later);
-	const layouts = sweepRunLayouts(claims);
 	return claims
 		.slice(0, laterIndex < 0 ? claims.length : laterIndex)
 		.filter(
 			(claim) =>
 				claim.verdict === "agrees" &&
 				claim.kind === later.kind &&
-				edgeIdentity(claim, layouts) === edgeIdentity(later, layouts) &&
+				edgeIdentity(claim) === edgeIdentity(later) &&
 				!superseded.has(claim.id) &&
 				claimConditionsKey(claim) === key,
 		);

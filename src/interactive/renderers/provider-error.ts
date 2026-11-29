@@ -48,8 +48,8 @@ function terminalSafePrefix(value: string, limit: number): string {
 }
 
 /**
- * Transport plumbing has a plain sentence, for the rows that have no failure class to word it from: a retry attempt, or a
- * session saved before failures carried one. The original stays in the diagnostic.
+ * Transport plumbing has a plain sentence, for the rows that have no failure class to word it from, such as a retry
+ * attempt. The original stays in the diagnostic.
  */
 const PLAIN_TRANSPORT_FAILURES: ReadonlyArray<readonly [RegExp, string]> = [
 	[/Provider stream ended before a finish reason/iu, "The connection dropped before the reply finished."],
@@ -82,7 +82,7 @@ export function presentProviderError(value: string, options: { remedyStated?: bo
 	// window, so a long diagnostic is matched on its bounded tail instead.
 	const beyondScan = value.length > SCAN_LIMIT;
 	const routeParts = (beyondScan ? providerErrorEvidence(value.slice(-ROUTE_ADVICE_TAIL)) : available).match(
-		/\n\n((LiteLLM route [^\n]+ failed\.) (?:PanCode|PanCode) did not (?:retry or )?(substitute another model); (select a different route with \/model, then resend\.))$/,
+		/\n\n((LiteLLM route [^\n]+ failed\.) PanCode did not (substitute another model); (select a different route with \/model, then resend\.))$/,
 	);
 	const routeAdvice = routeParts?.[1];
 	const sample =
@@ -161,9 +161,8 @@ export function presentProviderError(value: string, options: { remedyStated?: bo
 export interface ProviderFailureRoute {
 	connectionId: string;
 	url?: string;
-	/** Absent on a session saved before failures carried their class; the advice then stays general. */
-	stage?: string;
-	errorClass?: string;
+	stage: string;
+	errorClass: string;
 	partialReply?: boolean;
 	/** The call carried no credential: the connection declares none, so the endpoint got PanCode's local placeholder key. */
 	noCredential?: boolean;
@@ -188,11 +187,12 @@ export function readProviderFailureRoute(value: unknown): ProviderFailureRoute |
 		| null
 		| undefined;
 	if (typeof route?.connectionId !== "string" || route.connectionId.length === 0) return null;
+	if (typeof route.stage !== "string" || typeof route.errorClass !== "string") return null;
 	return {
 		connectionId: route.connectionId,
 		...(typeof route.url === "string" && route.url.length > 0 ? { url: route.url } : {}),
-		...(typeof route.stage === "string" ? { stage: route.stage } : {}),
-		...(typeof route.errorClass === "string" ? { errorClass: route.errorClass } : {}),
+		stage: route.stage,
+		errorClass: route.errorClass,
 		...(route.partialReply === true ? { partialReply: true } : {}),
 		...(route.noCredential === true ? { noCredential: true } : {}),
 		...(typeof route.projectFile === "string" && route.projectFile.length > 0 ? { projectFile: route.projectFile } : {}),
@@ -232,7 +232,7 @@ function httpStatusOf(errorClass: string): number | null {
  * text, which is then what the block leads with: a refused admission and a budget wait are already in PanCode's words.
  */
 export function providerFailureHeadline(route: ProviderFailureRoute): string | null {
-	const errorClass = route.errorClass ?? "";
+	const { errorClass } = route;
 	const status = httpStatusOf(errorClass);
 	if (route.stage === "auth") {
 		if (status !== null)
@@ -280,7 +280,7 @@ function admissionRailCause(reason: string | undefined, errorClass: string): Pro
 export function providerFailureRailFacts(
 	route: ProviderFailureRoute & { reason?: string },
 ): ProviderFailureRailFacts | null {
-	const errorClass = route.errorClass ?? "";
+	const { errorClass } = route;
 	const status = httpStatusOf(errorClass);
 	if (route.stage === "admission") return { cause: admissionRailCause(route.reason, errorClass) };
 	if (route.stage === "auth") {
@@ -328,7 +328,7 @@ export function providerFailureRailFacts(
 /** What failed, what was kept and the next step, worded for this failure rather than for every failure. */
 export function providerFailureAdvice(route: ProviderFailureRoute, text?: string): string {
 	const configure = `pancode configure --id ${route.connectionId}`;
-	const errorClass = route.errorClass ?? "";
+	const { errorClass } = route;
 	if (route.stage === "auth") {
 		if (errorClass === "credential_refused") return `${SWITCH_ROUTE}.`;
 		if (route.noCredential === true && httpStatusOf(errorClass) !== null)

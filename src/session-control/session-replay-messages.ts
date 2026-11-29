@@ -544,7 +544,7 @@ export interface ReplayToolResult {
 	isError: boolean;
 	durationMs?: number;
 	resultSummary?: Record<string, unknown>;
-	/** Persisted admission verdict; absent on history written before it was recorded. */
+	/** Persisted admission verdict; absent when the tool event carried none. */
 	outcome?: string;
 	blockReason?: string;
 	/** Admission's action class; an unknown dynamic tool is classified by it, live and on replay. */

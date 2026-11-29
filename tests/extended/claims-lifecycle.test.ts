@@ -168,16 +168,15 @@ describe("claims lifecycle (#406)", () => {
 				pass.text,
 				`numeric-compare check 'stats': 1 key agreed with reference ref/stats.json sha256:aaaaaaaaaaaa within the declared tolerance (relative<=1e-9 must hold), at commit cccccccccccc on ${process.platform}/${process.arch}, node ${process.version}, command \`python3 stats.py\`.`,
 			);
-			// A claim recorded before platform existed says so rather than inventing one.
-			const { platform: _platform, ...older } = pass.conditions;
-			const { claimText } = await import("../../src/domains/claims/index.js");
-			match(claimText("stats", older, true), /platform not recorded/u);
-			// Platform is recorded, not pinned: an older claim without it still contradicts a newer failure.
-			const legacy = { ...pass, conditions: older } as ClaimRecord;
+			// Platform is recorded, not pinned: a pass on another host still contradicts a failure here.
+			const elsewhere = {
+				...pass,
+				conditions: { ...pass.conditions, platform: { os: "other", arch: "other", nodeVersion: "v0.0.0" } },
+			} as ClaimRecord;
 			const failure = claimAt(pass.project, false, "c".repeat(40), "2026-11-06T00:00:02.000Z");
 			const { deriveClaimEdges } = await import("../../src/domains/claims/index.js");
 			assert.deepEqual(
-				deriveClaimEdges({ claims: [legacy], edges: [] }, [failure]).map((edge) => edge.kind),
+				deriveClaimEdges({ claims: [elsewhere], edges: [] }, [failure]).map((edge) => edge.kind),
 				["contradicts"],
 			);
 		} finally {

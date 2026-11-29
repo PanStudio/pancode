@@ -122,9 +122,6 @@ function applyImageTransportResolution(caps: CapabilityFlags, runtimeId: string)
  * ranked by `mergeCapabilities`: a live yes or no decides tools, vision and
  * reasoning, and an operator value only fills what the server left silent.
  *
- * When older test doubles do not provide `probeCapabilities`, fall back to the
- * pre-merged `status.capabilities` for the connection-default model.
- *
  * `options.detectedReasoning` lets callers feed in a per-model reasoning probe
  * result so /thinking and the model picker reflect what the loaded model can
  * actually do, without baking the detection into the runtime defaults.

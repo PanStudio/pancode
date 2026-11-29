@@ -77,11 +77,8 @@ export interface NumericClaimConditions {
 	trackedTreeClean?: boolean;
 	/** Host verification's digest of HEAD plus the working-tree content the check saw. */
 	treeFingerprint?: string;
-	/**
-	 * The host the check ran on. Recorded, never pinned: claims recorded before it existed keep their pins, so an
-	 * upgrade supersedes nothing. Absent on those older claims, whose text then says the platform was not recorded.
-	 */
-	platform?: ClaimPlatform;
+	/** The host the check ran on. Recorded, never pinned. */
+	platform: ClaimPlatform;
 	keys: Array<{ key: string; passed: boolean; failed: NumericFailureReason[] }>;
 	keysOmitted: number;
 }
