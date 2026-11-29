@@ -13,6 +13,7 @@ import { ENVELOPE_SEAT_BELT, envelopeLines } from "../domains/extensions/envelop
 import { readExtensionInstallRecord } from "../domains/extensions/index.js";
 import {
 	confirmHubRemote,
+	copyHubProject,
 	type HubEntry,
 	hubEntryDrift,
 	hubEntryPublisher,
@@ -110,6 +111,9 @@ Search: list and search are pack-oriented; --kind and a query also match what
   pancode-test) unless installed; --all lists them.
 Updates: a copy behind its catalog row says so; update --all brings every such
   copy forward except extensions, which are reviewed one at a time.
+New: hub new copies a plugin's project folder (a course kit, a starter
+  project) into a new or empty directory, checked against the digest its
+  manifest pins, then installs the plugin there at project scope.
 Import: reads a portable, Claude Code or Codex plugin, or a bare skill directory,
   from a path or GitHub tree URL into a foreign-trust pack; it never activates
   hooks, MCP, LSP or scripts.
@@ -225,6 +229,7 @@ const HUB_COMMANDS: ReadonlyArray<string> = [
 	"inspect",
 	"inventory",
 	"list",
+	"new",
 	"package",
 	"pin",
 	"push",
@@ -488,6 +493,39 @@ interface HubCommandOptions {
  * One reviewed plan and its outcome lines; the caller decides what follows them. A committed update also
  * returns its pack's CHANGELOG.md sections newer than the version it replaced, up to the one it wrote.
  */
+async function runHubNew(parsed: Parsed, options: HubCommandOptions, emit: (value: unknown) => void): Promise<number> {
+	const [ref, dir] = parsed.positional;
+	if (!ref || !dir || parsed.positional.length !== 2)
+		throw new Error("hub new requires a pack reference and a directory");
+	if (parsed.scope === "user") throw new Error("hub new installs the plugin into the new project; drop --user");
+	const copy = copyHubProject(ref, dir, options);
+	let step: ReturnType<typeof runLifecycleStep>;
+	try {
+		step = runLifecycleStep("install", copy.ref, "project", parsed, { ...options, cwd: copy.target });
+	} catch (error) {
+		copy.discard();
+		throw error;
+	}
+	const binaries = step.ok
+		? await syncHubPackBinaries(step.apply, copy.target, (message) => {
+				if (!parsed.json) process.stderr.write(`${message}\n`);
+			})
+		: [];
+	for (const failure of binaries) printError(`a pinned program did not download: ${failure}`);
+	if (!step.ok) copy.discard();
+	if (parsed.json)
+		emit({
+			...lifecycleJson("install", step.plan, step.apply, step.ok, null),
+			project: copy.target,
+			folder: copy.folder,
+		});
+	else if (step.ok)
+		printOk(
+			`created ${copy.target} from the ${copy.folder} folder of ${ref}; next: cd into it and start pancode there (the first start asks you to review the project's settings once with /trust)`,
+		);
+	return step.ok && binaries.length === 0 ? 0 : 1;
+}
+
 function runLifecycleStep(
 	operation: HubOperation,
 	ref: string,
@@ -686,7 +724,7 @@ async function executeHubCommand(
 		writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: parsed.json });
 		return 2;
 	}
-	if (["install", "update", "list"].includes(parsed.command)) {
+	if (["install", "update", "list", "new"].includes(parsed.command)) {
 		// A refusal leaves the kept index in place; the command continues from it.
 		const note = await autoRefreshRemoteIndex().catch((err: unknown) =>
 			err instanceof Error ? err.message : String(err),
@@ -955,6 +993,7 @@ async function executeHubCommand(
 			else for (const item of results) printDrift(`${item.kind}:${item.id} (${item.scope})`, item);
 			return results.some((item) => item.status !== "clean") ? 1 : 0;
 		}
+		if (parsed.command === "new") return await runHubNew(parsed, options, emit);
 		if (!ref || parsed.positional.length !== 1)
 			throw new Error(`hub ${parsed.command} requires one path or pack reference`);
 		if (parsed.command === "register") {

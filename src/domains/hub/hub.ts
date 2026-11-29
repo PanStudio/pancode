@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { readSettings, updateSettings } from "../../core/config.js";
@@ -39,6 +39,7 @@ import {
 	type PluginMutationResult,
 	type PluginScope,
 	pluginContentDigest,
+	projectFolderDigest,
 	readPluginInstallRecord,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
@@ -48,6 +49,7 @@ import {
 	installedCopiesNamed,
 	listInstalledHubPacks as listInstalledPlugins,
 	readHubInstallRecord,
+	readHubManifest,
 } from "./hub-packs.js";
 import { remoteIndexRows } from "./hub-trust.js";
 import { type HubPackValidationResult, validateHubPack } from "./hub-validation.js";
@@ -525,8 +527,8 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 			expectedId: plan.entry.name,
 			...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
 			...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
-			// The staged root is a working copy; the record keeps the catalog or local source an update resolves.
-			source: plan.entry.sourceUrl,
+			// The staged root is a working copy; the record keeps the catalog ref or local source an update resolves.
+			source: hubPlanOrigin(plan).source,
 			origin: hubPlanOrigin(plan),
 			publisher: hubEntryPublisher(plan.entry),
 		});
@@ -549,19 +551,22 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 	});
 }
 
+/**
+ * Where a copy came from, as its install record keeps it. A catalog copy whose
+ * row resolved to a directory on this machine keeps its catalog ref instead of
+ * that path: an update resolves the catalog again, and a project's state then
+ * holds no path of the machine that installed it. A URL source stays as is.
+ */
 function hubPlanOrigin(plan: HubInstallPlan): {
 	kind: "catalog" | "github" | "local";
 	source: string;
 	commit?: string;
 } {
+	const catalog = plan.entry.origin === "catalog" || plan.entry.origin === "index";
 	return {
-		kind:
-			plan.entry.origin === "catalog" || plan.entry.origin === "index"
-				? "catalog"
-				: parsePluginGithubSource(plan.entry.sourceUrl)
-					? "github"
-					: "local",
-		source: plan.entry.sourceUrl,
+		kind: catalog ? "catalog" : parsePluginGithubSource(plan.entry.sourceUrl) ? "github" : "local",
+		source:
+			catalog && !/^[a-z][a-z0-9+.-]*:\/\//iu.test(plan.entry.sourceUrl) ? hubEntryRef(plan.entry) : plan.entry.sourceUrl,
 		...(plan.commit ? { commit: plan.commit } : {}),
 	};
 }
@@ -585,6 +590,68 @@ export function installHubPlan(plan: HubInstallPlan): HubInstallResult {
 }
 
 /** Existing paths beat catalog IDs, including a directory named like a curated plugin. */
+export interface HubProjectCopy {
+	/** The pack ref to install into the new project: an absolute path for a local pack, else as given. */
+	ref: string;
+	target: string;
+	folder: string;
+	/** Undo the copy: removes the folder when `hub new` created it, else empties it again. */
+	discard: () => void;
+}
+
+/**
+ * `hub new`: copy a plugin's declared project folder into a new or empty
+ * directory, verified against the digest its manifest pins, before the plugin
+ * is installed there at project scope. Refuses a pack without a project
+ * folder and a target that holds anything.
+ */
+export function copyHubProject(
+	ref: string,
+	targetDir: string,
+	options: { cwd?: string; catalog?: string } = {},
+): HubProjectCopy {
+	const cwd = options.cwd ?? process.cwd();
+	const target = path.resolve(cwd, targetDir);
+	const local = pluginLocalPath(ref, cwd);
+	const installRef = existsSync(local) ? local : ref;
+	const entry = resolveHubPack(installRef, { cwd, ...(options.catalog ? { catalog: options.catalog } : {}) });
+	if (entry.kind !== "plugin") throw new Error(`${hubEntryRef(entry)} is not a plugin, so it carries no project folder`);
+	const created = !existsSync(target);
+	if (!created && (!statSync(target).isDirectory() || readdirSync(target).length > 0))
+		throw new Error(`${target} is not empty; hub new creates a project only in a new or empty directory`);
+	const plan = planHubInstall(entry, { cwd: target, scope: "project" });
+	try {
+		const project = readHubManifest(plan.sourceRoot as string).manifest?.pancode.project;
+		if (!project)
+			throw new Error(`${hubEntryRef(entry)} carries no project folder; use pancode hub install ${ref} --project`);
+		const source = path.join(plan.sourceRoot as string, project.path);
+		if (!existsSync(source) || projectFolderDigest(source) !== project.sha256)
+			throw new Error(`${hubEntryRef(entry)}: project ${project.path} is missing or does not match its pin`);
+		mkdirSync(target, { recursive: true });
+		const discard = (): void => {
+			if (created) rmSync(target, { recursive: true, force: true });
+			else for (const item of readdirSync(target)) rmSync(path.join(target, item), { recursive: true, force: true });
+		};
+		try {
+			for (const item of readdirSync(source))
+				cpSync(path.join(source, item), path.join(target, item), {
+					recursive: true,
+					verbatimSymlinks: true,
+					errorOnExist: true,
+					force: false,
+				});
+			if (projectFolderDigest(target) !== project.sha256)
+				throw new Error(`the copy of ${project.path} differs from its pin`);
+		} catch (error) {
+			discard();
+			throw error;
+		}
+		return { ref: installRef, target, folder: project.path, discard };
+	} finally {
+		releaseHubPlan(plan);
+	}
+}
+
 export function resolveHubPack(
 	source: string,
 	options: { cwd?: string; catalog?: string; catalogOnly?: boolean } = {},
