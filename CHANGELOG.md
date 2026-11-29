@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.9.3 - 2026-11-29
 
 PanCode 0.9.3 fixes a Linux sandbox failure in 0.9.2, makes `pancode doctor --fix` say what it repaired, and moves the signed hub index to pancode.dev. A stable release now also moves the npm `beta` tag.
