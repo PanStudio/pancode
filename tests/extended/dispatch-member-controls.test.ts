@@ -19,7 +19,7 @@ import {
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
 import { AdmissionCanceledError } from "../../src/domains/dispatch/admission-error.js";
-import type { DispatchBundleOptions } from "../../src/domains/dispatch/bundle.js";
+import type { DispatchBundleOptions } from "../../src/domains/dispatch/bundle-types.js";
 import {
 	capacityLeaseUsage,
 	readCapacityStateUnsafe,
