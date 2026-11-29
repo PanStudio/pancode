@@ -378,6 +378,48 @@ describe("tool argument generation bounds", () => {
 		strictEqual((delegated.worker.state.messages.at(-1) as AssistantMessage).stopReason, "stop");
 	});
 
+	it("stops arguments that keep streaming past a complete JSON value, and allows a short tail", async () => {
+		// cal_01a2248d-99db: a gateway chain whose ~1.9 kB object had closed, then 190 KB more nobody parsed.
+		const args = {
+			steps: Array.from({ length: 34 }, (_, index) => ({ tool: "read", path: `src/m${index}.ts`, note: 'a "}" b' })),
+		};
+		const closed = JSON.stringify(args);
+		ok(closed.length > 1800 && closed.length < 2200);
+		const run = (tail: string[]) => {
+			let observedSignal: AbortSignal | undefined;
+			const source = createAssistantMessageEventStream();
+			const partial = toolTurn("chain", args);
+			const guarded = guardToolArgumentStream(
+				MODEL,
+				{ messages: [] },
+				undefined,
+				(options) => {
+					observedSignal = options.signal;
+					return source;
+				},
+				() => 0,
+			);
+			source.push({ type: "start", partial });
+			// Fragments split inside strings and around the escaped brace, as a provider delivers them.
+			for (let at = 0; at < closed.length; at += 97)
+				source.push({ type: "toolcall_delta", contentIndex: 0, delta: closed.slice(at, at + 97), partial });
+			for (const delta of tail) source.push({ type: "toolcall_delta", contentIndex: 0, delta, partial });
+			source.push({ type: "done", reason: "toolUse", message: partial });
+			return { guarded, signal: () => observedSignal };
+		};
+
+		const runaway = run(Array.from({ length: 200 }, (_, index) => `, {"tool": "grep", "pattern": "step ${index}"}\n`));
+		const stopped = await runaway.guarded.result();
+		strictEqual(stopped.stopReason, "aborted");
+		ok(stopped.errorMessage?.includes("after they formed a complete JSON value"), stopped.errorMessage);
+		ok(stopped.errorMessage?.includes("No tools from this response were executed"));
+		strictEqual(runaway.signal()?.aborted, true);
+		deepStrictEqual(callSettlementFromMessage(stopped, "none").stop, { reason: "aborted", failure: "generation_guard" });
+
+		const settled = run(["\n", " ".repeat(4000)]);
+		strictEqual((await settled.guarded.result()).stopReason, "toolUse");
+	});
+
 	it("rejects oversized terminal-only tool arguments too", async () => {
 		const source = createAssistantMessageEventStream();
 		const guarded = guardToolArgumentStream(MODEL, { messages: [] }, undefined, () => source);
