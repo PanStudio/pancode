@@ -68,7 +68,9 @@ The validator is `validateBoardView` and `parseBoardView` in [board-view.ts](../
 
 `/view board` lists each view, and once a view is opened it lists every distinct `open` word of its status and table rows as a child entry titled `<view> › <row label or first cell>`, so every level is reachable without the dock ([board-views.ts](../../src/session-control/board-views.ts)).
 
-The whole document is at most 512 KiB. A command that prints more is refused, not cut. In this build the layout draws an image section as its `alt` text above its path (and cell and output for a notebook), not as a picture.
+The whole document is at most 512 KiB. A command that prints more is refused, not cut.
+
+The layout draws an image section as its `alt` text above its path (and cell and output for a notebook) and marks that first row with the image's locator, so a surface that can draw pictures puts one there and keeps the path as its caption. The dock pane decodes the PNG, JPEG, GIF or WebP file (at most 8 MiB), or the notebook output, off the render path and redraws when it lands, at most 18 rows tall ([board-images.ts](../../src/cli/board-images.ts)). It sends Kitty graphics when pi-tui reports Kitty and, inside herdr, the terminal around herdr draws them (Kitty or Ghostty); otherwise it draws half-block cells in the terminal's colors. SVG, and a 16-color or colorless terminal, keep the text rows. `/view board` keeps the text rows. The desktop app draws the picture itself ([PanCode on the desktop](../guide/gui.md#board)).
 
 ## Board facts
 

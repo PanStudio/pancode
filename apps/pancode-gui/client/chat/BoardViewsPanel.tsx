@@ -371,6 +371,7 @@ function DatasetPreviewTable({
 			{data?.status === "table" ? (
 				<>
 					<p className="board-preview__note">
+						{data.sheet !== undefined ? `Sheet ${data.sheet}. ` : ""}
 						{`First ${data.rows.length.toLocaleString("en-US")} ${data.rows.length === 1 ? "row" : "rows"}`}
 						{data.rowsTotal !== undefined
 							? ` of ${data.rowsExact ? "" : "at least "}${data.rowsTotal.toLocaleString("en-US")}`

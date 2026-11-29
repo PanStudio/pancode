@@ -66,7 +66,8 @@ are.
 
 In a terminal with panes, `Alt+K` or `/board` opens the
 [board dock](panes-and-files.md#the-board-dock) to the right of the session.
-It shows views: documents of checks, tables, key facts and image references.
+It shows views: documents of checks, tables, key facts and pictures of the
+figures a turn produced.
 PanCode's own views are Data, Chart and Experiment, built from the
 [board facts](#board-facts) below; a pack can add more, such as the classroom
 kit's Lab view. `Tab` in the pane cycles views, `Enter`
@@ -74,6 +75,10 @@ opens a row one level down, `r` runs the view again, and a view marked to
 refresh on turns runs again by itself after a turn that changed files. Without
 panes, `/view board` lists the same views, previews each one, and lists the
 rows that open below the view you open.
+
+In the desktop app the same views are the Board drill-in of a task, and the
+figures a turn produced appear under its answer
+([Board](gui.md#board)).
 
 A pack adds a view by declaring a command that prints one
 [`pancode.board.view/v1`](../architecture/board-views.md#the-view-document-pancodeboardviewv1)
@@ -172,7 +177,11 @@ pandas, Greek labs with starter notebooks, reference numbers in `controls/`,
 and `tools/check.py`, which recomputes a lab's numbers and prints OK or DIFF for
 each. The kit declares a board view, Lab, that runs `uv run python tools/check.py
 --json`: the course overview, whose rows open one lab's checks, refreshed after
-every turn that changed files. Its full contents are in
+every turn that changed files. A second view, Class, is for the instructor: it
+runs `tools/class_board.py --json submissions` on the `submissions/` folder of
+student folders or ZIP files and shows one row per submission with each lab
+passed, failed or not run, opening to that submission's labs, failed checks and
+missing files. It runs only on the refresh key and never runs student code. Its full contents are in
 [Data analytics packs](panhub.md#data-analytics-packs).
 
 For a class, `node scripts/build-classroom-zip.mjs --out course.zip` in a
