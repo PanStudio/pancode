@@ -4,7 +4,7 @@
  * The board's facts: `pancode.board.fact/v1` files analysis code writes under `.pancode/facts/`, and the collector
  * that records the figures and datasets a turn produced.
  */
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -184,7 +184,16 @@ test("views: Data, Chart and Experiment documents validate, with and without fac
 		.find((view) => view.id === "experiment")
 		?.load();
 	const runs = experiment?.sections.find((section) => section.kind === "status");
-	deepStrictEqual(runs?.kind === "status" ? runs.rows.map((row) => [row.label, row.state, row.open]) : null, [
-		["★ DecisionTreeClassifier → Loss", "fail", "e0"],
+	deepStrictEqual(runs?.kind === "status" ? runs.rows.map((row) => [row.label, row.state]) : null, [
+		["★ DecisionTreeClassifier → Loss", "fail"],
 	]);
+	// The word names the run, not its place in a newest-first list, so a drilled-in pane keeps its run.
+	const word = runs?.kind === "status" ? runs.rows[0]?.open : undefined;
+	match(word ?? "", /^e[0-9a-f]{10}$/u);
+	const drilled = await boardFactViews({ cwd: root, sessionId: null })
+		.find((view) => view.id === "experiment")
+		?.load(word);
+	ok(
+		drilled?.sections.some((section) => section.kind === "keyValue" && section.rows.some((row) => row.key === "Target")),
+	);
 });

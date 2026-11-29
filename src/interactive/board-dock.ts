@@ -216,7 +216,8 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 			dock: { slot: "board", ...(deps.getBoardRatio ? { share: deps.getBoardRatio() } : {}) },
 			...(asciiOnly() ? { env: { PANCODE_ASCII: "1" } } : {}),
 			onFailure: (failure: MuxPaneOpenFailure) => {
-				reason = `cannot open the board dock: ${failure.message || "the pane host gave no reason"}`;
+				// The same views stay one command away when the pane will not fit.
+				reason = `cannot open the board dock: ${failure.message || "the pane host gave no reason"}. /view board shows the same views here`;
 			},
 		});
 		return ref === null ? { reason } : { opened: true };
@@ -256,7 +257,10 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 				},
 			});
 			if (ref === null)
-				return { status: "unavailable", reason: `the board dock stayed hidden: ${reason ?? "the pane host refused"}` };
+				return {
+					status: "unavailable",
+					reason: `the board dock stayed hidden: ${reason ?? "the pane host refused"}. /view board shows the same views here`,
+				};
 			notifyVisibility();
 			return { status: "shown" };
 		}

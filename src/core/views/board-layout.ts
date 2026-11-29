@@ -216,7 +216,9 @@ function sectionRows(section: BoardSection, options: BoardLayoutOptions): BoardR
 			return tableRows(section, options);
 		case "image":
 			return [
-				{ spans: [span(`${glyphs.image} `, "artifactAction"), span(measure.fit(section.alt, width - 2), "body")] },
+				...measure.wrap(section.alt, Math.max(1, width - 2)).map((line, index) => ({
+					spans: [span(index === 0 ? `${glyphs.image} ` : "  ", "artifactAction"), span(line, "body")],
+				})),
 				{
 					spans: [
 						span("  ", "workspacePath"),
@@ -245,14 +247,15 @@ export function layoutBoardView(document: BoardViewDocument, options: BoardLayou
 	const width = Math.max(1, options.width);
 	const sized = { ...options, width };
 	const { measure } = options;
-	const rows: BoardRow[] = [{ spans: [span(measure.fit(document.title, width), "heading")] }];
+	const rows: BoardRow[] = measure.wrap(document.title, width).map((line) => ({ spans: [span(line, "heading")] }));
 	if (document.subtitle !== undefined)
 		for (const line of measure.wrap(document.subtitle, width)) rows.push({ spans: [span(line, "secondaryDescription")] });
 	if (document.updatedAt !== undefined)
 		rows.push({ spans: [span(measure.fit(boardUpdatedWords(document.updatedAt, options.now), width), "metadata")] });
 	for (const section of document.sections) {
 		rows.push({ spans: [] });
-		if (section.title !== undefined) rows.push({ spans: [span(measure.fit(section.title, width), "sectionHeading")] });
+		if (section.title !== undefined)
+			for (const line of measure.wrap(section.title, width)) rows.push({ spans: [span(line, "sectionHeading")] });
 		rows.push(...sectionRows(section, sized));
 	}
 	return rows;
