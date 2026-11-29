@@ -459,7 +459,7 @@ A project `.pancode/safety.yaml` (found by walking up from the working directory
 | `commands` and `tasks` | Commands that run without an ask, each with `id`, `command`, optional `cwd`, `timeoutMs`, `maxOutputBytes`, `actionClass`, `shellOperators` (`deny` or `allow`), `env` (`mode: none` or `allowlist`), `requireConfirmation`, `rationale`, `owner` and `comment`. |
 | `zeroAccessPaths`, `readOnlyPaths`, `noWritePaths`, `noDeletePaths` | Extra path entries, relative to the policy root. These are the operator rules that hold at `yolo`. |
 | `disableDefaultPathPolicy` | Drops the built-in path defaults. |
-| `informationFlow` | Source rules, recipient groups and pinned targets. See [information flow](../guide/information-flow.md). |
+| `informationFlow` | Source rules, recipient groups and pinned connections. See [information flow](../guide/information-flow.md). |
 
 Unknown keys make the policy invalid. A policy takes effect only after the operator approves its exact bytes; see [Project trust](#project-trust). An unapproved policy grants nothing and its parse errors never block execution, but its `informationFlow` sources keep labeling what they name.
 

@@ -16,28 +16,28 @@ pancode config trust safety --revoke
 
 Restart PanCode after approving. An unapproved edit can only forbid more.
 
-Recipients can be a pinned model target, an exact endpoint, an origin, a pinned MCP server, or a named group. Follow [the tutorial](/tutorials/information-flow-rules.html) for a complete worked policy.
+Recipients can be a pinned model connection, an exact endpoint, an origin, a pinned MCP server, or a named group. Follow [the tutorial](/tutorials/information-flow-rules.html) for a complete worked policy.
 
 ## Example policy
 
-This policy keeps content under `secrets/` on one local model target:
+This policy keeps content under `secrets/` on one local model connection:
 
 ```yaml
 version: 1
 informationFlow:
-  targets:
+  connections:
     local:
       runtime: llamacpp
       endpoint: http://127.0.0.1:8080/v1
   recipients:
-    private-models: ["target:local"]
+    private-models: ["connection:local"]
   sources:
     - id: secrets-local
       paths: [secrets/]
       recipients: ["group:private-models"]
 ```
 
-After approval and restart, reading `secrets/notes.txt` labels the session. Requests to the `local` target still go out; switching to a cloud target refuses the next request before it sends. `recipients: []` forbids every transfer.
+After approval and restart, reading `secrets/notes.txt` labels the session. Requests to the `local` connection still go out; switching to a cloud connection refuses the next request before it sends. `recipients: []` forbids every transfer.
 
 The first `config trust safety` command is read-only and prints the digest to approve. After `--revoke`, rules left in the file label content without allowing any recipient.
 
@@ -56,6 +56,6 @@ A refusal names the rule, the source path or tool, the requested destination, an
 | Destination is outside the rule's recipients | Switch to an allowed destination, or start a new session |
 | Rule was unapproved when content was read | Approve the exact bytes and restart |
 | Approved rule names no recipient | Start a new session for work that must leave |
-| Runtime cannot admit its own model requests | Use a native HTTP target, or add its pinned target to every rule |
+| Runtime cannot admit its own model requests | Use a native HTTP connection, or add its pinned connection to every rule |
 
-Claude Code, Codex, and other external runtimes are refused whenever a rule does not allow their pinned target. At `yolo`, mediated outbound tools skip the label check, but model requests are still checked.
+Claude Code, Codex, and other external runtimes are refused whenever a rule does not allow their pinned connection. At `yolo`, mediated outbound tools skip the label check, but model requests are still checked.

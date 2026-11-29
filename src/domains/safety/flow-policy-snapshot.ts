@@ -76,11 +76,11 @@ function isFlowMcpBinding(value: unknown): boolean {
 }
 
 function isFlowInput(value: unknown): value is InformationFlowPolicyInput {
-	if (!isRecord(value) || !isRecord(value.groups) || !isRecord(value.targets) || !isRecord(value.mcp)) return false;
+	if (!isRecord(value) || !isRecord(value.groups) || !isRecord(value.connections) || !isRecord(value.mcp)) return false;
 	if (!Array.isArray(value.sources)) return false;
 	if (!Object.values(value.groups).every(isStringArray)) return false;
 	if (
-		!Object.values(value.targets).every(
+		!Object.values(value.connections).every(
 			(t) => isRecord(t) && typeof t.runtime === "string" && typeof t.endpoint === "string",
 		)
 	)

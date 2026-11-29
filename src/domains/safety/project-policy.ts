@@ -7,9 +7,9 @@ import { sha256Hex } from "../../core/hash.js";
 import { isRecord } from "../../core/type-guards.js";
 import { ACTION_CLASSES, type ActionClass } from "./action-classifier.js";
 import type {
+	FlowConnectionBinding,
 	FlowMcpBinding,
 	FlowSourceRuleInput,
-	FlowTargetBinding,
 	InformationFlowPolicyInput,
 } from "./information-flow.js";
 import { EMPTY_INFORMATION_FLOW_INPUT, flowEndpointIdentity, isFlowRecipientRef } from "./information-flow.js";
@@ -63,8 +63,8 @@ const ROOT_KEYS = new Set([
 	"informationFlow",
 	...PATH_POLICY_KEYS,
 ]);
-const INFORMATION_FLOW_KEYS = new Set(["recipients", "targets", "mcp", "sources"]);
-const FLOW_TARGET_KEYS = new Set(["runtime", "endpoint"]);
+const INFORMATION_FLOW_KEYS = new Set(["recipients", "connections", "mcp", "sources"]);
+const FLOW_CONNECTION_KEYS = new Set(["runtime", "endpoint"]);
 const FLOW_MCP_KEYS = new Set(["command", "args", "cwd", "env"]);
 const FLOW_MCP_REMOTE_KEYS = new Set(["url"]);
 const FLOW_SOURCE_KEYS = new Set(["id", "paths", "tools", "recipients"]);
@@ -194,7 +194,7 @@ function validateProjectSafetyPolicy(value: unknown, policyPath: string, hash: s
 }
 
 /**
- * `informationFlow.targets` pins each approvable inference target to one
+ * `informationFlow.connections` pins each approvable inference connection to one
  * runtime and one endpoint; `informationFlow.recipients` names groups of
  * exact destinations; `informationFlow.sources` lists the restricted sources
  * and who may receive their content. Paths follow the path-policy rules
@@ -224,13 +224,13 @@ function parseInformationFlow(value: unknown, errors: string[]): InformationFlow
 			}
 		}
 	}
-	const targets: Record<string, FlowTargetBinding> = {};
-	if (value.targets !== undefined) {
-		if (!isRecord(value.targets)) {
-			errors.push("informationFlow.targets must be a mapping of connection id to { runtime, endpoint }");
+	const connections: Record<string, FlowConnectionBinding> = {};
+	if (value.connections !== undefined) {
+		if (!isRecord(value.connections)) {
+			errors.push("informationFlow.connections must be a mapping of connection id to { runtime, endpoint }");
 		} else {
-			for (const [id, raw] of Object.entries(value.targets)) {
-				const label = `informationFlow.targets.${id}`;
+			for (const [id, raw] of Object.entries(value.connections)) {
+				const label = `informationFlow.connections.${id}`;
 				if (!ID_RE.test(id)) {
 					errors.push(`${label}: connection id must match ${ID_RE}`);
 					continue;
@@ -240,7 +240,7 @@ function parseInformationFlow(value: unknown, errors: string[]): InformationFlow
 					continue;
 				}
 				for (const key of Object.keys(raw)) {
-					if (!FLOW_TARGET_KEYS.has(key)) errors.push(`${label}: unknown key '${key}'`);
+					if (!FLOW_CONNECTION_KEYS.has(key)) errors.push(`${label}: unknown key '${key}'`);
 				}
 				const runtime = stringField(raw, "runtime", label, errors);
 				const endpoint = stringField(raw, "endpoint", label, errors);
@@ -248,7 +248,7 @@ function parseInformationFlow(value: unknown, errors: string[]): InformationFlow
 					errors.push(`${label}.endpoint must be an absolute http(s) URL or 'none'`);
 					continue;
 				}
-				if (runtime !== undefined && endpoint !== undefined) targets[id] = { runtime, endpoint };
+				if (runtime !== undefined && endpoint !== undefined) connections[id] = { runtime, endpoint };
 			}
 		}
 	}
@@ -330,8 +330,8 @@ function parseInformationFlow(value: unknown, errors: string[]): InformationFlow
 			if (ref.startsWith("group:") && !Object.hasOwn(groups, ref.slice("group:".length))) {
 				errors.push(`${owner} names unknown recipient group '${ref}'`);
 			}
-			if (ref.startsWith("target:") && !Object.hasOwn(targets, ref.slice("target:".length))) {
-				errors.push(`${owner} names '${ref}' without an informationFlow.targets binding`);
+			if (ref.startsWith("connection:") && !Object.hasOwn(connections, ref.slice("connection:".length))) {
+				errors.push(`${owner} names '${ref}' without an informationFlow.connections binding`);
 			}
 			if (ref.startsWith("mcp:") && !Object.hasOwn(mcp, ref.slice("mcp:".length))) {
 				errors.push(`${owner} names '${ref}' without an informationFlow.mcp binding`);
@@ -340,7 +340,7 @@ function parseInformationFlow(value: unknown, errors: string[]): InformationFlow
 	};
 	for (const [name, members] of Object.entries(groups)) checkRefs(members, `informationFlow.recipients.${name}`);
 	for (const rule of sources) checkRefs(rule.recipients, `informationFlow source '${rule.id}'`);
-	return { groups, targets, mcp, sources };
+	return { groups, connections, mcp, sources };
 }
 
 function parseRecipientList(value: unknown, label: string, errors: string[]): string[] | undefined {
@@ -353,7 +353,7 @@ function parseRecipientList(value: unknown, label: string, errors: string[]): st
 		const item = value[index];
 		if (typeof item !== "string" || !isFlowRecipientRef(item.trim())) {
 			errors.push(
-				`${label}[${index}] must be one of target:<id>, endpoint:<url>, origin:<scheme://host[:port]>, mcp:<server>, group:<name>`,
+				`${label}[${index}] must be one of connection:<id>, endpoint:<url>, origin:<scheme://host[:port]>, mcp:<server>, group:<name>`,
 			);
 			continue;
 		}

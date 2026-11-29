@@ -10,7 +10,7 @@ export interface FlowRestriction {
 	readonly sourceRef: string;
 	/**
 	 * Exact recipient identities the rule allowed at read time, groups and
-	 * target bindings already expanded. The restriction stays enforceable from
+	 * connection bindings already expanded. The restriction stays enforceable from
 	 * this snapshot when the live policy later drops or rewrites the rule.
 	 */
 	readonly recipients: ReadonlyArray<string>;
