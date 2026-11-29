@@ -352,10 +352,10 @@ export function createTurnContextFit(
 	};
 
 	/**
-	 * After compaction, cut the latest tool batch's largest text results (head and tail kept, a note between them) until
-	 * the continuation fits, so the model can ask for a narrower range instead of the turn ending on one oversized
-	 * observation. Only the outgoing messages change; the session record keeps the full result. Restores the messages and
-	 * returns false when no cut makes the request fit, so the guard's stop stands.
+	 * Cut the latest tool batch's largest text results (head and tail kept, a note between them) until the continuation
+	 * fits, so the model can ask for a narrower range instead of the turn ending on one oversized observation. Only the
+	 * outgoing messages change; the session record keeps the full result. Restores the messages and returns
+	 * `{ kind: "unfit" }` when no cut makes the request fit, so the guard's stop stands.
 	 */
 	const boundBatchToFit = (agentRuntime: AgentRuntime): BoundBatchOutcome => {
 		const before = agentRuntime.agent.state.messages;

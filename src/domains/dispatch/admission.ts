@@ -480,8 +480,8 @@ export function createCapacityAdmissionController(options: {
 	const requests = new Map<string, QueuedAdmission>();
 	/**
 	 * Granted leases awaiting their admit() continuation, by request id: one
-	 * pass can grant several requests that share an assignment (fleet members
-	 * share their root's lease) before any continuation runs.
+	 * pass can grant several requests (for example, fleet members taking their
+	 * own leases from their root's reservation) before any continuation runs.
 	 */
 	const acquired = new Map<string, CapacityLease>();
 	/** Leases this process still runs work under that the shared store no longer holds. */
