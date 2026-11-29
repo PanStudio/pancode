@@ -1091,6 +1091,7 @@ const hubRow = (row) => {
 		["Publisher", escapeHtml(row.publisher)],
 		["Licence", escapeHtml(row.licence)],
 		...(row.category ? [["Category", escapeHtml(row.category)]] : []),
+		...(row.requires ? [["Requires", row.requires.map(escapeHtml).join(", ")]] : []),
 		["Source", hubSource(row)],
 	]
 		.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`)

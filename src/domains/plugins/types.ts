@@ -203,6 +203,8 @@ export interface PluginInstallOptions extends PluginMutationOptions {
 	expectedKind?: HubEntryKind;
 	/** Who answers for the package; defaults to the GitHub owner of the origin, else local. */
 	publisher?: string;
+	/** The packs whose `requires` brought this one into the same install. */
+	requiredBy?: HubRequirementRef[];
 }
 
 /** One kind-aware publication seam for the hub and interop adapters. */
@@ -230,6 +232,8 @@ interface PluginInstallFacts {
 	contentDigest: string;
 	trust?: PackTrust;
 	publisher: string;
+	/** The packs whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */
+	requiredBy?: HubRequirementRef[];
 }
 
 export type PluginInstallRecord = PluginInstallFacts & { kind?: HubEntryKind };

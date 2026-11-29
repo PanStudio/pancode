@@ -204,7 +204,8 @@ export function resolveHubRequirements(entry: HubEntry, catalog: ReadonlyArray<H
 		for (const requirement of current.requires ?? []) {
 			if (!REQUIREMENT_PATTERN.test(requirement)) throw new Error("hub_requirement_malformed");
 			const dependency = byRef.get(requirement);
-			if (!dependency) throw new Error(`hub_requirement_missing: ${requirement}`);
+			if (!dependency)
+				throw new Error(`hub_requirement_missing: ${requirement}, which ${currentRef} requires, is in no hub index`);
 			visit(dependency);
 		}
 		visiting.pop();
@@ -237,6 +238,8 @@ export interface HubInstallPlan {
 	expectedEnvelopeDigest?: string | null;
 	/** The exact commit a remote source was fetched at. */
 	commit?: string;
+	/** The packs of the same install whose `requires` brought this one in; kept in its install record. */
+	requiredBy?: HubRequirementRef[];
 }
 
 export interface HubScopeOptions {
@@ -549,6 +552,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 		publisher: hubEntryPublisher(plan.entry),
 		// The tier is honoured only on rows from PanCode's own indexes; other rows keep the writer's default.
 		...(plan.entry.tier ? { trust: plan.entry.tier === "listed" ? ("foreign" as const) : ("trusted" as const) } : {}),
+		...(plan.requiredBy ? { requiredBy: plan.requiredBy } : {}),
 	});
 }
 

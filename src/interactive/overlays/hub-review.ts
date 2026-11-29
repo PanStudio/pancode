@@ -154,6 +154,8 @@ function afterwardsText(after: NonNullable<HubPlanStep["effectiveAfter"]>): stri
 function stepFacts(step: HubPlanStep, review: HubStepReview | undefined, detail: boolean): Fact[] {
 	const theme = pancodeTheme();
 	const facts: Fact[] = [{ label: "Pack", value: refWords(step.identity.ref) }];
+	if (step.requiredBy?.length)
+		facts.push({ label: "Required by", value: `the ${step.requiredBy.map(refWords).join(", the ")}` });
 	const versions = step.versions;
 	if (versions?.from && versions.to && versions.from !== versions.to)
 		facts.push({ label: "Version", value: `${versions.from} installed ${GLYPH.next} ${versions.to}` });

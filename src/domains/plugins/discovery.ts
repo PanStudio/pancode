@@ -7,7 +7,7 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
 import { evaluatePancodeCompatibility, isSemanticVersion } from "../extensions/compatibility.js";
-import { type HubRequirementRef, isHubComponentKind, isHubKind } from "./hub-types.js";
+import { type HubRequirementRef, isHubComponentKind, isHubKind, isPackRequirementRef } from "./hub-types.js";
 import { isProjectFolderName, PLUGIN_EXTENSION_KEY, pluginContentDigestWithCapture } from "./integrity.js";
 import type {
 	PancodePluginConfiguration,
@@ -148,7 +148,20 @@ function boardViews(value: unknown): { views: PluginBoardView[] } {
 	return { views };
 }
 
-function pancodeConfiguration(value: unknown, root: string): PancodePluginConfiguration {
+/** The packs a package needs installed beside it, each refusal naming the entry and why. */
+function packRequirements(value: unknown, name: string): void {
+	const at = `extensions["${PLUGIN_EXTENSION_KEY}"].requires`;
+	if (!Array.isArray(value)) throw new Error(`${at} must be a list of plugin:<name> or skill:<name> references`);
+	value.forEach((ref: unknown, index) => {
+		if (!isPackRequirementRef(ref))
+			throw new Error(`${at}[${index}]: ${JSON.stringify(ref)} is not a plugin:<name> or skill:<name> reference`);
+		// Plugins and skills share one install directory per scope, so either kind under this name is this pack.
+		if (ref.slice(ref.indexOf(":") + 1) === name) throw new Error(`${at}[${index}]: ${ref} names this pack itself`);
+		if (value.indexOf(ref) !== index) throw new Error(`${at}[${index}]: ${ref} is listed twice`);
+	});
+}
+
+function pancodeConfiguration(value: unknown, root: string, name: string): PancodePluginConfiguration {
 	if (value !== undefined && !isRecord(value)) throw new Error(`${PLUGIN_EXTENSION_KEY} must be an object`);
 	const raw: Record<string, unknown> = value ?? {};
 	requireKeys(
@@ -159,12 +172,7 @@ function pancodeConfiguration(value: unknown, root: string): PancodePluginConfig
 	if (value !== undefined && raw.manifestVersion !== 1) throw new Error("PanCode plugin manifestVersion must be 1");
 	const kind = raw.kind ?? "plugin";
 	if (!isHubKind(kind) || kind === "extension") throw new Error("package kind must be plugin or skill");
-	if (
-		raw.requires !== undefined &&
-		(!Array.isArray(raw.requires) ||
-			raw.requires.some((ref) => typeof ref !== "string" || !/^(plugin|skill):[a-z0-9][a-z0-9.-]*$/.test(ref)))
-	)
-		throw new Error("package requires must contain kind:name references");
+	if (raw.requires !== undefined) packRequirements(raw.requires, name);
 	let compatibility: PancodePluginConfiguration["compatibility"];
 	if (raw.compatibility !== undefined) {
 		if (!isRecord(raw.compatibility)) throw new Error("compatibility must be an object");
@@ -309,7 +317,7 @@ export function parsePluginManifest(raw: string, root: string): PluginManifest {
 	)
 		throw new Error("extensions must contain namespaced objects");
 	const extensions = value.extensions as Record<string, Record<string, unknown>> | undefined;
-	const pancode = pancodeConfiguration(extensions?.[PLUGIN_EXTENSION_KEY], root);
+	const pancode = pancodeConfiguration(extensions?.[PLUGIN_EXTENSION_KEY], root, value.name);
 	return { ...(value as unknown as Omit<PluginManifest, "pancode">), pancode };
 }
 
