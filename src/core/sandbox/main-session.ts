@@ -29,6 +29,7 @@ import {
 } from "../xdg.js";
 import { sandboxAvailability, sandboxNetworkIsolation, sandboxUsable } from "./availability.js";
 import type { EgressBridgePlan } from "./egress/bridge.js";
+import { egressSetupHelper } from "./egress/helper.js";
 import { egressGrants } from "./egress/policy.js";
 import { EGRESS_PROXY_PORT, egressProxyEnv } from "./egress/setup.js";
 import { mainSandboxEnvPolicy } from "./env-scrub.js";
@@ -1093,6 +1094,13 @@ function planMainSandboxLaunch(
 		};
 	}
 	const egress = mainLaunchEgress(policy, availability.backend, options.bridge === true);
+	const helper = egress === "proxied" ? egressSetupHelper() : null;
+	if (helper instanceof Error) {
+		return {
+			kind: "refused",
+			message: `sandbox: your session's commands reach the network only through PanCode's egress proxy, and ${helper.message}; the command was not run`,
+		};
+	}
 	if (egress === "proxied" || egress === "off") {
 		const failure = sandboxNetworkIsolation(availability);
 		if (failure !== null) {
@@ -1242,10 +1250,10 @@ function planMainSandboxLaunch(
 		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
 	};
 	const spec: SandboxInvocationSpec =
-		egress === "proxied"
+		helper !== null
 			? {
 					...base,
-					egressBridge: { execPath: process.execPath, port: EGRESS_PROXY_PORT },
+					egressBridge: { helper, port: EGRESS_PROXY_PORT },
 					setEnv: { ...base.setEnv, ...egressProxyEnv(EGRESS_PROXY_PORT) },
 				}
 			: base;

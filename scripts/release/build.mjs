@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { egressSetupPinProblems, egressSetupPins } from "../build-egress-setup.mjs";
 import { pnpmArgv } from "../pnpm.mjs";
 import { buildBundles, hostTarget, runtime, TARGETS } from "./bundle.mjs";
 
@@ -107,6 +108,10 @@ export async function buildRelease({ out, targets, site }) {
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(assets, { recursive: true });
 
+	// The committed egress setup helpers ship as they are: a binary that is not its pinned bytes stops the release.
+	const helperProblems = egressSetupPinProblems();
+	if (helperProblems.length) throw new Error(`egress setup helpers:\n  ${helperProblems.join("\n  ")}`);
+
 	// A clean build, so no chunk a development build retained for a running process ships.
 	const [pnpm, buildArgs] = pnpmArgv(["run", "build:release"]);
 	run(pnpm, buildArgs);
@@ -152,6 +157,8 @@ export async function buildRelease({ out, targets, site }) {
 		node: runtime.version,
 		tarball: report.filename,
 		integrity: report.integrity,
+		// The SHA-256 of assets/egress-setup/linux-<arch>/egress-setup inside the tarball and every bundle.
+		egressSetup: egressSetupPins(),
 		targets,
 		assets: [...names, "SHA256SUMS"],
 	};

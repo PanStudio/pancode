@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
-import { egressSetupArgv } from "./egress/setup.js";
+import { EGRESS_SETUP_SANDBOX_PATH, egressSetupArgv } from "./egress/setup.js";
 import type { SandboxCommand, SandboxInvocation, SandboxInvocationSpec, SandboxMaskedPath } from "./types.js";
 
 export const DEFAULT_BWRAP_PATH = "/usr/bin/bwrap";
@@ -153,6 +153,8 @@ export function buildBwrapInvocation(
 		} else args.push("--ro-bind-try", "/dev/null", bindPath(mask.path));
 	}
 	for (const dir of hidden) args.push("--remount-ro", dir);
+	// Last, so no mount shadows it: only the verified helper file, read-only, at a path every launch has.
+	if (spec.egressBridge !== undefined) args.push("--ro-bind", spec.egressBridge.helper, EGRESS_SETUP_SANDBOX_PATH);
 	for (const [key, value] of Object.entries(spec.setEnv ?? {})) args.push("--setenv", key, value);
 	for (const key of spec.unsetEnv ?? []) args.push("--unsetenv", key);
 	if (spec.seccompFilter !== undefined) args.push("--seccomp", String(SECCOMP_FILTER_FD));
@@ -165,7 +167,7 @@ export function buildBwrapInvocation(
 	if (retry) args.push("/bin/sh", "-c", STDERR_HANDOFF, "pancode-sandbox");
 	if (spec.egressBridge !== undefined) {
 		if (spec.network) throw new Error("sandbox: an egress bridge needs an isolated network namespace");
-		args.push(...egressSetupArgv(spec.egressBridge));
+		args.push(...egressSetupArgv(spec.egressBridge, EGRESS_SETUP_SANDBOX_PATH));
 	}
 	args.push(...sandboxCommandArgv(spec.command));
 	if (spec.seccompFilter === undefined && !retry) return { file: bwrapPath, args };
