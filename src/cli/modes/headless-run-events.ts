@@ -7,6 +7,13 @@ import {
 	type TurnAnswerEntry,
 	turnAnswer,
 } from "../../core/answer-segments.js";
+import {
+	openRouterUpstreamSummary,
+	type ProviderQuotaKind,
+	parseProviderQuotaExhaustion,
+	quotaExhaustedAdvice,
+	quotaExhaustedHeadline,
+} from "../../core/quota-exhaustion.js";
 import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
@@ -96,12 +103,48 @@ export function assistantError(message: AgentMessage | undefined): string | null
 	if (stopReason !== "error" && stopReason !== "aborted") return null;
 	const raw = (message as { errorMessage?: unknown }).errorMessage;
 	// A request that never reached the endpoint ends with the setup status's sentence, the one the banner and doctor print.
-	const route = (message as { failureRoute?: Parameters<typeof missingFromFailedCall>[0] }).failureRoute;
+	const route = (
+		message as {
+			failureRoute?: Parameters<typeof missingFromFailedCall>[0] & {
+				quotaKind?: ProviderQuotaKind;
+				quotaResetAt?: string;
+			};
+		}
+	).failureRoute;
 	const unanswered = typeof route?.connectionId === "string" ? missingFromFailedCall(route) : null;
 	const fix = unanswered !== null ? ` ${describeMissing(unanswered).sentence}` : "";
 	// A provider's error can quote the URL it failed on, and from here it reaches stderr, the frame and the run record (#446).
-	if (typeof raw === "string" && raw.length > 0)
-		return redactUrlCredentials(fix && !/[.!?]$/u.test(raw.trim()) ? `${raw.trim()}.${fix}` : `${raw}${fix}`);
+	if (typeof raw === "string" && raw.length > 0) {
+		const upstream = openRouterUpstreamSummary(raw);
+		const jsonStart = upstream !== null ? raw.indexOf("{") : -1;
+		const lead =
+			jsonStart > 0
+				? raw
+						.slice(0, jsonStart)
+						.trim()
+						.replace(/[:;,\s]+$/u, "")
+				: "";
+		const presented = upstream !== null ? (lead.length > 0 ? `${lead}: ${upstream}` : upstream) : raw;
+		const detail = redactUrlCredentials(
+			fix && !/[.!?]$/u.test(presented.trim()) ? `${presented.trim()}.${fix}` : `${presented}${fix}`,
+		);
+		const quota =
+			route?.errorClass === "usage_limit_reached"
+				? {
+						kind: route.quotaKind ?? parseProviderQuotaExhaustion(raw)?.kind ?? ("quota" as const),
+						...(route.quotaResetAt !== undefined
+							? { resetAt: route.quotaResetAt }
+							: (() => {
+									const resetAt = parseProviderQuotaExhaustion(raw)?.resetAt;
+									return resetAt !== undefined ? { resetAt } : {};
+								})()),
+					}
+				: parseProviderQuotaExhaustion(raw);
+		if (quota !== null) {
+			return `${quotaExhaustedHeadline(quota.kind, quota.resetAt)} ${quotaExhaustedAdvice()}\n${detail}`;
+		}
+		return detail;
+	}
 	return stopReason === "aborted" ? "request aborted" : "provider returned an error";
 }
 

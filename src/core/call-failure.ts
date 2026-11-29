@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { formatRateLimitResetHeader, isProviderQuotaExhausted } from "./quota-exhaustion.js";
+
 /** Shared, content-free failure evidence for model-call accounting (#430). */
 export interface CallFailureRecord {
 	invoked: boolean;
@@ -86,6 +88,7 @@ export function trackCallFetch(fetchImpl: typeof globalThis.fetch = (url, init) 
 	let attempts = 0;
 	let status: number | null = null;
 	let retryAfterMs: number | null = null;
+	let rateLimitResetAt: string | null = null;
 	let transportError: unknown;
 	let unobservedTransportStarted = false;
 	const fetch: typeof globalThis.fetch = async (url, init) => {
@@ -94,11 +97,17 @@ export function trackCallFetch(fetchImpl: typeof globalThis.fetch = (url, init) 
 		attempts += 1;
 		status = null;
 		retryAfterMs = null;
+		rateLimitResetAt = null;
 		transportError = undefined;
 		try {
 			const response = await fetchImpl(url, init);
 			status = response.status;
-			if (status < 200 || status >= 300) retryAfterMs = retryAfterHeaderMs(response.headers);
+			if (status < 200 || status >= 300) {
+				retryAfterMs = retryAfterHeaderMs(response.headers);
+				rateLimitResetAt = formatRateLimitResetHeader(
+					response.headers.get("x-ratelimit-reset") ?? response.headers.get("ratelimit-reset"),
+				);
+			}
 			return response;
 		} catch (error) {
 			transportError = error;
@@ -108,6 +117,7 @@ export function trackCallFetch(fetchImpl: typeof globalThis.fetch = (url, init) 
 	return {
 		fetch,
 		retryAfterMs: (): number | null => retryAfterMs,
+		rateLimitResetAt: (): string | null => rateLimitResetAt,
 		observesResponses: (): boolean => !unobservedTransportStarted,
 		start(api?: string, transport?: string): void {
 			// WebSocket, AWS SDK and plugin transports can send without fetch (#429, #430).
@@ -144,6 +154,14 @@ export function classifyCallFailure(
 	if (httpStatus === 401 || httpStatus === 403) {
 		stage = "auth";
 		errorClass = `http_${httpStatus}`;
+	} else if (
+		(httpStatus === 429 ||
+			httpStatus === 402 ||
+			(httpStatus === null && evidence.invoked && !evidence.aborted && !evidence.transportFailed)) &&
+		isProviderQuotaExhausted(message)
+	) {
+		stage = "provider";
+		errorClass = "usage_limit_reached";
 	} else if (httpStatus !== null) {
 		stage = "provider";
 		errorClass = `http_${httpStatus}`;
