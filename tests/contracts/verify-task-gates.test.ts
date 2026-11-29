@@ -31,15 +31,11 @@ import {
 	taskGateBounds,
 	taskGateCheck,
 } from "../../src/tools/verify/task-gates.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
 const originalCwd = process.cwd();
-let isolatedEnv: IsolatedPancodeEnv | null = null;
-
-beforeEach(async () => {
-	isolatedEnv = await isolatePancodeEnv("pancode-task-gates-env-");
-});
+beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-task-gates-env-"));
 
 /** A workspace with no declared or derivable checks, entered as a worker's cwd. */
 function enter(files: Record<string, string>): string {
@@ -54,8 +50,6 @@ afterEach(() => {
 	clearTaskGates();
 	process.chdir(originalCwd);
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-	isolatedEnv?.restore();
-	isolatedEnv = null;
 });
 
 const verify = (check: string, extra: Record<string, unknown> = {}) => verifyTool.run({ check, ...extra });

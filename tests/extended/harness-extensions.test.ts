@@ -30,18 +30,9 @@ import { createRegistry } from "../../src/tools/registry.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
-let isolatedEnv: IsolatedPancodeEnv | null = null;
-
-beforeEach(async () => {
-	isolatedEnv = await isolatePancodeEnv("pancode-harness-extensions-");
-});
-
-afterEach(() => {
-	isolatedEnv?.restore();
-	isolatedEnv = null;
-});
+beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-harness-extensions-"));
 
 const roots: string[] = [];
 const envBefore = { ...process.env };

@@ -28,7 +28,7 @@ const LOGOUT_SETTINGS = [
 	"",
 ].join("\n");
 
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 const RUNTIME = "openai";
 const STORED_KEY = "sk-not-a-real-key-already-stored";
@@ -70,8 +70,8 @@ describe("contracts/auth login against an unwritable credentials store", () => {
 	// premise of this test does not hold there.
 	const asRoot = process.getuid?.() === 0;
 
-	beforeEach(async () => {
-		scratch = await isolatePancodeEnv("pancode-auth-write-failure-");
+	beforeEach(async (t) => {
+		scratch = await isolatePancodeEnvForTest(t, "pancode-auth-write-failure-");
 		configDir = join(scratch.dir, "config");
 		credentials = join(configDir, "credentials.yaml");
 	});
@@ -82,7 +82,6 @@ describe("contracts/auth login against an unwritable credentials store", () => {
 		} catch {
 			// The directory may not exist if setup failed; restore() cleans up.
 		}
-		scratch.restore();
 	});
 
 	function seedStore(): string {

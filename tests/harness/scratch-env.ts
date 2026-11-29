@@ -10,7 +10,8 @@
  *
  *   - makeScratchHome()  — child-process isolation: returns an env to hand a
  *     spawned binary (does not mutate process.env).
- *   - isolatePancodeEnv()   — in-process isolation with a full env backup/restore.
+ *   - isolatePancodeEnv()   — in-process isolation with a full env backup/restore;
+ *     isolatePancodeEnvForTest() is its beforeEach form.
  *   - newScratchPancodeHome()/clearScratchPancodeHome() — in-process isolation that
  *     keeps the scratch dir as a plain string (minimal beforeEach/afterEach edit).
  *
@@ -32,6 +33,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SuiteContext, TestContext } from "node:test";
 import { AUTONOMY_CEILING_ENV } from "../../src/core/bash-exec.js";
 import { EXTENSION_RUN_DEPTH_ENV } from "../../src/core/tool-env-controls.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
@@ -181,4 +183,19 @@ export async function isolatePancodeEnv(prefix = "pancode-scratch-"): Promise<Is
 			release();
 		},
 	};
+}
+
+/**
+ * isolatePancodeEnv() for a beforeEach hook: the window closes through the test's own t.after, which runs however
+ * the test ends. Never close a hook-opened window in afterEach: Node 22 runs no afterEach for a test that calls
+ * t.skip(), so the env lock would stay held and the next test's beforeEach would wait on an empty event loop.
+ */
+export async function isolatePancodeEnvForTest(
+	context: TestContext | SuiteContext,
+	prefix?: string,
+): Promise<IsolatedPancodeEnv> {
+	if (!("after" in context)) throw new Error("isolatePancodeEnvForTest runs in a beforeEach hook, not a suite hook");
+	const isolated = await isolatePancodeEnv(prefix);
+	context.after(() => isolated.restore());
+	return isolated;
 }
