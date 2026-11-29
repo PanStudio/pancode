@@ -3014,6 +3014,7 @@ describe("production compaction controls", () => {
 				model: { id: model.id, provider: model.provider },
 				inputCost: () => cost,
 				inputTokens: () => tailTokens,
+				clampInputTokens: () => tailTokens,
 				stream: (tail) => {
 					tails.push(tail);
 					const events = createAssistantMessageEventStream();
@@ -3105,6 +3106,7 @@ describe("production compaction controls", () => {
 			model: { id: model.id, provider: model.provider },
 			inputCost: () => 1,
 			inputTokens: () => 1000,
+			clampInputTokens: () => 1000,
 			stream: (tail) => {
 				stalledTails.push(tail);
 				return createAssistantMessageEventStream();
