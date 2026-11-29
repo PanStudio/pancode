@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepEqual, equal, match, ok } from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { type ChildProcess, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
 	existsSync,
 	lstatSync,
@@ -53,6 +54,22 @@ const toolResults: string[] = [];
 /** The tool call a dispatched worker's first turn makes, and the results it sent back. */
 let workerToolCall: OpenAICompatToolCallScript | null = null;
 const workerResults: string[] = [];
+/**
+ * What the file started and has not seen exit: a test that times out or fails mid-call leaves its CLI (and the
+ * ACP server) running, so `after` stops them before it deletes the root they run in.
+ */
+const liveClis = new Set<ChildProcess>();
+const liveAcp = new Set<ReturnType<typeof createStdioTransport>>();
+
+/** SIGTERM lets a CLI stop the workers it started in their own process groups; SIGKILL follows a stalled one. */
+async function stopCli(child: ChildProcess): Promise<void> {
+	if (child.exitCode !== null || child.signalCode !== null) return;
+	const exited = once(child, "exit");
+	child.kill("SIGTERM");
+	const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+	await exited;
+	clearTimeout(timer);
+}
 
 before(async () => {
 	isolatedEnv = await isolatePancodeEnv("pancode-read-only-user-files-env-");
@@ -88,6 +105,8 @@ before(async () => {
 	seedOpenAICompatToolOrchestrator(join(home, "config"), fixture.url);
 });
 after(async () => {
+	await Promise.all([...liveAcp].map((acp) => acp.forceTerminate()));
+	await Promise.all([...liveClis].map(stopCli));
 	await closeServer(fixture.server);
 	rmSync(root, { recursive: true, force: true });
 	isolatedEnv?.restore();
@@ -127,6 +146,10 @@ function pancode(args: string[]): Promise<CliResult> {
 			HOME: home,
 			TMPDIR: runTmp,
 			PANCODE_TEST_OPENAI_KEY: "fixture-key",
+		},
+		onSpawn: (child) => {
+			liveClis.add(child);
+			child.once("exit", () => liveClis.delete(child));
 		},
 	});
 }
@@ -233,6 +256,7 @@ describe("--read-only leaves every user file unchanged", { timeout: 600_000 }, (
 			["--import", import.meta.resolve("tsx"), entry, "--no-context-files", "acp", "--read-only"],
 			{ cwd: work, env },
 		);
+		liveAcp.add(acp);
 		try {
 			await acp.request("initialize", { protocolVersion: 1 });
 			// One session per probe: the fixture answers a turn whose last message is a tool result with text.
