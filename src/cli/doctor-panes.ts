@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants } from "node:fs";
 import { readSettings } from "../core/config.js";
+import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../core/editor-terminal.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { detectMux, MUX_METHOD_MIN_PROTOCOL, resolveSocketCandidates } from "../domains/panes/index.js";
@@ -61,20 +62,26 @@ function journalWritabilityFinding(root = telemetryRunsDirectory(resolvePancodeD
 export function panesModeFinding(
 	env: NodeJS.ProcessEnv,
 	guest: { mode: string; reason: string } | null,
+	options: { allowEditorTerminal?: boolean } = {},
 ): DoctorFinding {
 	const name = "panes mode";
+	const allowEditorTerminal = options.allowEditorTerminal === true;
+	const editor = detectEditorTerminal(env);
 	const eligibility = workspaceEligibility({
 		options: {},
 		env,
 		stdinIsTTY: true,
 		stdoutIsTTY: true,
 		insidePancodeHost: isPancodeHostSocket(env.HERDR_SOCKET_PATH),
+		allowEditorTerminal,
 	});
 	if (eligibility.kind === "open" && !eligibility.nested) {
+		const override =
+			editor !== null ? ` (enabled in ${editor.name} integrated terminal by \`${EDITOR_TERMINAL_PANES_SETTING}\`)` : "";
 		return {
 			ok: true,
 			name,
-			detail: "PanCode's private pane host opens with bare `pancode`; this command is not running inside one",
+			detail: `PanCode's private pane host opens with bare \`pancode\`${override}; this command is not running inside one`,
 		};
 	}
 	if (eligibility.kind === "open") {
@@ -83,14 +90,23 @@ export function panesModeFinding(
 			guest === null
 				? ""
 				: ` (${guest.reason.startsWith(`${guest.mode} `) ? guest.reason : `${guest.mode}; ${guest.reason}`})`;
+		const override =
+			editor !== null ? ` (enabled in ${editor.name} integrated terminal by \`${EDITOR_TERMINAL_PANES_SETTING}\`)` : "";
 		return {
 			ok: true,
 			level: "ok",
 			name,
-			detail: `nested; bare \`pancode\` opens PanCode's private pane host inside this herdr pane with the prefix ctrl+shift+b; \`pancode --with-panes\` joins this herdr as a guest instead${join}`,
+			detail: `nested; bare \`pancode\` opens PanCode's private pane host inside this herdr pane with the prefix ctrl+shift+b${override}; \`pancode --with-panes\` joins this herdr as a guest instead${join}`,
 		};
 	}
 	if (guest === null) {
+		if (eligibility.editor !== undefined) {
+			return {
+				ok: true,
+				name,
+				detail: `plain; bare \`pancode\` stays in this terminal (${eligibility.reason}); use \`/view\`, or set \`${EDITOR_TERMINAL_PANES_SETTING}: true\` (restart) or run \`pancode --with-panes\` inside herdr`,
+			};
+		}
 		return { ok: true, name, detail: `plain; bare \`pancode\` stays in this terminal (${eligibility.reason})` };
 	}
 	// A boot that stays in a herdr pane detects that host and joins it as a guest.
@@ -108,13 +124,20 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 		name: "panes layout",
 		detail: "off",
 	};
+	let allowEditorTerminal = false;
+	const editor = detectEditorTerminal(env);
 	try {
 		const panes = readSettings().interface.panes;
+		allowEditorTerminal = panes.inEditorTerminal;
 		if (panes.layout !== "off") {
+			const inactive =
+				editor !== null && !allowEditorTerminal && env.HERDR_ENV !== "1"
+					? `; inactive in ${editor.name} integrated terminal`
+					: "";
 			layoutRow = {
 				ok: true,
 				name: "panes layout",
-				detail: `${panes.layout} at boot (workers dock ${(panes.workers.ratio * 100).toFixed(0)}%, board dock ${(panes.board.ratio * 100).toFixed(0)}%, files dock ${(panes.files.ratio * 100).toFixed(0)}%)`,
+				detail: `${panes.layout} at boot (workers dock ${(panes.workers.ratio * 100).toFixed(0)}%, board dock ${(panes.board.ratio * 100).toFixed(0)}%, files dock ${(panes.files.ratio * 100).toFixed(0)}%${inactive})`,
 			};
 		}
 	} catch {
@@ -127,7 +150,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 	// one, run from a plain terminal, is simply not in it. There is no socket to
 	// expect, so probing for one and warning about its absence would put three
 	// warnings on every healthy install.
-	if (env.HERDR_ENV !== "1") return [panesModeFinding(env, null), layoutRow];
+	if (env.HERDR_ENV !== "1") return [panesModeFinding(env, null, { allowEditorTerminal }), layoutRow];
 
 	// Detection is the same ladder the interactive boot runs, so this row is the
 	// answer that boot would get. It opens a socket and nothing else: no file is
@@ -137,7 +160,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 
 	const candidates = detection.candidates.length > 0 ? detection.candidates : resolveSocketCandidates(env);
 	const findings: DoctorFinding[] = [
-		panesModeFinding(env, detection),
+		panesModeFinding(env, detection, { allowEditorTerminal }),
 		{
 			ok: true,
 			level: detection.socketPath === null ? "warn" : "ok",

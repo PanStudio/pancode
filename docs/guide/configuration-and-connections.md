@@ -397,6 +397,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.guiTurnCapacity` | `4` | next desktop app turn when changed in the app's settings; a change made elsewhere applies when the desktop app's server restarts. Range 1 to 16 |
 | `interface.panes.notifications` | `failures` | immediately |
 | `interface.panes.layout` | `off` | restart |
+| `interface.panes.inEditorTerminal` | `false` | restart; `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals |
 | `interface.panes.workers.ratio` | `0.34` | immediately on the next workers dock open |
 | `interface.panes.board.ratio` | `0.34` | immediately on the next board dock open |
 | `interface.panes.files.enabled` | `false` | immediately on the next files-pane open |

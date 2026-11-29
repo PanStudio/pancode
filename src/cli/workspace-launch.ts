@@ -27,6 +27,7 @@
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
+import { detectEditorTerminal, type EditorTerminal } from "../core/editor-terminal.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relaunchScript } from "../core/relaunch-script.js";
 import type { BootOptions } from "../entry/boot-options.js";
@@ -41,13 +42,21 @@ export interface WorkspaceEligibilityInput {
 	stdoutIsTTY: boolean;
 	/** Whether `env.HERDR_SOCKET_PATH` names a host PanCode started. */
 	insidePancodeHost: boolean;
+	/** Whether `interface.panes.inEditorTerminal` overrides editor-terminal suppression. */
+	allowEditorTerminal?: boolean;
 }
 
-export type WorkspaceEligibility = { kind: "plain"; reason: string } | { kind: "open"; nested: boolean };
+export type WorkspaceEligibility =
+	| { kind: "plain"; reason: string; editor?: EditorTerminal }
+	| { kind: "open"; nested: boolean };
 
 /** Whether this boot opens the private host, and nested in another herdr or not. */
 export function workspaceEligibility(input: WorkspaceEligibilityInput): WorkspaceEligibility {
-	const plain = (reason: string): WorkspaceEligibility => ({ kind: "plain", reason });
+	const plain = (reason: string, editor?: EditorTerminal): WorkspaceEligibility => ({
+		kind: "plain",
+		reason,
+		...(editor !== undefined ? { editor } : {}),
+	});
 	if (input.options.headless || input.options.acp) return plain("not an interactive session");
 	if (input.options.panes === "with") return plain("--with-panes joins the current pane host");
 	if (!input.stdinIsTTY || !input.stdoutIsTTY) return plain("not a terminal");
@@ -57,6 +66,10 @@ export function workspaceEligibility(input: WorkspaceEligibilityInput): Workspac
 	}
 	const inHerdr = input.env.HERDR_ENV === "1";
 	if (inHerdr && input.insidePancodeHost) return plain("already inside PanCode's pane host");
+	if (!input.allowEditorTerminal) {
+		const editor = detectEditorTerminal(input.env);
+		if (editor !== null) return plain(`${editor.name} integrated terminal`, editor);
+	}
 	return { kind: "open", nested: inHerdr };
 }
 
@@ -166,6 +179,7 @@ export async function maybeLaunchWorkspace(
 		stdinIsTTY: Boolean(process.stdin.isTTY),
 		stdoutIsTTY: Boolean(process.stdout.isTTY),
 		insidePancodeHost: isPancodeHostSocket(process.env.HERDR_SOCKET_PATH),
+		allowEditorTerminal: settings.interface.panes.inEditorTerminal,
 	});
 	if (eligibility.kind === "plain") return null;
 

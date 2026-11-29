@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { detectEditorTerminal, editorTerminalPanesHint } from "../core/editor-terminal.js";
 import { PANE_PEER_IDS, type PanePeerId } from "../core/pane-peers.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import { isExtensionCommandToken } from "../domains/extensions/operator-commands.js";
@@ -518,10 +519,16 @@ const CANONICAL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 ];
 
 /**
- * Why a pane feature is off in this session. A home without PanCode's pane host is told the install, since launch
- * does not say it on every start (bt-11 #4); otherwise the ways to start a session with panes.
+ * Why a pane feature is off in this session. Inside an editor terminal panes stay off by default; a home without
+ * PanCode's pane host is told the install, since launch does not say it on every start (bt-11 #4); otherwise the ways
+ * to start a session with panes.
  */
-export function panesInactiveWords(lead: string): string {
+export function panesInactiveWords(
+	lead: string,
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): string {
+	const editor = detectEditorTerminal(env);
+	if (editor !== null) return `${lead}: ${editorTerminalPanesHint(editor)}`;
 	if (pinnedProgramMissing("herdr")) {
 		return `${lead}: terminal panes are not installed. Run \`pancode panes install\`, then restart \`pancode\``;
 	}

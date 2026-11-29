@@ -1292,7 +1292,14 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			if (!isRecord(ui.panes)) issues.add("interface.panes", `expected a map, got ${describe(ui.panes)}`);
 			else {
 				const panes = ui.panes;
-				issues.unknownKeys("interface.panes", panes, ["notifications", "layout", "workers", "board", "files"]);
+				issues.unknownKeys("interface.panes", panes, [
+					"notifications",
+					"layout",
+					"inEditorTerminal",
+					"workers",
+					"board",
+					"files",
+				]);
 				if ("notifications" in panes) {
 					const parsed = expectEnum(issues, "interface.panes.notifications", panes.notifications, [
 						"failures",
@@ -1309,6 +1316,10 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 						"cockpit",
 					] as const);
 					if (parsed !== undefined) settings.interface.panes.layout = parsed;
+				}
+				if ("inEditorTerminal" in panes) {
+					const parsed = expectBoolean(issues, "interface.panes.inEditorTerminal", panes.inEditorTerminal);
+					if (parsed !== undefined) settings.interface.panes.inEditorTerminal = parsed;
 				}
 				if ("workers" in panes) {
 					if (!isRecord(panes.workers))

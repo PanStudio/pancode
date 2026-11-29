@@ -6,6 +6,7 @@
  * parts, the setting actions, the yazi bridge, the notice sinks and the attach controller.
  */
 
+import { detectEditorTerminal } from "../../core/editor-terminal.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
@@ -55,8 +56,11 @@ export function createAppPresentation(scope: ApplicationScope) {
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getLastCommand: () => scope.lastSlashCommand,
 		getProjectConfigReminder: () => projectTrust.reminder(),
-		commandUnavailable: (command) =>
-			command === "panes" && deps.panes === undefined ? "needs a pane host; this session has none" : undefined,
+		commandUnavailable: (command) => {
+			if (command !== "panes" || deps.panes !== undefined) return undefined;
+			const editor = detectEditorTerminal();
+			return editor !== null ? `off in ${editor.name} terminal; use /view` : "needs a pane host; this session has none";
+		},
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		workersDockAvailable: () =>
 			deps.mux !== undefined && deps.mux.mode !== "none" && deps.createWatchPane !== undefined && deps.mux.available(),

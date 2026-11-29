@@ -40,6 +40,7 @@ export const SETTINGS_LABELS_BY_ID = {
 	"fleet.adaptiveRouting.agentRoles": "Agents using automatic routing",
 	"interface.panes.notifications": "Pane notifications",
 	"interface.panes.layout": "Startup layout",
+	"interface.panes.inEditorTerminal": "Panes in editor terminals",
 	"interface.panes.workers.ratio": "Workers dock share",
 	"interface.panes.board.ratio": "Board dock share",
 	"fleet.history.journal": "Run event journal",
@@ -146,6 +147,8 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"fleet.adaptiveRouting.agentRoles": "Specific agents allowed to use automatic model selection.",
 	"interface.panes.notifications": "Choose which worker updates show a pane notification.",
 	"interface.panes.layout": "Choose which companion panes open when PanCode starts.",
+	"interface.panes.inEditorTerminal":
+		"Open PanCode's private pane host even inside VS Code, JetBrains, or Zed integrated terminals.",
 	"interface.panes.workers.ratio": "Share of the width the workers dock takes, at most half.",
 	"interface.panes.board.ratio": "Share of the width the board dock takes, at most half.",
 	"fleet.history.journal": "Save worker activity so you can inspect finished runs later.",
