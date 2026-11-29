@@ -6,6 +6,17 @@ import { HUB_COMPONENT_KINDS, type HubComponentKind } from "../../core/views/hub
 export type HubEntryKind = "skill" | "plugin" | "extension";
 export type HubRequirementRef = `${HubEntryKind}:${string}`;
 
+/** A `skillTriggers` key: a required pack's ref, then the name of one of its skills. */
+export type SkillTriggerTarget = `${HubRequirementRef}/${string}`;
+
+export const SKILL_TRIGGER_LIMITS = { targets: 64, phrases: 32, phraseLength: 120 } as const;
+
+/** The pack ref and skill name a `skillTriggers` key names, or undefined when it is malformed. */
+export function parseSkillTriggerTarget(key: string): { pack: HubRequirementRef; skill: string } | undefined {
+	const match = /^((?:plugin|skill):[a-z0-9][a-z0-9.-]*)\/([a-z0-9][a-z0-9-]*)$/u.exec(key);
+	return match?.[1] && match[2] ? { pack: match[1] as HubRequirementRef, skill: match[2] } : undefined;
+}
+
 /** A plugin manifest's `requires` entry: a plugin-backed pack by kind and name, no version. */
 export function isPackRequirementRef(value: unknown): value is HubRequirementRef {
 	return typeof value === "string" && /^(?:plugin|skill):[a-z0-9][a-z0-9.-]*$/u.test(value);

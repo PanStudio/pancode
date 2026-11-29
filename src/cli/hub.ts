@@ -389,6 +389,12 @@ function printInspection(view: InspectView): void {
 	process.stdout.write(`${lines.join("\n")}\n`);
 }
 
+/** The skills of required packs this manifest adds trigger phrases to, with each count. */
+function addsTriggersFact(manifest: PluginCandidate["manifest"]): string | undefined {
+	const entries = Object.entries(manifest?.pancode.skillTriggers ?? {});
+	return entries.length > 0 ? entries.map(([key, phrases]) => `${key} (${phrases.length})`).join(", ") : undefined;
+}
+
 /** A pack directory on disk that is not installed: its manifest facts only. */
 function localInspectView(candidate: PluginCandidate): InspectView {
 	const manifest = candidate.manifest;
@@ -402,6 +408,7 @@ function localInspectView(candidate: PluginCandidate): InspectView {
 			["licence", manifest?.license],
 			["resources", manifest ? Object.keys(manifest.pancode.resources).join(", ") : undefined],
 			["requires", manifest?.pancode.requires?.join(", ")],
+			["adds triggers", addsTriggersFact(manifest)],
 			["sha256", candidate.contentDigest],
 		],
 		membersHeading: "components",
@@ -410,7 +417,10 @@ function localInspectView(candidate: PluginCandidate): InspectView {
 	};
 }
 
-function installedInspectView(installed: { description: string }, inspection: HubCopyInspection): InspectView {
+function installedInspectView(
+	installed: { description: string; manifest?: PluginCandidate["manifest"] },
+	inspection: HubCopyInspection,
+): InspectView {
 	const copy = inspection.copy;
 	const state = [
 		`${copy.state} in ${copy.scope} scope`,
@@ -429,6 +439,7 @@ function installedInspectView(installed: { description: string }, inspection: Hu
 			["format", copy.format],
 			["path", copy.root],
 			["sha256", copy.observedDigest ?? copy.recordedDigest],
+			["adds triggers", addsTriggersFact(installed.manifest)],
 			["installed", copy.installedAt],
 			[
 				"needs on this host",
@@ -441,7 +452,11 @@ function installedInspectView(installed: { description: string }, inspection: Hu
 				kind: resource.kind,
 				name: resource.name,
 				description: resource.description,
-				note: [resource.componentId ? `component ${resource.componentId}` : "", resource.valid ? "" : "invalid"]
+				note: [
+					resource.componentId ? `component ${resource.componentId}` : "",
+					resource.valid ? "" : "invalid",
+					...(resource.addedTriggers ?? []).map((item) => `+${item.phrases.length} triggers from ${item.from}`),
+				]
 					.filter(Boolean)
 					.join(", "),
 			})),
@@ -471,6 +486,7 @@ function catalogInspectView(
 			["trust", trustLabel({ ...entry, publisher: hubEntryPublisher(entry) })],
 			["format", record?.format],
 			["requires", entry.requires?.join(", ")],
+			["adds triggers", addsTriggersFact(candidate.manifest)],
 			["sha256", candidate.contentDigest ?? entry.sha256],
 		],
 		membersHeading: "provides",
