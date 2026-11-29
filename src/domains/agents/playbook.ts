@@ -20,6 +20,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { sameDirectory } from "../../core/leading-cd.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
+import { parsePackagedYaml } from "../../core/packaged-yaml.js";
 import { normalizePathBoundary, PATH_BOUNDARY_MAX_ENTRIES } from "../../core/path-boundary.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
@@ -813,10 +814,11 @@ function playbookStepAncestors(steps: ReadonlyArray<PlaybookStep>): ReadonlyMap<
 /**
  * Structural parse only. Command ids are bound against the repo registry by
  * `validatePlaybookCommands`, which the loaders call; keeping the two apart lets
- * a caller validate playbook text without touching the filesystem.
+ * a caller validate playbook text without touching the filesystem. `parseText`
+ * parses the frontmatter YAML, as in `parseFrontmatter`.
  */
-export function parsePlaybook(raw: string, sourcePath: string): Playbook {
-	const { frontmatter, body } = parseFrontmatter(raw, sourcePath);
+export function parsePlaybook(raw: string, sourcePath: string, parseText?: (text: string) => unknown): Playbook {
+	const { frontmatter, body } = parseFrontmatter(raw, sourcePath, parseText);
 	const version = playbookVersion(frontmatter);
 	if (version === null) {
 		throw new Error(`playbook ${sourcePath}: version must be 1, 2, 3, 4, or 5`);
@@ -1108,6 +1110,11 @@ function builtinPlaybooksDir(): string {
 	return join(resolvePackageRoot(), "src", "domains", "agents", "playbooks");
 }
 
+/** A builtin playbook is package bytes, so its frontmatter comes from the build's parse (src/core/packaged-yaml.ts). */
+function readPlaybookFile(path: string, source: PlaybookSource): Playbook {
+	return parsePlaybook(readFileSync(path, "utf8"), path, source === "builtin" ? parsePackagedYaml : undefined);
+}
+
 export function resolvePlaybookReferences(
 	playbook: Playbook,
 	source: { source: PlaybookSource; rootPath?: string },
@@ -1202,7 +1209,7 @@ export function loadPlaybook(cwd: string, requested: string): Playbook {
 			`playbook not found: ${join(dir, `${name}.md`)} (and no builtin named '${name}'); pass a playbook name (hello for ${join(dir, "hello.md")}) or a builtin name`,
 		);
 	}
-	const playbook = resolvePlaybookReferences(parsePlaybook(readFileSync(located.path, "utf8"), located.path), located);
+	const playbook = resolvePlaybookReferences(readPlaybookFile(located.path, located.source), located);
 	validatePlaybookCommands(playbook, playbookCommandsFor(cwd, playbook));
 	return playbook;
 }
@@ -1249,7 +1256,7 @@ export function listPlaybooks(cwd: string): PlaybookListing[] {
 			const path = join(dir, file);
 			const name = basename(file, ".md");
 			try {
-				const playbook = resolvePlaybookReferences(parsePlaybook(readFileSync(path, "utf8"), path), {
+				const playbook = resolvePlaybookReferences(readPlaybookFile(path, source), {
 					source,
 					...(rootPath ? { rootPath } : {}),
 				});

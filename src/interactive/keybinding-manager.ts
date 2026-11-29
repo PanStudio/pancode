@@ -36,8 +36,8 @@ import {
 	PANCODE_APP_KEYBINDINGS,
 	PANCODE_KEYBINDINGS,
 } from "../domains/config/keybindings.js";
+import { getKeybindings, KeybindingsManager, setKeybindings } from "../engine/keybinding-registry.js";
 import type { Keybinding, KeybindingConflict, KeybindingsConfig, KeyId } from "../engine/tui.js";
-import { getKeybindings, KeybindingsManager, setKeybindings } from "../engine/tui.js";
 import { keyName } from "./theme/labels.js";
 
 export interface InvalidKeybinding {

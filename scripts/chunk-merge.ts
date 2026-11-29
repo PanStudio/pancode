@@ -267,8 +267,9 @@ function planChunkGroups(outputs: Outputs, entries: ReadonlySet<string>): Map<st
 
 	// A chunk's cell is its stage and exact paths. Chunks never merge across cells, which is what keeps those exact.
 	const stages = SESSION_STAGES.map(([stage, roots]) => [stage, reach(roots)] as const);
-	// What a followed root's own code reaches by import() joins its path, and is exempt from the allowance as roots are.
-	const followed = new Set<number>();
+	// What a followed root's own code reaches by import() joins its path. Its import() sites keep their allowance: one
+	// process takes only some of them (`fleet status` with an empty ledger loads none of the row readers), so a cell
+	// holding every target is exact for the path as a whole but not for each site.
 	const exact = EXACT_PATHS.map(([path, roots, follow = []]) => {
 		const loaded = reach([...roots, ...follow]);
 		const others = reach(roots);
@@ -276,10 +277,7 @@ function planChunkGroups(outputs: Outputs, entries: ReadonlySet<string>): Map<st
 			const own = reach([root]);
 			names.forEach((name, chunk) => {
 				if (!holds(own, chunk) || holds(others, chunk)) return;
-				for (const target of internal(name, true)) {
-					followed.add(target);
-					include(loaded, closure(target));
-				}
+				for (const target of internal(name, true)) include(loaded, closure(target));
 			});
 		}
 		return [path, loaded] as const;
@@ -354,15 +352,13 @@ function planChunkGroups(outputs: Outputs, entries: ReadonlySet<string>): Map<st
 	};
 
 	// Every import() site whose target is not a stage or exact-path root, and every other entry, is a load the
-	// merge must not make much dearer. Stage roots, exact-path roots and followed targets are exempt: their cells keep
-	// them exact.
+	// merge must not make much dearer. Stage roots and exact-path roots are exempt: their cells keep them exact.
 	const megabytes = (count: number): number => (count / 1e6) * MS_PER_MEGABYTE;
 	const rooted = new Set([
 		...SESSION_STAGES.flatMap(([, roots]) => roots),
 		...EXACT_PATHS.flatMap(([, roots, follow = []]) => [...roots, ...follow]),
 	]);
-	const isRooted = (chunk: number): boolean =>
-		followed.has(chunk) || rooted.has(outputs[names[chunk] ?? ""]?.entryPoint ?? "");
+	const isRooted = (chunk: number): boolean => rooted.has(outputs[names[chunk] ?? ""]?.entryPoint ?? "");
 	const units: LoadUnit[] = [];
 	const addUnit = (from: number, to: number): void => {
 		if (isRooted(to) || packages.has(names[to] ?? "") || (from !== -1 && holds(closure(from), to))) return;

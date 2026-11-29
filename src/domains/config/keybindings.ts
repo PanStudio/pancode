@@ -9,8 +9,8 @@
  * typed everywhere the manager is used.
  */
 
+import { TUI_KEYBINDINGS } from "../../engine/keybinding-registry.js";
 import type { KeybindingDefinitions, KeyId } from "../../engine/tui.js";
-import { TUI_KEYBINDINGS } from "../../engine/tui.js";
 
 /**
  * PanCode-specific keybinding ids. Each entry represents a routable action in the

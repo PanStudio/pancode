@@ -3,7 +3,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
-import { visibleWidth } from "../../engine/tui-primitives.js";
+import { visibleWidth } from "../../engine/text-wrap.js";
 
 /** What the host writes; the viewer trusts only validated, bounded frames. */
 export interface ExtensionDockFrame {

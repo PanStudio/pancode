@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { userInfo } from "node:os";
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/text-wrap.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { GLYPH } from "./glyphs.js";
 
