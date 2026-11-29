@@ -201,7 +201,7 @@ export function compileFleetExecutionPlan(input: CompileFleetPlanInput): Executi
 	 * what it may touch.
 	 */
 	const boundary = (scope: PlaybookStepScope, writes: ReadonlyArray<string> | undefined): { writes?: string[] } => {
-		const resolved = playbookStepWriteBoundary(playbook.version, scope, writes);
+		const resolved = playbookStepWriteBoundary(playbook.bounded, scope, writes);
 		return resolved === undefined ? {} : { writes: [...resolved] };
 	};
 

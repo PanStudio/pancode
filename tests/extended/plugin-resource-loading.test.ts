@@ -58,13 +58,13 @@ function fixture(root: string): void {
 	write(
 		root,
 		"dev.pancode/playbooks/demo-pack-review.md",
-		"---\nversion: 1\nname: demo-pack-review\ndescription: Fixture review\nsteps:\n  - id: research\n    agent: demo-pack-researcher\n    scope: readonly\n    dependencies: []\nmaxWorkers: 1\nonFailure: stop\n---\nRead ${component:resource:reference}\n",
+		"---\nversion: 5\nname: demo-pack-review\ndescription: Fixture review\nsteps:\n  - id: research\n    agent: demo-pack-researcher\n    scope: readonly\n    dependencies: []\nmaxWorkers: 1\nonFailure: stop\n---\nRead ${component:resource:reference}\n",
 	);
 	write(
 		root,
 		"dev.pancode/playbooks/demo-pack-code.md",
 		`---
-version: 2
+version: 5
 name: demo-pack-code
 description: Package script arguments
 steps:

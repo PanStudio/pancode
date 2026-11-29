@@ -163,7 +163,7 @@ describe("The hub pack authoring templates", () => {
 			writeFileSync(
 				join(pkgDir, "playbooks", "cyclic-fleet.md"),
 				`---
-version: 1
+version: 5
 name: cyclic-fleet
 description: Fleet with cyclic dependency
 steps:
@@ -585,7 +585,7 @@ Inspect dataset using $ARGUMENTS
 			writeFileSync(
 				join(pkgDir, "playbooks", "workflow.md"),
 				`---
-version: 1
+version: 5
 name: dataset-curation-workflow
 description: Coordinates worker and built-in verifier.
 steps:

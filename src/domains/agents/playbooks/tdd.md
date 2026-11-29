@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: tdd
 description: "Test first: one step writes the smallest failing test for the request and the host checks it fails, the next implements until it passes, then run the suite with a bounded fix loop. Registry commands required: test."
 steps:

@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: plan-build
 description: "Plan the change as a written artifact, then implement it."
 steps:

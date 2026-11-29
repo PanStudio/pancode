@@ -63,7 +63,7 @@ describe("fleet run worker extension hooks", () => {
 			join(project, ".pancode", "playbooks", "probe.md"),
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: probe",
 				'description: "One read-only coder step."',
 				"steps:",

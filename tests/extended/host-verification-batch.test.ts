@@ -30,6 +30,7 @@ import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
 import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import type { RunHostVerification } from "../../src/domains/dispatch/types.js";
 import { loadProjectVerifierCatalog } from "../../src/tools/verify/catalog.js";
+import { capturePerfEnvironment, renderPerfBaseline } from "../../src/tools/verify/perf.js";
 import {
 	JUDGED_CHECK_MAX_OUTPUT_BYTES,
 	judgedFileSha256,
@@ -39,6 +40,14 @@ import {
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { settledRunTrust, writeSettledRun } from "../harness/settled-run.js";
+
+const perfBaseline = (wallTimeMs: number): string =>
+	renderPerfBaseline({
+		wallTimeMs,
+		check: "perf",
+		recordedAt: "2026-11-29T00:00:00.000Z",
+		environment: capturePerfEnvironment(),
+	});
 
 // The verification slot is machine-wide; keep this file's slot in scratch.
 const slotDir = mkdtempSync(join(tmpdir(), "pancode-verification-slot-"));
@@ -304,7 +313,7 @@ describe("host verification judgment identity", () => {
 			const reference = join(scratch.project, "reference.json");
 			const baseline = join(scratch.project, "baseline.json");
 			writeFileSync(reference, '{"value":1}');
-			writeFileSync(baseline, '{"version":1,"wallTimeMs":0.001}');
+			writeFileSync(baseline, perfBaseline(0.001));
 			const base = measurement(scratch);
 			const pairs: Record<typeof bound, [ResolvedCheck, ResolvedCheck]> = {
 				"numeric tolerance": [
@@ -361,7 +370,7 @@ describe("host verification judgment identity", () => {
 			writeFileSync(join(scratch.project, ".gitignore"), "measurements/\n");
 			mkdirSync(join(scratch.project, "measurements"));
 			const path = join(scratch.project, "measurements", "reference.json");
-			writeFileSync(path, kind === "numeric-compare" ? '{"value":2}' : '{"version":1,"wallTimeMs":60000}');
+			writeFileSync(path, kind === "numeric-compare" ? '{"value":2}' : perfBaseline(60000));
 			const resolved: ResolvedCheck = {
 				...measurement(scratch),
 				kind,
@@ -383,7 +392,7 @@ describe("host verification judgment identity", () => {
 			strictEqual(again?.status, "verified");
 			strictEqual(again?.checks[0]?.memo, false);
 			strictEqual(again?.checks[0]?.evidenceRunId, undefined);
-			writeFileSync(path, kind === "numeric-compare" ? '{"value":1}' : '{"version":1,"wallTimeMs":0.001}');
+			writeFileSync(path, kind === "numeric-compare" ? '{"value":1}' : perfBaseline(0.001));
 			strictEqual(
 				workspaceFingerprint(scratch.project),
 				fingerprint,
@@ -881,7 +890,7 @@ describe("host verification capture and provenance parity", () => {
 		const reference = join(scratch.project, "reference.json");
 		const baseline = join(scratch.project, "baseline.json");
 		writeFileSync(reference, '{"value":2}');
-		writeFileSync(baseline, '{"version":1,"wallTimeMs":60000}');
+		writeFileSync(baseline, perfBaseline(60000));
 		const base = {
 			check: "value",
 			argv: [process.execPath, "-e", "console.log(JSON.stringify({ value: 2 }))"],

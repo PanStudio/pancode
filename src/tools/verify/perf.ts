@@ -51,8 +51,8 @@ export interface PerfBaseline {
 	recordedAt?: string;
 	/** Check id the baseline was recorded for; informational. */
 	check?: string;
-	/** Host the baseline was recorded on; absent on version 1 files. */
-	environment?: PerfEnvironment;
+	/** Host the baseline was recorded on. */
+	environment: PerfEnvironment;
 }
 
 /** Identity of the baseline file a judgement read. */
@@ -67,8 +67,7 @@ export interface PerfBaselineProvenance {
 
 /** Baseline host beside the judging host, with the fields that differ named. */
 export interface PerfEnvironmentComparison {
-	/** Null when the baseline file recorded no environment (a version 1 file). */
-	baseline: PerfEnvironment | null;
+	baseline: PerfEnvironment;
 	current: PerfEnvironment;
 	differing: PerfEnvironmentField[];
 }
@@ -92,9 +91,8 @@ export interface PerfBudgetReport {
 	baseline?: PerfBaselineProvenance;
 }
 
-/** The version this build writes. Version 1 files, which record no environment, still load. */
+/** The baseline file version this build writes and reads. */
 const PERF_BASELINE_VERSION = 2;
-const SUPPORTED_BASELINE_VERSIONS: ReadonlyArray<number> = [1, PERF_BASELINE_VERSION];
 
 export function normalizePerfBudget(value: unknown): PerfBudgetSpec | Error {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -174,11 +172,7 @@ function parsePerfEnvironment(value: unknown, label: string): PerfEnvironment | 
 	};
 }
 
-/**
- * Parse a baseline file written by `pancode verifiers baseline <id>`. A
- * version 1 file (or one without a version) carries no environment; a version
- * 2 file carries the recording host.
- */
+/** Parse a baseline file written by `pancode verifiers baseline <id>`, which carries the recording host. */
 export function parsePerfBaseline(text: string, label: string): PerfBaseline | Error {
 	let parsed: unknown;
 	try {
@@ -190,22 +184,19 @@ export function parsePerfBaseline(text: string, label: string): PerfBaseline | E
 		return new Error(`${label} must be a JSON object with wallTimeMs`);
 	}
 	const record = parsed as Record<string, unknown>;
-	if (Object.hasOwn(record, "version")) {
-		if (typeof record.version !== "number" || !SUPPORTED_BASELINE_VERSIONS.includes(record.version)) {
-			return new Error(`${label}.version must be one of ${SUPPORTED_BASELINE_VERSIONS.join(", ")}`);
-		}
+	if (record.version !== PERF_BASELINE_VERSION) {
+		return new Error(
+			`${label}.version must be ${PERF_BASELINE_VERSION}; record it again with pancode verifiers baseline <id>`,
+		);
 	}
 	if (typeof record.wallTimeMs !== "number" || !Number.isFinite(record.wallTimeMs) || record.wallTimeMs <= 0) {
 		return new Error(`${label}.wallTimeMs must be a positive number of milliseconds`);
 	}
-	const baseline: PerfBaseline = { wallTimeMs: record.wallTimeMs };
+	const environment = parsePerfEnvironment(record.environment, `${label}.environment`);
+	if (environment instanceof Error) return environment;
+	const baseline: PerfBaseline = { wallTimeMs: record.wallTimeMs, environment };
 	if (typeof record.recordedAt === "string") baseline.recordedAt = record.recordedAt;
 	if (typeof record.check === "string") baseline.check = record.check;
-	if (Object.hasOwn(record, "environment") && record.environment !== undefined) {
-		const environment = parsePerfEnvironment(record.environment, `${label}.environment`);
-		if (environment instanceof Error) return environment;
-		baseline.environment = environment;
-	}
 	return baseline;
 }
 
@@ -239,10 +230,9 @@ export function renderPerfBaseline(input: {
 
 /** Name every field on which the judging host differs from the recording host. */
 export function comparePerfEnvironments(
-	baseline: PerfEnvironment | undefined,
+	baseline: PerfEnvironment,
 	current: PerfEnvironment,
 ): PerfEnvironmentComparison {
-	if (baseline === undefined) return { baseline: null, current, differing: [] };
 	const differing = PERF_ENVIRONMENT_FIELDS.filter((field) => baseline[field] !== current[field]);
 	return { baseline, current, differing };
 }
@@ -285,13 +275,9 @@ export function evaluatePerfBudget(
 		? `perf-budget passed: measured ${Math.round(measuredMs)}ms within ${bound}, ratio ${ratio}`
 		: `perf-budget failed: measured ${Math.round(measuredMs)}ms exceeds ${bound}, ratio ${ratio}`;
 	const environmentNote =
-		comparison === undefined
+		comparison === undefined || comparison.differing.length === 0
 			? ""
-			: comparison.baseline === null
-				? "; baseline records no environment"
-				: comparison.differing.length > 0
-					? `; environment differs: ${comparison.differing.join(", ")}`
-					: "";
+			: `; environment differs: ${comparison.differing.join(", ")}`;
 	return {
 		kind: "perf-budget",
 		passed,

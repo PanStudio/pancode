@@ -283,7 +283,7 @@ and, once a release pins it, the commit.
 
 ## Writing documentation
 
-Use the [contributor guidance](../CONTRIBUTING.md) when updating these pages. In particular:
+When updating these pages, follow the [contributor guide](../CONTRIBUTING.md) and these rules:
 
 - Ground commands in the current source. Exercise the built binary when the
   task permits a safe, isolated check rather than copying an old example.

@@ -23,8 +23,8 @@
  * approval, the surface digest (surface.ts). A project or plugin record holds
  * it beside launch trust. A user-scope server has no record, since authorship
  * trusts its launch, so its surface sits in a separate list that never reads
- * as launch approval. Both are optional, so a file written before them loads
- * unchanged and its servers read as surface unapproved.
+ * as launch approval. Both are optional: a server with neither reads as
+ * surface unapproved.
  */
 
 import { realpathSync } from "node:fs";
@@ -69,7 +69,7 @@ export interface McpTrustRecord {
 	/** The action class the gateway gives this server's tools. */
 	actionClass: McpTrustActionClass;
 	trustedAt: string;
-	/** Absent unless granted, so version 1 files written before the grant read unchanged. */
+	/** Absent unless granted. */
 	network?: true;
 	/** Egress origins a confined server reaches through PanCode's proxy in the main session (P8); absent when none. */
 	allow?: string[];

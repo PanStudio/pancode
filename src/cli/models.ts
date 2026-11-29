@@ -33,7 +33,7 @@ export interface ModelRow {
 	note?: string;
 }
 
-const HELP = `pancode models [search] [--connection <id>] [--json] [--offline]
+const HELP = `pancode models [<search>] [--connection <id>] [--json] [--offline]
 
 List the models each configured connection serves. A connection whose provider lists
 its models live is asked; when it cannot be asked or does not answer, the list

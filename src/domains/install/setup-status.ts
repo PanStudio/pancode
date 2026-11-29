@@ -262,14 +262,14 @@ export function missingFromConnectionStatus(status: {
 export function missingFromFailedCall(route: {
 	connectionId: string;
 	url?: string;
-	stage?: string;
-	errorClass?: string;
+	stage: string;
+	errorClass: string;
 	partialReply?: boolean;
 	noCredential?: boolean;
 	projectFile?: string;
 	keyless?: boolean;
 }): Missing | null {
-	if (route.stage === "auth" && route.noCredential === true && /^http_\d{3}$/u.test(route.errorClass ?? ""))
+	if (route.stage === "auth" && route.noCredential === true && /^http_\d{3}$/u.test(route.errorClass))
 		return {
 			kind: "credential",
 			connection: route.connectionId,

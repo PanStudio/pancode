@@ -19,9 +19,9 @@ const HELP = `PanCode graphical application
 Usage:
   pancode gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background]
               [--port <0-65535>] [--idle-exit <duration>] [--log-file <file>] [--token-stdin]
-  pancode gui background install [--handover] [--open] [--port <1-65535>]
-  pancode gui background status|start|open|restart [--if-idle]|stop|uninstall
-  pancode gui launcher install|status|uninstall
+  pancode gui background install [--handover] [--open] [--port <1-65535>] [--directory <dir>] [--prefix <dir>] [--json]
+  pancode gui background status|start|open|restart [--if-idle]|stop|uninstall [--directory <dir>]
+  pancode gui launcher install|status|uninstall [--prefix <dir>]
 
 pancode gui opens PanCode in your browser. When this installation's
 background app is installed, it reopens that app at its stable address and

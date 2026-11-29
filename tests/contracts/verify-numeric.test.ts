@@ -301,10 +301,10 @@ describe("numeric-compare tolerance math", () => {
 });
 
 describe("verifier catalog kinds", () => {
-	it("loads a version 1 catalog with every check as kind command", () => {
+	it("reads a check without a kind as kind command", () => {
 		const parsed = parseProjectVerifierCatalogText(
 			JSON.stringify({
-				version: 1,
+				version: 2,
 				checks: [
 					{ id: "unit", description: "Unit tests", command: ["node", "--test"], cwd: ".", timeoutMs: 1000, tags: [] },
 				],
@@ -317,11 +317,11 @@ describe("verifier catalog kinds", () => {
 		strictEqual("numeric" in (parsed.source?.checks[0] ?? {}), false);
 	});
 
-	it("rejects kind fields under version 1, an unknown kind, and incomplete kind parameters", () => {
+	it("rejects another catalog version, an unknown kind, and incomplete kind parameters", () => {
 		const root = workspace({});
 		const base = { id: "c", description: "Check", command: ["node", "-v"], cwd: ".", timeoutMs: 1000, tags: [] };
 		const cases: Array<[Record<string, unknown>, RegExp]> = [
-			[{ version: 1, checks: [{ ...base, kind: "numeric-compare" }] }, /checks\[0\] has unknown field\(s\): kind/u],
+			[{ version: 1, checks: [base] }, /: version must be 2$/u],
 			[
 				{ version: 2, checks: [{ ...base, kind: "fuzzy" }] },
 				/checks\[0\]\.kind must be one of command, numeric-compare, perf-budget/u,
@@ -379,7 +379,7 @@ describe("verifier catalog kinds", () => {
 				},
 				/checks\[0\]\.tolerance must name at least one of relative, absolute, or ulp/u,
 			],
-			[{ version: 3, checks: [] }, /unsupported version 3; supported versions are 1 and 2/u],
+			[{ version: 3, checks: [] }, /: version must be 2$/u],
 		];
 		for (const [text, expected] of cases) {
 			const parsed = parseProjectVerifierCatalogText(JSON.stringify(text), root);

@@ -69,7 +69,7 @@ describe("playbook CLI variables", () => {
 			join(root, ".pancode", "playbooks", "stage.md"),
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: stage",
 				'description: "Stage one named fixture."',
 				"steps:",
@@ -260,7 +260,7 @@ describe("playbook CLI variables", () => {
 			join(root, ".pancode", "playbooks", "one.md"),
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: one",
 				'description: "One agent step."',
 				"steps:",
@@ -326,7 +326,7 @@ describe("playbook CLI variables", () => {
 			join(root, ".pancode", "playbooks", "agy-role.md"),
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: agy-role",
 				'description: "Role routed to consumer agy acp."',
 				"steps:",
@@ -379,7 +379,7 @@ describe("playbook CLI variables", () => {
 			join(root, ".pancode", "playbooks", "wt.md"),
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: wt",
 				'description: "Build in a task worktree."',
 				"steps:",
@@ -431,7 +431,7 @@ describe("playbook CLI variables", () => {
 		const valid = parsePlaybook(
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: tdd-valid",
 				'description: "Valid test-first playbook."',
 				"steps:",
@@ -452,7 +452,7 @@ describe("playbook CLI variables", () => {
 				parsePlaybook(
 					[
 						"---",
-						"version: 3",
+						"version: 5",
 						"name: bad-readonly",
 						'description: "Readonly cannot expect red."',
 						"steps:",
@@ -472,7 +472,7 @@ describe("playbook CLI variables", () => {
 				parsePlaybook(
 					[
 						"---",
-						"version: 3",
+						"version: 5",
 						"name: bad-leaf",
 						'description: "Leaf step cannot expect red."',
 						"steps:",
@@ -491,7 +491,7 @@ describe("playbook CLI variables", () => {
 				parsePlaybook(
 					[
 						"---",
-						"version: 3",
+						"version: 5",
 						"name: bad-code",
 						'description: "Code step cannot expect red."',
 						"steps:",
@@ -513,7 +513,7 @@ describe("playbook CLI variables", () => {
 						"---",
 						"version: 2",
 						"name: bad-v2",
-						'description: "v2 cannot use expect."',
+						'description: "Version 2 is not read."',
 						"steps:",
 						"  - {id: red, agent: coder, scope: worktree, expect: red, dependencies: []}",
 						"  - {id: green, agent: coder, scope: worktree, dependencies: [red]}",
@@ -524,7 +524,7 @@ describe("playbook CLI variables", () => {
 					].join("\n"),
 					"bad-v2.md",
 				),
-			/expect: red requires playbook version: 3|must not have additional properties|version: 3/u,
+			/version must be 5/u,
 		);
 
 		const passed = grade(

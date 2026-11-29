@@ -138,7 +138,7 @@ The reveal named the contenders:
 `standings` then printed:
 
 ```text
-TARGET/MODEL                    VOTES  WINS  LOSSES  TIES  BOTH-BAD  ELO
+CONNECTION/MODEL                VOTES  WINS  LOSSES  TIES  BOTH-BAD  ELO
 anthropic-max/claude-haiku-5-5  1      0     0       1     0         n/a (<5 votes)
 openai-codex/gpt-6-luna         1      0     0       1     0         n/a (<5 votes)
 

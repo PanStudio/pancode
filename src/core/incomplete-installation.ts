@@ -56,7 +56,7 @@ function classifyIncompleteInstallation(
 		const disk = JSON.parse(readFileSync(join(outputDir, "build.json"), "utf8"));
 		if (running && disk.id && disk.id !== running) return { kind: "build_replaced", message, outputDir };
 	} catch {
-		// Older and interrupted builds have no completion record; use the repair advice below.
+		// An interrupted build has no completion record; use the repair advice below.
 	}
 	if (existsSync(join(dirname(outputDir), ".git"))) return { kind: "checkout_incomplete", message, outputDir };
 	return { kind: "install_incomplete", message, outputDir };

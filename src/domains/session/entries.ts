@@ -517,10 +517,10 @@ export interface CompactionSummaryEntry extends BaseSessionEntry {
 	/**
 	 * The latest validated continuity fold this summary carries (CONTRACTS §3).
 	 *
-	 * Optional because every summary written before v5, and every ordinary
-	 * compaction with no agent handoff behind it, has none. A present payload is
-	 * fully validated by `isSessionEntry`: a summary carrying a malformed
-	 * checkpoint is a malformed summary, not a summary with a field to ignore.
+	 * Optional because an ordinary compaction with no agent handoff behind it
+	 * has none. A present payload is fully validated by `isSessionEntry`: a
+	 * summary carrying a malformed checkpoint is a malformed summary, not a
+	 * summary with a field to ignore.
 	 */
 	continuity?: ContinuityCheckpointPayload;
 }
@@ -607,7 +607,7 @@ export type DecisionStatus = "active" | "superseded";
  * Who settled a decision. `operator` is an answer the operator gave in an
  * `ask_user` interview. `agent` is a design choice the model recorded itself
  * through the `decide` tool, with the alternatives it rejected and why. Absent
- * on entries written before agent decisions existed, which were all operator.
+ * on an operator answer.
  */
 /**
  * Who made a decision or a revision: the operator through ask_user, the agent through `decide`, or the operator's

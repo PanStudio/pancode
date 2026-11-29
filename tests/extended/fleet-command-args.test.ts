@@ -16,7 +16,7 @@ import { runCodeStep } from "../../src/domains/dispatch/code-step.js";
 import { compileFleetExecutionPlan } from "../../src/domains/dispatch/fleet-plan.js";
 
 const raw = `---
-version: 2
+version: 5
 name: argument-fixture
 description: Run a registered command with a task directory.
 steps:
@@ -152,7 +152,7 @@ it("passes shell metacharacters and placeholder-looking values as literal argv e
 it("binds the same literal argument vector into every unrolled loop check", () => {
 	const playbook = parsePlaybook(
 		`---
-version: 3
+version: 5
 name: loop-argument-fixture
 description: Recheck one task after repair.
 steps:

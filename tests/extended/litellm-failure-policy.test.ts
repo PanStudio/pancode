@@ -3,7 +3,11 @@
 import { ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isLiteLLMConnectionFailure, liteLLMRouteFailureMessage } from "../../src/core/model-router-routing.js";
+import {
+	headlessRouteFailureText,
+	isLiteLLMConnectionFailure,
+	liteLLMRouteFailureMessage,
+} from "../../src/core/model-router-routing.js";
 import type { AgentMessage } from "../../src/engine/types.js";
 import type { TurnContext } from "../../src/session-control/turn-context.js";
 import type { TurnPersistence } from "../../src/session-control/turn-persistence.js";
@@ -18,6 +22,11 @@ describe("LiteLLM interactive failure policy", () => {
 			false,
 		);
 		strictEqual(isLiteLLMConnectionFailure("503 upstream Connection error."), false);
+	});
+	it("renders a route failure for headless output without the /model remedy", () => {
+		const text = headlessRouteFailureText(liteLLMRouteFailureMessage('HTTP 503 {"error":{"message":"x"}}', "c", "m"));
+		ok(text !== null);
+		ok(!text.includes("/model"));
 	});
 	it("persists one failure and never enters PanCode's transient retry ladder", async () => {
 		const failureMessage = {

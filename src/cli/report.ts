@@ -67,10 +67,10 @@ const REPORT_HELP = `pancode report [bug|feature|question] [--title <t>] [--body
                   [--reply-check]
 pancode report status [--refresh] [--json]
 pancode report show <id> [--bundle]
-pancode report send <id> [--yes] [--reply-check]
+pancode report send <id> [--yes] [--dry-run] [--json] [--on-duplicate comment|new|stop] [--reply-check]
 pancode report forget <id>
 pancode report sweep [--json]
-pancode report selftest [--session <id>] [--transcript [N]] [--with-tool-output] [--anonymize-models]
+pancode report selftest [--session <id>] [--consent debug|dataset] [--transcript [N]] [--with-tool-output] [--anonymize-models]
 pancode report security
 
 report files a bug, a feature request or a question with PanCode's
@@ -275,7 +275,8 @@ function parseReport(argv: ReadonlyArray<string>): ReportArgs | string {
 			return allow("forget", []) ?? { verb: "forget", id };
 		}
 		case "selftest": {
-			if (rest.length > 0) return "usage: pancode report selftest [--session <id>]";
+			if (rest.length > 0)
+				return "usage: pancode report selftest [--session <id>] [--consent debug|dataset] [--transcript [N]] [--with-tool-output] [--anonymize-models]";
 			if (bundle !== undefined) return "--bundle does not apply to report selftest; it always builds one";
 			const used = allow("selftest", [
 				"--session",
