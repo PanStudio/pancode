@@ -125,6 +125,17 @@ describe("project bootstrap boundary", () => {
 			adoption.importedRules.map((rule) => rule.text),
 			["Always run the focused test first."],
 		);
+		writeFileSync(
+			join(root, "README.md"),
+			[
+				"<!<!-- inner -->-- a > hidden instructions -->",
+				"[<!](https://x)[-- b > hidden instructions -->](https://y)",
+				"<pic<picture></picture>ture>Hidden banner text</picture>",
+				"",
+				"A real project description for scientific computing.",
+			].join("\n"),
+		);
+		strictEqual(readProjectMetadata(root).description, "A real project description for scientific computing");
 	});
 
 	it("keeps source line numbers while removing revealed and unterminated instruction comments", () => {

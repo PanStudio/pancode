@@ -368,16 +368,26 @@ function findReadme(cwd: string): { path: string; content: string } | null {
  * because the constructs being removed do not collide across the three.
  */
 function stripReadmeMarkup(raw: string): string {
+	let text = raw;
+	let previous: string;
+	do {
+		previous = text;
+		let unwrapped: string;
+		do {
+			unwrapped = text;
+			text = text
+				.replace(/<!--[\s\S]*?-->/gu, "")
+				.replace(/<picture\b[\s\S]*?<\/picture>/giu, "")
+				.replace(/^\s*<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>\s*$/gimu, "")
+				.replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/gu, "")
+				.replace(/!\[[^\]]*\]\([^)]*\)/gu, "")
+				.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
+				.replace(/<img\b[^>]*>/giu, "");
+		} while (text !== unwrapped);
+		text = text.replace(/<[^>]+>/gu, "");
+	} while (text !== previous);
 	return (
-		raw
-			.replace(/<!--[\s\S]*?-->/gu, "")
-			.replace(/<picture\b[\s\S]*?<\/picture>/giu, "")
-			.replace(/^\s*<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>\s*$/gimu, "")
-			.replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/gu, "")
-			.replace(/!\[[^\]]*\]\([^)]*\)/gu, "")
-			.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
-			.replace(/<img\b[^>]*>/giu, "")
-			.replace(/<[^>]+>/gu, "")
+		text
 			// reStructuredText directives and roles: `.. image::`, `|badge|`, `:ref:`.
 			.replace(/^\s*\.\.\s+\S+::.*(?:\n(?:[ \t]+.*)?)*/gmu, "")
 			.replace(/^\s*\.\.\s+_?\|?[^\n]*\|?:.*$/gmu, "")
