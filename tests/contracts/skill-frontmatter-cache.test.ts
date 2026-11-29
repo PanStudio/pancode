@@ -15,7 +15,9 @@ const { resetXdgCache, pancodeCacheDir, pancodeCachePath, pancodeConfigDir } = a
 resetXdgCache();
 const { readPancodeVersion } = await import("../../src/core/package-root.js");
 const { loadSkills } = await import("../../src/domains/hub/skills/loader.js");
-const { withFrontmatterCacheReadOnly } = await import("../../src/domains/agents/frontmatter-cache.js");
+const { keepFrontmatterCacheInMemory, withFrontmatterCacheReadOnly } = await import(
+	"../../src/domains/agents/frontmatter-cache.js"
+);
 after(() => rmSync(home, { recursive: true, force: true }));
 
 const skillFile = join(pancodeConfigDir(), "skills", "probe", "SKILL.md");
@@ -120,5 +122,22 @@ describe("skill frontmatter cache", () => {
 		persisted.entries[recipe] = { ...entry, json: JSON.stringify({ ...frontmatter, description: "From cache." }) };
 		writeFileSync(cacheFile(), JSON.stringify(persisted));
 		equal(scout()?.description, "From cache.", "a later discovery answers from the cache");
+	});
+
+	// Last: the switch holds for the rest of the process.
+	it("keeps a repo script's parses in memory, so hub:pin and hub:review never read or write the user's cache", () => {
+		mkdirSync(join(pancodeConfigDir(), "skills", "probe"), { recursive: true });
+		writeFileSync(skillFile, skillText("Original one."));
+		cacheWith(readPancodeVersion(), { name: "probe", description: "From cache." });
+		const planted = readFileSync(cacheFile(), "utf8");
+		keepFrontmatterCacheInMemory();
+		equal(description(), "Original one.", "the user's cache is not read");
+		rewriteInPlace(skillText("Replaced one."));
+		equal(description(), "Replaced one.", "the in-memory cache still reparses an edit");
+		equal(readFileSync(cacheFile(), "utf8"), planted, "the user's cache is not written");
+		rmSync(pancodeCachePath(), { recursive: true, force: true });
+		resetXdgCache();
+		equal(description(), "Replaced one.");
+		equal(existsSync(pancodeCachePath()), false, "no cache root is created");
 	});
 });

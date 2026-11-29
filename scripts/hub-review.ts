@@ -19,6 +19,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
+import { keepFrontmatterCacheInMemory } from "../src/domains/agents/index.js";
 import { reviewExtensionEnvelope } from "../src/domains/extensions/envelope-review.js";
 import { type HubPackValidationResult, validateHubPack } from "../src/domains/hub/hub-validation.js";
 import { fetchPluginCommit, type PluginSource } from "../src/domains/plugins/catalog.js";
@@ -368,6 +369,7 @@ function renderReview(result: HubReviewResult): string {
 }
 
 function main(argv: string[]): number {
+	keepFrontmatterCacheInMemory();
 	let base: string | undefined;
 	let submission = false;
 	let json = false;
