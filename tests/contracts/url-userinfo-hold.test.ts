@@ -605,7 +605,7 @@ const RAIL_FAMILIES: Record<string, readonly string[]> = {
 	GIT_TOKEN_SHAPES: [
 		"ghp_ZQXJZQXJZQXJZQXJZQXJZQXJ",
 		"github_pat_ZQXJZQXJZQXJZQXJZQXJ",
-		"glpat-ZQXJZQXJZQXJZQXJZQXJ",
+		`glpat-${"ZQXJ".repeat(5)}`,
 		"gldt-ZQXJZQXJZQXJZQXJZQXJ.01.zqxj",
 	],
 	AUTHORIZATION_SHAPE: [

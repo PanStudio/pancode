@@ -1128,7 +1128,7 @@ function parseDxtSegments(text) {
 }
 function parseVersion(text) {
   const first = text.trim().split("\n")[0]?.trim() ?? "";
-  return /^\d+(?:\.\d+)+(?:[-.]?[A-Za-z0-9]+)*$/u.test(first) ? first : null;
+  return /^\d+(?:\.\d+)+(?:[-.]?[A-Za-z0-9])*$/u.test(first) ? first : null;
 }
 
 // hub/packs/plugins/hpc/src/darshan/tools.ts

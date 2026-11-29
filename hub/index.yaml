@@ -480,12 +480,12 @@ entries:
       MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server
       (node, module, Spack and Darshan tools), with the cluster's own tools as
       the fallback."
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/plugins/hpc
-    sha256: 033c10f3f8709f7ad50ff5dff6aaeb957c0680f7852981258b35ff94af024cdb
+    sha256: 6e9d328178c5b1d198e7e21ab034b0138006adc636cf0059cf21050930bfbe1f
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 8cd0261861bfc661f6d5dd46ec8ac26cc33272c699424fe44b2fb12eb6564686
+    mcpDigest: 9a5e5e7e40679d93f197afe385e1ec64891a9ec99f07d5fed1b12c1b07c85893
     provides:
       - kind: skill
         name: hpc-darshan

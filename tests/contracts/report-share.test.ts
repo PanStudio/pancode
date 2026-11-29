@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
+import { createPrivateKey } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,12 +28,23 @@ import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { packShare, planShare, resolveShareScopes, telemetryShareSource } from "../../src/domains/telemetry/share.js";
 
 const vector = JSON.parse(readFileSync(new URL("../fixtures/share-seal-vector.json", import.meta.url), "utf8")) as {
-	recipient: { publicKey: string; kid: string; privateKeyPem: string };
+	recipient: { publicKey: string; kid: string; privateKey: string };
 	ephemeralPrivateKey: string;
 	nonce: string;
 	plaintext: SharePlaintext;
 	envelope: SealedShare;
 };
+// The vector stores the recipient's raw X25519 key; openShare takes it as PKCS#8 PEM.
+const recipientPem = createPrivateKey({
+	key: Buffer.concat([
+		Buffer.from("302e020100300506032b656e04220420", "hex"),
+		Buffer.from(vector.recipient.privateKey, "base64"),
+	]),
+	format: "der",
+	type: "pkcs8",
+})
+	.export({ format: "pem", type: "pkcs8" })
+	.toString();
 
 async function sealedSession(stateDir: string, sessionId: string): Promise<void> {
 	const context: TelemetryContext = { sessionId, agent: { role: "main", id: sessionId } };
@@ -93,14 +105,14 @@ test("sealing the contract's test vector reproduces its envelope byte for byte, 
 	});
 	deepStrictEqual(sealed, vector.envelope);
 	strictEqual(sealed.kid, vector.recipient.kid);
-	deepStrictEqual(openShare(vector.envelope, vector.recipient.privateKeyPem), vector.plaintext);
+	deepStrictEqual(openShare(vector.envelope, recipientPem), vector.plaintext);
 });
 
 test("a fresh seal opens with the recipient key and names only its key id, share id and kind", () => {
 	const sealed = sealShare(vector.plaintext, { recipient: { publicKey: vector.recipient.publicKey } });
 	deepStrictEqual(Object.keys(sealed).sort(), ["ct", "epk", "format", "kid", "kind", "nonce", "shareId", "v"]);
 	ok(!JSON.stringify(sealed).includes(vector.plaintext.archive));
-	deepStrictEqual(openShare(sealed, vector.recipient.privateKeyPem), vector.plaintext);
+	deepStrictEqual(openShare(sealed, recipientPem), vector.plaintext);
 	// The shipped recipient is the maintainers' key, whose id the contract fixes.
 	strictEqual(sealShare(vector.plaintext).kid, "d7aad758f9cb9edc");
 });
@@ -114,7 +126,7 @@ test("a key past its notAfter seals nothing (SF-20)", () => {
 });
 
 test("an altered envelope does not open", () => {
-	const pem = vector.recipient.privateKeyPem;
+	const pem = recipientPem;
 	const ct = Buffer.from(vector.envelope.ct, "base64");
 	ct[0] = (ct[0] ?? 0) ^ 1;
 	throws(() => openShare({ ...vector.envelope, ct: ct.toString("base64") }, pem), /does not authenticate/u);
