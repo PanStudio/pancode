@@ -14,25 +14,25 @@ The output below is from `pancode configure --import` run against a fresh PanCod
 
 ```yaml title=lab-pancode.yaml
 notes: "Lab gateway. Ask #research-computing for a key; export it as LAB_API_KEY."
-targets:
+connections:
   - id: lab
     runtime: openai-compat
     url: https://llm.lab.example.org/v1
     defaultModel: gpt-oss-120b
     capabilities: { contextWindow: 131072 }
     auth: { apiKeyEnvVar: LAB_API_KEY }
-chat: { target: lab }
-fleet: { target: lab, model: gpt-oss-120b }
+chat: { connection: lab }
+fleet: { connection: lab, model: gpt-oss-120b }
 ```
 
-`targets` lists the model endpoints. `chat` and `fleet` choose which target the main session and its workers use. `notes` is shown to the member before they confirm, so use it to say how to get a key.
+`connections` lists the model endpoints. `chat` and `fleet` choose which connection the main session and its workers use. `notes` is shown to the member before they confirm, so use it to say how to get a key.
 
 ## Know what the file may carry
 
-A setup file may hold only `targets`, `chat`, `fleet` and `notes`. A target may hold only `id`, `runtime`, `url`, `defaultModel`, `wireModels`, `capabilities`, `pricing` and `auth`, and `auth` only names an environment variable (`apiKeyEnvVar`) or an OAuth profile. Anything else refuses the whole file. A literal key is the usual mistake:
+A setup file may hold only `connections`, `chat`, `fleet` and `notes`. A connection may hold only `id`, `runtime`, `url`, `defaultModel`, `wireModels`, `capabilities`, `pricing` and `auth`, and `auth` only names an environment variable (`apiKeyEnvVar`) or an OAuth profile. Anything else refuses the whole file. A literal key is the usual mistake:
 
 ```yaml title=bad.yaml
-targets:
+connections:
   - id: lab2
     runtime: openai-compat
     url: https://x/v1
@@ -40,7 +40,7 @@ targets:
 ```
 
 ::: result What you should see
-`error: setup file refused; nothing changed:` followed by `targets[0].auth.apiKey is not allowed in a setup file`, and exit code 1.
+`error: setup file refused; nothing changed:` followed by `connections[0].auth.apiKey is not allowed in a setup file`, and exit code 1.
 :::
 
 The same rule refuses request headers and safety settings, so a member never has to read a setup file for hidden permissions.
@@ -58,17 +58,17 @@ In a terminal, the command prints what the file will change and asks `Apply thes
 Setup file lab-pancode.yaml will:
 Lab gateway. Ask #research-computing for a key; export it as LAB_API_KEY.
 
-  add target lab (openai-compat)
+  add connection lab (openai-compat)
     prompts go to https://llm.lab.example.org/v1
     model gpt-oss-120b; key from $LAB_API_KEY
   chat uses lab / gpt-oss-120b
   fleet uses lab / gpt-oss-120b
-Imported 1 target.
-  lab reads its key from LAB_API_KEY, which is not set in this shell.
+Imported 1 connection.
+  connection lab reads its key from $LAB_API_KEY, which is not set in this shell.
 ```
 :::
 
-After `Imported`, each target gets one line: `lab: ready`, or what is still missing, as here.
+After `Imported`, each connection gets one line: `lab: ready`, or what is still missing, as here.
 
 A plain `http` address to anything other than this machine or a private network address adds a warning that prompts and keys cross the network unencrypted.
 
@@ -77,7 +77,7 @@ Importing saves the settings without sending a request to the model. Check the r
 ```sh
 export LAB_API_KEY=...
 pancode doctor
-pancode targets --probe --target lab
+pancode connections --probe --connection lab
 ```
 
 The `chat` row of `doctor` should end in `endpoint reachable`, and the probe's `health` column should not read `down`.
@@ -94,13 +94,13 @@ A member who has never run PanCode runs `pancode`. At **What do you have?** they
 pancode configure --import https://lab.example.org/pancode/setup.yaml
 ```
 
-Only the `lab` target and the chat and fleet routes change. Their other targets, project settings and stored keys stay as they were.
+Only the `lab` connection and the chat and fleet routes change. Their other connections, project settings and stored keys stay as they were.
 
 Importing the same file again prints `Setup file already imported; nothing changed (lab-pancode.yaml).` with the status line, so it is safe to put in a login script with `--yes`. Without a terminal and without `--yes`, the command prints the preview and exits 2 without saving.
 
 ## Change the file later
 
-If you change the settings of a target a member already has, their import is refused with `lab already saved with different settings; nothing changed.` and the command to rerun with `--replace`. Tell members when you change it. A new target id imports without `--replace`.
+If you change the settings of a connection a member already has, their import is refused with `lab already saved with different settings; nothing changed.` and the command to rerun with `--replace`. Tell members when you change it. A new connection id imports without `--replace`.
 
 ::: limits
 - Importing does not test the model. Members should run `pancode doctor` after setting their key.
@@ -110,7 +110,7 @@ If you change the settings of a target a member already has, their import is ref
 
 ::: next
 - [Connect PanCode on an HPC login node](/docs/guide/hpc-clusters.html)
-- [Setup files and model targets](/docs/guide/configuration-and-targets.html)
+- [Configuration and connections](/docs/guide/configuration-and-targets.html)
 - [Run on a local model](/tutorials/run-on-a-local-model.html)
 - [How the drivers work](/research/drivers.html)
 :::
