@@ -95,25 +95,27 @@ function statusRows(section: Extract<BoardSection, { kind: "status" }>, options:
 	const { width, measure, glyphs } = options;
 	const rows: BoardRow[] = [];
 	for (const row of section.rows) {
-		const glyph = glyphs[row.state];
-		const lead = `${glyph} `;
-		const opens = row.open === undefined ? "" : ` ${glyphs.opens}`;
-		const labelRoom = Math.max(1, width - measure.cells(lead) - measure.cells(opens));
-		const label = measure.fit(row.label, labelRoom);
-		const first: BoardSpan[] = [span(lead, STATE_ROLE[row.state]), span(label, "body")];
-		if (opens.length > 0) first.push(span(opens, "commandHint"));
-		const used = measure.cells(lead) + measure.cells(label) + measure.cells(opens);
-		const detail = row.detail ?? "";
-		if (detail.length > 0 && used + 2 + measure.cells(detail) <= width) {
-			first.push(span(`  ${detail}`, "annotation"));
-			rows.push({ spans: first, ...(row.open !== undefined ? { open: row.open } : {}) });
-			continue;
-		}
-		rows.push({ spans: first, ...(row.open !== undefined ? { open: row.open } : {}) });
-		if (detail.length === 0) continue;
+		const lead = `${glyphs[row.state]} `;
 		const indent = " ".repeat(Math.min(measure.cells(lead), Math.max(0, width - 1)));
-		for (const line of measure.wrap(detail, Math.max(1, width - indent.length)))
-			rows.push({ spans: [span(indent, "annotation"), span(line, "annotation")] });
+		const opens = row.open === undefined ? "" : ` ${glyphs.opens}`;
+		// A label wraps rather than being cut: at 40 columns a check's name is the part the reader needs.
+		const labels = measure.wrap(row.label, Math.max(1, width - measure.cells(lead) - measure.cells(opens)));
+		const detail = row.detail ?? "";
+		labels.forEach((line, index) => {
+			const last = index === labels.length - 1;
+			const spans: BoardSpan[] = [
+				index === 0 ? span(lead, STATE_ROLE[row.state]) : span(indent, "body"),
+				span(line, "body"),
+			];
+			if (last && opens.length > 0) spans.push(span(opens, "commandHint"));
+			const used = spans.reduce((sum, part) => sum + measure.cells(part.text), 0);
+			const inline = last && detail.length > 0 && used + 2 + measure.cells(detail) <= width;
+			if (inline) spans.push(span(`  ${detail}`, "annotation"));
+			rows.push({ spans, ...(index === 0 && row.open !== undefined ? { open: row.open } : {}) });
+			if (last && detail.length > 0 && !inline)
+				for (const text of measure.wrap(detail, Math.max(1, width - indent.length)))
+					rows.push({ spans: [span(indent, "annotation"), span(text, "annotation")] });
+		});
 	}
 	return rows;
 }
