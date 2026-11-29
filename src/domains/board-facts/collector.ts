@@ -3,12 +3,11 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, resolve } from "node:path";
 import { relativeWithin } from "../../core/path-containment.js";
-import { ensureProjectIgnore } from "../../core/project-root.js";
 import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareHookRegistration } from "../middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../middleware/types.js";
 import { executedFiles } from "../safety/index.js";
-import { factsDirectory } from "./fact-files.js";
+import { ensureFactsIgnore, factsDirectory } from "./fact-files.js";
 import { profileDataset } from "./profile.js";
 import {
 	type ChangedFile,
@@ -232,9 +231,8 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		const file = storeFile(turn.sessionId);
 		if (file === null) return;
 		const root = resolve(deps.cwd());
-		// Analysis code creates .pancode/facts/ itself; PanCode's generated-entries ignore file keeps it out of Git.
-		const factsDir = factsDirectory(root);
-		if (await exists(factsDir)) ensureProjectIgnore(dirname(dirname(factsDir)));
+		// Analysis code creates .pancode-board/facts/ itself; the folder's own .gitignore keeps it out of Git.
+		ensureFactsIgnore(factsDirectory(root));
 		const shown = (path: string): string => relativeWithin(path, root) ?? path;
 		const notebooks = new Map<string, NotebookCells | null>();
 		const notebookCells = async (path: string): Promise<NotebookCells | null> => {

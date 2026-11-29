@@ -90,8 +90,8 @@ document, so the pack ships no interface code
 PanCode records what each turn of a session produced, for the board, in the
 session directory: the figures it wrote (an image file and the script that made
 it, or an image output of a notebook it ran, by cell), the datasets it read,
-wrote or queried (with rows, columns, column types and null counts for CSV and
-TSV files), and the last DuckDB query. It records names, counts and query text,
+wrote or queried (with rows, columns, column types and null counts for CSV,
+TSV and `.xlsx` files), and the last DuckDB query. It records names, counts and query text,
 never cell values. The record follows the session through resume and fork.
 
 Analysis code can add what PanCode cannot see from outside, such as a

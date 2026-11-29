@@ -24,5 +24,5 @@ General-purpose tabular data analytics pack for PanCode.
 - **2 local MCP servers** (`mcp.json`):
   - `duckdb` (`mcp-server-motherduck==1.1.1`, in-memory `:memory:`): ad-hoc SQL over local CSV and Parquet files via `uvx`.
   - `excel` (`excel-mcp-server==2.3.7`, scoped to `${WORKSPACE_ROOT}`): read and write `.xlsx` workbooks with formulas, charts and PivotTables via `uvx`.
-- **Board facts** (`.pancode/facts/`): `grain-check`'s `scripts/grain_report.py` records dataset profiles and grain checks, and `ml-baseline` records model and baseline runs as `pancode.board.fact/v1` files for PanCode's Data and Experiment board views.
+- **Board facts** (`.pancode-board/facts/`, which ignores itself in Git): `grain-check`'s `scripts/grain_report.py` records dataset profiles and grain checks, and `ml-baseline` records model and baseline runs as `pancode.board.fact/v1` files for PanCode's Data and Experiment board views.
 - **Neutral starter project** (`starter/`): scaffold a new project with `pancode hub new plugin:data-analytics <dir>`. It ships a pinned `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md`, project settings/safety templates and an empty `data/` folder with instructions. No dataset is bundled.

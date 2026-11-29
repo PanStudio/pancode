@@ -61,7 +61,7 @@ function ignoredNote(facts: BoardFactsRead): BoardSection[] {
 	return [
 		{
 			kind: "text",
-			text: `${files} in .pancode/facts did not validate and ${facts.ignored === 1 ? "is" : "are"} left out.`,
+			text: `${files} in .pancode-board/facts did not validate and ${facts.ignored === 1 ? "is" : "are"} left out.`,
 		},
 	];
 }

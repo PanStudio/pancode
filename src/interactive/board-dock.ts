@@ -15,7 +15,7 @@
  */
 
 import { asciiOnly, colorDepth } from "../core/terminal-preferences.js";
-import type { BoardViewSource } from "../core/views/board-source.js";
+import { type BoardViewSource, resolveBoardViewId } from "../core/views/board-source.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -32,7 +32,6 @@ import type { MuxContract, MuxPaneOpenFailure, MuxPaneRecord } from "../domains/
 import type { PanesBoardController, PanesBoardResult } from "../domains/panes/operations.js";
 import { boardViewerCommand } from "../domains/panes/viewer-command.js";
 import { type TapFileWatcher, watchTapFile } from "../lib/panes/tap-file.js";
-import { resolveBoardViewId } from "../session-control/board-views.js";
 
 export interface BoardDockDeps {
 	mux: MuxContract;
@@ -248,26 +247,25 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 	};
 
 	/** Into the layout on `request` (or wherever the pane was): open it, or show it from the parking tab. */
-	const reveal = async (named: string | null): Promise<PanesBoardResult> => {
+	const reveal = async (request: string | null): Promise<PanesBoardResult> => {
 		if (disposed) return { status: "unavailable", reason: "the board dock is closed for this session" };
 		sources = deps.sources();
-		let request: string | null = null;
-		if (named !== null) {
-			const ids = sources.map((source) => source.id);
-			const resolved = resolveBoardViewId(ids, named);
-			if (resolved === null) return { status: "not-found", view: named, views: ids };
-			if ("ambiguous" in resolved) return { status: "ambiguous", view: named, candidates: resolved.ambiguous };
-			request = resolved.id;
+		let target: string | null = null;
+		if (request !== null) {
+			const resolved = resolveBoardViewId(sources, request);
+			if (resolved === null) return { status: "not-found", view: request, views: sources.map((source) => source.id) };
+			if ("ambiguous" in resolved) return { status: "ambiguous", view: request, candidates: resolved.ambiguous };
+			target = resolved.id;
 		}
 		if (record() === null) await adopt();
 		const state = visibility();
 		if (state === "visible") {
-			writeSelection(request);
+			writeSelection(target);
 			return { status: "shown" };
 		}
 		if (deps.yieldSlot && !(await deps.yieldSlot()))
 			return { status: "unavailable", reason: "the workers dock did not leave the right-hand column" };
-		writeSelection(request);
+		writeSelection(target);
 		if (state === "hidden") {
 			let reason: string | null = null;
 			const ref = await deps.mux.showDock("board", {
