@@ -78,6 +78,16 @@ describe("The hub skill ranking", () => {
 			strictEqual(offered(task)[0], "tdd", task);
 	});
 
+	it("offers a skill with a Greek trigger on a request typed without tonos or in capitals", () => {
+		const match = {
+			id: "customer-clustering",
+			description: "Cluster customers.",
+			triggers: ["ομαδοποίηση πελατών"],
+			score: 1,
+		};
+		for (const task of ["κανε ομαδοποιηση πελατων", "ΟΜΑΔΟΠΟΙΗΣΗ ΠΕΛΑΤΩΝ"]) ok(skillWorthOffering(match, task), task);
+	});
+
 	it("offers no hub skill for an ordinary edit or review, and each domain skill on its own request", () => {
 		const offered = (task: string) =>
 			rankHubSkills(task)
