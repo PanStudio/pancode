@@ -228,7 +228,8 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 			dock: { slot: "board", ...(deps.getBoardRatio ? { share: deps.getBoardRatio() } : {}) },
 			...(asciiOnly() ? { env: { PANCODE_ASCII: "1" } } : {}),
 			onFailure: (failure: MuxPaneOpenFailure) => {
-				reason = `cannot open the board dock: ${failure.message || "the pane host gave no reason"}`;
+				// The same views stay one command away when the pane will not fit.
+				reason = `cannot open the board dock: ${failure.message || "the pane host gave no reason"}. /view board shows the same views here`;
 			},
 		});
 		return ref === null ? { reason } : { opened: true };
@@ -249,9 +250,13 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 	const reveal = async (request: string | null): Promise<PanesBoardResult> => {
 		if (disposed) return { status: "unavailable", reason: "the board dock is closed for this session" };
 		sources = deps.sources();
-		const target = request === null ? null : resolveBoardViewId(sources, request);
-		if (request !== null && target === null)
-			return { status: "not-found", view: request, views: sources.map((source) => source.id) };
+		let target: string | null = null;
+		if (request !== null) {
+			const resolved = resolveBoardViewId(sources, request);
+			if (resolved === null) return { status: "not-found", view: request, views: sources.map((source) => source.id) };
+			if ("ambiguous" in resolved) return { status: "ambiguous", view: request, candidates: resolved.ambiguous };
+			target = resolved.id;
+		}
 		if (record() === null) await adopt();
 		const state = visibility();
 		if (state === "visible") {
@@ -269,11 +274,16 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 				},
 			});
 			if (ref === null)
-				return { status: "unavailable", reason: `the board dock stayed hidden: ${reason ?? "the pane host refused"}` };
+				return {
+					status: "unavailable",
+					reason: `the board dock stayed hidden: ${reason ?? "the pane host refused"}. /view board shows the same views here`,
+				};
 			notifyVisibility();
 			return { status: "shown" };
 		}
 		await deps.mux.unzoomSelf();
+		// A new pane starts from fresh documents: what this host loaded for a closed pane may be hours old.
+		for (const state of states.values()) state.stale = true;
 		const opened = await openPane();
 		if (!("opened" in opened)) return { status: "unavailable", reason: opened.reason };
 		notifyVisibility();

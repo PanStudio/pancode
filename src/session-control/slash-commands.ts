@@ -501,6 +501,8 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 							? `No board view is called ${result.view}; no plugin declares a board view yet.`
 							: `No board view is called ${result.view}. Views: ${result.views.join(", ")}.`,
 					);
+				else if (result.status === "ambiguous")
+					ctx.notice("warn", `${result.view} names more than one board view; use one of ${result.candidates.join(", ")}.`);
 				else ctx.notice("warn", result.reason);
 			});
 		},
