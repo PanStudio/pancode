@@ -88,7 +88,7 @@ describe("perf-budget math", () => {
 	});
 
 	it("judges against a baseline with relative headroom and refuses without either", () => {
-		const report = evaluatePerfBudget(120, { baseline: { wallTimeMs: 100 }, relative: 0.1 });
+		const report = evaluatePerfBudget(120, { baseline: { wallTimeMs: 100, environment: RECORDING_HOST }, relative: 0.1 });
 		ok(!(report instanceof Error));
 		strictEqual(report.source, "baseline");
 		strictEqual(report.budgetMs, 110.00000000000001);
@@ -98,8 +98,6 @@ describe("perf-budget math", () => {
 	});
 
 	it("renders and parses a baseline file", () => {
-		// The baseline format moved to version 2 so a recording carries the host
-		// it was measured on; a version 1 file still parses without one.
 		const text = renderPerfBaseline({
 			wallTimeMs: 42.5,
 			check: "solver",
@@ -119,16 +117,15 @@ describe("perf-budget math", () => {
 			check: "solver",
 			environment: RECORDING_HOST,
 		});
-		deepStrictEqual(parsePerfBaseline('{"version":1,"wallTimeMs":42.5,"check":"solver"}', "baseline"), {
-			wallTimeMs: 42.5,
-			check: "solver",
-		});
-		deepStrictEqual(parsePerfBaseline('{"wallTimeMs":42.5}', "baseline"), { wallTimeMs: 42.5 });
-		ok(parsePerfBaseline('{"wallTimeMs": 0}', "baseline") instanceof Error);
+		const unversioned = parsePerfBaseline('{"version":1,"wallTimeMs":42.5,"check":"solver"}', "baseline");
+		ok(unversioned instanceof Error);
+		match(unversioned.message, /^baseline\.version must be 2; record it again with pancode verifiers baseline <id>$/u);
+		ok(parsePerfBaseline('{"version":2,"wallTimeMs":42.5}', "baseline") instanceof Error, "a baseline names its host");
+		ok(parsePerfBaseline('{"version":2,"wallTimeMs": 0}', "baseline") instanceof Error);
 		ok(parsePerfBaseline("nope", "baseline") instanceof Error);
 		const badVersion = parsePerfBaseline('{"version":3,"wallTimeMs":1}', "baseline");
 		ok(badVersion instanceof Error);
-		match(badVersion.message, /^baseline\.version must be one of 1, 2$/u);
+		match(badVersion.message, /^baseline\.version must be 2;/u);
 		const badEnvironment = parsePerfBaseline('{"version":2,"wallTimeMs":1,"environment":{"hostname":1}}', "baseline");
 		ok(badEnvironment instanceof Error);
 		match(badEnvironment.message, /^baseline\.environment\.hostname must be a string$/u);
@@ -163,10 +160,6 @@ describe("perf-budget math", () => {
 		ok(!(failing instanceof Error));
 		strictEqual(failing.passed, false, "a differing environment never flips the verdict");
 		match(failing.summary, /^perf-budget failed: .*; environment differs: hostname$/u);
-		const legacy = evaluatePerfBudget(50, { baseline: { wallTimeMs: 100 }, environment: current });
-		ok(!(legacy instanceof Error));
-		strictEqual(legacy.environment?.baseline, null);
-		match(legacy.summary, /; baseline records no environment$/u);
 		const budgetOnly = evaluatePerfBudget(50, { budget: { wallTimeMs: 100 }, environment: current });
 		ok(!(budgetOnly instanceof Error));
 		strictEqual("environment" in budgetOnly, false, "a declared budget has no recording host to compare");
