@@ -1307,13 +1307,12 @@ export function loadPluginMcpFile(plugin: {
 	scope: "user" | "project";
 	rootPath: string;
 	contentDigest: string;
-	workspaceRoot?: string;
+	workspaceRoot: string;
 	core?: boolean;
 }): McpConfigLoadResult {
 	const filePath = path.join(plugin.rootPath, MCP_PLUGIN_CONFIG_FILENAME);
 	const dataDir = pluginDataDir(plugin.scope, plugin.rootPath);
-	const rawWorkspaceRoot = plugin.workspaceRoot ?? plugin.rootPath;
-	let workspaceRoot = path.resolve(rawWorkspaceRoot);
+	let workspaceRoot = path.resolve(plugin.workspaceRoot);
 	try {
 		workspaceRoot = realpathSync(workspaceRoot);
 	} catch {
