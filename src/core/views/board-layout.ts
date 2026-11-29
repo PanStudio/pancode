@@ -7,7 +7,13 @@
  */
 
 import type { SemanticRole } from "../theme-roles.js";
-import type { BoardSection, BoardStatusState, BoardTableCell, BoardViewDocument } from "./board-view.js";
+import type {
+	BoardImageOutput,
+	BoardSection,
+	BoardStatusState,
+	BoardTableCell,
+	BoardViewDocument,
+} from "./board-view.js";
 
 export interface BoardSpan {
 	text: string;
@@ -18,6 +24,8 @@ export interface BoardRow {
 	spans: BoardSpan[];
 	/** Set on the first row of a status or table row that drills down; the cursor stops only on these. */
 	open?: string;
+	/** Set on the first row of an image section's caption, so a surface that draws pictures can put one there. */
+	image?: { path: string; output?: BoardImageOutput };
 }
 
 export interface BoardGlyphs {
@@ -218,6 +226,9 @@ function sectionRows(section: BoardSection, options: BoardLayoutOptions): BoardR
 			return [
 				...measure.wrap(section.alt, Math.max(1, width - 2)).map((line, index) => ({
 					spans: [span(index === 0 ? `${glyphs.image} ` : "  ", "artifactAction"), span(line, "body")],
+					...(index === 0
+						? { image: { path: section.path, ...(section.output !== undefined ? { output: section.output } : {}) } }
+						: {}),
 				})),
 				{
 					spans: [

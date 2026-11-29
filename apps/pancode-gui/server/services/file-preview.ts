@@ -49,11 +49,26 @@ function insideRoot(root: string, target: string): string | null {
 	return within.split(sep).join("/");
 }
 
-export async function readFilePreview(root: string, input: string): Promise<FilePreview> {
+const WITHHELD = "Secret files and Git's own directory are not shown here.";
+
+export type WorkspaceFileRefusal = {
+	status: "outside" | "withheld" | "missing" | "not-a-file";
+	path: string;
+	reason: string;
+};
+
+/**
+ * Where a workspace file a person asked to see really is, or why it is not shown: outside the workspace (a link
+ * that leads out included), a secret the agent's read tool refuses, missing, or not a regular file. `path` is the
+ * workspace-relative spelling, `real` the resolved file.
+ */
+export async function resolveWorkspaceFile(
+	root: string,
+	input: string,
+): Promise<{ path: string; real: string; size: number } | WorkspaceFileRefusal> {
 	const path = workspaceRelative(root, input);
 	if (path === null) return { status: "outside", path: input, reason: "This path is outside the workspace." };
-	if (withheldPath(path))
-		return { status: "withheld", path, reason: "Secret files and Git's own directory are not shown here." };
+	if (withheldPath(path)) return { status: "withheld", path, reason: WITHHELD };
 	const realRoot = await realpath(root);
 	let real: string;
 	try {
@@ -65,25 +80,30 @@ export async function readFilePreview(root: string, input: string): Promise<File
 	const resolved = insideRoot(realRoot, real);
 	if (resolved === null)
 		return { status: "outside", path, reason: "This path leads outside the workspace through a link." };
-	if (withheldPath(resolved))
-		return { status: "withheld", path, reason: "Secret files and Git's own directory are not shown here." };
+	if (withheldPath(resolved)) return { status: "withheld", path, reason: WITHHELD };
 	const info = await stat(real);
 	if (!info.isFile()) return { status: "not-a-file", path, reason: "This is a folder or a special file, not a file." };
 	// The engine's own rule as well: home secret paths such as `.aws/credentials`, and `.npmrc` or `.pem` by content.
-	if (isSecretPath(resolved, real, false))
-		return { status: "withheld", path, reason: "Secret files and Git's own directory are not shown here." };
+	if (isSecretPath(resolved, real, false)) return { status: "withheld", path, reason: WITHHELD };
+	return { path, real, size: info.size };
+}
+
+export async function readFilePreview(root: string, input: string): Promise<FilePreview> {
+	const file = await resolveWorkspaceFile(root, input);
+	if ("status" in file) return file;
+	const { path, real, size } = file;
 	const handle = await open(real, "r");
 	try {
-		const buffer = Buffer.alloc(Math.min(info.size, PREVIEW_MAX_BYTES));
+		const buffer = Buffer.alloc(Math.min(size, PREVIEW_MAX_BYTES));
 		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
 		const bytes = buffer.subarray(0, bytesRead);
 		if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0))
 			return { status: "binary", path, reason: "This file is binary, so there is no text to show." };
-		const truncated = info.size > bytesRead;
+		const truncated = size > bytesRead;
 		let text = new TextDecoder("utf-8").decode(bytes);
 		// A cut can split a line or a character; a preview ends on the last whole line it read.
 		if (truncated) text = text.slice(0, Math.max(0, text.lastIndexOf("\n") + 1));
-		return { status: "text", path, text, size: info.size, truncated };
+		return { status: "text", path, text, size, truncated };
 	} finally {
 		await handle.close();
 	}

@@ -131,6 +131,11 @@ const adapters = new Set([
 	"src/domains/dispatch/index.ts",
 	// V1 read-only collectives view contract; never imports the AgentLedger writer (spec 8, 13 V3).
 	"src/session-control/collectives-view.ts",
+	// The board's one view list (the dock's and /view's), its document checks and the session's board facts.
+	"src/session-control/board-views.ts",
+	"src/core/views/board-view.ts",
+	"src/core/views/board-source.ts",
+	"src/domains/board-facts/index.ts",
 	// The saved-task list row ACP `session/list` sends, so the ledger read redacts and bounds as the engine does.
 	"src/acp/session-list-row.ts",
 	"src/acp/server-bounds.ts",

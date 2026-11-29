@@ -337,6 +337,13 @@ export function subscribe(
 				refreshReads.set(event.payload.resource, keys);
 				invalidate.add("fleet-collectives");
 			}
+			// The facts collector rewrote the session's board after a turn: its core views and figures read again.
+			if (event.type === "board.changed") {
+				const keys = refreshReads.get(event.payload.resource) ?? new Set<string>();
+				keys.add("session-board-core");
+				keys.add("session-board-figures");
+				refreshReads.set(event.payload.resource, keys);
+			}
 			if (event.type === "node.attach") invalidate.add("node-attachments");
 			if (event.type === "session.control") {
 				const { resource, controller } = event.payload;
@@ -483,6 +490,7 @@ export function subscribe(
 			"operation.progress",
 			"operation.finished",
 			"programs.changed",
+			"board.changed",
 			"node.attach",
 			"interview.changed",
 			"elicitation.changed",

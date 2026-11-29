@@ -85,6 +85,15 @@ export const Event = Type.Union([
 	}),
 	Type.Object({ ...base, type: Type.Literal("programs.changed"), payload: Type.Object({ id: Id }) }),
 	/**
+	 * The session's board facts were rewritten after a turn (the facts collector writes them once the turn has ended):
+	 * an invalidation only; the client re-reads the board's core views and the conversation's figures.
+	 */
+	Type.Object({
+		...base,
+		type: Type.Literal("board.changed"),
+		payload: Type.Object({ resource: Id }, { additionalProperties: false }),
+	}),
+	/**
 	 * The agent's coalesced telemetry_update for a session this host holds (at most 10 Hz, never per token): an
 	 * invalidation only, naming the topics whose reads moved; the client re-reads and folds nothing (#434).
 	 */

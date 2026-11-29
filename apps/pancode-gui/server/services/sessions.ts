@@ -12,6 +12,7 @@ import {
 } from "../../contracts/wire.js";
 import type { Supervisor } from "../acp/supervisor.js";
 import type { WorkerHost } from "../worker/host.js";
+import { BoardViewService } from "./board-views.js";
 import type { CliRunner } from "./cli-runner.js";
 import { AppProblem, projected } from "./problem.js";
 import type { WorkspaceService } from "./workspaces.js";
@@ -28,6 +29,8 @@ const holderText = (live: LiveElsewhere) => `${SURFACE_WORDS[live.surface]} (pid
 const liveConflict = (live: LiveElsewhere) =>
 	new AppProblem("conflict", `${holderText(live)}. Take it over to continue here.`);
 export class SessionService {
+	/** Each held session's board: its views, pictures and dataset previews. */
+	readonly board: BoardViewService;
 	private readonly historyReads = new Map<
 		string,
 		{ controller: AbortController; readers: Set<symbol>; result: Promise<SessionSummary[]> }
@@ -38,7 +41,9 @@ export class SessionService {
 		private readonly reads: WorkerHost,
 		/** Runs `session terminate` for Take over; absent in a server that cannot take a session over. */
 		private readonly cli?: CliRunner,
-	) {}
+	) {
+		this.board = new BoardViewService(supervisor, workspaces, reads, supervisor.hub);
+	}
 	async history(workspaceId: string, signal?: AbortSignal): Promise<SessionSummary[]> {
 		signal?.throwIfAborted();
 		let read = this.historyReads.get(workspaceId);

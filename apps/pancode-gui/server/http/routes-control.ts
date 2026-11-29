@@ -11,12 +11,13 @@ import { register } from "./validate.js";
 
 const sessionPath = /^\/api\/sessions\/([^/]+)(?:\/(.*))?$/;
 /**
- * Requests a viewer may still make. A sighting, an artifact page, a fleet preview and a connection probe
- * read without changing the session; load and control settle control themselves.
+ * Requests a viewer may still make. A sighting, an artifact page, a board view, a fleet preview and a connection
+ * probe read without changing the session; load and control settle control themselves.
  */
 const viewerPaths = [
 	/^view$/,
 	/^artifacts\/read$/,
+	/^board\/views\/load$/,
 	/^fleet\/preview$/,
 	/^collectives\/deltas$/,
 	/^connections\/[^/]+\/probe$/,
