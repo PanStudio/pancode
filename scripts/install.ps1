@@ -205,6 +205,9 @@ function Install-Pancode {
 	[IO.File]::WriteAllText($lockPid, [string]$PID)
 	(Get-Item -LiteralPath $lock).LastWriteTime = Get-Date
 	$work = $null
+	$preExistingChildren = @{}
+	Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue |
+		ForEach-Object { $preExistingChildren[[int]$_.ProcessId] = $true }
 	try {
 	if ($Options.Rollback) {
 		$old = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
@@ -429,9 +432,14 @@ function Install-Pancode {
 		if (-not (Path-Contains $env:Path $binDir)) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
 	} finally {
 		# Stopping this script (Ctrl+C, a quitting session) leaves tar or a
-		# candidate check running and writing into staging; end the whole
-		# tree before the lock and staging go (#436).
+		# candidate check running and writing into staging; end only children
+		# this run started before the lock and staging go (#436), never the
+		# caller shell's own console host (conhost.exe / OpenConsole.exe).
 		Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue |
+			Where-Object {
+				-not $preExistingChildren.ContainsKey([int]$_.ProcessId) -and
+				$_.Name -notin @("conhost.exe", "OpenConsole.exe")
+			} |
 			ForEach-Object { & taskkill.exe /T /F /PID $_.ProcessId 2>$null | Out-Null }
 		if ($work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 		Remove-Item -LiteralPath (Join-Path $installRoot "versions\.staging-$PID") -Recurse -Force -ErrorAction SilentlyContinue
