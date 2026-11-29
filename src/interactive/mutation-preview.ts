@@ -30,6 +30,13 @@ import {
 	normalizeToLF,
 	stripBom,
 } from "../tools/edit-diff.js";
+import {
+	type CellOperation,
+	editNotebook,
+	isNotebookPath,
+	NOTEBOOK_MAX_BYTES,
+	readCellOperations,
+} from "../tools/notebook-edit.js";
 import { resolveToCwd } from "../tools/path-utils.js";
 
 /** Rows of mutation shown at once. Anything longer scrolls, as `/handoff` review does. */
@@ -127,17 +134,43 @@ function refusal(facts: MutationFacts, heading: string, reason: string): Mutatio
  * read what the model asked for; the heading says this is the request rather
  * than the effect.
  */
-function replacementListing(edits: ReadonlyArray<Edit>): string {
+function replacementListing(edits: ReadonlyArray<Edit>, cells: ReadonlyArray<CellOperation>): string {
 	const blocks: string[] = [];
 	for (const [index, edit] of edits.entries()) {
 		blocks.push(`@@ replacement ${index + 1} of ${edits.length}`);
 		for (const line of normalizeToLF(edit.oldText).split("\n")) blocks.push(`- ${line}`);
 		for (const line of normalizeToLF(edit.newText).split("\n")) blocks.push(`+ ${line}`);
 	}
+	for (const [index, cell] of cells.entries()) {
+		const where = cell.op === "insert" ? `after cell ${cell.cell}` : `cell ${cell.cell}`;
+		blocks.push(
+			`@@ cell operation ${index + 1} of ${cells.length}: ${cell.op} ${where}${cell.type ? ` (${cell.type})` : ""}`,
+		);
+		if (cell.source !== undefined) for (const line of normalizeToLF(cell.source).split("\n")) blocks.push(`+ ${line}`);
+	}
 	return blocks.join("\n");
 }
 
-function editPreview(facts: MutationFacts, path: string, edits: ReadonlyArray<Edit>, read: (path: string) => string) {
+/** The diff an edit makes to `text`: cell sources for a notebook, the file's text otherwise. */
+function plannedDiff(
+	path: string,
+	text: string,
+	edits: ReadonlyArray<Edit>,
+	cells: ReadonlyArray<CellOperation>,
+): string {
+	const content = normalizeToLF(stripBom(text).text);
+	if (isNotebookPath(path)) return editNotebook(content, edits, cells, path).diff?.diff ?? "";
+	const applied = applyEditsToNormalizedContent(content, edits, path);
+	return generateDiffString(applied.baseContent, applied.newContent).diff;
+}
+
+function editPreview(
+	facts: MutationFacts,
+	path: string,
+	edits: ReadonlyArray<Edit>,
+	cells: ReadonlyArray<CellOperation>,
+	read: (path: string) => string,
+) {
 	let current: string;
 	try {
 		current = read(resolveToCwd(path));
@@ -146,20 +179,18 @@ function editPreview(facts: MutationFacts, path: string, edits: ReadonlyArray<Ed
 		return previewFrom(
 			facts,
 			`Requested replacements for ${sanitizeCallTargetText(path)} (the file could not be read: ${message})`,
-			replacementListing(edits),
+			replacementListing(edits, cells),
 		);
 	}
 	try {
-		const { text } = stripBom(current);
-		const applied = applyEditsToNormalizedContent(normalizeToLF(text), edits, path);
-		const diff = generateDiffString(applied.baseContent, applied.newContent);
-		return previewFrom(facts, `Effective diff for ${sanitizeCallTargetText(path)}`, diff.diff);
+		const diff = plannedDiff(path, current, edits, cells);
+		return previewFrom(facts, `Effective diff for ${sanitizeCallTargetText(path)}`, diff);
 	} catch (error) {
 		const message = sanitizeCallTargetText(error instanceof Error ? error.message : String(error));
 		return previewFrom(
 			facts,
 			`Requested replacements for ${sanitizeCallTargetText(path)} (they do not apply: ${message})`,
-			replacementListing(edits),
+			replacementListing(edits, cells),
 		);
 	}
 }
@@ -178,14 +209,14 @@ export async function editPreviewDiff(args: unknown): Promise<string | null> {
 	if (args === null || typeof args !== "object" || Array.isArray(args)) return null;
 	const record = args as Record<string, unknown>;
 	const path = typeof record.path === "string" ? record.path : "";
-	const edits = readEdits(record.edits);
-	if (path.length === 0 || edits === null || edits.length === 0) return null;
+	const edits = record.edits === undefined ? [] : readEdits(record.edits);
+	const cells = record.cells === undefined ? [] : readCellOperations(record.cells);
+	if (path.length === 0 || edits === null || cells === null || edits.length + cells.length === 0) return null;
 	try {
 		const target = resolveToCwd(path);
-		if ((await stat(target)).size > EDIT_PREVIEW_MAX_BYTES) return null;
-		const { text } = stripBom(await readFile(target, "utf8"));
-		const applied = applyEditsToNormalizedContent(normalizeToLF(text), edits, path);
-		const diff = generateDiffString(applied.baseContent, applied.newContent).diff;
+		const limit = isNotebookPath(path) ? NOTEBOOK_MAX_BYTES : EDIT_PREVIEW_MAX_BYTES;
+		if ((await stat(target)).size > limit) return null;
+		const diff = plannedDiff(path, await readFile(target, "utf8"), edits, cells);
 		return diff.length > 0 ? diff : null;
 	} catch {
 		// A preview that cannot be built is not an error: the call itself reports it.
@@ -235,6 +266,7 @@ export function createMutationInspector(
 			});
 		}
 		const edits = readEdits(args?.edits) ?? [];
-		return editPreview(facts, path, edits, read);
+		const cells = readCellOperations(args?.cells) ?? [];
+		return editPreview(facts, path, edits, cells, read);
 	};
 }
