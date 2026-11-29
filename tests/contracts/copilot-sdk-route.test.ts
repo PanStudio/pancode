@@ -1080,6 +1080,12 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 	settings.chat.model = "fake-model";
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
+	const probeConnection = providers.contract.probeConnection;
+	let probes = 0;
+	providers.contract.probeConnection = (id, probeOptions) => {
+		probes++;
+		return probeConnection(id, probeOptions);
+	};
 	const requests = new Map<string, (params: unknown) => unknown>();
 	let close: () => void = () => {};
 	const transport: AcpJsonRpcPeerTransport = {
@@ -1139,6 +1145,8 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 		strictEqual(readConnectionModelSnapshot(connection), null);
 		await call("initialize", { protocolVersion: 1 });
 		const opened = await call("session/new", { cwd, mcpServers: [] });
+		// The cold listing's probe is the thinking refresh's too: session/new asks the account once.
+		strictEqual(probes, 1);
 		const choices = option(opened, "model").options;
 		deepStrictEqual(
 			choices.map((choice) => choice.value),

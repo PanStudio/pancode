@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isRecord } from "../../../../core/type-guards.js";
-import { probeHttp, probeJson } from "../../probe/http.js";
+import { type JsonProbeResult, probeHttp, probeHttpAndJson, probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import { type ContextWindowSlots, formatContextWindowSlots } from "../../types/context-window-slots.js";
@@ -75,16 +75,37 @@ async function probeModelDetailRows(
 	return rows;
 }
 
+/**
+ * A GET of `url` whose answer serves as the liveness check and, when its body parses, as the model listing, so a
+ * runtime whose health path is its models path asks once. Pass the result to {@link probeOpenAIModelCatalog}.
+ */
+export async function probeUrlWithListing(
+	url: string,
+	ctx: ProbeContext,
+	headers: Record<string, string> = bearerHeaders(ctx),
+): Promise<{ health: ProbeResult; listing: JsonProbeResult<OpenAIModelsResponse> }> {
+	const opts = { url, timeoutMs: ctx.httpTimeoutMs, headers } as const;
+	const listing = await (ctx.signal
+		? probeHttpAndJson<OpenAIModelsResponse>({ ...opts, signal: ctx.signal })
+		: probeHttpAndJson<OpenAIModelsResponse>(opts));
+	const { data: _data, bodyAborted: _bodyAborted, ...health } = listing;
+	return { health, listing };
+}
+
+/** `listing`, when given, is the answer of `base + modelsPath` already fetched by {@link probeUrlWithListing}. */
 export async function probeOpenAIModelCatalog(
 	base: string,
 	ctx: ProbeContext,
 	modelsPath = "/v1/models",
 	headers: Record<string, string> = bearerHeaders(ctx),
+	listing?: JsonProbeResult<OpenAIModelsResponse>,
 ): Promise<OpenAIModelCatalogProbe> {
 	const opts = { url: `${base}${modelsPath}`, timeoutMs: ctx.httpTimeoutMs, headers } as const;
-	const result = await (ctx.signal
-		? probeJson<OpenAIModelsResponse>({ ...opts, signal: ctx.signal })
-		: probeJson<OpenAIModelsResponse>(opts));
+	const result =
+		listing ??
+		(await (ctx.signal
+			? probeJson<OpenAIModelsResponse>({ ...opts, signal: ctx.signal })
+			: probeJson<OpenAIModelsResponse>(opts)));
 	if (!result.ok || !result.data?.data) return { models: [], modelCapabilities: {}, modelStates: {} };
 	const detail = await probeModelDetailRows(base, ctx, modelsPath, headers);
 	const models: string[] = [];

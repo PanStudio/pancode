@@ -4,7 +4,7 @@
 
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
-import { PROVIDER_PROBE_TIMEOUT_MS } from "../domains/providers/contract.js";
+import { type ConnectionStatus, PROVIDER_PROBE_TIMEOUT_MS } from "../domains/providers/contract.js";
 import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -53,6 +53,12 @@ function refuseYolo(options: PancodeAcpServerOptions, level: AutonomyLevel): voi
 	if (refusal !== null) throw new AcpRequestError(-32602, refusal, { code: "yolo_refused" });
 }
 
+/** A passive live probe of one connection, started by the model listing and shared with the thinking refresh. */
+interface LiveProbe {
+	connectionId: string;
+	probe: Promise<ConnectionStatus | null>;
+}
+
 export function createAcpServerConfig(scope: AcpServerScope) {
 	const { options } = scope;
 	const notifyConfigOptions = (session: AcpServerSession) => {
@@ -70,13 +76,15 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	 * capabilities, as `run` does, so the model choices and their thinking levels are the account's. The wait is the
 	 * provider probe's own timeout; a late listing still updates the session's options when it lands.
 	 */
-	const listConnectionModels = async (connectionId: string | null): Promise<void> => {
+	const listConnectionModels = async (connectionId: string | null): Promise<LiveProbe | undefined> => {
 		const providers = options.providers;
-		if (providers === undefined || connectionId === null) return;
+		if (providers === undefined || connectionId === null) return undefined;
 		const status = providers.list().find((item) => item.connection.id === connectionId);
-		if (!status?.runtime?.listsModelCapabilities || typeof status.runtime.probe !== "function") return;
-		if (status.discoveredModelsSource === "probe" || listedLive(status)) return;
-		const probe = providers.probeConnection(connectionId, { reasoning: false }).then(
+		if (!status?.runtime?.listsModelCapabilities || typeof status.runtime.probe !== "function") return undefined;
+		if (status.discoveredModelsSource === "probe" || listedLive(status)) return undefined;
+		const live = providers.probeConnection(connectionId, { reasoning: false });
+		const shared = { connectionId, probe: live };
+		const probe = live.then(
 			(probed) =>
 				listedLive(probed) ? null : `the live model listing failed: ${probed?.reason ?? "it returned no models"}`,
 			(error: unknown) => `the live model listing failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -90,32 +98,36 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		clearTimeout(timer);
 		if (outcome === null) {
 			scope.listingFallbacks.delete(connectionId);
-			return;
+			return shared;
 		}
 		const reason =
 			outcome === "timeout"
 				? `the live model listing took longer than ${PROVIDER_PROBE_TIMEOUT_MS / 1_000} s`
 				: modelSelectionErrorText(outcome, 512);
 		scope.listingFallbacks.set(connectionId, reason);
-		if (outcome !== "timeout") return;
+		if (outcome !== "timeout") return shared;
 		void probe.then((late) => {
 			if (late !== null) return;
 			scope.listingFallbacks.delete(connectionId);
 			for (const session of scope.sessions.values()) if (session.connection === connectionId) notifyConfigOptions(session);
 		});
+		return shared;
 	};
 	/**
 	 * A turn probes its target live before it resolves thinking support, as turn-runtime does, so a cold cache can say
 	 * unsupported while the route thinks. The same probe here keeps the thinking option in step; it is re-sent on change only.
+	 * `listed` is the passive probe {@link listConnectionModels} just started for this connection: the same request, so it is
+	 * awaited instead of sending a second one. Nothing is cached; another connection or no listing probe probes afresh.
 	 */
-	const refreshThinkingOption = (session: AcpServerSession): void => {
+	const refreshThinkingOption = (session: AcpServerSession, listed?: LiveProbe): void => {
 		const providers = options.providers;
 		const connectionId = session.connection;
 		const runtime = providers?.list().find((item) => item.connection.id === connectionId)?.runtime;
 		if (!providers || connectionId === null || !runtime || typeof providers.probeConnection !== "function") return;
 		if (runtime.tier === "cloud" && typeof runtime.probeServingWindows !== "function") return;
 		const before = JSON.stringify(sessionThinking(options, session));
-		void providers.probeConnection(connectionId).then(
+		const probe = listed?.connectionId === connectionId ? listed.probe : providers.probeConnection(connectionId);
+		void probe.then(
 			() => {
 				if (scope.sessions.get(session.id) !== session || session.connection !== connectionId) return;
 				if (JSON.stringify(sessionThinking(options, session)) !== before) notifyConfigOptions(session);
@@ -195,7 +207,10 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				if (!options.setSessionRouting || !options.providers)
 					throw new AcpRequestError(-32601, "model selection is unavailable", { code: "method_not_found" });
 				const connection = request.configId === "connection" ? value : session.connection;
-				if (request.configId === "connection" && connection !== session.connection) await listConnectionModels(connection);
+				const listed =
+					request.configId === "connection" && connection !== session.connection
+						? await listConnectionModels(connection)
+						: undefined;
 				const status = options.providers.list().find((item) => item.connection.id === connection);
 				if (!connection || !status)
 					throw new AcpRequestError(-32602, "connection is not available", { code: "invalid_params" });
@@ -229,7 +244,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				}
 				notifyConfigOptions(session);
 				// The new route's thinking resolves from a cache that may be cold, so it probes as an opener does.
-				refreshThinkingOption(session);
+				refreshThinkingOption(session, listed);
 				break;
 			}
 			case "thinkingLevel": {
