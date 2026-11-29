@@ -125,12 +125,12 @@ how to withdraw the choice. It is the only tracker; do not add another, any ads
 feature or an unsupported adoption claim. PanCode the program still needs no
 account and sends nothing home; keep the two apart in copy.
 
-## PanHub and PanStore
+## The hub and the store
 
 PanCode is one platform, and the site presents it that way. PanHub's page is
 the catalog, generated from the bundled index and labelled as the packs listed
 in that index; community pack trees are fetched and only their rows ship. A listing is not an endorsement; the page says what each
-tier means. PanStore is the store behind `pancode store`; it is documented
+tier means. The store is the one behind `pancode store`; it is documented
 in its guide and has no page of its own. Never name PanSDK (the
 extension API is unstable), a `panstore` command, or a family of products.
 
@@ -182,7 +182,7 @@ WebP image, its PNG original, dimensions, a short tab label, specific alt text,
 a one-sentence caption, the interface, the version, the capture date, and how
 it was made. Capture the released package, not a development build, in an
 isolated profile with no private endpoints, conversations, or host names; the
-only credential in it is the GitHub Copilot login the `copilot` target uses.
+only credential in it is the GitHub Copilot login the `copilot` connection uses.
 Caption what the screen shows, including unwelcome results. Add new
 WebP images to `image-variants.py` and regenerate derivatives. A capture used
 as a guide cover also needs a social preview: run
@@ -200,7 +200,7 @@ renders their stills with the same player, and refuses to publish any that
 name a host, a user, a private address or a key. Live scenarios run on
 GitHub Copilot through the `copilot-sdk` runtime: the harness copies the
 operator's Copilot login into the profile and binds `--components`, the
-components directory of a scratch home where `pancode tools install
+components directory of a scratch home where `pancode programs install
 copilot-sdk` ran, read-only. `node site/capture/run.mjs --scratch <directory>
 --release <version> --components <dir> [--publish]` re-records every scenario
 from that npm release and writes wall times to `<directory>/timings.json`. `node
