@@ -1032,7 +1032,7 @@ describe("read windowed reader", () => {
 		}
 	});
 
-	it("lets only a small workspace source or test file, by its real path, draw on the source reserve", async () => {
+	it("lets only a read asking for at most 16 KB of a workspace source or test file, by its real path, draw on the source reserve", async () => {
 		configureGuardrails({ readMaxBytes: 64 * 1024, observationTurnBudgetBytes: 32 * 1024 });
 		const root = join(scratch.dir, "ws");
 		const outside = join(scratch.dir, "outside");
@@ -1042,6 +1042,7 @@ describe("read windowed reader", () => {
 		writeFileSync(join(root, "src", "a.py"), "# a.py\nx = 1\n");
 		writeFileSync(join(root, "tests", "test_a.py"), "# test_a.py\nassert True\n");
 		writeFileSync(join(root, "src", "huge.py"), `# huge.py\n${"y = 2\n".repeat(3000)}`);
+		writeFileSync(join(root, "src", "big.py"), `# big.py\n${"z = 3\n".repeat(7000)}`);
 		writeFileSync(join(root, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
 		writeFileSync(join(outside, "secret.py"), "# outside\n");
 		symlinkSync(join(outside, "secret.py"), join(root, "src", "link.py"));
@@ -1052,7 +1053,7 @@ describe("read windowed reader", () => {
 			const log = await readTool.run({ path: "big.log" }, turn);
 			ok(log.kind === "ok");
 			match(log.output, /before this call; the last 4\.0KB is kept for reads of workspace source and test files\./);
-			for (const path of ["node_modules/dep/index.js", "src/link.py", "src/huge.py"]) {
+			const refuse = async (path: string) => {
 				const refused = await readTool.run({ path }, turn);
 				ok(refused.kind === "ok");
 				match(
@@ -1061,7 +1062,13 @@ describe("read windowed reader", () => {
 						`^\\[observation budget exhausted for this turn before read reading ${path.replaceAll(".", "\\.")}: .* of 32\\.0KB; the last 4\\.0KB is kept for reads of workspace source and test files\\. `,
 					),
 				);
-			}
+			};
+			for (const path of ["node_modules/dep/index.js", "src/link.py", "src/huge.py"]) await refuse(path);
+			// A ranged read asks for at most 40 lines of the 41 KB file, so it is a source read and R funds it; that grant
+			// resets the C-17 streak, so the whole file's refusal below is a notice, not the fourth call's hard stop.
+			const ranged = await readTool.run({ path: "src/big.py", limit: 40 }, turn);
+			ok(ranged.kind === "ok" && ranged.output.startsWith("# big.py\nz = 3\n"), JSON.stringify(ranged).slice(0, 300));
+			await refuse("src/big.py");
 			for (const [path, head] of [
 				["src/a.py", "# a.py\n"],
 				["tests/test_a.py", "# test_a.py\n"],
@@ -1074,12 +1081,18 @@ describe("read windowed reader", () => {
 		}
 	});
 
-	it("words a pool-limited note and JSON stub for the roll when the pool rolls, as before when it does not", () => {
+	it("words a pool-limited note and JSON stub for the roll only in a headless pool, as before otherwise and in XR-6", () => {
 		configureGuardrails({ observationTurnBudgetBytes: 16 * 1024 });
 		// 12 KB returned of a 16 KB pool whose last 2 KB is the source reserve leaves the next call 2 KB.
-		const limitedCall = (rolls: boolean, label: string) => {
-			const turn = { sessionId: "limited-notes", turnId: `${scratch.dir}:${label}:${rolls}` };
-			const options = rolls ? { ...turn, ...createHeadlessObservationPool().invokeOptions("batch-1") } : turn;
+		type Pool = "attended" | "headless" | "xr6";
+		const limitedCall = (pool: Pool, label: string) => {
+			const turn = { sessionId: "limited-notes", turnId: `${scratch.dir}:${label}:${pool}` };
+			const options =
+				pool === "headless"
+					? { ...turn, ...createHeadlessObservationPool().invokeOptions("batch-1") }
+					: pool === "xr6"
+						? { ...turn, turnBudgetContinues: true, observationBudgetRoll: () => {} }
+						: turn;
 			finalizeObservation({
 				tool: "grep",
 				unit: "matches",
@@ -1093,7 +1106,7 @@ describe("read windowed reader", () => {
 			strictEqual(reservation.callCapBytes, 2048);
 			return reservation;
 		};
-		const notes = (rolls: boolean) => {
+		const notes = (pool: Pool) => {
 			const text = finalizeObservation({
 				tool: "grep",
 				unit: "matches",
@@ -1101,7 +1114,7 @@ describe("read windowed reader", () => {
 				shownCount: 1,
 				totalCount: 1,
 				truncated: false,
-				reservation: limitedCall(rolls, "text"),
+				reservation: limitedCall(pool, "text"),
 			});
 			const json = finalizeObservation({
 				tool: "code_nav",
@@ -1111,18 +1124,21 @@ describe("read windowed reader", () => {
 				shownCount: 1,
 				totalCount: 1,
 				truncated: false,
-				reservation: limitedCall(rolls, "json"),
+				reservation: limitedCall(pool, "json"),
 			});
 			ok(text.kind === "ok" && json.kind === "ok");
 			return { note: text.output.slice(text.output.lastIndexOf("\n\n") + 2), stub: JSON.parse(json.output).budget };
 		};
 		const spent = "12.0KB already returned of 16.0KB";
 		const reserve = "; the last 2.0KB is kept for reads of workspace source and test files";
-		deepStrictEqual(notes(false), {
+		const unrolled = {
 			note: `[Per-turn observation budget: ${spent} before this call${reserve}. Use narrower arguments or continue in a follow-up turn for more content.]`,
 			stub: `per-turn observation budget nearly exhausted: ${spent} this turn${reserve}. Do not retry this call; answer from what you have gathered, or continue in a follow-up turn.`,
-		});
-		deepStrictEqual(notes(true), {
+		};
+		deepStrictEqual(notes("attended"), unrolled);
+		// An XR-6 turn rolls only when a refused call fires its roll, so a limited call there is not told it refills.
+		deepStrictEqual(notes("xr6"), unrolled);
+		deepStrictEqual(notes("headless"), {
 			note: `[Per-turn observation budget: ${spent} before this call${reserve}. The turn continues automatically after this batch with a fresh budget: continue there with narrower arguments (offset/limit) for more content.]`,
 			stub: `per-turn observation budget nearly exhausted: ${spent} this turn${reserve}. The turn continues automatically after this batch with a fresh budget: make this call again there with narrower arguments.`,
 		});

@@ -186,7 +186,7 @@ export interface ObservationReservation {
 	call?: object;
 	/** Bytes of the pool this call may not draw on: the source reserve, for any call that is not a source read. */
 	heldBackBytes: number;
-	/** True when a spent pool refills for this call's next batch (XR-6, CLI-P42), so its notes say so. */
+	/** True in a headless run, whose spent pool refills at the next batch (CLI-P42), so its notes say so. */
 	rolls?: true;
 }
 
@@ -415,9 +415,9 @@ export function reserveObservation(
 		};
 	}
 	const heldBackBytes = scope?.source === true ? 0 : sourceReserveBytes(limitBytes);
-	const rolls =
-		options?.turnBudgetContinues === true ? options.observationBudgetRoll !== undefined : poolEvent !== undefined;
-	const rolling = rolls ? { rolls: true as const } : {};
+	// Only a headless pool refills at the next batch whether or not a call was refused; an XR-6 turn rolls only when a
+	// refused call fires its roll, so its limited notes keep the follow-up wording.
+	const rolling = poolEvent !== undefined ? { rolls: true as const } : {};
 	const state = turnBudgets.get(key) ?? {
 		usedBytes: 0,
 		reservedBytes: 0,

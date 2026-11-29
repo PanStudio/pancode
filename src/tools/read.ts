@@ -275,17 +275,23 @@ function packedSourceHandle(bytes: Buffer, mtimeMs: number): FileHandle {
 	return handle as unknown as FileHandle;
 }
 
-/** The stat of `filePath`, or of its packed member or directory when it is absent from an installed package's `src/`. */
-/** Workspace source and test files up to this size draw on the observation pool's source reserve. */
+/** A read of a workspace source or test file asking for at most this many bytes draws on the pool's source reserve. */
 const SOURCE_READ_MAX_BYTES = 16 * 1024;
 
+/** The content bytes a read asks for: the whole file, or what its line window can show of it. */
+function readAskedBytes(request: ReadRequest, fileBytes: number): number {
+	const window = request.tail ?? request.limit;
+	return window === null ? fileBytes : Math.min(fileBytes, window * RANGE_READ_BYTES_PER_LINE);
+}
+
 /**
- * Whether a read draws on the pool's source reserve (observation.ts): a regular file of at most 16 KB whose real path
- * lies inside the real workspace root the read resolves against, outside the excluded directories, that codewiki
- * indexes as source or build config or that names a test. Judged from the resolved file and its own stat, never from
- * an argument, so a link out of the workspace or a large log named like code does not qualify.
+ * Whether a read draws on the pool's source reserve (observation.ts): it asks for at most 16 KB of a regular file whose
+ * real path lies inside the real workspace root the read resolves against, outside the excluded directories, that
+ * codewiki indexes as source or build config or that names a test. A ranged read of a larger source file qualifies, as
+ * the budget notices tell the model to narrow with offset/limit. Judged from the resolved file and its own stat, never
+ * from the path argument, so a link out of the workspace or a large log named like code does not qualify.
  */
-async function isWorkspaceSourceFile(filePath: string): Promise<boolean> {
+async function isWorkspaceSourceFile(filePath: string, request: ReadRequest): Promise<boolean> {
 	try {
 		const [real, root] = await Promise.all([realpath(filePath), realpath(process.cwd())]);
 		const rel = relative(root, real);
@@ -294,12 +300,13 @@ async function isWorkspaceSourceFile(filePath: string): Promise<boolean> {
 		if (posix.split("/").some((segment) => WORKSPACE_EXCLUDED_DIRS.has(segment))) return false;
 		if (!isIndexablePath(posix) && !isTestFilePath(posix)) return false;
 		const entry = await stat(real);
-		return entry.isFile() && entry.size <= SOURCE_READ_MAX_BYTES;
+		return entry.isFile() && readAskedBytes(request, entry.size) <= SOURCE_READ_MAX_BYTES;
 	} catch {
 		return false;
 	}
 }
 
+/** The stat of `filePath`, or of its packed member or directory when it is absent from an installed package's `src/`. */
 async function statReadTarget(filePath: string): Promise<{
 	entry: { size: number; mtimeMs: number; isFile(): boolean; isDirectory(): boolean };
 	packed: FileHandle | null;
@@ -987,7 +994,10 @@ export const readTool: ToolSpec = {
 			// step: the open below awaits, and parallel siblings reserving meanwhile must see it. Finalize reconciles it
 			// to the bytes returned; the finally block refunds every early return and error. An exhausted slice charges
 			// nothing.
-			const source = packed === null && entry.size <= SOURCE_READ_MAX_BYTES && (await isWorkspaceSourceFile(filePath));
+			const source =
+				packed === null &&
+				readAskedBytes(request, entry.size) <= SOURCE_READ_MAX_BYTES &&
+				(await isWorkspaceSourceFile(filePath, request));
 			const reservation = reserveObservation(
 				callCap,
 				poolOptions,
