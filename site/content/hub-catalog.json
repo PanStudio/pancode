@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "50f37b6e4a17b1f84810b70d25df38cbdc0742b2180dde63f1c70932d4bc6590",
+		"sha256": "157828c77f2215dc0b7ac8800a1bc2f4772f4ee2af61dd4a6763727ad0f41f0b",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -110,7 +110,7 @@
 			"source": {
 				"path": "hub/packs/plugins/analytics-classroom"
 			},
-			"sha256": "1c4dda46109e1e082e25e343a0f9eff5db775448f3a41c48f68ce0bbeb671c77",
+			"sha256": "066cb6ecd69672905d3830a271112fbb52b17179c86eafca8862a58418435f01",
 			"install": "pancode hub install plugin:analytics-classroom"
 		},
 		{
