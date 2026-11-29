@@ -28,9 +28,10 @@ For fewer than about ten marks, transcribing values directly is fine. For larger
 ```bash
 uv run python <base_dir>/scripts/read_tableau_export.py export.csv --out out/tableau_view.csv
 uv run python <base_dir>/scripts/read_tableau_export.py export.csv --melt Region --name Year --value Sales --out out/tableau_view.csv
+uv run python <base_dir>/scripts/read_tableau_export.py export.csv --total-label "Subtotal" --out out/tableau_view.csv
 ```
 
-Inspect its stderr diagnostics (encoding, separator, detected decimal sign, dropped total rows). Pass `--decimal ,` or `--decimal .` to override auto-detection; use `--melt` to unpivot wide crosstabs.
+Inspect its stderr diagnostics (encoding, separator, detected decimal sign, dropped total rows). Pass `--decimal ,` or `--decimal .` to override auto-detection, repeatable `--total-label <text>` when a workbook uses renamed or localized total-row labels beyond the English defaults (`Grand Total`, `Total`), and `--melt` to unpivot wide crosstabs.
 
 If Tableau itself misreads a CSV (numeric columns shown as text `Abc`, or values scaled by 100x), check Tableau's Text File Properties locale against the file's decimal separator and date format (ISO `YYYY-MM-DD`).
 
