@@ -31,13 +31,19 @@ interface WatchdogRunDeps {
 	emitNotice?: (text: string) => void;
 }
 
+/** The one line an operator gets when dispatch refuses the review, so an enabled watchdog never goes quiet unseen. */
+export function watchdogRefusedNotice(error: unknown): string {
+	const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim() || "no reason given";
+	return `[watchdog] This turn's review did not run: dispatch refused it (${reason}). Nothing was changed or queued.`;
+}
+
 /**
  * Dispatch one watchdog review and report what it found.
  *
  * Resolves when the run has settled, whatever the outcome. A watchdog that
- * failed is not a turn that failed: the review is advisory, so a broken run
- * stays silent rather than raising an alarm about itself in the middle of the
- * operator's work.
+ * failed is not a turn that failed: the review is advisory, so a run that
+ * started and broke stays silent (its receipt is on the dispatch board). A
+ * review dispatch refused leaves no receipt anywhere, so that one says so.
  */
 export async function runWatchdogReview(trigger: WatchdogTrigger, deps: WatchdogRunDeps): Promise<void> {
 	if (!deps.emitNotice) return;
@@ -53,8 +59,14 @@ export async function runWatchdogReview(trigger: WatchdogTrigger, deps: Watchdog
 		...(deps.connection ? { connection: deps.connection } : {}),
 	};
 	const progressBus = deps.dispatch.ownsProgressBus?.(deps.bus) === true ? undefined : deps.bus;
+	let handle: Awaited<ReturnType<DispatchContract["dispatch"]>>;
 	try {
-		const handle = await deps.dispatch.dispatch(request);
+		handle = await deps.dispatch.dispatch(request);
+	} catch (error) {
+		deps.emitNotice(watchdogRefusedNotice(error));
+		return;
+	}
+	try {
 		for await (const event of handle.events) {
 			const typed = event as { type?: string };
 			if (!typed.type || typed.type === "heartbeat") continue;
@@ -67,7 +79,7 @@ export async function runWatchdogReview(trigger: WatchdogTrigger, deps: Watchdog
 		if (notice === null) return;
 		deps.emitNotice(notice.text);
 	} catch {
-		// An advisory review that could not run says nothing. The receipt, if one
-		// was written at all, is in the dispatch board like every other run.
+		// A review that started and then broke says nothing; its receipt is in
+		// the dispatch board like every other run.
 	}
 }
