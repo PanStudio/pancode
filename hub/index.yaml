@@ -10,9 +10,10 @@ entries:
       with skills that check every number against Tableau and the data's grain."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: 0d297289260ca0e1936596cc24942333309ef6ed19c617aaf911de265a90e890
+    sha256: 23f7939b2872c0cb2754bc5fbfc2a30d8f4a507b38fbd44a55bd8df03cb1dfa3
     license: LicenseRef-PanCode-1.0
     tier: core
+    mcpDigest: 5c610bf1a24126a1373acec21a373a7201a5aaed490a2c175c0ee872399a81e5
     provides:
       - kind: skill
         name: chart-check
@@ -20,6 +21,12 @@ entries:
           the table behind the chart first, pick the chart that fits the
           question and the grain, label it with units, save it under out/, and
           check it against the totals, the Tableau view and two…"
+      - kind: skill
+        name: cohort-retention
+        description: Builds New vs Returning customer counts and acquisition cohort
+          retention tables from transaction CSVs, enforcing distinct-customer
+          grain, Table-Across denominators, and left-censoring checks. Not for
+          customer value concentration or RFM segments; use…
       - kind: skill
         name: grain-check
         description: "Establishes what one row of a table is (order line, order,
@@ -33,11 +40,35 @@ entries:
           groupby, pivot tables, joins with returns and managers, percent of
           total, running totals, aggregate margins and order-value…"
       - kind: skill
+        name: pareto-rfm
+        description: Computes Profit and Sales Pareto (80/20) concentration curves and
+          Recency-Frequency-Monetary (RFM) customer segments from transaction
+          CSVs, guarding distinct-order Frequency and negative-profit Pareto
+          overshoot. Not for cohort retention tables; use…
+      - kind: skill
+        name: sql-excel
+        description: "Guides when to use the bundled DuckDB SQL and Excel workbook MCP
+          tools instead of pandas: ad-hoc SQL queries over local CSVs without
+          writing a script, or reading and writing formatted .xlsx workbooks
+          with formulas, charts, or PivotTables. Not for…"
+      - kind: skill
+        name: tableau-calcs
+        description: Translates Tableau FIXED/INCLUDE/EXCLUDE LOD expressions, Running
+          Totals, Percent of Total, Moving Average, YoY Growth, LOOKUP/FIRST,
+          and Table Across vs Table Down calculations into exact pandas code and
+          reconciles the result. Not for raw export grain…
+      - kind: skill
         name: tableau-reconcile
         description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
           the classroom's data/orders.csv, returns.csv and managers.csv, reads
           Tableau's CSV and Excel exports (UTF-16, tabs, euro signs, decimal
           commas, Grand Total rows, wide crosstabs), and…
+      - kind: skill
+        name: time-series-forecast
+        description: Builds a completed monthly series from transaction CSVs, checks
+          moving-average smoothing and seasonal decomposition, and evaluates
+          Holt-Winters / ETS with 95% prediction intervals on a chronological
+          holdout against a seasonal-naive baseline and a linear…
   - kind: skill
     publisher: pancode
     name: architecture
