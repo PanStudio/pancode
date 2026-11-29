@@ -2041,7 +2041,7 @@ describe("gateway MCP capabilities", () => {
 				{ uri: "file:///bad uri", template: false, label: "bad", description: "" },
 				{ uri: "file:///ctrl\u001b[31m", template: false, label: "ctrl", description: "" },
 			],
-			completeArgument: async () => ["safe", "has\nnewline", `a"b'c`],
+			completeArgument: async () => ["safe", "has\nnewline", `a"b'c`, "staging depth=full \\", `a\\"b'c\\`],
 			completeTemplate: async () => [],
 		};
 		const out = await expandSubmitText("first @rp:mem:a second @rp:mem:a", undefined, scene.project, { mcp: stubReader });
@@ -2087,9 +2087,11 @@ describe("gateway MCP capabilities", () => {
 			"named argument prefix match survives completion",
 		);
 		ok(!suggestions?.values.some((v) => v.label.includes("\n")), "control-char completion is dropped");
-		const quoted = suggestions?.values.find((v) => v.label === `a"b'c`);
-		ok(quoted);
-		deepStrictEqual(parseCommandArgs(quoted.value), [`a"b'c`]);
+		for (const sample of [`a"b'c`, "staging depth=full \\", `a\\"b'c\\`]) {
+			const quoted = suggestions?.values.find((v) => v.label === sample);
+			ok(quoted, sample);
+			deepStrictEqual(parseCommandArgs(quoted.value), [sample]);
+		}
 	});
 });
 

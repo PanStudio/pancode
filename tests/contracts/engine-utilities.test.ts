@@ -147,6 +147,8 @@ test("parseCommandArgs preserves mid-word apostrophes, unclosed quotes, and esca
 	deepStrictEqual(parseCommandArgs('say "quoted \\"text\\""'), ["say", 'quoted "text"']);
 	deepStrictEqual(parseCommandArgs("say 'it\\'s fine'"), ["say", "it's fine"]);
 	deepStrictEqual(parseCommandArgs('"C:\\dir\\file"'), ["C:\\dir\\file"]);
+	deepStrictEqual(parseCommandArgs('"staging depth=full \\\\" "a\\\\\\"b\\\\"'), ["staging depth=full \\", 'a\\"b\\']);
+	deepStrictEqual(parseCommandArgs("'\\\\server\\share'"), ["\\\\server\\share"]);
 	deepStrictEqual(parseCommandArgs('unclosed "trailing'), ["unclosed", '"trailing']);
 	deepStrictEqual(parseCommandArgs("say '"), ["say", "'"]);
 	deepStrictEqual(parseCommandArgs('"'), ['"']);

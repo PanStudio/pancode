@@ -64,12 +64,16 @@ function lineCount(text: string): number {
 	return count;
 }
 
+function escapeQuoted(text: string): string {
+	return text.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
 /**
  * First `PREVIEW_LIMIT` characters with whitespace collapsed to single spaces
- * and double quotes escaped, so the preview never breaks the quoted field or
- * spills onto a second line. Bounded: the body is scanned only as far as the
- * preview reaches, because the marker is priced once per candidate on every
- * eviction and a body-length collapse was most of that price.
+ * and backslashes and double quotes escaped, so the preview never breaks the
+ * quoted field or spills onto a second line. Bounded: the body is scanned only
+ * as far as the preview reaches, because the marker is priced once per
+ * candidate on every eviction and a body-length collapse was most of that price.
  */
 function preview(text: string): string {
 	let out = "";
@@ -84,13 +88,13 @@ function preview(text: string): string {
 		out += char;
 		if (out.length >= PREVIEW_LIMIT) break;
 	}
-	return out.slice(0, PREVIEW_LIMIT).replace(/"/g, '\\"');
+	return escapeQuoted(out.slice(0, PREVIEW_LIMIT));
 }
 
 /** The first line that says anything, bounded and escaped like a preview. */
 function firstLine(text: string): string {
 	const line = /[^\r\n]*\S[^\r\n]*/.exec(text)?.[0] ?? "";
-	return line.trim().slice(0, PREVIEW_LIMIT).replace(/"/g, '\\"');
+	return escapeQuoted(line.trim().slice(0, PREVIEW_LIMIT));
 }
 
 /**

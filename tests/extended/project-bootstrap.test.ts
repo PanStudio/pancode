@@ -125,6 +125,17 @@ describe("project bootstrap boundary", () => {
 			adoption.importedRules.map((rule) => rule.text),
 			["Always run the focused test first."],
 		);
+		writeFileSync(
+			join(root, "README.md"),
+			[
+				"> [!IMPORTANT]",
+				"> Companion tool notice longer than twenty characters.",
+				"",
+				"<!<!-- inner -->-- a > <<img src=x>script>Project description for scientific computing.<</img src=x>/script> -->",
+			].join("\n"),
+		);
+		const summary = readProjectMetadata(root).description ?? "";
+		ok(summary.includes("Project description for scientific computing") && !/[<>]/.test(summary), summary);
 	});
 
 	it("keeps source line numbers while removing revealed and unterminated instruction comments", () => {
