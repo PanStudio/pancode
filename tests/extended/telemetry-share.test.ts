@@ -59,7 +59,7 @@ const CONFIG_KEY = "/srv/lmstudio/ledger-private.gguf";
 // schema's property name can be any string, a path included: each is an identity or a key, never kept (#434).
 const PRIVATE_HOST = "private-operator.corp.internal";
 const RECIPIENTS = [
-	`target:ledger@openai-compat=https://${PRIVATE_HOST}/customer-acquisition`,
+	`connection:ledger@openai-compat=https://${PRIVATE_HOST}/customer-acquisition`,
 	`mcp:ledger={"command":"/home/${USER}/customer-acquisition/bin/ledger","cwd":"/home/${USER}/customer-acquisition","env":{"PASSWORD":"${PASSWORD}"}}`,
 ];
 const PROPERTY_PATH = "/home/confidential-operator/acquisition/customer-ledger.csv";

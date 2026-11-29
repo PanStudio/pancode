@@ -15,9 +15,9 @@ export { isFlowRestrictionSet } from "../../core/flow-restrictions.js";
  * registry tool name), and lists the recipients their content may be sent
  * to. A recipient is one of:
  *
- * - `target:<id>`: a configured inference target, pinned by the policy's
- *   `informationFlow.targets.<id>` binding to one runtime and one endpoint.
- *   The live target must still match both; changing the URL behind the id
+ * - `connection:<id>`: a configured inference connection, pinned by the policy's
+ *   `informationFlow.connections.<id>` binding to one runtime and one endpoint.
+ *   The live connection must still match both; changing the URL behind the id
  *   revokes the approval until the binding is updated.
  * - `endpoint:<url>`: one exact outbound URL identity (see
  *   {@link flowEndpointIdentity}).
@@ -64,7 +64,7 @@ export type FlowDestination =
 			/** Exact endpoint identity, or null when the runtime sends through no URL (an SDK or a CLI). */
 			readonly endpoint: string | null;
 			readonly model: string | null;
-			/** True when the target has a URL that could not be turned into an identity. */
+			/** True when the connection has a URL that could not be turned into an identity. */
 			readonly endpointUnresolved?: boolean;
 	  }
 	| {
@@ -98,8 +98,8 @@ export interface FlowSourceRuleInput {
 	readonly recipients: ReadonlyArray<string>;
 }
 
-/** The operator's pin of what a `target:<id>` recipient means. */
-export interface FlowTargetBinding {
+/** The operator's pin of what a `connection:<id>` recipient means. */
+export interface FlowConnectionBinding {
 	readonly runtime: string;
 	/** Endpoint identity, or "none" for a runtime that has no URL. */
 	readonly endpoint: string;
@@ -126,7 +126,7 @@ export type FlowMcpBinding =
 
 export interface InformationFlowPolicyInput {
 	readonly groups: Readonly<Record<string, ReadonlyArray<string>>>;
-	readonly targets: Readonly<Record<string, FlowTargetBinding>>;
+	readonly connections: Readonly<Record<string, FlowConnectionBinding>>;
 	readonly mcp: Readonly<Record<string, FlowMcpBinding>>;
 	readonly sources: ReadonlyArray<FlowSourceRuleInput>;
 }
@@ -188,7 +188,7 @@ export function compileWorkerFlowPolicy(
 
 export const EMPTY_INFORMATION_FLOW_INPUT: InformationFlowPolicyInput = {
 	groups: {},
-	targets: {},
+	connections: {},
 	mcp: {},
 	sources: [],
 };
@@ -204,7 +204,7 @@ interface CompiledSourceRule {
 	readonly policyHash: string;
 	readonly paths: CompiledPathPolicy | null;
 	readonly tools: ReadonlyArray<string>;
-	/** Flattened, exact recipient identities; groups and target bindings are expanded here. */
+	/** Flattened, exact recipient identities; groups and connection bindings are expanded here. */
 	readonly recipients: ReadonlyArray<string>;
 	/** Recipient references that could not be expanded; a rule with any of these forbids transfer to them. */
 	readonly dangling: ReadonlyArray<string>;
@@ -238,7 +238,7 @@ export interface InformationFlowInput {
 	readonly policy: InformationFlowPolicy;
 }
 
-const RECIPIENT_PREFIXES = ["target:", "endpoint:", "origin:", "mcp:", "group:"] as const;
+const RECIPIENT_PREFIXES = ["connection:", "endpoint:", "origin:", "mcp:", "group:"] as const;
 
 export function isFlowRecipientRef(value: string): boolean {
 	return RECIPIENT_PREFIXES.some((prefix) => value.startsWith(prefix) && value.length > prefix.length);
@@ -279,9 +279,9 @@ function flowEndpointOrigin(identity: string): string | null {
 	}
 }
 
-/** The pinned, exact form a `target:<id>` recipient expands to: a JSON tuple, so no component can forge a delimiter. */
+/** The pinned, exact form a `connection:<id>` recipient expands to: a JSON tuple, so no component can forge a delimiter. */
 function pinnedConnectionRef(connectionId: string, runtime: string, endpoint: string | null): string {
-	return `target:${JSON.stringify([connectionId, runtime, endpoint])}`;
+	return `connection:${JSON.stringify([connectionId, runtime, endpoint])}`;
 }
 
 /** The exact launch identity of a declared MCP server, as the policy pins it and as the gateway reports it. */
@@ -347,7 +347,7 @@ export function mergeFlowRestrictions(
 /**
  * Expand recipient references to exact identities. A group is followed once
  * per distinct name. A reference that cannot be expanded (unknown group,
- * target without a binding, malformed endpoint) is reported as dangling and
+ * connection without a binding, malformed endpoint) is reported as dangling and
  * admits nothing, so a typo narrows rather than widens.
  */
 function expandRecipients(
@@ -374,9 +374,9 @@ function expandRecipients(
 			dangling.push(...nested.dangling);
 			continue;
 		}
-		if (ref.startsWith("target:")) {
-			const id = ref.slice("target:".length);
-			const binding = own(input.targets, id);
+		if (ref.startsWith("connection:")) {
+			const id = ref.slice("connection:".length);
+			const binding = own(input.connections, id);
 			if (binding === undefined) {
 				dangling.push(ref);
 				continue;
@@ -624,7 +624,7 @@ function describeDestination(destination: FlowDestination): string {
 
 /** A pinned recipient in the words the destination is described with; other references as written. */
 function describeRecipient(ref: string): string {
-	if (!ref.startsWith("target:[") && !ref.startsWith("mcp:[")) return ref;
+	if (!ref.startsWith("connection:[") && !ref.startsWith("mcp:[")) return ref;
 	try {
 		const tuple = JSON.parse(ref.slice(ref.indexOf(":") + 1)) as unknown[];
 		if (ref.startsWith("mcp:")) return `mcp server ${String(tuple[0])}`;
@@ -674,7 +674,7 @@ function recipientAdmits(ref: string, destination: FlowDestination): boolean {
  * under. A read made while those bytes were unapproved carries no
  * recipients, and once the operator approves that same hash the rule's
  * approved recipients apply to it; before, the session stayed unsendable
- * even to the target the rule names. Any other policy keeps it at none.
+ * even to the connection the rule names. Any other policy keeps it at none.
  */
 function effectiveRecipients(restriction: FlowRestriction, policy: InformationFlowPolicy): ReadonlyArray<string> {
 	if (!policy.trusted || policy.policyHash === null) return restriction.recipients;
@@ -751,9 +751,9 @@ export function flowTransferRefusal(
 }
 
 /**
- * Identity of a configured inference target as bytes would leave: the target
- * id, its runtime, and the exact endpoint identity of its URL. No locality
- * is inferred from the address or the runtime; a `target:<id>` recipient is
+ * Identity of a configured inference connection as bytes would leave: the
+ * connection id, its runtime, and the exact endpoint identity of its URL. No locality
+ * is inferred from the address or the runtime; a `connection:<id>` recipient is
  * approved only through the operator's binding of all three.
  */
 export function resolveModelDestination(input: {
