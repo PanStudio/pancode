@@ -131,8 +131,18 @@ with the prefix `ctrl+shift+b` (or `ctrl+]`) so your outer `ctrl+b` keeps
 working. `pancode --with-panes` instead joins the herdr you are in as a guest.
 
 A launch stays in the plain terminal for `run`, `acp`, a non-terminal stdin or
-stdout, `TERM=dumb`, a session already inside tmux, zellij or screen, and a
-launch from a pane of PanCode's own host. A plain session loads no pane code. Its command palette lists `/panes` dimmed with `needs a pane host; this session has none`.
+stdout, `TERM=dumb`, a session already inside tmux, zellij or screen, an
+editor's integrated terminal (VS Code family via `TERM_PROGRAM=vscode`,
+including Cursor, Windsurf, VSCodium, Remote-SSH and WSL terminals; JetBrains
+via `TERMINAL_EMULATOR=JetBrains-JediTerm`; and Zed via `ZED_TERM`), and a
+launch from a pane of PanCode's own host. A plain session loads no pane code.
+In an editor terminal, board content stays reachable through `/view`, dock
+toggles and pane commands explain why panes are off and point to `/view`, and
+`interface.panes.inEditorTerminal: true` (restart) forces PanCode's private pane
+host on; `--with-panes` keeps its meaning of joining an existing herdr session
+as a guest. Its command palette lists `/panes` dimmed with `needs a pane host;
+this session has none` (or `off in <editor> terminal; use /view` inside an
+editor terminal).
 The files pane is a separate switch, off by default:
 
 ```yaml
@@ -187,7 +197,11 @@ doctor prints only `panes mode` and `panes layout` and does not probe a socket. 
 The `panes mode` row reports what a bare `pancode` would do from where doctor runs, by the same rule the launcher uses.
 From a pane of your own herdr it reads ``nested; bare `pancode` opens PanCode's private pane host inside this herdr pane ...``
 and names `pancode --with-panes` as the way to join that herdr as a guest; this row is OK even when your herdr does not answer.
-Inside PanCode's own host, or under tmux, zellij, screen or `TERM=dumb`, it says the launch stays in the terminal and why. When a host answers, `panes protocol` reads `server <version>, protocol <n>; PanCode's optional methods need 17 (satisfied)`. Below 17, toasts and agent focus fall back, and docks open as plain splits that cannot be hidden.
+Inside PanCode's own host, or under tmux, zellij, screen, `TERM=dumb`, or an
+editor's integrated terminal (VS Code, JetBrains, Zed), it says the launch stays
+in the terminal and why; in an editor terminal it also names `/view` and the
+`interface.panes.inEditorTerminal` and `--with-panes` overrides. When a host
+answers, `panes protocol` reads `server <version>, protocol <n>; PanCode's optional methods need 17 (satisfied)`. Below 17, toasts and agent focus fall back, and docks open as plain splits that cannot be hidden.
 The `panes journal dir` row reads `has no run journal yet` when `<state>/telemetry/runs` does not exist and warns when it is not writable, because `fleet view` then has no transcript to follow.
 
 The `files pane profile` row is `missing` (INFO) until the first open generates it, then

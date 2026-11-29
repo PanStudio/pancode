@@ -128,6 +128,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"id",
 	"identityFile",
 	"idleWatts",
+	"inEditorTerminal",
 	"inboxes",
 	"index",
 	"input",
