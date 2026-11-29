@@ -19330,8 +19330,16 @@
 														{
 															"type": "string",
 															"const": "tsv"
+														},
+														{
+															"type": "string",
+															"const": "xlsx"
 														}
 													]
+												},
+												"sheet": {
+													"type": "string",
+													"maxLength": 200
 												},
 												"columns": {
 													"type": "array",
