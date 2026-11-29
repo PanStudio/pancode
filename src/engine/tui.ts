@@ -74,43 +74,39 @@ export function createAgentProgress(terminal: AgentProgressSink): {
 		},
 	};
 }
+// Values come from pi-tui's modules, never its root barrel: the barrel re-exports the Markdown renderer, whose
+// marked parser and LaTeX tables would otherwise be evaluated before the instant shell's first frame. The renderer
+// lives in ./tui-markdown.ts for the surfaces that draw Markdown.
+export { CombinedAutocompleteProvider } from "@earendil-works/pi-tui/dist/autocomplete.js";
+export { Box } from "@earendil-works/pi-tui/dist/components/box.js";
+export { Editor } from "@earendil-works/pi-tui/dist/components/editor.js";
+export { Image } from "@earendil-works/pi-tui/dist/components/image.js";
+export { Input } from "@earendil-works/pi-tui/dist/components/input.js";
+export { ScrollView } from "@earendil-works/pi-tui/dist/components/scroll-view.js";
+export { SelectList } from "@earendil-works/pi-tui/dist/components/select-list.js";
+export { Text } from "@earendil-works/pi-tui/dist/components/text.js";
+export { VStack } from "@earendil-works/pi-tui/dist/components/v-stack.js";
+export { fuzzyFilter, fuzzyMatch } from "@earendil-works/pi-tui/dist/fuzzy.js";
 export {
-	Box,
-	CombinedAutocompleteProvider,
-	Container,
-	Editor,
-	fuzzyFilter,
-	fuzzyMatch,
-	getCapabilities,
 	getKeybindings,
 	getSelectPageIndex,
-	Image,
-	Input,
-	isKeyRelease,
-	isKeyRepeat,
 	KeybindingsManager,
-	Markdown,
-	Marked,
-	matchesKey,
-	ProcessTerminal,
-	renderFakeCursor,
-	renderLatex,
-	ScrollView,
-	SelectList,
-	setCapabilities,
 	setKeybindings,
-	stripTerminalSequences,
-	Text,
 	TUI_KEYBINDINGS,
-	TuiAltScreen,
-	TuiMainScreen,
+} from "@earendil-works/pi-tui/dist/keybindings.js";
+export { decodePrintableKey, isKeyRelease, isKeyRepeat, matchesKey } from "@earendil-works/pi-tui/dist/keys.js";
+export { ProcessTerminal } from "@earendil-works/pi-tui/dist/terminal.js";
+export { getCapabilities, setCapabilities } from "@earendil-works/pi-tui/dist/terminal-image.js";
+export { Container, renderFakeCursor } from "@earendil-works/pi-tui/dist/tui.js";
+export { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
+export { TuiMainScreen } from "@earendil-works/pi-tui/dist/tui-main-screen.js";
+export {
+	extractAnsiCode,
+	stripTerminalSequences,
 	truncateToWidth,
-	VStack,
 	visibleWidth,
 	wrapTextWithAnsi,
-} from "@earendil-works/pi-tui";
-export { decodePrintableKey } from "@earendil-works/pi-tui/dist/keys.js";
-export { extractAnsiCode } from "@earendil-works/pi-tui/dist/utils.js";
+} from "@earendil-works/pi-tui/dist/utils.js";
 export type { ApplicationInputTui } from "./application-input-tui.js";
 export { ApplicationInputTuiAltScreen, ApplicationInputTuiMainScreen } from "./application-input-tui.js";
 export {

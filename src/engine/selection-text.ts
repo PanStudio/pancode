@@ -14,7 +14,7 @@
  * tmux treat an APC string as a title or ignore it inconsistently.
  */
 
-import { sliceByColumn, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { sliceByColumn, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui/dist/utils.js";
 
 const MARK_PREFIX = "\x1b_pancode:";
 const MARK_END = "\x07";
